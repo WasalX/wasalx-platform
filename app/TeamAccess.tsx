@@ -65,7 +65,7 @@ const WorkspaceAccess = lazy(async () => ({
   default: (await import("./WorkspaceAccess")).WorkspaceAccess,
 }));
 
-// "members" is People and has no tab in the address; Settings lists "teams" as its own section.
+// "members" is People and has no tab in the address; Settings lists "roles" and "teams" as sections of their own.
 const TEAM_TABS = ["members", "teams", "accounts", "roles"] as const;
 type TeamTab = (typeof TEAM_TABS)[number];
 const PEOPLE_TABS: readonly TeamTab[] = ["members", "accounts", "roles"];
@@ -129,6 +129,7 @@ export function TeamAccess({
   currentUserId,
   mutationHeaders,
   supportTeams = null,
+  onChangeRole,
 }: {
   role: string;
   currentUserId: string;
@@ -136,12 +137,16 @@ export function TeamAccess({
   mutationHeaders: Record<string, string>;
   /** The Teams section, rendered alone at `tab=teams`. */
   supportTeams?: ReactNode;
+  /** From the Roles section, rendered alone at `tab=roles`, to People. */
+  onChangeRole?: () => void;
   supportTeamCount?: { count: number; hasMore: boolean } | null;
 }) {
   const { locale, t } = useI18n();
   const hasSupportTeams = Boolean(supportTeams);
   const activeTab = useTeamTab(hasSupportTeams);
   const showsTeams = activeTab === "teams";
+  const showsRoles = activeTab === "roles";
+  const showsPeople = !showsTeams && !showsRoles;
   const [memberQuery, setMemberQuery] = useState("");
   useEffect(() => {
     let active = true;
@@ -253,7 +258,7 @@ export function TeamAccess({
     [t, beginNativeObservationRead, completeNativeObservationRead],
   );
   useEffect(() => {
-    if (showsTeams) return;
+    if (!showsPeople) return;
     const fence = loadFence.current;
     const controller = new AbortController();
     const timer = window.setTimeout(
@@ -265,10 +270,10 @@ export function TeamAccess({
       window.clearTimeout(timer);
       fence.invalidate();
     };
-  }, [load, showsTeams]);
+  }, [load, showsPeople]);
   useVisibleRefresh(
     (signal) => load(true, signal),
-    !showsTeams &&
+    showsPeople &&
       !inviteOpen &&
       editing === null &&
       invitationId === null &&
@@ -401,21 +406,23 @@ export function TeamAccess({
     data?.invitations.find((invitation) => invitation.id === invitationId) ??
     null;
   if (showsTeams) return <div className="team-layout">{supportTeams}</div>;
+  if (showsRoles)
+    return (
+      <div className="team-layout">
+        <RolesTable onChangeRole={onChangeRole} />
+      </div>
+    );
   return (
     <div className="team-layout">
       {activeTab === "members" ? null : (
         <PageRecord
           back={t("people.back")}
           onBack={() => openTab("members")}
-          title={t(
-            activeTab === "roles" ? "people.roles.title" : "people.accounts",
-          )}
+          title={t("people.accounts")}
           titleId="people-record-title"
         />
       )}
-      {activeTab === "roles" ? (
-        <RolesTable />
-      ) : loading && !data ? (
+      {loading && !data ? (
         <section className="panel team-skeleton" aria-busy="true">
           <p
             className="sr-only"
@@ -513,9 +520,6 @@ export function TeamAccess({
                   ) : null}
                 </Toolbar>
                 <nav aria-label={t("people.more")} className={styles.more}>
-                  <Button onClick={() => openTab("roles")}>
-                    {t("people.roles.title")}
-                  </Button>
                   <Button onClick={() => openTab("accounts")}>
                     {t("people.accounts")}
                     {accountAttention ? (

@@ -20,6 +20,7 @@ export const englishShellMessages = {
   "shell.settingsGroup.security": "Security",
   "shell.settings.general": "General",
   "shell.settings.people": "People",
+  "shell.settings.roles": "Roles",
   "shell.settings.teams": "Teams",
   "shell.settings.email": "Email",
   "shell.settings.hours": "Working hours",

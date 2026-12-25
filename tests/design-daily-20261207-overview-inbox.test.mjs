@@ -540,7 +540,7 @@ test("Team view keeps its URL-synced screens, attention count, member search, an
     "people.more",
     "people.accounts",
     "people.accountsAttention",
-    "people.roles.title",
+    "people.roles.change",
     "people.noMatches",
     "people.past",
   ];

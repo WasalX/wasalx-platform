@@ -223,14 +223,14 @@ const EXPECTED_DEMO_VIEWS = {
 
 const SETUP_TABS = ["hours", "targets", "replies", "tags", "rating"];
 const PROFILE_TABS = ["general", "identity", "security", "groupHistory"];
-// "teams" is the Teams section, which lives in the team view.
+// "roles" and "teams" are sections that live in the team view.
 const EXPECTED_LIVE_SETTINGS_TABS = {
-  tenant_owner: [...PROFILE_TABS, "privacy", "mailboxes", ...SETUP_TABS, "teams"],
-  tenant_admin: [...PROFILE_TABS, "privacy", ...SETUP_TABS, "teams"],
-  supervisor: [...PROFILE_TABS, ...SETUP_TABS],
+  tenant_owner: [...PROFILE_TABS, "privacy", "mailboxes", ...SETUP_TABS, "roles", "teams"],
+  tenant_admin: [...PROFILE_TABS, "privacy", ...SETUP_TABS, "roles", "teams"],
+  supervisor: [...PROFILE_TABS, ...SETUP_TABS, "roles"],
   agent: [],
   // The inbox service that holds conversation setup refuses an auditor.
-  auditor: [...PROFILE_TABS, "privacy"],
+  auditor: [...PROFILE_TABS, "privacy", "roles"],
 };
 
 const EXPECTED_DEMO_SETTINGS_TABS = {
@@ -271,9 +271,9 @@ test("quick-jump role matrix fails closed for every role", () => {
         assert.ok(canAccessTenantView(command.viewId, role, false));
       }
       if (command.group === "sections") {
-        if (command.tab === "teams") {
+        if (command.tab === "teams" || command.tab === "roles") {
           assert.equal(command.action.view, "team");
-          assert.ok(can(role, "team:write"));
+          assert.ok(can(role, command.tab === "teams" ? "team:write" : "team:read"));
         } else {
           assert.equal(command.action.view, "settings");
           assert.ok(canAccessSettingsTab(command.tab, role, false));

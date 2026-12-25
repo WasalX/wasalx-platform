@@ -96,7 +96,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.doesNotMatch(shell, /setInterval\(\(\) => void refresh\(\), 5_000\)/u);
   assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*loadReviews\(\s*signal\s*,?\s*\)\s*,\s*mode\s*===\s*"review"\s*&&\s*canReadReview\s*&&\s*selectedReviewId\s*===\s*null\s*,?\s*\)/u);
   assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*deciding\s*===\s*null\s*,?\s*\)/u);
-  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!showsTeams\s*&&\s*!inviteOpen\s*&&\s*editing\s*===\s*null\s*&&\s*invitationId\s*===\s*null\s*&&\s*busy\s*===\s*null\s*,?\s*\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*showsPeople\s*&&\s*!inviteOpen\s*&&\s*editing\s*===\s*null\s*&&\s*invitationId\s*===\s*null\s*&&\s*busy\s*===\s*null\s*,?\s*\)/u);
   assert.match(shell, /reviewLoadFence\.current\.isCurrent\(request\)/u);
   assert.match(shell, /!isPrivateDemo && !dirty && !saving/u);
   assert.match(shell, /!isPrivateDemo\s*&&\s*!dirty\s*&&\s*busy\s*===\s*null\s*&&\s*!holdOpen\s*&&\s*!requestType\s*&&\s*!releaseHold\s*&&\s*!retryRequest\s*&&\s*!detailId/u);
