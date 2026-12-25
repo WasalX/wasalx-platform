@@ -53,7 +53,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     await expect(page.getByText("Version 8", { exact: true })).toBeVisible();
     await expect(
       page.locator(".bot-version-list button.selected .status"),
-    ).toHaveText("Active");
+    ).toHaveText("Live");
     for (const mode of ["transport", "invalid-json"] as const) {
       let intercepted = 0;
       await page.route("**/api/client-routing/sources", async (route) => {

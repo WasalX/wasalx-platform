@@ -520,7 +520,7 @@ export function registerSliceOneJourneys(
           page
             .locator(".bot-version-list")
             .getByRole("button", { pressed: true })
-            .getByText(t("automation.status.active"), { exact: true }),
+            .getByText(t("customers.state.live"), { exact: true }),
         ).toBeVisible();
         await expect(page.locator(".routing-detail h2")).toContainText(name);
         expect(writes.map(({ revision }) => revision)).toEqual([2, 1]);

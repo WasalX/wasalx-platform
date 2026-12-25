@@ -83,7 +83,7 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     await expect(connections.locator("ul.data-connection-list")).toBeVisible();
     await expect(
       connections.getByText(
-        "Data workspace connected. It is now available to Plugins and Client routing.",
+        "Data workspace connected. You can now use it in Plugins and Customers.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -165,7 +165,7 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     await connections.getByRole("button", { name: "Save connection" }).click();
     await expect(
       connections.getByText(
-        "Data service connected. Choose it by name in a routing source.",
+        "Data service connected. Choose it by name in a customer source.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -174,7 +174,7 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     ).toBeVisible();
     await expect(
       connections.getByText(
-        "Choose this connection in a routing draft and activate it before testing.",
+        "Use this connection in a customer source and publish it before testing.",
         { exact: true },
       ),
     ).toBeVisible();

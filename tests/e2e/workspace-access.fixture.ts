@@ -5,6 +5,8 @@ import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
+import { englishCustomersMessages } from "../../lib/i18n/messages/en/customers.ts";
+import { arabicCustomersMessages } from "../../lib/i18n/messages/ar/customers.ts";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import type { NativeAccountObservation, TeamAccessData } from "../../lib/control-plane-data.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -379,6 +381,9 @@ export async function supportScopeJourney(page: Page, testInfo: TestInfo, locale
   expect(await rawDefinition.textContent()).toBe(originalDefinition);
   await newDraft.click();
   const editor = page.locator("form.routing-editor");
+  const customers = locale === "ar" ? arabicCustomersMessages : englishCustomersMessages;
+  await editor.getByRole("group", { name: customers["customers.step.label"], exact: true })
+    .getByRole("button", { name: customers["customers.everyone"], exact: true }).click();
   // A new draft carries the active version's support queues forward and says so.
   await expect(editor.getByText(t("routing.editor.supportFromActive"), { exact: true })).toBeVisible();
   const name = `Support scope ${locale} ${testInfo.project.name}`;

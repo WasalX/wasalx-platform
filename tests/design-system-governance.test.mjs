@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const root = new URL("../", import.meta.url);
 // The repository is read-only here (only temporary directories are written), so each repository file is read and
@@ -583,7 +584,7 @@ test("ticket routing sync keeps its body on the card inset at body size (issue 5
 });
 
 test("Workflows and Client routing fields share one field style at body size (issue 597)", async () => {
-  const [globals, routing, bot] = await Promise.all(["app/globals.css", "app/ClientRouting.tsx", "app/BotAutomation.tsx"].map(read));
+  const [globals, routing, bot] = await Promise.all([read("app/globals.css"), readCustomersSource(), read("app/BotAutomation.tsx")]);
   const shared = globals.match(/\.bot-automation :where\(input,select,textarea\),\.routing-workspace :where\(input,select,textarea\)\{([^}]*)\}/u);
   assert.ok(shared, "Client routing fields join the Workflows field rule");
   assert.match(shared[1], /border:1px solid var\(--border-strong\);[^}]*background:var\(--surface-2\);[^}]*padding:var\(--wx-space-2\) var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)$/u);
@@ -614,14 +615,14 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
 });
 
 test("Client routing keeps code fields left-to-right, fields at the field height and card actions in one row (issue 820)", async () => {
-  const [globals, routing, fixture] = await Promise.all(["app/globals.css", "app/ClientRouting.tsx", "lib/fixture-data.ts"].map(read));
+  const [globals, routing, fixture] = await Promise.all([read("app/globals.css"), readCustomersSource(), read("lib/fixture-data.ts")]);
   const fields = 'input:not([type="checkbox"],[type="radio"],[type="file"]),select';
   const selector = `.bot-automation :where(${fields}),.routing-workspace :where(${fields}){`;
   const start = globals.indexOf(selector);
   assert.ok(start >= 0, "Workflows and Client routing single-line fields share one fixed-height rule");
   const fixed = globals.slice(start + selector.length, globals.indexOf("}", start));
   assert.match(fixed, /block-size:var\(--wx-control-height\)/u, "Arabic line height cannot grow a field past the control height");
-  for (const marker of ["value={source.id} onChange", "value={client.id}", "value={matcher.value}", 'value={matcher.namespace ?? ""}', "value={key}", 'name="identifier"', 'name="identifierNamespace"', 'type="email"', 'type="url"']) {
+  for (const marker of ["value={source.id}", "value={client.id}", "value={matcher.value}", 'value={matcher.namespace ?? ""}', "value={key}", 'name="identifier"', 'name="identifierNamespace"', 'type="email"', 'type="url"']) {
     const at = routing.indexOf(marker);
     assert.ok(at > 0, `${marker} is rendered`);
     const tag = routing.slice(routing.lastIndexOf("<input", at), routing.indexOf("/>", at));
@@ -1263,7 +1264,7 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     ["app/Connections.tsx", "connection-table", "app/globals.css"],
     ["app/TeamAccess.tsx", "team-members-table", "app/globals.css"],
     ["app/TeamAccess.tsx", "support-requests-table", "app/globals.css"],
-    ["app/ClientRouting.tsx", "routing-table", "app/globals.css"],
+    ["app/customers/CustomerList.tsx", "routing-table", "app/globals.css"],
     ["app/MetaCostUsage.tsx", "usageTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],

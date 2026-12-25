@@ -10,6 +10,7 @@ import { englishCaseMessages } from "../lib/i18n/messages/en/cases.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 test("automation, routing, and case dictionaries have exact bilingual key parity", () => {
   assert.deepEqual(
@@ -61,7 +62,7 @@ test("Arabic operator copy interpolates identifiers without losing the localized
 test("localized operator surfaces declare direction, use native formatters, and keep case CSS logical", async () => {
   const [bot, routing, cases, styles] = await Promise.all([
     readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/ClientRouting.tsx", import.meta.url), "utf8"),
+    readCustomersSource(),
     readFile(new URL("../app/CaseLifecycle.tsx", import.meta.url), "utf8"),
     readFile(
       new URL("../app/CaseLifecycle.module.css", import.meta.url),
@@ -94,7 +95,7 @@ test("localized operator surfaces declare direction, use native formatters, and 
 test("operator failures and unknown states never expose raw internal copy", async () => {
   const [bot, routing, cases, shell, styles, operatorUi] = await Promise.all([
     readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/ClientRouting.tsx", import.meta.url), "utf8"),
+    readCustomersSource(),
     readFile(new URL("../app/CaseLifecycle.tsx", import.meta.url), "utf8"),
     readTenantPortalSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),

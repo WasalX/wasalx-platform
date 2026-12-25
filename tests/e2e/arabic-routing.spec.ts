@@ -88,8 +88,12 @@ test("Arabic Meta external routing preserves exact lost-response recovery and se
       exact: true,
     });
     await expect(clients).toBeVisible();
+    await clients
+      .getByText(arabicMessages["routing.editor.advancedClient"], {
+        exact: true,
+      })
+      .click();
     const ltrFields = [
-      page.getByLabel(arabicMessages["routing.fields.wasalx"], { exact: true }),
       clients.getByLabel(arabicMessages["routing.editor.clientId"], {
         exact: true,
       }),
@@ -108,11 +112,29 @@ test("Arabic Meta external routing preserves exact lost-response recovery and se
         ),
       ).toEqual(Array(await fields.count()).fill("ltr"));
     }
+    const customerHeights = await fieldHeights(page);
+    expect(customerHeights.length).toBeGreaterThan(8);
+    for (const height of customerHeights) expectFieldHeight(height);
+    // Sources are the next step of the same draft.
+    await page
+      .getByRole("group", {
+        name: arabicMessages["customers.step.label"],
+        exact: true,
+      })
+      .getByRole("button", { name: arabicMessages["customers.step.sources"] })
+      .click();
+    await expect(clients).toBeHidden();
+    const mapped = page.getByLabel(arabicMessages["routing.fields.wasalx"], {
+      exact: true,
+    });
+    expect(await mapped.count()).toBeGreaterThan(0);
+    for (const field of await mapped.all())
+      await expect(field).toHaveAttribute("dir", "ltr");
     const heights = await fieldHeights(page);
     expect(heights.length).toBeGreaterThan(8);
     for (const height of heights) expectFieldHeight(height);
     await expect(
-      page.locator(".routing-editor-grid label>small").first(),
+      page.locator(".routing-field-mapping label").first(),
     ).toHaveCSS("font-size", "12px");
     const addSource = page.getByRole("button", {
       name: arabicMessages["routing.editor.addSource"],

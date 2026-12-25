@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { tenantPortalFiles } from "./helpers/tenant-portal-source.mjs";
+import { customersFiles } from "./helpers/customers-source.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -14,7 +15,7 @@ const tenantFacingFiles = [
   ...tenantPortalFiles,
   "app/BotAutomation.tsx",
   "app/CaseLifecycle.tsx",
-  "app/ClientRouting.tsx",
+  ...customersFiles,
   "app/layout.tsx",
   "lib/backend.ts",
   "lib/i18n/messages/en/marketing.ts",
