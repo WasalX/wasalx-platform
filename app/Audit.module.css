@@ -11,6 +11,7 @@
   border: 0;
   padding: 0;
 }
+
 .filters :global(.search) {
   min-inline-size: 0;
   max-inline-size: none;
@@ -44,6 +45,7 @@
 .days {
   padding-block: var(--wx-space-1);
 }
+
 .day {
   margin: 0;
   padding-block: var(--wx-space-3) var(--wx-space-1);
@@ -51,37 +53,45 @@
   font-size: var(--wx-font-size-2);
   font-weight: var(--wx-weight-medium);
 }
+
 .rows {
   margin: 0;
   padding: 0;
   list-style: none;
 }
+
 .rows + .day {
   border-block-start: 1px solid var(--border);
 }
+
 .row {
   display: flex;
   align-items: flex-start;
   gap: var(--wx-space-3);
   padding-block: var(--wx-space-3);
 }
+
 .row + .row {
   border-block-start: 1px solid var(--border);
 }
+
 .text {
   min-inline-size: 0;
   flex: 1;
   overflow-wrap: anywhere;
 }
+
 .text b {
   font-size: var(--wx-font-size-3);
   font-weight: var(--wx-weight-semibold);
 }
+
 .text p {
   margin: 0;
   color: var(--muted);
   font-size: var(--wx-font-size-3);
 }
+
 .row > time {
   flex: none;
   color: var(--muted);
@@ -92,21 +102,25 @@
   color: var(--muted);
   font-size: var(--wx-font-size-2);
 }
+
 .technical summary {
   inline-size: fit-content;
   padding-block: var(--wx-space-1);
   cursor: pointer;
 }
+
 .technical dl {
   display: grid;
   margin: 0;
   gap: var(--wx-space-1);
 }
+
 .technical dl > div {
   display: flex;
   flex-wrap: wrap;
   column-gap: var(--wx-space-2);
 }
+
 .technical dd {
   margin: 0;
   color: var(--text);
@@ -120,6 +134,7 @@
   display: flex;
   justify-content: center;
 }
+
 .error,
 .end {
   margin: 0;
@@ -127,17 +142,20 @@
   font-size: var(--wx-font-size-2);
   text-align: center;
 }
+
 .error {
   color: var(--danger);
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .filters :global(.toolbar) > :global(.search) {
     flex-basis: 100%;
   }
+
   .filters :global(.toolbar) > :global(.filter-select) {
     flex: 1 1 40%;
   }
+
   .dates > * {
     flex: 1 1 9rem;
   }
@@ -149,9 +167,11 @@
   .filters :global(.search) {
     min-block-size: var(--wx-control-height-touch);
   }
+
   .technical summary {
     padding-block: var(--wx-space-3);
   }
+
   .more button {
     min-block-size: var(--wx-control-height-touch);
   }

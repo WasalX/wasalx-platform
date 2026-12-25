@@ -38,6 +38,7 @@
 }
 
 .grid button:focus-visible {
+  outline-offset: -2px;
   background: var(--wx-hue-violet-soft);
 }
 
@@ -47,11 +48,7 @@
   }
 }
 
-.grid button:focus-visible {
-  outline-offset: -2px;
-}
-
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .panel {
     inline-size: auto;
   }

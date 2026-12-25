@@ -221,6 +221,6 @@
   {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
   {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
-  {"file": "0240_audit_filters_and_platform_log.sql", "sha256": "94b6cc6fd4cd004936054386e94fef17244d2f5ff29ee71476c12105e02e9ba3", "destructive": false},
-  {"file": "0241_audit_filter_indexes.sql", "sha256": "198f29eb657d5e6807ea9780c58f6130a244d71ff2ab269e556c24fd842ffaac", "destructive": false}
+  {"file": "0223_audit_filters_and_platform_log.sql", "sha256": "94b6cc6fd4cd004936054386e94fef17244d2f5ff29ee71476c12105e02e9ba3", "destructive": false},
+  {"file": "0224_audit_filter_indexes.sql", "sha256": "198f29eb657d5e6807ea9780c58f6130a244d71ff2ab269e556c24fd842ffaac", "destructive": false}
 ]

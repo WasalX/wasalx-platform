@@ -622,8 +622,8 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /\[\s*\[\s*"connecting"\s*,\s*"starting"\s*,?\s*\]\s*,\s*"tenant\.status\.connecting"/u);
   assert.match(app, /\[\s*\[\s*"degraded"\s*,?\s*\]\s*,\s*"tenant\.status\.degraded"/u);
   assert.match(app, /\bpurpose:\s*"OPERATIONAL_REVIEW"\s*,\s*confirmation:\s*"REVEAL"/u);
-  assert.match(app, /String\(row\.state\) === "FAILED_TERMINAL" && row\.manual_retry_allowed === true/u);
-  assert.match(app, /inspect \? <IconButton className=\{deliveryStyles\.open\}/u);
+  assert.match(app, /String\(row\.state\) === "FAILED_TERMINAL" &&\s*row\.manual_retry_allowed === true/u);
+  assert.match(app, /inspect \? \(?\s*<IconButton\s+className=\{deliveryStyles\.open\}/u);
   assert.match(app, /inspect\(String\(row\.id\)\)/u);
 
   assert.match(app, /safeTestCurrent/u);
@@ -905,7 +905,7 @@ test("deliveries distinguish first use from an empty filter",async()=>{
 test("workflow assignment health includes every operational state",async()=>{
   const source=await readBotsSource();
   assert.match(source,/failed: "automation\.status\.failed"/u);
-  assert.match(source,/normalized\.includes\("action_required"\) \|\| normalized\.includes\("degraded"\)/u);
+  assert.match(source,/normalized\.includes\("action_required"\) \|\|\s*normalized\.includes\("degraded"\)/u);
 });
 
 test("routing does not claim no active version while older pages remain",async()=>{

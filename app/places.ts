@@ -5,10 +5,22 @@ import { can, isTenantRole } from "../lib/tenant-permissions.ts";
 /** The five places of the product. Each groups views; view ids and their links stay as they were. */
 export const PLACES = [
   { id: "inbox", icon: "inbox", views: ["inbox"] },
-  { id: "home", icon: "home", views: ["overview", "deliveries", "cases", "reports"] },
+  {
+    id: "home",
+    icon: "home",
+    views: ["overview", "deliveries", "cases", "reports"],
+  },
   { id: "channels", icon: "phone", views: ["connections", "groups"] },
-  { id: "automation", icon: "bolt", views: ["library", "automation", "rules", "routing", "plugins"] },
-  { id: "settings", icon: "sliders", views: ["settings", "team", "support", "audit"] },
+  {
+    id: "automation",
+    icon: "bolt",
+    views: ["library", "automation", "rules", "routing", "plugins"],
+  },
+  {
+    id: "settings",
+    icon: "sliders",
+    views: ["settings", "team", "support", "audit"],
+  },
 ] as const satisfies readonly {
   id: string;
   icon: IconName;
@@ -69,7 +81,10 @@ export const SETTINGS_GROUPS = [
       { id: "audit", icon: "list", view: "audit" },
     ],
   },
-] as const satisfies readonly { id: string; sections: readonly SettingsSection[] }[];
+] as const satisfies readonly {
+  id: string;
+  sections: readonly SettingsSection[];
+}[];
 
 export const SETTINGS_TABS = [
   "general",
@@ -151,7 +166,9 @@ function canAccessSettingsSection(
   if (section.view === "settings")
     return canAccessSettingsTab(section.tab ?? "general", role, isPrivateDemo);
   if (!canAccessTenantView(section.view, role, isPrivateDemo)) return false;
-  return section.id !== "teams" || (isTenantRole(role) && can(role, "team:write"));
+  return (
+    section.id !== "teams" || (isTenantRole(role) && can(role, "team:write"))
+  );
 }
 
 export function visibleSettingsGroups(role: unknown, isPrivateDemo: boolean) {

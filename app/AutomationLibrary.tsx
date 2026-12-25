@@ -83,7 +83,6 @@ const readers: Record<Source, (signal?: AbortSignal) => Promise<RecordRow[]>> =
       readLibraryPages("/api/bot-flows/actions/catalog", signal),
   };
 
-
 export function librarySentence(
   { sentence }: Pick<LibraryItem, "sentence">,
   locale: Locale,

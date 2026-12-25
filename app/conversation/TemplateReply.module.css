@@ -137,6 +137,7 @@
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+
   /* Lines up with the list; only the reading direction follows the text. */
   text-align: match-parent;
 }
@@ -223,7 +224,7 @@
   margin-block-start: var(--wx-space-2);
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .search,
   .fields input {
     block-size: var(--wx-control-height-touch);

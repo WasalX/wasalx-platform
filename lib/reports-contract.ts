@@ -80,10 +80,7 @@ export type RatingSettings = {
   version: string;
   can_manage: boolean;
 };
-export type RatingSaveInput = Omit<
-  RatingSettings,
-  "version" | "can_manage"
-> & {
+export type RatingSaveInput = Omit<RatingSettings, "version" | "can_manage"> & {
   operation_id: string;
   expected_version: string;
 };

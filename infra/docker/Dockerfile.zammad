@@ -21,7 +21,7 @@ RUN sh /usr/local/bin/fetch-source-archive ruby/ruby 366f5fdc00cbd2e7997e03b6654
 
 FROM archive-tools AS addon-source
 RUN sh /usr/local/bin/fetch-source-archive WasalX/wasalx-zammad-addon 5599f27cbc34aa836c96d54e4d0fe18e69d4d721 \
-    7688caa65b888aee1e88729a9f30ffeaa66a0d894fb59a6b1f8ef89caa910ae4 /src
+    a7f754be0b2ef17fbb458f79817d2bbb7635dc72313e3ba18630d481ccc0d0ec /src
 
 FROM ${ZAMMAD_BASE_IMAGE} AS zammad-base
 

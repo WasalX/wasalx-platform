@@ -1,6 +1,6 @@
 /**
  * The areas an audit event can belong to, and the action roots that place it there.
- * Migration 0240 derives the same root in SQL (`app.audit_action_root`), so the audit
+ * Migration 0223 derives the same root in SQL (`app.audit_action_root`), so the audit
  * API filters by these lists and the portal labels its rows from them.
  */
 export const AUDIT_AREA_ROOTS = {

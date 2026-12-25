@@ -155,9 +155,7 @@ export function TagsAndFields({ execute, recoveryScope }: SetupScreenProps) {
                     const used = t("conversationSetup.tags.used", {
                       count: formatNumber(row.used, locale),
                     });
-                    const chip = (
-                      <Tag hue={hueFor(row.name)}>{row.name}</Tag>
-                    );
+                    const chip = <Tag hue={hueFor(row.name)}>{row.name}</Tag>;
                     return (
                       <li key={row.id}>
                         {data.can_manage ? (

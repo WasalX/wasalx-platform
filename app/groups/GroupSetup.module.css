@@ -467,7 +467,7 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   padding-inline: 0;
 }
 
-@media (max-width: 1000px) {
+@media (width <= 1000px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -478,7 +478,7 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   }
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   dialog:has(> .setupDrawer) {
     padding: 0;
   }
