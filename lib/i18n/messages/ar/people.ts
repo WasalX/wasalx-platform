@@ -18,6 +18,8 @@ export const arabicPeopleMessages = {
   "people.invitation.email": "رسالة الدعوة",
   "people.invitation.problem": "رسالة الدعوة تحتاج إلى مراجعة",
   "people.member.teams": "فتح الفرق",
+  "people.member.noTeams": "ليس في أي فريق",
+  "people.access.readAndReply": "قراءة ورد",
   "people.member.self": "يجب أن يغيّر مسؤول آخر دورك أو وصولك.",
   "people.member.account": "الحساب",
   "people.member.suspend": "إيقاف مؤقت",

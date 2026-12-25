@@ -13,6 +13,7 @@ import {
 } from "react";
 import type { NativeAccountObservation } from "../lib/control-plane-data";
 import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
+import { pluralCategory } from "../lib/i18n/translate.ts";
 import { teamNativeAccountObservation } from "../lib/native-account-observation";
 import {
   createLatestRequestFence,
@@ -33,6 +34,11 @@ import { InvitationPanel } from "./people/InvitationPanel";
 import { InviteDialog } from "./people/InviteDialog";
 import { MemberPanel } from "./people/MemberPanel";
 import { ActiveMark } from "./people/ActiveMark";
+import {
+  useMemberTeams,
+  type MemberTeam,
+  type MemberTeams,
+} from "./people/member-teams.ts";
 import { RolesTable } from "./people/RolesTable";
 import {
   invitationDeliveryUnknown,
@@ -40,6 +46,7 @@ import {
   type TeamInvitation,
   type TeamMember,
 } from "./people/types";
+import type { Execute } from "./teams/access";
 import styles from "./people/People.module.css";
 import {
   apiError,
@@ -129,6 +136,7 @@ export function TeamAccess({
   currentUserId,
   mutationHeaders,
   supportTeams = null,
+  readTeams,
   onChangeRole,
 }: {
   role: string;
@@ -137,6 +145,8 @@ export function TeamAccess({
   mutationHeaders: Record<string, string>;
   /** The Teams section, rendered alone at `tab=teams`. */
   supportTeams?: ReactNode;
+  /** Reads the support teams of the people; absent when this account may not. */
+  readTeams?: Execute;
   /** From the Roles section, rendered alone at `tab=roles`, to People. */
   onChangeRole?: () => void;
   supportTeamCount?: { count: number; hasMore: boolean } | null;
@@ -278,6 +288,14 @@ export function TeamAccess({
       editing === null &&
       invitationId === null &&
       busy === null,
+  );
+  const teams = useMemberTeams(
+    readTeams,
+    showsPeople && data
+      ? data.members
+          .map((member) => `${member.user_id}:${member.role}:${member.state}`)
+          .join()
+      : null,
   );
   const keyFor = (action: string) => {
     const existing = actionKeys.current.get(action);
@@ -553,7 +571,7 @@ export function TeamAccess({
                 aria-label={t("people.list")}
               >
                 {shown ? (
-                  <PeopleTable>
+                  <PeopleTable teams={teams !== null}>
                     {members.map((member) => (
                       <PersonRow
                         action={
@@ -571,6 +589,14 @@ export function TeamAccess({
                         key={member.id}
                         name={member.display_name}
                         role={member.role}
+                        teams={
+                          teams === null ? undefined : (
+                            <TeamNames
+                              people={teams}
+                              personId={member.user_id}
+                            />
+                          )
+                        }
                         you={
                           member.user_id === currentUserId ||
                           member.is_current_user
@@ -586,6 +612,7 @@ export function TeamAccess({
                       <InvitationRow
                         invitation={invitation}
                         key={invitation.id}
+                        teams={teams === null ? undefined : null}
                         open={
                           ownerOnly(invitation.role)
                             ? "owner"
@@ -679,6 +706,7 @@ export function TeamAccess({
           mutationHeaders={mutationHeaders}
           observation={observationFor(editing)}
           observationUnavailable={nativeAccountRead.unavailable}
+          teams={teams}
           openTeams={
             hasSupportTeams
               ? () => {
@@ -701,19 +729,26 @@ export function TeamAccess({
 
 function PeopleTable({
   label,
+  teams = false,
   children,
 }: {
   label?: string;
+  /** Adds the support teams column. */
+  teams?: boolean;
   children: ReactNode;
 }) {
   const { t } = useI18n();
   return (
     <WideTable label={label}>
-      <table className="stacked-table team-members-table">
+      <table
+        className="stacked-table team-members-table"
+        data-teams={teams || undefined}
+      >
         <thead>
           <tr>
             <th>{t("tenant.team.columns.member")}</th>
             <th>{t("tenant.team.columns.role")}</th>
+            {teams ? <th>{t("teamsAdmin.title")}</th> : null}
             <th>{t("people.columns.status")}</th>
             <th>
               <span className="sr-only">
@@ -734,6 +769,7 @@ function PersonRow({
   email,
   role,
   you = false,
+  teams,
   action,
   children,
 }: {
@@ -743,13 +779,18 @@ function PersonRow({
   email: string | null;
   role: TeamMember["role"];
   you?: boolean;
+  /** Undefined without a teams column, null for an invitation. */
+  teams?: ReactNode;
   /** Opens the person; "owner" says why it cannot; null shows nothing. */
   action: (() => void) | "owner" | null;
   children: ReactNode;
 }) {
   const { locale, t } = useI18n();
   return (
-    <tr data-opens={typeof action === "function" || undefined}>
+    <tr
+      data-invited={teams === null || undefined}
+      data-opens={typeof action === "function" || undefined}
+    >
       <td>
         <div className={styles.person}>
           <Avatar initials={formatInitials(name, locale) || "U"} name={name} />
@@ -769,6 +810,7 @@ function PersonRow({
       <td>
         <span className={styles.role}>{t(`tenant.role.${role}`)}</span>
       </td>
+      {teams === undefined ? null : <td className={styles.teams}>{teams}</td>}
       <td>{children}</td>
       <td className="team-row-actions">
         {typeof action === "function" ? (
@@ -786,6 +828,30 @@ function PersonRow({
         ) : null}
       </td>
     </tr>
+  );
+}
+
+/** One team by name, more as a count; nothing for a person the help desk does not know. */
+function TeamNames({
+  people,
+  personId,
+}: {
+  people: MemberTeams | undefined;
+  personId: string;
+}) {
+  const { locale, t } = useI18n();
+  const own: readonly MemberTeam[] = people?.people.get(personId) ?? [];
+  if (!people || !own.length) return null;
+  if (own.length === 1) return <bdi title={own[0]!.name}>{own[0]!.name}</bdi>;
+  return (
+    <span>
+      {own.length === people.total
+        ? t("reports.allTeams")
+        : t(
+            `workspaceSetup.targets.teams.${pluralCategory(locale, own.length)}`,
+            { count: formatNumber(own.length, locale) },
+          )}
+    </span>
   );
 }
 
@@ -816,9 +882,11 @@ function MemberStatus({
 
 function InvitationRow({
   invitation,
+  teams,
   open,
 }: {
   invitation: TeamInvitation;
+  teams?: ReactNode;
   open: (() => void) | "owner" | null;
 }) {
   const { t } = useI18n();
@@ -829,6 +897,7 @@ function InvitationRow({
       id={invitation.id}
       name={invitation.display_name || invitation.email}
       role={invitation.role}
+      teams={teams}
     >
       <span className={styles.status}>
         {invitation.state === "PENDING" ? (

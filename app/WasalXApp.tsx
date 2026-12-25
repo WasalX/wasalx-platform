@@ -1400,6 +1400,7 @@ function TenantWasalXApp({
                 canManage={canManageTeam}
                 mutationHeaders={mutationHeaders}
                 supportTeamCount={supportTeamCount?.scope === inboxScope ? supportTeamCount : null}
+                readTeams={canManageTeam ? executeWorkspace : undefined}
                 onChangeRole={canManageTeam ? () => navigate("team") : undefined}
                 supportTeams={canManageTeam ? <Suspense fallback={<SectionLoading />}>
                   <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} onCountChange={reportSupportTeamCount} />

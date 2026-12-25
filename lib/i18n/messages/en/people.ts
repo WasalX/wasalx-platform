@@ -18,6 +18,8 @@ export const englishPeopleMessages = {
   "people.invitation.email": "Invitation email",
   "people.invitation.problem": "Invitation email needs a check",
   "people.member.teams": "Open teams",
+  "people.member.noTeams": "Not in a team",
+  "people.access.readAndReply": "Read and reply",
   "people.member.self":
     "Another administrator must change your own role or access.",
   "people.member.account": "Account",

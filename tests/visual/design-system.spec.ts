@@ -207,6 +207,29 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
   });
 }
 
+for (const [locale, width] of [["en", 1440], ["ar", 1440], ["en", 820], ["ar", 820], ["en", 390], ["ar", 390]] as const) {
+  test(`the operators' workspace list shows plans and numbers in ${locale} at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/iframe.html?id=product-platform-operations--${locale === "ar" ? "arabic" : "light"}&viewMode=story&globals=a11y.manual:!true`);
+    const list = page.locator("section#tenants");
+    const row = (name: string) => list.getByRole("row").filter({ hasText: name });
+    await expect(row("Northstar Group")).toContainText(locale === "ar" ? "القياسية" : "Standard");
+    await expect(row("Northstar Group")).toContainText(locale === "ar" ? "٣ أرقام" : "3 numbers");
+    await expect(row("Palm Studio")).toContainText(locale === "ar" ? "رقم واحد" : "1 number");
+    // A workspace without a plan shows nothing in its place.
+    await expect(row("Palm Studio").locator("td").nth(1)).toBeEmpty();
+    const overflow = await list.evaluate((section) => [section, ...section.querySelectorAll("*")]
+      .filter((element) => element.scrollWidth > element.clientWidth + 1 && getComputedStyle(element).overflowX !== "visible" && element.clientWidth > 1)
+      .map((element) => element.className));
+    expect(overflow).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    const accessibility = await (await axeOnReady(page, "section#tenants")).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(accessibility.violations).toEqual([]);
+    const body = await page.screenshot({ path: testInfo.outputPath(`workspaces-${locale}-${width}.png`) });
+    await testInfo.attach(`operator-workspaces-${locale}-${width}`, { body, contentType: "image/png" });
+  });
+}
+
 for (const [locale, width] of [["en", 1440], ["ar", 1440], ["en", 390], ["ar", 390]] as const) {
   test(`the operators' audit log filters, pages and exports in ${locale} at ${width}px`, async ({ page }, testInfo) => {
     const messages = getMessages(locale);
