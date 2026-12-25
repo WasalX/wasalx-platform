@@ -1273,6 +1273,7 @@ function TenantWasalXApp({
                 }
                 canToggle={canConfigure}
                 canConfigure={canConfigure}
+                execute={executeWorkspace}
                 mutationHeaders={mutationHeaders}
                 onSaved={() => {
                   showToast({ message: t("tenant.groups.saved"), tone: "success" });

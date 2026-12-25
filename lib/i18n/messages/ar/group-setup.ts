@@ -26,6 +26,13 @@ export const arabicGroupSetupMessages = {
   "groupSetup.when.openRules": "فتح القواعد",
   "groupSetup.case.title": "افتح حالة لـ",
   "groupSetup.tell.title": "أخبر المجموعة",
+  "groupSetup.about.title": "عن هذه المجموعة",
+  "groupSetup.about.owner": "مسؤول المجموعة",
+  "groupSetup.about.noOwner": "بلا مسؤول",
+  "groupSetup.about.note": "ملاحظة للفريق",
+  "groupSetup.about.failed": "لم يُحفظ المسؤول والوسوم والملاحظة.",
+  "groupSetup.about.changed":
+    "غيّر شخص آخر هذه التفاصيل أيضًا. راجعها ثم احفظ مرة أخرى.",
   "groupSetup.more": "إعدادات إضافية",
   "groupSetup.sync": "مزامنة الفرق",
   "groupSetup.hours.title": "خارج دوام الفريق",

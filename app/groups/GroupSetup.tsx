@@ -46,8 +46,10 @@ import {
   type RuleSetVersion,
   type ZammadRoutingCatalog,
 } from "./model";
+import { GroupAboutFields, useGroupAbout } from "./GroupAbout";
 import { RoutingCatalogSelect } from "./RoutingCatalogSelect";
 import { TryMessage } from "./TryMessage";
+import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import styles from "./GroupSetup.module.css";
 
 const NativeRoutingSync = lazy(async () => ({
@@ -64,6 +66,7 @@ export function GroupConfigurationDrawer({
   inviteResetIntents,
   close,
   canConfigure,
+  execute,
   mutationHeaders,
   onSaved,
 }: {
@@ -75,6 +78,7 @@ export function GroupConfigurationDrawer({
   inviteResetIntents: RefObject<Map<string, string>>;
   close: () => void;
   canConfigure: boolean;
+  execute: WorkspaceExecutor;
   mutationHeaders: Record<string, string>;
   onSaved: () => void;
 }) {
@@ -112,6 +116,8 @@ export function GroupConfigurationDrawer({
   const [grantType, setGrantType] = useState<"USER" | "TEAM">("TEAM");
   const [grantSubject, setGrantSubject] = useState("");
   const [grantPending, setGrantPending] = useState(false);
+  const about = useGroupAbout(groupId, mutationHeaders);
+  const receiveAbout = about.receive;
   const historySaveKey = useRef<string | null>(null);
   const bindingSaveIntent = useRef<{ fingerprint: string; key: string } | null>(
     null,
@@ -236,6 +242,7 @@ export function GroupConfigurationDrawer({
         setHistory(next as GroupHistoryDetail);
         setHistoryForm(nextForm);
         setSavedHistoryForm(nextForm);
+        receiveAbout(next.details);
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError")
           return;
@@ -246,7 +253,7 @@ export function GroupConfigurationDrawer({
         if (!background) setHistoryLoading(false);
       }
     },
-    [groupId, t],
+    [groupId, receiveAbout, t],
   );
 
   useEffect(() => {
@@ -298,7 +305,7 @@ export function GroupConfigurationDrawer({
     savedHistoryForm &&
     JSON.stringify(historyForm) !== JSON.stringify(savedHistoryForm),
   );
-  const dirty = bindingDirty || historyDirty;
+  const dirty = bindingDirty || historyDirty || about.dirty;
   useVisibleRefresh((signal) => loadCatalog(signal, true));
   useVisibleRefresh(
     (signal) => loadHistory(true, signal),
@@ -783,12 +790,13 @@ export function GroupConfigurationDrawer({
   };
 
   // One Save for the panel. The two records keep their own revisions, so a conflict in one never hides the other.
-  const busySaving = saving || historySaving;
+  const busySaving = saving || historySaving || about.saving;
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSave) return;
     if (bindingDirty && !(await saveBinding())) return;
     if (historyDirty) await saveHistory();
+    if (about.dirty && !(await about.save())) setTab("cases");
   };
 
   const moveTab = (event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -1263,6 +1271,20 @@ export function GroupConfigurationDrawer({
                           </label>
                         </div>
                       </Step>
+                      {about.form ? (
+                        <Step
+                          icon="groups"
+                          hue="sky"
+                          title={t("groupSetup.about.title")}
+                          id="group-about"
+                        >
+                          <GroupAboutFields
+                            about={about}
+                            canEdit={canConfigure}
+                            execute={execute}
+                          />
+                        </Step>
+                      ) : null}
                     </div>
                     <TryMessage
                       key={form.ruleSetId}
@@ -2120,7 +2142,7 @@ export function GroupConfigurationDrawer({
                   : t(
                       dirty
                         ? "tenant.group.configuration.footer.unsaved"
-                        : saveSuccess || historyNotice
+                        : saveSuccess || historyNotice || about.done
                           ? "tenant.group.configuration.footer.saved"
                           : "tenant.group.configuration.footer.clean",
                     )}

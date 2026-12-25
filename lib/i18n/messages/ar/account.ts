@@ -128,6 +128,8 @@ export const arabicAccountMessages = {
     "منح شخصًا الوصول إلى سجل مجموعة",
   "auditLog.action.group_workspace.access_revoked":
     "أزال الوصول إلى سجل مجموعة",
+  "auditLog.action.group_workspace.details_updated":
+    "غيّر مسؤول مجموعة أو وسومها أو ملاحظتها",
   "auditLog.action.rule_set.created": "أنشأ قاعدة",
   "auditLog.action.rule_set.cloned": "نسخ قاعدة",
   "auditLog.action.rule_set.activated": "نشر قاعدة",
@@ -147,7 +149,8 @@ export const arabicAccountMessages = {
   "auditLog.action.developer.webhook_created": "أضاف إشعارًا آليًا",
   "auditLog.action.developer.webhook_updated": "غيّر إشعارًا آليًا",
   "auditLog.action.developer.webhook_deleted": "حذف إشعارًا آليًا",
-  "auditLog.action.developer.webhook_secret_replaced": "استبدل سر توقيع إشعار آلي",
+  "auditLog.action.developer.webhook_secret_replaced":
+    "استبدل سر توقيع إشعار آلي",
   "auditLog.action.developer.webhook_event_resent": "أعاد إرسال حدث إشعار آلي",
   "auditLog.action.review.resolved": "أنهى مراجعة",
   "auditLog.action.review.discarded": "أغلق مراجعة دون إجراء",

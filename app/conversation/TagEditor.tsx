@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { ConversationTagsResult, TagRow } from "../../lib/tags-contract";
 import { Tag, hueFor } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
@@ -31,10 +38,6 @@ export function TagEditor({
   ticketId: string;
   updatedAt: string;
 }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const pickerId = useId();
   const saver = useConversationSave<TagsInput, ConversationTagsResult>({
     operation: "CONVERSATION_TAGS_SAVE",
     ticketId,
@@ -47,16 +50,56 @@ export function TagEditor({
     saver.pending?.tags ??
     (confirmed && updatedAt < confirmed.updated_at ? confirmed.tags : tags);
   const context = { execute, onSaved: onChanged };
+  return (
+    <TagField
+      canEdit={canEdit}
+      disabled={disabled}
+      execute={execute}
+      locked={saver.status === "unknown"}
+      onChange={(next) => void saver.save(context, { tags: next })}
+      tags={shown}
+    >
+      <SaveNotice
+        onCheck={() => saver.check(context, canEdit)}
+        status={saver.status}
+      />
+    </TagField>
+  );
+}
+
+/** The tags of a conversation or a group, with the picker that changes them. */
+export function TagField({
+  canEdit,
+  children,
+  disabled,
+  execute,
+  locked = false,
+  onChange,
+  tags,
+}: {
+  canEdit: boolean;
+  children?: ReactNode;
+  disabled: boolean;
+  execute: WorkspaceExecutor;
+  /** The picker stays readable, but nothing can be chosen. */
+  locked?: boolean;
+  onChange: (tags: string[]) => void;
+  tags: readonly string[];
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pickerId = useId();
   const close = useCallback(() => {
     setOpen(false);
     trigger.current?.focus();
   }, []);
 
-  if (!canEdit && !shown.length) return null;
+  if (!canEdit && !tags.length) return null;
   return (
     <section aria-label={t("details.tags")} className={styles.tags}>
       <div className={styles.tagLine}>
-        {shown.map((name) => (
+        {tags.map((name) => (
           <Tag hue={hueFor(name)} key={name}>
             {name}
           </Tag>
@@ -80,23 +123,20 @@ export function TagEditor({
       {canEdit && open ? (
         <TagPicker
           close={close}
-          disabled={disabled || saver.status === "unknown"}
+          disabled={disabled || locked}
           execute={execute}
           id={pickerId}
           onToggle={(name) =>
-            void saver.save(context, {
-              tags: shown.includes(name)
-                ? shown.filter((tag) => tag !== name)
-                : [...shown, name],
-            })
+            onChange(
+              tags.includes(name)
+                ? tags.filter((tag) => tag !== name)
+                : [...tags, name],
+            )
           }
-          selected={shown}
+          selected={tags}
         />
       ) : null}
-      <SaveNotice
-        onCheck={() => saver.check(context, canEdit)}
-        status={saver.status}
-      />
+      {children}
     </section>
   );
 }
@@ -148,6 +188,8 @@ function TagPicker({
     const element = root.current;
     // Listens on the element itself, so Escape closes the picker before the dialog around it.
     const escape = (event: KeyboardEvent) => {
+      // Searching must not send a form around the picker.
+      if (event.key === "Enter") event.preventDefault();
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
@@ -158,9 +200,15 @@ function TagPicker({
   }, [close]);
 
   const wanted = query.trim().toLocaleLowerCase(locale);
-  const matches = rows?.filter((row) =>
-    row.name.toLocaleLowerCase(locale).includes(wanted),
+  // A tag that is no longer in the catalog stays listed while it is selected, so it can be removed.
+  const missing = selected.filter(
+    (name) => !rows?.some((row) => row.name === name),
   );
+  const matches = rows
+    ? [...missing, ...rows.map((row) => row.name)].filter((name) =>
+        name.toLocaleLowerCase(locale).includes(wanted),
+      )
+    : null;
   return (
     <div className={styles.picker} id={id} ref={root}>
       <input
@@ -189,16 +237,16 @@ function TagPicker({
         </p>
       ) : matches.length ? (
         <ul>
-          {matches.map((row) => (
-            <li key={row.id}>
+          {matches.map((name) => (
+            <li key={name}>
               <label>
                 <input
-                  checked={selected.includes(row.name)}
+                  checked={selected.includes(name)}
                   disabled={disabled}
-                  onChange={() => onToggle(row.name)}
+                  onChange={() => onToggle(name)}
                   type="checkbox"
                 />
-                <Tag hue={hueFor(row.name)}>{row.name}</Tag>
+                <Tag hue={hueFor(name)}>{name}</Tag>
               </label>
             </li>
           ))}

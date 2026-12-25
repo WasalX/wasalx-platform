@@ -74,6 +74,20 @@
   overflow-wrap: anywhere;
 }
 
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--wx-space-2);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .facts {
   display: flex;
   flex-direction: column;

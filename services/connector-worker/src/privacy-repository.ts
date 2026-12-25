@@ -574,6 +574,15 @@ export class PrivacyRepository {
               ORDER BY synchronized_at,whatsapp_group_id,external_participant_id`,
             identityParameters, tooLarge("many group participants"))
         : [];
+      const groupDetails = job.scopeType === "TENANT"
+        ? await rows("groupDetails", ["whatsapp_group_id"],
+            `SELECT detail.whatsapp_group_id,COALESCE(whatsapp_group.wasalx_name,whatsapp_group.display_name) AS group_name,
+                    detail.owner_user_id,detail.tags,detail.note,detail.updated_at
+               FROM group_details detail JOIN whatsapp_groups whatsapp_group
+                 ON whatsapp_group.tenant_id=detail.tenant_id AND whatsapp_group.id=detail.whatsapp_group_id
+              WHERE detail.tenant_id=$1 ORDER BY detail.whatsapp_group_id`,
+            [job.tenantId], tooLarge("many groups"))
+        : [];
       const metaDirectAliases=await rows("metaDirectAliases",["id"],`
         SELECT alias.id,alias.connection_id,alias.participant_identity_id,alias.provider_session_id,alias.phone_number_id,
           alias.waba_id,alias.kind,alias.value,alias.state,alias.revision,alias.source_event_id,alias.source_payload_sha256,alias.created_at,alias.account_transition_id,alias.predecessor_alias_id,
@@ -659,7 +668,7 @@ export class PrivacyRepository {
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
-      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
@@ -986,6 +995,8 @@ export class PrivacyRepository {
               WHERE target.tenant_id=$1 AND target.job_id=$4
             ) END))`,[job.tenantId,job.scopeType,job.scopeValue,job.id]);
       }
+      if (job.jobType === "DELETE" && job.scopeType === "TENANT")
+        await client.query("DELETE FROM group_details WHERE tenant_id=$1", [job.tenantId]);
       let participantIdentities = 0;
       let metaDirectAliases = 0;
       let metaDirectIdentityEvents = 0;

@@ -9,6 +9,7 @@ import { GroupConfigurationDrawer } from "./groups/GroupSetup";
 import { GROUP_ACTIVATION_COPY, groupActivationCodes, groupDestination, groupHasRule, groupHasTeam, groupNeedsSetup, type ZammadRoutingCatalog } from "./groups/model";
 import styles from "./groups/Groups.module.css";
 import { useI18n } from "./I18nProvider";
+import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence } from "../lib/operator-ui.ts";
 import { isAbortError } from "../lib/bot-conversations";
@@ -28,6 +29,7 @@ export function Groups({
   canToggle,
   canConfigure,
   canManageInvites,
+  execute,
   mutationHeaders,
   onSaved,
   reload,
@@ -42,6 +44,7 @@ export function Groups({
   canToggle: boolean;
   canConfigure: boolean;
   canManageInvites: boolean;
+  execute: WorkspaceExecutor;
   mutationHeaders: Record<string, string>;
   onSaved: () => void;
   reload: () => void;
@@ -395,6 +398,7 @@ export function Groups({
           inviteResetIntents={inviteResetIntents}
           close={() => { setSetup(null); if (start?.group === setup.groupId) startClosed?.(); }}
           canConfigure={canConfigure}
+          execute={execute}
           mutationHeaders={mutationHeaders}
           onSaved={onSaved}
         />
