@@ -29,6 +29,7 @@ import { arabicEmailSetupMessages } from "./email-setup.ts";
 import { arabicSecurityMessages } from "./security.ts";
 import { arabicEntryMessages } from "./entry.ts";
 import { arabicEventRulesMessages } from "./event-rules.ts";
+import { arabicConversationSetupMessages } from "./conversation-setup.ts";
 
 export const arabicMessages = {
   ...arabicCommonMessages,
@@ -60,4 +61,5 @@ export const arabicMessages = {
   ...arabicSecurityMessages,
   ...arabicEntryMessages,
   ...arabicEventRulesMessages,
+  ...arabicConversationSetupMessages,
 } as const satisfies DictionaryFor<typeof englishMessages>;
