@@ -4,6 +4,8 @@ import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
 import { arabicAutomationMessages } from "../lib/i18n/messages/ar/automation.ts";
+import { arabicEventRulesMessages } from "../lib/i18n/messages/ar/event-rules.ts";
+import { englishEventRulesMessages } from "../lib/i18n/messages/en/event-rules.ts";
 import { arabicCaseMessages } from "../lib/i18n/messages/ar/cases.ts";
 import { englishAutomationMessages } from "../lib/i18n/messages/en/automation.ts";
 import { englishCaseMessages } from "../lib/i18n/messages/en/cases.ts";
@@ -33,7 +35,7 @@ test("automation, routing, and case dictionaries have exact bilingual key parity
 });
 
 test("ticket event workflow and managed group copy retains Arabic text", () => {
-  const entries = Object.entries(arabicAutomationMessages).filter(([key]) => key.startsWith("ticketEvent.workspace."));
+  const entries = Object.entries({ ...arabicAutomationMessages, ...arabicEventRulesMessages }).filter(([key]) => key.startsWith("ticketEvent.workspace.") || (key.startsWith("eventRules.") && key !== "eventRules.step"));
   entries.push(["tenant.group.configuration.messages.workflowManaged", arabicTenantMessages["tenant.group.configuration.messages.workflowManaged"]]);
   for (const [key, value] of entries) {
     assert.match(value, /[\u0600-\u06ff]/u, key);
@@ -156,9 +158,9 @@ test("workflow counts use singular English and retain disabled and legacy states
     assert.equal(summary(null, locale, t), t("bot.keepOpen.existing"));
     assert.equal(summary({ keepOpenPolicy: { ...policy, humanReplyPauseMinutes: null } }, locale, t), t("bot.keepOpen.summaryNoReturn", { menu: t("bot.keepOpen.available"), resolution: t("bot.keepOpen.unavailable") }));
     for (const count of [0, 1, 2]) {
-      const preview = t("ticketEvent.preview.summary", { count, steps: count, skipped: count });
+      const preview = createTranslator(locale === "ar" ? arabicEventRulesMessages : englishEventRulesMessages)("eventRules.test.summary", { count, steps: count, skipped: count });
       assert.doesNotMatch(preview, /\{(?:count|steps|skipped)\}/u);
-      if (locale === "en") assert.equal(preview, `Actions planned: ${count}; steps: ${count}; messages skipped: ${count}.`);
+      if (locale === "en") assert.equal(preview, `Actions: ${count}. Steps: ${count}. Skipped messages: ${count}.`);
     }
   }
 });

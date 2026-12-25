@@ -1170,29 +1170,40 @@ export function registerTeamActionJourneys(
       await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
       const ticketWorkflows = page.locator("#bot-panel-ticket-events");
       await expect(ticketWorkflows).toBeVisible();
+      const rule = ticketWorkflows
+        .getByRole("listitem")
+        .filter({ hasText: ticketEventFlow.name });
       await expect(
-        ticketWorkflows.locator(".bot-version-list").getByRole("button", {
-          name: new RegExp(ticketEventFlow.name, "u"),
+        rule.getByText(t("eventRules.on"), { exact: true }),
+      ).toBeVisible();
+      await rule
+        .getByRole("button", { name: ticketEventFlow.name, exact: true })
+        .click();
+      await expect(
+        ticketWorkflows.getByRole("heading", {
+          name: ticketEventFlow.name,
+          exact: true,
         }),
-      ).toHaveAttribute("aria-pressed", "true");
-      await expect(
-        ticketWorkflows
-          .locator("section.panel.bot-flow-detail")
-          .getByRole("heading", { name: ticketEventFlow.name, exact: true }),
       ).toBeVisible();
       await expect(
         ticketWorkflows.getByRole("region", {
-          name: t("ticketEvent.preview.title"),
+          name: t("eventRules.test"),
           exact: true,
         }),
       ).toBeVisible();
       const ticketBindings = ticketWorkflows.getByRole("region", {
-        name: t("ticketEvent.workspace.bindings"),
+        name: t("eventRules.groups"),
         exact: true,
       });
       await expect(
+        ticketBindings.getByText(t("eventRules.groups.all"), { exact: true }),
+      ).toBeVisible();
+      await ticketBindings
+        .getByRole("button", { name: t("eventRules.groups.change") })
+        .click();
+      await expect(
         ticketBindings.getByRole("combobox", {
-          name: t("ticketEvent.workspace.mode"),
+          name: t("eventRules.groups.mode"),
           exact: true,
         }),
       ).toHaveValue("CUSTOM");
@@ -1207,9 +1218,10 @@ export function registerTeamActionJourneys(
       await capture(
         "tenant-ticket-workflows",
         "surface",
-        ticketWorkflows
-          .locator("section.panel.bot-flow-detail")
-          .getByRole("heading", { name: ticketEventFlow.name, exact: true }),
+        ticketWorkflows.getByRole("heading", {
+          name: ticketEventFlow.name,
+          exact: true,
+        }),
       );
     });
   }

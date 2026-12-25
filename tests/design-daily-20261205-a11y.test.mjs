@@ -71,29 +71,25 @@ test("deletionForm scopes touch height to coarse pointers", async () => {
   );
 });
 
-test("TicketEventEditor uses desktop and coarse sizing", async () => {
-  const css = await read("app/TicketEventEditor.css");
+test("event rules use token sizes and coarse touch targets", async () => {
+  const css = await read("app/event-rules/EventRules.module.css");
   assert.doesNotMatch(css, /min-block-size:\s*3rem/u);
-  assert.doesNotMatch(css, /font-size:\s*var\(--wx-font-size-4\)/u);
   assert.match(
     css,
-    /\.ticket-event-editor :is\(input,select,textarea\)\{[^}]*font-size:var\(--wx-font-size-3\)[;}]/u,
+    /\.workspace :is\(input:not\(\[type="checkbox"\]\),select\)\{[^}]*block-size:var\(--wx-control-height-touch\);[^}]*padding:0 var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)[;}]/u,
+  );
+  assert.match(css, /\.message\{[^}]*font-size:var\(--wx-font-size-3\)[;}]/u);
+  assert.match(
+    css,
+    /\.disclosure summary\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
   );
   assert.match(
     css,
-    /\.ticket-event-editor :is\(input:not\(\[type="checkbox"\],\[type="radio"\],\[type="file"\]\),select\)\{[^}]*block-size:var\(--wx-control-height\);[^}]*padding-block:0[;}]/u,
+    /\.check\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
   );
   assert.match(
     css,
-    /\.ticket-event-editor :is\(button,summary\)\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
-  );
-  assert.match(
-    css,
-    /\.ticket-event-editor label\.ticket-event-check\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
-  );
-  assert.match(
-    css,
-    /@media\(any-pointer:coarse\)\{[\s\S]*min-block-size:44px[;}][\s\S]*\}/u,
+    /@media\(any-pointer:coarse\)\{\.back,\.link,\.check,\.choiceList button,\.disclosure summary\{min-block-size:var\(--wx-control-height-touch\)\}\}/u,
   );
 });
 
@@ -188,10 +184,10 @@ test("Inbox renders empty-list access/load alerts inside the list pane without s
 test("TicketEventEditor localizes step-index dropdown labels with formatNumber (#214)", async () => {
   const editor = await read("app/TicketEventEditor.tsx");
   assert.match(editor, /import \{ formatNumber \} from "\.\.\/lib\/i18n\/format\.ts";/u);
-  assert.doesNotMatch(editor, /t\("ticketEvent\.stepLabel", \{ number: index \+ 1,/u);
+  assert.doesNotMatch(editor, /t\("eventRules\.step", \{\s*number: index \+ 1,/u);
   assert.match(
     editor,
-    /t\("ticketEvent\.stepLabel", \{ number: formatNumber\(index \+ 1, locale\), type: t\(`ticketEvent\.node\.\$\{node\.type\}`\) \}\)/u,
+    /t\("eventRules\.step", \{\s*number: formatNumber\(index \+ 1, locale\),\s*type: t\(`eventRules\.node\.\$\{node\.type\}`\),\s*\}\)/u,
   );
 });
 
