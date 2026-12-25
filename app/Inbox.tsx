@@ -20,7 +20,7 @@ import type {
   InboxTicket,
   InboxUpload,
 } from "../lib/inbox-contract";
-import { canTakeCase, NOBODY, parseInboxPending, statusOf } from "../lib/inbox-contract";
+import { canTakeCase, messageBodyLimit, NOBODY, parseInboxPending, statusOf } from "../lib/inbox-contract";
 import type { ConversationPage } from "../lib/conversations-contract";
 import {
   createLatestRequestFence,
@@ -269,6 +269,7 @@ export function Inbox({
   const internal = mode === "note";
   const draftKey = detail ? `${detail.id}:${mode}` : "";
   const draft = drafts[draftKey] ?? "";
+  const bodyLimit = messageBodyLimit(detail?.channel ?? "other", internal);
   const currentFiles = staged[draftKey]?.files ?? [];
   const outgoingHere = outgoing?.ticketId === detailId ? outgoing : null;
   const sendingThis = outgoingHere?.draftKey === draftKey;
@@ -1272,7 +1273,7 @@ export function Inbox({
     setNotice(null);
     setDrafts((current) => ({
       ...current,
-      [draftKey]: value.slice(0, 4096),
+      [draftKey]: value.slice(0, bodyLimit),
     }));
   };
   const insert = (text: string) => {
@@ -1301,7 +1302,9 @@ export function Inbox({
     setModes((current) => ({ ...current, [detail.id]: "reply" }));
     setDrafts((current) => ({
       ...current,
-      [key]: current[key]?.trim() ? current[key] : article.body.slice(0, 4096),
+      [key]: current[key]?.trim()
+        ? current[key]
+        : article.body.slice(0, messageBodyLimit(detail.channel, false)),
     }));
     window.requestAnimationFrame(() => field.current?.focus());
   };
@@ -1571,7 +1574,7 @@ export function Inbox({
       id="inbox-message"
       inputRef={field}
       label={t(internal ? "inbox.note" : "inbox.reply")}
-      maxLength={4096}
+      maxLength={bodyLimit}
       mode={mode}
       onChange={write}
       onModeChange={changeMode}
