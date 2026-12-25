@@ -317,8 +317,8 @@ export function registerConnectionListJourneys(
       ).toBeLessThanOrEqual(1);
       await capture(
         "connection-detail",
-        health,
         dialog.locator('[data-number-section="details"] dl'),
+        health,
       );
 
       // QR and pairing are one method choice: the chosen one shows the selected state.
