@@ -2,9 +2,19 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
+import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
+import { englishMessages } from "../lib/i18n/messages/en/index.ts";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
 const root = new URL("../", import.meta.url);
+function evaluateStatusViews(text) {
+  const parsed = ts.createSourceFile("MessageStatus.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const end = parsed.statements.findIndex((node) => ts.isFunctionDeclaration(node) && node.name?.text === "messageStatusView");
+  const body = parsed.statements.slice(0, end + 1).filter((node) => !ts.isImportDeclaration(node)).map((node) => node.getText(parsed)).join("\n");
+  const compiled = ts.transpileModule(body.replace(/^export /gmu, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  return new Function(`${compiled};return messageStatusView;`)();
+}
+
 const source = (path) => readFile(new URL(path, root), "utf8");
 
 test("automation and routing use bounded catalogs with on-demand details", async () => {
@@ -81,27 +91,42 @@ test("delivery rows and details render only projected hold metadata", async () =
   }
 });
 
-test("each delivery note shares its badge's tone (#819)", async () => {
-  const [ui, deliveries, css] = await Promise.all([
+test("each delivery note shares its status tag's color (#819)", async () => {
+  const [ui, status, css] = await Promise.all([
     source("app/tenant-ui.tsx"),
-    source("app/Deliveries.tsx"),
-    source("app/globals.css"),
+    source("app/MessageStatus.tsx"),
+    source("app/Deliveries.module.css"),
   ]);
-  const parsed = ts.createSourceFile("tenant-ui.tsx", ui, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const helpers = ["statusPresentation", "deliveryNoteClass"].map((name) =>
-    parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name));
-  assert.ok(helpers.every(Boolean), "the note tone comes from the badge's statusPresentation");
-  const compiled = ts.transpileModule(helpers.map((node) => node.getText(parsed)).join("\n").replace(/^export /gmu, ""), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const [statusPresentation, deliveryNoteClass] = new Function(`${compiled};return [statusPresentation, deliveryNoteClass];`)();
-  const colour = (selector) => css.match(new RegExp(`\\${selector}\\{color:(var\\(--[a-z-]+\\))`, "u"))?.[1];
-  for (const state of ["QUEUED", "HELD", "SENDING", "SENT", "DELIVERED", "READ", "FAILED_RETRYABLE", "FAILED_TERMINAL", "OUTCOME_UNKNOWN", "UNRECOGNIZED"]) {
-    const tone = statusPresentation(state)[1];
-    assert.equal(deliveryNoteClass(state), `delivery-note delivery-note-${tone}`, state);
-    assert.equal(colour(`.delivery-note-${tone}`), colour(`.status-${tone}`), `${state} note and badge share the ${tone} colour`);
+  const views = evaluateStatusViews(status);
+  const expected = {
+    QUEUED: ["waiting", "amber"], HELD: ["waiting", "amber"], BLOCKED: ["waiting", "amber"],
+    CLAIMED: ["sending", "amber"], SENDING: ["sending", "amber"],
+    SENT: ["sent", "gray"], DELIVERED: ["delivered", "teal"], READ: ["read", "teal"],
+    FAILED_RETRYABLE: ["notSent", "coral"], FAILED_TERMINAL: ["notSent", "coral"],
+    OUTCOME_UNKNOWN: ["notConfirmed", "amber"], PRIVACY_CANCELLED: ["canceled", "gray"], UNRECOGNIZED: ["unknown", "gray"],
+  };
+  for (const [state, [label, hue]] of Object.entries(expected)) {
+    const view = views(state);
+    assert.deepEqual([view.label, view.hue], [`activity.status.${label}`, hue], state);
+    assert.equal(typeof englishMessages[view.label], "string", state);
+    assert.equal(typeof arabicMessages[view.label], "string", state);
   }
-  // Rows and the drawer give the note and the badge the same state.
-  assert.match(ui, /<small className=\{deliveryNoteClass\(row\.state\)\}>[\s\S]*?<Status value=\{row\.state\} \/>/u);
-  assert.match(deliveries, /<Status value=\{detail\.state\}\/>[\s\S]*?className=\{`connection-detail-operation-error \$\{deliveryNoteClass\(detail\.state\)\}`\}/u);
+  // The tag and the note read their color from the same view of the same state.
+  assert.match(status, /const \{ filled, hue, icon, label \} = messageStatusView\(state\);[\s\S]*?hue=\{hue\}/u);
+  assert.match(ui, /function DeliveryNote[\s\S]*?data-hue=\{messageStatusView\(state\)\.hue\}/u);
+  assert.match(css, /\.note \{[^}]*color: var\(--hue-text\)/u);
+  assert.match(ui, /<DeliveryNote state=\{row\.state\}>[\s\S]*?<MessageStatus state=\{row\.state\} \/>/u);
+});
+
+test("an unconfirmed message is never listed or announced as not sent", async () => {
+  const [deliveries, status] = await Promise.all([source("app/Deliveries.tsx"), source("app/MessageStatus.tsx")]);
+  const notSent = deliveries.match(/const NOT_SENT = new Set\((\[[^\]]+\])\)/u);
+  const waiting = deliveries.match(/const WAITING = new Set\((\[[^\]]+\])\)/u);
+  assert.ok(notSent && waiting);
+  assert.ok(!JSON.parse(notSent[1]).includes("OUTCOME_UNKNOWN"));
+  assert.ok(JSON.parse(waiting[1]).includes("OUTCOME_UNKNOWN"), "it stays in a filter every role can open");
+  assert.notEqual(evaluateStatusViews(status)("OUTCOME_UNKNOWN").label, evaluateStatusViews(status)("FAILED_TERMINAL").label);
+  assert.match(deliveries, /state === "OUTCOME_UNKNOWN" \? "activity\.banner\.notConfirmed"/u);
+  // Trying again from the message itself follows the list's rule: never for an unconfirmed or stopped message.
+  assert.match(deliveries, /const canTryAgain=Boolean\(detail\)&&canRetry&&!detail\?\.retry_stopped&&\(detail\?\.state==="FAILED_RETRYABLE"\|\|\(detail\?\.state==="FAILED_TERMINAL"&&detail\.manual_retry_allowed===true\)\);/u);
 });

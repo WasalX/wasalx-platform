@@ -56,8 +56,8 @@ test("portal strips internal ticket IDs and makes ticketless deliveries non-navi
   assert.doesNotMatch(portal, /directDestination|agentTicketView/u);
   assert.match(portal, /typeof delivery\.ticket_number === "string" \? delivery\.ticket_number : t\("tenant\.deliveries\.table\.noCase"\)/u);
   assert.match(portal, /tenant\.deliveries\.table\.noCase/u);
-  assert.match(english, /"tenant\.deliveries\.table\.noCase": "No support case"/u);
-  assert.match(arabic, /"tenant\.deliveries\.table\.noCase": "لا توجد حالة دعم"/u);
+  assert.match(english, /"tenant\.deliveries\.table\.noCase": "No case"/u);
+  assert.match(arabic, /"tenant\.deliveries\.table\.noCase": "لا توجد حالة"/u);
 });
 
 test("review API returns the same friendly ticket number used by failed deliveries", async () => {

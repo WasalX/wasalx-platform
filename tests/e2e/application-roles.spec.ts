@@ -135,14 +135,14 @@ installApplicationHooks();
     await page.keyboard.press("Escape");
     await expect(detach).toBeFocused();
     await open(page, "deliveries");
-    await page.getByRole("button", { name: "Needs attention" }).click();
+    await page.getByRole("button", { name: "Not sent" }).click();
     const retry = page
-      .getByRole("button", { name: "Retry", exact: true })
+      .getByRole("button", { name: "Try again", exact: true })
       .first();
     await expect(retry).toBeEnabled();
     await retry.click();
     await expect(page.getByRole("status")).toContainText(
-      "Delivery scheduled for another attempt.",
+      "Trying to send it again.",
     );
     await open(page, "team");
     await expect(page.getByText("Read-only access")).toBeVisible();
@@ -166,13 +166,13 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "deliveries");
     await expect(
-      page.getByRole("button", { name: "Operator review" }),
+      page.getByRole("button", { name: "To check" }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Retry", exact: true }),
+      page.getByRole("button", { name: "Try again", exact: true }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Reveal…" }).first(),
+      page.getByRole("button", { name: "Show…" }).first(),
     ).toBeVisible();
     await open(page, "groups");
     await expect(
@@ -192,23 +192,25 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "deliveries");
     await expect(
-      page.getByText("Message content redacted").first(),
+      page.getByText("Message hidden").first(),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Reveal…" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Show…" })).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Retry", exact: true }),
+      page.getByRole("button", { name: "Try again", exact: true }),
     ).toHaveCount(0);
-    await page.getByRole("button", { name: "Operator review" }).click();
-    await expect(page.getByText("Manual review queue")).toBeVisible();
+    await page.getByRole("button", { name: "To check" }).click();
+    await expect(
+      page.getByRole("button", { name: "To check" }),
+    ).toHaveAttribute("aria-pressed", "true");
     const identifierReview = page.getByRole("row", {
-      name: /Identifier limit exceeded/iu,
+      name: /Too many references in one message/iu,
     });
-    await identifierReview.getByRole("button", { name: "Review" }).click();
+    await identifierReview.getByRole("button", { name: "Check" }).click();
     const reviewDialog = page.getByRole("dialog", {
-      name: /Identifier limit exceeded/iu,
+      name: /Too many references in one message/iu,
     });
     await expect(reviewDialog).toBeVisible();
-    await expect(reviewDialog.getByText("Read-only review")).toBeVisible();
+    await expect(reviewDialog.getByText("You can look but not decide")).toBeVisible();
     await page.keyboard.press("Escape");
     await open(page, "settings");
     await page.getByRole("tab", { name: "Privacy & retention" }).click();

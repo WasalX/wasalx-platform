@@ -383,7 +383,7 @@ test("WasalXApp and Deliveries wire shared review summary fencing and fail-close
   assert.match(shell, /reviewsDenied=\{handleReviewsDenied\}/u);
   assert.match(shell, /return \(\) => \{ active = false; controller\.abort\(\);fence\.invalidate\(\) \};/u);
   assert.match(deliveries, /if \(reviewsDenied\) reviewsDenied\(\);/u);
-  assert.match(deliveries, /\{reviews&&!\(reviewError&&!reviews\.length\)\?<em>/u);
+  assert.match(deliveries, /reviewError && !reviews\?\.length \? 0 : openReviewCount \?\?/u);
 });
 
 function findElements(node: React.ReactNode, predicate: (el: React.ReactElement<ElementProps>) => boolean): React.ReactElement<ElementProps>[] {

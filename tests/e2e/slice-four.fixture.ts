@@ -602,15 +602,7 @@ export function registerSliceFourJourneys(
           await expect(times).toHaveCount(2);
           for (const time of await times.all()) {
             await expect(time).toHaveAttribute("title", expected);
-            if (locale === "en") {
-              await expect(time).toHaveText("30 minutes ago");
-            } else {
-              await expect(time).toHaveText(
-                new Intl.RelativeTimeFormat(languageTag(locale), {
-                  numeric: "auto",
-                }).format(-30, "minute"),
-              );
-            }
+            await expect(time).toHaveText(expected);
           }
         },
       );
@@ -960,10 +952,10 @@ export function registerSliceFourJourneys(
             })
             .click();
           await expect(
-            page.getByText(t("tenant.deliveries.review.title"), {
-              exact: true,
+            page.getByRole("button", {
+              name: t("tenant.deliveries.operatorReview"),
             }),
-          ).toBeVisible();
+          ).toHaveAttribute("aria-pressed", "true");
           const row = page.getByRole("row").filter({ hasText: group });
           const inspect = row.getByRole("button", {
             name: t("tenant.deliveries.review.review"),

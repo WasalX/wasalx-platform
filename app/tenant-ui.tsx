@@ -4,6 +4,9 @@ import { ModalDialog } from "./ModalDialog";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
+import { MessageStatus, messageStatusView } from "./MessageStatus";
+import { IconButton } from "./design-system/kit";
+import deliveryStyles from "./Deliveries.module.css";
 import { formatDateTime, formatDuration, formatNativeDateValue, formatPastRelativeTime, formatRelativeTime } from "../lib/i18n/format.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
 import { hasOpenModalDialog, isEditableShortcutTarget } from "./quick-jump-access.ts";
@@ -331,9 +334,13 @@ export function reviewState(value: unknown) {
   return REVIEW_STATE_KEYS.has(state) ? state : "unknown";
 }
 
-// A delivery note takes its badge's tone, so the two never disagree (#819).
-export function deliveryNoteClass(state: unknown) {
-  return `delivery-note delivery-note-${statusPresentation(state)[1]}`;
+// A note takes its status tag's color, so the two never disagree (#819).
+export function DeliveryNote({ state, children }: { state: unknown; children: React.ReactNode }) {
+  return <small className={`delivery-note ${deliveryStyles.note}`} data-hue={messageStatusView(state).hue}>{children}</small>;
+}
+
+export function deliveryDestination(row: RecordRow, t: TenantTranslator) {
+  return row.destination_kind === "DIRECT" ? t("activity.privateChat") : String(row.group_name);
 }
 
 export function deliveryRetriesAutomatically(value: unknown) {
@@ -368,6 +375,7 @@ export function DeliveryTable({
   openCase,
   canReadContent = false,
   mutationHeaders,
+  connectionName,
 }: {
   rows: RecordRow[];
   compact?: boolean;
@@ -378,6 +386,8 @@ export function DeliveryTable({
   openCase?: (ticket: string) => void;
   canReadContent?: boolean;
   mutationHeaders?: Record<string,string>;
+  /** The number a message was sent from, when the caller knows it. */
+  connectionName?: (row: RecordRow) => string | null;
 }) {
   const { t } = useI18n();
   const [revealId, setRevealId] = useState<string | null>(null);
@@ -428,13 +438,13 @@ export function DeliveryTable({
   return (
     <>
     <WideTable>
-      <table className="stacked-table delivery-table">
+      <table className={`stacked-table delivery-table ${deliveryStyles.messages}`}>
         <thead>
           <tr>
-            <th>{t("tenant.deliveries.table.case")}</th>
             <th>{t("tenant.deliveries.table.group")}</th>
             <th>{t("tenant.deliveries.table.message")}</th>
             <th>{t("tenant.deliveries.table.status")}</th>
+            <th>{t("tenant.deliveries.table.case")}</th>
             <th>{t("tenant.deliveries.table.updated")}</th>
             {!compact && <th><span className="sr-only">{t("cases.table.actions")}</span></th>}
           </tr>
@@ -443,24 +453,24 @@ export function DeliveryTable({
           {rows.map((row) => {
             const ticketNumber = typeof row.ticket_number === "string" && row.ticket_number ? row.ticket_number : null;
             const outcomeReviewId=safeNavigationTarget(typeof row.outcome_review_id==="string"?row.outcome_review_id:null,"review");
+            const sentFrom = connectionName?.(row);
             return <tr key={String(row.id)}>
               <td>
-                {ticketNumber ? openCase ? <button className="ticket" onClick={() => openCase(ticketNumber)} aria-label={t("tenant.deliveries.table.openCase", { reference: ticketNumber })}><bdi>{ticketNumber}</bdi></button> : <span className="ticket"><bdi>{ticketNumber}</bdi></span> : <span className="muted">{t("tenant.deliveries.table.noCase")}</span>}
-              </td>
-              <td>
-                <b><bdi>{String(row.group_name)}</bdi></b>
+                <b><bdi>{deliveryDestination(row, t)}</bdi></b>
+                {sentFrom ? <small><bdi>{sentFrom}</bdi></small> : null}
               </td>
               <td>
                 {canReadContent && revealed[String(row.id)] !== undefined ? <span className="revealed-message"><span className="excerpt"><bdi>{revealed[String(row.id)]!.body}</bdi></span><button className="text-button" onClick={() => hideRevealed(String(row.id))}>{t("tenant.deliveries.actions.hide")}</button></span> : <span className="redacted-message"><span className="excerpt">{t("tenant.deliveries.contentRedacted")}</span>{canReadContent && !compact && row.body_available === true && mutationHeaders ? <button className="text-button" onClick={() => { setRevealError(null); setRevealId(String(row.id)); }}>{t("tenant.deliveries.actions.revealEllipsis")}</button> : null}</span>}
                 {row.error_message ? (
-                  <small className={deliveryNoteClass(row.state)}>
+                  <DeliveryNote state={row.state}>
                     {t(deliveryRetriesAutomatically(row.state)?"tenant.deliveries.automaticRetry":"tenant.errors.deliveryReview")}
-                  </small>
+                  </DeliveryNote>
                 ) : null}
                 {row.hold_reason ? <DeliveryHoldSummary row={row}/> : null}
               </td>
+              <td><MessageStatus state={row.state} /></td>
               <td>
-                <Status value={row.state} />
+                {ticketNumber ? openCase ? <button className="ticket" onClick={() => openCase(ticketNumber)} aria-label={t("tenant.deliveries.table.openCase", { reference: ticketNumber })}><bdi>{ticketNumber}</bdi></button> : <span className="ticket"><bdi>{ticketNumber}</bdi></span> : <span className="muted">{t("tenant.deliveries.table.noCase")}</span>}
               </td>
               <td><RelativeTime value={row.updated_at} pastOnly/></td>
               {!compact && (
@@ -486,7 +496,7 @@ export function DeliveryTable({
                   ) : String(row.state) === "BLOCKED" ? (
                     <small>{t("tenant.deliveries.resolveEarlierPart")}</small>
                   ) : null}
-                  {inspect ? <button className="button small secondary" onClick={() => inspect(String(row.id))}>{t("tenant.deliveries.actions.inspect")}</button> : null}
+                  {inspect ? <IconButton className={deliveryStyles.open} icon="chevronend" label={t("tenant.deliveries.actions.inspect")} onClick={() => inspect(String(row.id))}/> : null}
                   </div>
                 </td>
               )}
@@ -495,7 +505,7 @@ export function DeliveryTable({
         </tbody>
       </table>
     </WideTable>
-    {canReadContent && revealId ? <ModalDialog close={() => setRevealId(null)} className="modal-backdrop" aria-labelledby="reveal-message-title"><div className="modal reveal-message-dialog"><div className="modal-head"><div><span className="eyebrow">{t("tenant.deliveries.reveal.eyebrow")}</span><h2 id="reveal-message-title">{t("tenant.deliveries.reveal.title")}</h2><p>{t("tenant.deliveries.reveal.body")}</p></div><button aria-label={t("tenant.deliveries.reveal.cancelLabel")} onClick={() => setRevealId(null)}>×</button></div>{revealError ? <div className="settings-feedback error" role="alert"><span>!</span><p>{revealError}</p></div> : null}<div className="audit-export-note"><span>i</span><p><b>{t("tenant.deliveries.reveal.investigationOnly")}</b><small>{t("tenant.deliveries.reveal.hideSoon")}</small></p></div><div className="modal-actions"><button className="button secondary" disabled={revealing} onClick={() => setRevealId(null)}>{t("tenant.deliveries.actions.cancel")}</button><button className="button primary" disabled={revealing} onClick={() => void reveal()}>{t(revealing ? "tenant.deliveries.actions.revealing" : "tenant.deliveries.actions.revealAndAudit")}</button></div></div></ModalDialog> : null}
+    {canReadContent && revealId ? <ModalDialog close={() => setRevealId(null)} className="modal-backdrop" aria-labelledby="reveal-message-title"><div className="modal reveal-message-dialog"><div className="modal-head"><div><h2 id="reveal-message-title">{t("tenant.deliveries.reveal.title")}</h2><p>{t("tenant.deliveries.reveal.body")}</p></div><button aria-label={t("tenant.deliveries.reveal.cancelLabel")} onClick={() => setRevealId(null)}>×</button></div>{revealError ? <div className="settings-feedback error" role="alert"><span>!</span><p>{revealError}</p></div> : null}<div className="modal-actions"><button className="button secondary" disabled={revealing} onClick={() => setRevealId(null)}>{t("tenant.deliveries.actions.cancel")}</button><button className="button primary" disabled={revealing} onClick={() => void reveal()}>{t(revealing ? "tenant.deliveries.actions.revealing" : "tenant.deliveries.actions.revealAndAudit")}</button></div></div></ModalDialog> : null}
     </>
   );
 }

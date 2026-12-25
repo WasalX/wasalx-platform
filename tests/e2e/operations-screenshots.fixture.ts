@@ -139,7 +139,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
         const longContext = "Escalations-9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
         if (screen.area === "message-delivery") {
           // The added item is open, so it joins the first page of the full and open lists, and the open count from the
-          // summary counts it too: the Operator review count and the open items listed stay equal.
+          // summary counts it too: the To check count and the open items listed stay equal.
           await page.route(
             (url) =>
               url.pathname === "/api/reviews" &&
@@ -201,7 +201,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
                     const style = getComputedStyle(row);
                     const box = row.getBoundingClientRect();
                     const badge = row
-                      .querySelector("td:nth-child(4) .status")!
+                      .querySelector("td:nth-child(3) .message-status")!
                       .getBoundingClientRect();
                     return style.direction === "rtl"
                       ? badge.left - box.left - parseFloat(style.paddingLeft)
@@ -223,7 +223,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
                   return (
                     note &&
                     getComputedStyle(note).color !==
-                      getComputedStyle(row.querySelector(".status")!).color
+                      getComputedStyle(row.querySelector(".message-status")!).color
                   );
                 }).length,
               );
@@ -257,7 +257,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             expect(clippedExcerpts).toBe(0);
             // Filter tabs (label and count) and relative times stay on one line and inside their own box.
             const layout = await readStableLayout(page, () => page
-              .locator(".tabs button, .delivery-table time")
+              .locator(".delivery-table time, [role=group] button[aria-pressed]")
               .evaluateAll((elements) => {
                 const rectangle = ({ x, y, width, height }: DOMRect) => ({
                   x,
@@ -334,7 +334,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
         await capture("list", screen.listReady(page));
         if (screen.area === "message-delivery") {
           // The operator review queue keeps each item's status and Review action on screen; at 390 px each item is a card (#1458).
-          const workspace = page.getByRole("group", { name: messages["tenant.deliveries.workspaceLabel"], exact: true });
+          const workspace = page.getByRole("group", { name: messages["tenant.deliveries.filterLabel"], exact: true });
           // The review button's name ends in its open-item count, so match the label as a substring.
           const modeButton = (label: string) => workspace.getByRole("button", { name: label });
           await modeButton(messages["tenant.deliveries.operatorReview"]).click();
@@ -351,7 +351,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           await expectFreeTextCells(page, page.locator(".review-table tbody td:nth-child(2) > b"), "message-delivery-review context");
           await expectTokenLineSpacing(reviewRow.locator("td:nth-child(2) > b"), "message-delivery-review long context");
           await capture("review", reviewRow);
-          await modeButton(messages["tenant.deliveries.messageDelivery"]).click();
+          await modeButton(messages["tenant.deliveries.filters.all"]).click();
           await expect(deliveryRow(page)).toBeVisible();
         }
         if (screen.area === "client-routing") {
@@ -460,24 +460,17 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
         }
         if (screen.area === "message-delivery") {
           await expectInlineBadgeDots(page);
-          // Count and scope chips share the status badge's text size and shape.
-          const chips = await page.getByRole("dialog", { name: messages["tenant.deliveries.detail.title"], exact: true }).evaluate((dialog) => {
-            const look = (selector: string) => {
-              const style = getComputedStyle(dialog.querySelector(selector)!);
-              return [style.fontSize, style.fontWeight, style.borderStartStartRadius, style.paddingInlineStart].join(" ");
-            };
-            return { status: look(".receipt-event .status"), scope: look(".receipt-event .tag"), count: look(".connection-detail-section-head > .tag") };
-          });
-          expect(chips.scope).toBe(chips.status);
-          expect(chips.count).toBe(chips.status);
-          // The description wraps instead of ending in an ellipsis, and the count chip stays on one line (#819).
+          // Every recorded event keeps its name, its time and its scope note inside the drawer, and each time on one line.
           const drawer = page.getByRole("dialog", { name: messages["tenant.deliveries.detail.title"], exact: true });
-          expect(await drawer.locator(".group-drawer-head p").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
-          expect(await drawer.locator(".connection-detail-section-head > .tag").evaluate((element) => {
+          const events = drawer.locator(".message-timeline li");
+          expect(await events.count()).toBeGreaterThan(1);
+          await expect(events.filter({ hasText: messages["tenant.deliveries.detail.observedBody"] }).first()).toBeVisible();
+          expect(await events.evaluateAll((items) => items.filter((item) => item.scrollWidth > item.clientWidth + 1).length)).toBe(0);
+          expect(await events.locator("time").evaluateAll((times) => times.filter((time) => {
             const range = document.createRange();
-            range.selectNodeContents(element);
-            return new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size;
-          })).toBe(1);
+            range.selectNodeContents(time);
+            return new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size !== 1;
+          }).length)).toBe(0);
         }
       });
     }

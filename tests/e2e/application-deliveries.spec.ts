@@ -101,36 +101,38 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
 
     await open(page, "deliveries");
-    await page.getByRole("button", { name: "Inspect" }).first().click();
+    await page.getByRole("button", { name: "Open message" }).first().click();
     const deliveryDialog = page.getByRole("dialog", {
-      name: "Delivery timeline",
+      name: "Message details",
     });
     await expect(
-      deliveryDialog.getByRole("heading", { name: "Delivery timeline" }),
+      deliveryDialog.getByRole("heading", { name: "Message details" }),
     ).toBeVisible();
     await expect(
-      deliveryDialog.getByRole("heading", { name: "Current delivery state" }),
+      deliveryDialog.getByRole("heading", { name: "Details" }),
     ).toBeVisible();
     await deliveryDialog
-      .getByRole("button", { name: "Close delivery details" })
+      .getByRole("button", { name: "Close message details" })
       .click();
-    await page.getByRole("button", { name: "Operator review" }).click();
-    await expect(page.getByText("Manual review queue")).toBeVisible();
+    await page.getByRole("button", { name: "To check" }).click();
+    await expect(
+      page.getByRole("button", { name: "To check" }),
+    ).toHaveAttribute("aria-pressed", "true");
     const identifierReview = page.getByRole("row", {
-      name: /Identifier limit exceeded/iu,
+      name: /Too many references in one message/iu,
     });
-    await identifierReview.getByRole("button", { name: "Review" }).click();
+    await identifierReview.getByRole("button", { name: "Check" }).click();
     const reviewDialog = page.getByRole("dialog", {
-      name: /Identifier limit exceeded/iu,
+      name: /Too many references in one message/iu,
     });
     await expect(reviewDialog).toBeVisible();
     await expect(
       reviewDialog.getByRole("heading", {
-        name: /Identifier limit exceeded/iu,
+        name: /Too many references in one message/iu,
       }),
     ).toBeVisible();
     await reviewDialog
-      .getByRole("button", { name: "Close review item" })
+      .getByRole("button", { name: "Close" })
       .click();
   },
 );
@@ -140,8 +142,8 @@ installApplicationHooks();
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     for (const [state, heading] of [
-      ["RESOLVED", "Review resolved"],
-      ["DISCARDED", "Review dismissed"],
+      ["RESOLVED", "Checked"],
+      ["DISCARDED", "Dismissed"],
     ]) {
       const review = {
         id: "33333333-3333-4333-8333-333333333333",
@@ -161,29 +163,29 @@ installApplicationHooks();
       );
       await open(page, "deliveries");
       await page
-        .getByRole("button", { name: "Operator review", exact: true })
+        .getByRole("button", { name: /^To check/u })
         .click();
       await page
         .getByRole("row")
         .filter({ hasText: heading })
-        .getByRole("button", { name: "Review", exact: true })
+        .getByRole("button", { name: "Check", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: heading, exact: true });
       await expect(dialog).toBeVisible();
       await expect(
         dialog.getByText(
-          "This review is closed. Original reason: Delivery outcome unknown.",
+          "Nothing left to do. It was: Was this message sent?",
           { exact: true },
         ),
       ).toBeVisible();
       await expect(
         dialog.getByRole("button", {
-          name: "I verified delivery",
+          name: "It was sent",
           exact: true,
         }),
       ).toHaveCount(0);
       await dialog
-        .getByRole("button", { name: "Close review item", exact: true })
+        .getByRole("button", { name: "Close", exact: true })
         .click();
       await page.unroute("**/api/reviews");
       await page.unroute(`**/api/reviews/${review.id}`);
@@ -200,16 +202,16 @@ installApplicationHooks();
     ]);
     for (const item of [
       {
-        reason: "Delivery outcome unknown",
-        action: "I verified — record as sent",
+        reason: "Was this message sent?",
+        action: "It was sent",
         title: "Record this message as sent?",
         code: "DELIVERY_CONFIRMED_SENT",
         confirmation: "SENT",
       },
       {
-        reason: "External action outcome unknown",
-        action: "I verified — record as completed",
-        title: "Record this action as completed?",
+        reason: "Was this action done?",
+        action: "It was done",
+        title: "Record this action as done?",
         code: "ACTION_ALREADY_COMPLETED",
         confirmation: undefined,
       },
@@ -238,12 +240,12 @@ installApplicationHooks();
       });
       await open(page, "deliveries");
       await page
-        .getByRole("button", { name: "Operator review", exact: true })
+        .getByRole("button", { name: /^To check/u })
         .click();
       await page
         .getByRole("row")
         .filter({ hasText: item.reason })
-        .getByRole("button", { name: "Review", exact: true })
+        .getByRole("button", { name: "Check", exact: true })
         .click();
       const reviewDialog = page.getByRole("dialog", {
         name: item.reason,
@@ -275,7 +277,7 @@ installApplicationHooks();
       await confirm.click();
       await expect.poll(() => requests.length).toBe(1);
       await expect(
-        confirmation.getByRole("button", { name: "Recording…", exact: true }),
+        confirmation.getByRole("button", { name: "Saving…", exact: true }),
       ).toBeDisabled();
       expect(requests[0].body).toMatchObject({
         expectedVersion: 1,
@@ -291,7 +293,7 @@ installApplicationHooks();
       await expect(confirmation).toBeHidden();
       await expect(
         reviewDialog.getByRole("button", {
-          name: "Close review item",
+          name: "Close",
           exact: true,
         }),
       ).toBeHidden();
@@ -327,11 +329,11 @@ installApplicationHooks();
     await open(page, "deliveries");
     const row = page
       .getByRole("row")
-      .filter({ has: page.getByRole("button", { name: "Retry", exact: true }) })
+      .filter({ has: page.getByRole("button", { name: "Try again", exact: true }) })
       .first();
-    await row.getByRole("button", { name: "Retry", exact: true }).click();
+    await row.getByRole("button", { name: "Try again", exact: true }).click();
     const pending = page.getByRole("button", {
-      name: "Scheduling retry…",
+      name: "Trying…",
       exact: true,
     });
     await expect(pending).toBeDisabled();
@@ -342,14 +344,14 @@ installApplicationHooks();
     await expect(
       page.getByRole("button", { name: "Retry same request", exact: true }),
     ).toBeVisible();
-    await row.getByRole("button", { name: "Retry", exact: true }).click();
+    await row.getByRole("button", { name: "Try again", exact: true }).click();
     await expect.poll(() => keys.length).toBe(2);
     expect(keys[1]).toBe(keys[0]);
     expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/u);
     await expect(page.getByRole("status")).toContainText(
-      "Delivery scheduled for another attempt.",
+      "Trying to send it again.",
     );
-    await row.getByRole("button", { name: "Retry", exact: true }).click();
+    await row.getByRole("button", { name: "Try again", exact: true }).click();
     expect(keys).toHaveLength(2);
   },
 );
@@ -388,9 +390,9 @@ installApplicationHooks();
       "/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003",
     );
     await waitForTenantView(page, "deliveries");
-    const dialog = page.getByRole("dialog", { name: "Delivery timeline" });
+    const dialog = page.getByRole("dialog", { name: "Message details" });
     await expect(
-      dialog.getByText("Next automatic check:", { exact: true }),
+      dialog.getByText("Next try:", { exact: true }),
     ).toBeVisible();
     await expect(
       dialog.getByText("in 3 minutes", { exact: true }),
@@ -400,7 +402,7 @@ installApplicationHooks();
     );
     await expect.poll(() => requests).toBe(2);
     await expect(
-      dialog.getByText("Loading delivery evidence…", { exact: true }),
+      dialog.getByText("Loading…", { exact: true }),
     ).toHaveCount(0);
     const refreshed = page.waitForResponse((response) =>
       response
