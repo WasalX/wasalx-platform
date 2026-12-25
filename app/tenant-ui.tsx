@@ -10,6 +10,7 @@ import deliveryStyles from "./Deliveries.module.css";
 import { formatDateTime, formatDuration, formatNativeDateValue, formatPastRelativeTime, formatRelativeTime } from "../lib/i18n/format.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
 import { hasOpenModalDialog, isEditableShortcutTarget } from "./quick-jump-access.ts";
+import { useSlashShortcut } from "./slash-shortcut";
 
 export type RecordRow = Record<string, unknown>;
 export type ConnectionDetailRow = RecordRow & {
@@ -264,7 +265,9 @@ export function Toolbar({
 }) {
   const { t } = useI18n();
   const searchRef = useRef<HTMLInputElement>(null);
+  const slashOn = useSlashShortcut();
   useEffect(() => {
+    if (!slashOn) return;
     const focusSearch = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -283,7 +286,7 @@ export function Toolbar({
     };
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
-  }, []);
+  }, [slashOn]);
   return (
     <div className="toolbar">
       <label className="search">
@@ -296,7 +299,7 @@ export function Toolbar({
           placeholder={placeholder}
         />
         {/* Slash focuses the active list filter while Ctrl+K opens the global Quick-Jump palette. */}
-        <kbd aria-hidden="true">{t("common.shortcut.filter")}</kbd>
+        {slashOn ? <kbd aria-hidden="true">{t("common.shortcut.filter")}</kbd> : null}
       </label>
       {children}
     </div>

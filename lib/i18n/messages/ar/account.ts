@@ -3,6 +3,7 @@ export const arabicAccountMessages = {
   "account.appearance": "المظهر",
   "account.light": "فاتح",
   "account.dark": "داكن",
+  "account.slashShortcut": "اضغط / للبحث في القائمة",
   "account.available": "متاح لحالات جديدة",
   "account.availabilityFailed": "لم تتغير حالة توفرك. حاول مرة أخرى.",
   "account.availabilityUnknown": "تعذر تأكيد هذا التغيير.",

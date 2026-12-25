@@ -11,6 +11,7 @@ import { Avatar, Card, SectionHead } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
+import { setSlashShortcut, useSlashShortcut } from "./slash-shortcut";
 
 function AvailabilityRow({ execute }: { execute: WorkspaceExecutor }) {
   const { t } = useI18n();
@@ -75,6 +76,7 @@ export function AccountPanel(props: {
 }) {
   const { t } = useI18n();
   const { person, theme } = props;
+  const slashOn = useSlashShortcut();
   return (
     <div className={styles.panel}>
       <Card as="div" className={styles.person}>
@@ -117,6 +119,19 @@ export function AccountPanel(props: {
               </button>
             ))}
           </div>
+        </div>
+        <div className={styles.setting}>
+          <span id="account-slash">{t("account.slashShortcut")}</span>
+          <button
+            aria-checked={slashOn}
+            aria-labelledby="account-slash"
+            className={styles.switch}
+            onClick={() => setSlashShortcut(!slashOn)}
+            role="switch"
+            type="button"
+          >
+            <span aria-hidden="true" />
+          </button>
         </div>
       </Card>
       <Card aria-labelledby="account-workspaces">

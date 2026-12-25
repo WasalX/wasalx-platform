@@ -3,6 +3,7 @@ export const englishAccountMessages = {
   "account.appearance": "Appearance",
   "account.light": "Light",
   "account.dark": "Dark",
+  "account.slashShortcut": "Press / to search a list",
   "account.available": "Available for new cases",
   "account.availabilityFailed": "Your availability did not change. Try again.",
   "account.availabilityUnknown": "We could not confirm this change.",
