@@ -75,7 +75,7 @@ test("includes semantic navigation without promotional social images", async () 
 test("rules sample keeps an explicit accessible label with prefilled text", async () => {
   const html = await (await render("/app?view=rules")).text();
   assert.match(html, /<label for="rule-test-sample">/);
-  assert.match(html, /<span id="rule-test-sample-label">Sample WhatsApp message<\/span>/);
+  assert.match(html, /<span id="rule-test-sample-label">Message<\/span>/);
   assert.match(html, /<textarea[^>]*id="rule-test-sample"[^>]*aria-labelledby="rule-test-sample-label"[^>]*>[^<]+<\/textarea>/);
 });
 

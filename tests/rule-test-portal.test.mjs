@@ -8,6 +8,8 @@ import {
 } from "../lib/fixture-rule-tester.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
+import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
+import { englishMessages } from "../lib/i18n/messages/en/index.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
@@ -114,8 +116,8 @@ test("rule tester mirrors the selected group's production identifier limit", asy
   ]);
   assert.match(portal, /groups=\{liveData\.groups\}/u);
   assert.match(portal, /<Rules[\s\S]*key=\{String\(liveData\.tenant\.id\)\}/u);
-  assert.match(portal, /const \[additionalRuleGroups, setAdditionalRuleGroups\] = useState<RecordRow\[\]>\(\[\]\)/u);
-  assert.match(portal, /const ruleGroups = \[\.\.\.new Map\(\[\.\.\.groups, \.\.\.additionalRuleGroups\]/u);
+  assert.match(portal, /const \[additionalRuleGroups, setAdditionalRuleGroups\] = useState<\s*RecordRow\[\]\s*>\(\s*\[\],?\s*\)/u);
+  assert.match(portal, /const ruleGroups = \[\s*\.\.\.new Map\(\s*\[\.\.\.groups, \.\.\.additionalRuleGroups\]/u);
   assert.doesNotMatch(portal, /setRuleGroups\(/u);
   assert.match(portal, /testGroup\?\.max_identifiers \?\? 20/u);
   assert.match(portal, /result\.matches\.length > maxIdentifiers/u);
@@ -135,10 +137,11 @@ test("rule tester guides operators instead of submitting without active rules", 
   ]);
   assert.match(portal, /if \(!rows\.length\) return;/u);
   assert.match(portal, /disabled=\{testing \|\| !rows\.length\}/u);
-  assert.match(portal, /tenant\.rules\.tester\.noRules/u);
-  assert.match(portal, /setCreating\(true\)/u);
-  assert.match(english, /"tenant\.rules\.tester\.noRules":\s*"Create and activate a rule before testing a message\."/u);
-  assert.match(arabic, /"tenant\.rules\.tester\.noRules":\s*"أنشئ قاعدة وفعّلها قبل اختبار الرسالة\."/u);
+  assert.match(portal, /<EmptyNote\s+icon="tag"\s+title=\{t\("tenant\.rules\.noActiveSetBody"\)\}/u);
+  assert.match(portal, /onClick=\{\(\) => openEditor\(null\)\}/u);
+  assert.match(portal, /\{rows\.length \? \(\s*<Card\s+className=\{styles\.tester\}/u);
+  assert.match(english, /"tenant\.rules\.noActiveSetBody":\s*"Create and publish a rule, then choose it in a group's settings\."/u);
+  assert.match(arabic, /"tenant\.rules\.noActiveSetBody":\s*"أنشئ قاعدة وانشرها، ثم اخترها من إعدادات المجموعة\."/u);
 });
 
 test("rule tester uses correct bilingual zero, one, and many result phrases", async () => {
@@ -158,14 +161,16 @@ test("rule tester uses correct bilingual zero, one, and many result phrases", as
 });
 
 test("rule creation is named as a rule in both operator languages", () => {
-  assert.equal(englishTenantMessages["tenant.rules.modal.eyebrow"], "New rule");
-  assert.equal(arabicTenantMessages["tenant.rules.modal.eyebrow"], "قاعدة جديدة");
+  assert.equal(englishTenantMessages["tenant.rules.new"], "New rule");
+  assert.equal(arabicTenantMessages["tenant.rules.new"], "قاعدة جديدة");
+  assert.equal(englishMessages["library.rule.newTitle"], "New case rule");
+  assert.equal(arabicMessages["library.rule.newTitle"], "قاعدة حالات جديدة");
 });
 
-test("every rule-modal control has an accessible name from a translated label or aria-label", async () => {
-  const path = new URL("../app/Rules.tsx", import.meta.url);
-  const file = ts.createSourceFile("Rules.tsx", await readFile(path, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const modal = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "RuleModal");
+test("every rule editor control has an accessible name from a translated label or aria-label", async () => {
+  const path = new URL("../app/RuleEditor.tsx", import.meta.url);
+  const file = ts.createSourceFile("RuleEditor.tsx", await readFile(path, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const modal = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "RuleEditor");
   assert.ok(modal);
   const attribute = (element, name) => element.attributes.properties.find(item => ts.isJsxAttribute(item) && item.name.getText(file) === name)?.initializer?.getText(file);
   const controls = [], labels = new Map();
@@ -178,8 +183,8 @@ test("every rule-modal control has an accessible name from a translated label or
     ts.forEachChild(node, visit);
   };
   visit(modal);
-  // Covers every branch: name, matcher, team policy, prefix, digits, pattern, command toggle, action, two input rows, two replies, sample.
-  assert.ok(controls.length >= 13, `found ${controls.length} controls`);
+  // Covers every branch: list, name, matcher, prefix, digits, pattern, team policy, sample, command toggle, action, two input rows, two replies, on switch.
+  assert.ok(controls.length >= 15, `found ${controls.length} controls`);
   const ids = [];
   for (const control of controls) {
     if (attribute(control, "aria-label")) continue;
