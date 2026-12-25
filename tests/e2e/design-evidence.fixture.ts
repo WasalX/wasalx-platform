@@ -456,8 +456,8 @@ export async function captureTenantDesign(
           );
         expect(spilledChips).toEqual([]);
         if (testInfo.project.name === "mobile-390") {
-          // Phones stack each group into a card with no sideways scroll; the Active switch and
-          // Configure share the last row, Configure at the inline end, in both directions.
+          // Phones stack each group into a card with no sideways scroll; Configure stands
+          // beside the name at the inline end and the switch on the last row, in both directions.
           const cards = await table.evaluate((region) => ({
             overflow: region.scrollWidth - region.clientWidth,
             rows: [...region.querySelectorAll("tbody tr")]
@@ -471,15 +471,24 @@ export async function captureTenantDesign(
                 const action = row
                   .querySelector(".group-row-action button")!
                   .getBoundingClientRect();
-                const detail = row
-                  .querySelector("td [data-hue]")!
+                const name = row
+                  .querySelector("td b")!
                   .getBoundingClientRect();
+                const details = [...row.querySelectorAll("td [data-hue]")].map(
+                  (detail) => detail.getBoundingClientRect(),
+                );
                 return {
                   grid: style.display === "grid",
+                  besideName:
+                    action.top < name.bottom && name.top < action.bottom,
                   lastRow:
-                    control.top >= detail.bottom &&
-                    action.top < control.bottom &&
-                    control.top < action.bottom,
+                    control.top >= action.bottom - 1 &&
+                    details.every(
+                      (detail) =>
+                        control.top >= detail.bottom ||
+                        control.left >= detail.right ||
+                        control.right <= detail.left,
+                    ),
                   gap:
                     style.direction === "rtl"
                       ? action.left - box.left - parseFloat(style.paddingLeft)
@@ -492,7 +501,11 @@ export async function captureTenantDesign(
           expect(cards.overflow).toBeLessThanOrEqual(0);
           expect(cards.rows.length).toBeGreaterThan(0);
           for (const card of cards.rows) {
-            expect(card).toMatchObject({ grid: true, lastRow: true });
+            expect(card).toMatchObject({
+              grid: true,
+              besideName: true,
+              lastRow: true,
+            });
             expect(Math.abs(card.gap)).toBeLessThanOrEqual(1);
           }
         }
@@ -544,7 +557,7 @@ export async function captureTenantDesign(
         expect(references).not.toContain(false);
       }
       if (view === "cases" || view === "groups") {
-        // A visible table header band spans its whole scroll wrapper between the 8 px insets, with no empty scrollbar gutter at the inline end.
+        // A visible table header band spans its whole scroll wrapper between its insets, with no empty scrollbar gutter at the inline end.
         // Phone cards keep their header row only for screen readers, clipped to 1 px.
         const shortfalls = await page
           .locator(".table-scroll")
@@ -554,7 +567,7 @@ export async function captureTenantDesign(
               if (!head || head.getBoundingClientRect().height <= 1) return [];
               return [
                 wrapper.getBoundingClientRect().width -
-                  16 -
+                  2 * parseFloat(getComputedStyle(wrapper).paddingLeft) -
                   head.querySelector("tr")!.getBoundingClientRect().width,
               ];
             }),
