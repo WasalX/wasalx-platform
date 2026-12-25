@@ -104,7 +104,7 @@
   border: 1px solid transparent;
   border-radius: var(--wx-radius-panel);
   background: var(--wx-color-border-field);
-  padding: 2px;
+  padding: 0 calc(var(--wx-space-1) / 2);
   transition: background-color var(--wx-duration-fast) var(--wx-ease-enter);
 }
 .switch > span::before {

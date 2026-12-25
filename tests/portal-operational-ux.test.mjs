@@ -638,7 +638,8 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /action: friendlyAuditAction\(action, t\)/u);
   assert.doesNotMatch(app, /action: showDiagnostics \? label\(action\)/u);
   assert.match(app, /"WORKSPACE_USER", "WORKSPACE_AGENT"/u);
-  assert.match(app, /\{canExport \? <button className="button secondary"/u);
+  assert.match(app, /\{canExport \? <PageActions><Button onClick=\{\(\) => \{ setExportError\(null\); setExportOpen\(true\); \}\}>/u);
+  assert.match(app, /\{canExport && exportOpen \? <ModalDialog/u);
   assert.match(app, /if \(tenantRole\) return <TenantWasalXApp/u);
   assert.doesNotMatch(app, /user\.role\s*\?\?\s*"tenant_owner"|isTenantRole\(\s*user\.role\s*,?\s*\)\s*\?\s*user\.role\s*:\s*"tenant_owner"/u);
   assert.match(app, /useState\(\s*\(\s*\)\s*=>\s*visibleNavigation\s*\.some\(\s*\(\s*\[\s*id\s*,?\s*\]\s*\)\s*=>\s*id\s*===\s*initialView\s*,?\s*\)\s*\?\s*initialView\s*:\s*"overview"\s*,?\s*\)/u);
