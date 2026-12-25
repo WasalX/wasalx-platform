@@ -34,7 +34,7 @@ export function registerSliceOneJourneys(
   const t = createTranslator(getMessages(locale));
 
   if (role === "supervisor") {
-    // #1488: the Overview recent-delivery and Cases ticket buttons keep a 44 x 44 px target on a touch phone.
+    // #1488: the Messages and Cases ticket buttons keep a 44 x 44 px target on a touch phone.
     test("phone ticket buttons keep 44 px touch targets in both themes", async ({
       page,
     }, testInfo) => {
@@ -51,7 +51,7 @@ export function registerSliceOneJourneys(
           (value) => localStorage.setItem("wasalx.theme", value),
           theme,
         );
-        for (const view of ["overview", "cases"] as const) {
+        for (const view of ["deliveries", "cases"] as const) {
           await open(page, view);
           await expect(page.locator("[data-application-ready]")).toHaveClass(
             `theme-${theme}`,

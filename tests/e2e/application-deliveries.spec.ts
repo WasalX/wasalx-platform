@@ -97,12 +97,15 @@ installApplicationHooks();
       document.dispatchEvent(new Event("visibilitychange")),
     );
     await refreshed;
-    const paused = page.getByRole("row", { name: /Operations line/u });
+    const numbers = page
+      .getByRole("region", { name: "WhatsApp numbers" })
+      .getByRole("listitem");
+    const paused = numbers.filter({ hasText: "Operations line" });
     await expect(paused).toContainText("Paused");
-    await expect(paused).not.toContainText("Attention needed");
-    await expect(
-      page.getByRole("row", { name: /Returns desk/u }),
-    ).toContainText("Action required");
+    await expect(paused).not.toContainText("Needs reconnecting");
+    await expect(numbers.filter({ hasText: "Returns desk" })).toContainText(
+      "Needs reconnecting",
+    );
   },
 );
 
