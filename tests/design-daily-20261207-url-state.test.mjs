@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import ts from "typescript";
 import {
   MAX_URL_QUERY_LENGTH,
@@ -498,7 +499,7 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
 
 test("Portal views wire guarded URL state sync safely for SSR", async () => {
   const [bot, deliveries, groups, cases, shell] = await Promise.all([
-    read("app/BotAutomation.tsx"),
+    readBotsSource(),
     read("app/Deliveries.tsx"),
     read("app/Groups.tsx"),
     read("app/CaseLifecycle.tsx"),

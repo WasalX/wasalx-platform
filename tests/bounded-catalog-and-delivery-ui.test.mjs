@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import ts from "typescript";
 import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../lib/i18n/messages/en/index.ts";
@@ -20,7 +21,7 @@ const source = (path) => readFile(new URL(path, root), "utf8");
 
 test("automation and routing use bounded catalogs with on-demand details", async () => {
   const [automation, routing] = await Promise.all([
-    source("app/BotAutomation.tsx"),
+    readBotsSource(),
     readCustomersSource(),
   ]);
   assert.match(automation, /\/api\/bot-flows\/catalog\?limit=25/);
@@ -34,7 +35,7 @@ test("automation and routing use bounded catalogs with on-demand details", async
 });
 
 test("workflow action choices include the next catalog page", async () => {
-  const automation = await source("app/BotAutomation.tsx");
+  const automation = await readBotsSource();
   const parsed = ts.createSourceFile("BotAutomation.tsx", automation, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const names = new Set(["botData", "workflowActions", "catalogData"]);
   const functions = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
@@ -68,7 +69,7 @@ test("workflow action choices include the next catalog page", async () => {
 });
 
 test("direct assignment attribution is revision fenced", async () => {
-  const automation = await source("app/BotAutomation.tsx");
+  const automation = await readBotsSource();
   assert.match(automation, /assignments\/\$\{encodeURIComponent\(String\(attributionTarget\.id\)\)\}\/attribution/);
   assert.match(automation, /agentPrefix: agentPrefix\.trim\(\)/);
   assert.match(automation, /agentIdentityPlacement/);

@@ -1,3 +1,4 @@
+import { botEditor } from "./bot-editor.fixture";
 import {
   expect,
   test,
@@ -359,6 +360,8 @@ export function registerSliceOneAdminAndAccessJourneys(
       .click();
     const editor = page.locator("form.bot-flow-editor");
     await editor.getByLabel(t("bot.editor.name"), { exact: true }).fill(name);
+    const steps = botEditor(page);
+    await steps.openStep("handoff");
     await editor.locator("#bot-node-handoff-target").selectOption("FIXED");
     await editor.locator("#bot-node-handoff-group").selectOption(team.id);
     await editor.locator("#bot-node-handoff-owner").selectOption(handoff.id);
@@ -367,9 +370,7 @@ export function registerSliceOneAdminAndAccessJourneys(
         new URL(response.url()).pathname === bot &&
         response.request().method() === "POST",
     );
-    await editor
-      .getByRole("button", { name: t("bot.editor.save"), exact: true })
-      .click();
+    await steps.save();
     const created = await draft;
     expect(created.status()).toBe(201);
     const saved = (await created.json()) as { id: string; familyId: string };

@@ -8,6 +8,7 @@ import {
   open,
   role,
 } from "./arabic-spec.fixture";
+import { botEditor } from "./bot-editor.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { registerSliceFourRegressionJourneys } from "./slice-four-regressions.fixture";
 import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
@@ -47,23 +48,40 @@ installArabicHooks();
         exact: true,
       }),
     ).toBeFocused();
-    const nodes = page.locator(".workflow-graph .react-flow__node");
-    await expect(nodes.nth(1)).toBeAttached();
-    // Steps flow right to left: inputs on the right, outputs on the left.
-    const [first, second] = await Promise.all([
-      readyBoundingBox(nodes.nth(0)),
-      readyBoundingBox(nodes.nth(1)),
-    ]);
-    expect(first!.x).toBeGreaterThan(second!.x);
-    await expect(
-      nodes.nth(1).locator(".react-flow__handle.target"),
-    ).toHaveClass(/react-flow__handle-right/u);
-    await expect(
-      nodes.nth(0).locator(".react-flow__handle.source").first(),
-    ).toHaveClass(/react-flow__handle-left/u);
-    await expect(
-      nodes.nth(0).locator(".workflow-output small").first(),
-    ).toHaveAttribute("dir", "auto");
+    const bot = botEditor(page);
+    const person = bot.card("handoff");
+    const place = bot.card("location");
+    if (testInfo.project.name === "mobile-390") {
+      // Phones list the steps instead of a small canvas, reading from the right.
+      await expect(page.locator(".workflow-graph")).toHaveCount(0);
+      const [card, tile] = await Promise.all([
+        readyBoundingBox(person),
+        readyBoundingBox(person.locator("svg").first()),
+      ]);
+      expect(tile!.x).toBeGreaterThan(card!.x + card!.width / 2);
+      expect(card!.x).toBeGreaterThanOrEqual(0);
+      expect(card!.x + card!.width).toBeLessThanOrEqual(390);
+    } else {
+      // Branches run right to left: the first choice is on the right, and so is its output.
+      const [first, second, tile] = await Promise.all([
+        readyBoundingBox(person),
+        readyBoundingBox(place),
+        readyBoundingBox(person.locator("svg").first()),
+      ]);
+      expect(first!.x).toBeGreaterThan(second!.x);
+      expect(tile!.x).toBeGreaterThan(first!.x + first!.width / 2);
+      const outputs = bot.card("welcome").locator(".react-flow__handle.source");
+      const [firstOutput, secondOutput] = await Promise.all([
+        readyBoundingBox(outputs.nth(0)),
+        readyBoundingBox(outputs.nth(1)),
+      ]);
+      expect(firstOutput!.x).toBeGreaterThan(secondOutput!.x);
+      // Tenant-written branch names resolve their own direction.
+      await expect(
+        page.locator(".react-flow__edgelabel-renderer bdi").first(),
+      ).toBeVisible();
+    }
+    await bot.openSettings();
     // Hint numbers use the shared Arabic formatter.
     const number = (value: number) => formatNumber(value, "ar");
     await expect(page.locator("#bot-keep-open-minutes-help")).toHaveText(
@@ -74,19 +92,6 @@ installArabicHooks();
     await expect(page.locator("#bot-keep-open-minutes-help")).not.toContainText(
       /[0-9]/u,
     );
-    if (testInfo.project.name === "mobile-390") {
-      // Phones open at a readable zoom and pan to the rest of the flow.
-      await expect
-        .poll(() =>
-          page
-            .locator(".workflow-graph .react-flow__viewport")
-            .evaluate(
-              (element) =>
-                new DOMMatrixReadOnly(getComputedStyle(element).transform).a,
-            ),
-        )
-        .toBeGreaterThanOrEqual(0.75);
-    }
   },
 );
 

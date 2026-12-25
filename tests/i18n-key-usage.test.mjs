@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { botsFiles } from "./helpers/bots-source.mjs";
 import ts from "typescript";
 import { tenantPortalFiles } from "./helpers/tenant-portal-source.mjs";
 
@@ -14,7 +15,7 @@ const clientSurfaces = [
   ...tenantPortalFiles.map((path) => `../${path}`),
   "../app/ReportBody.tsx",
   "../app/ReportChart.tsx",
-  "../app/BotAutomation.tsx",
+  ...botsFiles.map((path) => `../${path}`),
   ...customersFiles.map((path) => `../${path}`),
   "../app/CaseLifecycle.tsx",
   "../app/cases/AssignDialog.tsx",

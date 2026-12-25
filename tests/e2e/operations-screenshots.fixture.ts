@@ -78,7 +78,11 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           exact: true,
         }),
       detailReady: (page: Page) =>
-        page.getByLabel(messages["bot.canvas.minimap"], { exact: true }),
+        // Wide screens draw the steps, phones list them.
+        page
+          .locator("form.bot-flow-editor")
+          .locator(".react-flow__node-workflow, button[data-step]")
+          .first(),
       editorHeading: (page: Page) =>
         page.getByRole("heading", {
           name: messages["bot.editor.title"],

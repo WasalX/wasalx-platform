@@ -1,0 +1,154 @@
+/* The editor takes the place of the list it was opened from; dialogs and messages stay. */
+:has(> .editor) > :not(.editor):not(dialog):not(:global(.bot-feedback)) { display: none; }
+
+.editor { display: flex; min-inline-size: 0; flex-direction: column; background: var(--surface); }
+.editor :is(h2, p) { margin: 0; }
+.head { display: flex; align-items: center; gap: var(--wx-space-3); border-block-end: 1px solid var(--border); padding: var(--wx-space-3) var(--wx-space-4); }
+.headTile { display: contents; }
+.head .name { display: flex; min-inline-size: 0; flex: 1; flex-direction: column; gap: 0; }
+.head .name input { min-block-size: 0; block-size: 1.75rem; inline-size: 100%; max-inline-size: 28rem; margin-inline-start: calc(-1 * var(--wx-space-2)); border-color: transparent; background: transparent; padding: 0 var(--wx-space-2); font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); text-overflow: ellipsis; }
+.head .name input:hover, .head .name input:focus { border-color: var(--wx-color-border-field); }
+.head .name > span { display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 var(--wx-space-2); }
+.head h2 { color: var(--muted); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); }
+/* Outside the heading, so its name stays clean. */
+.head .name small::before { content: "· "; }
+.headActions { display: flex; flex: none; align-items: center; gap: var(--wx-space-2); }
+.headActions button[aria-pressed="true"] { background: var(--wx-hue-violet-soft); color: var(--wx-hue-violet-text); }
+[dir="rtl"] .back svg, [dir="rtl"] .outlineCard > svg { transform: scaleX(-1); }
+
+.problems { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--wx-space-1) var(--wx-space-4); border-block-end: 1px solid var(--border); background: var(--wx-hue-amber-soft); color: var(--wx-hue-amber-text); padding: var(--wx-space-3) var(--wx-space-4); font-size: var(--wx-font-size-3); }
+.problems ul { display: flex; min-inline-size: 0; max-block-size: 9rem; flex: 1 1 20rem; flex-direction: column; gap: var(--wx-space-1); margin: 0; overflow-y: auto; padding: 0; list-style: none; }
+.problems li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--wx-space-2); overflow-wrap: anywhere; }
+.problems button { color: inherit; font-weight: var(--wx-weight-semibold); text-decoration: underline; }
+
+.editor .layout { display: grid; min-inline-size: 0; grid-template-columns: minmax(0, 1fr) 23.25rem; gap: 0; padding: 0; }
+.editor .stage { display: flex; min-inline-size: 0; flex-direction: column; border: 0; border-radius: 0; background: var(--wx-color-wall); padding: 0; }
+.stageBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--wx-space-2) var(--wx-space-4); padding: var(--wx-space-3) var(--wx-space-4); }
+.editor .stageBar label { flex-direction: row; flex-wrap: wrap; align-items: center; font-size: var(--wx-font-size-2); }
+.stageBar select { inline-size: auto; max-inline-size: 18rem; }
+.panel { min-inline-size: 0; max-block-size: clamp(36rem, calc(100dvh - 10rem), 60rem); overflow-y: auto; border-inline-start: 1px solid var(--border); padding: var(--wx-space-4); }
+.panelHead { display: flex; min-block-size: var(--wx-control-height); align-items: center; gap: var(--wx-space-3); }
+.panelHead h2 { min-inline-size: 0; flex: 1; margin: 0; font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); overflow-wrap: anywhere; }
+.stepProblem { border-radius: var(--wx-radius-control); background: var(--wx-hue-amber-soft); color: var(--wx-hue-amber-text); padding: var(--wx-space-2) var(--wx-space-3); font-size: var(--wx-font-size-3); }
+.editor .stepProblem { margin-block-start: var(--wx-space-3); }
+
+/* Canvas */
+.stage .canvas { block-size: clamp(30rem, calc(100dvh - 14rem), 56rem); margin: 0; border: 0; border-radius: 0; background: transparent; }
+.stage .canvas :global(.react-flow) { --xy-background-color: transparent; }
+.card { position: relative; display: flex; box-sizing: border-box; inline-size: 100%; block-size: 100%; flex-direction: row; align-items: center; gap: var(--wx-space-3); min-block-size: 0; border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--surface); box-shadow: none; padding: var(--wx-space-3); text-align: start; }
+.card[data-open="true"], :global(.react-flow__node.selected) .card, :global(.react-flow__node):focus-visible .card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.card[data-problem="true"], .outlineCard[data-problem="true"] { border-color: var(--wx-hue-amber-solid); }
+.cardText { display: flex; min-inline-size: 0; flex: 1; flex-direction: column; gap: 0; }
+.cardText b { overflow: hidden; color: var(--text); font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.cardText > small:not([class]) { overflow: hidden; color: var(--muted); font-size: var(--wx-font-size-2); text-overflow: ellipsis; white-space: nowrap; }
+[data-problem="true"] .cardText > small:not([class]) { color: var(--wx-hue-amber-text); }
+.cardMark, .cardOverlay { position: absolute; inset-block-start: calc(-1 * var(--wx-space-3)); }
+.cardMark { inset-inline-end: var(--wx-space-3); border: 1px solid var(--border); border-radius: var(--wx-radius-tag); background: var(--surface); color: var(--wx-hue-coral-text); padding-inline: var(--wx-space-2); font-size: var(--wx-font-size-1); font-weight: var(--wx-weight-medium); }
+.card .cardOverlay { inset-inline-start: var(--wx-space-3); background: var(--surface); }
+.stage .canvas :global(.react-flow__handle) { inline-size: 0.625rem; block-size: 0.625rem; border-color: var(--surface); background: var(--wx-color-border-strong); }
+.stage .canvas :global(.react-flow__handle):is(:global(.target), :not(:global(.connectable))) { opacity: 0; }
+.stage .canvas :global(.react-flow__handle.connectable:hover) { background: var(--accent); }
+.path { position: absolute; display: inline-flex; max-inline-size: 14rem; align-items: center; gap: var(--wx-space-1); border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--surface); pointer-events: all; }
+.path bdi { overflow: hidden; color: var(--muted); padding-inline-start: var(--wx-space-2); font-size: var(--wx-font-size-1); text-overflow: ellipsis; white-space: nowrap; }
+.path button { display: grid; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 1.5rem; min-block-size: 1.5rem; flex: none; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); padding: 0; }
+.path button:hover { background: var(--wx-hue-violet-soft); color: var(--wx-hue-violet-text); }
+.path svg { inline-size: 0.875rem; block-size: 0.875rem; }
+
+/* The canvas library fixes its own direction, so its contents take the page's again. */
+[dir="rtl"] .canvas :is(.card, .path) { direction: rtl; }
+
+/* Steps as a list, on phones */
+.outline { display: flex; flex-direction: column; margin: 0; padding: 0 0 var(--wx-space-4); list-style: none; }
+.outline li[data-indent="1"] { padding-inline-start: var(--wx-space-6); }
+.outline li[data-indent="2"] { padding-inline-start: var(--wx-space-12); }
+.outline li[data-indent="3"] { padding-inline-start: calc(var(--wx-space-12) + var(--wx-space-6)); }
+.outlineCard { display: flex; inline-size: 100%; min-block-size: 4rem; align-items: center; gap: var(--wx-space-3); border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--surface); color: var(--text); padding: var(--wx-space-3); text-align: start; }
+.outlineCard > svg { inline-size: 1.125rem; block-size: 1.125rem; flex: none; color: var(--muted); }
+.outlinePath { display: flex; min-block-size: var(--wx-control-height-touch); align-items: center; gap: var(--wx-space-2); padding-inline-start: var(--wx-space-3); font-size: var(--wx-font-size-2); }
+.outlinePath > :is(bdi, span) { min-inline-size: 0; flex: 1; overflow: hidden; color: var(--muted); font-weight: var(--wx-weight-medium); text-overflow: ellipsis; white-space: nowrap; }
+.outlineLink { min-block-size: var(--wx-control-height-touch); min-inline-size: 0; flex: 0 1 auto; overflow: hidden; border: 0; background: transparent; color: var(--wx-color-accent-strong); padding: 0; font-weight: var(--wx-weight-medium); text-overflow: ellipsis; white-space: nowrap; }
+.outlineAdd { display: grid; inline-size: var(--wx-control-height-touch); block-size: var(--wx-control-height-touch); flex: none; place-items: center; border: 0; background: transparent; color: var(--muted); padding: 0; }
+.outlineAdd svg { inline-size: 1.125rem; block-size: 1.125rem; }
+
+/* Fields of one step and of the bot */
+.editor .fields { display: grid; min-inline-size: 0; grid-template-columns: minmax(0, 1fr); gap: var(--wx-space-4); margin: 0; padding: 0; }
+.editor .fields > * { grid-column: auto; }
+.editor .step { margin-block-start: var(--wx-space-4); border: 0; border-radius: 0; background: transparent; padding: 0; }
+.stepTags { display: flex; flex-wrap: wrap; gap: var(--wx-space-2); }
+.editor .stepTags { margin-block-end: var(--wx-space-3); }
+.editor .fields :is(textarea) { min-block-size: 5rem; }
+.editor .fields :global(.bot-action-inputs) { background: transparent; }
+.editor .fields :global(.bot-action-inputs) > div { grid-template-columns: minmax(0, 1fr); }
+.editor .choices { display: flex; flex-direction: column; align-items: flex-start; gap: var(--wx-space-3); border: 0; background: transparent; padding: 0; }
+.editor .choices > legend { margin-block-end: var(--wx-space-2); padding: 0; font-size: var(--wx-font-size-4); }
+.editor .choices > :global(.button) { margin: 0; }
+.editor .choice { display: grid; inline-size: 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: var(--wx-space-2); border: 0; padding: 0; }
+.advanced { margin-block-start: var(--wx-space-4); border-block-start: 1px solid var(--border); padding-block-start: var(--wx-space-2); }
+.advanced > summary { display: flex; min-block-size: var(--wx-control-height); align-items: center; color: var(--muted); cursor: pointer; font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-medium); }
+.advanced > summary::before { inline-size: 0; block-size: 0; margin-inline-end: var(--wx-space-2); border-block: 0.25rem solid transparent; border-inline-start: 0.375rem solid currentcolor; content: ""; }
+.advanced[open] > summary::before { transform: rotate(90deg); }
+.advanced > div { padding-block: var(--wx-space-2); }
+.order { display: flex; flex-wrap: wrap; gap: var(--wx-space-2); }
+.remove { margin-block-start: var(--wx-space-4); }
+.settings { display: flex; flex-direction: column; gap: var(--wx-space-4); margin-block-start: var(--wx-space-4); }
+.settings :global(.bot-form-grid) { grid-template-columns: minmax(0, 1fr); padding-inline: var(--wx-space-3); }
+.settings :global(.bot-form-grid) > * { grid-column: auto; }
+.settings fieldset > :global(.button) { margin: var(--wx-space-3); }
+
+/* The preview, as a chat */
+.try { display: flex; flex-direction: column; gap: var(--wx-space-3); }
+.panel .try { background: transparent; padding: 0; }
+.try p { margin: 0; }
+.tryBlocked { color: var(--muted); font-size: var(--wx-font-size-3); }
+.chat { display: flex; min-block-size: 24rem; flex-direction: column; align-items: flex-start; gap: var(--wx-space-3); border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--wx-color-wall); padding: var(--wx-space-4); }
+.chat .bubbles { display: flex; inline-size: 100%; min-block-size: 0; flex: 1; flex-direction: column; gap: var(--wx-space-3); margin: 0; border: 0; background: transparent; padding: 0; }
+.bubbles > div { display: flex; flex-direction: column; align-items: flex-start; gap: var(--wx-space-2); }
+.bubbles > div:global(.user) { align-items: flex-end; }
+.bubbles > div:global(.system) { align-items: center; }
+.bubbles p { max-inline-size: 88%; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--wx-radius-panel); border-end-start-radius: 0; background: var(--surface); color: var(--text); padding: var(--wx-space-3) var(--wx-space-4); font-size: var(--wx-font-size-3); line-height: var(--wx-line-height-default); white-space: pre-line; }
+.bubbles :global(.user) p { border-color: transparent; border-radius: var(--wx-radius-panel); border-end-end-radius: 0; background: var(--wx-color-accent-solid); color: var(--wx-color-on-solid); }
+.bubbles :global(.system) p { border: 0; background: transparent; color: var(--muted); padding: 0; font-size: var(--wx-font-size-2); text-align: center; }
+.bubbles ol { display: flex; inline-size: 80%; flex-direction: column; gap: var(--wx-space-2); margin: 0; padding: 0; list-style: none; }
+.bubbles ol button { display: flex; inline-size: 100%; min-block-size: var(--wx-control-height-touch); align-items: center; gap: var(--wx-space-3); border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--surface); color: var(--text); padding: var(--wx-space-2); font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-semibold); text-align: start; overflow-wrap: anywhere; }
+.bubbles ol button:hover:enabled { background: var(--wx-color-surface-selected); }
+.bubbles ol button:disabled { color: var(--muted); cursor: default; opacity: 1; }
+.bubbles ol button > span { display: grid; inline-size: 1.75rem; block-size: 1.75rem; flex: none; place-items: center; border-radius: var(--wx-radius-tag); background: var(--wx-hue-violet-soft); color: var(--wx-hue-violet-text); }
+.reply { display: flex; inline-size: 100%; gap: var(--wx-space-2); }
+.reply input { min-inline-size: 0; flex: 1; }
+.reply button { flex: none; }
+.reply svg { inline-size: 1.125rem; block-size: 1.125rem; }
+[dir="rtl"] .reply svg { transform: scaleX(-1); }
+
+/* A new step */
+.picker { inline-size: min(32rem, 100%); padding: var(--wx-space-4); }
+.picker ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--wx-space-2); margin: var(--wx-space-3) 0 0; padding: 0; list-style: none; }
+.picker li button { display: flex; inline-size: 100%; min-block-size: 3.5rem; align-items: center; gap: var(--wx-space-3); border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--surface); color: var(--text); padding: var(--wx-space-2); font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-medium); text-align: start; }
+.picker li button:hover { background: var(--wx-color-surface-selected); }
+
+/* The panel over the canvas, on tablets and phones */
+.sheet { position: fixed; inset: 0; inline-size: min(27rem, 100%); max-inline-size: none; block-size: 100%; max-block-size: none; margin: 0; margin-inline-start: auto; overflow-y: auto; overscroll-behavior: contain; border: 0; background: var(--surface); color: var(--text); padding: 0; }
+.sheet::backdrop { background: var(--wx-color-overlay); }
+.sheetHead { position: sticky; z-index: 1; inset-block-start: 0; display: flex; min-block-size: 3.5rem; align-items: center; gap: var(--wx-space-2); border-block-end: 1px solid var(--border); background: var(--surface); padding: max(var(--wx-space-2), env(safe-area-inset-top)) var(--wx-space-3) var(--wx-space-2); }
+.sheetHead h2 { min-inline-size: 0; flex: 1; font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); overflow-wrap: anywhere; }
+.sheetBody { padding: 0 var(--wx-space-4) max(var(--wx-space-6), env(safe-area-inset-bottom)); }
+
+@media (max-width: 1100px) {
+  .editor .layout { grid-template-columns: minmax(0, 1fr); }
+  .panel { max-block-size: none; border-block-start: 1px solid var(--border); border-inline-start: 0; }
+}
+@media (max-width: 760px) {
+  .editor { border: 0; border-radius: 0; background: transparent; }
+  .head { flex-wrap: wrap; gap: var(--wx-space-2); background: transparent; padding: 0 0 var(--wx-space-3); }
+  .headTile { display: none; }
+  .head .name { flex: 1 1 8rem; }
+  .head .name small::before { content: none; }
+  .problems { border: 0; border-radius: var(--wx-radius-panel); }
+  .editor .stage { background: transparent; }
+  .stageBar { padding-inline: 0; }
+  .panel { border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--surface); }
+  .sheet { inline-size: 100%; }
+  .picker ul { grid-template-columns: minmax(0, 1fr); }
+}
+@media (forced-colors: active) {
+  .card[data-open="true"], :global(.react-flow__node.selected) .card { outline: 2px solid Highlight; }
+}

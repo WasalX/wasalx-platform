@@ -18,6 +18,11 @@ export async function selectWorkflowVersion(page,origin,{name,version}){
   operation='workflow-select-card-click';await card.click();operation='workflow-select-detail-visible';await panel.locator('.bot-flow-detail').waitFor();
  }catch(error){error.qualificationOperation=operation;throw error;}
 }
+// The panel beside the canvas shows one step at a time.
+export async function openWorkflowStep(page,id){
+ const fields=page.locator('#bot-node-'+id);if(await fields.count())return;
+ await page.locator('.react-flow__node[data-id="'+id+'"]').press('Enter');await fields.waitFor();
+}
 const ownerViewRoles=new Set(['tenant_owner','tenant_admin']),restrictedViewRoles=new Set(['agent','supervisor','auditor']),waveOrder=['tenant_admin','supervisor','auditor'];
 // Observe only allocated desktop contexts; without stage checks the existing owner/agent pair is the allocation.
 export function workflowViewPlan(ids,checks){
@@ -58,9 +63,9 @@ export async function workflowViewsStage(session,args){
  if(ids.includes(workflowViewIds[0])&&!plan.owner.includes(0)&&!(Array.isArray(args.checks)&&args.checks.some(check=>check.testId===workflowViewIds[0])))plan.owner.push(0);
  const owner={page,role:'tenant_owner',id:session.ownerId,subject:session.ownerId},agent={page:restricted,role:'agent',id:args.inputs.secondActor.userId,subject:capability.subject};
  const observe=[
-  async p=>{await select(p);await p.getByRole('button',{name:'Clone as draft',exact:true}).click();await p.getByRole('region',{name:'Interactive workflow graph',exact:true}).waitFor();assert.equal(await p.locator('.react-flow__node').count(),definition.nodes.length);for(const node of definition.nodes)if(node.type==='send_text'){assert.equal(await p.locator('#bot-node-'+node.id+'-text').inputValue(),node.text);assert.equal(await p.locator('#bot-node-'+node.id+'-next').inputValue(),node.next);assert(await p.locator('.workflow-graph-node').filter({hasText:node.text}).count());}return{draftVersionId:draft.draftVersionId,nodes:definition.nodes.map(n=>({id:n.id,type:n.type})),storedFormGraphAgree:true};},
+  async p=>{await select(p);await p.getByRole('button',{name:'Clone as draft',exact:true}).click();await p.getByRole('region',{name:'Bot steps',exact:true}).waitFor();assert.equal(await p.locator('.react-flow__node-workflow').count(),definition.nodes.length);for(const node of definition.nodes)if(node.type==='send_text'){await openWorkflowStep(p,node.id);assert.equal(await p.locator('#bot-node-'+node.id+'-text').inputValue(),node.text);assert.equal(await p.locator('#bot-node-'+node.id+'-next').inputValue(),node.next);assert(await p.locator('.workflow-graph-node').filter({hasText:node.text}).count());}return{draftVersionId:draft.draftVersionId,nodes:definition.nodes.map(n=>({id:n.id,type:n.type})),storedFormGraphAgree:true};},
   async p=>{await select(p);await p.getByText('Advanced details',{exact:true}).click();const raw=p.locator('pre[aria-label="Technical view of this version"]');await raw.waitFor();assert.deepEqual(JSON.parse(await raw.innerText()),definition);return{draftVersionId:draft.draftVersionId,rawEqualsStored:true};},
-  async(p,role)=>{await select(p);const panel=p.locator('#bot-panel-flows .bot-flow-detail');assert.equal(await panel.locator(':scope > ol.bot-node-list > li').count(),definition.nodes.length);assert.equal(await panel.locator('.routing-raw,.bot-heading-actions,[role="region"][aria-label="Interactive workflow graph"]').count(),0);return{draftVersionId:draft.draftVersionId,memberId:args.inputs.secondActor.memberId,role,summaryCount:definition.nodes.length,noRawOrEdit:true};}];
+  async(p,role)=>{await select(p);const panel=p.locator('#bot-panel-flows .bot-flow-detail');assert.equal(await panel.locator(':scope > ol.bot-node-list > li').count(),definition.nodes.length);assert.equal(await panel.locator('.routing-raw,.bot-heading-actions,[role="region"][aria-label="Bot steps"]').count(),0);return{draftVersionId:draft.draftVersionId,memberId:args.inputs.secondActor.memberId,role,summaryCount:definition.nodes.length,noRawOrEdit:true};}];
  const row=async(index,actor,rowStartedAt)=>{let result='passed',proof;try{proof=await observe[index](actor.page,actor.role);}catch(e){result='failed';proof=failure(e);}const binding=await verifyTenantEvidence(session,actor.page,actor.id,actor.role,session.tenantId,actor.subject);return bindTenantEvidenceRows([{testId:workflowViewIds[index],result,contextId:actor.role+'-en-desktop',startedAt:rowStartedAt,finishedAt:new Date().toISOString(),proof}],binding)[0];};
  const collect=async(index,actor)=>{const bound=await row(index,actor,startedAt);proofs.push(bound);await session.checkpoint({phase:'workflow-view-proof',...bound});};
  try{

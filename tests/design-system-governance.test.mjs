@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join, matchesGlob, posix } from "node:path";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import { pathToFileURL } from "node:url";
 import { sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
@@ -593,7 +594,7 @@ test("ticket routing sync keeps its body on the card inset at body size (issue 5
 });
 
 test("Workflows and Client routing fields share one field style at body size (issue 597)", async () => {
-  const [globals, routing, bot] = await Promise.all([read("app/globals.css"), readCustomersSource(), read("app/BotAutomation.tsx")]);
+  const [globals, routing, bot] = await Promise.all([read("app/globals.css"), readCustomersSource(), readBotsSource()]);
   const shared = globals.match(/\.bot-automation :where\(input,select,textarea\),\.routing-workspace :where\(input,select,textarea\)\{([^}]*)\}/u);
   assert.ok(shared, "Client routing fields join the Workflows field rule");
   assert.match(shared[1], /border:1px solid var\(--border-strong\);[^}]*background:var\(--surface-2\);[^}]*padding:var\(--wx-space-2\) var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)$/u);
