@@ -306,10 +306,22 @@ export async function verifyWorkspaceClosure({
 /** The worker sees the operators' stop and its end. */
 async function verifySendingStop({ admin, repository, call }) {
   const sendingEnabled = async () =>
-    (await repository.pool.query("SELECT app.platform_sending_enabled() AS enabled")).rows[0].enabled;
+    (
+      await repository.pool.query(
+        "SELECT app.platform_sending_enabled() AS enabled",
+      )
+    ).rows[0].enabled;
   for (const enabled of [false, true]) {
     const { version } = await call(admin, "get_waha_platform_outbound_control");
-    await call(admin, "set_waha_platform_outbound_control", version, enabled, owner, "Synthetic check", "sending");
+    await call(
+      admin,
+      "set_waha_platform_outbound_control",
+      version,
+      enabled,
+      owner,
+      "Synthetic check",
+      "sending",
+    );
     assert.equal(await sendingEnabled(), enabled);
   }
 }
@@ -317,10 +329,30 @@ async function verifySendingStop({ admin, repository, call }) {
 async function verifyRoles({ admin, platform, call, refused }) {
   await admin.query("DELETE FROM platform_operators");
   const signIn = (subject, namedOwner = false) =>
-    call(platform, "resolve_platform_operator", subject, `${subject}@example.invalid`, subject, namedOwner, "sign-in");
-  assert.deepEqual(await signIn(newcomer), [], "Signing in first does not make an owner");
-  assert.deepEqual(await signIn(owner, true), ["platform_owner"], "The named operator becomes the owner");
-  assert.deepEqual(await signIn(newcomer, true), [], "Naming someone else changes nothing once there is an owner");
+    call(
+      platform,
+      "resolve_platform_operator",
+      subject,
+      `${subject}@example.invalid`,
+      subject,
+      namedOwner,
+      "sign-in",
+    );
+  assert.deepEqual(
+    await signIn(newcomer),
+    [],
+    "Signing in first does not make an owner",
+  );
+  assert.deepEqual(
+    await signIn(owner, true),
+    ["platform_owner"],
+    "The named operator becomes the owner",
+  );
+  assert.deepEqual(
+    await signIn(newcomer, true),
+    [],
+    "Naming someone else changes nothing once there is an owner",
+  );
   const setRoles = (subject, version, roles, actor) =>
     call(
       platform,

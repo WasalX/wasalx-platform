@@ -122,7 +122,9 @@ export function OperatorRoles({
         </div>
       ) : null}
       <p className={styles.count}>{t("operator.roles.help")}</p>
-      <div className={`${styles.panel} ${styles.supportList} ${styles.operatorList}`}>
+      <div
+        className={`${styles.panel} ${styles.supportList} ${styles.operatorList}`}
+      >
         {page?.items.map((account) => (
           <article key={account.subject}>
             <IconTile

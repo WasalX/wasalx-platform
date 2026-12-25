@@ -149,8 +149,17 @@ test("the guard refuses a missing permission and unavailable roles", async () =>
 test("only the named operator with a verified email can become the first owner", () => {
   const identity = { email: "Owner@example.test", emailVerified: true };
   assert.equal(isNamedPlatformOwner(identity, " owner@example.test "), true);
-  assert.equal(isNamedPlatformOwner({ ...identity, emailVerified: false }, "owner@example.test"), false);
+  assert.equal(
+    isNamedPlatformOwner(
+      { ...identity, emailVerified: false },
+      "owner@example.test",
+    ),
+    false,
+  );
   assert.equal(isNamedPlatformOwner(identity, "other@example.test"), false);
   assert.equal(isNamedPlatformOwner(identity, ""), false);
-  assert.equal(isNamedPlatformOwner({ email: "", emailVerified: true }, " "), false);
+  assert.equal(
+    isNamedPlatformOwner({ email: "", emailVerified: true }, " "),
+    false,
+  );
 });
