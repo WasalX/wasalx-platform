@@ -164,7 +164,7 @@ export async function verifyPortalForcedColors(
 
   await open(page, "connections");
   await page
-    .getByRole("button", { name: "Connect number", exact: true })
+    .getByRole("button", { name: "Connect a number", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
   const surface = dialog.locator(":scope > .modal");

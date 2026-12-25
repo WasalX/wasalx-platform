@@ -77,11 +77,10 @@ test("group configuration drawer exposes the complete v1 binding surface and rec
   ]) assert.match(app, new RegExp(key.replaceAll(".", "\\.")));
   assert.match(app, /aria-labelledby="group-config-title"/);
   assert.match(app, /window\.addEventListener\("beforeunload"/);
-  assert.match(styles, /\.group-drawer-backdrop/);
   assert.match(styles, /\.group-readiness\.has-blockers/);
   assert.match(styles, /\.group-agent-preview/);
   assert.match(styles, /\.routing-combobox-options/);
-  assert.match(styles, /@media\(max-width:760px\).*\.group-drawer/s);
+  assert.match(styles, /@media\(max-width:760px\).*\.group-drawer-footer/s);
 });
 
 test("Zammad routing catalog BFF is tenant-authorized and never browser-cached", () => {

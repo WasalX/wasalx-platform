@@ -348,7 +348,7 @@ export function registerGroupInviteJourneys(
 
         await drawer(page)
           .getByRole("button", {
-            name: t("tenant.group.configuration.closeLabel"),
+            name: t("shell.place.channels"),
           })
           .click();
         await opener(page, otherGroup).click();
@@ -359,7 +359,7 @@ export function registerGroupInviteJourneys(
         );
         await drawer(page, otherGroup)
           .getByRole("button", {
-            name: t("tenant.group.configuration.closeLabel"),
+            name: t("shell.place.channels"),
           })
           .click();
         await opener(page, group.name).click();

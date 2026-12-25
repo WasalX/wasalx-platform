@@ -38,7 +38,7 @@ export function createTeamNumberUi({page,origin}) {
     },
     reload:async({member,expected})=>{
       await open(member);assert.deepEqual((await page.locator('#member-whatsapp').inputValue()).split('\n').filter(Boolean),expected);
-      await page.getByRole('button',{name:'Close member access',exact:true}).click();
+      await page.getByRole('button',{name:'People',exact:true}).click();
       return {renderedAfterNavigation:true,count:expected.length,matched:true};
     },
     reject:async({member,numbers,status,requireActionable=false})=>{

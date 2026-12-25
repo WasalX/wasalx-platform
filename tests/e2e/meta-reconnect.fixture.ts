@@ -341,7 +341,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     expect(views.get(alpha)).toEqual(durableAttempt);
     expect(writes).toHaveLength(beforeRetirement);
     await expect(details.locator('.connection-detail-shell')).not.toHaveAttribute("data-unsaved");
-    await details.getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true }).click();
+    await details.getByRole("button", { name: t("shell.place.channels"), exact: true }).click();
     await expect(details).toHaveCount(0);
   }
   lifecycle = "WORKING";

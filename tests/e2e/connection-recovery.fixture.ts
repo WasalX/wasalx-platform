@@ -261,7 +261,7 @@ export function registerConnectionRecoveryJourneys(
       releaseDashboard();
     }
     await details
-      .getByRole("button", { name: t("tenant.connection.closeDetails") })
+      .getByRole("button", { name: t("shell.place.channels") })
       .click();
   });
 

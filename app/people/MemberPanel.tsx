@@ -13,7 +13,8 @@ import {
   useDialogCloseGuard,
 } from "../dialog-close-guard";
 import { useI18n } from "../I18nProvider";
-import { InlineConfirmation, ModalDialog } from "../ModalDialog";
+import { InlineConfirmation } from "../ModalDialog";
+import { RecordHead, RecordPage, RecordSheet } from "../RecordPage";
 import {
   NativeAccountStatus,
   nativeAccountStatusState,
@@ -140,37 +141,39 @@ export function MemberPanel({
     setError(null);
   };
   return (
-    <ModalDialog
+    <RecordPage
       aria-labelledby="member-access-title"
-      className="modal-backdrop group-drawer-backdrop"
       close={closeGuard.requestClose}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) closeGuard.requestClose();
-      }}
+      settings
     >
-      <div
-        className={`modal group-drawer ${styles.drawer}`}
+      <RecordSheet
         data-unsaved={closeGuard.dirty || undefined}
         onChangeCapture={closeGuard.markDirty}
       >
-        <div className="modal-head group-drawer-head">
-          <div>
+        <RecordHead
+          back={t("people.back")}
+          onBack={closeGuard.requestClose}
+          title={
             <h2 id="member-access-title">
               <bdi>{member.display_name}</bdi>
             </h2>
-          </div>
-          <button
-            aria-label={t("tenant.team.member.close")}
-            onClick={closeGuard.requestClose}
-            type="button"
+          }
+        >
+          <Button
+            disabled={saving || !changed}
+            onClick={() => void save()}
+            variant="primary"
           >
-            ×
-          </button>
-        </div>
+            {t(
+              saving ? "tenant.team.actions.saving" : "tenant.team.member.save",
+            )}
+          </Button>
+        </RecordHead>
         <DirtyCloseConfirmation guard={closeGuard} />
+        {error && !confirming ? <PanelFeedback message={error} /> : null}
         <ScrollRegion
           aria-labelledby="member-access-title"
-          className={styles.drawerBody}
+          className={styles.recordBody}
         >
           <div className={styles.identity}>
             <Avatar
@@ -352,22 +355,7 @@ export function MemberPanel({
             </div>
           )}
         </ScrollRegion>
-        {error && !confirming ? <PanelFeedback message={error} /> : null}
-        <div className={`modal-actions ${styles.footer}`}>
-          <Button disabled={saving} onClick={closeGuard.requestClose}>
-            {t("tenant.team.actions.cancel")}
-          </Button>
-          <Button
-            disabled={saving || !changed}
-            onClick={() => void save()}
-            variant="primary"
-          >
-            {t(
-              saving ? "tenant.team.actions.saving" : "tenant.team.member.save",
-            )}
-          </Button>
-        </div>
-      </div>
-    </ModalDialog>
+      </RecordSheet>
+    </RecordPage>
   );
 }

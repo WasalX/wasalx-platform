@@ -252,6 +252,9 @@ export function Settings({
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
+  /** A field explains itself once it is changed, not before. */
+  const changedField = (key: keyof WorkspaceForm) =>
+    Boolean(form && savedForm && form[key] !== savedForm[key]);
   const update = <K extends keyof WorkspaceForm>(
     key: K,
     value: WorkspaceForm[K],
@@ -477,8 +480,87 @@ export function Settings({
                       update("contactEmail", event.target.value)
                     }
                   />
-                  <small>{t("tenant.settings.general.contactEmailHelp")}</small>
+                  {changedField("contactEmail") ? (
+                    <small>
+                      {t("tenant.settings.general.contactEmailHelp")}
+                    </small>
+                  ) : null}
                 </label>
+              </div>
+              <div className={styles.pair}>
+                <div className={styles.fact}>
+                  <label htmlFor="workspace-time-zone">
+                    {t("tenant.settings.general.timeZone")}
+                  </label>
+                  <select
+                    id="workspace-time-zone"
+                    value={form.timeZone}
+                    disabled={!editable}
+                    aria-describedby={
+                      changedField("timeZone")
+                        ? "workspace-time-zone-help"
+                        : undefined
+                    }
+                    onChange={(event) => update("timeZone", event.target.value)}
+                  >
+                    <option value="">
+                      {t("tenant.settings.general.followBrowser")}
+                    </option>
+                    {timeZoneChoices(form.timeZone).map((zone) => (
+                      <option key={zone} value={zone}>
+                        {zone.replaceAll("_", " ")}
+                      </option>
+                    ))}
+                  </select>
+                  {changedField("timeZone") ? (
+                    <small
+                      id="workspace-time-zone-help"
+                      className={styles.factHelp}
+                    >
+                      {t("tenant.settings.general.timeZoneHelp")}
+                    </small>
+                  ) : null}
+                  {settings.help_desk_time_zone_pending ? (
+                    <small className={styles.factHelp} role="status">
+                      {t("tenant.settings.general.timeZonePending")}
+                    </small>
+                  ) : null}
+                </div>
+                <div className={styles.fact}>
+                  <label htmlFor="workspace-locale">
+                    {t("tenant.settings.general.locale")}
+                  </label>
+                  <select
+                    id="workspace-locale"
+                    value={form.defaultLocale}
+                    disabled={!editable}
+                    aria-describedby={
+                      changedField("defaultLocale")
+                        ? "workspace-locale-help"
+                        : undefined
+                    }
+                    onChange={(event) =>
+                      update("defaultLocale", event.target.value)
+                    }
+                  >
+                    <option value="">
+                      {t("tenant.settings.general.followBrowser")}
+                    </option>
+                    {supportedLocales.map((item) => (
+                      <option key={item} value={item}>
+                        {localeMetadata[item].label}
+                      </option>
+                    ))}
+                  </select>
+                  {changedField("defaultLocale") ? (
+                    <small
+                      id="workspace-locale-help"
+                      className={styles.factHelp}
+                    >
+                      {t("tenant.settings.general.localeHelp")}
+                    </small>
+                  ) : null}
+                </div>
               </div>
               <div
                 className={`settings-fields ${styles.facts} ${styles.controls}`}
@@ -491,7 +573,9 @@ export function Settings({
                     <input
                       id="workspace-slug"
                       dir="ltr"
-                      aria-describedby="workspace-slug-help"
+                      aria-describedby={
+                        changedField("slug") ? "workspace-slug-help" : undefined
+                      }
                       value={form.slug}
                       maxLength={48}
                       spellCheck={false}
@@ -504,9 +588,11 @@ export function Settings({
                       <bdi dir="ltr">{form.slug}</bdi>
                     </output>
                   )}
-                  <small id="workspace-slug-help" className={styles.factHelp}>
-                    {t("tenant.settings.general.slugHelp")}
-                  </small>
+                  {changedField("slug") ? (
+                    <small id="workspace-slug-help" className={styles.factHelp}>
+                      {t("tenant.settings.general.slugHelp")}
+                    </small>
+                  ) : null}
                 </div>
                 <WorkspaceLogo
                   name={settings.name}
@@ -551,64 +637,6 @@ export function Settings({
                       />
                     </output>
                   )}
-                </div>
-                <div className={styles.fact}>
-                  <label htmlFor="workspace-locale">
-                    {t("tenant.settings.general.locale")}
-                  </label>
-                  <select
-                    id="workspace-locale"
-                    value={form.defaultLocale}
-                    disabled={!editable}
-                    aria-describedby="workspace-locale-help"
-                    onChange={(event) =>
-                      update("defaultLocale", event.target.value)
-                    }
-                  >
-                    <option value="">
-                      {t("tenant.settings.general.followBrowser")}
-                    </option>
-                    {supportedLocales.map((item) => (
-                      <option key={item} value={item}>
-                        {localeMetadata[item].label}
-                      </option>
-                    ))}
-                  </select>
-                  <small id="workspace-locale-help" className={styles.factHelp}>
-                    {t("tenant.settings.general.localeHelp")}
-                  </small>
-                </div>
-                <div className={styles.fact}>
-                  <label htmlFor="workspace-time-zone">
-                    {t("tenant.settings.general.timeZone")}
-                  </label>
-                  <select
-                    id="workspace-time-zone"
-                    value={form.timeZone}
-                    disabled={!editable}
-                    aria-describedby="workspace-time-zone-help"
-                    onChange={(event) => update("timeZone", event.target.value)}
-                  >
-                    <option value="">
-                      {t("tenant.settings.general.followBrowser")}
-                    </option>
-                    {timeZoneChoices(form.timeZone).map((zone) => (
-                      <option key={zone} value={zone}>
-                        {zone.replaceAll("_", " ")}
-                      </option>
-                    ))}
-                  </select>
-                  <small
-                    id="workspace-time-zone-help"
-                    className={styles.factHelp}
-                  >
-                    {t("tenant.settings.general.timeZoneHelp")}
-                  </small>
-                  {settings.help_desk_time_zone_pending ? (
-                    <small className={styles.factHelp} role="status">
-                      {t("tenant.settings.general.timeZonePending")}
-                    </small>
-                  ) : null}
                 </div>
                 <div className={styles.fact}>
                   <label htmlFor="workspace-theme">

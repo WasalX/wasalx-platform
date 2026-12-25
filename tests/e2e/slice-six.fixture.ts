@@ -746,7 +746,7 @@ export function registerSliceSixJourneys(
         await expect(name).toHaveValue("Slice Six Group Binding");
         await dialog
           .getByRole("button", {
-            name: t("tenant.group.configuration.closeLabel"),
+            name: t("shell.place.channels"),
             exact: true,
           })
           .click();

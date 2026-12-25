@@ -319,7 +319,7 @@ export function registerConnectionAccessJourneys(
       name: t("routing.integrations.title"),
       exact: true,
     });
-    await detail.getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true }).click();
+    await detail.getByRole("button", { name: t("shell.place.channels"), exact: true }).click();
     await expect(services.getByText(t("automation.common.readOnly"), { exact: true })).toBeVisible();
     await expect(services.getByRole("button", { name: t("routing.integrations.addZoho"), exact: true })).toHaveCount(0);
     await expect(services.getByRole("link", { name: t("routing.integrations.reauthenticate"), exact: true })).toHaveCount(0);

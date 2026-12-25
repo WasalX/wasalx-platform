@@ -1131,7 +1131,6 @@ export const arabicTenantMessages = {
   "tenant.team.invite.fieldErrors.expiryRange":
     "أدخل عددًا صحيحًا من الأيام من {min} إلى {max}.",
   "tenant.team.invite.send": "إرسال الدعوة",
-  "tenant.team.member.close": "إغلاق إدارة وصول العضو",
   "tenant.team.member.removeTitle": "إزالة هذا الشخص؟",
   "tenant.team.member.removeBody": "يفقد الوصول إلى مساحة العمل هذه الآن. يبقى حساب الدخول وسجل التدقيق.",
   "tenant.team.member.keep": "إبقاء الوصول",
@@ -1585,7 +1584,6 @@ export const arabicTenantMessages = {
   "tenant.deliveries.review.source.outbound": "صادرة",
   "tenant.deliveries.review.source.unknown": "غير مسجل",
   "tenant.deliveries.review.item": "عنصر للتحقق",
-  "tenant.deliveries.review.closeItem": "إغلاق العنصر",
   "tenant.deliveries.review.loadingEvidence": "جارٍ التحميل…",
   "tenant.deliveries.review.itemUnavailable": "هذا العنصر غير متاح",
   "tenant.deliveries.review.readOnly": "يمكنك الاطلاع دون اتخاذ قرار",
@@ -1664,7 +1662,6 @@ export const arabicTenantMessages = {
     "يُغلق دون إعادة المحاولة. لا يمكن استعادة المحتوى المرفوض.",
   "tenant.deliveries.review.confirmDiscard": "تجاهل",
   "tenant.deliveries.detail.title": "تفاصيل الرسالة",
-  "tenant.deliveries.detail.close": "إغلاق تفاصيل الرسالة",
   "tenant.deliveries.detail.loading": "جارٍ التحميل…",
   "tenant.deliveries.detail.unavailable": "التفاصيل غير متاحة",
   "tenant.deliveries.detail.currentState": "التفاصيل",
@@ -1976,7 +1973,6 @@ export const arabicTenantMessages = {
     "لا يمكنك ربط واتساب الآن. وضع الرقم: {state}.",
   "tenant.connection.authorization.waitForLifecycle":
     "انتظر حتى يكتمل التغيير الحالي على هذا الرقم.",
-  "tenant.connection.closeDetails": "إغلاق تفاصيل الرقم",
   "tenant.connection.detailsLabel": "تفاصيل الرقم",
   "tenant.dialog.discard.title": "هل تريد تجاهل التغييرات غير المحفوظة؟",
   "tenant.dialog.discard.body": "لم تُحفظ تغييراتك بعد.",
@@ -2271,7 +2267,6 @@ export const arabicTenantMessages = {
   "tenant.group.configuration.blockers.webhook":
     "لا يستقبل هذا الرقم الرسائل الآن.",
   "tenant.group.configuration.blockers.worker": "ما زال الرقم قيد التشغيل.",
-  "tenant.group.configuration.closeLabel": "إغلاق إعدادات المجموعة",
   "tenant.group.configuration.context.name": "الاسم في WasalX",
   "tenant.group.configuration.context.ruleOption":
     "{name} · الإصدار {version} · {state}",

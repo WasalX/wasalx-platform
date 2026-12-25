@@ -418,15 +418,15 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
     ).toBeVisible();
 
     await expect(
-      page.locator("#primary-navigation").locator("..").getByRole("button", { name: "Connect number" }),
+      page.locator("#primary-navigation").locator("..").getByRole("button", { name: "Connect a number" }),
     ).toHaveCount(0);
 
     const opener = page.getByRole("button", {
-      name: "Connect number",
+      name: "Connect a number",
       exact: true,
     });
     await expect(opener).toBeVisible();
-    await expect(opener).toHaveAttribute("title", "Connect number");
+    await expect(opener).toHaveAttribute("title", "Connect a number");
     await expect(opener.locator(".connect-number-action-label")).toBeVisible();
     const geometry = await opener.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
