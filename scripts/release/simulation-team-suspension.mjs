@@ -16,8 +16,8 @@ export async function runSuspensionNumbers({ownerPage,memberPage,origin,runId,me
   await change('SUSPENDED',numbers,'suspend-many');const deniedAt=new Date().toISOString();const status=await memberPage.evaluate(async()=>{const r=await fetch('/api/connections',{cache:'no-store'});return r.status;});assert([401,403].includes(status));
   await memberPage.goto(origin+'/app',{waitUntil:'domcontentloaded'});
   const denied=memberPage.getByRole('alert');
-  await denied.getByRole('heading',{name:'Workspace access unavailable',exact:true}).waitFor({state:'visible'});
-  await denied.getByText('Your account cannot access this workspace. Membership may have been suspended or removed. Contact a workspace administrator, or sign in with an account that has access.',{exact:true}).waitFor({state:'visible'});
+  await denied.getByRole('heading',{name:'You cannot open this workspace',exact:true}).waitFor({state:'visible'});
+  await denied.getByText('Ask a workspace owner for access, or sign in with another account.',{exact:true}).waitFor({state:'visible'});
   await denied.getByRole('link',{name:'Sign in again',exact:true}).waitFor({state:'visible'});
   memberObservations.push({kind:'suspended',startedAt:deniedAt,finishedAt:new Date().toISOString(),actualViewport:memberPage.viewportSize(),status,accessCopyVerified:true});for(const n of numbers)assert.equal(await classify(n),'team');await checkpoint({phase:'proof',step:'suspended-many',count:numbers.length,allTeam:true,accessStatus:status,accessCopyVerified:true});
   await change('ACTIVE',numbers,'resume-many');const resumedAt=new Date().toISOString();await memberPage.reload({waitUntil:'domcontentloaded'});const restoredActor=await assertActor(memberPage,{role:'agent'});assert.equal(restoredActor.userId,actor.userId);memberObservations.push({kind:'resumed',startedAt:resumedAt,finishedAt:new Date().toISOString(),actualViewport:memberPage.viewportSize(),identityMatched:true});for(const n of numbers)assert.equal(await classify(n),'team');await checkpoint({phase:'proof',step:'resumed-many',count:numbers.length,allTeam:true,noDuplicates:new Set(expected.whatsapp_numbers).size===numbers.length});
