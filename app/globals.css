@@ -322,6 +322,10 @@ th,td small,.timeline :where(p,small),.audit-note small,.support-layout :where(s
   .switch.on span { border-color: HighlightText; background: HighlightText; }
   .switch:disabled { border-color: GrayText; background: Canvas; }
   .switch:disabled span { border-color: GrayText; background: GrayText; }
+  /* A pressed choice loses its background here, so every one of them takes the system highlight. */
+  button[aria-pressed="true"]:not(#pressed) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  button[aria-pressed="true"]:not(#pressed) * { color: inherit; }
+  button[aria-pressed="true"]:not(#pressed):focus-visible { outline: 2px solid HighlightText; outline-offset: -4px; }
   .switch:focus-visible, .workspace-select summary:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
   .tabs button, .settings-nav:not(.settings-skeleton-nav) button { border-block-end-color: transparent; padding-inline: var(--wx-space-2); }
   .tabs button:not(.active):not([aria-selected="true"]):not([aria-pressed="true"]), .settings-nav:not(.settings-skeleton-nav) button:not(.active):not([aria-selected="true"]) { border-block-end-width: 0; }
