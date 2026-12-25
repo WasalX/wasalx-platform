@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { Module } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import {
@@ -22,11 +22,13 @@ import { AuthGuard } from "../services/control-api/dist/auth.guard.js";
 import { AuthService } from "../services/control-api/dist/auth.service.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { DeveloperController } from "../services/control-api/dist/developer.controller.js";
+import { registerHttpObservability } from "../services/control-api/dist/http-observability.js";
 import { PermissionGuard } from "../services/control-api/dist/permission.guard.js";
 import { PublicApiController } from "../services/control-api/dist/public-api.controller.js";
 import { SecretCleanupRepository } from "../services/control-api/dist/secret-cleanup.repository.js";
 import { deleteUnusedWebhookSecrets } from "../services/control-api/dist/secret-cleanup.service.js";
 import { SecretProvisioningService } from "../services/control-api/dist/secret-provisioning.service.js";
+import { StructuredLogger } from "../services/control-api/dist/structured-logger.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 /** Two workspaces, the real routes and guards, the real worker queries, and a recorded receiver. */
@@ -89,8 +91,9 @@ export async function verifyDeveloperAccess({
     ],
   })(DeveloperModule);
   const app = await NestFactory.create(DeveloperModule, new FastifyAdapter(), {
-    logger: false,
+    logger: new StructuredLogger(),
   });
+  registerHttpObservability(app);
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   const call = async (method, url, body, headers = {}) => {
@@ -219,6 +222,15 @@ export async function verifyDeveloperAccess({
     return ids;
   };
   let one, two;
+  let output = "";
+  const streams = [process.stdout, process.stderr].map((stream) => {
+    const { write } = stream;
+    stream.write = (chunk, ...rest) => {
+      output += chunk;
+      return write.call(stream, chunk, ...rest);
+    };
+    return { stream, write };
+  });
   try {
     one = await workspace("developer-one");
     two = await workspace("developer-two");
@@ -257,6 +269,16 @@ export async function verifyDeveloperAccess({
         .status,
       400,
     );
+    // The key is always the server's own random value, never one a caller picks.
+    assert.equal(
+      (
+        await asStaff("POST", "api-keys", {
+          ...input,
+          key: `wsx_${"A".repeat(43)}`,
+        })
+      ).status,
+      400,
+    );
     const created = await asStaff("POST", "api-keys", input);
     assert.equal(created.status, 201);
     const { key, id: keyId } = created.body;
@@ -267,15 +289,15 @@ export async function verifyDeveloperAccess({
       JSON.stringify(listed.body),
       new RegExp(key.slice(8, -4), "u"),
     );
+    const stored = (
+      await admin.query("SELECT * FROM api_keys WHERE id=$1", [keyId])
+    ).rows[0];
     assert.equal(
-      (
-        await admin.query(
-          "SELECT count(*)::integer AS count FROM api_keys WHERE key_sha256=$1 OR key_hint=$1 OR name=$1",
-          [key],
-        )
-      ).rows[0].count,
-      0,
+      stored.key_sha256,
+      createHash("sha256").update(key).digest("hex"),
     );
+    assert.equal(stored.key_hint, `${key.slice(0, 8)}…${key.slice(-4)}`);
+    assert.ok(!JSON.stringify(stored).includes(key.slice(8, -4)));
     assert.deepEqual(
       (await asStaff("GET", "api-keys", undefined, "tenant_owner", two)).body,
       [],
@@ -327,6 +349,8 @@ export async function verifyDeveloperAccess({
         expiresInDays: null,
       })
     ).body.key;
+    assert.equal(Buffer.from(full.slice(4), "base64url").length, 32);
+    assert.notEqual(full, key);
     for (const operation of API_OPERATIONS) {
       const answer = await asKey(full, operation.path);
       assert.equal(answer.status, 200, operation.path);
@@ -704,7 +728,21 @@ export async function verifyDeveloperAccess({
       ],
     );
     assert.doesNotMatch(JSON.stringify(audit), /wsx_|whsec_|t0ken/u);
+    // Even an unexpected failure that names the key is logged without it.
+    const { resolveApiKey } = database;
+    database.resolveApiKey = async () => {
+      throw new Error(`could not look up ${full}`);
+    };
+    const failure = await asKey(full, "/api/v1/connections");
+    database.resolveApiKey = resolveApiKey;
+    assert.equal(failure.status, 500);
+    assert.doesNotMatch(JSON.stringify(failure.body), /wsx_/u);
+    assert.match(output, /"event":"nestjs\.error"/u);
+    assert.doesNotMatch(output, /wsx_|whsec_/u);
+    for (const secret of [key, full])
+      assert.ok(!output.includes(secret.slice(8, -4)));
   } finally {
+    for (const { stream, write } of streams) stream.write = write;
     await app.close();
     await cleanup.onModuleDestroy();
     await workerPool.end();

@@ -94,6 +94,11 @@ const NAMED_ACTIONS = new Set([
   "access_request.state_changed",
   "access_request.deleted",
   "public_site.version_saved",
+  "release.created",
+  "release.updated",
+  "release.published",
+  "release.unpublished",
+  "release.deleted",
 ]);
 
 function filterQuery(

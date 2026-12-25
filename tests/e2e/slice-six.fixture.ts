@@ -1055,9 +1055,9 @@ export function registerSliceSixJourneys(
         .click();
       const name = page.locator("#workspace-name");
       const slug = page.locator("#workspace-slug");
-      const save = page.getByRole("button", {
-        name: t("tenant.settings.actions.save"),
-        exact: true,
+      // Company sign-in has a Save of its own on the same page.
+      const save = page.locator('button[form="settings-form"]', {
+        hasText: t("tenant.settings.actions.save"),
       });
       const discard = page.getByRole("button", {
         name: t("tenant.settings.actions.discard"),
@@ -1079,6 +1079,8 @@ export function registerSliceSixJourneys(
       await openSettingsSection(page, "security");
       // Only allowed lengths can be chosen, and each one is at least 15 minutes and at most a day.
       const session = page.locator("#session-timeout");
+      // The lengths load with the settings, so wait for them before reading.
+      await expect(session.locator('option[value="1440"]')).toBeAttached();
       const minutes = await session
         .locator("option")
         .evaluateAll((options) =>

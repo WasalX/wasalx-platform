@@ -30,8 +30,10 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "routing",
     "plugins",
     "team",
+    "billing",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
   supervisor: [
@@ -49,6 +51,7 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "plugins",
     "team",
     "audit",
+    "releases",
     "settings",
   ],
   agent: [
@@ -62,6 +65,7 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "rules",
     "routing",
     "plugins",
+    "releases",
   ],
   auditor: [
     "overview",
@@ -75,8 +79,10 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "routing",
     "plugins",
     "team",
+    "billing",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
 };
@@ -93,6 +99,7 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "tags",
     "rating",
     "developer",
+    "roles",
     "teams",
   ],
   supervisor: [
@@ -105,6 +112,7 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "replies",
     "tags",
     "rating",
+    "roles",
   ],
   agent: [],
   auditor: [
@@ -114,6 +122,7 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "groupHistory",
     "privacy",
     "developer",
+    "roles",
   ],
 };
 const seesReviewQueue: Record<QuickJumpRole, boolean> = {
@@ -141,8 +150,10 @@ export function registerQuickJumpJourneys(
     inbox: "shell.place.inbox",
     library: "shell.place.automation",
     team: "shell.settings.people",
+    billing: "shell.settings.billing",
     support: "shell.settings.support",
     audit: "shell.settings.audit",
+    releases: "shell.settings.releases",
     settings: "shell.place.settings",
   };
   const navigationLabel = (view: string): string =>
