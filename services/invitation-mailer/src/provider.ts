@@ -42,8 +42,14 @@ export type TransactionalEmailInput = {
   deliveryId: string;
 };
 
+export type NotificationEmailInput = Pick<
+  TransactionalEmailInput,
+  "recipient" | "sender" | "templateId" | "idempotencyKey" | "deliveryId"
+> & { subject: string; text: string; html: string; actionUrl: string };
+
 export interface TransactionalEmailProvider {
   send(input: TransactionalEmailInput): Promise<{ messageId: string }>;
+  sendNotification(input: NotificationEmailInput): Promise<{ messageId: string }>;
 }
 
 export async function invitationDeliverySecretsReady(input: {
@@ -100,6 +106,22 @@ export class HttpsTransactionalEmailProvider implements TransactionalEmailProvid
   }
 
   async send(input: TransactionalEmailInput) {
+    return this.deliver(input, {
+      acceptance_url: input.acceptanceUrl,
+      ...(input.expiresAt ? { expires_at: input.expiresAt } : {}),
+    });
+  }
+
+  async sendNotification(input: NotificationEmailInput) {
+    return this.deliver(input, {
+      subject: input.subject,
+      text: input.text,
+      html: input.html,
+      action_url: input.actionUrl,
+    });
+  }
+
+  private async deliver(input: EmailEnvelope & { templateId: string; idempotencyKey: string }, personalization: Record<string, string>) {
     validateTransactionalEmailInput(input);
     const secret = await this.secrets.resolve(this.secretReference);
     const apiKey = secret.apiKey ?? secret.token ?? secret.value;
@@ -125,10 +147,7 @@ export class HttpsTransactionalEmailProvider implements TransactionalEmailProvid
           from: input.sender,
           to: [input.recipient],
           template_id: input.templateId,
-          personalization: {
-            acceptance_url: input.acceptanceUrl,
-            ...(input.expiresAt ? { expires_at: input.expiresAt } : {}),
-          },
+          personalization,
         }),
         redirect: "error",
         signal: AbortSignal.timeout(10_000),
@@ -178,9 +197,10 @@ type SmtpDeliveryResult = {
   pending?: unknown[];
   messageId?: unknown;
 };
+type SmtpMessage = ReturnType<typeof smtpInvitationMessage>;
 type SmtpMailer = {
   verify(): Promise<unknown>;
-  sendMail(message: ReturnType<typeof smtpInvitationMessage>): Promise<SmtpDeliveryResult>;
+  sendMail(message: SmtpMessage): Promise<SmtpDeliveryResult>;
   close(): void;
 };
 type SmtpMailerFactory = (options: Awaited<ReturnType<typeof smtpTransportOptions>>) => SmtpMailer;
@@ -219,6 +239,14 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
   }
 
   async send(input: TransactionalEmailInput) {
+    return this.deliver(input, smtpInvitationMessage);
+  }
+
+  async sendNotification(input: NotificationEmailInput) {
+    return this.deliver(input, smtpNotificationMessage);
+  }
+
+  private async deliver<T extends EmailEnvelope>(input: T, message: (input: T) => SmtpMessage) {
     validateTransactionalEmailInput(input);
     if (input.sender !== this.sender) {
       throw new InvitationDeliveryError("EMAIL_PROVIDER_SENDER_INVALID", false, "The SMTP sender is invalid.");
@@ -226,7 +254,7 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
     const { username, password } = await this.credentials();
     const transporter = this.mailerFactory(await smtpTransportOptions(this.endpoint, username, password, this.caFile));
     try {
-      const result = await transporter.sendMail(smtpInvitationMessage(input));
+      const result = await transporter.sendMail(message(input));
       const accepted = (result.accepted ?? []).map(String);
       const rejected = result.rejected ?? [];
       const pending = result.pending ?? [];
@@ -315,7 +343,9 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
   }
 }
 
-function validateTransactionalEmailInput(input: TransactionalEmailInput) {
+type EmailEnvelope = Pick<TransactionalEmailInput, "recipient" | "sender" | "deliveryId">;
+
+function validateTransactionalEmailInput(input: EmailEnvelope) {
   try {
     if (canonicalEmail(input.recipient, "Invitation recipient") !== input.recipient) throw new Error();
   } catch {
@@ -388,9 +418,25 @@ async function readSmtpCa(caFile: string) {
   throw new InvitationDeliveryError(SMTP_CA_UNAVAILABLE, true, "The SMTP CA file is unavailable or invalid.");
 }
 
-export function smtpInvitationMessage(input: TransactionalEmailInput) {
+function stableMessageId(input: EmailEnvelope, purpose: string, prefix: string) {
   const senderDomain = input.sender.slice(input.sender.lastIndexOf("@") + 1).toLowerCase();
-  const receiptKey = createHash("sha256").update("wasalx-invitation\0").update(input.deliveryId).digest("hex");
+  const receiptKey = createHash("sha256").update(`${purpose}\0`).update(input.deliveryId).digest("hex");
+  return `<${prefix}-${receiptKey}@${senderDomain}>`;
+}
+
+export function smtpNotificationMessage(input: NotificationEmailInput): SmtpMessage {
+  return {
+    from: input.sender,
+    to: input.recipient,
+    subject: input.subject,
+    text: input.text,
+    html: input.html,
+    messageId: stableMessageId(input, "wasalx-notification", "wasalx-alert"),
+    headers: { "X-WasalX-Template": input.templateId },
+  };
+}
+
+export function smtpInvitationMessage(input: TransactionalEmailInput) {
   const expiry = input.expiresAt ? `\n\nThis invitation expires at ${input.expiresAt}.` : "";
   return {
     from: input.sender,
@@ -398,7 +444,7 @@ export function smtpInvitationMessage(input: TransactionalEmailInput) {
     subject: "You're invited to WasalX",
     text: `You have been invited to WasalX.\n\nOpen this secure link to accept the invitation:\n${input.acceptanceUrl}${expiry}`,
     html: `<p>You have been invited to WasalX.</p><p><a href="${escapeHtml(input.acceptanceUrl)}">Accept the invitation</a></p>${input.expiresAt ? `<p>This invitation expires at ${escapeHtml(input.expiresAt)}.</p>` : ""}`,
-    messageId: `<wasalx-invite-${receiptKey}@${senderDomain}>`,
+    messageId: stableMessageId(input, "wasalx-invitation", "wasalx-invite"),
     headers: { "X-WasalX-Template": input.templateId },
   };
 }
@@ -446,7 +492,7 @@ export function classifySmtpFailure(error: unknown) {
   return { code: "EMAIL_PROVIDER_SMTP_OUTCOME_UNKNOWN", retryable: false };
 }
 
-function escapeHtml(value: string) {
+export function escapeHtml(value: string) {
   return value.replace(/[&<>"']/gu, character => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character] ?? character);

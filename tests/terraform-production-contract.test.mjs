@@ -27,6 +27,7 @@ test("OpenTofu passes the complete production runtime into Helm", async () => {
     "reconcilerIdentity = var.tenant_provisioning.reconciler_identity",
     "configuratorImage = var.tenant_provisioning.configurator_image",
     "zammadImages = var.tenant_provisioning.zammad_images",
+    "regions = var.tenant_provisioning.regions",
     "admissionPolicy = { enabled = true }",
   ]) {
     assert.ok(compact.includes(assignment), `missing Helm handoff: ${assignment}`);

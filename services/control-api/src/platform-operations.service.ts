@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { recordMetric, type MetricName } from "@wasalx/observability";
 import {
   PlatformOperationsRepository,
+  type PlatformAuditFilter,
   type PlatformTenantFilter,
   type PlatformUsageWindow,
 } from "./platform-operations.repository.js";
@@ -61,6 +62,10 @@ export class PlatformOperationsService {
 
   overview(operator: PlatformOperatorPrincipal, requestId: string) {
     return this.execute(() => this.repository.overview(operator, requestId));
+  }
+
+  audit(filter: PlatformAuditFilter, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.audit(filter, operator, requestId));
   }
 
   tenants(

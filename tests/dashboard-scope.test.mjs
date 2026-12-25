@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks, stripTypeScriptTypes } from "node:module";
+import test from "node:test";
+import {
+  dashboardCovers,
+  dashboardScope,
+  scopeDashboard,
+} from "../lib/dashboard-scope.ts";
+import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
+
+const data = {
+  tenant: { id: "synthetic-tenant" },
+  connections: [{ id: "c1" }],
+  groups: [{ id: "g1", enabled: true, name: "Synthetic group" }],
+  rules: [{ id: "r1" }],
+  deliveries: ["DELIVERED", "READ", "FAILED_RETRYABLE", "OUTCOME_UNKNOWN"].map(
+    (state, index) => ({ id: `d${index}`, state }),
+  ),
+  audit: Array.from({ length: 6 }, (_, id) => ({ id })),
+};
+const ids = (rows) => rows.map(({ id }) => id);
+
+test("a page or refresh leaves out the rows its view does not read", () => {
+  const shell = scopeDashboard(data, "shell");
+  assert.deepEqual([shell.groups, shell.rules, shell.audit], [[], [], []]);
+  // The navigation still counts every problem.
+  assert.deepEqual(ids(shell.deliveries), ["d0", "d2", "d3"]);
+  assert.deepEqual(shell.connections, data.connections);
+
+  const home = scopeDashboard(data, "home");
+  assert.deepEqual(home.groups, [{ id: "g1", enabled: true }]);
+  assert.equal(home.audit.length, 4);
+  assert.deepEqual(scopeDashboard(data, "full"), { ...data, scope: "full" });
+});
+
+test("a view shows its rows only when they were loaded", () => {
+  for (const view of [
+    "audit",
+    "connections",
+    "deliveries",
+    "groups",
+    "library",
+    "rules",
+  ])
+    assert.equal(dashboardScope(view), "full", view);
+  assert.equal(dashboardScope("inbox"), "shell");
+  // An address without a view, or with an unknown one, can open Home.
+  for (const view of [undefined, null, "", "overview", "unknown"])
+    assert.equal(dashboardScope(view), "home");
+  for (const view of Object.keys(TENANT_VIEW_TITLES))
+    if (view !== "overview")
+      assert.notEqual(dashboardScope(view), "home", `${view} needs a scope`);
+  assert.equal(dashboardCovers("shell", "home"), false);
+  assert.equal(dashboardCovers("home", "full"), false);
+  assert.equal(dashboardCovers("full", "shell"), true);
+  assert.equal(dashboardCovers(undefined, "full"), true);
+});
+
+test("the server asks only for what the open view needs", async (t) => {
+  const bridge = new URL("../lib/control-plane-data.ts", import.meta.url).href;
+  const stubs = {
+    "next/headers":
+      'export const cookies = async () => ({ get: () => ({ value: "synthetic-session" }) });',
+    "./portal-session-store.ts":
+      'export const loadStoredPortalSession = async () => ({ accessToken: "synthetic-access", tenantId: "synthetic-tenant", role: globalThis.dashboardScopeRole });',
+    "@wasalx/observability":
+      "export const traceCarrierHeaders = () => ({}); export const withSpan = (_name, _options, run) => run({ setAttribute() {} });",
+  };
+  const hooks = registerHooks({
+    load: (url, context, next) =>
+      url === bridge
+        ? {
+            format: "module",
+            shortCircuit: true,
+            source: stripTypeScriptTypes(readFileSync(new URL(url), "utf8"), {
+              mode: "transform",
+            }),
+          }
+        : next(url, context),
+    resolve: (specifier, context, next) => {
+      if (context.parentURL !== bridge) return next(specifier, context);
+      if (stubs[specifier])
+        return {
+          url: `data:text/javascript,${encodeURIComponent(stubs[specifier])}`,
+          shortCircuit: true,
+        };
+      return next(
+        specifier.startsWith(".") && !specifier.endsWith(".ts")
+          ? `${specifier}.ts`
+          : specifier,
+        context,
+      );
+    },
+  });
+  t.after(() => {
+    hooks.deregister();
+    delete globalThis.dashboardScopeRole;
+    delete process.env.CONTROL_API_URL;
+  });
+  process.env.CONTROL_API_URL = "http://control.invalid";
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const { pathname } = new URL(url);
+    asked.push(pathname.replace("/v1/", ""));
+    return Response.json(/health|workspace$/u.test(pathname) ? {} : []);
+  });
+  const { getDashboardData } = await import(bridge);
+  const read = async (role, scope) => {
+    globalThis.dashboardScopeRole = role;
+    asked.length = 0;
+    await getDashboardData(scope);
+    return asked.toSorted();
+  };
+  const always = ["connections", "deliveries", "health", "settings/workspace"];
+  assert.deepEqual(await read("tenant_owner", "shell"), always);
+  assert.deepEqual(
+    await read("tenant_owner", "home"),
+    [...always, "groups"].toSorted(),
+  );
+  assert.deepEqual(
+    await read("auditor", "home"),
+    [...always, "audit-events", "groups"].toSorted(),
+  );
+  assert.deepEqual(
+    await read("tenant_owner", undefined),
+    [...always, "audit-events", "groups", "rule-sets"].toSorted(),
+  );
+});

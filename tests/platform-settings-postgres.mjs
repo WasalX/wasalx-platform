@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Client } from "pg";
+import { productFeatureEnabled } from "../packages/core/dist/product-features.js";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import { PlatformOperationsRepository } from "../services/control-api/dist/platform-operations.repository.js";
+
+/** Runs the stored flags and Meta app list through the roles the services use. */
+export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
+  const saved = {
+    DATABASE_URL: process.env.DATABASE_URL,
+    PLATFORM_OPERATIONS_DATABASE_URL:
+      process.env.PLATFORM_OPERATIONS_DATABASE_URL,
+  };
+  process.env.DATABASE_URL = appUrl;
+  process.env.PLATFORM_OPERATIONS_DATABASE_URL = operationsUrl;
+  const admin = new Client({ connectionString: adminUrl });
+  const database = new DatabaseService();
+  const operations = new PlatformOperationsRepository();
+  const operator = { subject: `fixture-settings-${randomUUID()}` };
+  const [first, second] = [randomUUID(), randomUUID()];
+  const names = [`First ${first}`, `Second of ${first}`];
+  const key = "routing.external-connectors";
+  const enabled = (tenantId, fallback) =>
+    database.withTenant(tenantId, (client) =>
+      productFeatureEnabled(client, key, fallback),
+    );
+  const setMode = (mode, version) =>
+    operations.setFeatureMode(key, mode, version, operator, "fixture-request");
+  const setTenant = (tenantId, value) =>
+    operations.setTenantFeature(
+      key,
+      tenantId,
+      value,
+      operator,
+      "fixture-request",
+    );
+  await admin.connect();
+  try {
+    await admin.query(
+      `INSERT INTO tenants(id,name,slug,state) VALUES($1::uuid,$3,'settings-first-'||left($1::uuid::text,8),'ACTIVE'),($2::uuid,$4,'settings-second-'||left($2::uuid::text,8),'ACTIVE')`,
+      [first, second, ...names],
+    );
+
+    // Nothing stored: the caller's default decides, so an upgrade changes nothing.
+    assert.equal(await enabled(first, true), true);
+    assert.equal(await enabled(first, false), false);
+    await assert.rejects(
+      admin.query("SELECT app.feature_enabled($1,true)", [key]),
+      /tenant context is required/u,
+    );
+
+    // One workspace's own setting reaches only that workspace.
+    await setTenant(first, true);
+    assert.equal(await enabled(first, false), true);
+    assert.equal(await enabled(second, false), false);
+    await setTenant(first, false);
+    assert.equal(await enabled(first, true), false);
+
+    assert.equal((await setMode("EVERYONE", 0)).version, 1);
+    assert.equal(await enabled(first, true), false);
+    assert.equal(await enabled(second, false), true);
+    assert.equal((await setMode("SELECTED", 1)).version, 2);
+    assert.equal(await enabled(second, true), false);
+    await setTenant(second, true);
+    assert.equal(await enabled(second, false), true);
+    assert.equal((await setMode("NOBODY", 2)).version, 3);
+    assert.equal(
+      await enabled(second, true),
+      false,
+      "Off for everyone wins over a workspace setting",
+    );
+
+    // A repeated request returns the saved result; a stale one conflicts.
+    assert.equal((await setMode("NOBODY", 2)).version, 3);
+    await assert.rejects(setMode("EVERYONE", 1), { code: "40001" });
+    await assert.rejects(setMode("EVERYONE", 0), { code: "40001" });
+    const raced = await Promise.allSettled([
+      setMode("EVERYONE", 3),
+      setMode("SELECTED", 3),
+    ]);
+    assert.deepEqual(raced.map(({ status }) => status).sort(), [
+      "fulfilled",
+      "rejected",
+    ]);
+    await assert.rejects(setTenant(randomUUID(), true), { code: "P0002" });
+
+    await setTenant(second, null);
+    await setTenant(second, null);
+    const list = await operations.featureWorkspaces(
+      key,
+      { query: null, cursor: null, limit: 1 },
+      operator,
+      "fixture-request",
+    );
+    assert.deepEqual(list.items, [
+      { tenantId: first, name: names[0], override: false },
+    ]);
+    const found = await operations.featureWorkspaces(
+      key,
+      { query: first, cursor: null, limit: 1 },
+      operator,
+      "fixture-request",
+    );
+    const next = await operations.featureWorkspaces(
+      key,
+      { query: first, cursor: found.nextCursor, limit: 1 },
+      operator,
+      "fixture-request",
+    );
+    assert.deepEqual(
+      [found.items[0].tenantId, next.items[0].tenantId],
+      [first, second].sort(),
+    );
+    assert.equal(next.nextCursor, null);
+
+    const history = [];
+    let cursor = null;
+    do {
+      const page = await operations.featureHistory(key, { cursor, limit: 3 });
+      history.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    const own = history.filter((row) => row.operator === operator.subject);
+    assert.equal(
+      own.length,
+      8,
+      "Four modes and four workspace changes, without repeats",
+    );
+    assert.equal(new Set(own.map((row) => row.id)).size, 8);
+    assert.deepEqual(own.at(-1), {
+      ...own.at(-1),
+      action: "platform.feature_access_changed",
+      workspace: names[0],
+      previous: null,
+      value: true,
+    });
+    const visible = await database.rows(
+      second,
+      "SELECT actor_type,previous_value,new_value FROM audit_events WHERE target_type='feature' ORDER BY created_at,id",
+    );
+    assert.deepEqual(visible, [
+      {
+        actor_type: "PLATFORM_OPERATOR",
+        previous_value: { enabled: null },
+        new_value: { enabled: true },
+      },
+      {
+        actor_type: "PLATFORM_OPERATOR",
+        previous_value: { enabled: true },
+        new_value: { enabled: null },
+      },
+    ]);
+
+    // The service roles reach the tables only through these functions.
+    for (const sql of [
+      "SELECT * FROM platform_feature_rollouts",
+      "SELECT * FROM tenant_feature_overrides",
+      "SELECT * FROM platform_meta_webhook_apps",
+      "SELECT app.operator_list_feature_rollouts()",
+      "SELECT app.operator_list_meta_webhook_apps()",
+    ])
+      await assert.rejects(database.rows(first, sql), { code: "42501" }, sql);
+
+    const app = {
+      appId: String(Date.now()),
+      secretReference: `secret://fixture/${first}/hmac`,
+      verifyTokenReference: `secret://fixture/${first}/verify`,
+      enabled: true,
+      expectedVersion: 0,
+    };
+    const saveApp = (input) =>
+      operations.saveMetaWebhookApp(input, operator, "fixture-request");
+    assert.equal(await database.resolveMetaWebhookApp(app.appId), null);
+    assert.equal((await saveApp(app)).version, 1);
+    assert.equal((await saveApp(app)).version, 1);
+    assert.deepEqual(await database.resolveMetaWebhookApp(app.appId), {
+      appId: app.appId,
+      secretReference: app.secretReference,
+      verifyTokenReference: app.verifyTokenReference,
+      enabled: true,
+    });
+    await assert.rejects(
+      saveApp({
+        ...app,
+        appId: `${app.appId}1`,
+        secretReference: app.verifyTokenReference,
+        verifyTokenReference: `${app.verifyTokenReference}-2`,
+      }),
+      { code: "23505" },
+    );
+    await assert.rejects(saveApp({ ...app, enabled: false }), {
+      code: "40001",
+    });
+    await saveApp({ ...app, enabled: false, expectedVersion: 1 });
+    assert.equal(
+      (await database.resolveMetaWebhookApp(app.appId)).enabled,
+      false,
+    );
+    const audited = await admin.query(
+      "SELECT action,safe_metadata::text AS metadata FROM platform_operations_audit_events WHERE target_type='meta_app' AND target_id=$1 ORDER BY created_at",
+      [app.appId],
+    );
+    assert.deepEqual(
+      audited.rows.map((row) => row.action),
+      ["platform.meta_app_added", "platform.meta_app_changed"],
+    );
+    assert.equal(
+      audited.rows.some((row) => row.metadata.includes("secret://")),
+      false,
+    );
+    return { features: "isolated", history: own.length, metaApps: "stored" };
+  } finally {
+    await admin.query(
+      "DELETE FROM platform_feature_rollouts WHERE feature_key=$1",
+      [key],
+    );
+    await admin.query(
+      "DELETE FROM platform_meta_webhook_apps WHERE secret_reference LIKE $1",
+      [`secret://fixture/${first}/%`],
+    );
+    await admin.query(
+      "DELETE FROM tenant_feature_overrides WHERE tenant_id=ANY($1::uuid[])",
+      [[first, second]],
+    );
+    await admin.end();
+    await database.onModuleDestroy();
+    await operations.onModuleDestroy();
+    for (const [name, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
+}
