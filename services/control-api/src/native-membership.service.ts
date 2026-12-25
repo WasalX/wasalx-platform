@@ -8,7 +8,8 @@ import { NativeMembershipObserver,type CapturedMembershipIdentity,type Membershi
 
 export type NativeMembership = {tenant_id:string;user_id:string;oidc_subject:string;email:string;display_name:string;role:string;member_state:string;revision:string|number;native_user_id:string|null;requested_native_user_id:string|null;applied_revision:string|number;sync_state:string;zammad_instance_id:string|null};
 type Instance={id:string;base_url:string;service_secret_reference:string};
-type NativeResult={state:string;native_user_id?:string;revision?:number;candidates?:Array<{id:string;name:string;email:string;active:boolean}>};
+type InvitedTeam={team_id:string;access:string[]};
+type NativeResult={state:string;native_user_id?:string;revision?:number;team_ids?:unknown[];candidates?:Array<{id:string;name:string;email:string;active:boolean}>};
 const TERMINAL=new Set(["ADOPTION_REQUIRED","CONFLICT","PROTECTED"]);
 
 @Injectable()
@@ -38,17 +39,60 @@ export class NativeMembershipService implements OnApplicationBootstrap,OnModuleD
     if (this.running) return;
     this.running = true;
     try {
-      const tenants = await this.database.pendingNativeMembershipTenants().catch(() => {
-        recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase: "discovery" });
-        return [];
-      });
-      for (const tenantId of tenants) {
-        await this.syncTenant(tenantId).catch(() => {
-          recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase: "tenant" });
-        });
-      }
+      await this.each("discovery", () => this.database.pendingNativeMembershipTenants(), (tenantId) => this.syncTenant(tenantId));
+      await this.each("teams_discovery", () => this.database.pendingInvitationTeamTenants(), (tenantId) => this.giveInvitedTeams(tenantId));
     } finally {
       this.running = false;
+    }
+  }
+  private async each(phase: string, discover: () => Promise<string[]>, work: (tenantId: string) => Promise<void>) {
+    const tenants = await discover().catch(() => {
+      recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase });
+      return [];
+    });
+    for (const tenantId of tenants) {
+      await work(tenantId).catch(() => {
+        recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase: "tenant" });
+      });
+    }
+  }
+  /**
+   * Gives people who accepted an invitation the teams it names, once their help desk account is ready.
+   * The help desk keeps one receipt for each invitation, so an attempt whose answer was lost is safe to repeat.
+   */
+  async giveInvitedTeams(tenantId: string) {
+    for (let index = 0; index < 20; index++) {
+      const next = await this.database.withTenant(tenantId, async (client) => {
+        const person = (await client.query<NativeMembership & { invitation_id: string; teams: InvitedTeam[] }>(
+          `SELECT person.*,invitation.id AS invitation_id,invitation.teams
+             FROM app.waiting_invitation_teams() waiting
+             JOIN tenant_invitations invitation ON invitation.tenant_id=waiting.tenant_id AND invitation.id=waiting.invitation_id
+             JOIN native_membership_projections person ON person.tenant_id=invitation.tenant_id AND person.user_id=invitation.accepted_by
+            WHERE invitation.tenant_id=$1 ORDER BY invitation.accepted_at,invitation.id LIMIT 1 FOR UPDATE OF invitation SKIP LOCKED`,
+          [tenantId],
+        )).rows[0];
+        if (!person) return null;
+        await client.query("UPDATE tenant_invitations SET teams_attempted_at=now() WHERE tenant_id=$1 AND id=$2", [tenantId, person.invitation_id]);
+        return { person, instance: await this.instance(person, client) };
+      });
+      if (!next) return;
+      const { person, instance } = next;
+      const result = instance ? await this.send(tenantId, instance, {
+        action: "GRANT_TEAMS", tenant_id: tenantId, instance_id: instance.id, user_id: person.user_id,
+        native_user_id: person.native_user_id, revision: Number(person.revision), invitation_id: person.invitation_id, teams: person.teams,
+      }).catch(() => null) : null;
+      if (result?.state !== "APPLIED") {
+        recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase: "teams" });
+        continue;
+      }
+      const given = Array.isArray(result.team_ids) ? person.teams.filter((team) => result.team_ids!.includes(team.team_id)) : [];
+      await this.database.withTenant(tenantId, (client) => client.query(
+        `WITH settled AS (
+           UPDATE tenant_invitations SET teams_applied_at=now() WHERE tenant_id=$1 AND id=$2 AND teams_applied_at IS NULL RETURNING id
+         ) INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
+           SELECT $1,'SYSTEM','native-membership','team.invitation_teams_given','tenant_invitation',id::text,$3::jsonb,'invitation-teams-'||id::text FROM settled`,
+        [tenantId, person.invitation_id, JSON.stringify({ member_id: person.user_id, teams: given })],
+      ));
     }
   }
   async syncTenant(tenantId:string){
@@ -72,6 +116,7 @@ export class NativeMembershipService implements OnApplicationBootstrap,OnModuleD
         await this.apply(client,row);
       });
     }
+    await this.giveInvitedTeams(tenantId);
   }
   async candidates(tenantId:string,userId:string){
     const row=(await this.database.rows<NativeMembership>(tenantId,"SELECT * FROM native_membership_projections WHERE tenant_id=$1 AND user_id=$2",[tenantId,userId]))[0];
@@ -99,14 +144,19 @@ export class NativeMembershipService implements OnApplicationBootstrap,OnModuleD
   private async request(row:NativeMembership,action:"APPLY"|"DISCOVER",client?:PoolClient,observation?:{instance:Instance;signal:AbortSignal}):Promise<NativeResult>{
     const instance=observation?.instance??await this.instance(row,client);
     if(!instance)throw new ServiceUnavailableException("The workspace identity service is unavailable");
-    const credentials=await this.secrets.resolveCredentials(instance.service_secret_reference,{tenantId:row.tenant_id,instanceId:instance.id});
-    observation?.signal.throwIfAborted();
+    const result=await this.send(row.tenant_id,instance,{action,tenant_id:row.tenant_id,instance_id:instance.id,user_id:row.user_id,subject:row.oidc_subject,email:row.email,name:row.display_name,role:row.role,state:row.member_state,revision:Number(row.revision),native_user_id:row.native_user_id,adopt_user_id:row.requested_native_user_id},observation?.signal);
+    if(result.candidates!==undefined&&(!Array.isArray(result.candidates)||result.candidates.length>21||result.candidates.some(candidate=>!candidate||typeof candidate.id!=="string"||!/^[1-9][0-9]{0,15}$/u.test(candidate.id)||typeof candidate.name!=="string"||candidate.name.length>400||typeof candidate.email!=="string"||candidate.email.length>320||typeof candidate.active!=="boolean")))throw new Error("Invalid account candidates");
+    return result;
+  }
+  private async send(tenantId:string,instance:Instance,payload:Record<string,unknown>,signal?:AbortSignal):Promise<NativeResult>{
+    const credentials=await this.secrets.resolveCredentials(instance.service_secret_reference,{tenantId,instanceId:instance.id});
+    signal?.throwIfAborted();
     const target=new URL("/api/v1/wasalx/membership",instance.base_url);
     if(target.username||target.password||target.hash||(target.protocol!=="https:"&&process.env.NODE_ENV==="production"))throw new ServiceUnavailableException("The workspace identity service is unavailable");
-    const body=JSON.stringify({action,tenant_id:row.tenant_id,instance_id:instance.id,user_id:row.user_id,subject:row.oidc_subject,email:row.email,name:row.display_name,role:row.role,state:row.member_state,revision:Number(row.revision),native_user_id:row.native_user_id,adopt_user_id:row.requested_native_user_id});
+    const body=JSON.stringify(payload);
     const timestamp=String(Math.floor(Date.now()/1000));
     const signature=createHmac("sha256",credentials.jwtSecret).update(`${timestamp}\n${body}`).digest("hex");
-    const response=await fetch(target,{method:"POST",headers:{authorization:`Token token=${credentials.apiToken}`,"content-type":"application/json","x-wasalx-timestamp":timestamp,"x-wasalx-signature":signature},body,redirect:"error",signal:observation?.signal??AbortSignal.timeout(8_000)});
+    const response=await fetch(target,{method:"POST",headers:{authorization:`Token token=${credentials.apiToken}`,"content-type":"application/json","x-wasalx-timestamp":timestamp,"x-wasalx-signature":signature},body,redirect:"error",signal:signal??AbortSignal.timeout(8_000)});
     if(!response.ok)throw new ServiceUnavailableException("The workspace identity service is unavailable");
     const reader=response.body?.getReader();if(!reader)throw new Error("Empty native response");
     let text="";let length=0;const decoder=new TextDecoder();
@@ -114,7 +164,6 @@ export class NativeMembershipService implements OnApplicationBootstrap,OnModuleD
     finally{await reader.cancel();}
     const result=JSON.parse(text) as NativeResult;
     if(!result||typeof result!=="object"||typeof result.state!=="string")throw new Error("Invalid native response");
-    if(result.candidates!==undefined&&(!Array.isArray(result.candidates)||result.candidates.length>21||result.candidates.some(candidate=>!candidate||typeof candidate.id!=="string"||!/^[1-9][0-9]{0,15}$/u.test(candidate.id)||typeof candidate.name!=="string"||candidate.name.length>400||typeof candidate.email!=="string"||candidate.email.length>320||typeof candidate.active!=="boolean")))throw new Error("Invalid account candidates");
     return result;
   }
   private async instance(row:NativeMembership,client?:PoolClient):Promise<Instance|undefined>{

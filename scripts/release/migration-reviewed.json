@@ -255,5 +255,6 @@
   {"file": "0254_workspace_closing_alert.sql", "sha256": "f3dd8942d93eaaf4f63acdf6e7a7441172d8bfc87b5795388e36df3c08e1bb56", "destructive": false},
   {"file": "0255_group_details.sql", "sha256": "bb8654fce41784e1f7c0c2e07af4ba5ec043872bf68f164e205400c0e4651027", "destructive": false},
   {"file": "0256_named_recipient_alerts.sql", "sha256": "344af9fe329a8e6605b934b085c5d761401064cca1991cd2ea93fed1eeb97c7e", "destructive": false},
-  {"file": "0257_operator_workspace_plan.sql", "sha256": "e64af932ac2cf834992c81d60e3ce2c98ccf091d148ccb1d3286765d4d66bfe9", "destructive": false}
+  {"file": "0257_operator_workspace_plan.sql", "sha256": "e64af932ac2cf834992c81d60e3ce2c98ccf091d148ccb1d3286765d4d66bfe9", "destructive": false},
+  {"file": "0259_invitation_teams.sql", "sha256": "69dcfe0adcfcd81b7c8d5ed30e2839274ced8fc58a8ef96972e196dbdfd3d9de", "destructive": false}
 ]

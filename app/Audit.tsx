@@ -165,6 +165,7 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.tenant.suspension_requested",
     "auditLog.action.tenant.resumption_requested",
     "auditLog.action.team.invitation_accepted",
+    "auditLog.action.team.invitation_teams_given",
     "auditLog.action.billing.plan_changed",
     "auditLog.action.billing.subscription_cancelled",
     "auditLog.action.billing.subscription_ended",
