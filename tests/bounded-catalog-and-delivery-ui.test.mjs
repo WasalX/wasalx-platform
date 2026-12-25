@@ -3,13 +3,14 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
+import { readBotSource } from "./helpers/bot-source.mjs";
 
 const root = new URL("../", import.meta.url);
 const source = (path) => readFile(new URL(path, root), "utf8");
 
 test("automation and routing use bounded catalogs with on-demand details", async () => {
   const [automation, routing] = await Promise.all([
-    source("app/BotAutomation.tsx"),
+    readBotSource(),
     source("app/ClientRouting.tsx"),
   ]);
   assert.match(automation, /\/api\/bot-flows\/catalog\?limit=25/);
@@ -23,11 +24,11 @@ test("automation and routing use bounded catalogs with on-demand details", async
 });
 
 test("workflow action choices include the next catalog page", async () => {
-  const automation = await source("app/BotAutomation.tsx");
+  const automation = await readBotSource();
   const parsed = ts.createSourceFile("BotAutomation.tsx", automation, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const names = new Set(["botData", "workflowActions", "catalogData"]);
   const functions = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
-  const compiled = ts.transpileModule(functions.map(node => node.getText(parsed)).join("\n"), {
+  const compiled = ts.transpileModule(functions.map(node => node.getText(parsed).replace(/^export /u, "")).join("\n"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const first = Array.from({ length: 100 }, (_, i) => ({ id: String(i + 1) }));
@@ -57,7 +58,7 @@ test("workflow action choices include the next catalog page", async () => {
 });
 
 test("direct assignment attribution is revision fenced", async () => {
-  const automation = await source("app/BotAutomation.tsx");
+  const automation = await readBotSource();
   assert.match(automation, /assignments\/\$\{encodeURIComponent\(String\(attributionTarget\.id\)\)\}\/attribution/);
   assert.match(automation, /agentPrefix: agentPrefix\.trim\(\)/);
   assert.match(automation, /agentIdentityPlacement/);

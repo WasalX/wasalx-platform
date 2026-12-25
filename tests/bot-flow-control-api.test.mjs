@@ -22,6 +22,7 @@ import { BotFlowsService } from "../services/control-api/dist/bot-flows.service.
 import { can } from "../services/control-api/dist/rbac.js";
 import { RuleGovernanceService } from "../services/control-api/dist/rule-governance.service.js";
 import { RuleTestService } from "../services/control-api/dist/rule-test.service.js";
+import { readBotSource } from "./helpers/bot-source.mjs";
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const userId = "10100000-0000-4000-8000-000000000001";
@@ -983,12 +984,12 @@ test("direct media is tenant pinned, projected to Zammad, and claimed as provide
   assert.doesNotMatch(service,/bot_media_asset\.upload_started[\s\S]{0,240}filename/);
   assert.doesNotMatch(inbound,/bot_media_asset\.upload_(?:completed|failed)[\s\S]{0,300}jsonb_build_object\([^)]*filename/);
   assert.doesNotMatch(inbound,/bot_media_asset\.upload_(?:completed|failed)[\s\S]{0,300}jsonb_build_object\([^)]*(?:sha256|media_object_id)/);
-  const portal=await readFile(new URL("../app/BotAutomation.tsx",import.meta.url),"utf8");
-  assert.match(portal,/mediaUploadSha256\(file\)[\s\S]*mutationIntents\.current\.get\(intent\)[\s\S]*x-content-sha256":contentSha256/);
+  const portal=await readBotSource();
+  assert.match(portal,/mediaUploadSha256\(\s*file\s*,?\s*\)[\s\S]*mutationIntents\s*\.current\s*\.get\(\s*intent\s*,?\s*\)[\s\S]*x-content-sha256":\s*contentSha256/);
   const uploadRoute=await readFile(new URL("../app/api/bot-flows/media-assets/route.ts",import.meta.url),"utf8");
   assert.match(uploadRoute,/new MediaUploadAdmission\(2,1\)[\s\S]*readUploadBody[\s\S]*uploadReadTimeoutMs[\s\S]*tryAcquire\(principal\.tenantId\)/);
-  assert.match(portal,/response\.status!==408&&response\.status!==429/);
-  assert.match(portal,/editorMediaQuery\?editorMediaQuery\.split\(","\):\[\],result\.id,replacedAssetId/);
+  assert.match(portal,/response\.status\s*!==\s*408\s*&&\s*response\.status\s*!==\s*429/);
+  assert.match(portal,/editorMediaQuery\s*\?\s*editorMediaQuery\.split\(","\)\s*:\s*\[\],\s*result\.id,\s*replacedAssetId/);
   assert.match(portal,/className="bot-node-card" disabled=\{uploading\} aria-busy=\{uploading\}/);
   assert.match(portal,/if\(type==="send_media"\)return\{id,type,assetId:"",next\}/);
   assert.ok([
@@ -1002,14 +1003,15 @@ test("direct media is tenant pinned, projected to Zammad, and claimed as provide
 
 test("pending actions keep inbound messages transcript-only and assignment lifecycle requires confirmation",async()=>{
   const inbound=await readFile(new URL("../services/connector-worker/src/inbound-repository.ts",import.meta.url),"utf8");
-  const portal=await readFile(new URL("../app/BotAutomation.tsx",import.meta.url),"utf8");
+  const portal=await readBotSource();
   const modal=await readFile(new URL("../app/ModalDialog.tsx",import.meta.url),"utf8");
   const pendingBoundary=inbound.indexOf('conversation.state==="ACTION_PENDING"');
   const flowAdvance=inbound.indexOf("const advanced=advanceBotFlow",pendingBoundary);
   assert.ok(pendingBoundary>0&&flowAdvance>pendingBoundary);
   assert.match(inbound.slice(pendingBoundary,flowAdvance),/return\{duplicate:false,queued:false,state:conversation\.state,ignored:false\}/);
-  assert.match(portal,/confirmState=\{\(row: Row\) => \{ setError\(null\); setAssignmentTarget\(row\); \}\}/);
-  assert.match(portal,/bot-assignment-state-title[\s\S]*data-modal-initial-focus[\s\S]*confirmAssignmentState/);
+  assert.match(portal,/confirmState\s*=\s*\{\s*\(\s*row:\s+Row\s*,?\s*\)\s+=>\s+\{\s+setError\(\s*null\s*,?\s*\);\s+setAssignmentTarget\(\s*row\s*,?\s*\);\s+,?\s*\}\s*,?\s*\}/);
+  assert.match(portal,/function ConfirmDialog\([\s\S]*?data-modal-initial-focus[\s\S]*?export function PublishDialog/);
+  assert.match(portal,/<ConfirmDialog\s+\{\.\.\.props\}\s+action=\{action\}\s+confirm=\{confirmAssignmentState\}\s+id="bot-assignment-state-title"/);
   assert.match(modal,/const restoreFocus = \(\) => \{[\s\S]*previousFocus\?\.isConnected[\s\S]*target\.focus\(\{ preventScroll: true \}\)/);
 });
 
@@ -1128,7 +1130,7 @@ test("direct replies use destination ordering and Zammad user privacy includes l
 });
 
 test("ambiguous action operator UI offers a no-reissue human handoff",async()=>{
-  const source=await readFile(new URL("../app/BotAutomation.tsx",import.meta.url),"utf8");
+  const source=await readBotSource();
   const messages=await readFile(new URL("../lib/i18n/messages/en/automation.ts",import.meta.url),"utf8");
   const fixture=await readFile(new URL("../lib/fixture-data.ts",import.meta.url),"utf8");
   assert.match(source,/HANDOFF_TO_HUMAN/);
@@ -1366,7 +1368,7 @@ test("conversation pagination is propagated and exposes an accessible bilingual 
   const route=await readFile(new URL("../app/api/bot-flows/conversations/route.ts",import.meta.url),"utf8");
   const client=await readFile(new URL("../lib/control-plane-data.ts",import.meta.url),"utf8");
   const pagination=await readFile(new URL("../lib/bot-conversations.ts",import.meta.url),"utf8");
-  const source=await readFile(new URL("../app/BotAutomation.tsx",import.meta.url),"utf8");
+  const source=await readBotSource();
   const shell=await readTenantPortalSource();
   const english=await readFile(new URL("../lib/i18n/messages/en/automation.ts",import.meta.url),"utf8");
   const arabic=await readFile(new URL("../lib/i18n/messages/ar/automation.ts",import.meta.url),"utf8");
@@ -1396,7 +1398,7 @@ test("conversation pagination is propagated and exposes an accessible bilingual 
 });
 
 test("bot operator forms expose bounded actions and catalog-backed handoff teams",async()=>{
-  const source=await readFile(new URL("../app/BotAutomation.tsx",import.meta.url),"utf8");
+  const source=await readBotSource();
   assert.match(source,/bot\.actionForm\.timeout[\s\S]*min=\{1000\}[\s\S]*max=\{10000\}/);
   assert.match(source,/bot\.actionForm\.responseLimit[\s\S]*min=\{1024\}[\s\S]*max=\{1048576\}/);
   assert.match(source,/maxLength=\{1024\}[\s\S]*bot\.node\.options/);
@@ -1437,11 +1439,11 @@ test("automation resolves native team names and links only exact friendly ticket
 
 test("automation ticket navigation preserves the canonical role permission and native-ID boundary", async () => {
   const [bot, shell] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
+    readBotSource(),
     readTenantPortalSource(),
   ]);
   assert.match(shell, /openTicket=\{!isPrivateDemo && can\(role, "ticket:read"\) \? ticket => navigate\("inbox", \{ ticket \}\) : undefined\}/u);
-  assert.match(bot, /openTicket \? botConversationTicketNumber\(row\.zammad_ticket_number\) : null/u);
+  assert.match(bot, /currentExecutionTarget && openTicket\s*\?\s*botConversationTicketNumber\(currentExecutionTarget\.zammad_ticket_number\)\s*:\s*null/u);
   assert.match(bot, /href=\{`\/app\?view=inbox&ticket=\$\{encodeURIComponent\(ticketNumber\)\}`\}/u);
   assert.doesNotMatch(bot, /botConversationTicketNumber\(row\.zammad_ticket_id\)/u);
   assert.equal(can("auditor", "ticket:read"), false);

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { sourceText } from "./helpers/css-source.mjs";
+import { readBotSource } from "./helpers/bot-source.mjs";
 
 const read = async (path) => sourceText(path, await readFile(new URL(`../${path}`, import.meta.url), "utf8"));
 
 test("workflow editing protects recovery drafts and manages operator focus", async () => {
   const [bot, canvas] = await Promise.all([
-    read("app/BotAutomation.tsx"),
+    readBotSource(),
     read("app/WorkflowCanvas.tsx"),
   ]);
 
@@ -23,7 +24,7 @@ test("workflow editing protects recovery drafts and manages operator focus", asy
   assert.match(canvas, /onNodeDragStop=\{finishNodeDrag\}/u);
   assert.match(bot, /setPresentation\(\(current\) => \{[\s\S]*\.\.\.current\.nodePositions, \[nodeId\]: position/u);
   assert.match(bot, /scrollIntoView\(\{ behavior: "auto", block: "center" \}\)/u);
-  assert.match(bot, /<FlowSimulator key=\{String\(row\.flow_version_id\)\}/u);
+  assert.match(bot, /<FlowSimulator\s+key=\{String\(selected\.flow_version_id\)\}/u);
   assert.match(bot, /<textarea\s+id="bot-simulator-variables"\s+dir="ltr"/u, "simulator JSON keeps left-to-right order on RTL pages");
   assert.match(bot, /<pre dir="ltr" aria-label=\{t\("bot\.flow\.schema\.label"\)\}>/u, "flow schema JSON keeps left-to-right order on RTL pages");
   assert.doesNotMatch(bot, /<code>\{node\.id\}<\/code>/u);
@@ -32,7 +33,7 @@ test("workflow editing protects recovery drafts and manages operator focus", asy
 });
 
 test("automation validation and assignment blockers stay actionable and field-associated", async () => {
-  const bot = await read("app/BotAutomation.tsx");
+  const bot = await readBotSource();
 
   assert.match(bot, /aria-errormessage=\{variablesError \? "bot-simulator-variables-error" : undefined\}/u);
   assert.match(bot, /id="bot-simulator-variables-error"[\s\S]*role="alert"/u);
@@ -41,7 +42,7 @@ test("automation validation and assignment blockers stay actionable and field-as
   for (const key of ["noConnection", "noActiveFlow", "noSupportTeam"]) {
     assert.match(bot, new RegExp(`t\\("bot\\.assignments\\.${key}"\\)`, "u"));
   }
-  assert.match(bot, /disabled=\{saving \|\| Boolean\(assignmentBlocker\)/u);
+  assert.match(bot, /disabled\s*=\s*\{\s*saving\s+\|\|\s+Boolean\(\s*assignmentBlocker\s*,?\s*\)/u);
   const flowEditorValidation = bot.match(/function FlowEditor\([\s\S]*?let error = "";([\s\S]*?)\n {2}\/\/ Functional update/u)?.[1];
   assert.ok(flowEditorValidation, "FlowEditor validation block must be covered");
   assert.match(flowEditorValidation, /operatorFailureMessage\(problem, t\("bot\.errors\.flowInvalid"\)\)/u);
@@ -50,15 +51,15 @@ test("automation validation and assignment blockers stay actionable and field-as
   assert.doesNotMatch(bot, /\{String\(row\.handoff_safe_error\)\}/u);
   assert.doesNotMatch(bot, /row\.action_safe_error \?\?/u);
   assert.doesNotMatch(bot, /\?\.name \?\? String\(row\.zammad_group_id\)/u);
-  assert.match(bot, /t\("bot\.conversations\.handoffFailed"\)/u);
+  assert.match(bot, /t\([^;]*"bot\.conversations\.handoffFailed",?\s*\)/u);
   assert.match(bot, /t\("bot\.assignments\.teamUnavailable"\)/u);
   assert.match(bot, /activeExecutionId\.current !== conversationId/u);
-  assert.match(bot, /activeExecutionId\.current === conversationId && !isAbortError\(problem\)/u);
+  assert.match(bot, /activeExecutionId\s*\.current\s+===\s+conversationId\s+&&\s+!isAbortError\(\s*problem\s*,?\s*\)/u);
   assert.match(bot, /activeExecutionId\.current = ""/u);
-  assert.match(bot, /comparisonSettingValue\(setting\.field, setting\.before, beforeDefinition/u);
+  assert.match(bot, /comparisonSettingValue\(\s*setting\.field,\s*setting\.before,\s*baseDefinition/u);
   assert.doesNotMatch(bot, /<bdi>\{String\(setting\.before\)\}<\/bdi>/u);
   assert.match(bot, /workflowEventLabel\(event\.kind, t\)/u);
-  assert.match(bot, /workflowStepLabel\(event\.from, executionDefinition/u);
+  assert.match(bot, /workflowStepLabel\(\s*event\s*\.from,\s+executionDefinition/u);
 });
 
 test("routing editor focus and sync errors are operator-safe", async () => {
@@ -127,9 +128,9 @@ test("new automation hardening copy is complete in English and Arabic", async ()
 });
 
 test("plugin retries preserve the logical operation key", async () => {
-  const bot = await read("app/BotAutomation.tsx");
+  const bot = await readBotSource();
 
-  assert.match(bot, /saveIntent = useRef<\{ fingerprint: string; credentialKey: string; actionKey: string \} \| null>/u);
+  assert.match(bot, /saveIntent = useRef<\{\s*fingerprint: string;\s*credentialKey: string;\s*actionKey: string;?\s*\} \| null>/u);
   assert.match(bot, /"idempotency-key": intent\.credentialKey/u);
   assert.match(bot, /"idempotency-key": intent\.actionKey/u);
   assert.match(bot, /qualificationKey\.current \?\?= crypto\.randomUUID\(\)/u);
@@ -138,7 +139,7 @@ test("plugin retries preserve the logical operation key", async () => {
 
 test("workflow editor isolates tenant text and formats hint numbers for the locale (#821)", async () => {
   const [bot, canvas, styles, { arabicMessages, englishMessages }] = await Promise.all([
-    read("app/BotAutomation.tsx"),
+    readBotSource(),
     read("app/WorkflowCanvas.tsx"),
     read("app/globals.css"),
     import("../lib/i18n/messages/index.ts"),

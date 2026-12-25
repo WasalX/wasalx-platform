@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { sourceText } from "./helpers/css-source.mjs";
+import { readBotSource } from "./helpers/bot-source.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
@@ -110,7 +111,7 @@ test("TenantSettings hides decorative privacy table icons", async () => {
 });
 
 test("BotAutomation formats template parameter numbers by locale", async () => {
-  const bot = await read("app/BotAutomation.tsx");
+  const bot = await readBotSource();
   assert.doesNotMatch(bot, /String\(index \+ 1\)/u);
   assert.match(
     bot,

@@ -940,7 +940,8 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   // #1255: WCAG 2.5.8 >= 24x24 px desktop target floor (and coarse-pointer 44 px rules) for disclosures, modal close buttons, and topbar breadcrumb.
   assert.match(primitives, /:where\(summary\)\s*\{\s*min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*\}/u);
   assert.match(globals, /\.routing-raw summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
-  assert.match(globals, /\.bot-conversation-list summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
+  // A bot conversation row opens from one 44 px button instead of a disclosure.
+  assert.match(await read("app/bots/bots.module.css"), /\.open \{[^}]*inline-size: var\(--wx-control-height-touch\);\s*block-size: var\(--wx-control-height-touch\);/u);
   assert.match(globals, /\.modal-head>button\{min-inline-size:24px;min-block-size:24px;flex:0 0 auto;/u);
   assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
   assert.match(globals, /\.breadcrumb\s*\{min-inline-size:24px;\s*min-block-size:24px[;}]/u);

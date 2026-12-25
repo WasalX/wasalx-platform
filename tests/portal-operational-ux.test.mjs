@@ -9,6 +9,7 @@ import { prerenderToNodeStream } from "react-dom/static";
 import { setPagesClientAssets } from "vinext/server/pages-client-assets";
 import { lazyViewStyles } from "../build/lazy-view-styles-vite-plugin.ts";
 import { withLazyViewStyles } from "../build/lazy-view-styles.ts";
+import { botSourceFiles, readBotSource } from "./helpers/bot-source.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
@@ -28,7 +29,7 @@ test("operator data refreshes automatically while visible and preserves manual r
     read("app/use-visible-refresh.ts"),
     readTenantPortalSource(),
     read("app/CaseLifecycle.tsx"),
-    read("app/BotAutomation.tsx"),
+    readBotSource(),
     read("app/ClientRouting.tsx"),
     read("app/api/dashboard/route.ts"),
     read("app/platform/PlatformConsole.tsx"),
@@ -645,7 +646,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(page, /initialView=\{initialView\}/u);
   assert.match(page, /role: String\(dashboard\.tenant\.role \?\? ""\)/u);
   assert.match(app, /href=\{id === "overview" \? "\/app" : `\/app\?view=\$\{encodeURIComponent\(id\)\}`\}/u);
-  assert.match(app, /event\.metaKey \|\| event\.ctrlKey \|\| event\.shiftKey \|\| event\.altKey/u);
+  assert.match(app, /event\s*\.metaKey\s+\|\|\s+event\s*\.ctrlKey\s+\|\|\s+event\s*\.shiftKey\s+\|\|\s+event\s*\.altKey/u);
   assert.match(app, /<LocaleSwitcher className="top-locale-switcher"/u);
   assert.match(css, /\.sidebar nav :is\(button,a\)/u);
   assert.match(css, /\.top-locale-switcher \.wx-button\[aria-pressed="true"\]\{display:none\}/u);
@@ -893,7 +894,7 @@ test("deliveries distinguish first use from an empty filter",async()=>{
 });
 
 test("workflow assignment health includes every operational state",async()=>{
-  const source=await read("app/BotAutomation.tsx");
+  const source=await readBotSource();
   assert.match(source,/failed: "automation\.status\.failed"/u);
   assert.match(source,/normalized\.includes\("action_required"\) \|\| normalized\.includes\("degraded"\)/u);
 });
@@ -950,14 +951,14 @@ test("group commands are configured through the governed rule form without raw J
 });
 
 test("plugins are a reusable workspace surface and direct flows expose a visual canvas",async()=>{
-  const [app,bots,canvas,styles,en,ar]=await Promise.all([readTenantPortalSource(),read("app/BotAutomation.tsx"),read("app/WorkflowCanvas.tsx"),read("app/globals.css"),read("lib/i18n/messages/en/automation.ts"),read("lib/i18n/messages/ar/automation.ts")]);
+  const [app,bots,canvas,styles,en,ar]=await Promise.all([readTenantPortalSource(),readBotSource(),read("app/WorkflowCanvas.tsx"),read("app/globals.css"),read("lib/i18n/messages/en/automation.ts"),read("lib/i18n/messages/ar/automation.ts")]);
   assert.match(app,/\["plugins", "tenant\.navigation\.plugins"/u);
   assert.match(app,/view === "plugins"[\s\S]*<PluginCatalog/u);
   assert.match(app,/view === "routing"[\s\S]*<ClientRouting/u);
   assert.match(bots,/export function PluginCatalog/u);
   assert.match(bots,/function groupActions\(rows: Row\[\]\)/u);
   assert.match(bots,/actionKey: row\.id \? originalKey : `\$\{pluginKey\}\.\$\{actionKey\}`/u);
-  assert.match(bots,/fetch\("\/api\/bot-flows\/actions\/credential"/u);
+  assert.match(bots,/fetch\(\s*"\/api\/bot-flows\/actions\/credential"/u);
   assert.match(bots,/fetch\("\/api\/client-routing\/integrations"/u);
   assert.match(bots,/plugins\.form\.connectedAccount/u);
   assert.match(bots,/href="\/app\?view=connections"/u);
@@ -973,7 +974,7 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
   assert.match(canvas,/<ReactFlow[\s\S]*nodesConnectable[\s\S]*nodesDraggable[\s\S]*nodesFocusable/u);
   assert.match(canvas, /<MiniMap\s+pannable\s+zoomable/u);
   assert.match(canvas,/reconnectWorkflowNode/u);
-  assert.match(styles,/\.plugin-group/u);
+  assert.match(bots,/className=\{`plugin-list \$\{styles\.list\}`\}/u);
   assert.match(styles,/\.workflow-canvas/u);
   for(const key of ["plugins.catalog.title","plugins.form.pluginKey","bot.canvas.title"]){assert.match(en,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));assert.match(ar,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"))}
 });
@@ -983,7 +984,7 @@ test("Connections manages shared OAuth data-service bindings",async()=>{
     readTenantPortalSource(),
     read("app/ClientRouting.tsx"),
     read("app/use-visible-refresh.ts"),
-    read("app/BotAutomation.tsx"),
+    readBotSource(),
     read("app/api/client-routing/oauth/notion/callback/route.ts"),
     read("lib/i18n/messages/en/tenant.ts"),
     read("lib/i18n/messages/ar/tenant.ts"),
@@ -1073,10 +1074,10 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   assert.match(source, /\blet\s+metaSectionLoaded\s*=\s*false;\s*const\s+MetaTemplatePreparation\s*=\s*lazy\(\s*async\s+\(\s*\)\s*=>\s*\{\s*const\s+\{\s*MetaTemplatePreparation:\s*loaded\s*,?\s*\}\s*=\s*await\s+import\(\s*"\.\/MetaTemplatePreparation"\s*,?\s*\);\s*metaSectionLoaded\s*=\s*true;/u);
   assert.match(source, /detail\.provider === "META" \? \(\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MetaTemplatePreparation/u);
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
-  const skeletons = [readTenantPortalSource(), ...await Promise.all(["app/BotAutomation.tsx", "app/ClientRouting.tsx", "app/CaseLifecycle.tsx", "app/NativeRoutingSync.tsx"].map(read))].join("\n");
+  const skeletons = [readTenantPortalSource(), ...await Promise.all([...await botSourceFiles(), "app/ClientRouting.tsx", "app/CaseLifecycle.tsx", "app/NativeRoutingSync.tsx"].map(read))].join("\n");
   assert.deepEqual([...skeletons.matchAll(/<\w+ [^>]*role="status"[^>]*>/gu)].map((match) => match[0]).filter((tag) => tag.includes("aria-busy")), [], "a live region is never busy");
-  const statuses = [...skeletons.matchAll(/<\w+ className="[^"]*" aria-busy="true"><p className="sr-only" role="status" aria-label=\{t\("([\w.]+)"\)\}>\{t\("\1"\)\}<\/p>/gu)].map((match) => match[1]);
-  assert.deepEqual(statuses, ["tenant.settings.loading", "tenant.privacy.loading", "tenant.privacy.detail.loading", "tenant.team.loading", "bot.flows.loadingDetail", "bot.conversations.loadingExecution", "plugins.loading", "bot.canvas.loading", "routing.detail.loading"]);
+  const statuses = [...skeletons.matchAll(/<\w+\s+className="[^"]*"\s+aria-busy="true"\s*>\s*<p\s+className="sr-only"\s+role="status"\s+aria-label=\{t\("([\w.]+)"\)\}\s*>\s*\{t\("\1"\)\}\s*<\/p>/gu)].map((match) => match[1]);
+  assert.deepEqual(statuses, ["tenant.settings.loading", "tenant.privacy.loading", "tenant.privacy.detail.loading", "tenant.team.loading", "bot.loading", "bot.flows.loadingDetail", "bot.conversations.loadingExecution", "plugins.loading", "bot.canvas.loading", "routing.loading", "routing.detail.loading"]);
   assert.match(skeletons, /className="panel bot-loading"\s+aria-busy="true"\s*>\s*<p className="sr-only" role="status" aria-label=\{t\("bot\.loading"\)\}>/u);
   assert.match(skeletons, /className="panel bot-loading" aria-busy="true">\s*<p className="sr-only" role="status" aria-label=\{t\("routing\.loading"\)\}>\{t\("routing\.loading"\)\}<\/p>/u);
   assert.match(skeletons, /className=\{styles\.skeleton\} aria-busy="true"><p className="sr-only" role="status" aria-label=\{t\("cases\.loading"\)\}>\{t\("cases\.loading"\)\}<\/p>/u);
@@ -1098,7 +1099,7 @@ test("decorative arrows follow the reading direction and stay hidden from screen
   const [styles, ...sources] = await Promise.all([
     read("app/globals.css"),
     readTenantPortalSource(),
-    read("app/BotAutomation.tsx"),
+    readBotSource(),
     read("app/platform/MetaTransitionOperator.tsx"),
   ]);
   assert.match(styles, /\.reading-arrow\{display:inline-block;vertical-align:-\.125em\}\n\.reading-arrow svg\{display:block;inline-size:1em;block-size:1em\}\n\[dir="rtl"\] \.reading-arrow svg\{transform:scaleX\(-1\)\}/u);

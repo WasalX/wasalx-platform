@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
+import { botSourceFiles } from "./helpers/bot-source.mjs";
 import { tenantPortalFiles } from "./helpers/tenant-portal-source.mjs";
 
 import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
@@ -11,7 +12,7 @@ const clientSurfaces = [
   "../app/MarketingInbox.tsx",
   "../app/page.tsx",
   ...tenantPortalFiles.map((path) => `../${path}`),
-  "../app/BotAutomation.tsx",
+  ...(await botSourceFiles()).map((path) => `../${path}`),
   "../app/ClientRouting.tsx",
   "../app/CaseLifecycle.tsx",
   "../app/platform/PlatformConsole.tsx",

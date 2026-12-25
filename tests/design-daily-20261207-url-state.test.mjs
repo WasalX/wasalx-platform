@@ -13,6 +13,7 @@ import {
   readWindowSearch,
   syncUrlViewParams,
 } from "../app/url-view-state.ts";
+import { readBotSource } from "./helpers/bot-source.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -492,7 +493,7 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
 
 test("Portal views wire guarded URL state sync safely for SSR", async () => {
   const [bot, deliveries, groups, cases, shell] = await Promise.all([
-    read("app/BotAutomation.tsx"),
+    readBotSource(),
     read("app/Deliveries.tsx"),
     read("app/Groups.tsx"),
     read("app/CaseLifecycle.tsx"),

@@ -48,7 +48,7 @@ test('keyboard reaches trigger through Tab and enforces forward/reverse visible 
 });
 test('readonly history accepts close/reload but rejects a dependent submit',async()=>{
  const dialog=controls=>({locator:()=>({evaluateAll:async()=>controls})});
- const controls=[{tag:'BUTTON',type:'button',name:'Close execution history'},{tag:'BUTTON',type:'button',name:'Reload'}];await assertReadonlyHistory(dialog(controls));
+ const controls=[{tag:'BUTTON',type:'button',name:'Back to conversations'},{tag:'BUTTON',type:'button',name:'Reload'}];await assertReadonlyHistory(dialog(controls));
  await assert.rejects(assertReadonlyHistory(dialog([...controls,{tag:'BUTTON',type:'submit',name:'Send'}])));
 });
 test('shared observer waits for response settlement task and records safe timing/status',async()=>{
