@@ -15,6 +15,7 @@
     ]
   },
   "include": [
+    "src/notifications.ts",
     "src/billing.ts",
     "src/list-page.ts",
     "src/business-hours.ts",

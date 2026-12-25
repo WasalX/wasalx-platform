@@ -11,6 +11,7 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 - **Messages and media references** — Normalized messages, raw webhooks in the event inbox, delivery outbox payloads, media references, bot conversations, and group history in the control database.
 - **Message text in Deliveries** — Owners, admins and supervisors can reveal the text of any outbound message for 60 seconds. Agents can do so only when they can open its case or its WhatsApp group in Inbox. Each reveal is audited without the text.
 - **Privacy records and email routing** — Privacy requests, holds, export records, and email-routing applications in the control database.
+- **Staff alerts** — Alerts, alert choices and the state of alert emails for each member in the control database. An alert holds its kind, a count and at most the name of a number or record, never message text or customer details. The mailer reads a member's address when it sends and stores no copy.
 - **WhatsApp data-deletion callback receipts** — The control database stores receipts with a hashed subject identifier. Public status expires after the number of days set by `META_DELETION_RECEIPT_RETENTION_DAYS` (required, 1 to 365 days). After status expiry, cleanup removes the subject and review-evidence digests from refused receipts and purges those receipts after the replay window. Unresolved receipts stay available for review. Held receipts keep their subject digest for as long as they remain held, even after public status expires.
 - **Help desk and identity provider** — Help-desk tickets, articles, attachments, conversation tags and field answers, and customer and agent contact data in help-desk storage. Staff accounts and credentials in the identity provider's database.
 - **Conversations started by an agent** — Starting a conversation stores a bot conversation (its chat ID is the customer's phone number), a help-desk ticket with the customer and the message, and a queued delivery, like any other conversation. One extra control-database row (`agent_conversation_starts`) keeps the conversation, connection, provider session and app IDs, the channel settings in use and the time. It holds no phone number, name or message, and it is deleted with the conversation, the provider session or the tenant. The audit entry `conversation.started` holds IDs only.
@@ -23,7 +24,7 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 - **Other browser records** — The tab's session storage keeps the operation ID and record IDs of a change whose result is not known yet, and an unsaved working-hours or reply-target form while the person signs in again. Neither holds customer content. Local storage also keeps the theme, the language and recently used emoji.
 - **Group invite links** — An eligible tenant administrator or owner can retrieve the current link in Channels, under Groups. The drawer keeps it in memory, conceals it until shown, and discards it when the drawer or authorized session changes. Choosing Copy writes the link to the system clipboard. A confirmed reset invalidates the previous link.
 - **Object storage and backups** — Media and privacy exports in object storage. Backups can contain copies of database and help-desk data.
-- **Outside processors** — The email provider receives invitee email addresses. WhatsApp providers receive recipients and message content.
+- **Outside processors** — The email provider receives invitee email addresses, and the address, workspace name and alert text for each alert email. WhatsApp providers receive recipients and message content.
 - **Logs** — Structured application logs identify people and records by ID and redact sensitive fields by key. Free-text redaction truncates at token boundaries and scans only the retained prefix.
 
 ## Audit activity
@@ -36,7 +37,7 @@ Platform operators have their own log in the platform console. It lists what ope
 
 ## Retention
 
-Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days; cancelling the closing returns it to the workspace's own limit.
+Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days; cancelling the closing returns it to the workspace's own limit. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
 
 ## Closing a workspace
 

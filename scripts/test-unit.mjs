@@ -60,6 +60,7 @@ export const unitFiles = [
   "tests/team-email-setup.test.mjs",
   "tests/bot-list-model.test.mjs",
   "tests/operator-input.test.mjs",
+  "tests/notifications.test.mjs",
   "tests/operator-cost-period.test.mjs",
   "tests/automation-library.test.mjs",
   "tests/no-agent-instruction-files.test.mjs",

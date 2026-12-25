@@ -62,6 +62,7 @@ import {verifyMetaTransitionSuccessors} from "../tests/meta-account-transition-s
 import {verifyMetaAccountIdentitySuccessorPostgres} from "../tests/meta-account-identity-successor-postgres.mjs";
 import {verifyMetaTransitionOperatorReviews} from "../tests/meta-transition-operator-postgres.mjs";
 import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-postgres.mjs";
+import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
@@ -6221,6 +6222,7 @@ if (shouldRun("workspaceClosure")) {
     ["metaAccountIdentitySuccessor",()=>verifyMetaAccountIdentitySuccessorPostgres({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
     ["metaTransitionObserverRenewal",()=>verifyMetaTransitionObserverRenewal({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
     ["metaTemplatePreparation",()=>verifyMetaTemplatePreparation({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
+    ["notifications", () => verifyNotifications(adminUrl, appUrl, connectorWorkerConfig, invitationMailerUrl.toString())],
     ["billing",()=>verifyBilling({adminUrl,appUrl,meteringIngestUrl:meteringIngestUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString()})],
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
