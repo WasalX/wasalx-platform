@@ -420,43 +420,33 @@ dialog .setupDrawer.setupDrawer {
 }
 
 .add .addSearch {
-  display: flex;
-  min-block-size: var(--wx-control-height-touch);
-  align-items: center;
-  flex-direction: row;
-  gap: var(--wx-space-2);
-  border: 1px solid var(--wx-color-border-field);
-  border-radius: var(--wx-radius-control);
+  position: relative;
+  display: block;
   color: var(--muted);
   margin: 0;
-  padding: 0 var(--wx-space-3);
-}
-
-/* The ring surrounds the icon and the field together. */
-.addSearch:focus-within {
-  border-color: var(--accent);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.add .addSearch input:focus-visible {
-  outline: 0;
+  padding: 0;
 }
 
 .addSearch svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--wx-space-3);
   inline-size: 1.125rem;
   block-size: 1.125rem;
-  flex: none;
+  pointer-events: none;
+  translate: 0 -50%;
 }
 
 .add .addSearch input {
-  min-inline-size: 0;
-  flex: 1;
-  border: 0;
+  inline-size: 100%;
+  min-block-size: var(--wx-control-height-touch);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
   background: transparent;
-  box-shadow: none;
   color: var(--text);
-  padding: 0;
+  margin: 0;
+  padding-block: 0;
+  padding-inline: calc(var(--wx-space-6) + var(--wx-space-4)) var(--wx-space-3);
   font-size: var(--wx-font-size-4);
 }
 
