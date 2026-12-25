@@ -231,7 +231,7 @@ test("owner-facing health, access and settings states stay truthful and consiste
   assert.match(source, /numbers\.length === 0 &&\s*data\.connections\.length > 0 &&\s*!data\.connections\.some\(connectionIsReady\)\s*\)\s*items\.push/u);
   // Only pending invitations show an expiry; generic audit actors share one mark.
   assert.match(source, /invitation\.state === "PENDING" \? <small>\{t\("tenant.[a-z]+.invitations.expires"\)\}/u);
-  assert.match(source, /: "WX"\}\s*<\/span>\s*<span className="audit-line"/u);
+  assert.match(source, /<Avatar name=\{named \? person : "WasalX"\} initials=\{named \? formatInitials\(person, locale\) \|\| "W" : "W"\} \/>/u);
   // Owners are never told to ask the owner, and a held service is not reported as missing access.
   assert.match(inbox, /return owner \? "inbox\.accessDeniedOwner" : "inbox\.accessDenied";/u);
   assert.match(inbox, /status === 503 \? "inbox\.serviceUnavailable"/u);

@@ -349,6 +349,7 @@ export const unitFiles = [
   "tests/platform-operations-metering.test.mjs",
   "tests/platform-operator-portal.test.ts",
   "tests/audit-export.test.mjs",
+  "tests/account-availability.test.ts",
   "tests/meta-cost.test.ts",
   "tests/meta-cost-api.test.mjs",
   "tests/meta-cost-portal.test.ts",

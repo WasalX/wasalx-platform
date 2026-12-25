@@ -89,13 +89,13 @@ installApplicationHooks();
     );
 
     await open(page, "audit");
-    await page.getByRole("button", { name: "Export CSV…" }).click();
+    await page.getByRole("button", { name: "Export", exact: true }).click();
     const auditExportDialog = page.getByRole("dialog", {
-      name: "Download a redacted CSV",
+      name: "Export the audit log",
     });
     await expect(
       auditExportDialog.getByRole("heading", {
-        name: "Download a redacted CSV",
+        name: "Export the audit log",
       }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
@@ -238,7 +238,7 @@ installApplicationHooks();
     ).toHaveCount(0);
     await open(page, "audit");
     await expect(
-      page.getByRole("button", { name: "Export CSV…" }),
+      page.getByRole("button", { name: "Export", exact: true }),
     ).toBeVisible();
   },
 );

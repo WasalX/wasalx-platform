@@ -819,9 +819,6 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
   // 1. EN/AR key parity for net-new Audit filter & clear-action common keys.
   const requiredCommonKeys = [
     "common.actions.clearFilters",
-    "common.filters.categoryLabel",
-    "common.filters.allCategories",
-    "common.filters.supportWorkspace",
   ];
   for (const key of requiredCommonKeys) {
     assert.ok(englishMessages[key]?.trim(), `Missing English key: ${key}`);
@@ -835,6 +832,11 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
       arabicMessages[key],
       `Arabic translation for ${key} must be localized`,
     );
+  }
+
+  for (const key of Object.keys(englishMessages).filter((name) => name.startsWith("auditLog."))) {
+    assert.ok(arabicMessages[key]?.trim(), `Missing Arabic key: ${key}`);
+    assert.notEqual(englishMessages[key], arabicMessages[key], `Arabic translation for ${key} must be localized`);
   }
 
   // 2. Transpile and test auditActionCategory and AUDIT_CATEGORY_LABELS directly from app/Audit.tsx.
@@ -924,11 +926,11 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
   // 3. Category filter dropdown, combined filtering, and one-click Clear filters in no-matches Empty state.
   assert.match(
     auditSource,
-    /<label className="filter-select">\s*<span className="sr-only">\{t\("common\.filters\.categoryLabel"\)\}<\/span>\s*<select value=\{activeCategory\}/u,
+    /<label className="filter-select">\s*<span className="sr-only">\{t\("auditLog\.areaLabel"\)\}<\/span>\s*<select value=\{activeCategory\}/u,
   );
   assert.match(
     auditSource,
-    /<option value="all">\{t\("common\.filters\.allCategories"\)\}<\/option>/u,
+    /<option value="all">\{t\("auditLog\.allAreas"\)\}<\/option>/u,
   );
   assert.match(auditSource, /availableCategories\.map\(\(category\) =>/u);
   assert.match(
@@ -941,10 +943,10 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
   );
   assert.match(
     auditSource,
-    /entries\.length && !filteredEntries\.length && hasActiveFilters \? \(\s*<div className="audit-pagination">\s*<button type="button" className="button secondary" onClick=\{clearFilters\}>\s*\{t\("common\.actions\.clearFilters"\)\}\s*<\/button>\s*<\/div>\s*\) : null/u,
+    /action=\{entries\.length && hasActiveFilters \? <Button onClick=\{clearFilters\}>\{t\("common\.actions\.clearFilters"\)\}<\/Button> : undefined\}/u,
   );
 
-  // 4. Inline exact timestamps alongside RelativeTime (SSR-safe + localized EN/AR).
+  // 4. Every row keeps its exact timestamp under a day heading (SSR-safe + localized EN/AR).
   assert.match(auditSource, /\bexactTime\b/u);
   assert.match(
     auditSource,
@@ -952,7 +954,34 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
   );
   assert.match(
     auditSource,
-    /<RelativeTime value=\{row\.created_at\} pastOnly\s*\/>\s*\{exactTimestamp \? \(\s*<>\s*<span aria-hidden="true"> · <\/span>\s*<bdi>\{exactTimestamp\}<\/bdi>\s*<\/>\s*\) : null\}/u,
+    /\{exactTimestamp \? <time dateTime=\{new Date\(String\(row\.created_at\)\)\.toISOString\(\)\} title=\{exactTimestamp\}>\{formatDateTime\(String\(row\.created_at\), locale, \{ timeStyle: "short" \}\)\}<\/time> : null\}/u,
+  );
+  const dayFn = parsed.statements.find(
+    (node) => ts.isFunctionDeclaration(node) && node.name?.text === "auditDay",
+  );
+  assert.ok(dayFn, "auditDay must be defined in Audit.tsx");
+  const auditDay = new Function(
+    "formatDateTime",
+    `${ts.transpileModule(dayFn.getText(parsed), { compilerOptions }).outputText};return auditDay;`,
+  )(formatDateTime);
+  setDisplayTimeZone(null);
+  try {
+    // No day is claimed before the reader's zone is known, or for an unreadable time.
+    assert.equal(auditDay("2026-12-07T22:30:00.000Z"), "");
+    setDisplayTimeZone("Asia/Riyadh");
+    assert.equal(auditDay("2026-12-07T22:30:00.000Z"), "12/08/2026");
+    assert.equal(auditDay(Date.parse("2026-12-07T22:30:00.000Z")), "12/08/2026");
+    assert.equal(auditDay("invalid"), "");
+    assert.equal(auditDay(null), "");
+  } finally {
+    setDisplayTimeZone(undefined);
+  }
+  // Raw references exist only for auditors and stay folded.
+  for (const name of ["personReference", "recordReference", "detailReference"])
+    assert.match(auditSource, new RegExp(`${name}: showDiagnostics && `, "u"));
+  assert.match(
+    auditSource,
+    /references\.length \? <details className=\{styles\.technical\}>/u,
   );
   setDisplayTimeZone(null);
   try {
@@ -968,7 +997,6 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
   }
 
   // 5. A1.5 polish: decorative audit status glyphs carry aria-hidden="true".
-  assert.match(auditSource, /<span aria-hidden="true">◫<\/span>/u);
   assert.match(auditSource, /<span aria-hidden="true">✓<\/span>/u);
   assert.match(auditSource, /<span aria-hidden="true">!<\/span>/u);
   assert.doesNotMatch(auditSource, /<span>(?:◫|✓|!)<\/span>/u);

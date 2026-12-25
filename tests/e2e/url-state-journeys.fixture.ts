@@ -359,13 +359,13 @@ export function registerUrlStateJourneys(
       );
       await page.goto("/app?view=audit&filter=all");
       const workspace = await waitForTenantView(page, "audit");
-      const entries = workspace.locator(".audit-row");
+      const entries = workspace.locator("[data-audit-row]");
       const scope = workspace.getByRole("combobox", {
         name: t("tenant.audit.scope.label"),
         exact: true,
       });
       const category = workspace.getByRole("combobox", {
-        name: t("common.filters.categoryLabel"),
+        name: t("auditLog.areaLabel"),
         exact: true,
       });
       const search = workspace.getByRole("textbox", {
@@ -382,35 +382,57 @@ export function registerUrlStateJourneys(
       await expect(entries).toHaveCount(auditRows.length);
       expect(urlParam(page, "filter")).toBe("all");
 
-      // Each row shows its exact local timestamp beside the relative time.
+      // Each row shows its local time under its local day, and keeps the exact timestamp.
       const timeZone = await page.evaluate(
         () => Intl.DateTimeFormat().resolvedOptions().timeZone,
       );
-      const exact = new Intl.DateTimeFormat(languageTag(locale), {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone,
+      const local = (options: Intl.DateTimeFormatOptions) =>
+        new Intl.DateTimeFormat(languageTag(locale), { ...options, timeZone });
+      const exact = local({ dateStyle: "medium", timeStyle: "short" });
+      const time = local({ timeStyle: "short" });
+      const fullDay = local({
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
       });
+      const today = fullDay.format(new Date(now));
+      const yesterday = fullDay.format(new Date(Date.parse(now) - 86_400_000));
+      const dayTitles: string[] = [];
       for (const [index, row] of auditRows.entries()) {
         const entry = entries.nth(index);
+        const at = new Date(row.created_at);
         await expect(entry).toContainText(label(index));
-        await expect(entry.locator("small time")).toHaveAttribute(
+        await expect(entry.locator("time")).toHaveAttribute(
           "datetime",
           row.created_at,
         );
-        await expect(entry.locator("small > bdi")).toHaveText(
-          exact.format(new Date(row.created_at)),
+        await expect(entry.locator("time")).toHaveAttribute(
+          "title",
+          exact.format(at),
         );
+        await expect(entry.locator("time")).toHaveText(time.format(at));
+        const day = fullDay.format(at);
+        const title =
+          day === today
+            ? t("auditLog.today")
+            : day === yesterday
+              ? t("auditLog.yesterday")
+              : day;
+        if (dayTitles.at(-1) !== title) dayTitles.push(title);
       }
+      await expect(
+        workspace.locator("[data-audit-log]").getByRole("heading", { level: 2 }),
+      ).toHaveText(dayTitles);
 
       // The category filter lists only loaded categories in a stable order and narrows the rows.
       await expect(category).toHaveValue("all");
       await expect(category.locator("option")).toHaveText([
-        t("common.filters.allCategories"),
-        t("tenant.navigation.connections"),
-        t("tenant.navigation.groups"),
-        t("tenant.navigation.deliveries"),
-        t("tenant.navigation.sections.workspace"),
+        t("auditLog.allAreas"),
+        t("auditLog.area.connection"),
+        t("auditLog.area.group"),
+        t("auditLog.area.delivery"),
+        t("auditLog.area.workspace"),
       ]);
       await category.selectOption("group");
       await expect(entries).toHaveCount(2);
