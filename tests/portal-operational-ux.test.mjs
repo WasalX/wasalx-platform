@@ -978,7 +978,7 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
   assert.match(canvas,/change\.dragging !== true/u);
   assert.match(canvas,/onNodeDragStop=\{finishNodeDrag\}/u);
   assert.match(bots,/setPresentation\(\(current\) => \{[\s\S]*\.\.\.current\.nodePositions, \[nodeId\]: position/u);
-  assert.match(bots,/wasalx:workflow-draft:\$\{workspaceId\}/u);
+  assert.match(bots,/automationDraftKey\("flow", recoveryScope, recoveryKey\)/u);
   assert.match(canvas,/<ReactFlow[\s\S]*nodesConnectable[\s\S]*nodesDraggable[\s\S]*nodesFocusable/u);
   assert.match(canvas, /<MiniMap\s+pannable\s+zoomable/u);
   assert.match(canvas,/reconnectWorkflowNode/u);
