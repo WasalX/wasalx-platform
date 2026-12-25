@@ -531,7 +531,17 @@ export class OutboxRepository{
           AND delivery.created_at>=ownership.epoch_started_at))`,
       [job.connectionId,context.providerSessionId,context.phoneNumberId,context.wabaId,participantId,process.env.META_APP_ID??"",
         JSON.stringify(metaRoutingRuntime(process.env)),job.tenantId,job.id])).rows[0];
-    return routing?.allowed===true;
+    if(routing?.allowed===true)return true;
+    if(!job.ticketTemplate)return false;
+    // Only a template in an agent-started conversation may leave without a customer message.
+    const started=(await client.query<{allowed:boolean}>(`SELECT guard.allowed FROM delivery_outbox delivery
+      CROSS JOIN LATERAL app.agent_conversation_start_guard(delivery.bot_conversation_id,$1,$2,$3,$4,$5,$6,$7::jsonb,delivery.meta_routing_epoch) guard
+      WHERE delivery.tenant_id=$8 AND delivery.id=$9 AND delivery.meta_routing_epoch=0 AND delivery.meta_routing_source_event_id IS NULL
+        AND delivery.direct_origin='HUMAN' AND delivery.delivery_origin='TICKET' AND delivery.zammad_article_id IS NULL
+        AND app.is_ticket_template(delivery.bot_content)`,
+      [job.connectionId,context.providerSessionId,context.phoneNumberId,context.wabaId,participantId,process.env.META_APP_ID??"",
+        JSON.stringify(metaRoutingRuntime(process.env)),job.tenantId,job.id])).rows[0];
+    return started?.allowed===true;
   }
   async assertMetaDeliveryContextCurrent(job:DeliveryJob,leaseId:string){
     if(job.provider!=="meta")return;

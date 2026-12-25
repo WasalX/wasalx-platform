@@ -549,6 +549,8 @@ test("human handoff retries after a local completion failure without duplicating
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async(input,init)=>{
     const url=new URL(String(input));
+    // An older add-on has no availability route.
+    if(url.pathname==="/api/v1/wasalx/owners/17/availability")return Response.json({},{status:404});
     if(url.pathname==="/api/v1/tickets/42"&&init?.method==="PUT"){routeUpdates+=1;assert.deepEqual(JSON.parse(String(init.body)),{group_id:2,owner_id:17,priority:"3 high",state:"open"});return Response.json({id:42})}
     if(url.pathname==="/api/v1/tickets/42"&&!init?.method)return Response.json({id:42,state:"open",title:"Synthetic handoff",group_id:2,owner_id:17});
     if(url.pathname==="/api/v1/ticket_articles/by_ticket/42")return Response.json(noteExists?[{id:91,preferences:{wasalx_handoff_key:"bot-handoff:handoff-1"}}]:[]);
@@ -579,14 +581,15 @@ test("drains bot deliveries before claiming human handoff work",async()=>{
   assert.deepEqual(calls,["deliveries","handoffs"]);
 });
 
-test("handoff success requires actual native group and explicit owner; legacy omitted owner preserves native defaults",async()=>{
+test("handoff success requires actual native group and explicit owner; an away or omitted owner stays with native defaults",async()=>{
   const original=globalThis.fetch;
-  try{for(const scenario of [{owner:"17",observedGroup:2,observedOwner:17,pass:true},{owner:"17",observedGroup:3,observedOwner:17,pass:false},{owner:"17",observedGroup:2,observedOwner:18,pass:false},{owner:undefined,observedGroup:2,observedOwner:18,pass:true}]){
+  try{for(const scenario of [{owner:"17",observedGroup:2,observedOwner:17,pass:true},{owner:"17",away:true,observedGroup:2,observedOwner:1,pass:true},{owner:"17",observedGroup:3,observedOwner:17,pass:false},{owner:"17",observedGroup:2,observedOwner:18,pass:false},{owner:undefined,observedGroup:2,observedOwner:18,pass:true}]){
     const calls=[],job={id:"handoff-readback",tenantId:"tenant-a",conversationId:"conversation",handoffNodeId:"handoff",zammadGroupId:"2",zammadOwnerId:scenario.owner,priority:"2 normal",attempts:1,fencingToken:1,zammadTicketId:"42",zammadBaseUrl:"https://zammad.example",zammadSecretReference:"secret://zammad"};
     const repository={claimBotActions:async()=>[],claimDeliveries:async()=>[],claimStatuses:async()=>[],claimBotHandoffs:async()=>[job],assertBotHandoffIdentityCurrent:async()=>{},completeBotHandoff:async()=>calls.push("complete"),retryBotHandoff:async()=>assert.fail("Mismatch is terminal, not an automatic overwrite retry"),failBotHandoff:async(_job,_lease,error)=>{assert.equal(error,"Native handoff assignment could not be verified");calls.push("failed");}};
     globalThis.fetch=async(input,init)=>{
       const path=new URL(String(input)).pathname;
-      if(path==="/api/v1/tickets/42"&&init.method==="PUT"){const body=JSON.parse(init.body);assert.equal(body.owner_id,scenario.owner?Number(scenario.owner):undefined);return Response.json({id:42});}
+      if(path==="/api/v1/tickets/42"&&init.method==="PUT"){const body=JSON.parse(init.body);assert.equal(body.owner_id,scenario.owner&&!scenario.away?Number(scenario.owner):undefined);return Response.json({id:42});}
+      if(scenario.owner&&path===`/api/v1/wasalx/owners/${scenario.owner}/availability`)return Response.json({available:!scenario.away});
       if(path==="/api/v1/tickets/42")return Response.json({id:42,state:"open",title:"Synthetic",group_id:scenario.observedGroup,owner_id:scenario.observedOwner});
       if(path==="/api/v1/ticket_articles/by_ticket/42")return Response.json([{id:1,preferences:{wasalx_handoff_key:"bot-handoff:handoff-readback"}}]);
       assert.fail("Unexpected native write");
@@ -1650,9 +1653,9 @@ test('held queued direct action has no transport, recorded result or failure-bra
 test('handoff checks identity before each native request and cannot append after a newly admitted hold',async()=>{
  const oldFetch=globalThis.fetch,calls=[];let checks=0;
  const job={id:'guard-handoff',tenantId:'tenant-a',conversationId:'conversation',handoffNodeId:'handoff',zammadGroupId:'2',zammadOwnerId:'17',priority:'2 normal',attempts:1,fencingToken:1,zammadTicketId:'42',zammadBaseUrl:'https://zammad.example',zammadSecretReference:'secret://zammad'};
- const repository={claimBotActions:async()=>[],claimDeliveries:async()=>[],claimStatuses:async()=>[],claimBotHandoffs:async()=>[job],assertBotHandoffIdentityCurrent:async(j,lease,app)=>{assert.equal(j,job);assert(lease);assert.equal(app,'123456789');calls.push('guard');if(++checks===3)throw new MetaDirectEffectNotAttempted();},completeBotHandoff:async()=>assert.fail('Handoff incomplete after hold'),retryBotHandoff:async()=>assert.fail('Deterministic hold does not retry'),failBotHandoff:async()=>calls.push('retained-terminal')};
- globalThis.fetch=async(input,init)=>{const path=new URL(String(input)).pathname;if(path==='/api/v1/tickets/42'&&init.method==='PUT'){calls.push('update');return Response.json({id:42});}if(path==='/api/v1/tickets/42'&&!init.method){calls.push('readback');return Response.json({id:42,state:'open',title:'Synthetic handoff',group_id:2,owner_id:17});}if(path==='/api/v1/ticket_articles/by_ticket/42'){calls.push('history');return Response.json([]);}throw Error('Unexpected native dispatch '+path);};
- try{await new DeliveryProcessor(repository,{resolve:async()=>({token:'synthetic-native-token'})},{metaGraphVersion:'v24.0',metaAppId:'123456789'}).drainTenant('tenant-a');assert.deepEqual(calls,['guard','update','guard','readback','guard','retained-terminal']);}finally{globalThis.fetch=oldFetch;}
+ const repository={claimBotActions:async()=>[],claimDeliveries:async()=>[],claimStatuses:async()=>[],claimBotHandoffs:async()=>[job],assertBotHandoffIdentityCurrent:async(j,lease,app)=>{assert.equal(j,job);assert(lease);assert.equal(app,'123456789');calls.push('guard');if(++checks===4)throw new MetaDirectEffectNotAttempted();},completeBotHandoff:async()=>assert.fail('Handoff incomplete after hold'),retryBotHandoff:async()=>assert.fail('Deterministic hold does not retry'),failBotHandoff:async()=>calls.push('retained-terminal')};
+ globalThis.fetch=async(input,init)=>{const path=new URL(String(input)).pathname;if(path==='/api/v1/wasalx/owners/17/availability'){calls.push('availability');return Response.json({available:true});}if(path==='/api/v1/tickets/42'&&init.method==='PUT'){calls.push('update');return Response.json({id:42});}if(path==='/api/v1/tickets/42'&&!init.method){calls.push('readback');return Response.json({id:42,state:'open',title:'Synthetic handoff',group_id:2,owner_id:17});}if(path==='/api/v1/ticket_articles/by_ticket/42'){calls.push('history');return Response.json([]);}throw Error('Unexpected native dispatch '+path);};
+ try{await new DeliveryProcessor(repository,{resolve:async()=>({token:'synthetic-native-token'})},{metaGraphVersion:'v24.0',metaAppId:'123456789'}).drainTenant('tenant-a');assert.deepEqual(calls,['guard','availability','guard','update','guard','readback','guard','retained-terminal']);}finally{globalThis.fetch=oldFetch;}
 });
 
 test('customer close guard stops queued native context/POST, while UNKNOWN only reads its sealed receipt',async()=>{

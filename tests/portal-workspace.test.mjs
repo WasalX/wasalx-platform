@@ -69,6 +69,98 @@ test("mailbox writes deny each non-owner role before native delegation", async (
   assert.deepEqual(queries, []);
 });
 
+const setupWrites = ["TAG_CREATE", "TAG_SAVE", "TAG_DELETE", "FIELD_CREATE", "FIELD_SAVE", "FIELD_DELETE",
+  "SAVED_REPLY_CREATE", "SAVED_REPLY_SAVE", "SAVED_REPLY_DELETE", "HOURS_CREATE", "HOURS_SAVE", "HOURS_DELETE",
+  "TARGET_CREATE", "TARGET_SAVE", "TARGET_DELETE", "RATING_SAVE"].map(operation => ({ operation, input: { operation_id: tenantId } }))
+  .concat({ operation: "SETUP_RECEIPT", input: { operation_id: tenantId, kind: "TAG_CREATE", cancel_if_missing: true } });
+
+test("workspace setup writes deny each non-owner role and stale authentication before native delegation", async t => {
+  const { instance, queries } = controller(t);
+  const native = t.mock.method(globalThis, "fetch", async () => assert.fail("denied setup write reached Zammad"));
+  for (const action of setupWrites) {
+    for (const role of ["tenant_admin", "supervisor", "agent", "auditor"])
+      await assert.rejects(() => instance.execute({ principal: { ...principal, role } }, action), error => error.getStatus() === 403 &&
+        error.message === (role === "auditor" ? "Workspace access is unavailable" : "Workspace settings are unavailable"), `${action.operation} ${role}`);
+    for (const stale of [{ authenticatedAt: Math.floor(Date.now() / 1000) - 3_600 }, { authenticationMethods: ["pwd"] }])
+      await assert.rejects(() => instance.execute({ principal: { ...principal, role: "tenant_owner", ...stale } }, action), action.operation);
+  }
+  assert.equal(native.mock.callCount(), 0);
+  assert.deepEqual(queries, []);
+});
+
+test("workspace setup writes preserve native reauthentication and unknown outcomes for a current owner", async t => {
+  const owner = { ...principal, role: "tenant_owner" };
+  // Hours and target deletion first asks the database; portal-hours.test.mjs covers both.
+  for (const action of setupWrites.filter(({ operation }) => !/^(?:HOURS|TARGET)_DELETE$/u.test(operation))) {
+    const { instance } = controller(t);
+    const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ code: "REAUTHENTICATION_REQUIRED" }, { status: 403 }));
+    await assert.rejects(() => instance.execute({ principal: owner }, action), error => error.getResponse().code === "REAUTHENTICATION_REQUIRED");
+    mock.mock.restore();
+    const lost = controller(t, [actor, undefined]);
+    const applied = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "APPLIED", id: "7" }));
+    await assert.rejects(() => lost.instance.execute({ principal: owner }, action),
+      error => error.getStatus() === 503 && error.getResponse().code === "WORKSPACE_OUTCOME_UNKNOWN");
+    mock.mock.restore(); applied.mock.restore();
+  }
+});
+
+test("setup lists are readable by staff and offer management only with both native and portal permission", async t => {
+  for (const operation of ["TAG_LIST", "FIELD_LIST", "SAVED_REPLY_LIST"])
+    for (const [role, native, expected] of [["tenant_owner", true, true], ["tenant_owner", false, false],
+      ["tenant_admin", true, false], ["agent", false, false]]) {
+      const { instance } = controller(t);
+      const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ items: [], can_manage: native }));
+      assert.deepEqual(await instance.execute({ principal: { ...principal, role } }, { operation, input: {} }), { items: [], can_manage: expected });
+      mock.mock.restore();
+    }
+});
+
+test("conversation tags and fields need conversation write access, not workspace administration", async t => {
+  for (const operation of ["CONVERSATION_TAGS_SAVE", "CONVERSATION_FIELDS_SAVE"]) {
+    const action = { operation, input: { operation_id: tenantId, ticket_id: "42" } };
+    const { instance } = controller(t);
+    const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "APPLIED" }));
+    await assert.rejects(() => instance.execute({ principal: { ...principal, role: "auditor" } }, action), error => error.getStatus() === 403);
+    assert.equal(mock.mock.callCount(), 0);
+    assert.deepEqual(await instance.execute({ principal }, action), { state: "APPLIED" });
+    mock.mock.restore();
+  }
+});
+
+test("an add-on that does not know an operation gives a clean unavailable answer and never an unknown outcome", async t => {
+  for (const operation of ["CONVERSATION_LIST", "TAG_LIST", "HOURS_LIST", "RATING_SHOW", "REPORT_SUMMARY", "AVAILABILITY_SHOW",
+    "CONVERSATION_START_OPTIONS", "TAG_CREATE", "HOURS_SAVE", "RATING_SAVE", "CONVERSATION_START", "AVAILABILITY_SAVE"]) {
+    const { instance } = controller(t);
+    const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ code: "INVALID_WORKSPACE_REQUEST" }, { status: 400 }));
+    await assert.rejects(() => instance.execute({ principal: { ...principal, role: "tenant_owner" } }, { operation, input: {} }),
+      error => error.getStatus() === 400 && /unavailable/u.test(error.message), operation);
+    mock.mock.restore();
+  }
+});
+
+test("conversation starts need write access to send and only read access to look up", async t => {
+  const input = { operation_id: tenantId };
+  const sends = [{ operation: "CONVERSATION_START", input }, { operation: "TICKET_TEMPLATE_SEND", input },
+    { operation: "CONVERSATION_START_RECEIPT", input: { ...input, action: "CANCEL_IF_UNADMITTED" } },
+    { operation: "TICKET_TEMPLATE_RECEIPT", input: { ...input, action: "CANCEL_IF_UNADMITTED" } }];
+  const reads = [{ operation: "CONVERSATION_START_OPTIONS", input: {} }, { operation: "TICKET_TEMPLATE_LIST", input: { ticket_id: "42" } },
+    { operation: "CONVERSATION_START_RECEIPT", input: { ...input, action: "LOOKUP" } }];
+  const denied = controller(t);
+  let native = t.mock.method(globalThis, "fetch", async () => assert.fail("denied request reached Zammad"));
+  for (const request of sends)
+    await assert.rejects(() => denied.instance.execute({ principal: { ...principal, role: "auditor" } }, request), error => error.getStatus() === 403);
+  assert.deepEqual(denied.queries, []);
+  native.mock.restore();
+  // Access revoked while Zammad answered: a send stays recoverable, a lookup is refused.
+  for (const requests of [sends, reads]) for (const request of requests) {
+    const { instance } = controller(t, [actor, undefined]);
+    native = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "APPLIED" }));
+    await assert.rejects(() => instance.execute({ principal }, request), error => requests === sends
+      ? error.getStatus() === 503 && error.getResponse().code === "WORKSPACE_OUTCOME_UNKNOWN" : error.getStatus() === 403, request.operation);
+    native.mock.restore();
+  }
+});
+
 test("workspace request rejects actor injection, unknown operations and oversized input", () => {
   assert.deepEqual(validateWorkspaceRequest(body), body);
   for (const value of [null, [], { ...body, actor: "admin" }, { operation: "DELETE", input: {} },
@@ -101,6 +193,20 @@ test("delegation binds exact principal, purpose, method, path and serialized req
       "m.role=p.role", "m.state='ACTIVE'", "t.state='ACTIVE'", "z.id=p.zammad_instance_id", "s.native_membership_sync_enabled"])
       assert.ok(query.sql.includes(fence), fence);
   }
+});
+
+test("the conversation list is a staff read that forwards its filters unchanged", async t => {
+  const { instance } = controller(t);
+  const input = { view: "waiting", kind: "group", query: "هدى", limit: 20 };
+  const page = { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } };
+  const native = t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const envelope = JSON.parse(options.body);
+    assert.equal(envelope.operation, "CONVERSATION_LIST");
+    assert.deepEqual(envelope.input, input);
+    return Response.json(page);
+  });
+  assert.deepEqual(await instance.execute({ principal }, { operation: "CONVERSATION_LIST", input }), page);
+  assert.equal(native.mock.callCount(), 1);
 });
 
 test("missing mapping and mapping drift deny content without falling back to service identity", async t => {
