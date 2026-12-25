@@ -131,9 +131,7 @@ export function InboxWorkspace({
           <GroupInbox
             selectedGroup={selectedGroup}
             selectedMessage={selectedMessage}
-            selectGroup={(id, message) =>
-              id ? selectGroup(id, message) : selectTicket(null)
-            }
+            selectGroup={(id) => (id ? selectGroup(id) : selectTicket(null))}
             selectTicket={(number) => selectTicket(number)}
             mutationHeaders={mutationHeaders}
             canWrite={canWrite}
