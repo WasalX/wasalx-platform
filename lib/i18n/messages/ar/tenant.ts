@@ -869,14 +869,7 @@ export const arabicTenantMessages = {
     "أوقف إعادة محاولة هذا العنصر نهائياً. يبقى فاشلاً ويُحفظ سجله. قد تتابع الرسائل اللاحقة في قائمة الانتظار. لا يؤكد هذا ما إذا كانت الرسالة قد أُرسلت.",
   "tenant.deliveries.stopRetry.pending": "جارٍ التسجيل…",
   "tenant.deliveries.stopRetry.stopped": "أُوقفت إعادة المحاولة",
-  "tenant.navigation.overview": "نظرة عامة",
   "tenant.navigation.connections": "الاتصالات",
-  "tenant.navigation.connectionsNeedAction.zero": "الاتصالات: {count} منها بحاجة إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.one": "الاتصالات: {count} منها يحتاج إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.two": "الاتصالات: {count} منها يحتاجان إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.few": "الاتصالات: {count} منها تحتاج إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.many": "الاتصالات: {count} منها تحتاج إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.other": "الاتصالات: {count} منها تحتاج إلى إجراء",
   "tenant.navigation.groups": "المجموعات",
   "tenant.navigation.routing": "توجيه العملاء",
   "tenant.navigation.rules": "القواعد",
@@ -895,42 +888,27 @@ export const arabicTenantMessages = {
   "tenant.handoff.human": "تحويل إلى موظف",
   "tenant.empty.title": "لا يوجد ما يمكن عرضه حتى الآن",
   "tenant.navigation.primary": "التنقل الرئيسي",
-  "tenant.navigation.sections.operate": "التشغيل",
-  "tenant.navigation.sections.channels": "القنوات والأتمتة",
   "tenant.navigation.sections.workspace": "مساحة العمل",
-  "tenant.title.overview": "نظرة عامة على العمليات",
   "tenant.description.overview":
     "مؤشرات مباشرة لاتصالات واتساب وحالات الدعم وتسليم الرسائل.",
-  "tenant.title.connections": "الاتصالات",
   "tenant.description.connections":
     "إدارة الأرقام والجلسات المرتبطة وحالة الاتصال.",
-  "tenant.title.groups": "المجموعات المُدارة",
   "tenant.description.groups":
     "التحكم في المحادثات التي تنشئ حالات الدعم وتحدّثها.",
-  "tenant.title.rules": "قواعد المعرّفات",
   "tenant.description.rules": "تحويل المراجع التشغيلية إلى حالات دعم متسقة.",
-  "tenant.title.automation": "مسارات العمل",
   "tenant.description.automation":
     "تهيئة مسارات واتساب المباشرة والإجراءات الخارجية والتحويل إلى موظف وحالات تعذر التسليم.",
-  "tenant.title.plugins": "الإضافات",
   "tenant.description.plugins":
     "تهيئة تكاملات وإجراءات قابلة لإعادة الاستخدام في جميع مسارات الأتمتة.",
-  "tenant.title.routing": "توجيه العملاء",
   "tenant.description.routing":
     "ربط معرّفات العملاء بفرق الدعم والمالكين ومسارات التصعيد.",
-  "tenant.title.cases": "الحالات",
   "tenant.description.cases":
     "اعرض الروابط الحالية والسابقة بين مراجع المجموعات وحالات الدعم.",
-  "tenant.title.deliveries": "تسليم الرسائل",
   "tenant.description.deliveries": "فحص كل رد عام ومعالجة تعذر الإرسال بأمان.",
-  "tenant.title.team": "الفريق والصلاحيات",
   "tenant.description.team": "إدارة أدوار مساحة العمل والدعوات وحالة الوصول.",
-  "tenant.title.support": "وصول الدعم",
   "tenant.description.support":
     "السماح بجلسات دعم قصيرة ومدققة دون كشف محتوى الرسائل.",
-  "tenant.title.audit": "سجل التدقيق",
   "tenant.description.audit": "سجل دائم لإجراءات المستخدم والنظام المهمة.",
-  "tenant.title.settings": "إعدادات مساحة العمل",
   "tenant.description.settings": "الأمان والاحتفاظ والهوية وتفضيلات المستأجر.",
   "tenant.accessibility.skipToContent": "الانتقال إلى المحتوى الرئيسي",
   "tenant.accessibility.scrollTable": "جدول بيانات قابل للتمرير",
@@ -947,10 +925,6 @@ export const arabicTenantMessages = {
   "tenant.session.expiredBody":
     "سجّل الدخول مجددًا للمتابعة. لم تعد بيانات مساحة العمل ظاهرة على هذه الشاشة.",
   "tenant.session.signIn": "تسجيل الدخول مجددًا",
-  "tenant.sidebar.pin": "تثبيت الشريط الجانبي مفتوحًا",
-  "tenant.sidebar.unpin": "استخدام الشريط الجانبي التلقائي",
-  "tenant.sidebar.openNavigation": "القائمة",
-  "tenant.sidebar.closeNavigation": "إغلاق القائمة",
   "tenant.workspace.currentIsolated": "مساحة العمل المعزولة الحالية",
   "tenant.workspace.plan": "مساحة عمل {plan}",
   "tenant.workspace.planManaged": "مُدارة",
@@ -967,7 +941,6 @@ export const arabicTenantMessages = {
   "tenant.workspace.verificationFailed":
     "تعذر التحقق من صلاحية الوصول. تظل بيانات مساحة العمل المحملة سابقًا مخفية.",
   "tenant.workspace.switch": "تبديل مساحة العمل",
-  "tenant.profile.signedIn": "ملف المستخدم المسجل دخوله",
   "tenant.profile.signOut": "تسجيل الخروج",
   "tenant.role.tenant_owner": "مالك المستأجر",
   "tenant.role.tenant_admin": "مسؤول المستأجر",
@@ -980,7 +953,6 @@ export const arabicTenantMessages = {
   "tenant.environment.live": "مساحة عمل مباشرة",
   "tenant.environment.liveAttention": "مساحة عمل مباشرة · تتطلب الانتباه",
   "tenant.environment.lastConfirmed": "آخر معلومات مؤكدة",
-  "tenant.environment.previewOffline": "مساحة عمل نموذجية · دون عمليات مباشرة",
   "tenant.preview.title": "مساحة عمل نموذجية للقراءة فقط",
   "tenant.preview.body":
     "اتصالات واتساب المباشرة ومعالجة حالات الدعم والتغييرات الإدارية غير متاحة هنا. البيانات النموذجية لا تمثل العمليات المباشرة.",
@@ -1072,10 +1044,6 @@ export const arabicTenantMessages = {
   "tenant.overview.viewAllDeliveries": "عرض كل عمليات التسليم",
   "tenant.health.title": "سلامة النظام",
   "tenant.health.description": "حالة الخدمات الحالية",
-  "tenant.health.coreOperational": "الأنظمة الأساسية تعمل",
-  "tenant.health.coreAttention": "مساحة العمل تتطلب الانتباه",
-  "tenant.health.allServicesReady": "جميع الخدمات الأساسية جاهزة",
-  "tenant.health.reviewSystemHealth": "راجع سلامة الاتصالات وعمليات التسليم",
   "tenant.health.oldestPending": "أقدم انتظار {duration}",
   "tenant.health.caseAttention": "مساحة عمل الحالات تتطلب الانتباه",
   "tenant.health.incomingActivity": "النشاط الوارد",
@@ -3580,7 +3548,6 @@ export const arabicTenantMessages = {
   "tenant.workspaceAccess.observation.UNVERIFIED":
     "لم يُتحقّق من الوصول الحالي لحساب التذاكر.",
   "tenant.workspaceAccess.observation.checked": "آخر تحقق: {time}",
-  "tenant.quickJump.trigger": "انتقال سريع",
   "tenant.quickJump.title": "الانتقال السريع",
   "tenant.quickJump.placeholder":
     "انتقل إلى صفحة أو قائمة مراجعة أو مساحة عمل…",

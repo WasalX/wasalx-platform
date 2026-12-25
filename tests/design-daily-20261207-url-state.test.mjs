@@ -441,13 +441,19 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
   );
   assert.equal(cleanSupport.href, `${origin}/app?view=support`);
 
-  // Settings preserves tab (and applies explicit tab targets) while stripping filter and q.
+  // A named Settings section stays; the Settings place itself opens the section list. Both strip filter and q.
   const cleanSettings = navigationUrl(
+    `${origin}/app?view=settings&tab=privacy&filter=failed&q=test`,
+    "settings",
+    { tab: "privacy" },
+  );
+  assert.equal(cleanSettings.href, `${origin}/app?view=settings&tab=privacy`);
+  const settingsRoot = navigationUrl(
     `${origin}/app?view=settings&tab=privacy&filter=failed&q=test`,
     "settings",
     {},
   );
-  assert.equal(cleanSettings.href, `${origin}/app?view=settings&tab=privacy`);
+  assert.equal(settingsRoot.href, `${origin}/app?view=settings`);
 
   const quickJumpSettings = navigationUrl(
     `${origin}/app?view=overview`,
@@ -474,13 +480,13 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
   );
   assert.equal(cleanAudit.href, `${origin}/app?view=audit&filter=all&q=team`);
 
-  // Team view keeps tab and q on same-view updates, strips filter, and clears on switch (#1380).
+  // Team view keeps its named section and q, strips filter, and clears on switch (#1380).
   const teamKeep = navigationUrl(
     `${origin}/app?view=team&tab=accounts&q=amal&filter=stale`,
     "team",
-    {},
+    { tab: "accounts" },
   );
-  assert.equal(teamKeep.href, `${origin}/app?view=team&tab=accounts&q=amal`);
+  assert.equal(teamKeep.href, `${origin}/app?view=team&q=amal&tab=accounts`);
 
   const fromTeamToOverview = navigationUrl(
     `${origin}/app?view=team&tab=teams&q=amal`,

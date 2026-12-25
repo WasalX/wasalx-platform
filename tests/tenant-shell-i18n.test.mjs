@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
+import { arabicShellMessages } from "../lib/i18n/messages/ar/shell.ts";
+import { englishShellMessages } from "../lib/i18n/messages/en/shell.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
@@ -148,7 +150,8 @@ test("tenant catalogs retain exact bilingual parity and meaningful Arabic shell 
   assert.equal(en("tenant.navigation.connections"), "Connections");
   assert.equal(ar("tenant.navigation.connections"), "الاتصالات");
   assert.equal(ar("tenant.errors.privacyReview"), "يحتاج طلب الخصوصية هذا إلى المراجعة قبل أن يتمكن من المتابعة.");
-  assert.notEqual(en("tenant.title.overview"), ar("tenant.title.overview"));
+  assert.deepEqual(Object.keys(arabicShellMessages), Object.keys(englishShellMessages));
+  for (const key of Object.keys(englishShellMessages)) assert.match(arabicShellMessages[key], /\p{Script=Arabic}/u, key);
 });
 
 test("tenant routes contain no unreviewed visible English literals", async () => {

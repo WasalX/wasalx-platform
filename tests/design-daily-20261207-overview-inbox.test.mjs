@@ -736,7 +736,7 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   );
   assert.match(
     app,
-    /if \(nextView !== "automation" && nextView !== "settings" && nextView !== "team"\) url\.searchParams\.delete\("tab"\);/u,
+    /if \(nextView !== "automation"\) url\.searchParams\.delete\("tab"\);[\s\S]*nextView === "team" \|\| nextView === "automation"\) && target\.tab\) url\.searchParams\.set\("tab", target\.tab\)/u,
   );
   assert.match(
     app,

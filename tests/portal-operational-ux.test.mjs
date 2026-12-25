@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { canAccessSettingsTab, settingsSectionOf } from "../app/places.ts";
 import { sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
@@ -68,7 +69,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
-  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 12);
+  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 13);
   assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal \}\)/u);
   assert.match(shell, /shouldPauseAutomaticRefresh\(\)[\s\S]{0,200}loadDashboard\(signal\)/u);
   for (const fence of ["workspaceLoadFence", "openReviewsLoadFence", "dashboardLoadFence"]) {
@@ -97,14 +98,17 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(shell, /data-unsaved=\{\s*dirty\s*\|\|\s*undefined\s*\}/u);
   assert.match(routing, /data-unsaved=\{\s*dirty\s*\|\|\s*undefined\s*\}/u);
   assert.match(bots, /data-unsaved=\{\s*dirty\s*\|\|\s*undefined\s*\}/u);
-  assert.match(shell, /next !== view && !confirmUnsavedNavigation/u);
+  assert.match(shell, /\(next !== view \|\| sectionChanged\) && !confirmUnsavedNavigation/u);
   assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*loadHistory\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!historyDirty\s*&&\s*!historySaving\s*,?\s*\)/u);
   assert.match(shell, /useVisibleRefresh\(\s*(?:signal|\(\s*signal\s*\))\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!dirty\s*&&\s*!saving\s*,?\s*\)/u);
   assert.match(shell, /fetch\(\s*"\/api\/group-workspace\/settings"\s*,\s*\{\s*cache:\s*"no-store"\s*,\s*signal\s*,?\s*\}\s*,?\s*\)/u);
   assert.match(shell, /loadError\s+instanceof\s+DOMException\s*&&\s*loadError\.name\s*===\s*"AbortError"/u);
-  assert.match(shell, /const SETTINGS_SECTION_STORAGE_KEY = "wasalx:settings-section"/u);
-  assert.match(shell, /stored === "general" \|\| stored === "identity" \|\| stored === "security" \|\| stored === "groupHistory" \|\| stored === "privacy"/u);
-  assert.match(shell, /stored !== "privacy" \|\| canReadPrivacy/u);
+  // The address alone names the open settings section; a section the role may not read falls back to General.
+  assert.doesNotMatch(shell, /SETTINGS_SECTION_STORAGE_KEY|wasalx:settings-section/u);
+  assert.match(shell, /next = readUrlEnumParam\(params, "tab", settingsSections, "general"\)/u);
+  assert.equal(canAccessSettingsTab("privacy", "supervisor", false), false);
+  assert.equal(canAccessSettingsTab("privacy", "auditor", false), true);
+  assert.equal(settingsSectionOf("settings", "privacy", "supervisor", false), "general");
   assert.match(shell, /function\s+InviteMemberDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
   assert.match(shell, /function\s+MemberAccessDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
   assert.match(shell, /states\.map\(\(value\) => \(?\s*<option key=\{value\} value=\{value\}>\s*\{t\(statusPresentation\(value\)\[0\]\)\}/u);
@@ -291,13 +295,13 @@ test("primary navigation exposes bypass and current-page semantics", async () =>
   ]);
   assert.match(source, /href="#main-content">\{t\("tenant\.accessibility\.skipToContent"\)\}<\/a>/u);
   assertDictionaryCopy(messages, "tenant.accessibility.skipToContent", "Skip to main content");
-  assert.match(source, /<main\s+id="main-content"\s+tabIndex=\{\s*-1\s*\}\s+inert=\{\s*mobileNavigationOpen\s*\|\|\s*undefined\s*\}\s*>/u);
-  assert.match(source, /aria-current=\{view === id \? "page" : undefined\}/u);
+  assert.match(source, /<main\s+id="main-content"\s+className=\{styles\.main\}\s+tabIndex=\{-1\}\s*>/u);
+  assert.match(source, /aria-current=\{current === place\.id \? "page" : undefined\}/u);
   assert.match(styles, /\.skip-link:focus\{transform:none\}/u);
   assert.match(styles, /\.audit-row small\{display:block;margin-block-start:var\(--wx-space-1\)\}/u);
 });
 
-test("tenant shell fails closed on expiry and adapts its persisted sidebar without hiding navigation", async () => {
+test("tenant shell fails closed on expiry and keeps every place reachable at each width", async () => {
   const [source, styles, english, arabic] = await Promise.all([
     readTenantPortalSource(),
     read("app/globals.css"),
@@ -315,15 +319,14 @@ test("tenant shell fails closed on expiry and adapts its persisted sidebar witho
   assert.match(source, /inert=\{\s*shellValidationState\s*!==\s*"ready"\s*\|\|\s*undefined\s*\}/u);
   assert.match(styles, /\[data-shell-validation="checking"\]>\.app-shell/u);
   assert.match(source, /href=\{`\/auth\/login\?return_to=\$\{encodeURIComponent\(returnTo\)\}`\}/u);
-  assert.match(source, /localStorage\.setItem\(SIDEBAR_PIN_KEY, String\(next\)\)/u);
-  assert.match(source, /aria-pressed=\{sidebarPinned\}/u);
-  assert.match(source, /title=\{t\(key\)\}/u);
-  assert.match(styles, /@media\(min-width:761px\) and \(max-width:1000px\).*--sidebar-effective-width:72px/u);
-  assert.match(styles, /@media\(max-width:760px\).*\.sidebar-pin\{display:none\}.*\.nav-label\{display:inline\}/u);
+  const frame = await read("app/Shell.module.css");
+  assert.match(frame, /@media \(width <= 900px\) \{[\s\S]*?\.places \{\s*position: fixed;[^}]*inset-block-end: 0;[^}]*grid-auto-flow: column;/u);
+  // The bar leaves only where the screen has its own way back.
+  assert.match(frame, /\.shell:has\(:global\(\[data-phone-immersive\]\)\) \.places,\s*\.shell\[data-settings="section"\] \.places,\s*\.shell\[data-place="account"\] \.places,\s*\.shell\[data-settings="section"\] \.tools \{\s*display: none;/u);
+  assert.match(source, /className=\{styles\.back\} aria-label=\{t\("shell\.back"\)\}[^>]*onClick=\{\(\) => navigate\("settings"\)\}/u);
+  assert.match(source, /className=\{styles\.back\} aria-label=\{t\("shell\.back"\)\}[^>]*onClick=\{closeAccount\}/u);
   for (const dictionary of [english, arabic]) {
     assert.match(dictionary, /"tenant\.session\.expiredTitle":/u);
-    assert.match(dictionary, /"tenant\.sidebar\.pin":/u);
-    assert.match(dictionary, /"tenant\.sidebar\.unpin":/u);
     assert.match(dictionary, /"tenant\.workspace\.verifyingAccess":/u);
     assert.match(dictionary, /"tenant\.workspace\.verificationFailed":/u);
   }
@@ -632,8 +635,8 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /window\.history\[replace \? "replaceState" : "pushState"\]/u);
   assert.match(app, /useLayoutEffect\(\(\) => \{\s*const restore = \(event\?: PopStateEvent\) => \{/u);
   assert.match(app, /ref=\{pageHeadingRef\} tabIndex=\{-1\}/u);
-  assert.match(app, /if \(event && next !== view\) focusPageHeading\(\)/u);
-  assert.match(app, /if \(viewChanged \|\| mobileNavigationOpen\) focusPageHeading\(\)/u);
+  assert.match(app, /if \(event && \(next !== view \|\| sectionChanged\)\) focusPageHeading\(\)/u);
+  assert.match(app, /if \(viewChanged \|\| sectionChanged \|\| accountOpen\) focusPageHeading\(\)/u);
   assert.match(app, /<Audit\s+rows=\{liveData\.audit\}\s+showDiagnostics=\{role === "auditor"\}\s+canExport=\{canExportAudit\}/u);
   assert.match(app, /action: friendlyAuditAction\(action, t\)/u);
   assert.doesNotMatch(app, /action: showDiagnostics \? label\(action\)/u);
@@ -641,36 +644,29 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /\{canExport \? <button className="button secondary"/u);
   assert.match(app, /if \(tenantRole\) return <TenantWasalXApp/u);
   assert.doesNotMatch(app, /user\.role\s*\?\?\s*"tenant_owner"|isTenantRole\(\s*user\.role\s*,?\s*\)\s*\?\s*user\.role\s*:\s*"tenant_owner"/u);
-  assert.match(app, /useState\(\s*\(\s*\)\s*=>\s*visibleNavigation\s*\.some\(\s*\(\s*\[\s*id\s*,?\s*\]\s*\)\s*=>\s*id\s*===\s*initialView\s*,?\s*\)\s*\?\s*initialView\s*:\s*"overview"\s*,?\s*\)/u);
+  assert.match(app, /useState\(\s*\(\s*\)\s*=>\s*visibleNavigation\s*\.some\(\s*\(\s*\[\s*id\s*,?\s*\]\s*\)\s*=>\s*id\s*===\s*initialView\s*,?\s*\)\s*\?\s*initialView!\s*:\s*landing\s*,?\s*\)/u);
   assert.match(page, /initialView=\{initialView\}/u);
   assert.match(page, /role: String\(dashboard\.tenant\.role \?\? ""\)/u);
-  assert.match(app, /href=\{id === "overview" \? "\/app" : `\/app\?view=\$\{encodeURIComponent\(id\)\}`\}/u);
-  assert.match(app, /event\.metaKey \|\| event\.ctrlKey \|\| event\.shiftKey \|\| event\.altKey/u);
-  assert.match(app, /<LocaleSwitcher className="top-locale-switcher"/u);
-  assert.match(css, /\.sidebar nav :is\(button,a\)/u);
-  assert.match(css, /\.top-locale-switcher \.wx-button\[aria-pressed="true"\]\{display:none\}/u);
+  assert.match(app, /href=\{`\/app\?\$\{query\}`\}/u);
+  assert.match(app, /event\.metaKey \|\|\s+event\.ctrlKey \|\|\s+event\.shiftKey \|\|\s+event\.altKey/u);
+  assert.match(app, /<LocaleSwitcher className=\{`top-locale-switcher /u);
+  assert.match(await read("app/Shell.module.css"), /\.language button\[aria-pressed="true"\] \{\s*background: var\(--wx-color-surface\);/u);
   assert.match(app, /fetch\("\/api\/dashboard", \{ cache: "no-store"/u);
   assert.doesNotMatch(app, /useVisibleRefresh\(\(\) => \{[\s\S]{0,300}router\.refresh\(\)/u);
   assert.match(app, /window\.addEventListener\("popstate"/u);
   assert.match(app, /const title = TENANT_VIEW_TITLES\[view\]/u);
-  assert.match(app, /const localizedTitle = \[t\(title\[0\]\), t\(title\[1\]\)\] as const/u);
-  assert.doesNotMatch(app, /<title>\{`\$\{localizedTitle\[0\]\} · WasalX`\}<\/title>/u);
+  assert.match(app, /const sectionTitle = place === "settings" \? t\(`shell\.settings\.\$\{settingsSection\}`\) : t\(title\[0\]\)/u);
+  assert.doesNotMatch(app, /<title>\{`\$\{pageTitle\} · WasalX`\}<\/title>/u);
   assert.doesNotMatch(app, /<title>/u);
   assert.match(app, /data-application-ready=\{\s*shellHydrated && shellValidationState === "ready" \? "true" : "false"\s*\}/u);
   assert.doesNotMatch(app, /MutationObserver/u);
   assert.match(app, /document\.title = `\$\{documentTitle\} · WasalX`/u);
   assert.match(app, /if \(!tenantRole\) document\.title = `\$\{t\("tenant\.boundary\.error\.heading"\)\} · WasalX`/u);
   assert.match(page, /translate\(tenantViewTitle\(requested\)\[0\]\)/u);
-  assertDictionaryCopy(messages, "tenant.navigation.overview", "Overview");
+  assertDictionaryCopy(await read("lib/i18n/messages/en/shell.ts"), "shell.view.overview", "Overview");
   assert.match(app, /window\.localStorage\.getItem\("wasalx\.theme"\)/u);
   assert.match(app, /window\.matchMedia\("\(prefers-color-scheme: dark\)"\)/u);
   assert.match(app, /rememberBoundaryTheme\(\s*"tenant"\s*,\s*next\s*,?\s*\)/u);
-  assert.match(css, /@media\(max-width:760px\).*\.top-actions \.icon-button\{display:grid\}/su);
-  assert.match(css, /@media\(max-width:760px\).*\.workspace-switcher\{[^}]*grid-column:1\/-1;[^}]*grid-row:1;[^}]*min-width:0/u);
-  assert.match(css, /@media\(max-width:760px\).*\.profile\{[^}]*grid-template-columns:auto auto/su);
-  assert.match(css, /@media\(max-width:760px\).*\.profile-logout\{display:grid;width:44px;height:44px/su);
-  assert.match(css, /@media\(max-width:760px\).*\.environment\{display:flex;/su);
-  assert.match(css, /@media\(max-width:760px\).*nav\{[^}]*display:grid;[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\);[^}]*overflow-y:auto/su);
   assert.match(app, /className="button primary icon-action connect-number-action"[\s\S]*aria-label=\{t\("tenant\.connections\.connect"\)\}/u);
   assertDictionaryCopy(messages, "tenant.connections.connect", "Connect number");
   assert.match(app, /const isDuplicateIdentityRejection/u);
@@ -783,8 +779,9 @@ test("tenant identity and provider visuals stay bidi-safe and token-driven", asy
 
 test("dense operational tables are contained inside their own mobile scrollers", async () => {
   const css = await read("app/globals.css");
-  assert.match(css, /\.content\{[^}]*width:100%;[^}]*min-width:0;[^}]*overflow-x:clip[;}]/u);
-  assert.match(css, /\.content>\*\{min-width:0;max-width:100%\}/u);
+  const frame = await read("app/Shell.module.css");
+  assert.match(frame, /\n\.content \{[^}]*min-inline-size: 0;[^}]*overflow-x: clip;/u);
+  assert.match(frame, /\n\.content > \* \{\s*min-inline-size: 0;\s*max-inline-size: 100%;/u);
   assert.match(css, /\.panel\{min-width:0;max-width:100%[;}]/u);
   assert.match(css, /\.table-scroll\{position:relative;width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain\}/u);
   assert.match(css, /\.table-scroll:focus-visible\{/u);
@@ -871,15 +868,10 @@ test("shared shell stays truthful, bounded, and operable on mobile", async () =>
   assertDictionaryCopy(messages, "tenant.connection.guidance.verifying.title", "Verifying connection");
   assertDictionaryCopy(messages, "tenant.setup.providers.metaMeta", "Official one-to-one messaging");
   assert.doesNotMatch(messages, /groups when eligible/u);
-  assert.match(source, /className="mobile-navigation-toggle"/u);
-  assert.match(source, /data-mobile-navigation-open=\{mobileNavigationOpen\}/u);
-  assert.match(source, /a\[href\],button:not\(\[disabled\]\),summary,select:not\(\[disabled\]\),input:not\(\[disabled\]\)/u);
-  assert.match(source, /element\.tagName === "SUMMARY" && element\.parentElement === closedDetails/u);
-  assert.match(css, /\.app-shell\[data-mobile-navigation-open="false"\] \.sidebar nav\{display:none\}/u);
+  assert.doesNotMatch(source, /mobileNavigationOpen|sidebarPinned/u, "places are always visible, so no drawer has to trap focus");
   assert.match(css, /\.workspace-identity>b\{[^}]*-webkit-line-clamp:2;[^}]*overflow-wrap:anywhere;/u);
   assert.match(css, /\.operational-drawer-body>\*\{flex-shrink:0\}/u);
   assert.match(css, /@media\(max-width:760px\)\{[^@]*\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*white-space:nowrap/u);
-  assert.match(css, /\.profile-logout\{display:grid;width:44px;height:44px/u);
   assert.match(css, /\.modal-backdrop\[open\]\{display:grid;place-items:safe center\}/u);
   assert.match(css, /\.group-drawer\{[^}]*width:min\(720px,100%\);height:100%;max-height:100%/u);
   assert.match(css, /\.routing-combobox-options\{position:relative/u);
@@ -912,7 +904,7 @@ test("runtime modes and rule governance projections cannot masquerade as product
     read("lib/i18n/messages/en/tenant.ts"),
   ]);
 
-  assertLocalizedCopy(app, messages, "tenant.environment.previewOffline", "Sample workspace · no live operations");
+  assertLocalizedCopy(app, messages, "tenant.environment.previewReadOnly", "Sample workspace · read only");
   assertLocalizedCopy(app, messages, "tenant.preview.title", "Read-only sample workspace");
   assert.match(app, /const canConfigure = !isPrivateDemo/u);
   assert.match(app, /const canReadCases = !isPrivateDemo/u);
@@ -951,7 +943,7 @@ test("group commands are configured through the governed rule form without raw J
 
 test("plugins are a reusable workspace surface and direct flows expose a visual canvas",async()=>{
   const [app,bots,canvas,styles,en,ar]=await Promise.all([readTenantPortalSource(),read("app/BotAutomation.tsx"),read("app/WorkflowCanvas.tsx"),read("app/globals.css"),read("lib/i18n/messages/en/automation.ts"),read("lib/i18n/messages/ar/automation.ts")]);
-  assert.match(app,/\["plugins", "tenant\.navigation\.plugins"/u);
+  assert.match(app,/\["plugins", "shell\.view\.plugins"/u);
   assert.match(app,/view === "plugins"[\s\S]*<PluginCatalog/u);
   assert.match(app,/view === "routing"[\s\S]*<ClientRouting/u);
   assert.match(bots,/export function PluginCatalog/u);

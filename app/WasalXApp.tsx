@@ -173,7 +173,7 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
     }
     if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
   }
-  if ((hasSections(nextView) || nextView === "automation") && target.tab) url.searchParams.set("tab", target.tab);
+  if ((nextView === "settings" || nextView === "team" || nextView === "automation") && target.tab) url.searchParams.set("tab", target.tab);
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
   if (nextView === "deliveries" && target.delivery) url.searchParams.set("delivery", target.delivery);
   if (nextView === "deliveries" && target.workspace === "review") url.searchParams.set("workspace", "review");
@@ -1176,7 +1176,7 @@ function TenantWasalXApp({
             </div>
             {place === "settings" ? (
               <SettingsNavigation groups={visibleSettingsGroups(role, isPrivateDemo)} current={settingsSection} navigate={navigate}
-                account={<button type="button" className={styles.person} onClick={openAccount}><Avatar initials={userInitials} name={user.displayName} /><bdi>{user.displayName}</bdi><span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span></button>} />
+                account={<button type="button" className={styles.person} onClick={openAccount}><Avatar initials={userInitials} name={user.displayName} /><b dir="auto" title={user.displayName}>{user.displayName}</b><span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span></button>} />
             ) : placeViews.length > 1 && placeViews.includes(view as TenantViewId) ? (
               <SectionTabs views={placeViews} current={view} navigate={navigate} />
             ) : null}

@@ -10,10 +10,9 @@ test("D1 preview preserves its read-only operator boundary", async () => {
     read("app/WasalXApp.tsx"),
     read("lib/i18n/messages/en/tenant.ts"),
   ]);
-  assert.match(portal, /t\("tenant\.environment\.previewOffline"\)/u);
   assert.match(portal, /t\("tenant\.preview\.title"\)/u);
   assert.match(portal, /t\("tenant\.preview\.body"\)/u);
-  assert.match(messages, /"tenant\.environment\.previewOffline": "Sample workspace · no live operations"/u);
+  assert.match(portal, /const environment = isPrivateDemo\s*\? \{ label: t\("tenant\.preview\.title"\), detail: t\("tenant\.preview\.body"\)/u);
   assert.match(messages, /"tenant\.preview\.title": "Read-only sample workspace"/u);
   assert.match(messages, /administrative changes are unavailable/u);
   assert.match(portal, /const isPrivateDemo = runtime === "D1"/u);

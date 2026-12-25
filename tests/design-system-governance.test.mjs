@@ -243,7 +243,7 @@ test("app source has no fullwidth plus, which has no glyph in the app fonts, and
   assert.equal(marketingIconPaths(icon).get("plus"), "M12 5v14M5 12h14");
   assert.match(icon, /aria-hidden="true"/u);
   for (const [name, source] of Object.entries({ app, connections, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
-  assert.match(globals, /:is\(\s*\.connect-number-action\s*,\s*\.icon-action\s*,\s*\.nav-icon\s*,\s*\.icon-button\s*,\s*\.team-access-note\s*>\s*span\s*,\s*\.search\s*\)\s*>\s*\.marketing-icon\s*\{\s*inline-size:\s*var\(--wx-icon-size-inline\)\s*;\s*block-size:\s*var\(--wx-icon-size-inline\)/u);
+  assert.match(globals, /:is\(\s*\.connect-number-action\s*,\s*\.icon-action\s*,\s*\.icon-button\s*,\s*\.team-access-note\s*>\s*span\s*,\s*\.search\s*\)\s*>\s*\.marketing-icon\s*\{\s*inline-size:\s*var\(--wx-icon-size-inline\)\s*;\s*block-size:\s*var\(--wx-icon-size-inline\)/u);
 });
 
 test("every sidebar navigation item has its own shared line icon, never a text glyph", async () => {
@@ -255,7 +255,13 @@ test("every sidebar navigation item has its own shared line icon, never a text g
   const lineIcons = new Set([...marketingIconPaths(icon)].filter(([name, path]) => /^[a-z]+$/u.test(name) && /^[Mm]/u.test(path)).map(([name]) => name));
   for (const { id, name } of items) assert.ok(lineIcons.has(name), `${id} uses a MarketingIcon line icon, not the text glyph "${name}"`);
   assert.equal(new Set(items.map(({ name }) => name)).size, items.length, "each navigation item has a distinct icon");
-  assert.match(app, /<span\s+className="nav-icon"\s*>\s*<MarketingIcon\s+name=\{\s*icon\s*\}\s*\/>\s*<\/span>/u, "navigation renders the shared aria-hidden icon");
+  assert.match(app, /<MarketingIcon name="search" \/>/u, "search renders the shared aria-hidden icon");
+  const navigation = await read("app/ShellNavigation.tsx");
+  assert.match(navigation, /<MarketingIcon\s+name=\{place\.icon\}\s*\/>/u, "places render the shared aria-hidden icon");
+  assert.match(navigation, /<MarketingIcon\s+name=\{section\.icon\}\s*\/>/u, "settings sections render the shared aria-hidden icon");
+  const places = [...(await read("app/places.ts")).matchAll(/\bicon:\s*"([^"]+)"/gu)].map(([, name]) => name);
+  assert.equal(places.length, 18);
+  for (const name of places) assert.ok(lineIcons.has(name), `places.ts uses a MarketingIcon line icon, not "${name}"`);
   assert.match(globals, /\[dir="rtl"\]\s+\.marketing-icon-send\s*\{\s*transform:\s*scaleX\(-1\)\s*;?\s*\}/u, "the direction-bearing send icon mirrors in Arabic");
 });
 
@@ -336,9 +342,10 @@ test("the production portal consumes governed tokens without duplicate theme val
   assert.doesNotMatch(layout, /next\/font\/google/u);
   assert.doesNotMatch(globals, /\.theme-(?:dark|light)\s*\{\s*--bg:/u);
   assert.doesNotMatch(globals, /\.theme-dark,\.theme-light\s*\{[^}]*transition:/u, "theme changes must not animate through inaccessible contrast states");
-  assert.match(globals, /--sidebar-effective-width:var\(--wx-sidebar-width\)/u);
-  assert.match(globals, /grid-template-columns:var\(--sidebar-effective-width\)/u);
-  assert.match(globals, /max-width:var\(--wx-content-max\)/u);
+  const shell = await read("app/Shell.module.css");
+  assert.match(shell, /padding-inline-start:\s*var\(--wx-sidebar-width\)/u);
+  assert.match(shell, /inline-size:\s*var\(--wx-sidebar-width\)/u);
+  assert.match(shell, /max-inline-size:\s*calc\(var\(--wx-content-max\)/u);
   assert.doesNotMatch(globals, /tailwind/u);
   assert.equal(packageJson.devDependencies.tailwindcss, undefined);
   assert.equal(packageJson.devDependencies["@tailwindcss/postcss"], undefined);
@@ -541,14 +548,15 @@ test("group selection checkboxes have 24 px targets and 44 px targets on coarse 
 });
 
 
-test("mobile header keeps one sidebar grid and a top bar that grows with its text", async () => {
-  const globals = await read("app/globals.css");
-  const rules = (selector) => [...globals.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].filter(([, found]) => found.trim() === selector).map(([, , body]) => body);
-  for (const selector of [".sidebar", ".workspace-switcher", ".mobile-navigation-toggle", ".sidebar-bottom", ".sidebar nav"]) {
-    assert.ok(rules(selector).filter((body) => /grid-(?:row|column|template-columns)\s*:/u.test(body)).length <= 1, `${selector} has one mobile grid placement`);
-  }
-  for (const body of rules(".topbar")) assert.doesNotMatch(body, /(?:^|[;\s])height\s*:/u, "a fixed top bar height lets wrapped text overflow onto the menu toggle at 200% text");
-  assert.match(rules(".topbar")[0], /min-height:57px/u);
+test("the phone bar and header grow with their text and never cover the content", async () => {
+  const shell = await read("app/Shell.module.css");
+  const heading = shell.match(/\n\.heading \{([^}]*)\}/u)[1];
+  assert.match(heading, /min-block-size:\s*2\.75rem/u);
+  assert.match(heading, /flex-wrap:\s*wrap/u, "wrapped title text and buttons take a new row at 200% text");
+  assert.doesNotMatch(heading, /(?:^|[;\s])(?:height|block-size)\s*:/u);
+  assert.match(shell, /padding-block-end:\s*var\(--shell-nav-height\)/u, "content ends above the fixed bar");
+  assert.match(shell, /--shell-nav-height:\s*calc\(\s*var\(--wx-phone-nav-height\) \+ env\(safe-area-inset-bottom\)\s*\)/u);
+  assert.match(await read("app/globals.css"), /html:has\(\.app-shell\)\s*\{\s*scroll-padding-bottom:\s*calc\(var\(--wx-phone-nav-height\)/u, "focus never lands behind the bar (WCAG 2.4.11)");
 });
 
 test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565", async () => {
@@ -602,13 +610,10 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   assert.match(resolved, /color: var\(--success\);/u, "Resolved uses the success tone, as tenant-ui maps it; violet is for interaction only");
   assert.doesNotMatch(resolved, /accent/u);
   const phone = [...globals.matchAll(/@media\(max-width:760px\)\{(.*)\}/gu)].map((match) => match[1]).join("");
-  assert.match(phone, /\.breadcrumb\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}\.breadcrumb>:is\(bdi,span\)\{position:absolute!important;width:1px!important;height:1px!important;[^}]*clip:rect\(0,0,0,0\)!important;/u, "the phone breadcrumb shows only the current page on one line");
-  assert.doesNotMatch(phone, /\.breadcrumb>[^{]*\{[^}]*display:none/u, "the workspace name stays in the button's accessible name (WCAG 2.5.3)");
   assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
-  assert.match(globals, /\.workspace-switcher b,\.profile b,\.system-health b\{[^}]*overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/u, "the signed-in name is one line ending in an ellipsis (issue 1014)");
-  assert.doesNotMatch(globals, /\.profile b\{[^}]*(?:line-clamp|white-space:normal|overflow-wrap:anywhere)/u, "no rule wraps the signed-in name mid-name (issue 1014)");
-  assert.match(globals, /\.sidebar nav em\{[^}]*min-inline-size:calc\(var\(--wx-font-size-1\) \+ 2 \* var\(--wx-space-1\)\);[^}]*line-height:1[;}]/u, "the Connections count is at least as wide as it is tall");
+  assert.match(globals, /\.workspace-switcher b\{[^}]*overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/u, "a workspace name is one line ending in an ellipsis (issue 1014)");
+  assert.match(await read("app/Shell.module.css"), /\.placeIcon em \{[^}]*min-inline-size:\s*1\.25rem;\s*block-size:\s*1\.25rem;/u, "a count is at least as wide as it is tall");
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
   assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
 });
@@ -839,11 +844,9 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
   }
 
   const circularMarks = [
-    ["app/globals.css", ".pulse"],
     ["app/globals.css", ".settings-load-error>span"],
     ["app/globals.css", ".rule-test-required>span"],
     ["app/globals.css", ".rule-readiness>span"],
-    ["app/globals.css", ".environment i"],
     ["app/globals.css", ".dot-violet"],
     ["app/globals.css", ".status i"],
     ["app/platform/PlatformConsole.module.css", ".scopeDot"],
@@ -937,18 +940,18 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(forcedGlobals, /\.switch:focus-visible,\s*\.workspace-select summary:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight[;}]/u);
   assert.match(metaSignup, /@media \(forced-colors: active\)\s*\{\s*\.choice input\[type="radio"\]\s*\{\s*appearance:\s*auto;\s*\}\s*\}/u);
 
-  // #1255: WCAG 2.5.8 >= 24x24 px desktop target floor (and coarse-pointer 44 px rules) for disclosures, modal close buttons, and topbar breadcrumb.
+  // #1255: WCAG 2.5.8 >= 24x24 px desktop target floor (and coarse-pointer 44 px rules) for disclosures and modal close buttons.
   assert.match(primitives, /:where\(summary\)\s*\{\s*min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*\}/u);
   assert.match(globals, /\.routing-raw summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
   assert.match(globals, /\.bot-conversation-list summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
   assert.match(globals, /\.modal-head>button\{min-inline-size:24px;min-block-size:24px;flex:0 0 auto;/u);
   assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
-  assert.match(globals, /\.breadcrumb\s*\{min-inline-size:24px;\s*min-block-size:24px[;}]/u);
   assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}/u);
   // #1488: every button and disclosure, not a list of classes, is at least 44 px wide on coarse pointers.
   assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}:is\(button:not\(\.switch\),summary,[^}]*\)\{min-inline-size:44px\}/u);
-  assert.match(globals, /@media\(min-width:761px\) and \(max-width:1000px\) and \(any-pointer:coarse\)\{\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin\{position:relative;min-inline-size:0\}\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin::after\{content:"";position:absolute;inset:50% auto auto 50%;width:44px;height:44px;translate:-50% -50%\}\}/u, "the 28 px rail pin keeps a centred 44 x 44 hit area on coarse pointers");
-  assert.match(globals, /@media\(any-pointer:coarse\)\s*\{\.breadcrumb\s*\{min-inline-size:\s*44px\}\}/u);
+  const shell = await read("app/Shell.module.css");
+  assert.match(shell, /\.tools > button,\s*\.tools :global\(\.notification\) \{[^}]*inline-size:\s*2\.75rem;\s*block-size:\s*2\.75rem;/u, "search, notifications and account are 44 x 44");
+  assert.match(shell, /\.placeIcon \{[^}]*inline-size:\s*2\.75rem;\s*block-size:\s*var\(--wx-control-height\)/u);
   assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto[;}]/u);
 });
 
@@ -1019,11 +1022,9 @@ test("active tabs, navigation items and selected controls remain distinguishable
   const activeRule = forcedGlobals.match(/([^{}]+)\{forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u)?.[1] ?? "";
   for (const selector of [
     '.tabs button:is(.active,[aria-selected="true"],[aria-pressed="true"])',
-    '.sidebar nav :is(button,a):is(.active,[aria-current="page"])',
     '.settings-nav:not(.settings-skeleton-nav) button:is(.active,[aria-selected="true"])',
     '.delivery-workspace-switch button:is(.active,[aria-pressed="true"])',
     '.connection-detail-auth-methods .button[aria-pressed="true"]',
-    '.sidebar-pin[aria-pressed="true"]',
     '.workspace-options button[aria-current="true"]',
     '.routing-combobox-options>button[aria-selected="true"]',
     '.bot-version-list>div:last-child>button:is(.selected,[aria-pressed="true"])',
@@ -1031,10 +1032,12 @@ test("active tabs, navigation items and selected controls remain distinguishable
     assert.ok(activeRule.includes(selector), `app/globals.css forced-colors active rule includes ${selector}`);
   }
   assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\)\s*\{border-block-end:\s*2px solid Highlight\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) \.nav-icon[^{]*\{color:\s*HighlightText\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) em[^{]*\{border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);
   assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\):focus-visible[^{]*\{outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\):focus-visible[^{]*\{outline:\s*2px solid Highlight;\s*outline-offset:\s*2px\}/u);
+
+  const forcedShell = forcedBlock(await read("app/Shell.module.css"), "app/Shell.module.css");
+  assert.match(forcedShell, /\.places a\[aria-current="page"\],\s*\.tabs a\[aria-current="page"\],\s*\.settingsLinks a\[aria-current="page"\]\s*\{\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*forced-color-adjust:\s*none;/u);
+  assert.match(forcedShell, /\.places a\[aria-current="page"\] em\s*\{\s*border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText;/u);
+  assert.match(forcedShell, /\.places a\[aria-current="page"\]:focus-visible,\s*\.tabs a\[aria-current="page"\]:focus-visible,\s*\.settingsLinks a\[aria-current="page"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;/u);
 
   const forcedPlatform = forcedBlock(platformConsole, "app/platform/PlatformConsole.module.css");
   assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]\s*\{forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);

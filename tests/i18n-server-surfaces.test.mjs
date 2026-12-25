@@ -48,8 +48,8 @@ test("server document and metadata resolve one request locale without hydration 
   const arabic = createTranslator(getMessages("ar"));
   assert.equal(english("common.metadata.defaultTitle"), "WasalX — Connected support operations");
   assert.equal(arabic("common.metadata.defaultTitle"), "WasalX — عمليات دعم مترابطة");
-  assert.equal(english("tenant.navigation.overview"), "Overview");
-  assert.equal(arabic("tenant.navigation.overview"), "نظرة عامة");
+  assert.equal(english("shell.view.overview"), "Overview");
+  assert.equal(arabic("shell.view.overview"), "نظرة عامة");
 });
 
 test("tenant startup has localized loading and safe recovery boundaries", async () => {

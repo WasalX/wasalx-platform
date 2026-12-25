@@ -907,14 +907,7 @@ export const englishTenantMessages = {
     "Permanently stop retrying this item. It remains failed and its history is preserved. Later queued messages may proceed. This does not confirm whether the message was sent.",
   "tenant.deliveries.stopRetry.pending": "Recording…",
   "tenant.deliveries.stopRetry.stopped": "Retry stopped",
-  "tenant.navigation.overview": "Overview",
   "tenant.navigation.connections": "Connections",
-  "tenant.navigation.connectionsNeedAction.zero": "Connections, {count} need action",
-  "tenant.navigation.connectionsNeedAction.one": "Connections, {count} needs action",
-  "tenant.navigation.connectionsNeedAction.two": "Connections, {count} need action",
-  "tenant.navigation.connectionsNeedAction.few": "Connections, {count} need action",
-  "tenant.navigation.connectionsNeedAction.many": "Connections, {count} need action",
-  "tenant.navigation.connectionsNeedAction.other": "Connections, {count} need action",
   "tenant.navigation.groups": "Groups",
   "tenant.navigation.routing": "Client routing",
   "tenant.navigation.rules": "Rules",
@@ -933,46 +926,31 @@ export const englishTenantMessages = {
   "tenant.handoff.human": "Human handoff",
   "tenant.empty.title": "Nothing to show yet",
   "tenant.navigation.primary": "Primary navigation",
-  "tenant.navigation.sections.operate": "Operate",
-  "tenant.navigation.sections.channels": "Channels & Automation",
   "tenant.navigation.sections.workspace": "Workspace",
-  "tenant.title.overview": "Operational overview",
   "tenant.description.overview":
     "Live signals across WhatsApp connections, support cases, and message delivery.",
-  "tenant.title.connections": "Connections",
   "tenant.description.connections":
     "Manage numbers, linked sessions, and connection health.",
-  "tenant.title.groups": "Managed groups",
   "tenant.description.groups":
     "Control which conversations create and update support cases.",
-  "tenant.title.rules": "Identifier rules",
   "tenant.description.rules":
     "Turn operational references into consistent support cases.",
-  "tenant.title.automation": "Workflows",
   "tenant.description.automation":
     "Configure direct WhatsApp journeys, external actions, human handoff, and delivery fallbacks.",
-  "tenant.title.plugins": "Plugins",
   "tenant.description.plugins":
     "Configure reusable integrations and actions for every automation surface.",
-  "tenant.title.routing": "Client routing",
   "tenant.description.routing":
     "Map customer identifiers to support teams, owners, and escalation paths.",
-  "tenant.title.cases": "Cases",
   "tenant.description.cases":
     "See current and past links between group references and support cases.",
-  "tenant.title.deliveries": "Message delivery",
   "tenant.description.deliveries":
     "Inspect every public reply and recover failed sends safely.",
-  "tenant.title.team": "Team & access",
   "tenant.description.team":
     "Manage workspace roles, invitations, and access state.",
-  "tenant.title.support": "Support access",
   "tenant.description.support":
     "Authorize short, audited platform-support sessions without exposing message content.",
-  "tenant.title.audit": "Audit trail",
   "tenant.description.audit":
     "A durable history of material user and system actions.",
-  "tenant.title.settings": "Workspace settings",
   "tenant.description.settings":
     "Security, retention, identity, and workspace preferences.",
   "tenant.accessibility.skipToContent": "Skip to main content",
@@ -990,10 +968,6 @@ export const englishTenantMessages = {
   "tenant.session.expiredBody":
     "Sign in again to continue. No workspace data remains visible on this screen.",
   "tenant.session.signIn": "Sign in again",
-  "tenant.sidebar.pin": "Pin sidebar open",
-  "tenant.sidebar.unpin": "Use automatic sidebar",
-  "tenant.sidebar.openNavigation": "Menu",
-  "tenant.sidebar.closeNavigation": "Close menu",
   "tenant.workspace.currentIsolated": "Current isolated workspace",
   "tenant.workspace.plan": "{plan} workspace",
   "tenant.workspace.planManaged": "Managed",
@@ -1009,7 +983,6 @@ export const englishTenantMessages = {
   "tenant.workspace.verificationFailed":
     "Workspace access could not be verified. Previously loaded workspace data remains hidden.",
   "tenant.workspace.switch": "Switch workspace",
-  "tenant.profile.signedIn": "Signed-in profile",
   "tenant.profile.signOut": "Sign out",
   "tenant.role.tenant_owner": "Tenant owner",
   "tenant.role.tenant_admin": "Tenant administrator",
@@ -1022,7 +995,6 @@ export const englishTenantMessages = {
   "tenant.environment.live": "Live workspace",
   "tenant.environment.liveAttention": "Live workspace · attention",
   "tenant.environment.lastConfirmed": "Last confirmed information",
-  "tenant.environment.previewOffline": "Sample workspace · no live operations",
   "tenant.preview.title": "Read-only sample workspace",
   "tenant.preview.body":
     "Live WhatsApp connections, support-case processing, and administrative changes are unavailable here. Sample information does not reflect live operations.",
@@ -1116,10 +1088,6 @@ export const englishTenantMessages = {
   "tenant.overview.viewAllDeliveries": "View all deliveries",
   "tenant.health.title": "System health",
   "tenant.health.description": "Current service status",
-  "tenant.health.coreOperational": "Core systems operational",
-  "tenant.health.coreAttention": "Workspace needs attention",
-  "tenant.health.allServicesReady": "All core services ready",
-  "tenant.health.reviewSystemHealth": "Review connection and delivery health",
   "tenant.health.oldestPending": "Oldest pending {duration}",
   "tenant.health.caseAttention": "Case workspace needs attention",
   "tenant.health.incomingActivity": "Incoming activity",
@@ -3732,7 +3700,6 @@ export const englishTenantMessages = {
   "tenant.workspaceAccess.observation.UNVERIFIED":
     "Current ticket account access has not been verified.",
   "tenant.workspaceAccess.observation.checked": "Last checked: {time}",
-  "tenant.quickJump.trigger": "Quick jump",
   "tenant.quickJump.title": "Quick jump",
   "tenant.quickJump.placeholder": "Jump to a view, triage queue, or workspace…",
   "tenant.quickJump.searchLabel": "Filter quick-jump destinations",

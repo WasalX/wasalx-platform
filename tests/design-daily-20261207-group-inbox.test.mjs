@@ -205,7 +205,7 @@ test("Groups filter select stacks full-width on mobile and keeps logical RTL che
   );
 
   const mobileShellBlock =
-    globals.match(/@media\(max-width:760px\)\{\.app-shell\{[^\n]*\}/u)?.[0] ??
+    globals.match(/@media\(max-width:760px\)\{\.table-scroll-cue\{[^\n]*\}/u)?.[0] ??
     "";
   assert.match(
     mobileShellBlock,

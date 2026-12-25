@@ -106,7 +106,7 @@
   block-size: 1.25rem;
   padding-inline: var(--wx-space-1);
   border: 2px solid var(--wx-color-page);
-  border-radius: 1.25rem;
+  border-radius: var(--wx-radius-dialog);
   background: var(--wx-color-accent-solid);
   color: var(--wx-color-on-solid);
   font-size: var(--wx-font-size-1);
@@ -149,8 +149,8 @@
 }
 
 .tools :global(.notification) i {
-  inset-block-start: 0.6875rem;
-  inset-inline-end: 0.6875rem;
+  inset-block-start: var(--wx-space-3);
+  inset-inline-end: var(--wx-space-3);
 }
 
 .tools :global(.notification-panel) {
@@ -285,6 +285,7 @@
 
 .content {
   min-inline-size: 0;
+  overflow-x: clip;
 }
 
 .content > * {
@@ -350,7 +351,7 @@
 .settingsLinks {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--wx-space-1);
 }
 
 .settingsLinks a {
@@ -516,7 +517,7 @@
   }
 
   .tools :global(.notification-panel) {
-    inset-block: 5rem auto;
+    inset-block: calc(var(--wx-space-16) + var(--wx-space-4)) auto;
     inset-inline: auto var(--wx-space-4);
   }
 
@@ -526,7 +527,7 @@
   }
 
   .heading {
-    padding-inline-end: 9.75rem;
+    padding-inline-end: calc(3 * var(--wx-space-12) + var(--wx-space-3));
   }
 
   .accountPage .heading,
@@ -612,6 +613,14 @@
   .shell[data-settings="section"] .heading h1,
   .accountPage h1 {
     font-size: var(--wx-font-size-5);
+    min-inline-size: min-content;
+    overflow-wrap: break-word;
+  }
+
+  .shell[data-settings="section"] .environment {
+    flex: 0 1 auto;
+    order: 0;
+    min-inline-size: 0;
   }
 
   .shell[data-settings="section"] .back,
@@ -674,7 +683,7 @@
     text-align: start;
   }
 
-  .person bdi {
+  .person b {
     min-inline-size: 0;
     flex: 1;
     overflow-wrap: anywhere;
@@ -724,7 +733,7 @@
   }
 
   .tools :global(.notification-panel) {
-    inset-block-start: 4.5rem;
+    inset-block-start: calc(var(--wx-space-16) + var(--wx-space-2));
     inset-inline: var(--wx-space-3);
     inline-size: auto;
   }

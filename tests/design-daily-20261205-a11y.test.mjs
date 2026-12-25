@@ -444,7 +444,7 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
     /\.switch::after\{content:"";position:absolute;inset:50% auto auto 50%;width:max\(100%,24px\);height:24px;min-inline-size:24px;min-block-size:24px;translate:-50% -50%;background:transparent;pointer-events:auto\}/u,
   );
 
-  // A1 + A3: coarse-pointer workspace switcher summary is >= 44x44 px and sidebar nav links stay >= 44 px.
+  // A1 + A3: coarse-pointer workspace switcher summary is >= 44x44 px.
   const coarseBlock = globals.match(
     /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),.*?\}\}/u,
   )?.[0];
@@ -452,10 +452,6 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
   assert.match(
     coarseBlock,
     /\.workspace-select summary\{width:auto;min-inline-size:44px;min-block-size:44px\}/u,
-  );
-  assert.match(
-    coarseBlock,
-    /\.sidebar nav :is\(button,a\)\{min-block-size:44px\}/u,
   );
 
   // A1 + A8d: mobile Settings tabs keep >= 24 px fine-pointer width, >= 44 px coarse width, and scroll affordance.
@@ -486,15 +482,12 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
     /\.search input\{flex:1;min-width:0;height:100%;min-block-size:0;border:0;background:transparent;color:var\(--text\);font-size:var\(--wx-font-size-1\)\}/u,
   );
 
-  // A3: desktop sidebar nav uses tighter 32 px rows + 1 px gap and subtle non-gradient scroll styling.
-  assert.match(
-    globals,
-    /\.sidebar>nav\{min-height:0;flex:1;gap:1px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent;padding-block-end:var\(--wx-space-2\);scroll-padding-block:var\(--wx-space-2\)\}/u,
-  );
-  assert.match(
-    globals,
-    /\.sidebar nav :is\(button,a\)\{height:32px;flex-shrink:0[;}]/u,
-  );
+  // A3: every place, tab and tool of the frame is a 44 px target; the settings list grows to 64 px rows on phones.
+  const shell = await read("app/Shell.module.css");
+  assert.match(shell, /\.tabs a\s*\{[^}]*min-block-size:\s*2\.75rem;/u);
+  assert.match(shell, /\.places a\s*\{\s*min-block-size:\s*3\.25rem;/u);
+  assert.match(shell, /\.settingsLinks a\[aria-current="page"\]\s*\{\s*min-block-size:\s*4rem;/u);
+  assert.match(shell, /\.settings\s*\{[^}]*overflow-y:\s*auto;[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:/u);
 
   // A8a: forced-colors removes stray 2 px bottom borders from inactive tabs while preserving active Highlight.
   const forcedGlobals =

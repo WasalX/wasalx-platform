@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 // The tenant portal shell, its shared UI helpers, and the views it loads on demand (#183).
 export const tenantPortalFiles = [
   "app/WasalXApp.tsx",
+  "app/ShellNavigation.tsx",
   "app/dashboard-data.ts",
   "app/NotificationCenter.tsx",
   "app/Home.tsx",
