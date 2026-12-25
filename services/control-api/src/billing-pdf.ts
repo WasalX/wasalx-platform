@@ -129,13 +129,21 @@ const TITLES: Record<IssuedDocument["kind"], { tax: Pair; plain: Pair }> = {
 };
 
 /** One document in Arabic with English beside it. Arabic is the binding text of a Saudi tax invoice. */
-export async function billingPdf(document: IssuedDocument): Promise<Buffer> {
+export async function billingPdf(
+  document: IssuedDocument,
+  /** The file that ZATCA cleared, which then travels inside the PDF, and its QR code. */
+  cleared: { xml: string; qr: string } | null = null,
+): Promise<Buffer> {
   const { invoice, kind, number } = document;
   const title = TITLES[kind][document.tax ? "tax" : "plain"];
   const pdf = new PDFDocument({
     size: "A4",
     margin: 0,
     lang: "ar",
+    ...(cleared && {
+      pdfVersion: "1.7" as const,
+      subset: "PDF/A-3b" as const,
+    }),
     info: {
       Title: `${title[1]} ${number}`,
       Author: invoice.seller.name,
@@ -151,6 +159,15 @@ export async function billingPdf(document: IssuedDocument): Promise<Buffer> {
   });
   pdf.registerFont("regular", FONTS.regular);
   pdf.registerFont("bold", FONTS.bold);
+  if (cleared)
+    pdf.file(Buffer.from(cleared.xml, "utf8"), {
+      name: `${number}.xml`,
+      type: "text/xml",
+      // Missing from the package's types.
+      ...{ relationship: "Alternative" },
+      creationDate: document.issuedAt,
+      modifiedDate: document.issuedAt,
+    });
   const write = writer(pdf);
   const left = PAGE.margin;
   const rule = (y: number) =>
@@ -170,7 +187,10 @@ export async function billingPdf(document: IssuedDocument): Promise<Buffer> {
     align: "right",
   });
   if (document.tax) {
-    const qr = encode(taxQrContent(document), { border: 0, ecc: "M" });
+    const qr = encode(cleared?.qr ?? taxQrContent(document), {
+      border: 0,
+      ecc: "M",
+    });
     const cell = 92 / qr.size;
     pdf.fillColor("#000000");
     qr.data.forEach((row, rowIndex) =>

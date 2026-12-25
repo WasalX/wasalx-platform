@@ -112,4 +112,8 @@ export const englishBillingMessages = {
   "billing.feature.routing.customer": "Customer routing changes",
   "billing.feature.automation.plugin-actions": "Plugin action changes",
   "billing.feature.reports": "Reports",
+  "billing.invoice.registering":
+    "The invoice can be downloaded once ZATCA has cleared it.",
+  "billing.creditNote.registering":
+    "The credit note can be downloaded once ZATCA has cleared it.",
 } as const satisfies MessageDictionary;

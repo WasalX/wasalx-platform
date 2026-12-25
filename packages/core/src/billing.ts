@@ -19,6 +19,36 @@ export const BILLING_INVOICE_STATES = [
  */
 export const BILLING_PAYMENT_PROVIDERS = ["MANUAL"] as const;
 
+/** ZATCA's test service and its real one. */
+export const ZATCA_ENVIRONMENTS = ["SIMULATION", "PRODUCTION"] as const;
+export type ZatcaEnvironment = (typeof ZATCA_ENVIRONMENTS)[number];
+export type ZatcaMessage = { code: string; text: string };
+/** What the console shows of the connection. The key and passwords never leave the secret store. */
+export type ZatcaConnection = {
+  environment: ZatcaEnvironment | "OFF";
+  branch: string;
+  industry: string;
+  startedAt: string | null;
+  certificateExpiresAt: string | null;
+  version: number;
+  cleared: number;
+  waiting: number;
+  delayed: string | null;
+  rejected: {
+    id: string;
+    kind: BillingDocument;
+    invoiceId: string;
+    tenantId: string;
+    tenantName: string;
+    number: string;
+    messages: ZatcaMessage[];
+  }[];
+};
+/** Where a document stands with ZATCA; null when it does not have to be there. */
+export type ZatcaState = {
+  state: "QUEUED" | "CLEARED" | "REJECTED";
+  qr: string | null;
+} | null;
 /** How customers outside the seller's country are taxed. */
 export const BILLING_TAX_TREATMENTS = [
   "STANDARD",
@@ -136,6 +166,7 @@ export type BillingInvoice = {
     reason: string;
     issuedAt: string;
   } | null;
+  zatca: Record<BillingDocument, ZatcaState>;
   payments: {
     id: string;
     amountMinor: number;
@@ -588,5 +619,32 @@ export function parseBillingPayment(value: unknown) {
     reference: text(input.reference, 120),
     receivedOn,
     expectedRevision: revision(input.expectedRevision, 1),
+  };
+}
+
+export function parseZatcaConnection(value: unknown) {
+  const input = fields(value, [
+    "environment",
+    "code",
+    "branch",
+    "industry",
+    "expectedVersion",
+  ]);
+  const code = text(input.code, 6, { minimum: 6 });
+  if (!/^\d{6}$/u.test(code)) throw new Error("One-time code is invalid");
+  return {
+    environment: choice(input.environment, ZATCA_ENVIRONMENTS),
+    code,
+    branch: text(input.branch, 64, { minimum: 1 }),
+    industry: text(input.industry, 64, { minimum: 1 }),
+    expectedVersion: revision(input.expectedVersion, 1),
+  };
+}
+export function parseZatcaDisconnection(value: unknown) {
+  return {
+    expectedVersion: revision(
+      fields(value, ["expectedVersion"]).expectedVersion,
+      1,
+    ),
   };
 }

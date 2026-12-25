@@ -97,4 +97,49 @@ export const arabicOperatorBillingMessages = {
   "operatorBilling.settings.provider.MANUAL": "تُسجّل يدويًا",
   "operatorBilling.settings.note":
     "تستخدم الفواتير الجديدة هذه الإعدادات. لتحصيل الضريبة، أدخل الرقم الضريبي للبائع وسجله وعنوانه الكامل.",
+  "operatorBilling.zatca.title":
+    "الفوترة الإلكترونية مع هيئة الزكاة والضريبة والجمارك",
+  "operatorBilling.zatca.state.OFF": "غير مرتبط. لا يُرسل شيء إلى الهيئة.",
+  "operatorBilling.zatca.state.SIMULATION":
+    "مرتبط بخدمة الهيئة التجريبية. تُرسل إليها الفواتير والإشعارات الدائنة الجديدة للتجربة. لا تُحتسب رسميًا، ويبقى التنزيل كما كان.",
+  "operatorBilling.zatca.state.PRODUCTION":
+    "مرتبط بالهيئة. تُوقَّع الفواتير والإشعارات الدائنة الجديدة وتُرسل، ويمكن تنزيلها بعد أن تعتمدها الهيئة.",
+  "operatorBilling.zatca.help":
+    "عند التشغيل، تُوقَّع كل فاتورة وكل إشعار دائن جديد ويُرسل إلى الهيئة. ابدأ بالخدمة التجريبية.",
+  "operatorBilling.zatca.connect": "ربط الهيئة",
+  "operatorBilling.zatca.reconnect": "إعادة الربط",
+  "operatorBilling.zatca.off": "إيقاف",
+  "operatorBilling.zatca.off.confirm":
+    "لن تُرسل الفواتير والإشعارات الدائنة الجديدة إلى الهيئة. وما اعتُمد منها يبقى كما هو.",
+  "operatorBilling.zatca.environment": "الخدمة",
+  "operatorBilling.zatca.environment.SIMULATION": "تجريبية (محاكاة)",
+  "operatorBilling.zatca.environment.PRODUCTION": "فعلية (إنتاج)",
+  "operatorBilling.zatca.code": "رمز لمرة واحدة",
+  "operatorBilling.zatca.codeHelp":
+    "ستة أرقام من بوابة فاتورة التابعة للهيئة. يعمل الرمز مرة واحدة وينتهي خلال ساعة. للخدمة التجريبية احصل عليه من قسم المحاكاة في البوابة.",
+  "operatorBilling.zatca.branch": "اسم الفرع",
+  "operatorBilling.zatca.industry": "النشاط",
+  "operatorBilling.zatca.connectNote":
+    "تُرسل الفواتير الصادرة من الآن فصاعدًا، ولا تُرسل السابقة. قد يستغرق الربط دقيقة.",
+  "operatorBilling.zatca.since": "منذ",
+  "operatorBilling.zatca.expires": "انتهاء الشهادة",
+  "operatorBilling.zatca.cleared": "معتمدة",
+  "operatorBilling.zatca.waiting": "قيد الانتظار",
+  "operatorBilling.zatca.expiring":
+    "تنتهي الشهادة في {date}. أعد الربط برمز جديد قبل ذلك.",
+  "operatorBilling.zatca.delayed":
+    "لم تقبل الهيئة آخر محاولة ({code}). ستُعاد المحاولة تلقائيًا.",
+  "operatorBilling.zatca.rejected": "مرفوضة من الهيئة",
+  "operatorBilling.zatca.rejectedHelp":
+    "الفاتورة الصادرة لا تتغير. إن كانت بياناتها خاطئة فصحّحها في إعدادات الفوترة أو بيانات الفوترة، ثم ألغِ الفاتورة وأصدر غيرها. أعد الإرسال فقط إن كان الخطأ لدى الهيئة.",
+  "operatorBilling.zatca.resend": "إعادة الإرسال",
+  "operatorBilling.zatca.resendLabel": "إعادة الإرسال: {number}",
+  "operatorBilling.zatca.incomplete":
+    "تنقص البيانات الضريبية الكاملة للبائع أو المؤسسة.",
+  "operatorBilling.zatca.error.ZATCA_REFUSED":
+    "رفضت الهيئة الربط. تحقق من الرمز ومن بيانات البائع.",
+  "operatorBilling.zatca.error.ZATCA_UNREACHABLE":
+    "تعذّر الوصول إلى الهيئة. حاول مرة أخرى برمز جديد.",
+  "operatorBilling.zatca.error.ZATCA_SELLER_INCOMPLETE":
+    "احفظ أولًا اسم البائع ورقمه الضريبي ورقم السجل وعنوانه الكامل.",
 } as const satisfies MessageDictionary;

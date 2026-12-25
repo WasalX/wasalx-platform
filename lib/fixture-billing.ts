@@ -172,6 +172,7 @@ const invoice = (
   },
   revision: 1,
   creditNote: null,
+  zatca: { invoice: null, "credit-note": null },
   payments:
     state === "PAID"
       ? [

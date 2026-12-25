@@ -20,6 +20,16 @@ export type BillingCommand = {
   input: Record<string, unknown>;
   idempotencyKey: string;
 };
+const ZATCA_CALLS = {
+  status: "operator_billing_zatca()",
+  xml: "operator_billing_zatca_xml($1)",
+  connect: "operator_connect_zatca($1::jsonb,$2,$3)",
+  resend: "operator_resend_zatca($1,$2,$3)",
+  claim: "claim_billing_zatca()",
+  save: "save_billing_zatca($1,$2::jsonb)",
+  finish: "finish_billing_zatca($1,$2,$3::jsonb)",
+} as const;
+type ZatcaCall = keyof typeof ZATCA_CALLS;
 type Actor = { subject: string; requestId: string };
 
 /** Operator billing through the execute-only platform role; the functions keep the audit. */
@@ -68,6 +78,15 @@ export class BillingRepository {
       "SELECT app.operator_billing_invoice($1,$2,$3,$4) AS result",
       [tenantId, invoiceId, actor.subject, actor.requestId],
     )) as unknown as BillingInvoice;
+  }
+  /** Every ZATCA function answers with one JSON value. */
+  async zatca<T>(call: ZatcaCall, values: unknown[] = []) {
+    return (await this.operations.jsonFunction(
+      `SELECT app.${ZATCA_CALLS[call]} AS result`,
+      values.map((value) =>
+        value && typeof value === "object" ? JSON.stringify(value) : value,
+      ),
+    )) as unknown as T;
   }
   command(command: BillingCommand, actor: Actor) {
     return this.operations.jsonFunction(

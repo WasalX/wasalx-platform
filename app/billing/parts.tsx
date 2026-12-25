@@ -293,16 +293,23 @@ export function DocumentLinks({
   invoice: BillingInvoice;
 }) {
   const { t } = useI18n();
+  // ZATCA has to clear a tax invoice before anyone gets it.
+  const ready = (document: BillingDocument) =>
+    (invoice.zatca[document]?.state ?? "CLEARED") === "CLEARED";
   return (
     <>
-      <a
-        className={className}
-        download={`${invoice.number}.pdf`}
-        href={href("invoice")}
-      >
-        {t("billing.invoice.pdf")}
-      </a>
-      {invoice.creditNote ? (
+      {ready("invoice") ? (
+        <a
+          className={className}
+          download={`${invoice.number}.pdf`}
+          href={href("invoice")}
+        >
+          {t("billing.invoice.pdf")}
+        </a>
+      ) : (
+        <p className={styles.muted}>{t("billing.invoice.registering")}</p>
+      )}
+      {!invoice.creditNote ? null : ready("credit-note") ? (
         <a
           className={className}
           download={`${invoice.creditNote.number}.pdf`}
@@ -310,7 +317,9 @@ export function DocumentLinks({
         >
           {t("billing.creditNote.pdf")}
         </a>
-      ) : null}
+      ) : (
+        <p className={styles.muted}>{t("billing.creditNote.registering")}</p>
+      )}
     </>
   );
 }

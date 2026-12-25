@@ -110,4 +110,8 @@ export const arabicBillingMessages = {
   "billing.feature.routing.customer": "تغييرات توجيه العملاء",
   "billing.feature.automation.plugin-actions": "تغييرات إجراءات الإضافات",
   "billing.feature.reports": "التقارير",
+  "billing.invoice.registering":
+    "يمكن تنزيل الفاتورة بعد أن تعتمدها هيئة الزكاة والضريبة والجمارك.",
+  "billing.creditNote.registering":
+    "يمكن تنزيل الإشعار الدائن بعد أن تعتمده هيئة الزكاة والضريبة والجمارك.",
 } as const satisfies MessageDictionary;

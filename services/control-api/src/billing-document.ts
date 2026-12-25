@@ -56,9 +56,12 @@ export const lastDay = (invoice: BillingInvoice) =>
 
 /**
  * ZATCA's QR code content: seller, VAT number, time, total and VAT, each as a tag, a length and UTF-8
- * bytes. The signed tags 6 to 9 come with clearance, once the platform is registered there.
+ * bytes. A signed file adds its own tags from 6.
  */
-export function taxQrContent(document: IssuedDocument) {
+export function taxQrContent(
+  document: Omit<IssuedDocument, "kind">,
+  signed: Buffer[] = [],
+) {
   const { date, time } = saudiTime(document.issuedAt);
   const values = [
     document.invoice.seller.name,
@@ -68,19 +71,20 @@ export function taxQrContent(document: IssuedDocument) {
     decimal(document.taxSarMinor),
   ];
   return Buffer.concat(
-    values.map((value, index) => {
-      const bytes = Buffer.from(value, "utf8");
-      // One byte holds the length, which only a very long name can exceed.
-      const kept =
-        bytes.length > 255
-          ? Buffer.from(
-              bytes
-                .subarray(0, 255)
-                .toString("utf8")
-                .replace(/\uFFFD+$/u, ""),
-            )
-          : bytes;
-      return Buffer.concat([Buffer.from([index + 1, kept.length]), kept]);
-    }),
+    [...values.map((value) => Buffer.from(value, "utf8")), ...signed].map(
+      (bytes, index) => {
+        // One byte holds the length, which only a very long name can exceed.
+        const kept =
+          bytes.length > 255
+            ? Buffer.from(
+                bytes
+                  .subarray(0, 255)
+                  .toString("utf8")
+                  .replace(/\uFFFD+$/u, ""),
+              )
+            : bytes;
+        return Buffer.concat([Buffer.from([index + 1, kept.length]), kept]);
+      },
+    ),
   ).toString("base64");
 }

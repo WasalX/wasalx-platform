@@ -5,7 +5,7 @@ import { isOwnedSecretReference, type SecretOwner } from "@wasalx/core/secret-re
 const MAX_SECRET_BYTES=16_384;
 const MAX_SECRET_FIELDS=16;
 const SECRET_REFERENCE=/^secret:\/\/[A-Za-z0-9][A-Za-z0-9._~:/-]*$/u;
-const SECRET_FIELDS=new Set(["apiKey","accessToken","refreshToken","token","hmacKey","value","routeToken","jwt_secret","instance_id"]);
+const SECRET_FIELDS=new Set(["apiKey","accessToken","refreshToken","token","hmacKey","value","routeToken","jwt_secret","instance_id","privateKey","secret"]);
 
 @Injectable()
 export class WebhookSecretService implements OnModuleDestroy{
@@ -13,6 +13,7 @@ export class WebhookSecretService implements OnModuleDestroy{
   constructor(){this.baseUrl=sidecarUrl(required("SECRET_SIDECAR_URL"));this.bearerToken=required("SECRET_SIDECAR_TOKEN")}
   async resolveHmac(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);const secret=typeof value.hmacKey==="string"?value.hmacKey:typeof value.value==="string"?value.value:"";if(Buffer.byteLength(secret,"utf8")<16)throw invalidSecret();return secret}
   async resolveRoutingCredential(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);if(typeof value.hmacKey!=="string"||Buffer.byteLength(value.hmacKey,"utf8")<16)throw invalidSecret();return{hmacKey:value.hmacKey,...(typeof value.accessToken==="string"?{accessToken:value.accessToken}:{}),...(typeof value.refreshToken==="string"?{refreshToken:value.refreshToken}:{})}}
+  async resolveZatcaUnit(reference:string){const {privateKey,secret,token}=await this.resolve(reference,{kind:"exact",expectedReference:reference});if(typeof privateKey!=="string"||typeof secret!=="string"||typeof token!=="string")throw invalidSecret();return{privateKey,secret,token}}
   private async resolve(reference:string,owner:SecretOwner){
     validateReference(reference);if(!isOwnedSecretReference(reference,owner))throw invalidSecret();let response:Response;
     try{response=await fetch(new URL("/v1/resolve",this.baseUrl),{method:"POST",headers:{authorization:`Bearer ${this.bearerToken}`,"content-type":"application/json",accept:"application/json"},body:JSON.stringify({reference}),redirect:"error",signal:AbortSignal.any([this.controller.signal,AbortSignal.timeout(5_000)])})}

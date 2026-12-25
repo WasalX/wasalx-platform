@@ -32,10 +32,13 @@ import {
   parseBillingSettings,
   parseBillingSubscription,
   parseBillingVoid,
+  parseZatcaConnection,
+  parseZatcaDisconnection,
   type BillingAccount,
   type BillingInvoice,
   type BillingInvoicePage,
   type BillingOverview,
+  type ZatcaConnection,
 } from "@wasalx/core/billing";
 import { isProductFeature } from "@wasalx/core/product-features";
 import { csvCell } from "./audit.controller.js";
@@ -56,6 +59,7 @@ import {
   PlatformOperatorOnly,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
+import { ZatcaService } from "./zatca.service.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
 import type { AuthenticatedRequest } from "./types.js";
@@ -153,7 +157,15 @@ export class BillingController {
       });
       return result;
     });
-    await sendPdf(reply, invoice, kind);
+    await sendPdf(reply, invoice, kind, (documentId) =>
+      this.run(request, (client) =>
+        one<ClearedFile>(
+          client,
+          "SELECT app.tenant_billing_zatca_xml($1) AS result",
+          [documentId],
+        ),
+      ),
+    );
   }
 
   @Post("plan")
@@ -252,7 +264,10 @@ export class BillingController {
 @PlatformOperatorOnly()
 @UseGuards(PlatformOperatorGuard)
 export class PlatformBillingController {
-  constructor(private readonly billing: BillingRepository) {}
+  constructor(
+    private readonly billing: BillingRepository,
+    private readonly zatca: ZatcaService,
+  ) {}
 
   @Get("catalog")
   catalog() {
@@ -304,10 +319,11 @@ export class PlatformBillingController {
       reply,
       await this.invoice(request, tenantId, invoiceId),
       kind,
+      (documentId) => this.cleared(documentId),
     );
   }
 
-  /** The unsigned file, to check with ZATCA's validator before the platform is registered there. */
+  /** The file that ZATCA cleared. Before that, an unsigned one to check with ZATCA's validator. */
   @Get("tenants/:tenantId/invoices/:invoiceId/xml")
   async xml(
     @Req() request: PlatformOperatorRequest,
@@ -322,11 +338,52 @@ export class PlatformBillingController {
         "The invoice lacks details that an e-invoice needs",
       );
     const document = issued(invoice, kind);
+    const cleared =
+      invoice.zatca[document.kind]?.state === "CLEARED"
+        ? (await this.cleared(document.uuid)).xml
+        : null;
     sendFile(
       reply,
       `${document.number}.xml`,
       "application/xml; charset=utf-8",
-      eInvoiceXml(document),
+      cleared ?? eInvoiceXml(document),
+    );
+  }
+
+  @Get("zatca")
+  zatcaStatus() {
+    return this.run(() => this.billing.zatca<ZatcaConnection>("status"));
+  }
+
+  @Post("zatca")
+  @RequiresPlatform("costs:manage")
+  connectZatca(@Req() request: PlatformOperatorRequest, @Body() body: unknown) {
+    const input = parsed(() => parseZatcaConnection(body));
+    return this.run(() => this.zatca.connect(input, actor(request)));
+  }
+
+  @Post("zatca/off")
+  @RequiresPlatform("costs:manage")
+  disconnectZatca(
+    @Req() request: PlatformOperatorRequest,
+    @Body() body: unknown,
+  ) {
+    const { expectedVersion } = parsed(() => parseZatcaDisconnection(body));
+    return this.run(() =>
+      this.zatca.disconnect(expectedVersion, actor(request)),
+    );
+  }
+
+  @Post("zatca/documents/:attemptId/resend")
+  @RequiresPlatform("costs:manage")
+  resendZatca(
+    @Req() request: PlatformOperatorRequest,
+    @Param("attemptId") attemptId: string,
+  ) {
+    const id = parsed(() => billingId(attemptId));
+    const { requestId, subject } = actor(request);
+    return this.run(() =>
+      this.billing.zatca<ZatcaConnection>("resend", [id, subject, requestId]),
     );
   }
 
@@ -408,6 +465,10 @@ export class PlatformBillingController {
       invoiceId: billingId(invoiceId),
       ...parseBillingVoid(body),
     }));
+  }
+
+  private cleared(documentId: string) {
+    return this.run(() => this.billing.zatca<ClearedFile>("xml", [documentId]));
   }
 
   private invoice(
@@ -519,17 +580,33 @@ function sendFile(
     .header("content-disposition", `attachment; filename="${filename}"`)
     .send(content);
 }
+type ClearedFile = { xml: string | null };
+
 async function sendPdf(
   reply: FastifyReply,
   invoice: BillingInvoice,
   kind: string | undefined,
+  clearedFile: (documentId: string) => Promise<ClearedFile>,
 ) {
   const document = issued(invoice, kind);
+  const zatca = invoice.zatca[document.kind];
+  let cleared: { xml: string; qr: string } | null = null;
+  // A tax invoice may only be handed over once ZATCA has cleared it.
+  if (zatca) {
+    const xml =
+      zatca.state === "CLEARED" ? (await clearedFile(document.uuid)).xml : null;
+    if (!xml || !zatca.qr)
+      throw new ConflictException({
+        code: "ZATCA_NOT_CLEARED",
+        message: "ZATCA has not cleared this document yet",
+      });
+    cleared = { xml, qr: zatca.qr };
+  }
   sendFile(
     reply,
     `${document.number}.pdf`,
     "application/pdf",
-    await billingPdf(document),
+    await billingPdf(document, cleared),
   );
 }
 

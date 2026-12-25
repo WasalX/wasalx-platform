@@ -20,15 +20,26 @@ Every invoice and credit note downloads as one PDF in Arabic with English beside
 
 Charging tax needs the seller's name, VAT number, registration number and full national address. An owner needs complete billing details before choosing a paid plan. An operator can still set a plan without them; the console then says that no e-invoice file can be made for that invoice.
 
-The console also downloads the ZATCA e-invoice file (UBL 2.1 XML, `billing-einvoice.ts`). It is unsigned and each file is built as the first in ZATCA's chain. It is for checking the format, not for reporting. It has not been run through ZATCA's own validator.
+The console also downloads the ZATCA e-invoice file (UBL 2.1 XML, `billing-einvoice.ts`). Until ZATCA has cleared a document, that file is unsigned and only for checking the format.
 
 ### Connecting ZATCA (integration phase)
 
-Not built, because it needs a registration. After a one-time code from the Fatoora portal:
+Off until an operator connects it in the console: Billing, Billing settings, ZATCA e-invoicing. **It has only been tested against a stand-in for ZATCA's service** (`tests/support/zatca-service.mjs`), which checks the signature, the hashes and the order, but not ZATCA's own rules. Connect the test service first, and issue an invoice and a credit note there, before connecting the real one.
 
-1. Create the signing key and certificate request, exchange the code for ZATCA's certificates, and keep them in the secret store.
-2. Give each document its counter and the hash of the one before it, in issue order, and store them with the file that was sent.
-3. Send each file for clearance before the invoice is shared, store ZATCA's answer, and show the QR code it returns in place of tags 1 to 5. The final document is PDF/A-3 with the cleared XML inside, or the XML itself.
+1. Save the seller's name, VAT number, registration number and full address.
+2. Get a one-time code from the [Fatoora portal](https://fatoora.zatca.gov.sa/), from its simulation part for the test service.
+3. Enter the code, the branch and the industry. For a VAT group, the branch is the member's 10-digit tax number. The platform makes a key, sends three samples and receives its certificate. The key and the certificate's password stay in the secret store.
+
+From then on (`zatca.service.ts`, migration `0251_billing_zatca.sql`):
+
+- Every invoice and credit note issued after connecting is signed and sent for clearance within about a minute, in one chain. Several API processes share the chain through a lease. The signed file is stored before it is sent, so a crash never signs it twice.
+- With the real service, a document can't be downloaded until ZATCA clears it. The PDF then has ZATCA's QR code and is made as PDF/A-3 with the cleared file inside. The test service changes no download.
+- If ZATCA can't be reached, the same file is sent again after one minute, then less often, up to every hour. Later documents wait, because the chain has one order. The console shows the last answer.
+- If ZATCA refuses a document, the console lists it with ZATCA's reasons. An issued invoice never changes, so wrong details mean voiding it and issuing a new one. Its credit note is not sent, because the invoice never counted.
+- While ZATCA has clearance switched off, the signed file is reported instead.
+- Connecting again, for example before the certificate expires, makes a new key and starts a new chain. Turning it off deletes the key; cleared documents stay.
+
+The control API must reach `gw-fatoora.zatca.gov.sa` on port 443. In Kubernetes, add its address to `apiAllowedEgressCidrs`. `ZATCA_API_URL` replaces the address in tests.
 
 ### Customers abroad
 

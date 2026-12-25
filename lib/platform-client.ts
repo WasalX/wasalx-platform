@@ -40,8 +40,8 @@ export async function platformDownload(path: string) {
 async function assertPlatformResponse(response:Response){
   if(response.status===401){const returnTo=`${window.location.pathname}${window.location.search}${window.location.hash}`;window.location.assign(`/platform/auth/login?return_to=${encodeURIComponent(returnTo)}`);}
   if(!response.ok){
-    const body=await response.json().catch(()=>null) as {code?:unknown}|null;
-    throw Object.assign(new Error("platform_request_failed"),{status:response.status,code:typeof body?.code==="string"?body.code:undefined});
+    const body=await response.json().catch(()=>null) as {code?:unknown;details?:unknown}|null;
+    throw Object.assign(new Error("platform_request_failed"),{status:response.status,code:typeof body?.code==="string"?body.code:undefined,details:Array.isArray(body?.details)?body.details:undefined});
   }
 }
 
