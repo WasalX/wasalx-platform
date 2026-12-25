@@ -6,6 +6,7 @@ import { NotificationsController } from "../services/control-api/dist/notificati
 import {
   NotificationDispatchService,
   raiseNotification,
+  raiseNotificationOnce,
   resolveNotification,
 } from "../services/control-api/dist/notifications.js";
 import { NotificationMailerProcessor } from "../services/invitation-mailer/dist/notification-processor.js";
@@ -302,6 +303,43 @@ export async function verifyNotifications(
       false,
     );
 
+    // A reply target alert reaches only the named members, once for its key, also after it ended.
+    const target = {
+      kind: "reply_target.missed",
+      key: "42:2026-12-25T10:05:00.000Z",
+      userIds: [agent.userId, suspended.userId, outsider.userId],
+      params: { ticket: "10042" },
+    };
+    const raiseTarget = (input = target) =>
+      database.withTenant(tenant, (client) =>
+        raiseNotificationOnce(client, input),
+      );
+    const targetAlerts = async (principal) =>
+      (await list(principal)).items.filter(({ kind }) => kind === target.kind);
+    await Promise.all([raiseTarget(), raiseTarget()]);
+    await dispatcher.dispatchTenant(tenant);
+    await raiseTarget();
+    await dispatcher.dispatchTenant(tenant);
+    const [missed, ...repeated] = await targetAlerts(agent);
+    assert.deepEqual(
+      [missed.occurrences, missed.view, missed.target, repeated],
+      [1, "inbox", { ticket: "10042" }, []],
+    );
+    assert.deepEqual(await targetAlerts(owner), []);
+    assert.deepEqual(await targetAlerts(outsider), []);
+    await database.withTenant(tenant, (client) =>
+      resolveNotification(client, target),
+    );
+    await dispatcher.dispatchTenant(tenant);
+    await raiseTarget();
+    await dispatcher.dispatchTenant(tenant);
+    const [ended, ...later] = await targetAlerts(agent);
+    assert.ok(ended.resolved_at);
+    assert.deepEqual(later, []);
+    await raiseTarget({ ...target, key: "42:2026-12-26T10:05:00.000Z" });
+    await dispatcher.dispatchTenant(tenant);
+    assert.equal((await targetAlerts(agent)).length, 2);
+
     // A rolled-back change leaves no alert, and unknown kinds are dropped.
     await assert.rejects(
       database.withTenant(tenant, async (client) => {
@@ -379,6 +417,11 @@ export async function verifyNotifications(
       await denied(mailerClient.query("SELECT 1 FROM notifications"));
       await denied(
         mailerClient.query("SELECT app.raise_notification('a.b','c')"),
+      );
+      await denied(
+        mailerClient.query(
+          "SELECT app.raise_notification_once('a.b','c',ARRAY[gen_random_uuid()],'{}')",
+        ),
       );
       await denied(
         mailerClient.query(

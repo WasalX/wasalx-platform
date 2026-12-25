@@ -14,6 +14,7 @@ export const setupWrites = {
     "FIELD_DELETE",
   ],
   rating: ["RATING_SAVE"],
+  targetAlerts: ["TARGET_ALERTS_SAVE"],
 } as const;
 export type SetupArea = keyof typeof setupWrites;
 export type SetupWrite = (typeof setupWrites)[SetupArea][number];

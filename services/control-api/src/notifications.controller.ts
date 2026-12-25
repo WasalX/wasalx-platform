@@ -195,7 +195,9 @@ function presentNotification({
       tab || target
         ? {
             ...(tab ? { tab } : {}),
-            ...(target ? { [target]: dedupe_key } : {}),
+            ...(target
+              ? { [target]: target === "ticket" ? params.ticket : dedupe_key }
+              : {}),
           }
         : null,
     text: {

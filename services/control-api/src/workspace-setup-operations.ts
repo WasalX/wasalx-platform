@@ -25,10 +25,15 @@ export const SETUP_WRITES = [
   "TARGET_CREATE",
   "TARGET_SAVE",
   "TARGET_DELETE",
+  "TARGET_ALERTS_SAVE",
   "RATING_SAVE",
 ] as const;
 
-const managed = new Set<string>([...SETUP_LISTS, "RATING_SHOW"]);
+const managed = new Set<string>([
+  ...SETUP_LISTS,
+  "TARGET_ALERTS_SHOW",
+  "RATING_SHOW",
+]);
 const writes = new Set<string>(SETUP_WRITES);
 
 export function changesWorkspaceSetup({

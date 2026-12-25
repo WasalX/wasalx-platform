@@ -252,5 +252,6 @@
   {"file": "0251_billing_zatca.sql", "sha256": "ec94c0a3e3b97b764967f88ae4cd03266e47d09398a71224b8552c063a9b81cf", "destructive": false},
   {"file": "0252_own_account.sql", "sha256": "1ad168315bab3c700b57dd1f1eabcf7d139802f459afe5706876292b3713bdb9", "destructive": false},
   {"file": "0253_closed_company_sign_in.sql", "sha256": "8cb0fefa33bcba7d37f59d87df75cbcef5b6aefb585927c932b0e6e0b026f017", "destructive": false},
-  {"file": "0254_workspace_closing_alert.sql", "sha256": "f3dd8942d93eaaf4f63acdf6e7a7441172d8bfc87b5795388e36df3c08e1bb56", "destructive": false}
+  {"file": "0254_workspace_closing_alert.sql", "sha256": "f3dd8942d93eaaf4f63acdf6e7a7441172d8bfc87b5795388e36df3c08e1bb56", "destructive": false},
+  {"file": "0256_named_recipient_alerts.sql", "sha256": "344af9fe329a8e6605b934b085c5d761401064cca1991cd2ea93fed1eeb97c7e", "destructive": false}
 ]

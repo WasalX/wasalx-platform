@@ -25,7 +25,7 @@ export function SetupStatus({
 }: {
   setup: ConversationSetup;
   /** The settings tab to come back to after signing in again. */
-  tab: "replies" | "tags" | "rating";
+  tab: "replies" | "tags" | "rating" | "targets";
 }) {
   const { t } = useI18n();
   const { notice, pending, problem } = setup;

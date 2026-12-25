@@ -21,10 +21,12 @@ The signed-in portal reads and changes conversations through `POST /api/inbox` w
 | Own availability | `AVAILABILITY_SHOW` | `AVAILABILITY_SAVE` | `ticket:write` |
 | Tags, fields, saved replies | `TAG_LIST`, `FIELD_LIST`, `SAVED_REPLY_LIST` | `_CREATE`, `_SAVE` and `_DELETE` for `TAG`, `FIELD` and `SAVED_REPLY` | `settings:write` |
 | Working hours and reply targets | `HOURS_LIST`, `TARGET_LIST` | `_CREATE`, `_SAVE` and `_DELETE` for `HOURS` and `TARGET` | `settings:write` |
+| Alerts about reply targets (add-on 0.5.105) | `TARGET_ALERTS_SHOW` | `TARGET_ALERTS_SAVE` | `settings:write` |
 | Customer rating | `RATING_SHOW` | `RATING_SAVE` | `settings:write` |
 | Reports | `REPORT_SUMMARY` | | |
 
 - Changes that need `settings:write` also need a recent strong sign-in. `SETUP_RECEIPT` returns the result of any of them; with `cancel_if_missing` it stops a change that never arrived.
-- `HOURS_LIST`, `TARGET_LIST` and `RATING_SHOW` need `settings:read`. `REPORT_SUMMARY` is for owners, administrators and supervisors and covers at most 92 days.
+- `HOURS_LIST`, `TARGET_LIST`, `TARGET_ALERTS_SHOW` and `RATING_SHOW` need `settings:read`. `REPORT_SUMMARY` is for owners, administrators and supervisors and covers at most 92 days.
+- Every minute the add-on compares waiting conversations with their native escalation time and sends the ones to alert about to `POST /internal/v1/zammad/target-alerts`, with the people who can read them. A conversation is waiting when the customer wrote last and no bot has it. The owner gets one alert before the time and the chosen team gets one after it. The [staff alert](notifications.md) ends when someone answers.
 - The counts in `CONVERSATION_LIST` stop at 1,000.
 - `CONVERSATION_START` works only from an official number, with an approved template. The [release guide](release.md) describes its limits.
