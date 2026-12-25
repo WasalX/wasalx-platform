@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { Pool } from "pg";
-import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
+import type { PlatformRole } from "@wasalx/core/platform-permissions";
+import type { PlatformOperatorIdentity, PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 import type {MetaRoutingOperatorDto,MetaRoutingReviewResult} from '@wasalx/core/meta-routing-contract';
 
 export type PlatformTenantFilter = {
@@ -99,6 +100,61 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   }
   async reviewMetaDeletionReceipt(input:{id:string;key:string;expectedVersion:number;state:string;reason:string;evidenceSha256:string;refusalPolicyUrl?:string;operator:PlatformOperatorPrincipal;requestId:string}) {
     return this.jsonFunction("SELECT app.operator_review_meta_deletion_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",[input.id,input.expectedVersion,input.state,input.reason,input.evidenceSha256,input.key,input.operator.subject,input.requestId,input.refusalPolicyUrl??null]);
+  }
+
+  async resolveOperatorRoles(operator: PlatformOperatorIdentity, namedOwner: boolean, requestId: string) {
+    const result = await this.requiredPool().query<{ roles: string[] }>(
+      "SELECT app.resolve_platform_operator($1,$2,$3,$4,$5) AS roles",
+      [operator.subject, operator.email, operator.displayName, namedOwner, requestId],
+    );
+    return result.rows[0]?.roles ?? [];
+  }
+
+  async operators(cursor: string | undefined, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_list_platform_operators($1,$2,$3) AS result", [
+      operator.subject, requestId, cursor ?? null,
+    ]);
+  }
+
+  async setOperatorRoles(
+    input: { subject: string; expectedVersion: number; roles: PlatformRole[] },
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ) {
+    return this.jsonFunction("SELECT app.operator_set_platform_operator_roles($1,$2,$3,$4,$5) AS result", [
+      input.subject, input.expectedVersion, input.roles, operator.subject, requestId,
+    ]);
+  }
+
+  async workspaceClosure(tenantId: string, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_workspace_closure($1,$2,$3) AS result", [
+      tenantId, operator.subject, requestId,
+    ]);
+  }
+
+  async closeWorkspace(
+    input: { tenantId: string; confirmation: string; graceDays: number; reason: string; idempotencyKey: string },
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ) {
+    return this.jsonFunction("SELECT app.operator_close_workspace($1,$2,$3,$4,$5,$6,$7) AS result", [
+      input.tenantId, input.confirmation, input.graceDays, input.reason, input.idempotencyKey,
+      operator.subject, requestId,
+    ]);
+  }
+
+  async changeWorkspaceClosure(
+    input: { tenantId: string; action: "CANCEL" | "RETRY"; expectedVersion: number },
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ) {
+    return this.jsonFunction("SELECT app.operator_change_workspace_closure($1,$2,$3,$4,$5) AS result", [
+      input.tenantId, input.action, input.expectedVersion, operator.subject, requestId,
+    ]);
+  }
+
+  async advanceWorkspaceClosures() {
+    return this.jsonFunction("SELECT app.advance_workspace_closures() AS result", []);
   }
 
   async overview(operator: PlatformOperatorPrincipal, requestId: string) {

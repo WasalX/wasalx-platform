@@ -43,6 +43,7 @@
     "src/group-invite.ts",
     "src/redis-security.ts",
     "src/secret-reference.ts",
+    "src/platform-permissions.ts",
     "src/tenant-permissions.ts",
     "src/ticket-event-runtime.ts",
     "src/outbound-text.ts",

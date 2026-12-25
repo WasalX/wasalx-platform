@@ -75,6 +75,7 @@ import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
+import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
@@ -6130,6 +6131,22 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
   } catch (error) {
     metaLifecycleFailures.push(error);
     console.error("WAHA worker mode PostgreSQL failed", error);
+  }
+}
+if (shouldRun("workspaceClosure")) {
+  try {
+    const result = await runRegisteredScenario("workspaceClosure", () =>
+      verifyWorkspaceClosure({
+        adminUrl,
+        platformUrl: platformOperationsUrl.toString(),
+        provisioningUrl: provisioningUrl.toString(),
+        workerUrl: connectorWorkerUrl.toString(),
+      }),
+    );
+    console.log(JSON.stringify({ workspaceClosure: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Workspace closing PostgreSQL failed", error);
   }
 }
   // Lifecycle rotation retains append-only audit fixtures until the owned database is removed.

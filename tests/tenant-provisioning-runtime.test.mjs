@@ -121,6 +121,7 @@ test("platform operator claims require the dedicated role, MFA, and recent authe
       email: "operator@example.test",
       displayName: "Platform Operator",
       authenticatedAt: now - 60,
+      emailVerified: false,
     },
   );
   assert.throws(
@@ -170,7 +171,8 @@ test("platform operator guard rejects tenant-session headers and uses only its d
         return principal;
       },
     },
-    { getAllAndOverride: () => true },
+    { getAllAndOverride: () => true, get: () => undefined },
+    { resolveOperatorRoles: async () => ["viewer"] },
   );
   const withTenantHeader = context({
     authorization: "Bearer platform-token",
@@ -182,9 +184,13 @@ test("platform operator guard rejects tenant-session headers and uses only its d
   );
   assert.equal(authenticated, 0);
 
-  const request = { headers: { authorization: "Bearer platform-token" } };
+  const request = { method: "GET", headers: { authorization: "Bearer platform-token" } };
   assert.equal(await guard.canActivate(context(request.headers, request)), true);
-  assert.equal(request.platformOperator, principal);
+  assert.deepEqual(request.platformOperator, {
+    ...principal,
+    roles: ["viewer"],
+    permissions: ["platform:read"],
+  });
   assert.equal(authenticated, 1);
 });
 

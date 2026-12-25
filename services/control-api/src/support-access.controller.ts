@@ -18,6 +18,7 @@ import { listCursor, listLimit, takeListPage, withListCursor, type ListPageQuery
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import { Requires } from "./permission.guard.js";
@@ -101,6 +102,7 @@ export class PlatformSupportAccessController {
   constructor(private readonly support: SupportAccessService) {}
 
   @Post()
+  @RequiresPlatform("support:request")
   @HttpCode(HttpStatus.ACCEPTED)
   request(
     @Req() request: PlatformOperatorRequest,
@@ -121,6 +123,7 @@ export class PlatformSupportAccessController {
   }
 
   @Get(":id")
+  @RequiresPlatform("support:request")
   get(@Req() request: PlatformOperatorRequest, @Param("id") id: string) {
     return this.support.operatorGet(
       requireUuid(id, "Support access ID"),
@@ -130,6 +133,7 @@ export class PlatformSupportAccessController {
   }
 
   @Get(":id/overview")
+  @RequiresPlatform("support:request")
   overview(@Req() request: PlatformOperatorRequest, @Param("id") id: string) {
     return this.support.overview(
       requireUuid(id, "Support access ID"),
@@ -139,6 +143,7 @@ export class PlatformSupportAccessController {
   }
 
   @Post(":id/cancel")
+  @RequiresPlatform("support:request")
   cancel(
     @Req() request: PlatformOperatorRequest,
     @Param("id") id: string,

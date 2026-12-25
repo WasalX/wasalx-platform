@@ -5,6 +5,7 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 ## What is held
 
 - **Staff identity** — Users, memberships, invitations, operator requests, and audit actor IDs in the control database. Redis stores staff sessions for the workspace and platform portals until logout or expiry. Tenant services can read a staff record only while acting for a workspace that person belongs to. Audit history still shows the name of a person who has left.
+- **Platform operators** — The sign-in subject, email, name, roles and last visit of each person who signed in to the operators' console (`platform_operators`). An upgrade adds the subjects found in the operator audit history; their names appear once they sign in again. Taking away every role removes their access but keeps the row, so past actions stay attributable.
 - **Customer contacts** — WhatsApp participant IDs and phone numbers, group participants, coexistence contacts, and WhatsApp marketing preferences in the control database. Marketing preferences stay until tenant or applicable contact deletion so later template delivery can honor stops.
 - **Messages and media references** — Normalized messages, raw webhooks in the event inbox, delivery outbox payloads, media references, bot conversations, and group history in the control database.
 - **Message text in Deliveries** — Owners, admins and supervisors can reveal the text of any outbound message for 60 seconds. Agents can do so only when they can open its case or its WhatsApp group in Inbox. Each reveal is audited without the text.
@@ -29,7 +30,18 @@ Audit history is append-only. New audit entries in the control database store UU
 
 ## Retention
 
-Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours.
+Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days; cancelling the closing returns it to the workspace's own limit.
+
+## Closing a workspace
+
+A platform owner closes a workspace from the console. The steps run on their own:
+
+1. **Export.** A tenant-wide privacy export is made. Only the workspace can download it, under Settings, Privacy. An export over the size limits stops the closing, and nothing is deleted.
+2. **Grace period.** It starts when the export is ready. Staff keep working, and the closing can be cancelled. Messages that arrive in this time are deleted later but are not in that export; the workspace can make another one.
+3. **Deletion.** The tenant-wide privacy deletion runs, and no new messages are admitted. An active legal hold stops the closing before this step.
+4. **Turned off.** The workspace is suspended and cannot be reactivated.
+
+Each step is written to the workspace's audit history and the platform's. What stays: the audit history, the closing record, staff accounts, and the help desk's stopped server with anything the privacy deletion does not cover, such as tickets that came only by email. Removing that server's storage is still a manual step.
 
 ## Deletion and export
 
