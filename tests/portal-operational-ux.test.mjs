@@ -656,7 +656,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(page, /initialView=\{initialView\}/u);
   assert.match(page, /role: String\(dashboard\.tenant\.role \?\? ""\)/u);
   assert.match(app, /href=\{`\/app\?\$\{query\}`\}/u);
-  assert.match(app, /event\.metaKey \|\|\s+event\.ctrlKey \|\|\s+event\.shiftKey \|\|\s+event\.altKey/u);
+  assert.match(app, /event\s*\.metaKey\s+\|\|\s+event\s*\.ctrlKey\s+\|\|\s+event\s*\.shiftKey\s+\|\|\s+event\s*\.altKey/u);
   assert.match(app, /<LocaleSwitcher\s+className=\{`top-locale-switcher /u);
   assert.match(await read("app/Shell.module.css"), /\.language button\[aria-pressed="true"\] \{\s*background: var\(--wx-color-surface\);/u);
   assert.match(app, /fetch\("\/api\/dashboard", \{ cache: "no-store"/u);
@@ -961,7 +961,7 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
   assert.match(bots,/export function PluginCatalog/u);
   assert.match(bots,/function groupActions\(rows: Row\[\]\)/u);
   assert.match(bots,/actionKey: row\.id \? originalKey : `\$\{pluginKey\}\.\$\{actionKey\}`/u);
-  assert.match(bots,/fetch\("\/api\/bot-flows\/actions\/credential"/u);
+  assert.match(bots,/fetch\(\s*"\/api\/bot-flows\/actions\/credential"/u);
   assert.match(bots,/fetch\("\/api\/client-routing\/integrations"/u);
   assert.match(bots,/plugins\.form\.connectedAccount/u);
   assert.match(bots,/href="\/app\?view=connections"/u);
@@ -977,7 +977,7 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
   assert.match(canvas,/<ReactFlow[\s\S]*nodesConnectable[\s\S]*nodesDraggable[\s\S]*nodesFocusable/u);
   assert.match(canvas, /<MiniMap\s+pannable\s+zoomable/u);
   assert.match(canvas,/reconnectWorkflowNode/u);
-  assert.match(styles,/\.plugin-group/u);
+  assert.match(bots,/className=\{`plugin-list \$\{styles\.list\}`\}/u);
   assert.match(styles,/\.workflow-canvas/u);
   for(const key of ["plugins.catalog.title","plugins.form.pluginKey","bot.canvas.region"]){assert.match(en,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));assert.match(ar,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"))}
 });
@@ -1079,8 +1079,8 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
   const skeletons = [readTenantPortalSource(), ...await Promise.all([readBotsSource(), readCustomersSource(), read("app/CaseLifecycle.tsx"), read("app/NativeRoutingSync.tsx")])].join("\n");
   assert.deepEqual([...skeletons.matchAll(/<\w+ [^>]*role="status"[^>]*>/gu)].map((match) => match[0]).filter((tag) => tag.includes("aria-busy")), [], "a live region is never busy");
-  const statuses = [...skeletons.matchAll(/<\w+ className="[^"]*" aria-busy="true"><p className="sr-only" role="status" aria-label=\{t\("([\w.]+)"\)\}>\{t\("\1"\)\}<\/p>/gu)].map((match) => match[1]);
-  assert.deepEqual(statuses, ["tenant.settings.loading", "tenant.privacy.loading", "tenant.privacy.detail.loading", "tenant.team.loading", "bot.flows.loadingDetail", "bot.conversations.loadingExecution", "plugins.loading", "bot.canvas.loading", "routing.detail.loading"]);
+  const statuses = [...skeletons.matchAll(/<\w+\s+className="[^"]*"\s+aria-busy="true"\s*>\s*<p\s+className="sr-only"\s+role="status"\s+aria-label=\{t\("([\w.]+)"\)\}\s*>\s*\{t\("\1"\)\}\s*<\/p>/gu)].map((match) => match[1]);
+  assert.deepEqual(statuses, ["tenant.settings.loading", "tenant.privacy.loading", "tenant.privacy.detail.loading", "tenant.team.loading", "bot.loading", "bot.flows.loadingDetail", "bot.conversations.loadingExecution", "plugins.loading", "bot.canvas.loading", "routing.loading", "routing.detail.loading"]);
   assert.match(skeletons, /className="panel bot-loading"\s+aria-busy="true"\s*>\s*<p className="sr-only" role="status" aria-label=\{t\("bot\.loading"\)\}>/u);
   assert.match(skeletons, /className="panel bot-loading" aria-busy="true">\s*<p className="sr-only" role="status" aria-label=\{t\("routing\.loading"\)\}>\{t\("routing\.loading"\)\}<\/p>/u);
   assert.match(skeletons, /className=\{styles\.skeleton\} aria-busy="true"><p className="sr-only" role="status" aria-label=\{t\("cases\.loading"\)\}>\{t\("cases\.loading"\)\}<\/p>/u);

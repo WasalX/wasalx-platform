@@ -56,9 +56,10 @@ export function registerSliceFourJourneys(
         path: "/api/bot-flows/catalog",
         limit: 25,
         empty: "bot.flows.emptyTitle",
-        more: "bot.flows.loadMore",
+        more: "botList.loadMore",
         prefix: "Workflow",
         row: (number: number) => ({
+          family_id: `81000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
           flow_version_id: `82000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
           name: `Workflow ${number}`,
           state: "DRAFT",
@@ -134,7 +135,7 @@ export function registerSliceFourJourneys(
           }
           const catalog =
             view === "automation"
-              ? page.locator(".bot-version-list")
+              ? page.locator(".bot-list")
               : page.locator(".plugin-list");
           const loadMore = page.getByRole("button", {
             name: t(more),

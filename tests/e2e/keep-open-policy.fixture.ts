@@ -1,3 +1,4 @@
+import { botRow, chooseBotVersion, closeBot, openBot, openBotTab } from "./bot-navigation.fixture";
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { botEditor } from "./bot-editor.fixture";
@@ -31,7 +32,6 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
     await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
     await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
-    await page.getByRole("tab", { name: t("bot.tabs.flows"), exact: true }).click();
   };
   const panel = page.locator("#bot-panel-flows");
   const editor = page.locator("form.panel.bot-flow-editor:has(#bot-flow-editor-title)");
@@ -49,12 +49,11 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   const entryTargets: string[] = [];
   const entryLabels: string[] = [];
   const newFlow = panel.getByRole("button", { name: t("bot.flows.new"), exact: true });
-  const clone = panel.getByRole("button", { name: t("bot.flow.clone"), exact: true });
+  const clone = page.locator(".bot-heading-actions").getByRole("button", { name: t("bot.flow.clone"), exact: true });
   const name = `Keep-open ${locale} ${testInfo.project.name}`;
   const selectVersion = async (version: number) => {
-    await panel.locator(".bot-version-list button")
-      .filter({ has: page.getByText(name, { exact: true }) })
-      .filter({ hasText: t("bot.flows.versionSummary", { version: number(version), assignments: number(0) }) }).click();
+    await chooseBotVersion(page, locale, version);
+    await openBotTab(page, locale, "steps");
     await expect(clone).toBeVisible();
   };
   const save = async () => {
@@ -74,6 +73,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
     expect(versions).toHaveLength(writes.length);
     const result = versions.find(item => item.version === writes.length);
     expect(result).toBeDefined();
+    // The open bot stays in the address, so a reload returns to it.
     await page.reload();
     await ready();
     await selectVersion(result!.version);
@@ -84,8 +84,9 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
 
   await page.goto("/app?view=automation");
   await ready();
-  await panel.locator(".bot-version-list button").filter({ has: page.getByText("Customer care", { exact: true }) }).first().click();
-  await clone.or(panel.getByRole("button", { name: t("bot.flow.restore"), exact: true })).click();
+  await expect(botRow(page, "Customer care")).toBeVisible();
+  await openBot(page, locale, "Customer care");
+  await clone.click();
   await bot.openSettings();
   await expect(mode).toHaveValue("existing");
   await expect(welcome.getByLabel(t("bot.welcome.mode"))).toHaveValue("off");
@@ -94,6 +95,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   await expect(pause).toHaveCount(0);
   await bot.closePanel();
   await editor.getByRole("button", { name: t("bot.editor.close"), exact: true }).click();
+  await closeBot(page, locale);
   await newFlow.click();
   await bot.openSettings();
   await expect(mode).toHaveValue("enabled");
@@ -326,7 +328,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   expect(enabled.mainMenuNodeId).toBe("welcome");
   expect(enabled.entryCommands).toEqual(entryTargets.map((target, index) => ({ id: `entry_${index + 1}`, aliases: [`Topic ${index}`, `موضوع ${index}`], target, enabled: index === 0 })));
   expect(enabled.nodes.find(node => node.id === "handoff")).toMatchObject({ target: "FIXED", zammadGroupId: "2", mainMenuReturn: { label: customReturnLabel } });
-  const savedHandoff = panel.locator(".bot-flow-detail .bot-node-list > li").filter({ hasText: customReturnLabel });
+  const savedHandoff = panel.locator(".bot-flow-detail .bot-steps > li").filter({ hasText: customReturnLabel });
   await expect(savedHandoff).toHaveCount(1);
   await expect(savedHandoff).toContainText(t("bot.node.title.handoff"));
   await expect(savedHandoff).toContainText("Riyadh Operations");
@@ -376,9 +378,14 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   expect(disabled.welcomeResendMinutes).toBe(60);
   expect(disabled.mainMenuNodeId).toBe("welcome");
   expect(disabled.nodes.find(node => node.id === "handoff")).not.toHaveProperty("mainMenuReturn");
-  await expect(panel.getByText(t("bot.comparison.setting.keepOpenPolicy"), { exact: true })).toBeVisible();
-  await expect(panel.getByText(t("bot.comparison.summary", { added: number(0), removed: number(0), changed: number(2) }), { exact: true })).toBeVisible();
-  await panel.getByRole("button", { name: t("bot.flow.review"), exact: true }).click();
+  await openBotTab(page, locale, "versions");
+  const changes = page.locator(".bot-changes");
+  await expect(changes.getByText(t("bot.comparison.setting.keepOpenPolicy"), { exact: true })).toBeVisible();
+  await expect(changes.locator('li[data-change="added"]')).toHaveCount(0);
+  await expect(changes.locator('li[data-change="removed"]')).toHaveCount(0);
+  // The policy setting and the handoff step.
+  await expect(changes.locator('li[data-change="changed"]')).toHaveCount(2);
+  await page.locator(".bot-heading-actions").getByRole("button", { name: t("bot.flow.review"), exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: t("automation.common.cancel"), exact: true }).click();
   await clone.click();
   await bot.openSettings();

@@ -1,4 +1,5 @@
 import { botEditor } from "./bot-editor.fixture";
+import { closeBot } from "./bot-navigation.fixture";
 import {
   expect,
   test,
@@ -375,7 +376,8 @@ export function registerSliceOneAdminAndAccessJourneys(
     expect(created.status()).toBe(201);
     const saved = (await created.json()) as { id: string; familyId: string };
     await expect(editor).toHaveCount(0);
-    await panel
+    await page
+      .locator(".bot-heading-actions")
       .getByRole("button", { name: t("bot.flow.review"), exact: true })
       .click();
     await page
@@ -400,6 +402,7 @@ export function registerSliceOneAdminAndAccessJourneys(
       zammadGroupId: team.id,
       zammadOwnerId: handoff.id,
     });
+    await closeBot(page, locale);
     await page
       .getByRole("tab", { name: t("bot.tabs.assignments"), exact: true })
       .click();
@@ -415,7 +418,7 @@ export function registerSliceOneAdminAndAccessJourneys(
       .getByRole("button", { name: t("bot.assignments.confirm"), exact: true })
       .click();
     await expect(
-      assignments.getByRole("article").filter({ hasText: name }),
+      assignments.getByRole("listitem").filter({ hasText: name }),
     ).toContainText(team.name);
     const result = await request.get(assignmentPath);
     expect(result.ok()).toBe(true);

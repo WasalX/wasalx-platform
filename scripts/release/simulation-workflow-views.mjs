@@ -8,14 +8,14 @@ export function admitWorkflowViews(session,{namespace,inputs}){
  const actor=inputs.secondActor;assert.equal(actor?.namespace,namespace);assert.equal(actor.tenantId,session.tenantId);assert.equal(actor.role,'agent');assert.equal(actor.memberId,session.capabilities?.secondActor?.memberId);assert(session.capabilities.secondActor.page);
  assert(session.actorBinding?.userMatched&&session.actorBinding?.workspaceMatched);assert.equal(typeof session.verifyOwner,'function');return draft;
 }
-// Catalog cards load asynchronously; wait for the exact card inside the flows tabpanel before counting.
-export async function selectWorkflowVersion(page,origin,{name,version}){
+// A bot opens by its family; its versions load asynchronously, so wait for the exact one before counting.
+export async function selectWorkflowVersion(page,origin,{familyId,version}){
  let operation='workflow-select-viewport';
  try{
-  await page.setViewportSize({width:1440,height:1000});operation='workflow-select-navigate';await page.goto(origin+'/app?view=automation');
-  operation='workflow-select-card-visible';const panel=page.locator('#bot-panel-flows'),card=panel.getByRole('button').filter({has:page.locator('b',{hasText:name})}).filter({has:page.locator('small',{hasText:new RegExp('^Version\\s+'+version+'\\s')})});await card.waitFor({state:'visible'});
+  await page.setViewportSize({width:1440,height:1000});operation='workflow-select-navigate';assert(familyId);await page.goto(origin+'/app?view=automation&tab=versions&bot='+encodeURIComponent(familyId));
+  operation='workflow-select-card-visible';const card=page.locator('#bot-panel-versions').getByRole('button',{name:new RegExp('^Version\\s+'+version+'\\s')});await card.waitFor({state:'visible'});
   operation='workflow-select-card-count';assert.equal(await card.count(),1);
-  operation='workflow-select-card-click';await card.click();operation='workflow-select-detail-visible';await panel.locator('.bot-flow-detail').waitFor();
+  operation='workflow-select-card-click';await card.click();operation='workflow-select-detail-visible';await page.getByRole('tab',{name:'Steps',exact:true}).click();await page.locator('#bot-panel-flows .bot-flow-detail').waitFor();
  }catch(error){error.qualificationOperation=operation;throw error;}
 }
 // The panel beside the canvas shows one step at a time.
@@ -57,15 +57,15 @@ export async function workflowViewsStage(session,args){
  await session.verifyOwner(page,session.ownerId,'tenant_owner');await session.verifyOwner(restricted,args.inputs.secondActor.userId,'agent');
  const before=await read(draft.draftVersionId);assert.equal(before.state,'DRAFT');const definition=before.definition;assert(Array.isArray(definition.nodes));const proofs=[];
  const mutations=[];const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push(u.pathname);return route.abort();}return route.fallback();};await page.route('**/api/**',guard);await restricted.route('**/api/**',guard);
- const select=p=>selectWorkflowVersion(p,origin,{name:before.definition.name,version:before.version});
+ const select=p=>selectWorkflowVersion(p,origin,{familyId:before.family_id,version:before.version});
  const plan=workflowViewPlan(ids,args.checks),capability=session.capabilities.secondActor;
  // The owner clone view gates lifecycle collection, so it is observed even when only lifecycle checks are allocated.
  if(ids.includes(workflowViewIds[0])&&!plan.owner.includes(0)&&!(Array.isArray(args.checks)&&args.checks.some(check=>check.testId===workflowViewIds[0])))plan.owner.push(0);
  const owner={page,role:'tenant_owner',id:session.ownerId,subject:session.ownerId},agent={page:restricted,role:'agent',id:args.inputs.secondActor.userId,subject:capability.subject};
  const observe=[
-  async p=>{await select(p);await p.getByRole('button',{name:'Clone as draft',exact:true}).click();await p.getByRole('region',{name:'Bot steps',exact:true}).waitFor();assert.equal(await p.locator('.react-flow__node-workflow').count(),definition.nodes.length);for(const node of definition.nodes)if(node.type==='send_text'){await openWorkflowStep(p,node.id);assert.equal(await p.locator('#bot-node-'+node.id+'-text').inputValue(),node.text);assert.equal(await p.locator('#bot-node-'+node.id+'-next').inputValue(),node.next);assert(await p.locator('.workflow-graph-node').filter({hasText:node.text}).count());}return{draftVersionId:draft.draftVersionId,nodes:definition.nodes.map(n=>({id:n.id,type:n.type})),storedFormGraphAgree:true};},
+  async p=>{await select(p);await p.getByRole('button',{name:'Edit steps',exact:true}).click();await p.getByRole('region',{name:'Bot steps',exact:true}).waitFor();assert.equal(await p.locator('.react-flow__node-workflow').count(),definition.nodes.length);for(const node of definition.nodes)if(node.type==='send_text'){await openWorkflowStep(p,node.id);assert.equal(await p.locator('#bot-node-'+node.id+'-text').inputValue(),node.text);assert.equal(await p.locator('#bot-node-'+node.id+'-next').inputValue(),node.next);assert(await p.locator('.workflow-graph-node').filter({hasText:node.text}).count());}return{draftVersionId:draft.draftVersionId,nodes:definition.nodes.map(n=>({id:n.id,type:n.type})),storedFormGraphAgree:true};},
   async p=>{await select(p);await p.getByText('Advanced details',{exact:true}).click();const raw=p.locator('pre[aria-label="Technical view of this version"]');await raw.waitFor();assert.deepEqual(JSON.parse(await raw.innerText()),definition);return{draftVersionId:draft.draftVersionId,rawEqualsStored:true};},
-  async(p,role)=>{await select(p);const panel=p.locator('#bot-panel-flows .bot-flow-detail');assert.equal(await panel.locator(':scope > ol.bot-node-list > li').count(),definition.nodes.length);assert.equal(await panel.locator('.routing-raw,.bot-heading-actions,[role="region"][aria-label="Bot steps"]').count(),0);return{draftVersionId:draft.draftVersionId,memberId:args.inputs.secondActor.memberId,role,summaryCount:definition.nodes.length,noRawOrEdit:true};}];
+  async(p,role)=>{await select(p);const panel=p.locator('#bot-panel-flows .bot-flow-detail');assert.equal(await panel.locator('ol.bot-steps > li').count(),definition.nodes.length);assert.equal(await p.locator('.bot-automation').locator('.routing-raw,.bot-heading-actions,[role="region"][aria-label="Bot steps"]').count(),0);return{draftVersionId:draft.draftVersionId,memberId:args.inputs.secondActor.memberId,role,summaryCount:definition.nodes.length,noRawOrEdit:true};}];
  const row=async(index,actor,rowStartedAt)=>{let result='passed',proof;try{proof=await observe[index](actor.page,actor.role);}catch(e){result='failed';proof=failure(e);}const binding=await verifyTenantEvidence(session,actor.page,actor.id,actor.role,session.tenantId,actor.subject);return bindTenantEvidenceRows([{testId:workflowViewIds[index],result,contextId:actor.role+'-en-desktop',startedAt:rowStartedAt,finishedAt:new Date().toISOString(),proof}],binding)[0];};
  const collect=async(index,actor)=>{const bound=await row(index,actor,startedAt);proofs.push(bound);await session.checkpoint({phase:'workflow-view-proof',...bound});};
  try{

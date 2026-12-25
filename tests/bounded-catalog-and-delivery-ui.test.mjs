@@ -39,7 +39,7 @@ test("workflow action choices include the next catalog page", async () => {
   const parsed = ts.createSourceFile("BotAutomation.tsx", automation, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const names = new Set(["botData", "workflowActions", "catalogData"]);
   const functions = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
-  const compiled = ts.transpileModule(functions.map(node => node.getText(parsed)).join("\n"), {
+  const compiled = ts.transpileModule(functions.map(node => node.getText(parsed).replace(/^export /u, "")).join("\n"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const first = Array.from({ length: 100 }, (_, i) => ({ id: String(i + 1) }));

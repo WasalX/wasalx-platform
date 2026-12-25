@@ -211,7 +211,7 @@ export function registerRoutingBotActionJourneys(
         await page
           .getByRole("tab", { name: t("bot.tabs.assignments") })
           .click();
-        const row = page.getByRole("article").filter({
+        const row = page.locator(".bot-number-list li").filter({
           hasText: assignment.connection_name,
         });
         await expect(row).toBeVisible();

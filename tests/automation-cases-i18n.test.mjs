@@ -56,7 +56,7 @@ test("Arabic operator copy interpolates identifiers without losing the localized
   );
   assert.equal(cases("cases.updated.detached", { time: "قبل ٥ دقائق" }), "انتهى الرابط قبل ٥ دقائق");
   assert.match(automation("bot.command.handoffHelp"), /من دون إعادة إرسال/u);
-  assert.match(automation("bot.flow.engineNotice"), /يدير WasalX تدفق البوت هذا بالكامل/u);
+  assert.match(automation("bot.keepOpen.title"), /[\u0600-\u06ff]/u);
   assert.match(cases("cases.dialog.reauthenticate"), /المصادقة/u);
   assert.equal(englishAutomation("routing.versions.createdAt"), "Created");
   assert.equal(automation("routing.versions.createdAt"), "تاريخ الإنشاء");
@@ -78,7 +78,7 @@ test("localized operator surfaces declare direction, use native formatters, and 
     assert.match(source, /dir=\{direction\}/);
     assert.match(source, /format(?:DateTime|Number|RelativeTime)/);
   }
-  assert.match(bot, /t\("bot\.flow\.engineNotice"\)/u);
+  assert.match(bot, /keepOpenPolicySummary\(definition, locale, t\)/u);
   assert.match(cases, /<bdi>/);
   assert.match(cases, /<bdi dir="auto">\{row\.group_name\}<\/bdi>/u);
   assert.match(cases, /\/api\/cases\?limit=200&before=/u);
@@ -216,10 +216,10 @@ test("workflow step labels disambiguate duplicate types and use each version's o
 });
 
 test("plugin credential instructions distinguish private token entry from saved references", () => {
-  assert.doesNotMatch(englishAutomationMessages["bot.actionForm.help"], /never entered/iu);
+  assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /stored securely and never displayed again/u);
   assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /token itself, not a secret reference/u);
   assert.match(englishAutomationMessages["plugins.form.credentialRotateHelp"], /Leave blank.*new private token/u);
   assert.match(englishAutomationMessages["plugins.form.connectAccountHelp"], /Notion workspace.*private token.*recovery/u);
   assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /رمز الوصول الخاص نفسه، وليس مرجع سر/u);
-  assert.match(arabicAutomationMessages["bot.actionForm.help"], /تُخزّن.*بأمان/u);
+  assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /يُخزّن بأمان/u);
 });

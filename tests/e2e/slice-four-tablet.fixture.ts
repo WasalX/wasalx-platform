@@ -1,3 +1,4 @@
+import { botRow } from "./bot-navigation.fixture";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { MetaCustomerPolicyView } from "../../lib/control-plane-data";
 import { formatNumber } from "../../lib/i18n/format";
@@ -156,11 +157,9 @@ export function registerSliceFourTabletJourneys(
         });
         await expectAudit(page, "bot_flow.created", draft.flow_version_id);
         await open(page, "automation");
-        const card = page
-          .locator(".bot-version-list")
-          .getByRole("button")
-          .filter({ hasText: name });
-        await expect(card).toContainText(t("automation.status.draft"));
+        const card = botRow(page, name);
+        await expect(card).toContainText(t("botList.state.off"));
+        await expect(card).toContainText(t("botList.state.draft"));
       },
     );
 
@@ -506,14 +505,14 @@ export function registerSliceFourTabletJourneys(
 
         await open(page, "automation");
         await expectTablet(page);
-        const flows = page.locator(".bot-version-list");
+        const flows = page.locator("#bot-panel-flows");
         await expect(
           flows.getByText(t("bot.flows.emptyTitle"), { exact: true }),
         ).toBeVisible();
-        await expect(
-          flows.getByText(t("automation.common.readOnly"), { exact: true }),
-        ).toBeVisible();
         await expect(button(flows, t("bot.flows.new"))).toHaveCount(0);
+        await expect(
+          flows.getByLabel(t("bot.flows.starter"), { exact: true }),
+        ).toHaveCount(0);
 
         await open(page, "routing");
         await expect(

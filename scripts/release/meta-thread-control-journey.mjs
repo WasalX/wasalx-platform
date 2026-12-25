@@ -15,6 +15,9 @@ export async function runMetaThreadControlJourney({page,origin,tenantId,connecti
  const admit=async()=>{await assertAdmission();await verifyOwner();};
  const read=async(key)=>page.evaluate(async({path,key})=>{const response=await fetch(path,{credentials:'same-origin',cache:'no-store',redirect:'error',
   headers:key?{'idempotency-key':key}:{},signal:AbortSignal.timeout(20000)});if(!response.ok)throw Error('Thread read unavailable');return response.json();},{path,key});
+ // The conversation's own dialog holds its controls; thread control opens above it.
+ assert(labels.openConversation,'The conversation row label is required');
+ const chat=page.getByRole('dialog').filter({has:page.locator('#bot-execution-title')});
  const open=async()=>{
   await page.goto(origin+'/app?view=automation',{waitUntil:'domcontentloaded'});await admit();
   await page.locator('[data-application-ready="true"]').waitFor({state:'visible',timeout:20000});
@@ -23,8 +26,9 @@ export async function runMetaThreadControlJourney({page,origin,tenantId,connecti
   // The manifest's exact conversation/ticket is checked by the real GET below;
   // duplicate display matches are denied instead of selecting the first one.
   assert.equal(await row.count(),1,'Owned conversation row is unavailable or ambiguous');
+  await row.getByRole('button',{name:labels.openConversation,exact:true}).click();
   const reading=page.waitForResponse(response=>match(response,origin,path,'GET'),{timeout:25000});
-  await row.getByRole('button',{name:labels.inspect,exact:true}).click();const response=await reading;assert(response.ok());
+  await chat.getByRole('button',{name:labels.inspect,exact:true}).click();const response=await reading;assert(response.ok());
   const view=await response.json();assert.equal(view.connectionId,connectionId);
   return page.getByRole('dialog',{name:labels.threadTitle,exact:true});
  };
@@ -103,8 +107,8 @@ export async function runMetaThreadControlJourney({page,origin,tenantId,connecti
   if(mode==='known-and-browser-loss'){
    const original=await safe();assert.equal(original.internal.state,'HUMAN');assert.equal((await read()).ownership.claim,'OWN');
    const provider=await providerControl('GET','/routing');await dialog.getByRole('button',{name:labels.close,exact:true}).last().click();
-   const row=page.locator('.bot-conversation-list > article').filter({hasText:String(ticketNumber)});assert.equal(await row.count(),1);
-   await row.getByRole('button',{name:labels.resume,exact:true}).click();
+   await chat.waitFor({state:'visible'});assert.equal(await chat.count(),1);
+   await chat.getByRole('button',{name:labels.resume,exact:true}).click();
    const confirm=page.getByRole('dialog',{name:labels.resumeTitle,exact:true}),commandPath=`/api/bot-flows/conversations/${conversationId}/command`;
    await admit();await checkpoint({phase:'intent',step:'explicit-resume-bot',conversationId});
    const pending=page.waitForResponse(response=>match(response,origin,commandPath,'POST'),{timeout:25000});
