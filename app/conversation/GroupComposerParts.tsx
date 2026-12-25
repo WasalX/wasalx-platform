@@ -1,12 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  formatBytes,
-  formatInitials,
-  formatNumber,
-} from "../../lib/i18n/format";
-import type { Locale } from "../../lib/i18n/locales";
+import { formatBytes, formatInitials } from "../../lib/i18n/format";
 import { Avatar, IconButton } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
@@ -15,8 +10,7 @@ import type {
   GroupParticipant,
   GroupUpload,
 } from "./group-types";
-
-const MENTION_TOKEN = /^[0-9]{1,24}$/u;
+import { recordingTime } from "./group-logic";
 
 /** What travels with the message: the quoted message, the mentioned people and the files. */
 export function GroupComposerContext({
@@ -103,16 +97,6 @@ export function GroupComposerContext({
   );
 }
 
-export const mentionUsable = (
-  person: GroupParticipant,
-  chosen: readonly GroupParticipant[],
-  textLength: number,
-) =>
-  MENTION_TOKEN.test(person.mention_token) &&
-  chosen.length < 20 &&
-  textLength + person.mention_token.length + 3 <= 4096 &&
-  !chosen.some((item) => item.id === person.id);
-
 /** Opens while an @ is typed. The text field keeps the focus; arrows move, Enter picks. */
 export function GroupMentionList({
   id,
@@ -177,14 +161,6 @@ export function GroupMentionList({
       ))}
     </ul>
   );
-}
-
-export function recordingTime(seconds: number, locale: Locale) {
-  return `${formatNumber(Math.floor(seconds / 60), locale)}:${formatNumber(
-    seconds % 60,
-    locale,
-    { minimumIntegerDigits: 2 },
-  )}`;
 }
 
 /** Replaces the text field. The time is measured; there is no sound level to show. */

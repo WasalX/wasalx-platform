@@ -8,18 +8,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { MessageDeliveryState } from "../../lib/conversations-contract";
 import { formatDateTime, formatInitials } from "../../lib/i18n/format";
 import { Avatar, Tag } from "../design-system/kit";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { MarketingIcon, type IconName } from "../MarketingIcon";
 import type { MenuAction } from "./contracts";
 import type {
-  GroupDeliveryState,
   GroupMessage,
   GroupParticipant,
   GroupTicket,
 } from "./group-types";
+import { bubbleDelivery, mentionParts, threadItems } from "./group-logic";
 import { MessageBubble } from "./MessageBubble";
 import { ThreadMarker } from "./ThreadMarker";
 
@@ -33,85 +32,6 @@ export const GROUP_REACTIONS = [
   ["🙏", "groupChat.reactionPray"],
   ["✅", "groupChat.reactionDone"],
 ] as const;
-
-export type ThreadItem = {
-  message: GroupMessage;
-  /** Set on the first message of each calendar day in the reader's zone. */
-  day: string | null;
-  isNew: boolean;
-  showAuthor: boolean;
-};
-
-const author = (message: GroupMessage) =>
-  `${message.from_me ? "team" : "customer"}:${message.sender_phone ?? ""}:${message.participant_name ?? ""}`;
-
-/** Oldest first, with one name for each run of messages and a divider for each day. */
-export function threadItems(
-  newestFirst: readonly GroupMessage[],
-  newFrom: string | null,
-  dayOf: (instant: string) => string,
-): ThreadItem[] {
-  let previous: GroupMessage | null = null;
-  let day: string | null = null;
-  return [...newestFirst].reverse().map((message) => {
-    const current = dayOf(message.provider_timestamp);
-    const newDay = current !== day;
-    const isNew = message.id === newFrom;
-    const showAuthor =
-      newDay || isNew || !previous || author(previous) !== author(message);
-    previous = message;
-    day = current;
-    return { message, day: newDay ? current : null, isNew, showAuthor };
-  });
-}
-
-/** The first of the last `unread` customer messages, or null when it is not loaded. */
-export function firstUnread(
-  newestFirst: readonly GroupMessage[],
-  unread: number,
-) {
-  if (unread < 1) return null;
-  return newestFirst.filter((item) => !item.from_me)[unread - 1]?.id ?? null;
-}
-
-export function bubbleDelivery(
-  state: GroupDeliveryState | null,
-): MessageDeliveryState | null {
-  switch (state) {
-    case null:
-      return null;
-    case "SENT":
-    case "DELIVERED":
-    case "READ":
-      return state;
-    case "FAILED_TERMINAL":
-      return "FAILED";
-    case "OUTCOME_UNKNOWN":
-      return "UNKNOWN";
-    // A paused or repeated delivery is still waiting; the text below says why.
-    default:
-      return "QUEUED";
-  }
-}
-
-/** Replaces the numeric tokens of WhatsApp mentions with the names that are known here. */
-export function mentionParts(
-  text: string,
-  people: readonly GroupParticipant[],
-): (string | GroupParticipant)[] {
-  const byToken = new Map(people.map((item) => [item.mention_token, item]));
-  const parts: (string | GroupParticipant)[] = [];
-  let from = 0;
-  for (const match of text.matchAll(/(?<![0-9])@([0-9]{1,24})(?![0-9])/gu)) {
-    const person = byToken.get(match[1]!);
-    if (!person) continue;
-    if (match.index > from) parts.push(text.slice(from, match.index));
-    parts.push(person);
-    from = match.index + match[0].length;
-  }
-  if (from < text.length) parts.push(text.slice(from));
-  return parts;
-}
 
 type GroupThreadProps = {
   groupId: string;
@@ -466,6 +386,13 @@ function GroupRow({
         time={formatDateTime(message.provider_timestamp, locale, {
           timeStyle: "short",
         })}
+        moment={{
+          iso: message.provider_timestamp,
+          label: formatDateTime(message.provider_timestamp, locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+        }}
         delivery={bubbleDelivery(message.delivery_state)}
         quote={
           quoted

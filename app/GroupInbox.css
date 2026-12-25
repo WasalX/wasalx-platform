@@ -242,7 +242,7 @@
   justify-content: center;
   gap: var(--wx-space-1);
   border: 1px solid var(--wx-color-border);
-  border-radius: 1.375rem;
+  border-radius: 999px;
   background: var(--wx-color-surface);
   box-shadow: 0 var(--wx-space-1) var(--wx-space-3) var(--wx-color-shadow);
   color: var(--wx-hue-violet-text);

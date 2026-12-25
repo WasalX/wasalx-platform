@@ -5,39 +5,8 @@ import { IconButton, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import { ModalDialog } from "../ModalDialog";
+import { matchingCases, otherCaseNumber } from "./group-logic";
 import type { GroupTicket } from "./group-types";
-
-const CASE_NUMBER = /^#?([1-9][0-9]{0,15})$/u;
-
-// Arabic keyboards type Arabic digits; case numbers are stored in Latin ones.
-const latinDigits = (value: string) =>
-  value.replace(/[٠-٩۰-۹]/gu, (digit) => String(digit.codePointAt(0)! & 0xf));
-
-export function matchingCases(cases: readonly GroupTicket[], query: string) {
-  const wanted = latinDigits(query)
-    .trim()
-    .replace(/^#/u, "")
-    .toLocaleLowerCase();
-  const matches = wanted
-    ? cases.filter(
-        (item) =>
-          item.ticket_number.includes(wanted) ||
-          latinDigits(item.title).toLocaleLowerCase().includes(wanted),
-      )
-    : [...cases];
-  return matches.sort(
-    (a, b) =>
-      Number(b.state_category === "OPEN") - Number(a.state_category === "OPEN"),
-  );
-}
-
-/** A full case number that is not in the group yet can still be used. */
-export function otherCaseNumber(cases: readonly GroupTicket[], query: string) {
-  const number = CASE_NUMBER.exec(latinDigits(query).trim())?.[1] ?? null;
-  return number && !cases.some((item) => item.ticket_number === number)
-    ? number
-    : null;
-}
 
 export type GroupCaseDialogProps = {
   mode: "create" | "link";

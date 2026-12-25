@@ -52,6 +52,7 @@ export function MessageBubble({
   highlighted,
   id,
   menu,
+  moment,
   overline,
   quote,
   showAuthor,
@@ -97,7 +98,13 @@ export function MessageBubble({
 
   const stamp = (
     <span className={styles.stamp}>
-      <bdi>{time}</bdi>
+      {moment ? (
+        <time dateTime={moment.iso} title={moment.label}>
+          {time}
+        </time>
+      ) : (
+        <bdi>{time}</bdi>
+      )}
       {delivery ? (
         <span
           aria-label={t(deliveryLabelKey(delivery))}

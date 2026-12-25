@@ -31,6 +31,8 @@ export type MessageBubbleProps = {
   overline?: ReactNode;
   children: ReactNode;
   time: string;
+  /** The exact instant and its full date, for the hover text and other tools. */
+  moment?: { iso: string; label: string };
   delivery?: MessageDeliveryState | null;
   quote?: { author: string; text: string; onOpen?: () => void };
   /** Photos, files and voice notes. */

@@ -8,12 +8,13 @@ import { formatNumber } from "../lib/i18n/format";
 import { Composer } from "./conversation/Composer";
 import { ConversationHeader } from "./conversation/ConversationHeader";
 import type { MenuAction } from "./conversation/contracts";
+import { notifyConversationsChanged } from "./conversation/conversations-changed";
 import { EmojiPicker } from "./conversation/EmojiPicker";
 import { GroupCaseDialog } from "./conversation/GroupCaseDialog";
 import { GroupDetails } from "./conversation/GroupDetails";
-import { firstUnread, GroupThread } from "./conversation/GroupThread";
-
-import { GroupComposerContext, GroupComposerTools, GroupMentionList, GroupRecording, mentionUsable } from "./conversation/GroupComposerParts";
+import { firstUnread, groupMentionAppears, mentionAtCaret, mentionUsable } from "./conversation/group-logic";
+import { GroupThread } from "./conversation/GroupThread";
+import { GroupComposerContext, GroupComposerTools, GroupMentionList, GroupRecording } from "./conversation/GroupComposerParts";
 import type { Group, GroupMessage as Message, GroupParticipant as Participant, GroupTicket as Ticket, GroupUpload as Upload, Page } from "./conversation/group-types";
 import { SavedReplyPicker } from "./conversation/SavedReplyPicker";
 import { EmptyNote, IconButton } from "./design-system/kit";
@@ -58,10 +59,6 @@ type Recording = { instance: MediaRecorder; stream: MediaStream; discard: boolea
 const emptyDraft = (): Draft => ({ text: "", quote: null, mentions: [], attachments: [], cache: crypto.randomUUID() });
 const mergeById = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter(item => !a.some(old => old.id === item.id))];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-// Gateway derives this numeric token from normalized phone or participant JID localpart.
-export function groupMentionAppears(text: string, token: string) {
-  return /^[0-9]{1,24}$/u.test(token) && new RegExp(`(^|[^0-9])@${token}(?![0-9])`, "u").test(text);
-}
 export function groupDraftMatchesSend(value: Draft, input: SendInput) {
   return value.text === input.message && value.cache === input.upload_cache_id && value.quote?.id === input.reply_to_message_id
     && JSON.stringify(value.mentions.map(item => item.id)) === JSON.stringify(input.mentions)
@@ -83,15 +80,6 @@ export function parseGroupRecovery(raw: string | null): Recovery[] {
     throw new Error("Invalid recovery kind");
   });
 }
-
-/** The mention that is being typed at the caret, or null. */
-export function mentionAtCaret(text: string, caret: number) {
-  const match = /(?:^|[\s(])@([^\s@]{0,40})$/u.exec(text.slice(0, caret));
-  return match ? { start: caret - match[1]!.length - 1, query: match[1]! } : null;
-}
-
-// The conversation list listens for this and loads again, so its badge, order and case tags follow the chat.
-const conversationsChanged = () => window.dispatchEvent(new Event("wasalx:conversations-changed"));
 
 const useMedia = (query: string) => useSyncExternalStore(
   notify => { const media = matchMedia(query); media.addEventListener("change", notify); return () => media.removeEventListener("change", notify); },
@@ -280,7 +268,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     readPending.current = true;
     try { await request("GROUP_READ", { group_id: groupId, message_id: messageId });
       if (relevant(groupId, boundary, generation, groupGeneration) && current.current.canWrite && !current.current.context && sequence === messageSequence.current) {
-        lastRead.current = `${groupId}:${messageId}`; conversationsChanged();
+        lastRead.current = `${groupId}:${messageId}`; notifyConversationsChanged();
       }
     } catch { /* A read-marker failure never claims the messages were read. */ }
     finally { readPending.current = false; }
@@ -461,7 +449,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       return value && groupDraftMatchesSend(value, intent.input) ? { ...values, [groupId]: emptyDraft() } : values;
     });
     submittedSends.current.delete(receipt.operation_id);
-    conversationsChanged();
+    notifyConversationsChanged();
     if (!relevant(groupId, boundary, generation, groupGeneration)) return;
     // Ticks on the message say the rest, so this line is for screen readers only.
     setNotice(receipt.kind === "SEND" || receipt.kind === "REACTION" ? t("groups.accepted")
