@@ -1,6 +1,5 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
 import { formatNumber } from "../../../lib/i18n/format.ts";
 import {
   API_DEFAULT_PAGE_SIZE,
@@ -30,7 +29,11 @@ function isFromWasalX(secret, headers, rawBody) {
     return given.length === expected.length && timingSafeEqual(given, expected);
   });
 }`;
-const subscribe = () => () => {};
+
+const typeName = (field: (typeof API_OPERATIONS)[number]["fields"][number]) =>
+  [String("format" in field ? field.format : field.type)]
+    .concat("nullable" in field ? "null" : [])
+    .join(" | ");
 
 function Code({ value }: { value: string }) {
   return (
@@ -48,11 +51,8 @@ function Code({ value }: { value: string }) {
 /** Drawn from the same list the service and the OpenAPI file use. */
 export function ApiReference() {
   const { locale, t } = useI18n();
-  const origin = useSyncExternalStore(
-    subscribe,
-    () => window.location.origin,
-    () => "",
-  );
+  // Only the browser opens this tab, so the address is always known.
+  const { origin } = window.location;
   return (
     <div className={styles.reference}>
       <Card aria-labelledby="api-start">
@@ -86,7 +86,7 @@ export function ApiReference() {
           <details className={styles.operation} key={operation.id}>
             <summary>
               <span>{t(`developer.api.operation.${operation.id}`)}</span>
-              <code dir="ltr">GET {operation.path}</code>
+              <code dir="ltr">{`GET ${operation.path}`}</code>
             </summary>
             <p className={styles.permission}>
               {t("developer.api.permission")}{" "}
@@ -113,10 +113,7 @@ export function ApiReference() {
                         <code>{field.name}</code>
                       </th>
                       <td>
-                        <code>
-                          {"format" in field ? field.format : field.type}
-                          {"nullable" in field ? " | null" : ""}
-                        </code>
+                        <code>{typeName(field)}</code>
                       </td>
                       <td>
                         <code>

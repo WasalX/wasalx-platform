@@ -553,7 +553,6 @@ function WebhookEditor({
                     change.clear();
                     setDraft({ ...draft, url: event.target.value });
                   }}
-                  placeholder="https://"
                   spellCheck={false}
                   value={draft.url}
                 />
