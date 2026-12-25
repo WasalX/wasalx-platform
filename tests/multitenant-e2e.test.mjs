@@ -3514,7 +3514,10 @@ async function assertSignedOwnerPhone(
           await expect(
             inbox.getByRole("heading", { name: ticket.customer, exact: true }),
           ).toBeVisible();
-          await expect(inbox.getByText(body, { exact: true })).toBeVisible();
+          // The message and its time share one bubble.
+          await expect(
+            inbox.getByRole("article").filter({ hasText: body }),
+          ).toBeVisible();
           await inbox
             .getByRole("button", {
               name: copy["conversationPieces.header.details"],
@@ -4288,7 +4291,10 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
       .getByText(winnerAction, { exact: true })
       .waitFor();
     // The action is gone, or stays but cannot be pressed, while the winner runs.
-    assert.equal(await loser.button.count() === 0 || await loser.button.isDisabled(), true);
+    assert.equal(
+      (await loser.button.count()) === 0 || (await loser.button.isDisabled()),
+      true,
+    );
     assert.equal(submitted.length, 2);
     assert.ok(submitted.every(Boolean) && new Set(submitted).size === 2);
     const { rows } = await withConnectionFixtureTenant(admin, (client) =>

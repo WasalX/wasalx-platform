@@ -125,6 +125,18 @@ export async function assertSignedSessionJourneys(
       for (const locale of ["en", "ar"]) {
         const copy = createTranslator(getMessages(locale));
         for (const width of [1440, 390]) {
+          const openPlace = (page, place) =>
+            page
+              .getByRole("navigation", {
+                name: copy("tenant.navigation.primary"),
+              })
+              .getByRole("link", { name: copy(place) })
+              .click();
+          const openAccount = async (page) => {
+            // On a phone, Channels shows its own button in place of the account button.
+            if (width === 390) await openPlace(page, "shell.place.home");
+            await openAccountPage(page);
+          };
           const sessionTest = (name, run, { openConnections = true } = {}) =>
             t.test(name, async () => {
               const context = await browser.newContext({
@@ -188,15 +200,9 @@ export async function assertSignedSessionJourneys(
                 "px: " +
                 role +
                 " switches to the other saved workspace",
-              async ({
-                page,
-                context,
-                initial,
-                before,
-                audit,
-              }) => {
+              async ({ page, context, initial, before, audit }) => {
                 const authorizations = identity.authorizations.length;
-                await openAccountPage(page);
+                await openAccount(page);
                 const workspace = page.getByRole("group", {
                   name: copy("tenant.workspace.currentIsolated"),
                 });
@@ -213,6 +219,8 @@ export async function assertSignedSessionJourneys(
                 await workspace
                   .getByRole("button", { name: "Tenant Beta", exact: true })
                   .click();
+                if (width === 390)
+                  await openPlace(page, "shell.place.channels");
                 await expect(
                   page.getByRole("button", {
                     name: copy("tenant.connections.viewNamed", {
@@ -257,17 +265,11 @@ export async function assertSignedSessionJourneys(
                 "px: " +
                 role +
                 " sign-out revokes the stored session",
-              async ({
-                page,
-                context,
-                initial: active,
-                before,
-                audit,
-              }) => {
+              async ({ page, context, initial: active, before, audit }) => {
                 const previousProviderSession =
                   identity.authorizations.at(-1).sessionId;
                 const logouts = identity.logouts.length;
-                await openAccountPage(page);
+                await openAccount(page);
                 const callback = page.waitForResponse(
                   (response) =>
                     new URL(response.url()).pathname === "/auth/callback",
@@ -327,10 +329,16 @@ export async function assertSignedSessionJourneys(
                   page.on("request", observe);
                   try {
                     await openView("/app?view=" + view);
-                    await expect(page).toHaveURL(origin + "/app");
+                    await expect(page).toHaveURL(
+                      origin + (role === "agent" ? "/app?view=inbox" : "/app"),
+                    );
                     await expect(
                       page.getByRole("heading", {
-                        name: copy(role === "agent" ? "shell.place.inbox" : "shell.place.home"),
+                        name: copy(
+                          role === "agent"
+                            ? "shell.place.inbox"
+                            : "shell.place.home",
+                        ),
                         level: 1,
                       }),
                     ).toBeVisible();

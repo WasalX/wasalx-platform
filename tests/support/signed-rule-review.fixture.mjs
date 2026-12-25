@@ -295,10 +295,11 @@ export async function assertSignedReviewLinkDenied(
                 "lang",
                 locale,
               );
+              // Messages is not one of an agent's places, so the page carries its own name.
               await expect(
                 page.getByRole("heading", {
                   level: 1,
-                  name: copy["shell.place.home"],
+                  name: copy["shell.view.deliveries"],
                 }),
               ).toBeVisible();
               await expect(page).toHaveURL(deliveries);

@@ -79,7 +79,9 @@ export async function assertSignedTeamBrowserJourneys(
             const {
               rows: [{ total }],
             } = await admin.query(
-              "SELECT count(*)::int AS total FROM tenant_memberships WHERE tenant_id=$1",
+              // The people list ends with the invitations that still wait for an answer.
+              `SELECT (SELECT count(*) FROM tenant_memberships WHERE tenant_id=$1)::int
+                + (SELECT count(*) FROM tenant_invitations WHERE tenant_id=$1 AND state='PENDING')::int AS total`,
               [tenantId],
             );
             assert.ok(total > 200);
@@ -120,7 +122,8 @@ export async function assertSignedTeamBrowserJourneys(
               [2, "#member-state", "SUSPENDED", "SUSPENDED"],
             ]) {
               await manage();
-              if (field === "#member-state") await dialog.locator(field).click();
+              if (field === "#member-state")
+                await dialog.locator(field).click();
               else await dialog.locator(field).selectOption(value);
               await dialog
                 .getByRole("button", {
