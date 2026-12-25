@@ -7,7 +7,7 @@ import styles from "./People.module.css";
 export function ActiveMark() {
   const { t } = useI18n();
   return (
-    <span className={styles.active}>
+    <span className={`status ${styles.active}`}>
       <MarketingIcon name="check" />
       {t("teamsAdmin.active")}
     </span>

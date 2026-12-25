@@ -791,7 +791,11 @@ function MemberStatus({
   const tone = nativeAccountTone[accountState];
   return (
     <span className={styles.status} data-native-observation={accountState}>
-      {state === "ACTIVE" ? <ActiveMark /> : <Status value={state} />}
+      {state === "ACTIVE" && !tone ? (
+        <ActiveMark />
+      ) : (
+        <Status value={state} tone={state === "ACTIVE" ? tone : undefined} />
+      )}
       {tone ? (
         <small className={`${tone}-text`}>
           {t(`people.account.${accountState}`)}
