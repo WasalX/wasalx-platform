@@ -86,7 +86,7 @@ export function botItems(rows: readonly Row[]): LibraryItem[] {
       state: family.state === "on" && count === 0 ? "off" : family.state,
       draft: family.draft,
       used: { of: "numbers", count },
-      target: { view: "automation", id: String(family.shown.flow_version_id) },
+      target: { view: "automation", id: family.id },
     };
   });
 }

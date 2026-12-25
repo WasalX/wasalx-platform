@@ -58,7 +58,7 @@ test("a bot is one row: on only when a number uses it, with its waiting draft ma
       "on",
       true,
       { of: "numbers", count: 3 },
-      { view: "automation", id: "v2" },
+      { view: "automation", id: "care" },
     ],
   );
   assert.equal(botItems([flow("v1", 1, "ACTIVE")])[0].state, "off");
