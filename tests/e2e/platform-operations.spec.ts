@@ -751,6 +751,7 @@ async function verifyStaleDialogPolish(dialog: Locator, conflict: Locator) {
     const header = element.querySelector(":scope > header")!;
     return {
       width: element.getBoundingClientRect().width,
+      inner: element.clientWidth,
       header: header.getBoundingClientRect().width,
       scrolls: element.scrollHeight > element.clientHeight,
     };
@@ -759,7 +760,7 @@ async function verifyStaleDialogPolish(dialog: Locator, conflict: Locator) {
   // A scrolling dialog's scrollbar is its edge; otherwise the divider runs border to border.
   if (!geometry.scrolls)
     expect(geometry.header, "The header divider runs edge to edge").toBeCloseTo(
-      geometry.width - 2,
+      geometry.inner,
       0,
     );
 
@@ -816,7 +817,10 @@ async function verifyStaleSuspension(
   ).toBeVisible();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await expect(
-    page.getByRole("heading", { name: t("platform.navigation.tenants"), exact: true }),
+    page.getByRole("heading", {
+      name: t("platform.navigation.tenants"),
+      exact: true,
+    }),
   ).toBeInViewport();
   await openPlatformAccount(page);
   await expectInterfaceFont(locale, {
@@ -839,7 +843,10 @@ async function verifyStaleSuspension(
   await page.keyboard.press("Escape");
   await capture(
     "platform-console",
-    page.getByRole("heading", { name: t("platform.navigation.tenants"), exact: true }),
+    page.getByRole("heading", {
+      name: t("platform.navigation.tenants"),
+      exact: true,
+    }),
     sidebar,
   );
   await verifyConsolePolish(page);
@@ -1016,7 +1023,10 @@ async function verifyStaleSuspension(
     })
     .fill(connectionId);
   await routing
-    .getByRole("button", { name: t("platform.metaRouting.resolve"), exact: true })
+    .getByRole("button", {
+      name: t("platform.metaRouting.resolve"),
+      exact: true,
+    })
     .click();
   const observedAt = routing.getByLabel(t("platform.metaRouting.observedAt"), {
     exact: true,

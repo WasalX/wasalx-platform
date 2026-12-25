@@ -66,6 +66,5 @@ test("platform console copy names a provider only on its figures and never an in
     }
   }
   assert.equal(arabicMessages["platform.error.signInAgain"], arabicMessages["tenant.session.signIn"]);
-  assert.notEqual(englishMessages["platform.error.eyebrow"], englishMessages["platform.error.eyebrow"].toUpperCase());
-  assert.match(await read("app/platform/PlatformBoundary.module.css"), /\.eyebrow \{[^}]*text-transform: uppercase;/u);
+  for (const key of ["platform.error.heading", "platform.auth.failed"]) assert.notEqual(englishMessages[key], englishMessages[key].toUpperCase());
 });

@@ -299,11 +299,11 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   }
 });
 
-test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, and PlatformBoundary tokens hold (#214)", async () => {
+test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, and entry page tokens hold (#214)", async () => {
   const [css, deletionReview, boundaryCss] = await Promise.all([
     read("app/platform/PlatformConsole.module.css"),
     read("app/platform/MetaDeletionReview.tsx"),
-    read("app/platform/PlatformBoundary.module.css"),
+    read("app/EntryPage.module.css"),
   ]);
 
   // WCAG 2.5.8 desktop target floor (>= 24x24 px) and coarse-pointer 44 px floor via any-pointer: coarse.
@@ -401,23 +401,23 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   );
   assert.match(forcedBlocks, /\.dialog,\.drawer\{border-color:CanvasText;box-shadow:none\}/u);
 
-  // PlatformBoundary.module.css aligns .primaryButton and .authPage with DESIGN.md tokens and coarse sizing.
+  // The console's error and sign-in error pages use the shared entry layout: tokens, and actions of 48 px.
   assert.doesNotMatch(boundaryCss, /background:\s*var\(--wx-color-text\)/u);
   assert.match(
     boundaryCss,
-    /\.primaryButton \{\s*border-color: var\(--wx-color-accent-solid\);\s*background: var\(--wx-color-accent-solid\);\s*color: var\(--wx-color-on-solid\);\s*\}/u,
+    /\.primary \{\s*background: var\(--wx-color-accent-solid\);\s*color: var\(--wx-color-on-solid\);\s*\}/u,
   );
   assert.match(
     boundaryCss,
-    /\.primaryButton:hover \{\s*border-color: var\(--wx-color-accent-solid-hover\);\s*background: var\(--wx-color-accent-solid-hover\);\s*\}/u,
+    /\.primary:hover \{\s*background: var\(--wx-color-accent-solid-hover\);\s*\}/u,
   );
   assert.match(
     boundaryCss,
-    /\.authPage \{[\s\S]*background: var\(--wx-color-page\);\s*color: var\(--wx-color-text\);\s*\}/u,
+    /\.page \{[\s\S]*background: var\(--wx-color-page\);\s*color: var\(--wx-color-text\);\s*\}/u,
   );
   assert.match(
     boundaryCss,
-    /@media \(any-pointer: coarse\) \{\s*\.primaryButton,\s*\.secondaryButton \{\s*min-block-size: 44px;\s*\}\s*\}/u,
+    /\.primary,\s*\.quiet,\s*\.panel :global\(\.wx-button\) \{[^}]*min-block-size: 3rem;/u,
   );
 });
 

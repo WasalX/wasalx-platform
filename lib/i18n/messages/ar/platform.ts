@@ -182,7 +182,7 @@ export const arabicPlatformMessages = {
   "platform.zammad.notReady": "غير جاهز",
   "platform.workers.title": "سعة عوامل تشغيل WAHA",
   "platform.workers.healthyRatio": "{healthy} من {total}",
-  "platform.workers.keyLabel": "مفتاح العامل",
+  "platform.workers.keyLabel": "العامل",
   "platform.workers.drainLabel": "إيقاف العامل {worker} تدريجياً",
   "platform.workers.reactivateLabel": "إعادة تفعيل العامل {worker}",
   "platform.workers.empty": "لم تُسجّل أي عوامل تشغيل WAHA.",
@@ -346,14 +346,12 @@ export const arabicPlatformMessages = {
   "platform.loading": "جار تحميل عمليات المنصة",
   "platform.loading.state": "جار تحميل الحالة التشغيلية…",
   "platform.error.title": "عمليات المنصة غير متاحة",
-  "platform.error.eyebrow": "بيانات المنصة غير متاحة",
   "platform.error.heading": "تعذّر تحميل وحدة تحكم المنصة.",
   "platform.error.description":
     "لم يُسجّل أي تغيير على أنه ناجح. أعد المحاولة، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
   "platform.error.retry": "إعادة المحاولة",
   "platform.error.signInAgain": "تسجيل الدخول مجددًا",
   "platform.auth.title": "دخول المشغّل",
-  "platform.auth.eyebrow": "عمليات المنصة",
   "platform.auth.failed": "فشل دخول المشغّل",
   "platform.auth.invalidState":
     "تعذر التحقق من حالة دخول المشغّل. ابدأ عملية دخول جديدة من هذا المتصفح.",

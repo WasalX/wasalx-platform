@@ -401,7 +401,7 @@ test("platform page is managed-control-plane only and supports real operator wor
   assert.match(errorSource, /platform\.error\.description/);
   assert.match(errorSource, /onClick=\{retry\}/);
   assert.match(loadingSource, /aria-busy="true"/);
-  assert.match(errorSource, /PlatformBoundary\.module\.css/);
+  assert.match(errorSource, /EntryPage\.module\.css/);
   assert.match(loadingSource, /PlatformBoundary\.module\.css/);
   assert.doesNotMatch(errorSource, /PlatformConsole\.module\.css/);
   assert.doesNotMatch(loadingSource, /PlatformConsole\.module\.css/);
@@ -422,7 +422,10 @@ test("operator states, provisioning choices, metering totals, and session recove
   assert.match(componentSource, /\[\.\.\.estimatedByCurrency\]\.map/u);
   assert.doesNotMatch(componentSource, /usage\.usage\.reduce\(\(sum, row\) => sum \+ Number\(row\.estimated_cost_micros/u);
   assert.match(platformClientSource, /window\.location\.pathname.*window\.location\.search.*window\.location\.hash/u);
-  assert.match(componentSource, /platform\.workers\.healthyRatio[^\n]*attention=\{workerAggregateState === "UNHEALTHY"\}/u);
+  // Every worker that is not healthy shows its own state and what is known about it.
+  assert.match(componentSource, /const healthy = worker\.health_state === "HEALTHY";/u);
+  assert.match(componentSource, /\{!healthy \? <Status value=\{worker\.health_state\} \/> : null\}/u);
+  assert.match(componentSource, /\{healthy && worker\.rollout_mode === "STABLE" \? null : <small>[^\n]*platform\.workers\.noHeartbeat/u);
   assert.match(componentSource, /overview\.metering_capture/);
   assert.match(componentSource, /monthCostSummary/);
   // The overview month is the UTC calendar month (#263), so the label says so in both languages.
@@ -473,7 +476,7 @@ test("platform operator copy is bilingual, locale-selectable, and RTL-safe", () 
   assert.match(componentSource, /<LocaleSwitcher locale=\{locale\}/u);
   assert.match(localeSwitcherSource, /const localeFocusKey = "wasalx:locale-focus"/u);
   assert.match(localeSwitcherSource, /fieldsetRef/u);
-  assert.match(cssSource, /margin-inline-start:var\(--wx-sidebar-width\)/);
+  assert.match(cssSource, /margin-inline-start:var\(--console-nav-width\)/);
   assert.match(cssSource, /border-inline-end:/);
   assert.match(cssSource, /unicode-bidi:isolate/);
   assert.doesNotMatch(cssSource, /(?:border|margin|padding)-(?:left|right):/);
@@ -485,10 +488,10 @@ test("operator shell remains operable on mobile and protects in-progress work", 
   assert.match(componentSource, /window\.addEventListener\("hashchange", changeView\)/u);
   assert.match(componentSource, /aria-current=\{view\.place === id \? "page" : undefined\}/u);
   assert.doesNotMatch(componentSource, /aria-current="page"/u);
-  // On phones the places are a bottom bar that is always there, so nothing hides behind a menu.
+  // On phones the places are tabs under the title that are always there, so nothing hides behind a menu.
   const phoneCss = cssSource.slice(cssSource.indexOf("@media(max-width:760px)"));
-  assert.match(phoneCss, /\.sidebar\{inset-block:auto 0;[^}]*min-block-size:var\(--wx-phone-nav-height\)/u);
-  assert.match(phoneCss, /\.navigation a\{min-height:44px[;}]/u);
+  assert.match(phoneCss, /\.sidebar\{position:absolute;inset-block:var\(--console-title-height\) auto;/u);
+  assert.match(phoneCss, /\.navigation a\{[^}]*min-height:44px[;}]/u);
   assert.doesNotMatch(cssSource, /\.navigation\{[^}]*display:none/u);
   assert.match(componentSource, /<ScrollRegion\s+className=\{styles\.tableScroll\}\s+aria-label=\{t\("platform\.tenants\.tableLabel"\)\}/u);
   assert.match(cssSource, /\.tableScroll:focus-visible/u);

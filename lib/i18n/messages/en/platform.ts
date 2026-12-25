@@ -185,7 +185,7 @@ export const englishPlatformMessages = {
   "platform.zammad.notReady": "Not ready",
   "platform.workers.title": "WAHA worker capacity",
   "platform.workers.healthyRatio": "{healthy} of {total}",
-  "platform.workers.keyLabel": "Worker key",
+  "platform.workers.keyLabel": "Worker",
   "platform.workers.drainLabel": "Drain worker {worker}",
   "platform.workers.reactivateLabel": "Reactivate worker {worker}",
   "platform.workers.empty": "No WAHA workers have registered.",
@@ -348,14 +348,12 @@ export const englishPlatformMessages = {
   "platform.loading": "Loading platform operations",
   "platform.loading.state": "Loading operational state…",
   "platform.error.title": "Platform operations are unavailable",
-  "platform.error.eyebrow": "Platform data unavailable",
   "platform.error.heading": "The platform console could not load.",
   "platform.error.description":
     "No change was reported as successful. Try again, or sign in again if the problem continues.",
   "platform.error.retry": "Retry",
   "platform.error.signInAgain": "Sign in again",
   "platform.auth.title": "Operator sign-in",
-  "platform.auth.eyebrow": "PLATFORM OPERATIONS",
   "platform.auth.failed": "Operator sign-in failed",
   "platform.auth.invalidState":
     "The operator sign-in state could not be verified. Start a new sign-in from this browser.",

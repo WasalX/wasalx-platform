@@ -274,6 +274,7 @@ a:focus-visible {
   border-radius: 0.5rem;
 }
 
+.pf-v5-c-input-group:has([data-password-toggle]) .pf-v5-c-input-group__item,
 .pf-v5-c-input-group:has([data-password-toggle]) .pf-v5-c-button::after {
   border: 0;
 }
@@ -449,6 +450,12 @@ a:focus-visible {
 .pf-v5-c-login .pf-v5-c-button:is(.pf-m-secondary, .pf-m-tertiary):hover {
   background: var(--wx-auth-bg);
   color: var(--wx-auth-text);
+}
+
+/* The other ways in follow the one action without a divider or a provider picture. */
+.kc-login-divider,
+#kc-social-providers a > :is(img, picture) {
+  display: none;
 }
 
 #kc-social-providers :is(ul, li) {

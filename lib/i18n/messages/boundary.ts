@@ -12,7 +12,6 @@ type BoundaryMessages = Pick<
   | "tenant.boundary.error.heading"
   | "tenant.boundary.error.description"
   | "tenant.session.signIn"
-  | "platform.error.eyebrow"
   | "platform.error.heading"
   | "platform.error.description"
   | "platform.error.retry"
@@ -31,7 +30,6 @@ const englishBoundaryMessages: BoundaryMessages = {
   "tenant.boundary.error.description":
     "WasalX could not load this workspace. No change was reported as successful. Try again, or sign in again if the issue continues.",
   "tenant.session.signIn": "Sign in again",
-  "platform.error.eyebrow": "Platform data unavailable",
   "platform.error.heading": "The platform console could not load.",
   "platform.error.description":
     "No change was reported as successful. Try again, or sign in again if the problem continues.",
@@ -49,7 +47,6 @@ const arabicBoundaryMessages: BoundaryMessages = {
   "tenant.boundary.error.description":
     "تعذّر على WasalX تحميل مساحة العمل هذه. لم يُسجّل أي تغيير على أنه ناجح. حاول مجددًا، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
   "tenant.session.signIn": "تسجيل الدخول مجددًا",
-  "platform.error.eyebrow": "بيانات المنصة غير متاحة",
   "platform.error.heading": "تعذّر تحميل وحدة تحكم المنصة.",
   "platform.error.description":
     "لم يُسجّل أي تغيير على أنه ناجح. أعد المحاولة، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
