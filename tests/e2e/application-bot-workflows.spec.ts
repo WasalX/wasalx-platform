@@ -534,11 +534,30 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         .click();
       await saveClonedVersion(3);
       await chooseBotVersion(page, "en", 3);
-      await page.getByRole("button", { name: "Publish", exact: true }).click();
+      const editSteps = page.getByRole("button", {
+        name: "Edit steps",
+        exact: true,
+      });
+      await editSteps.click();
+      await expect(page.locator(".bot-tabs")).toBeHidden();
+      await bot.form
+        .getByRole("button", { name: "Publish", exact: true })
+        .click();
       await page.getByRole("button", { name: "Publish version" }).click();
       await expect(page.locator('.bot-feedback[role="status"]')).toContainText(
         "The version is published.",
       );
+      await expect(bot.form).toHaveCount(0);
+      await expect(editSteps).toBeVisible();
+      await editSteps.click();
+      await expect(
+        bot.form.getByRole("button", { name: "Publish", exact: true }),
+      ).toHaveCount(0);
+      await page.goBack();
+      await expect(bot.form).toHaveCount(0);
+      await expect(page.locator(".bot-list")).toBeVisible();
+      await page.goForward();
+      await expect(editSteps).toBeVisible();
     }
     await closeBot(page, "en");
     const newFlowButton = page.getByRole("button", { name: "New bot" });

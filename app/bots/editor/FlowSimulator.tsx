@@ -13,7 +13,7 @@ import {
 } from "../../../packages/core/src/bot-flow";
 import { useI18n } from "../../I18nProvider";
 import { MarketingIcon } from "../../MarketingIcon";
-import { isolate, type Row, type SupportTeam } from "../shared";
+import { isolate, type SupportTeam } from "../shared";
 import styles from "./editor.module.css";
 
 type T = ReturnType<typeof useI18n>["t"];
@@ -122,8 +122,6 @@ export function FlowSimulator({
   supportTeams,
 }: {
   definition: BotFlowDefinition;
-  /** Kept for callers that already load the tools of the workspace. */
-  actions?: Row[];
   supportTeams: SupportTeam[];
 }) {
   const { locale, t } = useI18n();

@@ -215,10 +215,19 @@ export function BotAutomation({
   const [tab, setTab] = useState<Tab>("flows");
   const [botId, setBotId] = useState<string | null>(null);
   const [chosenId, setSelectedId] = useState<string | null>(null);
+  const [editor, setEditor] = useState<{
+    sourceId?: string;
+    definition: BotFlowDefinition;
+    presentation: WorkflowPresentation;
+    storageKey: string;
+    initialSnapshot: string;
+  } | null>(null);
   useEffect(() => {
     let active = true;
-    const restoreTab = () => {
+    const restoreTab = (event?: PopStateEvent) => {
       if (!active) return;
+      // Back leaves the editor too; its copy on this device brings the draft back.
+      if (event) setEditor(null);
       const search = readWindowSearch();
       if (!isCurrentUrlView(search, "automation")) return;
       const next = readUrlEnumParam(search, "tab", BOT_TABS, "flows");
@@ -233,7 +242,7 @@ export function BotAutomation({
         syncUrlViewParams({ tab: null }, "automation");
       }
     };
-    queueMicrotask(restoreTab);
+    queueMicrotask(() => restoreTab());
     window.addEventListener("popstate", restoreTab);
     return () => {
       active = false;
@@ -299,13 +308,6 @@ export function BotAutomation({
     events: Row[];
     error: boolean;
   }>({ executionId: "", events: [], error: false });
-  const [editor, setEditor] = useState<{
-    sourceId?: string;
-    definition: BotFlowDefinition;
-    presentation: WorkflowPresentation;
-    storageKey: string;
-    initialSnapshot: string;
-  } | null>(null);
   const editorReturnFocus = useRef<HTMLElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [activationTarget, setActivationTarget] = useState<Row | null>(null);
@@ -671,7 +673,8 @@ export function BotAutomation({
     const frame = window.requestAnimationFrame(() => {
       const heading = document.getElementById("bot-flow-editor-title");
       heading?.focus({ preventScroll: true });
-      heading?.scrollIntoView({ block: "start" });
+      // The bar above the title holds the way back.
+      heading?.closest("form")?.scrollIntoView({ block: "start" });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [editorStorageKey]);
@@ -831,8 +834,11 @@ export function BotAutomation({
         t("bot.notice.activated"),
         true,
       )
-    )
+    ) {
       setActivationTarget(null);
+      // A published version is fixed, so the editor makes way for the bot.
+      if (editor) closeEditor();
+    }
   };
   const confirmCommand = async () => {
     if (!commandTarget) return;
@@ -1200,7 +1206,6 @@ export function BotAutomation({
                     <FlowSimulator
                       key={String(selected.flow_version_id)}
                       definition={definition}
-                      actions={actions}
                       supportTeams={supportTeams}
                     />
                   )}

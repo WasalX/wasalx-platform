@@ -9,11 +9,7 @@ import {
   nodeTitle,
   workflowStepLabel,
 } from "./editor/flow-model";
-import {
-  comparisonSettingValue,
-  flowDefinition,
-  keepOpenPolicySummary,
-} from "./bot-text";
+import { comparisonSettingValue, flowDefinition } from "./bot-text";
 import { State, isolate, type Row, type SupportTeam } from "./shared";
 import styles from "./bots.module.css";
 import {
@@ -99,6 +95,7 @@ export function BotRules({
   const { locale, t } = useI18n();
   const definition = flowDefinition(row.definition);
   if (!definition) return null;
+  const policy = definition.keepOpenPolicy;
   const assignedConnectionIds = new Set(
     assignments
       .filter(
@@ -126,9 +123,30 @@ export function BotRules({
         <SectionHead action={action} title={t("botList.handover.title")} />
         <dl className={styles.facts}>
           <div>
-            <dt>{t("bot.keepOpen.title")}</dt>
-            <dd>{keepOpenPolicySummary(definition, locale, t)}</dd>
+            <dt>{t("botList.handover.return")}</dt>
+            <dd>
+              {!policy
+                ? t("bot.keepOpen.existing")
+                : policy.humanReplyPauseMinutes === null
+                  ? t("botList.state.off")
+                  : t("botList.handover.returnAfter", {
+                      minutes: formatNumber(
+                        policy.humanReplyPauseMinutes,
+                        locale,
+                      ),
+                    })}
+            </dd>
           </div>
+          {policy
+            ? (["mainMenu", "customerResolution"] as const).map((field) => (
+                <div key={field}>
+                  <dt>{t(`botList.handover.${field}`)}</dt>
+                  <dd>
+                    {t(policy[field] ? "botList.state.on" : "botList.state.off")}
+                  </dd>
+                </div>
+              ))
+            : null}
           {(["welcomeResendMinutes", "mainMenuNodeId"] as const).map(
             (field) => (
               <div key={field}>
