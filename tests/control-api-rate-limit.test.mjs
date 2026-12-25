@@ -3,8 +3,13 @@ import test from "node:test";
 import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import fastify from "../services/control-api/node_modules/fastify/fastify.js";
 import {
-  LimitsInvitationEmail, RateLimitGuard, RateLimitService, clientNetwork, isPublicAddress,
-  registerPublicRateLimit, trustedProxies,
+  LimitsInvitationEmail,
+  RateLimitGuard,
+  RateLimitService,
+  clientNetwork,
+  isPublicAddress,
+  registerPublicRateLimit,
+  trustedProxies,
 } from "../services/control-api/dist/rate-limit.js";
 
 function memoryRedis() {
@@ -20,15 +25,23 @@ function memoryRedis() {
 }
 
 function service(environment, redis) {
-  const previous = Object.fromEntries(Object.keys(environment).map((name) => [name, process.env[name]]));
+  const previous = Object.fromEntries(
+    Object.keys(environment).map((name) => [name, process.env[name]]),
+  );
   Object.assign(process.env, environment);
   try {
-    class TestService extends RateLimitService { connect() { return redis; } }
+    class TestService extends RateLimitService {
+      connect() {
+        return redis;
+      }
+    }
     const limits = new TestService();
     limits.onModuleInit();
     return limits;
   } finally {
-    for (const [name, value] of Object.entries(previous)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    for (const [name, value] of Object.entries(previous))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
   }
 }
 
@@ -39,7 +52,14 @@ function request(principal, handler = () => undefined) {
     context: {
       getHandler: () => handler,
       getClass: () => class {},
-      switchToHttp: () => ({ getRequest: () => ({ principal }), getResponse: () => ({ header: (name, value) => { headers[name] = value; } }) }),
+      switchToHttp: () => ({
+        getRequest: () => ({ principal }),
+        getResponse: () => ({
+          header: (name, value) => {
+            headers[name] = value;
+          },
+        }),
+      }),
     },
   };
 }
@@ -47,62 +67,141 @@ function request(principal, handler = () => undefined) {
 const member = (userId, tenantId = "tenant-a") => ({ tenantId, userId });
 
 test("one member's limit does not affect a colleague or the same person in another workspace", async () => {
-  const guard = new RateLimitGuard(service({ RATE_LIMIT_MEMBER_PER_MINUTE: "60" }, memoryRedis()), new Reflector());
-  for (let index = 0; index < 60; index += 1) assert.equal(await guard.canActivate(request(member("one")).context), true);
+  const guard = new RateLimitGuard(
+    service({ RATE_LIMIT_MEMBER_PER_MINUTE: "60" }, memoryRedis()),
+    new Reflector(),
+  );
+  for (let index = 0; index < 60; index += 1)
+    assert.equal(await guard.canActivate(request(member("one")).context), true);
   const limited = request(member("one"));
-  await assert.rejects(() => guard.canActivate(limited.context), (error) => error.getStatus() === 429 && error.getResponse().code === "RATE_LIMITED");
+  await assert.rejects(
+    () => guard.canActivate(limited.context),
+    (error) =>
+      error.getStatus() === 429 && error.getResponse().code === "RATE_LIMITED",
+  );
   assert.equal(limited.headers["retry-after"], "42");
   assert.equal(await guard.canActivate(request(member("two")).context), true);
-  assert.equal(await guard.canActivate(request(member("one", "tenant-b")).context), true);
+  assert.equal(
+    await guard.canActivate(request(member("one", "tenant-b")).context),
+    true,
+  );
 });
 
 test("invitation email is limited for the whole workspace", async () => {
-  const guard = new RateLimitGuard(service({ RATE_LIMIT_INVITATIONS_PER_HOUR: "1" }, memoryRedis()), new Reflector());
-  class Controller { invite() {} }
-  LimitsInvitationEmail()(Controller.prototype, "invite", Object.getOwnPropertyDescriptor(Controller.prototype, "invite"));
+  const guard = new RateLimitGuard(
+    service({ RATE_LIMIT_INVITATIONS_PER_HOUR: "1" }, memoryRedis()),
+    new Reflector(),
+  );
+  class Controller {
+    invite() {}
+  }
+  LimitsInvitationEmail()(
+    Controller.prototype,
+    "invite",
+    Object.getOwnPropertyDescriptor(Controller.prototype, "invite"),
+  );
   const invite = Controller.prototype.invite;
-  assert.equal(await guard.canActivate(request(member("one"), invite).context), true);
-  await assert.rejects(() => guard.canActivate(request(member("two"), invite).context), (error) => error.getStatus() === 429);
+  assert.equal(
+    await guard.canActivate(request(member("one"), invite).context),
+    true,
+  );
+  await assert.rejects(
+    () => guard.canActivate(request(member("two"), invite).context),
+    (error) => error.getStatus() === 429,
+  );
   assert.equal(await guard.canActivate(request(member("two")).context), true);
-  assert.equal(await guard.canActivate(request(member("one", "tenant-b"), invite).context), true);
+  assert.equal(
+    await guard.canActivate(request(member("one", "tenant-b"), invite).context),
+    true,
+  );
 });
 
 test("limits still apply on each replica while Redis is unavailable", async () => {
-  const limits = service({}, { disconnect() {}, eval: async () => { throw new Error("down"); } });
+  const limits = service(
+    {},
+    {
+      disconnect() {},
+      eval: async () => {
+        throw new Error("down");
+      },
+    },
+  );
   await limits.spend("member:x", 1, 60);
-  await assert.rejects(() => limits.spend("member:x", 1, 60), (error) => error.getStatus() === 429);
+  await assert.rejects(
+    () => limits.spend("member:x", 1, 60),
+    (error) => error.getStatus() === 429,
+  );
 });
 
 test("invalid limit settings stop startup", () => {
-  assert.throws(() => service({ RATE_LIMIT_MEMBER_PER_MINUTE: "0" }, memoryRedis()), /RATE_LIMIT_MEMBER_PER_MINUTE/u);
+  assert.throws(
+    () => service({ RATE_LIMIT_MEMBER_PER_MINUTE: "0" }, memoryRedis()),
+    /RATE_LIMIT_MEMBER_PER_MINUTE/u,
+  );
 });
 
 test("public callers are blocked by rejected requests only, and cannot choose their address", async () => {
-  const limits = service({ RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE: "10" }, memoryRedis());
+  const limits = service(
+    { RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE: "10" },
+    memoryRedis(),
+  );
   const app = fastify({ trustProxy: trustedProxies() });
-  registerPublicRateLimit({ get: () => limits, getHttpAdapter: () => ({ getInstance: () => app }) });
+  registerPublicRateLimit({
+    get: () => limits,
+    getHttpAdapter: () => ({ getInstance: () => app }),
+  });
   app.get("/ok", async () => "ok");
   app.get("/rejected", async (_request, reply) => reply.code(401).send("no"));
-  const call = (url, forwarded) => app.inject({ url, remoteAddress: "10.0.0.5", headers: forwarded ? { "x-forwarded-for": forwarded } : {} });
+  const call = (url, forwarded) =>
+    app.inject({
+      url,
+      remoteAddress: "10.0.0.5",
+      headers: forwarded ? { "x-forwarded-for": forwarded } : {},
+    });
   try {
-    for (let index = 0; index < 30; index += 1) assert.equal((await call("/ok", "8.8.8.8")).statusCode, 200);
+    for (let index = 0; index < 30; index += 1)
+      assert.equal((await call("/ok", "8.8.8.8")).statusCode, 200);
     // The front entry is client-controlled; only the proxy's own entry counts.
-    for (let index = 0; index < 10; index += 1) assert.equal((await call("/rejected", `1.1.1.${index}, 8.8.8.8`)).statusCode, 401);
+    for (let index = 0; index < 10; index += 1)
+      assert.equal(
+        (await call("/rejected", `1.1.1.${index}, 8.8.8.8`)).statusCode,
+        401,
+      );
     const blocked = await call("/ok", "8.8.8.8");
     assert.equal(blocked.statusCode, 429);
     assert.equal(blocked.headers["retry-after"], "42");
     assert.equal(blocked.json().code, "RATE_LIMITED");
     assert.equal((await call("/ok", "8.8.4.4")).statusCode, 200);
     // The portal, WAHA and Zammad share private addresses across workspaces.
-    for (let index = 0; index < 20; index += 1) assert.equal((await call("/rejected")).statusCode, 401);
+    for (let index = 0; index < 20; index += 1)
+      assert.equal((await call("/rejected")).statusCode, 401);
     assert.equal((await call("/ok")).statusCode, 200);
-  } finally { await app.close(); }
+  } finally {
+    await app.close();
+  }
 });
 
 test("addresses are classified and grouped by network", () => {
-  for (const address of ["10.1.2.3", "172.31.0.1", "192.168.1.1", "127.0.0.1", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "", undefined])
+  for (const address of [
+    "10.1.2.3",
+    "172.31.0.1",
+    "192.168.1.1",
+    "127.0.0.1",
+    "::1",
+    "fd00::1",
+    "fe80::1",
+    "::ffff:10.0.0.1",
+    "",
+    undefined,
+  ])
     assert.equal(isPublicAddress(address), false, String(address));
-  for (const address of ["8.8.8.8", "172.32.0.1", "2606:4700::1", "::ffff:8.8.8.8"]) assert.equal(isPublicAddress(address), true, address);
+  for (const address of [
+    "8.8.8.8",
+    "172.32.0.1",
+    "2606:4700::1",
+    "::ffff:8.8.8.8",
+  ])
+    assert.equal(isPublicAddress(address), true, address);
   assert.equal(clientNetwork("2606:4700:1:2:3:4:5:6"), "2606:4700:1:2::/64");
   assert.equal(clientNetwork("2606:4700::9"), "2606:4700:0:0::/64");
   assert.equal(clientNetwork("::ffff:8.8.8.8"), "8.8.8.8");
