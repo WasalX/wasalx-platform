@@ -206,6 +206,11 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const ownerSuites = applicationMatrix.suite.filter(
     (suite) => suite.roles === "tenant_owner",
   );
+  // The unsharded agent and auditor job also owns the role-independent public pages.
+  const agentSuite = applicationMatrix.suite.find(
+    (suite) => suite.roles === "agent,auditor",
+  );
+  assert(agentSuite, "Missing agent and auditor job");
   const ownerPlans = [];
   const fixtureSpecs = new Map(
     applicationMatrix.locale.map((locale) => {
@@ -253,10 +258,14 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         `Owner shards must verify every ${locale} capture exactly once`,
       );
       assertCaptureProducers(locale, "tenant-owner", splitCases);
+      const agentCases = discoverBrowserCases({
+        argv,
+        env: { ...env, WASALX_E2E_ROLES: agentSuite.roles },
+      });
       return [
         locale,
         new Set(
-          cases
+          [...cases, ...agentCases]
             .filter((row) => row.expectedStatus !== "skipped")
             .map((row) => posix.join("tests/e2e", row.file)),
         ),

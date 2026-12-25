@@ -73,6 +73,8 @@ The public site journey (`tenant_owner`, English and Arabic, desktop and 390 px 
 
 The tenant API 401 journey (every role but `tenant_owner`, English and Arabic, desktop and 390 px touch) measures the session-expired sign-in link, a plain `.button` link in a block section. It must be at least 24 px tall on desktop and a 44 × 44 px target on touch. The tenant access-denied and role-unavailable pages share that markup and cannot be reached with the fixture backend, so a unit check holds them to it and to the stored or system theme. [Session expiry journey](../tests/e2e/slice-three-access.fixture.ts "a tenant API 401 removes workspace data and offers localized recovery") · [Theme and link button checks](../tests/design-system-governance.test.mjs "no page outside the public site hard-codes its theme")
 
+The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. The fixture backend has no services to check, so `/status` must show every service as unchecked. [Public pages](../tests/e2e/public-pages.spec.ts)
+
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
 ## Group invite links

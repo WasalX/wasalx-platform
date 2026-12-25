@@ -48,7 +48,7 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 .marketing-icon-arrow { inline-size: 1.1rem; }
 [dir="rtl"] .marketing-icon-arrow { transform: scaleX(-1); }
 [dir="rtl"] .marketing-hero h1 { letter-spacing: 0; line-height: 1.35; }
-.marketing-hero-actions { display: flex; justify-content: center; }
+.marketing-hero-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--wx-space-3); }
 .marketing-channels { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--wx-space-3); margin-block-start: var(--wx-space-8); }
 .marketing-channels ul { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--wx-space-2); margin: 0; padding: 0; list-style: none; }
 .marketing-channels li { display: flex; align-items: center; gap: var(--wx-space-2); padding: var(--wx-space-2) var(--wx-space-4); border: 1px solid var(--border); border-radius: var(--wx-radius-dialog); font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-medium); }

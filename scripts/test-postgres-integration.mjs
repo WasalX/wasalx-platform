@@ -12,6 +12,7 @@ import {verifyMetaCostLookupAndPrivacy} from "../tests/meta-cost-lookup-orchestr
 import {verifyMetaCostStatementsPostgres} from "../tests/meta-cost-statements-postgres.mjs";
 import {verifyMetaCostAgedExpiry} from "../tests/meta-cost-aged-expiry-postgres.mjs";
 import { verifyMetaDeletionPostgres } from "../tests/meta-deletion-postgres.mjs";
+import { verifyAccessRequests } from "../tests/access-requests-postgres.mjs";
 import { execFileSync } from 'node:child_process';
 import { designationResults } from '../tests/group-designation-evidence.mjs';
 import assert from "node:assert/strict";
@@ -6154,6 +6155,7 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
+    ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],
     ["metaPublicTariffAcceptance",()=>verifyMetaPublicTariffAcceptance(metaCostOptions)],

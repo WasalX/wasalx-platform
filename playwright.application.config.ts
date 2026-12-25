@@ -65,6 +65,8 @@ const arabicApplicationSpecs = [
 const tenantSpecs = [
   ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
   ...(role === "tenant_owner" ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
+  // Role-independent; the agent job has the spare time that the owner shards lack.
+  ...(role === "agent" ? ["public-pages.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",

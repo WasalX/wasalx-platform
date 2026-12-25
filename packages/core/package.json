@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./access-request": {
+      "types": "./dist/access-request.d.ts",
+      "default": "./dist/access-request.js"
+    },
     "./list-page": {
       "types": "./dist/list-page.d.ts",
       "default": "./dist/list-page.js"

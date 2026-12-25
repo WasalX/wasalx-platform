@@ -103,6 +103,16 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return this.jsonFunction("SELECT app.operator_review_meta_deletion_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",[input.id,input.expectedVersion,input.state,input.reason,input.evidenceSha256,input.key,input.operator.subject,input.requestId,input.refusalPolicyUrl??null]);
   }
 
+  async accessRequests(filter:{open:boolean;cursorTime:string|null;cursorId:string|null},operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_list_access_requests($1,$2,$3,$4,$5) AS result",[operator.subject,requestId,filter.open,filter.cursorTime,filter.cursorId]);
+  }
+  async setAccessRequestState(id:string,expectedVersion:number,state:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_set_access_request_state($1,$2,$3,$4,$5) AS result",[id,expectedVersion,state,operator.subject,requestId]);
+  }
+  async deleteAccessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_delete_access_request($1,$2,$3) AS result",[id,operator.subject,requestId]);
+  }
+
   async overview(operator: PlatformOperatorPrincipal, requestId: string) {
     return this.jsonFunction(
       "SELECT app.operator_platform_operations_overview($1,$2) AS result",

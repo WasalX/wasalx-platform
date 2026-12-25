@@ -59,6 +59,16 @@ export class PlatformOperationsService {
     return this.execute(()=>this.repository.withdrawMetaRuntime(receiptId,operator,requestId));
   }
 
+  accessRequests(filter:{open:boolean;cursorTime:string|null;cursorId:string|null},operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.accessRequests(filter,operator,requestId));
+  }
+  setAccessRequestState(id:string,expectedVersion:number,state:string,operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.setAccessRequestState(id,expectedVersion,state,operator,requestId));
+  }
+  deleteAccessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.deleteAccessRequest(id,operator,requestId));
+  }
+
   overview(operator: PlatformOperatorPrincipal, requestId: string) {
     return this.execute(() => this.repository.overview(operator, requestId));
   }
@@ -164,7 +174,7 @@ export class PlatformOperationsService {
         );
       }
       if (code === "P0002") {
-        throw new NotFoundException("The requested tenant was not found");
+        throw new NotFoundException("The requested record was not found");
       }
       throw new ServiceUnavailableException(
         "The platform operations service is temporarily unavailable",

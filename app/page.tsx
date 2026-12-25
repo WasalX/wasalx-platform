@@ -11,6 +11,8 @@ import { LocaleSwitcher } from "./LocaleSwitcher";
 import { MarketingIcon } from "./MarketingIcon";
 import { MarketingInbox } from "./MarketingInbox";
 import { MarketingHeadline, MarketingMotion, MarketingThemeToggle } from "./MarketingMotion";
+import { getPublicMessages } from "../lib/i18n/messages/public.ts";
+import { PublicFooterLinks } from "./public-pages/PublicFooter";
 import "./marketing.css";
 
 type PageSearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -55,7 +57,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pa
         <section className="marketing-hero" aria-labelledby="marketing-title">
           <MarketingHeadline title={t("marketing.hero.title")} ending={t("marketing.hero.titleEnd")} soon={t("marketing.channels.soon")} words={[{ text: t("marketing.hero.title") }, { text: t("marketing.channels.groups"), whatsapp: true }, { text: t("marketing.channels.bot"), whatsapp: true }, { text: t("marketing.channels.email") }, ...upcomingChannels.map(({ text }) => ({ text, upcoming: true }))]}/>
           <p>{t("marketing.hero.body")}</p>
-          <div className="marketing-hero-actions"><a className="wx-button wx-button-primary" href="#product">{t("marketing.hero.primaryAction")}<MarketingIcon name="arrow"/></a></div>
+          <div className="marketing-hero-actions"><a className="wx-button wx-button-primary" href="#product">{t("marketing.hero.primaryAction")}<MarketingIcon name="arrow"/></a><Link className="wx-button" href="/request-access">{getPublicMessages(locale)["public.navigation.requestAccess"]}</Link></div>
           <div className="marketing-channels">
             <ul><li><MarketingIcon name="whatsapp"/>{t("marketing.channels.whatsapp")}</li><li><MarketingIcon name="email"/>{t("marketing.channels.email")}</li></ul>
             <div className="marketing-upcoming" role="group" aria-labelledby="upcoming-label"><strong id="upcoming-label">{t("marketing.channels.soon")}</strong><ul>{upcomingChannels.map(({ channel, text }) => <li key={channel}><MarketingIcon name={channel}/><bdi>{text}</bdi></li>)}</ul></div>
@@ -133,6 +135,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pa
           </div>
         </section>
       </main>
+      <PublicFooterLinks locale={locale}/>
       <footer className="marketing-footer"><Link className="marketing-brand" href="/" aria-label={t("marketing.navigation.homeAria")} dir="ltr">Wasal<span>X</span></Link><div className="marketing-footer-copy"><p>{t("marketing.footer.body")}</p><p>{t("marketing.footer.built")}</p></div><span>© {new Date().getFullYear()} WasalX</span></footer>
     </MarketingMotion>
   );
