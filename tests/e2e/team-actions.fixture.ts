@@ -15,7 +15,6 @@ import {
   formatRelativeTime,
 } from "../../lib/i18n/format.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
-import { pluralCategory } from "../../lib/i18n/translate.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
@@ -26,12 +25,6 @@ import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalFo
 
 const now = "2026-11-28T12:00:00.000Z";
 
-// An info mark beside wrapping text stays a circle; a flex row must not squash it.
-async function expectRoundMark(mark: Locator) {
-  await expect(mark).toBeVisible();
-  const box = (await readyBoundingBox(mark))!;
-  expect(box.width).toBeCloseTo(box.height, 0);
-}
 const member = {
   id: "32000000-0000-4000-8000-000000000061",
   user_id: "32000000-0000-4000-8000-000000000062",

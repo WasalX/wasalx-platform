@@ -744,7 +744,7 @@ test("Team view keeps its URL-synced screens, attention count, member search, an
   );
   assert.match(
     team,
-    /<EmptyNote\s+action=\{\s*<Button onClick=\{clearMemberQuery\}>\s*\{t\("tenant\.team\.search\.clear"\)\}[\s\S]{0,120}title=\{t\("people\.noMatches"\)\}/u,
+    /<EmptyNote\s+action=\{\s*searchNeedle \? \(\s*<Button onClick=\{clearMemberQuery\}>\s*\{t\("tenant\.team\.search\.clear"\)\}[\s\S]{0,180}title=\{t\(\s*searchNeedle \? "people\.noMatches" : "people\.empty",?\s*\)\}/u,
   );
   assert.match(tenantUi, /export function Empty\(\{\s*title,\s*body,\s*action,/u);
 
