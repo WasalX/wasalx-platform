@@ -3,7 +3,7 @@ dialog[open]:has(> .setupDrawer.setupDrawer) {
   background: var(--wx-color-page);
 }
 
-dialog .setupDrawer.setupDrawer {
+dialog .setupDrawer.setupDrawer.setupDrawer {
   inline-size: min(80rem, 100%);
   block-size: 100%;
   max-block-size: 100%;
@@ -495,7 +495,7 @@ dialog .setupDrawer.setupDrawer {
     min-block-size: var(--wx-control-height-touch);
   }
 
-  dialog .setupDrawer.setupDrawer {
+  dialog .setupDrawer.setupDrawer.setupDrawer {
     block-size: 100%;
     max-block-size: 100%;
   }
