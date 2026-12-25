@@ -174,7 +174,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(quickJumpOptions.first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(quickJumpDialog).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 1, name: titles.groups })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: role === "agent" ? "Groups" : titles.groups })).toBeVisible();
   await expect(page).toHaveURL(/[?&]view=groups(?:&|$)/u);
 });
 

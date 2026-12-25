@@ -132,7 +132,9 @@ export async function verifyPortalForcedColors(
     await expect(active).toHaveCSS("color", colors.HighlightText);
     await expect(inactive).not.toHaveCSS("background-color", colors.Highlight);
   }
-  expect(await keyboardFocus(inbox)).toBe(colors.Highlight);
+  // Both selected controls are filled with Highlight, so their focus ring sits inside in the text colour.
+  expect(await keyboardFocus(inbox)).toBe(colors.HighlightText);
+  await expect(inbox).toHaveCSS("outline-offset", "-4px");
   expect(await keyboardFocus(selected)).toBe(colors.HighlightText);
   await expect(selected).toHaveCSS("outline-offset", "-4px");
 

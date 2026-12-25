@@ -267,7 +267,10 @@ export function QuickJumpDialog({
                           aria-selected={isActive}
                           className={styles.option}
                           onMouseDown={(event) => event.preventDefault()}
-                          onMouseEnter={() => setActiveIndex(index)}
+                          onMouseMove={(event) => {
+                            // A list opening under a resting pointer keeps the first result chosen.
+                            if (event.movementX || event.movementY) setActiveIndex(index);
+                          }}
                           onClick={() => execute(command)}
                         >
                           <span className={styles.mark} aria-hidden="true">

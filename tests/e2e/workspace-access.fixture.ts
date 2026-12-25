@@ -270,6 +270,12 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
     expect(fit.withinHeader).toBe(true);
     if (testInfo.project.name === "desktop") expect(fit.sharesHeaderRow).toBe(true);
   };
+  // The onboarding note is set at the same size as the sibling notice text.
+  const [noteSize, noticeSize] = await Promise.all(
+    [section.getByText(t("tenant.workspaceAccess.onboarding"), { exact: true }), section.locator(".settings-feedback.success p")]
+      .map(target => target.evaluate(element => getComputedStyle(element).fontSize)),
+  );
+  expect(noteSize).toBe(noticeSize);
   await expect(appShell).toHaveClass("theme-dark");
   await expectReloadLabelToFit();
   await setTheme(page, "light");
@@ -309,12 +315,6 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
     return screenshot;
   };
   await expect(application).toHaveClass("theme-dark");
-  // The onboarding note is set at the same size as the sibling notice text.
-  const [noteSize, noticeSize] = await Promise.all(
-    [section.getByText(t("tenant.workspaceAccess.onboarding"), { exact: true }), section.locator(".settings-feedback.success p")]
-      .map(target => target.evaluate(element => getComputedStyle(element).fontSize)),
-  );
-  expect(noteSize).toBe(noticeSize);
   const dark = await capture("dark");
   await testInfo.attach(`workspace-access-${locale}`, { body: dark, contentType: "image/png" });
   await setTheme(page, "light");

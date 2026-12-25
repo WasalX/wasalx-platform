@@ -771,7 +771,8 @@ test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboar
   );
   assert.match(
     settings,
-    /syncUrlViewParams\(\{ tab: next === "general" \? null : next \}, "settings"\)/u,
+    // Every section names itself: on a phone, an address without a tab is the Settings list.
+    /syncUrlViewParams\(\{ tab: next \}, "settings"\)/u,
   );
   assert.match(settings, /window\.addEventListener\("popstate", onUrlChange\)/u);
   assert.match(

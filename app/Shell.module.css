@@ -211,6 +211,9 @@
 
 .heading {
   display: flex;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   min-block-size: 2.75rem;
   flex-wrap: wrap;
   align-items: center;
@@ -233,6 +236,12 @@
 
 .heading h1:focus:not(:focus-visible) {
   outline: none;
+}
+
+/* With large text the tag ends in an ellipsis; its title keeps the full sentence. */
+.environment {
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .actions {
@@ -625,7 +634,6 @@
   .shell[data-settings="section"] .environment {
     flex: 0 1 auto;
     order: 0;
-    min-inline-size: 0;
   }
 
   .shell[data-settings="section"] .back,
