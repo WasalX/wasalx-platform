@@ -1,0 +1,150 @@
+.panel {
+  position: fixed;
+  inline-size: min(26rem, calc(100vw - var(--wx-space-8)));
+  max-block-size: min(40rem, calc(100dvh - var(--wx-space-16)));
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-dialog);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  margin: 0;
+  padding: 0;
+  overscroll-behavior: contain;
+}
+
+.panel:focus {
+  outline: 0;
+}
+
+.panel > header {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+  background: var(--surface);
+  padding: var(--wx-space-3) var(--wx-space-4);
+}
+
+.panel h2,
+.panel h3 {
+  margin: 0;
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+}
+
+.panel h2 {
+  font-size: var(--wx-font-size-4);
+}
+
+.panel h3 {
+  color: var(--muted);
+  padding: var(--wx-space-2) var(--wx-space-4);
+  font-size: var(--wx-font-size-2);
+}
+
+.group {
+  padding-block-end: var(--wx-space-2);
+}
+
+.group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.group li + li {
+  border-block-start: 1px solid var(--border);
+}
+
+.group button {
+  display: flex;
+  inline-size: 100%;
+  align-items: center;
+  gap: var(--wx-space-3);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: var(--wx-space-3) var(--wx-space-4);
+  text-align: start;
+}
+
+.group button:hover {
+  background: var(--surface-2);
+}
+
+.group button:focus-visible {
+  outline-offset: -2px;
+}
+
+.text {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+}
+
+.text b {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.text small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  overflow-wrap: anywhere;
+}
+
+.chevron {
+  display: inline-grid;
+  flex: none;
+  color: var(--muted);
+}
+
+.chevron svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+
+[dir="rtl"] .chevron svg {
+  transform: scaleX(-1);
+}
+
+/* A phone shows the notifications as a screen of their own; the bell's position does not matter there. */
+@media (max-width: 760px) {
+  .panel {
+    inset: 0 !important;
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: 100%;
+    max-block-size: none;
+    border: 0;
+    border-radius: 0;
+    background: var(--bg);
+    padding: 0 var(--wx-space-3) var(--wx-space-4);
+  }
+
+  .panel > header {
+    background: var(--bg);
+    padding-inline: var(--wx-space-2) 0;
+  }
+
+  .group {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--wx-radius-panel);
+    background: var(--surface);
+    margin-block-end: var(--wx-space-3);
+  }
+
+  .panel h3 {
+    color: var(--text);
+    padding-block-start: var(--wx-space-4);
+    font-size: var(--wx-font-size-4);
+  }
+}

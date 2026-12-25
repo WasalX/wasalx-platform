@@ -192,7 +192,7 @@ test("Connect number CTA moves out of the global topbar into Connections and Ove
   );
   assert.match(
     app,
-    /<Overview[\s\S]*?onConnect=\{canConfigure \? \(\) => setConnectionModal\(true\) : undefined\}[\s\S]*?canConfigure=\{canConfigure\}/u,
+    /<HomeOverview[\s\S]*?onConnect=\{canConfigure \? \(\) => setConnectionModal\(true\) : undefined\}[\s\S]*?canConfigure=\{canConfigure\}/u,
   );
   assert.match(
     app,
@@ -200,15 +200,9 @@ test("Connect number CTA moves out of the global topbar into Connections and Ove
   );
 
   const connectionsView = await read("app/Connections.tsx");
-  const overviewStart = app.indexOf("function Overview(");
-  const healthStart = app.indexOf("function Health(", overviewStart);
+  const home = await read("app/Home.tsx");
   const connectionsStart = connectionsView.indexOf("export function Connections(");
-  assert.ok(
-    overviewStart > 0 &&
-      healthStart > overviewStart &&
-      connectionsStart > 0,
-  );
-  const overview = app.slice(overviewStart, healthStart);
+  assert.ok(connectionsStart > 0);
   const connections = connectionsView.slice(connectionsStart);
 
   // Connections view header renders Connect number gated on canConfigure && onConnect.
@@ -217,17 +211,15 @@ test("Connect number CTA moves out of the global topbar into Connections and Ove
     /<section\s+className="panel table-panel connections-panel"\s+aria-labelledby="messaging-connections-title"\s*>\s*<div className="panel-heading">[\s\S]*?\{canConfigure && onConnect \? \(\s*<button\s+className="button primary icon-action connect-number-action"\s+type="button"\s+aria-label=\{t\("tenant\.connections\.connect"\)\}\s+title=\{t\("tenant\.connections\.connect"\)\}\s+onClick=\{onConnect\}\s*>\s*<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">\s*\{t\("tenant\.connections\.connect"\)\}\s*<\/span>\s*<\/button>\s*\) : null\}\s*<\/div>/u,
   );
 
-  // Overview renders Connect number only in the 0/0 empty setup panel when canConfigure is true.
+  // Home offers to connect a number only while there is none and the person may do it.
   assert.match(
-    overview,
-    /\{noConnections && canConfigure && onConnect \? \(\s*<section\s+className="panel recent connections-panel overview-setup-panel"\s+aria-labelledby="overview-connect-setup-title"\s*>\s*<div className="panel-heading">[\s\S]*?<button\s+className="button primary icon-action connect-number-action"\s+type="button"\s+aria-label=\{t\("tenant\.connections\.connect"\)\}\s+title=\{t\("tenant\.connections\.connect"\)\}\s+onClick=\{onConnect\}\s*>\s*<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">\s*\{t\("tenant\.connections\.connect"\)\}\s*<\/span>\s*<\/button>\s*<\/div>\s*<\/section>\s*\) : null\}/u,
+    home,
+    /const setup = noNumbers && canConfigure && onConnect \? onConnect : null;/u,
   );
   assert.equal(
-    overview.match(
-      /className="button primary icon-action connect-number-action"/gu,
-    )?.length,
+    home.match(/onClick=\{onConnect\}/gu)?.length,
     1,
-    "Overview renders at most one Connect number CTA without duplicating button names",
+    "Home renders at most one connect action",
   );
   assert.match(
     design,

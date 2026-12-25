@@ -76,18 +76,16 @@ test("Overview attention ignores a retained React streaming segment", async (t) 
   });
   t.after(() => browser.close());
   const page = await browser.newPage();
-  const needsText = getMessages("en")["tenant.overview.needsAttention"];
   await page.setContent(`
     <div data-application-ready="true">
-      <aside><details class="workspace-select"><summary>Switch workspace</summary></details></aside>
-      <main id="main-content" data-workspace-view-ready="overview">
-        <button class="metric">${needsText} <strong>1,234</strong></button>
-      </main>
+      <aside><details class="workspace-select"><summary>Switch workspace</summary></details>
+        <div class="notification-center"><button aria-label="1,234 notifications"></button></div></aside>
+      <main id="main-content" data-workspace-view-ready="overview"></main>
       <dialog open aria-label="Connection details"><button>Close</button></dialog>
     </div>
   `);
   await retainStreamingSegment(page, '[data-application-ready="true"]');
-  assert.equal(await readOverviewAttention(page, needsText), 1234);
+  assert.equal(await readOverviewAttention(page), 1234);
   const shell = page.locator('[data-application-ready="true"]');
   await expect(shell.locator(".workspace-select summary")).toHaveText(
     "Switch workspace",

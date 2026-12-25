@@ -24,189 +24,38 @@ import {
 const root = new URL("../", import.meta.url);
 const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
 
-test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
-  const app = await read("app/WasalXApp.tsx");
-  const overviewStart = app.indexOf("function Overview(");
-  const healthStart = app.indexOf("function Health(", overviewStart);
-  assert.ok(overviewStart > 0 && healthStart > overviewStart);
-  const overview = app.slice(overviewStart, healthStart);
-
-  // Recent deliveries shows Empty when there are no deliveries.
-  assert.match(
-    overview,
-    /\{data\.deliveries\.length \? \(\s*<DeliveryTable rows=\{data\.deliveries\.slice\(0, 4\)\} compact openCase=\{canReadCases \? \(ticket\) => navigate\("inbox", \{ ticket \}\) : undefined\} \/>\s*\) : \(\s*<Empty\s+title=\{t\("tenant\.deliveries\.empty\.title"\)\}\s+body=\{t\("tenant\.deliveries\.empty\.body"\)\}\s*\/>\s*\)\}/u,
+// Home and its notifications are rendered and checked for every role in home-overview.test.mjs.
+test("only roles that may set up or review get those parts of Home (#1311)", async () => {
+  const [app, connections, tenantUi] = await Promise.all(
+    ["app/WasalXApp.tsx", "app/Connections.tsx", "app/tenant-ui.tsx"].map(read),
   );
-
-  // Only owners and admins have connection:write for connection setup CTAs.
   assert.deepEqual(
     tenantRoles.filter((role) => can(role, "connection:write")),
     ["tenant_owner", "tenant_admin"],
   );
-  assert.match(app, /<Overview[\s\S]*?canConfigure=\{canConfigure\}/u);
-
-  // 0/0 connections uses a neutral setup state with a role-gated CTA.
-  assert.match(
-    overview,
-    /const noConnections = data\.connections\.length === 0;/u,
-  );
-  assert.match(
-    overview,
-    /<b className=\{noConnections \? "" : connectionIssues \|\| noneWorking \? "warning-text" : "positive"\}>/u,
-  );
-  assert.match(
-    overview,
-    /noConnections\s*\?\s*t\("tenant\.overview\.noNumbersConnected"\)/u,
-  );
-  assert.match(
-    overview,
-    /\{t\(noConnections && canConfigure \? "tenant\.overview\.openConnections" : "tenant\.actions\.viewAll"\)\}/u,
-  );
-  assert.match(
-    overview,
-    /\{noConnections \? \(\s*<div className="health-row">[\s\S]*?<span className="status status-neutral">[\s\S]*?\{t\("tenant\.overview\.noNumbersConnected"\)\}[\s\S]*?<button type="button" className="text-button" onClick=\{\(\) => navigate\("connections"\)\}>[\s\S]*?\{t\(canConfigure \? "tenant\.overview\.openConnections" : "tenant\.actions\.viewAll"\)\}/u,
-  );
-  assert.match(
-    overview,
-    /\{noConnections && canConfigure && onConnect \? \(\s*<section\s+className="panel recent connections-panel overview-setup-panel"[\s\S]*?t\("tenant\.connections\.connect"\)[\s\S]*?\) : null\}/u,
-    "Overview renders Connect number only in the 0/0 setup panel for configurators",
-  );
-  const systemHealthSection = overview.slice(
-    overview.indexOf('<section className="panel" id="system-health">'),
-  );
-  assert.doesNotMatch(
-    systemHealthSection,
-    /tenant\.connections\.connect/u,
-    "Overview system health keeps Open connections/View all without duplicating Connect number",
-  );
-  // Existing warning tones for length > 0 && working === 0 remain intact.
-  assert.match(
-    overview,
-    /const noneWorking = data\.connections\.length > 0 && working === 0;/u,
-  );
-  assert.match(overview, /warn=\{connectionIssues>0\|\|noneWorking\}/u);
-
-  // Sidebar health subtitle stays consistent when coreHealthy is false.
-  assert.match(
-    app,
-    /zammadState !== "WORKING"\s*\?\s*t\("tenant\.notifications\.caseAttentionBody"\)[\s\S]*?:\s*coreHealthy\s*\?\s*t\("tenant\.health\.allServicesReady"\)\s*:\s*t\("tenant\.health\.reviewSystemHealth"\)/u,
-  );
-});
-
-test("Overview pending delivery dedupe and attention (#1311)", async () => {
-  const [app, connectionsView, tenantUi] = await Promise.all(["app/WasalXApp.tsx", "app/Connections.tsx", "app/tenant-ui.tsx"].map(read));
-  const notificationsStart = app.indexOf("function NotificationCenter(");
-  const overviewStart = app.indexOf("function Overview(");
-  const healthStart = app.indexOf("function Health(", overviewStart);
-  const connectionsStart = connectionsView.indexOf("export function Connections(");
-  assert.ok(
-    notificationsStart > 0 &&
-      overviewStart > notificationsStart &&
-      healthStart > overviewStart &&
-      connectionsStart > 0,
-  );
-  const notifications = app.slice(notificationsStart, overviewStart);
-  const overview = app.slice(overviewStart, healthStart);
-  const connections = connectionsView.slice(connectionsStart);
-
-  // Oldest pending delivery appears once in System health only.
-  assert.equal(
-    app.match(/tenant\.overview\.oldestPendingDelivery/gu)?.length,
-    1,
-    "Oldest pending delivery must appear once on Overview",
-  );
-  assert.doesNotMatch(
-    app,
-    /tenant\.health\.oldestPending/u,
-    "Sidebar health footer must not repeat Oldest pending delivery",
-  );
-  assert.match(
-    overview,
-    /<Health name=\{t\("tenant\.overview\.inProgressDeliveries"\)\} value=\{formatNumber\(inProgressDeliveries, locale\)\} detail=\{t\("tenant\.status\.pendingSendingRetrying"\)\}\/>/u,
-  );
-  assert.match(
-    overview,
-    /<Health name=\{t\("tenant\.health\.pendingDeliveries"\)\} value=\{duration\(deliveryHealth\.queue_age_seconds, locale\)\} detail=\{t\("tenant\.overview\.oldestPendingDelivery"\)\} warn=\{Number\(deliveryHealth\.queue_age_seconds\?\?0\)>60\}\/>/u,
-  );
-
-  // Review workspace targets and review-queue items are gated on review:read.
-  assert.equal(can("agent", "review:read"), false);
   assert.deepEqual(
     tenantRoles.filter((role) => can(role, "review:read")),
     ["tenant_owner", "tenant_admin", "supervisor", "auditor"],
   );
+  const home = app.match(/<HomeOverview[\s\S]*?\/>/u)?.[0] ?? "";
+  assert.match(home, /onConnect=\{canConfigure \? \(\) => setConnectionModal\(true\) : undefined\}/u);
+  assert.match(home, /canConfigure=\{canConfigure\}/u);
+  assert.match(home, /canReadCases=\{can\(role, "ticket:read"\)\}/u);
+  assert.match(home, /canReadReview=\{canReadReview\}/u);
+  assert.match(home, /canManageTeam=\{canReadTeam && canManageTeam\}/u);
   assert.match(
     app,
-    /<NotificationCenter data=\{dashboardData\} navigate=\{navigate\} canReadReview=\{canReadReview\} \/>/u,
-  );
-  assert.match(app, /<Overview[\s\S]*?canReadReview=\{canReadReview\}/u);
-  assert.match(
-    notifications,
-    /target:\s*canReadReview && String\(delivery\.state\) === "OUTCOME_UNKNOWN"/u,
-  );
-  assert.match(
-    notifications,
-    /\.\.\.\(canReadReview\s*\?\s*\[\s*\.\.\.unmatchedReviews\(data\)\.map/u,
-  );
-  assert.match(
-    notifications,
-    /\.\.\.\(canReadReview && data\.reviewQueueAvailable === false/u,
+    /<NotificationCenter [^>]*data=\{dashboardData\} navigate=\{navigate\} canReadReview=\{canReadReview\}/u,
   );
 
-  // Working-but-not-ready connections reuse one reason helper in both views.
+  // Working-but-not-ready connections reuse one reason helper on Home and in the list.
   assert.match(
     tenantUi,
     /const connectionNotReadyReasonKey = \(row: RecordRow\) =>[\s\S]*?"tenant\.connection\.guidance\.metaRoutingRequired\.title"[\s\S]*?"tenant\.connection\.guidance\.metaRoutingHeld\.title"[\s\S]*?"tenant\.connections\.inboundNotVerified"/u,
   );
   assert.match(
-    overview,
-    /const notReadyWorking = state === "WORKING" && !connectionIsReady\(connection\);[\s\S]*?detail: t\(notReadyWorking \? connectionNotReadyReasonKey\(connection\) : statusKey\)/u,
-  );
-  assert.match(
     connections,
     /<small className="warning-text">\s*\{t\(connectionNotReadyReasonKey\(row\)\)\}\s*<\/small>/u,
-  );
-
-  // Inline attention breakdown links directly to affected views.
-  assert.match(
-    overview,
-    /<section className="panel recent" aria-labelledby="overview-attention-title">/u,
-  );
-  assert.match(
-    overview,
-    /onOpen: \(\) => navigate\("connections", \{ connection: String\(connection\.id\) \}\)/u,
-  );
-  assert.match(
-    overview,
-    /navigate\(\s*"deliveries",\s*canReadReview && review \? \{ workspace: "review", review \} : \{ delivery: String\(delivery\.id\) \},\s*\)/u,
-  );
-  assert.match(
-    overview,
-    /canReadReview && openUnmatchedReviews\.length > 0[\s\S]*?navigate\("deliveries", \{ workspace: "review", review: String\(review\.id\) \}\)/u,
-  );
-  assert.match(
-    overview,
-    /else if \(canReadReview && reviewIssues\) navigate\("deliveries", \{ workspace: "review" \}\);/u,
-  );
-  assert.match(overview, /if \(canManageTeam\) navigate\("team"\);/u);
-  assert.match(
-    overview,
-    /<div className="health-row" key=\{item\.id\}>[\s\S]*?<small className=\{item\.tone === "danger" \? "danger-text" : "warning-text"\}>[\s\S]*?<button type="button" className="text-button" onClick=\{item\.onOpen\}>/u,
-  );
-  const attentionStart = overview.indexOf("const attentionItems:");
-  const attentionEnd = overview.indexOf(
-    "const visibleAttentionItems =",
-    attentionStart,
-  );
-  assert.ok(attentionStart > 0 && attentionEnd > attentionStart);
-  const attentionBlock = overview.slice(attentionStart, attentionEnd);
-  assert.match(
-    attentionBlock,
-    /actionLabel:\s*t\("tenant\.overview\.attention\.viewConnection"\)/u,
-  );
-  assert.doesNotMatch(
-    attentionBlock,
-    /tenant\.setup\.actions\.view|tenant\.metaSignup\.view|tenant\.overview\.openConnections/u,
-    "Overview attention actions must not reuse setup or connections CTA keys",
   );
 });
 
@@ -252,75 +101,22 @@ test("Inbox recovery action and New ticket note (#1311)", async () => {
   );
 });
 
-test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
-  const app = await read("app/WasalXApp.tsx");
-  assert.match(
-    app,
-    /connectionIssues === 1\s*\?\s*"tenant\.overview\.requireAction\.one"\s*:\s*"tenant\.overview\.requireAction"/u,
-  );
-  assert.match(
-    app,
-    /connectionIssues === 1\s*\?\s*"tenant\.health\.requireRecovery\.one"\s*:\s*"tenant\.health\.requireRecovery"/u,
-  );
-
-  const en = createTranslator(englishTenantMessages);
-  const ar = createTranslator(arabicTenantMessages);
-
-  assert.equal(
-    en("tenant.overview.requireAction.one", { count: "1" }),
-    "1 requires action",
-  );
-  assert.equal(
-    en("tenant.overview.requireAction", { count: "2" }),
-    "2 require action",
-  );
-  assert.equal(
-    en("tenant.health.requireRecovery.one", { count: "1" }),
-    "1 requires recovery",
-  );
-  assert.equal(
-    en("tenant.health.requireRecovery", { count: "3" }),
-    "3 require recovery",
-  );
-  assert.equal(
-    en("tenant.overview.noNumbersConnected"),
-    "No numbers connected",
-  );
-  assert.equal(ar("tenant.overview.noNumbersConnected"), "لا توجد أرقام متصلة");
-  assert.equal(en("tenant.overview.openConnections"), "Open connections");
-  assert.equal(ar("tenant.overview.openConnections"), "فتح الاتصالات");
-  assert.equal(
-    en("tenant.health.reviewSystemHealth"),
-    "Review connection and delivery health",
-  );
-  assert.equal(
-    ar("tenant.health.reviewSystemHealth"),
-    "راجع سلامة الاتصالات وعمليات التسليم",
-  );
+test("Home actions stay distinct from the setup dialog in both languages (#1311, #1343)", () => {
+  const en = createTranslator(englishMessages);
+  const ar = createTranslator(arabicMessages);
   assert.equal(en("tenant.actions.openTeamAccess"), "Open Team & access");
   assert.equal(ar("tenant.actions.openTeamAccess"), "فتح الفريق والصلاحيات");
-  assert.equal(
-    en("tenant.overview.attention.viewConnection"),
-    "Inspect connection",
-  );
-  assert.equal(ar("tenant.overview.attention.viewConnection"), "فحص الاتصال");
-  assert.equal(
-    en("tenant.overview.attention.viewDelivery"),
-    "Inspect delivery",
-  );
-  assert.equal(ar("tenant.overview.attention.viewDelivery"), "فحص التسليم");
 
-  // Overview attention CTAs must stay distinct from setup-dialog and
-  // connections-navigation labels in both locales to avoid accessible-name
-  // collisions when onboarding opens over Overview (#1343).
-  const attentionActionKeys = [
-    "tenant.overview.attention.viewConnection",
-    "tenant.overview.attention.viewDelivery",
-    "tenant.overview.attention.openReviews",
+  // Setup can open over Home, so an accessible name there must not match one on Home.
+  const homeActions = [
+    "home.need.reconnect",
+    "home.need.openNumber",
+    "home.need.openMessage",
+    "home.need.openReview",
+    "home.need.openReviews",
     "tenant.actions.openTeamAccess",
-    "tenant.actions.viewDetails",
   ];
-  const conflictingOverviewKeys = [
+  const setupActions = [
     "tenant.setup.actions.view",
     "tenant.setup.actions.start",
     "tenant.setup.actions.continue",
@@ -328,53 +124,20 @@ test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
     "tenant.setup.actions.cancel",
     "tenant.setup.actions.close",
     "tenant.metaSignup.view",
-    "tenant.overview.openConnections",
   ];
-  const locales = [
-    { locale: "en", translate: en },
-    { locale: "ar", translate: ar },
-  ];
-  for (const { locale, translate } of locales) {
-    for (const attentionKey of attentionActionKeys) {
-      const attentionLabel = translate(attentionKey).toLowerCase();
-      for (const otherKey of conflictingOverviewKeys) {
-        const otherLabel = translate(otherKey).toLowerCase();
-        assert.equal(
-          attentionLabel.includes(otherLabel) ||
-            otherLabel.includes(attentionLabel),
-          false,
-          `${locale} ${attentionKey} must not collide with ${otherKey}`,
-        );
+  for (const translate of [en, ar])
+    for (const home of homeActions)
+      for (const setup of setupActions) {
+        const [one, other] = [home, setup].map((key) => translate(key).toLowerCase());
+        assert.equal(one.includes(other) || other.includes(one), false, `${home} must not collide with ${setup}`);
       }
-    }
-  }
 
-  const addedKeys = [
-    "tenant.actions.openTeamAccess",
-    "tenant.overview.requireAction.one",
-    "tenant.overview.noNumbersConnected",
-    "tenant.overview.openConnections",
-    "tenant.overview.inProgressDeliveries",
-    "tenant.overview.attention.title",
-    "tenant.overview.attention.description",
-    "tenant.overview.attention.viewConnection",
-    "tenant.overview.attention.viewDelivery",
-    "tenant.overview.attention.openReviews",
-    "tenant.overview.attention.more",
-    "tenant.overview.attention.more.one",
-    "tenant.health.allServicesReady",
-    "tenant.health.reviewSystemHealth",
-    "tenant.health.requireRecovery.one",
-    "tenant.inbox.newTicketAccessRequired",
-  ];
-  for (const key of addedKeys) {
-    assert.ok(englishTenantMessages[key], `Missing EN key: ${key}`);
-    assert.ok(arabicTenantMessages[key], `Missing AR key: ${key}`);
-    assert.doesNotMatch(
-      arabicTenantMessages[key],
-      /وصل إكس/u,
-      `Arabic product copy must use WasalX brand consistently (${key})`,
-    );
+  const homeKeys = Object.keys(englishMessages).filter((key) => key.startsWith("home."));
+  assert.ok(homeKeys.length > 50);
+  for (const key of [...homeKeys, "tenant.actions.openTeamAccess", "tenant.inbox.newTicketAccessRequired"]) {
+    assert.ok(englishMessages[key], `Missing EN key: ${key}`);
+    assert.ok(arabicMessages[key], `Missing AR key: ${key}`);
+    assert.doesNotMatch(arabicMessages[key], /وصل إكس/u, `Arabic copy uses the WasalX brand (${key})`);
   }
 });
 
@@ -585,18 +348,11 @@ test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347
 });
 
 test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)", async () => {
-  const [deliveries, app] = await Promise.all([
-    read("app/Deliveries.tsx"),
-    read("app/WasalXApp.tsx"),
-  ]);
+  const deliveries = await read("app/Deliveries.tsx");
   const arTenant = createTranslator(arabicTenantMessages);
   const arCases = createTranslator(arabicCaseMessages);
   const enCases = createTranslator(englishCaseMessages);
 
-  assert.equal(
-    arTenant("tenant.notifications.deliveryReview", { reference: "#32003" }),
-    "يحتاج التسليم \u2068#32003\u2069 إلى الانتباه",
-  );
   assert.equal(
     arTenant("tenant.deliveries.table.openCase", { reference: "#32003" }),
     "فتح الحالة \u2068#32003\u2069",
@@ -604,26 +360,6 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
   assert.equal(
     arCases("groups.ticketSaved", { number: "32003" }),
     "تم حفظ التذكرة \u2066#32003\u2069.",
-  );
-  assert.equal(
-    arTenant("tenant.notifications.deliveryReview", {
-      reference: arTenant("tenant.deliveries.table.noCase"),
-    }),
-    "يحتاج التسليم \u2068لا توجد حالة\u2069 إلى الانتباه",
-  );
-  assert.equal(
-    app.match(/t\("tenant\.notifications\.deliveryReview"/gu)?.length,
-    2,
-    "Overview Attention and NotificationCenter both use deliveryReview",
-  );
-
-  assert.equal(
-    arTenant("tenant.notifications.needReview.one", { count: "١" }),
-    "يحتاج عنصر واحد إلى المراجعة",
-  );
-  assert.doesNotMatch(
-    arabicTenantMessages["tenant.notifications.needReview.one"],
-    /عناصر/u,
   );
 
   assert.match(

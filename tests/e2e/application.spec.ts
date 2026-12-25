@@ -81,8 +81,9 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
 
   await navigationLink(page, "Home").click();
   if (role !== "agent") await expect(page).toHaveURL(/\/app$/u);
-  const workingConnections = page.getByRole("button", { name: /Working connections/u });
-  await expect(workingConnections).toContainText("1 / 2");
+  // Without live conversation numbers Home shows what the dashboard knows.
+  const workingConnections = page.locator("#main-content dl > div").filter({ hasText: "Numbers working" });
+  await expect(workingConnections).toContainText("1 of 2");
   let readinessRefreshes = 0;
   await page.route("**/api/dashboard", async (route) => {
     const response = await route.fetch();
@@ -105,11 +106,11 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   const dashboardRefresh = page.waitForResponse((response) => response.url().endsWith("/api/dashboard"));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await dashboardRefresh;
-  await expect(workingConnections).toContainText("1 / 2");
+  await expect(workingConnections).toContainText("1 of 2");
   const recoveredDashboardRefresh = page.waitForResponse((response) => response.url().endsWith("/api/dashboard"));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await recoveredDashboardRefresh;
-  await expect(workingConnections).toContainText("2 / 2");
+  await expect(workingConnections).toContainText("2 of 2");
   await expect(page).toHaveURL(role === "agent" ? /[?&]view=overview(?:&|$)/u : /^http:\/\/localhost:\d+\/app\/?$/u);
   await expect(page).toHaveTitle("Home · WasalX");
   await navigateToView(page, "connections");
@@ -331,7 +332,8 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expect(page).not.toHaveURL(/[?&]delivery=/u);
 
   await open(page);
-  await page.getByRole("button", { name: /Needs attention/u }).click();
+  await page.getByRole("region", { name: "Needs you" }).getByRole("listitem").filter({ hasText: "#10381" })
+    .getByRole("button", { name: "Open message" }).click();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$).*delivery=16000000-0000-4000-8000-000000000002/u);
   await expect(deliveryDialog.getByRole("heading", { name: "Message details" })).toBeVisible();
   await expectAxeClean(page);

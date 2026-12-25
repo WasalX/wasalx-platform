@@ -550,9 +550,9 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(navigationLink(page, "Channels").locator("em")).toHaveCount(
     0,
   );
-  await page.getByRole("button", { name: /operational notification/u }).click();
+  await page.getByRole("button", { name: /^\d+ notifications?$/u }).click();
   const notifications = page.getByRole("region", {
-    name: "Operational notifications",
+    name: "Notifications",
   });
   await expect(notifications).not.toContainText("Returns desk");
   await notifications
