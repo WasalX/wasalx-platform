@@ -1,0 +1,654 @@
+"use client";
+
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type { MessageDeliveryState } from "../../lib/conversations-contract";
+import { formatDateTime, formatInitials } from "../../lib/i18n/format";
+import { Avatar, Tag } from "../design-system/kit";
+import { useI18n, useRelativeClock } from "../I18nProvider";
+import { MarketingIcon, type IconName } from "../MarketingIcon";
+import type { MenuAction } from "./contracts";
+import type {
+  GroupDeliveryState,
+  GroupMessage,
+  GroupParticipant,
+  GroupTicket,
+} from "./group-types";
+import { MessageBubble } from "./MessageBubble";
+import { ThreadMarker } from "./ThreadMarker";
+
+/** The reactions that the server accepts for WhatsApp groups. */
+export const GROUP_REACTIONS = [
+  ["👍", "groups.reactionLike"],
+  ["❤️", "groups.reactionThanks"],
+  ["😂", "groupChat.reactionLaugh"],
+  ["😮", "groupChat.reactionSurprise"],
+  ["😢", "groupChat.reactionSad"],
+  ["🙏", "groupChat.reactionPray"],
+  ["✅", "groupChat.reactionDone"],
+] as const;
+
+export type ThreadItem = {
+  message: GroupMessage;
+  /** Set on the first message of each calendar day in the reader's zone. */
+  day: string | null;
+  isNew: boolean;
+  showAuthor: boolean;
+};
+
+const author = (message: GroupMessage) =>
+  `${message.from_me ? "team" : "customer"}:${message.sender_phone ?? ""}:${message.participant_name ?? ""}`;
+
+/** Oldest first, with one name for each run of messages and a divider for each day. */
+export function threadItems(
+  newestFirst: readonly GroupMessage[],
+  newFrom: string | null,
+  dayOf: (instant: string) => string,
+): ThreadItem[] {
+  let previous: GroupMessage | null = null;
+  let day: string | null = null;
+  return [...newestFirst].reverse().map((message) => {
+    const current = dayOf(message.provider_timestamp);
+    const newDay = current !== day;
+    const isNew = message.id === newFrom;
+    const showAuthor =
+      newDay || isNew || !previous || author(previous) !== author(message);
+    previous = message;
+    day = current;
+    return { message, day: newDay ? current : null, isNew, showAuthor };
+  });
+}
+
+/** The first of the last `unread` customer messages, or null when it is not loaded. */
+export function firstUnread(
+  newestFirst: readonly GroupMessage[],
+  unread: number,
+) {
+  if (unread < 1) return null;
+  return newestFirst.filter((item) => !item.from_me)[unread - 1]?.id ?? null;
+}
+
+export function bubbleDelivery(
+  state: GroupDeliveryState | null,
+): MessageDeliveryState | null {
+  switch (state) {
+    case null:
+      return null;
+    case "SENT":
+    case "DELIVERED":
+    case "READ":
+      return state;
+    case "FAILED_TERMINAL":
+      return "FAILED";
+    case "OUTCOME_UNKNOWN":
+      return "UNKNOWN";
+    // A paused or repeated delivery is still waiting; the text below says why.
+    default:
+      return "QUEUED";
+  }
+}
+
+/** Replaces the numeric tokens of WhatsApp mentions with the names that are known here. */
+export function mentionParts(
+  text: string,
+  people: readonly GroupParticipant[],
+): (string | GroupParticipant)[] {
+  const byToken = new Map(people.map((item) => [item.mention_token, item]));
+  const parts: (string | GroupParticipant)[] = [];
+  let from = 0;
+  for (const match of text.matchAll(/(?<![0-9])@([0-9]{1,24})(?![0-9])/gu)) {
+    const person = byToken.get(match[1]!);
+    if (!person) continue;
+    if (match.index > from) parts.push(text.slice(from, match.index));
+    parts.push(person);
+    from = match.index + match[0].length;
+  }
+  if (from < text.length) parts.push(text.slice(from));
+  return parts;
+}
+
+type GroupThreadProps = {
+  groupId: string;
+  messages: readonly GroupMessage[];
+  tickets: readonly GroupTicket[];
+  people: readonly GroupParticipant[];
+  newFrom: string | null;
+  highlighted: string | null;
+  /** Marks the newest customer message, which moves the read marker when it is on screen. */
+  latestRef: React.Ref<HTMLLIElement>;
+  canWrite: boolean;
+  /** Sending, reactions and case links are possible right now. */
+  ready: boolean;
+  writable: boolean;
+  reactions: boolean;
+  active: boolean;
+  headers: Record<string, string>;
+  accessDenied: (groupId?: string) => void;
+  onQuote: (message: GroupMessage) => void;
+  onReact: (message: GroupMessage, emoji: string | null) => void;
+  onOpenCase: (message: GroupMessage) => void;
+  onAddToCase: (message: GroupMessage) => void;
+  onRetry: (message: GroupMessage) => void;
+  onCopy: (message: GroupMessage) => void;
+  onShowMessage: (messageId: string) => void;
+  onShowCase: (number: string) => void;
+};
+
+export function GroupThread(props: GroupThreadProps) {
+  const { t, locale } = useI18n();
+  const clock = useRelativeClock();
+  const { messages, tickets, newFrom } = props;
+  const casesByMessage = useMemo(() => {
+    const result = new Map<string, GroupTicket[]>();
+    for (const ticket of tickets)
+      for (const link of ticket.links)
+        result.set(link.message_id, [
+          ...(result.get(link.message_id) ?? []),
+          ticket,
+        ]);
+    return result;
+  }, [tickets]);
+  const dayOf = (instant: string) =>
+    formatDateTime(instant, locale, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+  const today = dayOf(new Date(clock).toISOString());
+  const yesterday = dayOf(new Date(clock - 86_400_000).toISOString());
+  const latest = messages.find((item) => !item.from_me)?.id;
+  // One visible shortcut, on the newest request that has no case yet; every other message has it in its menu.
+  const suggested = messages.find(
+    (item) =>
+      !item.from_me &&
+      item.ticket_creatable &&
+      item.latest_mutation !== "REVOKED" &&
+      !casesByMessage.has(item.id),
+  )?.id;
+  return (
+    <ol className="wx-group-messages">
+      {threadItems(messages, newFrom, dayOf).map(
+        ({ message, day, isNew, showAuthor }) => (
+          <Fragment key={message.id}>
+            {day ? (
+              <li className="wx-group-marker">
+                <ThreadMarker kind="day">
+                  {day === today
+                    ? t("groupChat.today")
+                    : day === yesterday
+                      ? t("groupChat.yesterday")
+                      : day}
+                </ThreadMarker>
+              </li>
+            ) : null}
+            {isNew ? (
+              <li className="wx-group-marker" data-new-marker>
+                <ThreadMarker kind="new">{t("groupChat.new")}</ThreadMarker>
+              </li>
+            ) : null}
+            <GroupRow
+              {...props}
+              message={message}
+              showAuthor={showAuthor}
+              cases={casesByMessage.get(message.id) ?? []}
+              rowRef={message.id === latest ? props.latestRef : undefined}
+              suggestCase={message.id === suggested}
+            />
+          </Fragment>
+        ),
+      )}
+    </ol>
+  );
+}
+
+function GroupRow({
+  message,
+  showAuthor,
+  cases,
+  rowRef,
+  suggestCase,
+  ...props
+}: GroupThreadProps & {
+  message: GroupMessage;
+  showAuthor: boolean;
+  cases: readonly GroupTicket[];
+  rowRef?: React.Ref<HTMLLIElement>;
+  suggestCase: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const [reacting, setReacting] = useState(false);
+  const firstReaction = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (reacting) firstReaction.current?.focus();
+  }, [reacting]);
+  const removed = message.latest_mutation === "REVOKED";
+  const name =
+    message.participant_name ||
+    message.sender_phone ||
+    t(message.from_me ? "groups.yourTeam" : "groups.participant");
+  const text = removed
+    ? t("groups.revoked")
+    : message.message_text || (message.media_kind ? "" : t("groups.emptyText"));
+  const parts =
+    removed || !message.message_text
+      ? null
+      : mentionParts(message.message_text, props.people);
+  const content: ReactNode = !text ? null : !parts ? (
+    <i>{text}</i>
+  ) : parts.every((part) => typeof part === "string") ? (
+    text
+  ) : (
+    parts.map((part, index) =>
+      typeof part === "string" ? (
+        part
+      ) : (
+        <b key={index} className="wx-group-mention">
+          <bdi>@{part.name}</bdi>
+        </b>
+      ),
+    )
+  );
+  const failed = message.delivery_state === "FAILED_TERMINAL";
+  // The files of a failed message are gone, so only its text can be sent again.
+  const retryable =
+    failed &&
+    message.from_me &&
+    !removed &&
+    Boolean(message.message_text) &&
+    !message.media_kind;
+  const menu: MenuAction[] = [];
+  const action = (
+    id: string,
+    label: string,
+    icon: IconName,
+    disabled: boolean,
+    onSelect: () => void,
+  ) => menu.push({ id, label: t(label), icon, disabled, onSelect });
+  if (!removed && props.canWrite) {
+    if (message.quote_allowed)
+      action("quote", "groups.quoteReply", "reply", !props.writable, () =>
+        props.onQuote(message),
+      );
+    if (props.reactions)
+      action("react", "groups.react", "smile", !props.ready, () =>
+        setReacting(true),
+      );
+    if (message.ticket_creatable) {
+      action("create", "groups.createTicket", "cases", !props.ready, () =>
+        props.onOpenCase(message),
+      );
+      action("link", "groups.linkTicket", "link", !props.ready, () =>
+        props.onAddToCase(message),
+      );
+    }
+  }
+  if (!removed && message.message_text)
+    action("copy", "groupChat.copy", "copy", false, () =>
+      props.onCopy(message),
+    );
+  const deliveryNote =
+    message.delivery_state === "FAILED_RETRYABLE" ||
+    message.delivery_state === "BLOCKED" ||
+    message.delivery_state === "OUTCOME_UNKNOWN"
+      ? t(`groups.delivery.${message.delivery_state}`)
+      : null;
+  const footer: ReactNode[] = [];
+  if (message.quote_unavailable && !message.quoted_message)
+    footer.push(<small key="quote">{t("groups.quoteUnavailable")}</small>);
+  if (message.latest_mutation === "EDITED")
+    footer.push(<small key="edited">{t("groups.edited")}</small>);
+  if (message.reaction_active_emoji)
+    footer.push(
+      <span
+        key="reaction"
+        className="wx-group-reaction"
+        role="img"
+        aria-label={t("groups.reactionCurrent", {
+          emoji: message.reaction_active_emoji,
+        })}
+      >
+        {message.reaction_active_emoji}
+      </span>,
+    );
+  if (
+    message.reaction_delivery_state &&
+    !["SENT", "DELIVERED", "READ"].includes(message.reaction_delivery_state)
+  )
+    footer.push(
+      <small key="reaction-state">
+        {t("groups.reactionState", {
+          state: t(`groups.delivery.${message.reaction_delivery_state}`),
+        })}
+      </small>,
+    );
+  for (const item of cases)
+    footer.push(
+      <button
+        key={item.ticket_number}
+        type="button"
+        className="wx-group-case"
+        onClick={() => props.onShowCase(item.ticket_number)}
+      >
+        <Tag
+          filled
+          icon="cases"
+          hue={item.state_category === "OPEN" ? "sky" : "gray"}
+        >
+          <bdi dir="ltr">#{item.ticket_number}</bdi>{" "}
+          {t(`groups.ticketStatus.${item.state_category}`)}
+        </Tag>
+      </button>,
+    );
+  if (suggestCase && props.canWrite)
+    footer.push(
+      <button
+        key="open-case"
+        type="button"
+        className="wx-group-chip"
+        disabled={!props.ready}
+        onClick={() => props.onOpenCase(message)}
+      >
+        <MarketingIcon name="plus" />
+        {t("groups.createTicket")}
+      </button>,
+    );
+  if (failed)
+    footer.push(
+      <span key="failed" className="wx-group-failed">
+        <MarketingIcon name="alert" />
+        {t("groups.delivery.FAILED_TERMINAL")}
+        {retryable && props.canWrite ? (
+          <button
+            type="button"
+            className="wx-group-chip"
+            disabled={!props.writable}
+            onClick={() => props.onRetry(message)}
+          >
+            {t("groupChat.retry")}
+          </button>
+        ) : null}
+      </span>,
+    );
+  if (deliveryNote || message.delivery_hold_reason)
+    footer.push(
+      <small key="delivery">
+        {message.delivery_hold_reason ? t("groups.deliveryHeld") : deliveryNote}
+      </small>,
+    );
+  if (reacting)
+    footer.push(
+      <span
+        key="reactions"
+        role="group"
+        aria-label={t("groups.chooseReaction")}
+        className="wx-group-reactions"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          setReacting(false);
+        }}
+      >
+        {GROUP_REACTIONS.map(([emoji, label], index) => (
+          <button
+            key={emoji}
+            ref={index ? undefined : firstReaction}
+            type="button"
+            aria-label={t(label)}
+            title={t(label)}
+            aria-pressed={message.reaction_active_emoji === emoji}
+            disabled={!props.ready}
+            onClick={() => {
+              setReacting(false);
+              props.onReact(message, emoji);
+            }}
+          >
+            {emoji}
+          </button>
+        ))}
+        {message.reaction_active_emoji ? (
+          <button
+            type="button"
+            aria-label={t("groups.removeReaction")}
+            title={t("groups.removeReaction")}
+            disabled={!props.ready}
+            onClick={() => {
+              setReacting(false);
+              props.onReact(message, null);
+            }}
+          >
+            <MarketingIcon name="trash" />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label={t("groups.cancel")}
+          title={t("groups.cancel")}
+          onClick={() => setReacting(false)}
+        >
+          <MarketingIcon name="close" />
+        </button>
+      </span>,
+    );
+  const highlighted = props.highlighted === message.id;
+  const quoted = message.quoted_message;
+  return (
+    <li
+      id={`wx-group-message-${message.id}`}
+      tabIndex={-1}
+      ref={rowRef}
+      data-message-id={message.id}
+      data-team={message.from_me}
+      data-run={showAuthor ? "start" : undefined}
+      data-source-target={highlighted || undefined}
+    >
+      <MessageBubble
+        side={message.from_me ? "team" : "customer"}
+        author={name}
+        avatar={
+          message.from_me ? undefined : (
+            <Avatar
+              initials={formatInitials(name, locale)}
+              name={name}
+              size="small"
+            />
+          )
+        }
+        showAuthor={
+          showAuthor && (!message.from_me || Boolean(message.participant_name))
+        }
+        time={formatDateTime(message.provider_timestamp, locale, {
+          timeStyle: "short",
+        })}
+        delivery={bubbleDelivery(message.delivery_state)}
+        quote={
+          quoted
+            ? {
+                author: quoted.author,
+                text: quoted.text || t("groups.attachment"),
+                onOpen: () => props.onShowMessage(quoted.id),
+              }
+            : undefined
+        }
+        attachments={
+          props.active && !removed && message.media_available ? (
+            <GroupMedia
+              key={`${props.groupId}:${message.id}`}
+              groupId={props.groupId}
+              message={message}
+              headers={props.headers}
+              accessDenied={props.accessDenied}
+              visible={props.active}
+            />
+          ) : undefined
+        }
+        footer={footer.length ? footer : undefined}
+        menu={menu.length ? menu : undefined}
+        highlighted={highlighted}
+      >
+        {content}
+      </MessageBubble>
+    </li>
+  );
+}
+
+const mediaIcons = {
+  image: "camera",
+  video: "play",
+  audio: "play",
+  document: "file",
+} as const satisfies Record<string, IconName>;
+
+// Authorized binary response only; no native URLs, arbitrary URLs or autoplay.
+function GroupMedia({
+  groupId,
+  message,
+  headers,
+  accessDenied,
+  visible,
+}: {
+  groupId: string;
+  message: GroupMessage;
+  headers: Record<string, string>;
+  accessDenied: (groupId?: string) => void;
+  visible: boolean;
+}) {
+  const { t } = useI18n();
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const active = useRef(true);
+  const objectUrl = useRef<string | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const loaded = useRef<HTMLDivElement>(null);
+  // The load button goes away, so the keyboard continues on what it brought.
+  useEffect(() => {
+    if (url && document.activeElement === document.body)
+      loaded.current
+        ?.querySelector<HTMLElement>("audio, video, a")
+        ?.focus({ preventScroll: true });
+  }, [url]);
+  useEffect(() => {
+    active.current = visible;
+    return () => {
+      active.current = false;
+      controller.current?.abort();
+      if (objectUrl.current) {
+        URL.revokeObjectURL(objectUrl.current);
+        objectUrl.current = null;
+      }
+    };
+  }, [visible]);
+  const load = async () => {
+    if (busy || !visible) return;
+    const executionController = new AbortController();
+    controller.current = executionController;
+    const currentLoad = () =>
+      active.current &&
+      controller.current === executionController &&
+      !executionController.signal.aborted;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const response = await fetch("/api/inbox/group-media", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ group_id: groupId, message_id: message.id }),
+        signal: executionController.signal,
+      });
+      if (!currentLoad()) return;
+      if (response.status === 401 || response.status === 403) {
+        const failure = (await response.json().catch(() => null)) as {
+          code?: string;
+          group_id?: string;
+        } | null;
+        if (!currentLoad()) return;
+        accessDenied(
+          response.status === 403 &&
+            failure?.code === "GROUP_ACCESS_DENIED" &&
+            failure.group_id === groupId
+            ? groupId
+            : undefined,
+        );
+      }
+      if (!response.ok) throw new Error();
+      const blob = await response.blob();
+      if (!currentLoad()) return;
+      // Server must enforce safe response MIME and nosniff; documents always download.
+      objectUrl.current = URL.createObjectURL(blob);
+      setUrl(objectUrl.current);
+    } catch {
+      if (currentLoad()) setFailed(true);
+    } finally {
+      if (currentLoad()) setBusy(false);
+    }
+  };
+  const filename = message.media_filename || t("groups.attachment");
+  const image =
+    message.media_kind === "image" &&
+    /^image\/(png|jpeg|gif|webp)$/u.test(message.media_mime_type ?? "");
+  return (
+    <div ref={loaded} className="wx-group-media">
+      {!url ? (
+        <button
+          type="button"
+          className="wx-group-media-load"
+          disabled={busy}
+          onClick={() => void load()}
+        >
+          <MarketingIcon name={mediaIcons[message.media_kind ?? "document"]} />
+          <span>
+            {busy
+              ? t("groups.loading")
+              : message.media_kind && message.media_kind !== "document"
+                ? t(`groupChat.load.${message.media_kind}`)
+                : t("groups.loadMedia", { filename })}
+          </span>
+        </button>
+      ) : (
+        <>
+          {image ? (
+            // eslint-disable-next-line @next/next/no-img-element -- Authorized in-memory blob URLs cannot use the remote image optimizer.
+            <img src={url} alt={t("groups.imageAttachment")} />
+          ) : null}
+          {message.media_kind === "audio" ? (
+            // eslint-disable-next-line jsx-a11y/media-has-caption -- Customer-provided audio has no supplied transcript; the limitation is disclosed below.
+            <audio
+              controls
+              preload="metadata"
+              src={url}
+              aria-label={t("groups.audioAttachment")}
+            />
+          ) : null}
+          {message.media_kind === "video" ? (
+            // eslint-disable-next-line jsx-a11y/media-has-caption -- Customer-provided video has no supplied caption track; the limitation is disclosed below.
+            <video
+              controls
+              preload="metadata"
+              src={url}
+              aria-label={t("groups.videoAttachment")}
+            />
+          ) : null}
+          {message.media_kind === "video" || message.media_kind === "audio" ? (
+            <p>{t("groups.noTranscript")}</p>
+          ) : null}
+          <a
+            className="wx-group-download"
+            href={url}
+            download={message.media_filename || "attachment"}
+          >
+            <MarketingIcon name="file" />
+            <bdi>{t("groups.download", { filename })}</bdi>
+          </a>
+        </>
+      )}
+      {failed ? <p role="alert">{t("groups.mediaFailed")}</p> : null}
+    </div>
+  );
+}

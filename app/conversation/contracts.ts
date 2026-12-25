@@ -18,6 +18,8 @@ export type MessageBubbleProps = {
   /** Customer messages stand at the start; team, bot and notes at the end. */
   side: "customer" | "team" | "bot" | "note";
   author?: string;
+  /** Groups: the sender's small avatar. It keeps its space while showAuthor is false. */
+  avatar?: ReactNode;
   /** Shown only when the author changes. */
   showAuthor?: boolean;
   /** Email subject line and recipients, folded away by default. */
@@ -76,6 +78,10 @@ export type ComposerProps = {
   above?: ReactNode;
   /** Icon buttons: attach, saved replies, emoji, voice. */
   tools?: ReactNode;
+  /** One icon button that phones keep inside the text box, such as saved replies. */
+  quickTool?: ReactNode;
+  /** The record button: phones show it in place of Send while there is nothing to send. */
+  voiceTool?: ReactNode;
   /** Replaces the text field, for example while recording. */
   replacement?: ReactNode;
   inputRef?: Ref<HTMLTextAreaElement>;
