@@ -430,10 +430,7 @@ test(
 
       await page.setViewportSize({ width: 390, height: 844 });
       // On a phone, Channels shows its own button in place of the account button, so people go Home first.
-      await page
-        .getByRole("navigation", { name: "Main navigation" })
-        .getByRole("link", { name: /^Home/u })
-        .click();
+      await openPlace(page, /^Home/u);
       await openAccountPage(page);
       const shell = page.locator('[data-application-ready="true"]');
       const workspaceSwitcher = shell.locator(".workspace-switcher");
@@ -473,6 +470,7 @@ test(
       assert.equal(workspaceGeometry.scrollWidth, workspaceGeometry.viewport);
       await page.keyboard.press("Tab");
       await page.keyboard.press("Enter");
+      await openPlace(page, /^Channels/u);
       await assertWorkspace(
         page,
         "Tenant Beta",
@@ -496,6 +494,18 @@ test(
           `${portalOrigin}/app?view=connections&connection=${connectionA}`,
         ),
       );
+      const foreignDetail = page.getByRole("dialog", {
+        name: "Number details",
+      });
+      await foreignDetail.getByRole("alert").waitFor();
+      assert.equal(
+        await page.getByText("ALPHA-ONLY-CONNECTION", { exact: true }).count(),
+        0,
+      );
+      await foreignDetail
+        .getByRole("button", { name: "Close number details" })
+        .click();
+      await foreignDetail.waitFor({ state: "detached" });
       await assertWorkspace(
         page,
         "Tenant Beta",
@@ -547,15 +557,9 @@ test(
         ).status(),
         200,
       );
-      const foreignDetail = page.getByRole("dialog", {
-        name: "Number details",
-      });
-      await foreignDetail.getByRole("alert").waitFor();
-      await foreignDetail
-        .getByRole("button", { name: "Close number details" })
-        .click();
-      await foreignDetail.waitFor({ state: "detached" });
 
+      await openPlace(page, /^Home/u);
+      await openAccountPage(page);
       const authorizationCount = resources.identity.authorizations.length;
       const providerSession =
         resources.identity.authorizations.at(-1).sessionId;
@@ -851,6 +855,7 @@ async function assertWorkspace(page, workspace, visible, hidden) {
     connections.getByText(visible, { exact: true }).first().waitFor(),
   );
   assert.equal(await page.getByText(hidden, { exact: true }).count(), 0);
+  await openPlace(page, /^Home/u);
   await openAccountPage(page);
   const identity = page.locator(
     '[data-application-ready="true"] .workspace-identity',
@@ -859,7 +864,16 @@ async function assertWorkspace(page, workspace, visible, hidden) {
     identity.getByText(workspace, { exact: true }).waitFor(),
   );
   await page.goBack();
+  await openPlace(page, /^Channels/u);
+  await waitForTenantView(page, "connections");
   await connections.getByText(visible, { exact: true }).first().waitFor();
+}
+
+async function openPlace(page, name) {
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name })
+    .click();
 }
 
 async function portalSession(context, redis, origin) {
