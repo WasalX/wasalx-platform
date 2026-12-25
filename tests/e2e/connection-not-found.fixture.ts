@@ -9,7 +9,8 @@ import { waitForTenantView } from "./tenant-view-ready";
 // loading line and no retry, whether it is unknown or belongs to another workspace.
 // A loaded connection that turns not-found on a later refresh moves focus to the
 // not-found heading and drops its unsaved drafts, so closing never asks to discard them.
-// Runs in the tenant_admin shard at desktop and 390 px.
+// Runs in the tenant_admin shard at desktop and 390 px. The draft journey needs a role
+// that may change settings, so it alone runs as tenant_owner.
 
 const returnsConnectionId = "12000000-0000-4000-8000-000000000002";
 const unknownConnectionId = "12000000-0000-4000-8000-0000000014a6";
@@ -22,6 +23,11 @@ export function registerConnectionNotFoundJourneys(
   expectFailure: (page: Page, path: string, status: number) => void,
 ) {
   if (role !== "tenant_admin" && role !== "tenant_owner") return;
+  // Register each journey for its one role; a skipped case would still cost shard time.
+  const only = (owner: string): typeof test =>
+    role === owner ? test : ((() => undefined) as unknown as typeof test);
+  const adminTest = only("tenant_admin");
+  const ownerTest = only("tenant_owner");
   const t = createTranslator(getMessages(locale));
 
   async function openConnectionLink(page: Page, id: string) {
@@ -149,7 +155,7 @@ export function registerConnectionNotFoundJourneys(
     ).toHaveCount(0);
   }
 
-  test("an unknown or other-workspace connection shows one not-found state without loading or retry", async ({
+  adminTest("an unknown or other-workspace connection shows one not-found state without loading or retry", async ({
     page,
   }) => {
     // The fixture portal answers an unknown ID with 404. Another workspace's connection
@@ -230,7 +236,7 @@ export function registerConnectionNotFoundJourneys(
     await expect(dialog).not.toContainText("PRIVATE_TEST_SENTINEL");
   });
 
-  test("a transient connection load failure keeps retry and drops the loading line", async ({
+  adminTest("a transient connection load failure keeps retry and drops the loading line", async ({
     page,
   }) => {
     let requests = 0;
@@ -273,7 +279,7 @@ export function registerConnectionNotFoundJourneys(
     ).toBeVisible();
   });
 
-  test("a loaded connection that turns not-found on a focus refresh moves focus to the not-found heading", async ({
+  adminTest("a loaded connection that turns not-found on a focus refresh moves focus to the not-found heading", async ({
     page,
   }) => {
     const connection = await routeRemovableConnection(page);
@@ -305,7 +311,7 @@ export function registerConnectionNotFoundJourneys(
   });
 
   // Only a role that may change settings can leave this draft unfinished.
-  if (role === "tenant_owner") test("a post-action refresh that answers 404 drops unsaved drafts and closes without a discard prompt", async ({
+  ownerTest("a post-action refresh that answers 404 drops unsaved drafts and closes without a discard prompt", async ({
     page,
   }) => {
     const connection = await routeRemovableConnection(page);
@@ -353,7 +359,7 @@ export function registerConnectionNotFoundJourneys(
     await expectFocusOn(page, rowAction);
   });
 
-  test("retrying a failed connection load keeps focus in the dialog", async ({
+  adminTest("retrying a failed connection load keeps focus in the dialog", async ({
     page,
   }) => {
     await page.route(

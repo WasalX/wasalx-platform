@@ -786,12 +786,14 @@ concurrentTest(
     // An empty list is a source-reading helper that only unit tests import: the
     // checks job maps it and no lane runs it. A new helper must be added here.
     const helperLanes = {
+      "tests/helpers/account-page.mjs": ["integration"],
       "tests/helpers/admin-bridge-fixture.mjs": [
         "integration",
         "application-e2e",
         "storybook",
       ],
       "tests/helpers/axe.ts": ["application-e2e"],
+      "tests/helpers/bots-source.mjs": [],
       "tests/helpers/browser-readiness.mjs": [
         "integration",
         "application-e2e",
@@ -800,7 +802,9 @@ concurrentTest(
         "zammad",
       ],
       "tests/helpers/css-source.mjs": [],
+      "tests/helpers/customers-source.mjs": [],
       "tests/helpers/meta-simulation-fixture.mjs": ["integration", "zammad"],
+      "tests/helpers/number-sections.ts": ["application-e2e"],
       "tests/helpers/operator-input-fixtures.mjs": [
         "integration",
         "zammad",

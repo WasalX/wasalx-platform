@@ -17,6 +17,7 @@ import { can } from "../services/control-api/dist/rbac.js";
 const migration = await readFile(new URL("../services/control-api/migrations/0019_tenant_administration.sql", import.meta.url), "utf8");
 const app = await readTenantPortalSource();
 const tenantMessages = await readFile(new URL("../lib/i18n/messages/en/tenant.ts", import.meta.url), "utf8");
+const invitationMessages = await readFile(new URL("../lib/i18n/messages/en/invitation.ts", import.meta.url), "utf8");
 const styles = canonicalCss(await readFile(new URL("../app/globals.css", import.meta.url), "utf8"));
 const settingsRoute = await readFile(new URL("../app/api/settings/route.ts", import.meta.url), "utf8");
 const teamRoute = await readFile(new URL("../app/api/team/route.ts", import.meta.url), "utf8");
@@ -214,9 +215,9 @@ test("the Team invite form checks the control API's own invitation rule", async 
   assert.match(app, /from "\.\.\/packages\/core\/src\/operator-field-rules\.ts"/u);
   assert.match(app, /invitationEmailValid\(email\)/u);
   assert.match(app, /invitationExpiryValid\(expires\)/u);
-  assert.match(app, /code==="INVITATION_EXPIRY_INVALID"\?"expiry"/u);
+  assert.match(app, /code\s*===\s*"INVITATION_EXPIRY_INVALID"\s*\?\s*"expiry"/u);
   assert.match(app, /invitationDisplayNameProblem\(displayName\)/u);
-  assert.match(app, /code==="INVITATION_DISPLAY_NAME_INVALID"\?"name"/u);
+  assert.match(app, /code\s*===\s*"INVITATION_DISPLAY_NAME_INVALID"\s*\?\s*"name"/u);
 });
 
 test("resend and revoke never mutate an invitation while any delivery is sending", async () => {
@@ -457,25 +458,29 @@ test("member mutations prevent self-lockout and removal of the last active owner
 
 test("portal tenant administration has full states, recovery, accessibility, and no-store BFFs", async () => {
   for (const key of [
-    "tenant.navigation.team", "tenant.settings.errors.unavailable", "tenant.settings.actions.reload",
+    "shell.settings.people", "tenant.settings.errors.unavailable", "tenant.settings.actions.reload",
     "tenant.settings.actions.discard", "tenant.settings.identity.enforceTitle", "tenant.settings.security.pendingTitle",
-    "tenant.team.invite.title", "tenant.team.member.removeTitle", "tenant.team.protected", "tenant.settings.readOnly.title",
+    "tenant.team.invite.title", "tenant.team.member.removeTitle", "people.member.self", "tenant.settings.readOnly.title",
     "tenant.settings.general.disclosureHelp",
   ]) assert.match(app, new RegExp(key.replaceAll(".", "\\.")));
   for (const evidence of ["workspace-disclosure", "sso-provider", "session-timeout", "beforeunload"])
     assert.match(app, new RegExp(evidence));
   for (const copy of [
     "Team & access", "Settings unavailable", "Everyone must use it",
-    "Invite a team member", "Saving different text creates a new disclosure version",
+    "Invite someone", "Saving different text creates a new disclosure version",
     "Activating a group alone never sends it",
   ]) assert.match(tenantMessages, new RegExp(copy));
-  assert.match(app, /tenant\.team\.invitations\.body/);
-  assert.match(app, /resendText!=="RESEND"/);
+  // Nobody changes their own role or access, and an administrator never opens an owner.
+  assert.match(app, /disabled=\{member\.is_current_user\}\s*id="member-role"/);
+  assert.equal(app.match(/disabled=\{member\.is_current_user \|\| saving\}/g)?.length, 3);
+  assert.match(app, /role === "tenant_admin" && personRole === "tenant_owner"/);
+  assert.match(app, /ownerOnly\(member\.role\)/);
+  assert.match(app, /disabled=\{resendText !== "RESEND"\}/);
   assert.match(app, /confirmUnknownDelivery/);
   assert.match(app, /delivery_state === "SENDING"/);
   assert.doesNotMatch(app, /EMAIL_PROVIDER_(?:SMTP_OUTCOME|RECEIPT_PERSISTENCE)_UNKNOWN/);
   assert.match(tenantMessages, /previous email may already be in the destination mailbox/);
-  assert.match(tenantMessages, /Invitation links are single-use/);
+  assert.match(invitationMessages, /This invitation has expired or was already used/);
   assert.match(styles, /\.team-summary/);
   assert.match(styles, /\.settings-feedback\.error/);
   assert.match(styles, /@media\(max-width:760px\).*\.team-summary/s);

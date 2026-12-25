@@ -1404,7 +1404,7 @@ test("bot operator forms expose bounded actions and catalog-backed handoff teams
   assert.match(source,/maxLength=\{1024\}[\s\S]*bot\.node\.options/);
   assert.match(source,/maxLength=\{2000\}/);
   assert.match(source,/fetch\("\/api\/zammad\/routing-catalogs"/);
-  assert.match(source,/supportTeams\.map\(\(team\) => <option/);
+  assert.match(source,/supportTeams\.map\(\(team\) => \(\s*<option key=\{team\.id\} value=\{team\.id\}>/);
   assert.doesNotMatch(source,/useState\("2"\)/);
 });
 

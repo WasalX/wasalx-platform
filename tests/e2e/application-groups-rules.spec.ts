@@ -146,8 +146,9 @@ if (role === "tenant_owner") {
   },
 );
 
-(role === "tenant_owner" ? test : test.skip)(
-  "owner edits a rule only after trying it, and publishing still asks first",
+// Owners and admins hold the same rule permission; the admin shards have room for this journey.
+if (role === "tenant_admin") test(
+  "admin edits a rule only after trying it, and publishing still asks first",
   async ({ page }, testInfo) => {
     test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
     const drafts: Array<{ key: string; body: string }> = [];

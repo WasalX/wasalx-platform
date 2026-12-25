@@ -1,3 +1,4 @@
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { openNumberSections } from "../helpers/number-sections";
 import { expect, test, type Page } from "@playwright/test";
 import type { MetaGroupsCapability } from "../../lib/control-plane-data";
@@ -50,8 +51,7 @@ export function registerConnectionAccessJourneys(
       await expect(
         summary.getByText(t("number.needsAttention"), { exact: true }),
       ).toBeVisible();
-      await summary.focus();
-      await page.keyboard.press("Enter");
+      await pressWhenReady(summary, "Enter");
       await expect(metaGroups(page).getByRole("alert")).toBeVisible();
       await expect(
         summary.getByText(t("number.needsAttention"), { exact: true }),

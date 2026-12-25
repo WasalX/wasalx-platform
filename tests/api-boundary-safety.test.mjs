@@ -72,7 +72,7 @@ test("group mutations are revision fenced, immutable, and reject missing keys", 
   const governance = await read("services/control-api/src/rule-governance.service.ts");
   assert.match(governance,/UPDATE group_bindings[\s\S]*revision=revision\+1[\s\S]*RETURNING id,revision[\s\S]*app\.record_group_binding_version/u);
   assert.match(drawer,/bindingSaveIntent\.current\?\.fingerprint/u);
-  assert.match(drawer,/expectedRevision:Number\(detail\?\.binding_revision\?\?0\)/u);
+  assert.match(drawer,/expectedRevision:\s*Number\(detail\?\.binding_revision\s*\?\?\s*0\)/u);
   assert.match(bindingRoute,/request\.headers\.get\("idempotency-key"\)[\s\S]*status:400/u);
   for(const source of [workspaceSettings,workspaceGroup,grants,revoke]){
     assert.match(source,/request\.headers\.get\("idempotency-key"\)/u);

@@ -49,8 +49,10 @@ test("audit filtering searches only the role-safe presentation already shown on 
   const source = readTenantPortalSource();
   assert.match(source, /const filteredEntries = normalizedQuery\s*\? entries\.filter\(\(row\) => Object\.values\(presentation\(row\)\)/u);
   assert.match(source, /<Toolbar query=\{query\} setQuery=\{setQuery\} placeholder=\{t\("tenant\.audit\.search"\)\}>/u);
-  assert.match(source, /filteredEntries\.map\(\(row\) =>/u);
-  assert.match(source, /!filteredEntries\.length \? <Empty title=\{t\(entries\.length \? "tenant\.audit\.noMatchesTitle" : "tenant\.audit\.emptyTitle"\)/u);
+  // The filtered entries, and only they, become the day groups whose rows show that same presentation.
+  assert.match(source, /for \(const row of filteredEntries\) \{[\s\S]{0,240}days\.push\(\{ day, rows: \[row\] \}\)/u);
+  assert.match(source, /days\.map\(\(\{ day, rows: dayRows \}\) =>[\s\S]*?dayRows\.map\(\(row\) => \{\s*const entry = presentation\(row\);/u);
+  assert.match(source, /filteredEntries\.length \? <Card[\s\S]*? : <Card><EmptyNote icon="list" title=\{t\(entries\.length \? "tenant\.audit\.noMatchesTitle" : "tenant\.audit\.emptyTitle"\)/u);
 });
 
 test("platform console copy names a provider only on its figures and never an internal component", async () => {

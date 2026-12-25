@@ -21,7 +21,7 @@ export async function selectWorkflowVersion(page,origin,{familyId,version}){
 // The panel beside the canvas shows one step at a time.
 export async function openWorkflowStep(page,id){
  const fields=page.locator('#bot-node-'+id);if(await fields.count())return;
- await page.locator('.react-flow__node[data-id="'+id+'"]').press('Enter');await fields.waitFor();
+ const step=page.locator('.react-flow__node[data-id="'+id+'"]');await step.focus();await step.click({trial:true});await step.press('Enter');await fields.waitFor();
 }
 const ownerViewRoles=new Set(['tenant_owner','tenant_admin']),restrictedViewRoles=new Set(['agent','supervisor','auditor']),waveOrder=['tenant_admin','supervisor','auditor'];
 // Observe only allocated desktop contexts; without stage checks the existing owner/agent pair is the allocation.

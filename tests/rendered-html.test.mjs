@@ -60,8 +60,13 @@ test("server-renders the WasalX operational portal", async () => {
   assert.match(html, /<h1[^>]*>Home<\/h1>/);
   assert.match(html, /Northstar Logistics/);
   assert.match(html, /href="\/app\?view=library"/);
-  assert.match(html, /aria-label="Home, \d+ needs? attention"/);
-  assert.match(html, /Case workspace needs attention/);
+  // Home counts what needs a person in the navigation and lists the first of it in words.
+  const [, attention] = html.match(/aria-label="Home, (\d+) needs? attention"/) ?? [];
+  assert.ok(Number(attention) > 3, "the fixture has more to do than Home lists at first");
+  assert.match(html, new RegExp(`See all (?:<!-- -->)?${attention}\\b`, "u"));
+  assert.match(html, /Returns desk\u2069 is disconnected/u);
+  assert.match(html, /Was this reply sent\?/);
+  assert.match(html, /A reply was not sent/);
   assert.doesNotMatch(html, /Your site is taking shape|react-loading-skeleton/);
 });
 

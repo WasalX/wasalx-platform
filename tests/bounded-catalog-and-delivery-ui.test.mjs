@@ -95,7 +95,7 @@ test("delivery rows and details render only projected hold metadata", async () =
 
 test("each delivery note shares its status tag's color (#819)", async () => {
   const [ui, status, css] = await Promise.all([
-    source("app/tenant-ui.tsx"),
+    source("app/DeliveryTable.tsx"),
     source("app/MessageStatus.tsx"),
     source("app/Deliveries.module.css"),
   ]);

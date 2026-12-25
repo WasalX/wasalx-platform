@@ -1,5 +1,5 @@
 // Component UI proof with synthetic requests/devices only. No provider or backend acceptance.
-import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
@@ -683,14 +683,13 @@ try {
           await expect(groupB).toHaveCSS("outline-offset", "-2px");
         } else await expect(groupB).toBeHidden();
         // The chat fills its frame, the composer stays on screen, and every message keeps its actions within reach.
-        const frame = await group().boundingBox(), send = await group().locator("#wx-group-message").boundingBox();
+        const frame = await readyBoundingBox(group()), send = await readyBoundingBox(group().locator("#wx-group-message"));
         assert.ok(send.y >= 0 && send.y + send.height <= height, `${locale}:${theme}:${name}: the text field is on screen: ${JSON.stringify(send)}`);
         if (width <= 760) assert.ok(Math.abs(frame.height - height) <= 1 && Math.abs(frame.width - width) <= 1,
           `${locale}:${theme}:${name}: the open chat fills a phone: ${JSON.stringify(frame)}`);
         const triggers = group().getByRole("button", { name: t("conversationPieces.message.actions"), exact: true });
         assert.equal(await triggers.count(), await group().locator("[data-message-id]").count(), `${locale}:${theme}:${name}: every message has actions`);
-        await triggers.first().focus();
-        await page.keyboard.press("Enter");
+        await pressWhenReady(triggers.first(), "Enter");
         const actions = page.getByRole("menu", { name: t("conversationPieces.message.actions"), exact: true });
         for (const key of ["groups.quoteReply", "groups.react", "groups.createTicket", "groups.linkTicket"])
           await expect(actions.getByRole("menuitem", { name: t(key), exact: true })).toBeInViewport();
@@ -770,7 +769,7 @@ try {
   const rows = page.locator("[data-conversation]");
   await expect(rows).toHaveCount(3);
   for (const row of await rows.all())
-    assert.ok((await row.boundingBox()).height >= 44, "each conversation is a full touch target");
+    assert.ok((await readyBoundingBox(row)).height >= 44, "each conversation is a full touch target");
   await rows.filter({ hasText: "Customers A" }).click();
   await expect(page.locator(".wx-group h2")).toHaveText("Customers A");
   await expect(page.locator("#wx-group-message")).toHaveCount(0);
