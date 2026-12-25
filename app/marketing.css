@@ -102,7 +102,6 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 .inbox-row-copy { display: grid; gap: 0; min-inline-size: 0; }
 .inbox-row-copy strong { font-size: var(--wx-font-size-3); }
 .inbox-row-copy small { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wx-space-2); font-size: var(--wx-font-size-1); color: var(--muted); }
-.inbox-owner { font-weight: var(--wx-weight-medium); }
 .inbox-upcoming { margin-block-start: var(--wx-space-3); padding: var(--wx-space-3) var(--wx-space-4); border-block-start: 1px solid var(--border); font-size: var(--wx-font-size-1); color: var(--muted); }
 .inbox-upcoming ul { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--wx-space-4); padding: 0; margin: var(--wx-space-2) 0 0; }
 .inbox-upcoming li { display: flex; align-items: center; gap: var(--wx-space-2); }
@@ -128,8 +127,6 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 .marketing-inbox .inbox-assignment .inbox-avatar { inline-size: 1.25rem; block-size: 1.25rem; font-size: var(--wx-font-size-1); }
 .marketing-inbox .inbox-assignment[data-assigned="true"] strong { color: var(--text); }
 .inbox-avatar { display: inline-grid; flex: none; inline-size: 1.75rem; block-size: 1.75rem; place-items: center; border-radius: 50%; background: var(--accent-wash); color: var(--accent); font-size: var(--wx-font-size-1); font-weight: var(--wx-weight-semibold); }
-.inbox-avatar-customer { background: color-mix(in srgb, var(--success) 12%, var(--surface)); color: var(--success); }
-.inbox-avatar-mona { background: var(--surface-2); color: var(--text); }
 .inbox-messages { display: flex; flex: 1; flex-direction: column; gap: var(--wx-space-2); padding: var(--wx-space-3) var(--wx-space-6) var(--wx-space-4); min-block-size: 13rem; }
 .inbox-message { display: flex; align-items: flex-start; gap: var(--wx-space-2); font-size: var(--wx-font-size-2); }
 .inbox-message strong { font-size: var(--wx-font-size-1); }
@@ -158,12 +155,8 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 .inbox-original { padding-block: var(--wx-space-1); }
 .inbox-original[data-highlighted="true"] .inbox-bubble { outline: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .inbox-trigger button { display: inline-flex; align-items: center; gap: var(--wx-space-1); min-block-size: 2.75rem; padding: var(--wx-space-1) var(--wx-space-2); border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent); border-radius: var(--wx-radius-control); background: var(--accent-wash); color: var(--accent); font: inherit; font-weight: var(--wx-weight-semibold); }
-.inbox-reply-slot { display: flex; align-items: end; justify-content: end; min-block-size: 4.5rem; margin-block-start: auto; }
 .inbox-message-outbound { align-self: flex-end; max-inline-size: 90%; text-align: end; }
 .inbox-message-outbound svg { inline-size: 1rem; block-size: 1rem; }
-.inbox-typing { display: flex; align-items: center; gap: var(--wx-space-1); color: var(--muted); font-size: var(--wx-font-size-1); }
-.inbox-typing > span { margin-inline-end: var(--wx-space-2); }
-.inbox-typing i { inline-size: .3rem; block-size: .3rem; border-radius: 50%; background: var(--accent); }
 .inbox-composer { display: flex; align-items: center; gap: var(--wx-space-3); padding: var(--wx-space-3) var(--wx-space-4); border-block-start: 1px solid var(--border); }
 .inbox-composer > span { flex: 1; color: var(--muted); font-size: var(--wx-font-size-2); padding-inline: var(--wx-space-2); }
 .inbox-composer .wx-button { font-size: var(--wx-font-size-2); white-space: nowrap; }
@@ -258,7 +251,6 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 [dir="rtl"] .marketing-shell h2 { letter-spacing: 0; line-height: 1.5; }
 .marketing-shell ::selection { background: var(--accent-wash); color: var(--text); }
 @keyframes reply-enter { from { opacity: .5; transform: translateY(.4rem); } to { opacity: 1; transform: none; } }
-@keyframes typing-dot { 50% { transform: translateY(-3px); opacity: .4; } }
 @keyframes cursor-blink { 50% { opacity: 0; } }
 [data-motion="on"] .marketing-caret[data-running="true"] { animation: cursor-blink 1s step-end infinite; }
 [data-motion="on"] .marketing-inbox[data-running="true"] .inbox-message,
@@ -266,9 +258,6 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 [data-motion="on"] .marketing-group-example[data-visible] .inbox-message-outbound { animation-delay: 800ms; }
 [data-motion="on"] .marketing-inbox[data-running="true"] .inbox-message-followup { animation-delay: 350ms; }
 [data-motion="on"] .marketing-inbox[data-running="true"] .inbox-trigger[data-created="true"] strong { animation: reply-enter 400ms var(--wx-ease-enter) both; }
-[data-motion="on"] .marketing-inbox[data-running="true"] .inbox-typing i { animation: typing-dot 900ms ease-in-out infinite; }
-[data-motion="on"] .marketing-inbox[data-running="true"] .inbox-typing i:nth-of-type(2) { animation-delay: 150ms; }
-[data-motion="on"] .marketing-inbox[data-running="true"] .inbox-typing i:nth-of-type(3) { animation-delay: 300ms; }
 [data-motion="on"] .marketing-email-example[data-visible] .inbox-status { animation: reply-enter 600ms 400ms var(--wx-ease-enter) both; }
 
 .inbox-toolbar { display: flex; gap: var(--wx-space-1); padding: var(--wx-space-1) var(--wx-space-2); border-block-end: 1px solid var(--border); }

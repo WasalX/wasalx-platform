@@ -251,6 +251,8 @@ export async function getDashboardData() {
       enabled: Boolean(rule.enabled),
       matchCount: Number(rule.match_count ?? set.matched_reference_count ?? 0),
       version: Number(set.version),
+      ruleSetId: String(set.id),
+      ruleSetName: String(set.name),
     })),
   );
   return {
@@ -324,11 +326,6 @@ function normalizeAuditRows(rows: Row[]) {
     detail: row.action,
     target: row.target_id,
   }));
-}
-
-export async function restartConnection(id: string, actor: string, idempotencyKey?:string) {
-  void actor;
-  return connectionLifecycle(id, "restart", idempotencyKey);
 }
 
 export async function getConnectionDetail(id: string) {

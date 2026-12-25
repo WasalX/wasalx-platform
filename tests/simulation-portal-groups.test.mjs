@@ -31,7 +31,7 @@ class ActionPage extends EventEmitter{
 }
 
 class TicketPage extends ActionPage{
- constructor({receipt=intent=>({state:'APPLIED',operation_id:intent.operation_id,ticket_id:intent.ticket_id}),openedTicketId='52',intentTicketId='52',lost=false}={}){super();Object.assign(this,{receipt,openedTicketId,intentTicketId,lost,stateId:2,writes:[],category:'OPEN',selectedState:'2',currentUrl:origin+'/app',savedNotices:0});}
+ constructor({receipt=intent=>({state:'APPLIED',operation_id:intent.operation_id,ticket_id:intent.ticket_id}),openedTicketId='52',intentTicketId='52',lost=false}={}){super();Object.assign(this,{receipt,openedTicketId,intentTicketId,lost,stateId:2,writes:[],selectedState:'2',currentUrl:origin+'/app',savedNotices:0});}
  url(){return this.currentUrl;}
  async goto(url){this.currentUrl=url;}
  async reload(){}
@@ -39,8 +39,8 @@ class TicketPage extends ActionPage{
  viewportSize(){return{width:1440,height:1000};}
  locator(selector){return this.control(selector);}
  getByRole(role,options){return this.control(role,options);}
-  control(kind,options={}){return{waitFor:async()=>{if(kind==='status')this.savedNotices++;},count:async()=>1,innerText:async()=> 'Owned group',filter:()=>this.control(kind,options),locator:selector=>this.control(selector),getByRole:(role,options)=>this.control(role,options),getByLabel:label=>this.control(label),selectOption:async value=>{if(kind==='#inbox-state')this.selectedState=value;else if(kind==='Ticket status')this.category=value;},click:async()=>{if(options?.name==='Save changes')await this.save();}};}
- async evaluate(_,input){const body=input?.body;assert.equal(input.path,'/api/inbox');if(body.operation==='LIST')return{items:[{id:this.openedTicketId,number:'77001',title:'Owned ticket'}]};if(body.operation==='GROUP_SHOW')return{id:body.input.group_id,name:'Owned group'};if(body.operation==='GROUP_TICKETS')return{items:[{ticket_number:'77001',state_category:body.input.state}],next_cursor:null};throw Error('Unexpected fake read operation '+body.operation);}
+  control(kind,options={}){return{waitFor:async()=>{if(kind==='status')this.savedNotices++;},count:async()=>1,innerText:async()=> 'Owned group',filter:()=>this.control(kind,options),first(){return this;},locator:selector=>this.control(selector),getByRole:(role,options)=>this.control(role,options),getByLabel:label=>this.control(label),getByText:text=>({waitFor:async()=>assert.equal(text,this.stateId===4?'Closed':'Open'),count:async()=>text===(this.stateId===4?'Closed':'Open')?1:0}),selectOption:async value=>{if(kind==='combobox'&&options.name==='Status'){this.selectedState=value;await this.save();}},click:async()=>{}};}
+ async evaluate(_,input){const body=input?.body;assert.equal(input.path,'/api/inbox');if(body.operation==='LIST')return{items:[{id:this.openedTicketId,number:'77001',title:'Owned ticket',customer:'Owned customer'}]};if(body.operation==='GROUP_SHOW')return{id:body.input.group_id,name:'Owned group'};if(body.operation==='GROUP_TICKETS'){const category=this.stateId===4?'CLOSED':'OPEN';return{items:[category,'ALL'].includes(body.input.state)?[{ticket_number:'77001',state_category:category}]:[],next_cursor:null};}throw Error('Unexpected fake read operation '+body.operation);}
  async save(){const intent={ticket_id:this.intentTicketId,operation_id:`00000000-0000-4000-8000-${String(this.writes.length+1).padStart(12,'0')}`,state_id:this.selectedState},req=request('UPDATE',intent);
   await this.handler({request:()=>req,fallback:async()=>{},abort:async()=>{this.aborted++;},continue:async()=>{this.writes.push(intent);this.stateId=Number(intent.state_id);this.emit('response',{url:()=>req.url(),request:()=>req,ok:()=>true,status:()=>200,text:async()=>JSON.stringify(this.receipt(intent))});}});
   if(this.aborted)throw Error('Update blocked before dispatch');if(this.lost)throw Error('Update receipt lost after dispatch');
@@ -110,10 +110,10 @@ test('non-success UI response exposes only safe status and never retries or canc
  const page=new ActionPage({status:503});await assert.rejects(()=>observePortalAction({operator:{page},operation:'GROUP_SEND',checkpoint:async()=>{},action:()=>page.dispatch()}),error=>error.status===503&&error.intent===input);assert.equal(page.continued.length,1);assert.equal(page.unrouted,1);
 });
 
-test('catalog injection targets only same-origin GROUP_LIST and preserves its normalized envelope',async()=>{
+test('catalog injection targets only same-origin CONVERSATION_LIST and preserves its normalized envelope',async()=>{
  let seen=0,fallback=0,body;const handler=portalGroupCatalogBoundary({origin,mode:'empty',onSeen:()=>seen++});
- await handler({request:()=>request('GROUP_LIST',{}),fulfill:async response=>{body=JSON.parse(response.body);}});assert.deepEqual(body,{items:[],next_cursor:null});
- for(const req of[request('GROUP_SEND'),request('GROUP_LIST',{},'https://other.example/api/inbox'),{method:()=> 'GET',url:()=>origin+'/api/inbox',postDataJSON:()=>null}])await handler({request:()=>req,fallback:async()=>fallback++});assert.equal(seen,1);assert.equal(fallback,3);assert.equal(groupOperation({method:()=> 'POST',url:()=>origin+'/api/inbox',postDataJSON:()=>{throw Error('not JSON');}}),null);
+ await handler({request:()=>request('CONVERSATION_LIST',{}),fulfill:async response=>{body=JSON.parse(response.body);}});assert.deepEqual(body,{items:[],next_cursor:null,counts:{all:0,waiting:0,mine:0}});
+ for(const req of[request('GROUP_SEND'),request('CONVERSATION_LIST',{},'https://other.example/api/inbox'),{method:()=> 'GET',url:()=>origin+'/api/inbox',postDataJSON:()=>null}])await handler({request:()=>req,fallback:async()=>fallback++});assert.equal(seen,1);assert.equal(fallback,3);assert.equal(groupOperation({method:()=> 'POST',url:()=>origin+'/api/inbox',postDataJSON:()=>{throw Error('not JSON');}}),null);
 });
 
 function binding(viewport={width:1440,height:1000}){return{contractVersion:2,surface:'portal',role:'agent',locale:'en',actorRef:'sha256:'+'a'.repeat(64),tenantRef:'sha256:'+'b'.repeat(64),viewport,verifiedAt:new Date().toISOString(),nativeUserId:'42',projectionRevision:1};}
@@ -133,11 +133,11 @@ test('current GOWS receipt join selects the explicit portal UI source and never 
  const id=groupTextReceiptTestId+'::portal',finishedAt='2026-10-18T00:00:01Z',inputs={group:{namespace:'n',tenantId:'t',connectionId:'c'},nativeBusiness:{namespace:'n',surface:'portal',results:[{testId:id,result:'failed',finishedAt}]},directFlow:{fixtures:{tenantId:'t',connectionId:'c'},finishedAt,outputProofs:[{outbox:[{state:'SENT',external_message_id:'true_123@c.us_direct',external_chat_id:'123@c.us'}],added:[{id:'true_123@c.us_direct',textSha256:'hash'}],expectedHash:'hash'}]}};
  // Passed direct rows are re-observed read-only in the owner portal; the blocked group row is never visited.
  const visits=[],stableReads=[],ownerChecks=[];let url='https://portal.test/app',viewport={width:1024,height:768},listener;
- const waitFor=async()=>{},heading={waitFor},current={getByRole:()=>heading,locator:selector=>{assert.equal(selector,'.status');return{innerText:async()=>'Sent'};}};
- const dialog={waitFor,locator:selector=>{assert.equal(selector,'.connection-detail-section');return{filter:({has})=>{assert.equal(has,heading);return current;}};}};
+ const waitFor=async()=>{},heading={waitFor},current={getByRole:()=>heading,locator:selector=>{assert.equal(selector,'.message-status');return{innerText:async()=>'Sent'};}};
+ const dialog={waitFor,locator:selector=>{assert.equal(selector,'section');return{filter:({has})=>{assert.equal(has,heading);return current;}};}};
  const ownerPage={on:(event,f)=>{assert.equal(event,'response');listener=f;},off:(event,f)=>{assert.equal(f,listener);listener=undefined;},setViewportSize:async value=>{viewport=value;},viewportSize:()=>viewport,evaluate:async()=>'en',url:()=>url,
   goto:async value=>{url=value;visits.push(value);listener?.({url:()=>url.replace('/app?view=deliveries&delivery=','/api/deliveries/'),request:()=>({method:()=>'GET'}),status:()=>200});},
-  getByRole:(role,options)=>{if(role==='heading'){assert.deepEqual(options,{name:'Current delivery state',exact:true});return heading;}assert.deepEqual([role,options],['dialog',{name:'Delivery timeline',exact:true}]);return dialog;}};
+  getByRole:(role,options)=>{if(role==='heading'){assert.deepEqual(options,{name:'Details',exact:true});return heading;}assert.deepEqual([role,options],['dialog',{name:'Message details',exact:true}]);return dialog;}};
  const session={tenantId:'t',ownerId:'owner',portalOrigin:'https://portal.test',ownerPage,actorBinding:{userMatched:true,workspaceMatched:true},checkpoint:async()=>{},
   verifyOwner:async(page,actorId,role,tenantId)=>{assert.equal(page,ownerPage);ownerChecks.push([actorId,role,tenantId]);return{userMatched:true,workspaceMatched:true};},
   scoped:async(sql,args)=>{assert.match(sql,/FROM delivery_outbox WHERE tenant_id=\$1 AND id=ANY/);stableReads.push(args);return[{id:args[1][0],state:'SENT'}];},
@@ -188,6 +188,6 @@ test('current stage source selects portal controls and retains private corrobora
  for(const name of['simulation-portal-group-stage','simulation-portal-business-stage','simulation-portal-group-observers','simulation-portal-group-ticket','simulation-portal-group-identity','simulation-portal-group-history','simulation-portal-group-media','simulation-portal-group-cross-connection']){
   const source=readFileSync(new URL(`../scripts/release/${name}.mjs`,import.meta.url),'utf8');assert(!source.includes('/api/v1/'));assert(!source.includes('/desktop/'));assert(!source.includes('/mobile/'));assert(!source.includes('ensureNativeAgent('));
  }
- const ticket=readFileSync(new URL('../scripts/release/simulation-portal-group-ticket.mjs',import.meta.url),'utf8');assert(ticket.includes("operation:'GROUP_CREATE_TICKET'"));assert(ticket.includes('reconcileNativeTicketOutcome'));assert(ticket.includes('privateNativeRead'));assert(ticket.includes("name:'Show source message'"));
+ const ticket=readFileSync(new URL('../scripts/release/simulation-portal-group-ticket.mjs',import.meta.url),'utf8');assert(ticket.includes("operation:'GROUP_CREATE_TICKET'"));assert(ticket.includes('reconcileNativeTicketOutcome'));assert(ticket.includes('privateNativeRead'));assert(ticket.includes("name:'Show the original message'"));
  const inventory=readFileSync(new URL('../scripts/test-unit.mjs',import.meta.url),'utf8');assert.equal(inventory.split('"tests/simulation-portal-groups.test.mjs"').length-1,1);
 });

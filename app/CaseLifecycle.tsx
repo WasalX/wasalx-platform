@@ -1,22 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatNumber, formatPastRelativeTime } from "../lib/i18n/format";
+import { formatNumber, formatPastRelativeTime, isolate } from "../lib/i18n/format";
 import { operatorFailure, operatorFailureMessage, createLatestRequestFence, operatorResponseFailure, type OperatorFailure } from "../lib/operator-ui";
 import { useI18n, useRelativeClock } from "./I18nProvider";
+import { MarketingIcon } from "./MarketingIcon";
 import { ModalDialog } from "./ModalDialog";
+import { AssignList } from "./cases/AssignList";
+import { CaseDetails } from "./cases/CaseDetails";
+import { EmptyNote, Segmented } from "./design-system/kit";
+import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { WideTable } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 import styles from "./CaseLifecycle.module.css";
+import caseStyles from "./cases/cases.module.css";
 
-const CASE_FILTER_VALUES = ["all", "open", "resolved", "detached"] as const;
+const CASE_FILTER_VALUES = ["all", "open", "resolved", "detached", "unassigned"] as const;
 type CaseFilterValue = (typeof CASE_FILTER_VALUES)[number];
-const CASE_FILTER_TO_STATE: Record<CaseFilterValue, "ALL" | CaseRow["state"]> = {
+// UNASSIGNED is the work list of waiting conversations, not a state of a case link.
+type CaseView = "ALL" | "UNASSIGNED" | CaseRow["state"];
+const CASE_FILTER_TO_STATE: Record<CaseFilterValue, CaseView> = {
   all: "ALL",
   open: "OPEN",
   resolved: "RESOLVED",
   detached: "DETACHED",
+  unassigned: "UNASSIGNED",
 };
 
 type CaseRow = {
@@ -32,6 +41,8 @@ type CaseRow = {
   group_name: string;
   provider: string;
   zammad_group_id: string;
+  created_at?: string | null;
+  zammad_state_observed_at?: string | null;
   updated_at: string;
   detached_at?: string | null;
   zammad_agent_available?: boolean;
@@ -42,14 +53,26 @@ export function CaseLifecycle({
   openTicket,
   mutationHeaders,
   targetTicketNumber = null,
+  execute,
+  canAssign = false,
+  recoveryScope,
+  openGroup,
 }: {
   canDetach: boolean;
   openTicket?: (ticket: string) => void;
   mutationHeaders: Record<string, string>;
   targetTicketNumber?: string | null;
+  /** Workspace operations. Needed for the team and owner of a case, and for assigning. */
+  execute?: WorkspaceExecutor;
+  /** Supervisors and above with ticket:write. The server checks each write again. */
+  canAssign?: boolean;
+  /** Keeps an unconfirmed assignment apart per workspace and person. */
+  recoveryScope?: string;
+  openGroup?: (group: string) => void;
 }) {
   const { direction, locale, t } = useI18n();
   const renderedAt = useRelativeClock();
+  const assignable = Boolean(canAssign && execute && recoveryScope);
   const normalizedTargetTicket = targetTicketNumber?.trim().replace(/^#/u, "") ?? "";
   const [rows, setRows] = useState<CaseRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,7 +81,8 @@ export function CaseLifecycle({
   const [olderError, setOlderError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState(normalizedTargetTicket);
-  const [state, setState] = useState<"ALL" | CaseRow["state"]>("ALL");
+  const [state, setState] = useState<CaseView>("ALL");
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [selected, setSelected] = useState<CaseRow | null>(null);
   const [operationKey, setOperationKey] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<OperatorFailure | null>(null);
@@ -80,7 +104,8 @@ export function CaseLifecycle({
       const search = readWindowSearch();
       const params = new URLSearchParams(search);
       if (!isCurrentUrlView(params, "cases")) return;
-      const nextFilter = readUrlEnumParam(params, "filter", CASE_FILTER_VALUES, "all");
+      const requestedFilter = readUrlEnumParam(params, "filter", CASE_FILTER_VALUES, "all");
+      const nextFilter = requestedFilter === "unassigned" && !assignable ? "all" : requestedFilter;
       setState(CASE_FILTER_TO_STATE[nextFilter]);
       const urlQuery = readUrlQueryParam(params, "q");
       setQuery(urlQuery || normalizedTargetTicket);
@@ -95,7 +120,7 @@ export function CaseLifecycle({
       active = false;
       window.removeEventListener("popstate", restoreUrlState);
     };
-  }, [normalizedTargetTicket]);
+  }, [assignable, normalizedTargetTicket]);
 
   const updateQuery = (value: string) => {
     setQuery(value);
@@ -108,7 +133,7 @@ export function CaseLifecycle({
     );
   };
 
-  const updateStateFilter = (next: "ALL" | CaseRow["state"]) => {
+  const updateStateFilter = (next: CaseView) => {
     setState(next);
     syncUrlViewParams(
       { filter: next === "ALL" ? null : next.toLowerCase() },
@@ -218,60 +243,56 @@ export function CaseLifecycle({
     setMutationError(null);
   };
 
-  const active = rows.filter((row) => row.state !== "DETACHED").length;
-  const resolved = rows.filter((row) => row.state === "RESOLVED").length;
-  const linked = rows.filter((row) => row.state === "DETACHED").length;
   const targetedCase = normalizedTargetTicket
     ? rows.find((row) => row.zammad_ticket_number.replace(/^#/u, "") === normalizedTargetTicket)
     : undefined;
+  const detailRow = detailId ? rows.find((row) => row.id === detailId) : undefined;
+  const assigning = assignable && state === "UNASSIGNED";
+  const filters: { label: string; value: CaseView }[] = [
+    { value: "ALL", label: t("caseList.filter.all") },
+    { value: "OPEN", label: t("cases.filter.open") },
+    { value: "RESOLVED", label: t("cases.filter.resolved") },
+    ...(state === "DETACHED" || rows.some((row) => row.state === "DETACHED") ? [{ value: "DETACHED" as const, label: t("caseList.filter.detached") }] : []),
+    ...(assignable ? [{ value: "UNASSIGNED" as const, label: t("caseList.filter.unassigned") }] : []),
+  ];
   const targetFilterActive = Boolean(normalizedTargetTicket && query === normalizedTargetTicket);
 
   return <div className={styles.layout} dir={direction}>
-    <section className={styles.summary} aria-label={t("cases.summary.label")}>
-      <div><span>{t("cases.summary.active")}</span><strong>{formatNumber(active, locale)}</strong><small>{t("cases.summary.activeHelp")}</small></div>
-      <div><span>{t("cases.summary.resolved")}</span><strong>{formatNumber(resolved, locale)}</strong><small>{t("cases.summary.resolvedHelp")}</small></div>
-      <div><span>{t("cases.summary.history")}</span><strong>{formatNumber(linked, locale)}</strong><small>{t("cases.summary.historyHelp")}</small></div>
-    </section>
-
-    <section className={`panel table-panel ${styles.panel}`}>
-      <div className={`panel-heading ${styles.heading}`}>
-        <div><h2>{t("cases.title")}</h2><p>{t("cases.description")}</p></div>
-      </div>
+    <div className={styles.toolbar}>
+      <label className={caseStyles.search}><MarketingIcon name="search" /><input type="search" aria-label={t("cases.search.label")} value={query} onChange={(event) => updateQuery(event.target.value)} placeholder={t("cases.search.placeholder")} /></label>
+      <Segmented className={styles.filters} label={t("cases.filter.label")} onChange={updateStateFilter} options={filters} value={state} />
+      {!loading && !error && !assigning ? <span className="sr-only" role="status">{t(visible.length === 1 ? "caseList.count.one" : "caseList.count.other", { count: formatNumber(visible.length, locale) })}</span> : null}
+    </div>
+    {assigning && execute && recoveryScope ? <AssignList key={recoveryScope} execute={execute} recoveryScope={recoveryScope} query={query} openTicket={openTicket} openGroup={openGroup} /> : <section className={`panel table-panel ${styles.panel}`} aria-label={t("cases.list.label")}>
       {targetFilterActive && !loading && !error ? <div className={`bulk-feedback ${targetedCase ? "success" : "error"}`} role={targetedCase ? "status" : "alert"} aria-live="polite"><span>{targetedCase ? "✓" : "!"}</span><p>{t(targetedCase ? "cases.target.showing" : "cases.target.missing", { ticket: isolate(`#${normalizedTargetTicket}`) })}</p></div> : null}
-      <div className={styles.toolbar}>
-        <label><span className="sr-only">{t("cases.search.label")}</span><input value={query} onChange={(event) => updateQuery(event.target.value)} placeholder={t("cases.search.placeholder")} /></label>
-        <label><span className="sr-only">{t("cases.filter.label")}</span><select value={state} onChange={(event) => updateStateFilter(event.target.value as typeof state)}><option value="ALL">{t("cases.filter.all")}</option><option value="OPEN">{t("cases.filter.open")}</option><option value="RESOLVED">{t("cases.filter.resolved")}</option><option value="DETACHED">{t("cases.filter.detached")}</option></select></label>
-        <span>{t("cases.count", { visible: formatNumber(visible.length, locale), total: formatNumber(rows.length, locale) })}</span>
-      </div>
-
-      {error ? <div className={styles.loadError} role="alert"><span>!</span><div><b>{t("cases.unavailable")}</b><p>{error}</p></div><button className="button small" onClick={() => void load()}>{t("cases.tryAgain")}</button></div> : null}
+      {error ? <div className={styles.loadError} role="alert"><span>!</span><div><b>{t("cases.unavailable")}</b><p>{error}</p></div><button className="wx-button" onClick={() => void load()}>{t("cases.tryAgain")}</button></div> : null}
       {loading ? <div className={styles.skeleton} aria-busy="true"><p className="sr-only" role="status" aria-label={t("cases.loading")}>{t("cases.loading")}</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div> : null}
       {!loading && !error && visible.length ? <WideTable>
-        <table className={styles.table}>
-        <thead><tr><th>{t("cases.table.reference")}</th><th>{t("cases.table.ticket")}</th><th>{t("cases.table.group")}</th><th>{t("cases.table.generation")}</th><th>{t("cases.table.state")}</th><th>{t("cases.table.updated")}</th><th><span className="sr-only">{t("cases.table.actions")}</span></th></tr></thead>
+        <table className={`stacked-table ${styles.table}`}>
+        <thead><tr><th>{t("cases.table.reference")}</th><th>{t("cases.table.ticket")}</th><th>{t("cases.table.group")}</th><th>{t("cases.table.state")}</th><th>{t("cases.table.updated")}</th><th><span className="sr-only">{t("cases.table.actions")}</span></th></tr></thead>
         <tbody>{visible.map((row) => <tr key={row.id} aria-current={targetFilterActive && row.id === targetedCase?.id ? "true" : undefined}>
-          <td><b className="mono"><bdi>{row.normalized_reference}</bdi></b></td>
-          <td>{openTicket ? <button type="button" className={`${styles.ticketLink} ticket`} onClick={() => openTicket(row.zammad_ticket_number)} aria-label={t("cases.action.open", { ticket: `#${row.zammad_ticket_number}` })}><bdi>#{row.zammad_ticket_number}</bdi></button> : <b className="ticket"><bdi>#{row.zammad_ticket_number}</bdi></b>}</td>
-          <td><b><bdi dir="auto">{row.group_name}</bdi></b></td>
-          <td><b>{t("cases.generation", { generation: formatNumber(Number(row.generation), locale) })}</b><small>{t(row.predecessor_correlation_id ? "cases.generation.prior" : row.replaced_by_correlation_id ? "cases.generation.replacement" : "cases.generation.original")}</small></td>
+          <td className={styles.reference}><button type="button" aria-haspopup="dialog" onClick={() => setDetailId(row.id)}><bdi className="mono">{row.normalized_reference}</bdi></button></td>
+          <td>{openTicket ? <button type="button" className={`${styles.ticketLink} ticket`} onClick={() => openTicket(row.zammad_ticket_number)} aria-label={t("cases.action.open", { ticket: `#${row.zammad_ticket_number}` })}><bdi>#{row.zammad_ticket_number}</bdi></button> : <span className="ticket"><bdi>#{row.zammad_ticket_number}</bdi></span>}</td>
+          <td><bdi dir="auto">{row.group_name}</bdi></td>
           <td><CaseState value={row.state} /></td>
-          <td><b>{relativeTime(row.updated_at, locale, renderedAt, t)}</b><small>{row.detached_at ? t("cases.updated.detached", { time: relativeTime(row.detached_at, locale, renderedAt, t) }) : t("cases.updated.synced")}</small></td>
-          <td className={styles.action}>{row.state !== "DETACHED" && canDetach ? <button className="button small secondary" aria-label={t("cases.action.startFor", { reference: isolate(row.normalized_reference), ticket: isolate(`#${row.zammad_ticket_number}`) })} onClick={() => openDetach(row)}>{t("cases.action.start")}</button> : <span>{t(row.state === "DETACHED" ? "cases.action.history" : "cases.action.readOnly")}</span>}</td>
+          <td className={styles.time}><time dateTime={row.detached_at ?? row.updated_at}>{row.detached_at ? t("cases.updated.detached", { time: relativeTime(row.detached_at, locale, renderedAt, t) }) : relativeTime(row.updated_at, locale, renderedAt, t)}</time></td>
+          <td className={styles.action}>{row.state !== "DETACHED" && canDetach ? <button type="button" className="wx-button" aria-label={t("cases.action.startFor", { reference: isolate(row.normalized_reference), ticket: isolate(`#${row.zammad_ticket_number}`) })} onClick={() => openDetach(row)}>{t("cases.action.start")}</button> : null}</td>
         </tr>)}</tbody>
       </table></WideTable> : null}
-      {!loading && !error && !visible.length ? <div className={styles.empty}><span>◎</span><b>{t(rows.length ? "cases.empty.filteredTitle" : "cases.empty.title")}</b><p>{t(rows.length ? "cases.empty.filteredBody" : "cases.empty.body")}</p></div> : null}
-      {!loading && !error && canLoadOlder ? <div className="audit-pagination"><button className="button secondary" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "cases.loadingOlder" : "cases.loadOlder")}</button></div> : null}
+      {!loading && !error && !visible.length ? <EmptyNote icon="cases" title={t(rows.length ? "cases.empty.filteredTitle" : "cases.empty.title")} /> : null}
+      {!loading && !error && canLoadOlder ? <div className="audit-pagination"><button className="wx-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "cases.loadingOlder" : "cases.loadOlder")}</button></div> : null}
       {olderError ? <p className="audit-load-error" role="alert">{olderError}</p> : null}
-    </section>
+    </section>}
 
-    {selected ? <ModalDialog close={closeDetach} className="modal-backdrop" role="alertdialog" aria-labelledby="detach-title" aria-describedby="detach-description">
+    {detailRow && !selected ? <CaseDetails key={detailRow.id} row={detailRow} rows={rows} status={<CaseState value={detailRow.state} />} execute={execute} openTicket={openTicket} close={() => setDetailId(null)} startNext={canDetach && detailRow.state !== "DETACHED" ? () => { setDetailId(null); openDetach(detailRow); } : undefined} /> : null}
+
+    {selected ? <ModalDialog close={closeDetach} className={`modal-backdrop ${caseStyles.sheet}`} role="alertdialog" aria-labelledby="detach-title" aria-describedby="detach-description">
       <section className={styles.dialog}>
-        <div className={`${styles.dialogIcon} mirror-rtl`} aria-hidden="true">↗</div>
         <h2 id="detach-title">{t("cases.dialog.title")}</h2>
         <p id="detach-description">{t("cases.dialog.description", { reference: isolate(selected.normalized_reference), ticket: isolate(`#${selected.zammad_ticket_number}`), generation: formatNumber(Number(selected.generation) + 1, locale) })}</p>
         <div className={styles.guardrail}><b>{t("cases.dialog.guardrail")}</b><span>{t("cases.dialog.reauthHelp")}</span></div>
         {mutationError ? <div className={styles.mutationError} role="alert"><span>!</span><p>{mutationError.message}</p>{mutationError.code === "REAUTHENTICATION_REQUIRED" ? <a href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dcases">{t("cases.dialog.reauthenticate")}</a> : null}</div> : null}
-        <div className={styles.dialogActions}><button data-modal-initial-focus className="button secondary" onClick={closeDetach} disabled={pending}>{t("cases.dialog.cancel")}</button><button className={`${styles.dangerButton} accessible-danger-button`} onClick={() => void detach()} disabled={pending}>{pending ? t("cases.dialog.starting") : t("cases.dialog.confirm", { generation: formatNumber(Number(selected.generation) + 1, locale) })}</button></div>
+        <div className={styles.dialogActions}><button data-modal-initial-focus className="wx-button" onClick={closeDetach} disabled={pending}>{t("cases.dialog.cancel")}</button><button className={"wx-button wx-button-danger"} onClick={() => void detach()} disabled={pending}>{pending ? t("cases.dialog.starting") : t("cases.dialog.confirm", { generation: formatNumber(Number(selected.generation) + 1, locale) })}</button></div>
       </section>
     </ModalDialog> : null}
   </div>;
@@ -292,4 +313,3 @@ function relativeTime(value: string, locale: "en" | "ar", renderedAt: number, t:
   return Number.isFinite(time) ? formatPastRelativeTime(time, locale, renderedAt) : t("cases.time.unknown");
 }
 
-function isolate(value: string) { return `\u2068${value}\u2069`; }

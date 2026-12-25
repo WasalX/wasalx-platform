@@ -3,6 +3,7 @@ import { BOT_CONVERSATION_PAGE_SIZE } from "../../lib/bot-conversations";
 import { languageTag, type Locale } from "../../lib/i18n/locales";
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { emptyConversationExtras } from "./conversation-page";
 
 const observedAt = "2026-11-28T23:30:00.000Z";
 const clockTime = new Date("2026-11-29T00:00:00.000Z");
@@ -55,9 +56,10 @@ export function registerSliceFourJourneys(
         path: "/api/bot-flows/catalog",
         limit: 25,
         empty: "bot.flows.emptyTitle",
-        more: "bot.flows.loadMore",
+        more: "botList.loadMore",
         prefix: "Workflow",
         row: (number: number) => ({
+          family_id: `81000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
           flow_version_id: `82000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
           name: `Workflow ${number}`,
           state: "DRAFT",
@@ -133,7 +135,7 @@ export function registerSliceFourJourneys(
           }
           const catalog =
             view === "automation"
-              ? page.locator(".bot-version-list")
+              ? page.locator(".bot-list")
               : page.locator(".plugin-list");
           const loadMore = page.getByRole("button", {
             name: t(more),
@@ -504,6 +506,8 @@ export function registerSliceFourJourneys(
         await page.route("**/api/inbox", (route) => {
           if (route.request().method() !== "POST") return route.fallback();
           const { operation, input } = route.request().postDataJSON();
+          const extras = emptyConversationExtras(operation);
+          if (extras) return route.fulfill({ json: extras });
           if (operation === "LIST" && input.ticket_number === ticket.number) {
             expect(input).toEqual({ ticket_number: ticket.number, limit: 1 });
             return route.fulfill({
@@ -543,7 +547,7 @@ export function registerSliceFourJourneys(
         await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
         await expect(page.getByRole("alert")).toContainText(t("inbox.failed"));
         await expect(
-          page.getByRole("heading", { name: ticket.title, exact: true }),
+          page.getByRole("heading", { name: ticket.customer, exact: true }),
         ).toHaveCount(0);
         await page.goBack();
         await expect(openCase).toBeVisible();
@@ -552,7 +556,7 @@ export function registerSliceFourJourneys(
         await expect(
           page.getByRole("heading", {
             level: 2,
-            name: ticket.title,
+            name: ticket.customer,
             exact: true,
           }),
         ).toBeVisible();
@@ -602,15 +606,7 @@ export function registerSliceFourJourneys(
           await expect(times).toHaveCount(2);
           for (const time of await times.all()) {
             await expect(time).toHaveAttribute("title", expected);
-            if (locale === "en") {
-              await expect(time).toHaveText("30 minutes ago");
-            } else {
-              await expect(time).toHaveText(
-                new Intl.RelativeTimeFormat(languageTag(locale), {
-                  numeric: "auto",
-                }).format(-30, "minute"),
-              );
-            }
+            await expect(time).toHaveText(expected);
           }
         },
       );
@@ -734,6 +730,7 @@ export function registerSliceFourJourneys(
       });
       await row.getByRole("button", { name: retry, exact: true }).click();
       await page
+        .getByRole("alert")
         .getByRole("button", {
           name: t("tenant.actions.retrySameRequest"),
           exact: true,
@@ -960,10 +957,10 @@ export function registerSliceFourJourneys(
             })
             .click();
           await expect(
-            page.getByText(t("tenant.deliveries.review.title"), {
-              exact: true,
+            page.getByRole("button", {
+              name: t("tenant.deliveries.operatorReview"),
             }),
-          ).toBeVisible();
+          ).toHaveAttribute("aria-pressed", "true");
           const row = page.getByRole("row").filter({ hasText: group });
           const inspect = row.getByRole("button", {
             name: t("tenant.deliveries.review.review"),

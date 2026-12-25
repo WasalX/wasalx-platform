@@ -1,5 +1,7 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { expect, type Page, type Route } from "@playwright/test";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import type {
@@ -59,6 +61,7 @@ export function execution(): MetaTransitionExecutionView {
 }
 
 export async function fixture(page: Page) {
+  await openNumberSections(page);
   let value: MetaTransitionPreviewView = {
     id: planId,
     revision: 2,
@@ -391,6 +394,7 @@ export async function fixture(page: Page) {
     return route.continue();
   });
   await installMetaRoutingReadFixture(page);
+  await installWorkspaceReadFixture(page, role());
   const refresh = async () => {
     await section(page)
       .getByRole("button", { name: copy("checkStatus"), exact: true })

@@ -258,14 +258,19 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         `Owner shards must verify every ${locale} capture exactly once`,
       );
       assertCaptureProducers(locale, "tenant-owner", splitCases);
-      const agentCases = discoverBrowserCases({
+      assert(
+        applicationMatrix.suite.some((suite) =>
+          suite.roles.split(",").includes("tenant_admin"),
+        ),
+      );
+      const roleCases = discoverBrowserCases({
         argv,
-        env: { ...env, WASALX_E2E_ROLES: agentSuite.roles },
+        env: { ...env, WASALX_E2E_ROLES: `tenant_admin,${agentSuite.roles}` },
       });
       return [
         locale,
         new Set(
-          [...cases, ...agentCases]
+          [...cases, ...roleCases]
             .filter((row) => row.expectedStatus !== "skipped")
             .map((row) => posix.join("tests/e2e", row.file)),
         ),

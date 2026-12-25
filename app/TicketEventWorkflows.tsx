@@ -20,28 +20,33 @@ import {
   operatorLocalFailure,
   operatorResponseFailure,
 } from "../lib/operator-ui.ts";
+import { formatList, formatNumber } from "../lib/i18n/format.ts";
 import { useI18n } from "./I18nProvider.tsx";
 import { InlineConfirmation } from "./ModalDialog.tsx";
 import {
   TicketEventEditor,
   TicketEventPreviewPanel,
-  ticketEventStarter,
 } from "./TicketEventEditor.tsx";
+import { EmptyNote, IconTile, Tag } from "./design-system/kit.tsx";
+import { Button } from "./design-system/primitives.tsx";
+import { MarketingIcon } from "./MarketingIcon.tsx";
+import { Choices } from "./event-rules/Choices.tsx";
+import styles from "./event-rules/EventRules.module.css";
+import { RuleCard } from "./event-rules/RuleCard.tsx";
+import {
+  RuleGroups,
+  ruleUse,
+  type Binding,
+  type BindingDraft,
+  type Configuration,
+  type Row,
+} from "./event-rules/RuleGroups.tsx";
+import {
+  ruleProblem,
+  ticketEventStarter,
+  type RuleProblem,
+} from "./event-rules/rule-shape.ts";
 
-type Row = Record<string, unknown>;
-type Binding = {
-  id: string;
-  whatsapp_group_id: string | null;
-  event: TicketEvent;
-  mode: "CUSTOM" | "OFF" | "INHERIT";
-  flow_version_id: string | null;
-  revision: number | string;
-};
-type Configuration = {
-  bindings: Binding[];
-  groups: { id: string; display_name: string; provider: "WAHA" | "META" }[];
-  members: { id: string; display_name: string; role: string }[];
-};
 type Draft = {
   definition: TicketEventDefinition;
   sourceId?: string;
@@ -49,13 +54,6 @@ type Draft = {
   storageKey: string;
   initial: string;
   recoveryWritable: boolean;
-};
-type BindingDraft = {
-  groupId: string | null;
-  event: TicketEvent;
-  mode: Binding["mode"];
-  flowVersionId: string | null;
-  expectedRevision: number;
 };
 type Props = {
   active: boolean;
@@ -82,6 +80,18 @@ export function isTicketEventFlowRow(row: Row) {
   );
 }
 
+/** The newest loaded version of every rule, in catalogue order. */
+function familyLeads(rows: readonly Row[]) {
+  const leads = new Map<string, Row>();
+  for (const row of rows) {
+    const family = String(row.family_id);
+    const lead = leads.get(family);
+    if (!lead || Number(row.version) > Number(lead.version))
+      leads.set(family, row);
+  }
+  return [...leads.values()];
+}
+
 export function TicketEventWorkflows({
   active,
   flows,
@@ -103,7 +113,9 @@ export function TicketEventWorkflows({
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState<Row | null>(null);
   const [detailError, setDetailError] = useState(false);
-  const [starter, setStarter] = useState<TicketEvent>("reference_received");
+  const [definitions, setDefinitions] = useState<
+    Record<string, TicketEventDefinition | null>
+  >({});
   const [draft, setDraft] = useState<Draft | null>(null);
   const [discard, setDiscard] = useState(false);
   const [publish, setPublish] = useState(false);
@@ -112,12 +124,13 @@ export function TicketEventWorkflows({
   const [notice, setNotice] = useState("");
   const [groupId, setGroupId] = useState("");
   const [event, setEvent] = useState<TicketEvent>("reference_received");
+  const [groupsOpen, setGroupsOpen] = useState(false);
   const [bindingDraft, setBindingDraft] = useState<BindingDraft | null>(null);
   const intents = useRef(new Map<string, string>());
   const returnFocus = useRef<HTMLElement | null>(null);
   const requestBusy = useRef(false);
   const rows = flows.filter(isTicketEventFlowRow);
-  const selected = selectedId || String(rows[0]?.flow_version_id ?? "");
+  const selected = selectedId;
   const selectedDetail =
     detail && String(detail.flow_version_id) === selected ? detail : null;
   const members =
@@ -131,7 +144,7 @@ export function TicketEventWorkflows({
       if (!response.ok)
         throw await operatorResponseFailure(
           response,
-          t("ticketEvent.workspace.loadFailed"),
+          t("eventRules.loadFailed"),
           locale,
         );
       return response.json() as Promise<T>;
@@ -146,7 +159,7 @@ export function TicketEventWorkflows({
       );
       const definition = parseTicketEventFlow(row.definition);
       if (String(row.flow_version_id) !== flowId)
-        throw new Error(t("ticketEvent.workspace.loadFailed"));
+        throw new Error(t("eventRules.loadFailed"));
       return { ...row, kind: "TICKET_EVENT", event: definition.event };
     },
     [read, t],
@@ -205,6 +218,39 @@ export function TicketEventWorkflows({
     }, 300);
     return () => window.clearTimeout(timer);
   }, [draft?.recoveryWritable, draft?.storageKey, draftText]);
+  // The list describes each rule by its newest loaded version; the catalogue has no steps.
+  const wanted = active
+    ? familyLeads(rows)
+        .map((row) => String(row.flow_version_id))
+        .filter((versionId) => !Object.hasOwn(definitions, versionId))
+        .slice(0, 5)
+        .join(",")
+    : "";
+  useEffect(() => {
+    if (!wanted) return;
+    const controller = new AbortController();
+    void Promise.all(
+      wanted.split(",").map((versionId) =>
+        fetchDetail(versionId, controller.signal).then(
+          (row) =>
+            [versionId, parseTicketEventFlow((row as Row).definition)] as const,
+          () => [versionId, null] as const,
+        ),
+      ),
+    ).then((loaded) => {
+      if (!controller.signal.aborted)
+        setDefinitions((known) => ({
+          ...known,
+          ...Object.fromEntries(loaded),
+        }));
+    });
+    return () => controller.abort();
+  }, [fetchDetail, wanted]);
+  function focusSoon(elementId: string) {
+    window.requestAnimationFrame(() =>
+      document.getElementById(elementId)?.focus(),
+    );
+  }
   function showError(problem: unknown) {
     setError(
       operatorFailureMessage(problem, t("common.errors.generic"), locale),
@@ -233,7 +279,7 @@ export function TicketEventWorkflows({
     if (!response.ok)
       throw await operatorResponseFailure(
         response,
-        t("ticketEvent.workspace.saveFailed"),
+        t("eventRules.saveFailed"),
         locale,
       );
     const result = (await response.json()) as T;
@@ -250,11 +296,11 @@ export function TicketEventWorkflows({
       const stored = window.localStorage.getItem(storageKey);
       if (stored) {
         recovered = parseTicketEventFlow(JSON.parse(stored));
-        setNotice(t("ticketEvent.workspace.recovered"));
+        setNotice(t("eventRules.recovered"));
       }
     } catch {
       recoveryWritable = false;
-      setNotice(t("ticketEvent.workspace.recoveryUnavailable"));
+      setNotice(t("eventRules.recoveryUnavailable"));
     }
     returnFocus.current =
       document.activeElement instanceof HTMLElement
@@ -268,9 +314,7 @@ export function TicketEventWorkflows({
       initial: JSON.stringify(definition),
       recoveryWritable,
     });
-    window.requestAnimationFrame(() =>
-      document.getElementById(`${id}-draft-title`)?.focus(),
-    );
+    focusSoon(`${id}-title`);
   }
   function closeDraft() {
     if (draft?.recoveryWritable)
@@ -281,7 +325,12 @@ export function TicketEventWorkflows({
       }
     setDraft(null);
     setDiscard(false);
-    window.requestAnimationFrame(() => returnFocus.current?.focus());
+    window.requestAnimationFrame(() =>
+      (returnFocus.current?.isConnected
+        ? returnFocus.current
+        : document.getElementById(`${id}-title`)
+      )?.focus(),
+    );
   }
   function checkMembers(definition: TicketEventDefinition) {
     if (
@@ -292,7 +341,7 @@ export function TicketEventWorkflows({
             !configuration.members.some((option) => option.id === member),
         ))
     ) {
-      throw operatorLocalFailure(t("ticketEvent.membersUnavailable"));
+      throw operatorLocalFailure(t("eventRules.problem.membersUnavailable"));
     }
   }
   async function saveDraft(event: FormEvent) {
@@ -303,7 +352,12 @@ export function TicketEventWorkflows({
       definition = parseTicketEventFlow(draft.definition);
       checkMembers(definition);
     } catch {
-      setError(t("ticketEvent.invalid"));
+      const problem: RuleProblem =
+        ruleProblem(
+          draft.definition,
+          members.map((member) => member.id),
+        ) ?? "paths";
+      setError(t(`eventRules.problem.${problem}`));
       return;
     }
     requestBusy.current = true;
@@ -322,14 +376,14 @@ export function TicketEventWorkflows({
       // Acknowledged save is not repeated if the subsequent read fails.
       closeDraft();
       setSelectedId(result.id);
-      setNotice(t("ticketEvent.workspace.saved"));
+      setNotice(t("eventRules.saved"));
       try {
         const row = await fetchDetail(result.id);
         setDetail(row);
         onFlow(row);
       } catch {
         setDetailError(true);
-        setError(t("ticketEvent.workspace.savedReload"));
+        setError(t("eventRules.savedReload"));
       }
     } catch (problem) {
       showError(problem);
@@ -359,7 +413,8 @@ export function TicketEventWorkflows({
           selectedDetail.active_flow_version_id ?? null,
       });
       setPublish(false);
-      setNotice(t("ticketEvent.workspace.published"));
+      setNotice(t("eventRules.published"));
+      setGroupsOpen(true);
       const acknowledged = {
         ...selectedDetail,
         state: "ACTIVE",
@@ -375,7 +430,7 @@ export function TicketEventWorkflows({
         if (result.retiredFlowVersionId)
           onFlow(await fetchDetail(result.retiredFlowVersionId));
       } catch {
-        setError(t("ticketEvent.workspace.publishedReload"));
+        setError(t("eventRules.publishedReload"));
       }
     } catch (problem) {
       showError(problem);
@@ -384,35 +439,17 @@ export function TicketEventWorkflows({
       setSaving(false);
     }
   }
-  const current = configuration?.bindings.find(
-    (binding) =>
-      binding.event === event &&
-      binding.whatsapp_group_id === (groupId || null),
+  const saved = configuration?.bindings.find(
+    (item) =>
+      item.event === event && item.whatsapp_group_id === (groupId || null),
   );
-  const savedBinding: BindingDraft = {
+  const binding: BindingDraft = bindingDraft ?? {
     groupId: groupId || null,
     event,
-    mode: current?.mode ?? (groupId ? "INHERIT" : "OFF"),
-    flowVersionId: current?.flow_version_id ?? null,
-    expectedRevision: Number(current?.revision ?? 0),
+    mode: saved?.mode ?? (groupId ? "INHERIT" : "OFF"),
+    flowVersionId: saved?.flow_version_id ?? null,
+    expectedRevision: Number(saved?.revision ?? 0),
   };
-  const binding = bindingDraft ?? savedBinding;
-  const bindingChoices = rows.filter(
-    (row) =>
-      row.event === event &&
-      (row.state === "ACTIVE" || row.state === "RETIRED"),
-  );
-  const defaultBinding = configuration?.bindings.find(
-    (binding) => binding.event === event && binding.whatsapp_group_id === null,
-  );
-  // No binding preserves existing group behavior; absence is not an explicit OFF choice.
-  const effective =
-    current?.mode === "INHERIT" || (!current && groupId)
-      ? defaultBinding
-      : current;
-  const effectiveRow = rows.find(
-    (row) => String(row.flow_version_id) === effective?.flow_version_id,
-  );
   async function saveBinding(event: FormEvent) {
     event.preventDefault();
     if (!canWrite || !bindingDraft || !configuration || requestBusy.current)
@@ -446,7 +483,8 @@ export function TicketEventWorkflows({
         ],
       });
       setBindingDraft(null);
-      setNotice(t("ticketEvent.workspace.bindingSaved"));
+      setGroupsOpen(false);
+      setNotice(t("eventRules.groups.saved"));
     } catch (problem) {
       showError(problem);
     } finally {
@@ -461,526 +499,468 @@ export function TicketEventWorkflows({
   } catch {
     /* Fail closed while loading an invalid version. */
   }
-  return (
-    <div className="ticket-event-workspace ticket-event-editor">
-      <div className="bot-section-head">
-        <div>
-          <h2>{t("ticketEvent.workspace.title")}</h2>
-          <p>{t("ticketEvent.workspace.help")}</p>
-        </div>
-      </div>
+
+  function reloadVersion() {
+    void fetchDetail(selected)
+      .then((row) => {
+        setDetail(row);
+        setDetailError(false);
+        setError("");
+        onFlow(row);
+      })
+      .catch(showError);
+  }
+  function openRule(row: Row) {
+    if (bindingDraft) {
+      setError(t("eventRules.groups.saveFirst"));
+      return;
+    }
+    setNotice("");
+    setError("");
+    setSelectedId(String(row.flow_version_id));
+    setDetailError(false);
+    setEvent(row.event as TicketEvent);
+    setGroupId("");
+    setGroupsOpen(false);
+    focusSoon(`${id}-title`);
+  }
+  function closeRule() {
+    const family = String(selectedRow?.family_id ?? "");
+    setNotice("");
+    setError("");
+    setSelectedId("");
+    setDetail(null);
+    focusSoon(`${id}-rule-${family}`);
+  }
+  function sentence(row: Row) {
+    const when = t(`eventRules.clause.${String(row.event)}`);
+    const definition = definitions[String(row.flow_version_id)];
+    if (!definition) return t("eventRules.sentence.when", { event: when });
+    const types = [
+      ...new Set(
+        definition.nodes
+          .map((node) => node.type)
+          .filter((type) => type !== "condition" && type !== "end"),
+      ),
+    ];
+    return t(
+      definition.nodes.some((node) => node.type === "condition")
+        ? "eventRules.sentence.checked"
+        : "eventRules.sentence",
+      {
+        event: when,
+        actions: types.length
+          ? formatList(
+              types.map((type) => t(`eventRules.clause.${type}`)),
+              locale,
+            )
+          : t("eventRules.clause.nothing"),
+      },
+    );
+  }
+
+  const selectedRow = rows.find(
+    (row) => String(row.flow_version_id) === selected,
+  );
+  const familyId = String(
+    selectedDetail?.family_id ?? selectedRow?.family_id ?? "",
+  );
+  const versions = rows
+    .filter((row) => String(row.family_id) === familyId)
+    .sort((first, second) => Number(second.version) - Number(first.version));
+  const stateTag = (state: unknown) => (
+    <Tag
+      filled
+      hue={state === "ACTIVE" ? "teal" : state === "DRAFT" ? "amber" : "gray"}
+    >
+      {t(`eventRules.state.${String(state)}`)}
+    </Tag>
+  );
+  const versionLabel = (row: Row) =>
+    t("eventRules.version", {
+      version: formatNumber(Number(row.version), locale),
+    });
+  const feedback = (
+    <>
       {error ? (
-        <p className="settings-feedback error" role="alert">
+        <p className={styles.error} role="alert">
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p className="settings-feedback success" role="status">
+        <p className={styles.notice} role="status">
           {notice}
         </p>
       ) : null}
       {configurationError ? (
-        <div className="settings-feedback error" role="alert">
-          <p>{t("ticketEvent.workspace.loadFailed")}</p>
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => void refreshConfiguration()}
-          >
+        <div className={styles.error} role="alert">
+          <p>{t("eventRules.loadFailed")}</p>
+          <Button onClick={() => void refreshConfiguration()}>
             {t("automation.common.reload")}
-          </button>
+          </Button>
         </div>
       ) : null}
-      <div className="bot-workspace">
-        <aside className="panel bot-version-list">
-          <div className="panel-heading">
-            <h3>{t("ticketEvent.workspace.versions")}</h3>
-          </div>
-          {canWrite ? (
-            <div className="bot-editor-layout">
-              <label htmlFor={`${id}-new-event`}>
-                {t("ticketEvent.starter")}
-                <select
-                  id={`${id}-new-event`}
-                  name={`${id}-new-event`}
-                  value={starter}
-                  disabled={Boolean(draft) || saving}
-                  onChange={(event) =>
-                    setStarter(event.target.value as TicketEvent)
-                  }
-                >
-                  {ticketEvents.map((event) => (
-                    <option key={event} value={event}>
-                      {t(`ticketEvent.event.${event}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="button primary"
-                disabled={Boolean(draft) || saving}
-                onClick={() => openDraft(ticketEventStarter(starter, t))}
-              >
-                {t("ticketEvent.workspace.create")}
-              </button>
-            </div>
-          ) : null}
-          <div>
-            {rows.map((row) => (
-              <button
-                key={String(row.flow_version_id)}
-                type="button"
-                className={
-                  String(row.flow_version_id) === selected ? "selected" : ""
-                }
-                aria-pressed={String(row.flow_version_id) === selected}
-                disabled={Boolean(draft) || saving || publish}
-                onClick={() => {
-                  setSelectedId(String(row.flow_version_id));
-                  setDetailError(false);
-                }}
-              >
-                <span>
-                  <b>{String(row.name)}</b>
-                  <small>
-                    {t("ticketEvent.workspace.version", {
-                      version: Number(row.version),
-                    })}{" "}
-                    · {t(`ticketEvent.event.${String(row.event)}`)}
-                  </small>
-                </span>
-                <span className="tag">
-                  {t(`ticketEvent.workspace.state.${String(row.state)}`)}
-                </span>
-              </button>
-            ))}
-          </div>
-          {!rows.length ? (
-            <p className="bot-editor-layout">
-              {t("ticketEvent.workspace.empty")}
-            </p>
-          ) : null}
-          {paginationError ? (
-            <p role="alert" className="bot-inline-error">
-              {paginationError}
-            </p>
-          ) : null}
-          {nextCursor ? (
-            <button
-              type="button"
-              className="routing-version-toggle"
-              disabled={loadingMore || saving}
-              onClick={loadMore}
-            >
-              {t(loadingMore ? "bot.flows.loadingMore" : "bot.flows.loadMore")}
-            </button>
-          ) : null}
-        </aside>
-        <section className="panel bot-flow-detail">
-          {selectedDefinition && selectedDetail ? (
-            <>
-              <div className="panel-heading">
-                <div>
-                  <h3>{String(selectedDetail.name)}</h3>
-                  <p>
-                    {t("ticketEvent.workspace.version", {
-                      version: Number(selectedDetail.version),
-                    })}{" "}
-                    ·{" "}
-                    {t(
-                      `ticketEvent.workspace.state.${String(selectedDetail.state)}`,
-                    )}
-                  </p>
-                </div>
-                {canWrite ? (
-                  <div className="bot-heading-actions">
-                    <button
-                      type="button"
-                      className="button secondary"
-                      disabled={saving || publish}
-                      onClick={() => {
-                        void fetchDetail(selected)
-                          .then((row) => {
-                            setDetail(row);
-                            setDetailError(false);
-                            setError("");
-                            onFlow(row);
-                          })
-                          .catch(showError);
-                      }}
-                    >
-                      {t("automation.common.reload")}
-                    </button>
-                    <button
-                      type="button"
-                      className="button secondary"
-                      disabled={Boolean(draft) || saving || publish}
-                      onClick={() => openDraft(selectedDefinition, selected)}
-                    >
-                      {t("ticketEvent.workspace.edit")}
-                    </button>
-                    {selectedDetail.state === "DRAFT" ? (
-                      <button
-                        type="button"
-                        className="button primary"
-                        disabled={
-                          Boolean(draft) ||
-                          saving ||
-                          !configuration ||
-                          !Object.hasOwn(
-                            selectedDetail,
-                            "active_flow_version_id",
-                          )
-                        }
-                        onClick={() => setPublish(true)}
-                      >
-                        {t("ticketEvent.workspace.publish")}
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-              {publish ? (
-                <InlineConfirmation
-                  busy={saving}
-                  cancel={() => {
-                    if (!saving) setPublish(false);
-                  }}
-                  aria-labelledby={`${id}-publish-title`}
-                >
-                  <h4 id={`${id}-publish-title`}>
-                    {t("ticketEvent.workspace.publishTitle")}
-                  </h4>
-                  <p>{t("ticketEvent.workspace.publishHelp")}</p>
-                  <div className="bot-form-actions">
-                    <button
-                      type="button"
-                      data-inline-confirm-initial-focus
-                      className="button secondary"
-                      disabled={saving}
-                      onClick={() => setPublish(false)}
-                    >
-                      {t("automation.common.cancel")}
-                    </button>
-                    <button
-                      type="button"
-                      className="button primary"
-                      disabled={saving}
-                      onClick={() => void publishDraft()}
-                    >
-                      {t("ticketEvent.workspace.publish")}
-                    </button>
-                  </div>
-                </InlineConfirmation>
-              ) : null}
-              <Fragment key={selected}>
-                <TicketEventEditor
-                  definition={selectedDefinition}
-                  onChange={() => {}}
-                  disabled
-                  memberOptions={members}
-                />
-                <TicketEventPreviewPanel
-                  definition={selectedDefinition}
-                  memberOptions={members}
-                />
-              </Fragment>
-            </>
-          ) : selected ? (
-            <div className="bot-editor-layout">
-              <p role={detailError ? "alert" : "status"}>
-                {t(
-                  detailError
-                    ? "ticketEvent.workspace.loadFailed"
-                    : "bot.loading",
-                )}
-              </p>
-              {detailError ? (
-                <button
-                  type="button"
-                  className="button secondary"
-                  onClick={() => {
-                    void fetchDetail(selected)
-                      .then((row) => {
-                        setDetail(row);
-                        setDetailError(false);
-                      })
-                      .catch(showError);
-                  }}
-                >
-                  {t("automation.common.reload")}
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <p className="bot-editor-layout">
-              {t("ticketEvent.workspace.choose")}
-            </p>
-          )}
-        </section>
-      </div>
-      {draft ? (
-        <div className="panel bot-flow-editor">
-          <form id={`${id}-draft`} onSubmit={saveDraft}>
-            <div className="panel-heading">
-              <div>
-                <h3 id={`${id}-draft-title`} tabIndex={-1}>
-                  {t("ticketEvent.workspace.draft")}
-                </h3>
-                <p>{t("ticketEvent.workspace.draftHelp")}</p>
-              </div>
-            </div>
-            <TicketEventEditor
-              definition={draft.definition}
-              onChange={(definition) => setDraft({ ...draft, definition })}
-              disabled={!canWrite || saving}
-              memberOptions={members}
-            />
-          </form>
-          <TicketEventPreviewPanel
-            definition={draft.definition}
-            memberOptions={members}
-          />
-          <div className="bot-form-actions">
-            <button
-              type="button"
-              className="button secondary"
+    </>
+  );
+  const groups = (rule?: { familyId: string; versionId: string }) => (
+    <RuleGroups
+      binding={binding}
+      canWrite={canWrite}
+      configuration={configuration}
+      configurationError={configurationError}
+      dirty={bindingDraft !== null}
+      event={event}
+      familyId={rule?.familyId}
+      groupId={groupId}
+      moreVersions={nextCursor !== null}
+      onCancel={() => {
+        setBindingDraft(null);
+        setGroupsOpen(false);
+      }}
+      onChange={setBindingDraft}
+      onEvent={setEvent}
+      onGroup={setGroupId}
+      onOpen={() => setGroupsOpen(true)}
+      onReload={() => void refreshConfiguration()}
+      onSave={saveBinding}
+      open={groupsOpen || bindingDraft !== null}
+      rows={rows}
+      saving={saving}
+      shownVersionId={rule?.versionId}
+    />
+  );
+  const loadMoreVersions = (
+    <>
+      {paginationError ? (
+        <p className={styles.error} role="alert">
+          {paginationError}
+        </p>
+      ) : null}
+      {nextCursor ? (
+        <Button disabled={loadingMore || saving} onClick={loadMore}>
+          {t(loadingMore ? "bot.flows.loadingMore" : "bot.flows.loadMore")}
+        </Button>
+      ) : null}
+    </>
+  );
+
+  if (draft)
+    return (
+      <div className={styles.workspace} data-event-rule-draft="">
+        <header className={styles.head}>
+          <h2 id={`${id}-title`} tabIndex={-1}>
+            {t(draft.sourceId ? "eventRules.draft.edit" : "eventRules.new")}
+          </h2>
+          <div className={styles.buttons}>
+            <Button
               disabled={saving}
               onClick={() =>
                 draftText === draft.initial ? closeDraft() : setDiscard(true)
               }
             >
               {t("automation.common.cancel")}
-            </button>
-            <button
-              type="submit"
-              form={`${id}-draft`}
-              className="button primary"
+            </Button>
+            <Button
               disabled={!canWrite || saving}
+              form={`${id}-draft`}
+              type="submit"
+              variant="primary"
             >
-              {t(saving ? "bot.command.saving" : "ticketEvent.workspace.save")}
-            </button>
+              {t(saving ? "bot.command.saving" : "eventRules.save")}
+            </Button>
           </div>
-          {discard ? (
-            <InlineConfirmation
-              busy={saving}
-              cancel={() => setDiscard(false)}
-              aria-labelledby={`${id}-discard-title`}
-            >
-              <h4 id={`${id}-discard-title`}>
-                {t("ticketEvent.workspace.discardTitle")}
-              </h4>
-              <div className="bot-form-actions">
-                <button
-                  type="button"
-                  data-inline-confirm-initial-focus
-                  className="button secondary"
-                  onClick={() => setDiscard(false)}
-                >
-                  {t("bot.editor.keepEditing")}
-                </button>
-                <button
-                  type="button"
-                  className="button primary"
-                  onClick={closeDraft}
-                >
-                  {t("bot.editor.discard")}
-                </button>
-              </div>
-            </InlineConfirmation>
-          ) : null}
-        </div>
-      ) : null}
-      <section
-        className="panel bot-flow-editor"
-        aria-labelledby={`${id}-bindings-title`}
-      >
-        <div className="panel-heading">
-          <div>
-            <h3 id={`${id}-bindings-title`}>
-              {t("ticketEvent.workspace.bindings")}
-            </h3>
-            <p>{t("ticketEvent.workspace.bindingsHelp")}</p>
-          </div>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={saving}
-            onClick={() => void refreshConfiguration()}
+        </header>
+        {discard ? (
+          <InlineConfirmation
+            aria-labelledby={`${id}-discard-title`}
+            busy={saving}
+            cancel={() => setDiscard(false)}
+            className={styles.confirm}
           >
-            {t("automation.common.reload")}
-          </button>
-        </div>
-        {configuration ? (
-          <form onSubmit={saveBinding}>
-            <fieldset className="bot-form-grid" disabled={saving}>
-              <label htmlFor={`${id}-scope`}>
-                {t("ticketEvent.workspace.scope")}
-                <select
-                  id={`${id}-scope`}
-                  name={`${id}-scope`}
-                  value={groupId}
-                  disabled={bindingDraft !== null}
-                  onChange={(event) => setGroupId(event.target.value)}
-                >
-                  <option value="">
-                    {t("ticketEvent.workspace.defaults")}
-                  </option>
-                  {configuration.groups.map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.display_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label htmlFor={`${id}-binding-event`}>
-                {t("ticketEvent.workspace.event")}
-                <select
-                  id={`${id}-binding-event`}
-                  name={`${id}-binding-event`}
-                  value={event}
-                  disabled={bindingDraft !== null}
-                  onChange={(event) =>
-                    setEvent(event.target.value as TicketEvent)
+            <h4 id={`${id}-discard-title`}>{t("eventRules.discard")}</h4>
+            <div className={styles.buttons}>
+              <Button
+                data-inline-confirm-initial-focus
+                onClick={() => setDiscard(false)}
+              >
+                {t("bot.editor.keepEditing")}
+              </Button>
+              <Button onClick={closeDraft} variant="danger">
+                {t("bot.editor.discard")}
+              </Button>
+            </div>
+          </InlineConfirmation>
+        ) : null}
+        {feedback}
+        <form
+          className={styles.stack}
+          id={`${id}-draft`}
+          noValidate
+          onSubmit={saveDraft}
+        >
+          <label className={styles.field} htmlFor={`${id}-name`}>
+            <span className={styles.label}>{t("eventRules.name")}</span>
+            <input
+              dir="auto"
+              disabled={!canWrite || saving}
+              id={`${id}-name`}
+              maxLength={160}
+              name={`${id}-name`}
+              onChange={(change) =>
+                setDraft({
+                  ...draft,
+                  definition: {
+                    ...draft.definition,
+                    name: change.target.value,
+                  },
+                })
+              }
+              required
+              value={draft.definition.name}
+            />
+          </label>
+          <TicketEventEditor
+            definition={draft.definition}
+            onChange={(definition) => setDraft({ ...draft, definition })}
+            disabled={!canWrite || saving}
+            memberOptions={members}
+          />
+        </form>
+        <TicketEventPreviewPanel
+          definition={draft.definition}
+          memberOptions={members}
+        />
+      </div>
+    );
+
+  if (selected)
+    return (
+      <div className={styles.workspace} data-event-rule="">
+        <button
+          className={styles.back}
+          disabled={saving || publish}
+          onClick={closeRule}
+          type="button"
+        >
+          <MarketingIcon name="chevronstart" />
+          {t("eventRules.title")}
+        </button>
+        <header className={styles.head}>
+          <div className={styles.headText}>
+            <h2 dir="auto" id={`${id}-title`} tabIndex={-1}>
+              {String(selectedDetail?.name ?? selectedRow?.name ?? "")}
+            </h2>
+            {selectedDetail ? stateTag(selectedDetail.state) : null}
+          </div>
+          {canWrite && selectedDefinition && selectedDetail ? (
+            <div className={styles.buttons}>
+              <Button
+                disabled={saving || publish}
+                onClick={() => openDraft(selectedDefinition, selected)}
+              >
+                {t("eventRules.edit")}
+              </Button>
+              {selectedDetail.state === "DRAFT" ? (
+                <Button
+                  disabled={
+                    saving ||
+                    !configuration ||
+                    !Object.hasOwn(selectedDetail, "active_flow_version_id")
                   }
+                  onClick={() => setPublish(true)}
+                  variant="primary"
                 >
-                  {ticketEvents.map((event) => (
-                    <option key={event} value={event}>
-                      {t(`ticketEvent.event.${event}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label htmlFor={`${id}-mode`}>
-                {t("ticketEvent.workspace.mode")}
-                <select
-                  id={`${id}-mode`}
-                  name={`${id}-mode`}
-                  disabled={!canWrite}
-                  value={
-                    !groupId && !current && !bindingDraft
-                      ? "LEGACY"
-                      : binding.mode
-                  }
-                  onChange={(event) => {
-                    const mode = event.target.value as Binding["mode"];
-                    setBindingDraft({
-                      ...binding,
-                      mode,
-                      flowVersionId:
-                        mode === "CUSTOM" ? binding.flowVersionId : null,
-                    });
-                  }}
-                >
-                  {!groupId && !current && !bindingDraft ? (
-                    <option value="LEGACY" disabled>
-                      {t("ticketEvent.workspace.mode.LEGACY")}
-                    </option>
-                  ) : null}
-                  {(groupId
-                    ? ["INHERIT", "CUSTOM", "OFF"]
-                    : ["CUSTOM", "OFF"]
-                  ).map((mode) => (
-                    <option key={mode} value={mode}>
-                      {t(`ticketEvent.workspace.mode.${mode}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {binding.mode === "CUSTOM" ? (
-                <label htmlFor={`${id}-binding-version`}>
-                  {t("ticketEvent.workspace.publishedVersion")}
-                  <select
-                    id={`${id}-binding-version`}
-                    name={`${id}-binding-version`}
-                    disabled={!canWrite}
-                    required
-                    value={binding.flowVersionId ?? ""}
-                    onChange={(event) =>
-                      setBindingDraft({
-                        ...binding,
-                        flowVersionId: event.target.value || null,
-                      })
-                    }
-                  >
-                    <option value="">
-                      {t("ticketEvent.workspace.choose")}
-                    </option>
-                    {binding.flowVersionId &&
-                    !bindingChoices.some(
-                      (row) =>
-                        String(row.flow_version_id) === binding.flowVersionId,
-                    ) ? (
-                      <option value={binding.flowVersionId}>
-                        {t("ticketEvent.workspace.currentVersion")}
-                      </option>
-                    ) : null}
-                    {bindingChoices.map((row) => (
-                      <option
-                        key={String(row.flow_version_id)}
-                        value={String(row.flow_version_id)}
-                      >
-                        {String(row.name)} ·{" "}
-                        {t("ticketEvent.workspace.version", {
-                          version: Number(row.version),
-                        })}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  {t("eventRules.publish")}
+                </Button>
               ) : null}
-              <p className="bot-node-note">
-                {!effective
-                  ? t("ticketEvent.workspace.effectiveLegacy")
-                  : effective.mode === "CUSTOM"
-                    ? t("ticketEvent.workspace.effective", {
-                        name: effectiveRow
-                          ? String(effectiveRow.name)
-                          : t("ticketEvent.workspace.currentVersion"),
-                      })
-                    : t("ticketEvent.workspace.effectiveOff")}
-              </p>
-              {nextCursor ? (
-                <p className="bot-node-note">
-                  {t("ticketEvent.workspace.moreVersions")}
-                </p>
-              ) : null}
-            </fieldset>
-            {canWrite ? (
-              <div className="bot-form-actions">
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!bindingDraft || saving}
-                  onClick={() => setBindingDraft(null)}
-                >
-                  {t("automation.common.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  className="button primary"
-                  disabled={!bindingDraft || saving}
-                >
-                  {t(
-                    saving
-                      ? "bot.command.saving"
-                      : "ticketEvent.workspace.saveBinding",
-                  )}
-                </button>
-              </div>
-            ) : null}
-          </form>
+            </div>
+          ) : null}
+        </header>
+        {feedback}
+        {publish ? (
+          <InlineConfirmation
+            aria-labelledby={`${id}-publish-title`}
+            busy={saving}
+            cancel={() => {
+              if (!saving) setPublish(false);
+            }}
+            className={styles.confirm}
+          >
+            <h4 id={`${id}-publish-title`}>{t("eventRules.publish.title")}</h4>
+            <p>{t("eventRules.publish.help")}</p>
+            <div className={styles.buttons}>
+              <Button
+                data-inline-confirm-initial-focus
+                disabled={saving}
+                onClick={() => setPublish(false)}
+              >
+                {t("automation.common.cancel")}
+              </Button>
+              <Button
+                disabled={saving}
+                onClick={() => void publishDraft()}
+                variant="primary"
+              >
+                {t("eventRules.publish")}
+              </Button>
+            </div>
+          </InlineConfirmation>
+        ) : null}
+        {selectedDefinition && selectedDetail ? (
+          <>
+            <Fragment key={selected}>
+              <TicketEventEditor
+                definition={selectedDefinition}
+                onChange={() => {}}
+                disabled
+                memberOptions={members}
+              />
+              <TicketEventPreviewPanel
+                definition={selectedDefinition}
+                memberOptions={members}
+              />
+            </Fragment>
+            {groups({ familyId, versionId: selected })}
+            <RuleCard
+              action={
+                <Button disabled={saving || publish} onClick={reloadVersion}>
+                  {t("automation.common.reload")}
+                </Button>
+              }
+              title={t("eventRules.versions")}
+            >
+              <ul className={styles.rows} role="list">
+                {versions.map((row) => (
+                  <li key={String(row.flow_version_id)}>
+                    <button
+                      aria-current={
+                        String(row.flow_version_id) === selected
+                          ? "true"
+                          : undefined
+                      }
+                      className={styles.version}
+                      disabled={saving || publish}
+                      onClick={() => {
+                        setSelectedId(String(row.flow_version_id));
+                        setDetailError(false);
+                      }}
+                      type="button"
+                    >
+                      <span>
+                        <b>{versionLabel(row)}</b>
+                        <small dir="auto">{String(row.name)}</small>
+                      </span>
+                      {stateTag(row.state)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {loadMoreVersions}
+            </RuleCard>
+          </>
         ) : (
-          <p className="bot-editor-layout" role="status">
-            {t(
-              configurationError
-                ? "ticketEvent.workspace.loadFailed"
-                : "bot.loading",
-            )}
-          </p>
+          <div className={styles.stack}>
+            <p role={detailError ? "alert" : "status"}>
+              {t(detailError ? "eventRules.loadFailed" : "bot.loading")}
+            </p>
+            {detailError ? (
+              <Button className={styles.start} onClick={reloadVersion}>
+                {t("automation.common.reload")}
+              </Button>
+            ) : null}
+          </div>
         )}
-      </section>
+      </div>
+    );
+
+  const leads = familyLeads(rows);
+  return (
+    <div className={styles.workspace} data-event-rules="">
+      <header className={styles.head}>
+        <h2 id={`${id}-title`} tabIndex={-1}>
+          {t("eventRules.title")}
+        </h2>
+        {canWrite ? (
+          <Choices
+            align="end"
+            disabled={saving}
+            label={t("eventRules.new")}
+            onChoose={(value) =>
+              openDraft(ticketEventStarter(value as TicketEvent, t))
+            }
+            options={ticketEvents.map((value) => ({
+              value,
+              label: t(`eventRules.event.${value}`),
+            }))}
+            variant="primary"
+          />
+        ) : null}
+      </header>
+      {feedback}
+      {leads.length ? (
+        <ul className={styles.list} role="list">
+          {leads.map((row) => {
+            const family = String(row.family_id);
+            const use = configuration
+              ? ruleUse(configuration, rows, row.event as TicketEvent, family)
+              : null;
+            const on = use && (use.everywhere || use.groups.length > 0);
+            return (
+              <li key={family}>
+                <IconTile
+                  icon={
+                    row.event === "ticket_closed"
+                      ? "check"
+                      : row.event === "before_agent_reply"
+                        ? "reply"
+                        : row.event === "quoted_command"
+                          ? "bolt"
+                          : "message"
+                  }
+                />
+                <span className={styles.rowText}>
+                  <button
+                    id={`${id}-rule-${family}`}
+                    onClick={() => openRule(row)}
+                    type="button"
+                  >
+                    <bdi>{String(row.name)}</bdi>
+                  </button>
+                  <small>{sentence(row)}</small>
+                </span>
+                <span className={styles.rowEnd}>
+                  {on ? (
+                    <small>
+                      {use.everywhere
+                        ? t("eventRules.groups.all")
+                        : formatList(use.groups, locale)}
+                    </small>
+                  ) : null}
+                  {on ? (
+                    <Tag filled hue="teal" icon="check">
+                      {t("eventRules.on")}
+                    </Tag>
+                  ) : use?.known ? (
+                    <Tag filled>{t("eventRules.off")}</Tag>
+                  ) : null}
+                  {row.state === "DRAFT" ? stateTag(row.state) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className={styles.list}>
+          <EmptyNote
+            icon="bolt"
+            title={t(
+              nextCursor ? "eventRules.emptyLoaded" : "eventRules.empty",
+            )}
+          />
+        </div>
+      )}
+      {loadMoreVersions}
+      {groups()}
     </div>
   );
 }

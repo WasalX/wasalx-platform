@@ -1,0 +1,43 @@
+.marker {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wx-space-3);
+  margin: var(--wx-space-3) 0 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  line-height: var(--wx-line-height-default);
+  text-align: center;
+}
+
+.marker > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.marker[data-kind="day"] {
+  font-size: var(--wx-font-size-1);
+}
+
+.marker[data-kind="new"] {
+  color: var(--wx-hue-coral-text);
+  font-size: var(--wx-font-size-1);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.marker[data-kind="new"]::before,
+.marker[data-kind="new"]::after {
+  content: "";
+  flex: 1;
+  border-block-start: 1px solid currentcolor;
+  opacity: 0.3;
+}
+
+@media (forced-colors: active) {
+  .marker[data-kind="new"]::before,
+  .marker[data-kind="new"]::after {
+    opacity: 1;
+  }
+}

@@ -1,7 +1,7 @@
 [
-  { "path": "app/BotAutomation.tsx", "literal": "https://api.notion.com/v1/pages", "reason": "Shows the canonical Notion create-page URL for action setup." },
-  { "path": "app/ClientRouting.tsx", "literal": "https://api.notion.com/v1/data_sources/.../query", "reason": "Shows the provider URL format as an example in routing setup." },
-  { "path": "app/ClientRouting.tsx", "literal": "https://www.zohoapis.com/crm/v8/Accounts", "reason": "Shows the provider URL format as an example in routing setup." },
+  { "path": "app/bots/ToolForm.tsx", "literal": "https://api.notion.com/v1/pages", "reason": "Shows the canonical Notion create-page URL for action setup." },
+  { "path": "app/customers/CustomerEditor.tsx", "literal": "https://api.notion.com/v1/data_sources/.../query", "reason": "Shows the provider URL format as an example in routing setup." },
+  { "path": "app/customers/CustomerEditor.tsx", "literal": "https://www.zohoapis.com/crm/v8/Accounts", "reason": "Shows the provider URL format as an example in routing setup." },
   { "path": "app/ConnectionDetail.tsx", "literal": "https://chromewebstore.google.com/detail/ghpdcgnjffaaekflfpcgkgpbafmjldcp", "reason": "Links to the published extension or passkey setup instructions." },
   { "path": "app/ConnectionDetail.tsx", "literal": "https://addons.mozilla.org/firefox/addon/whatsapp-browser-extension/", "reason": "Links to the published extension or passkey setup instructions." },
   { "path": "app/ConnectionDetail.tsx", "literal": "https://waha.devlike.pro/blog/waha-passkey/", "reason": "Links to the published extension or passkey setup instructions." },

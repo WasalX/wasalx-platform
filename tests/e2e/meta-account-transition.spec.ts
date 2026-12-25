@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
@@ -8,6 +9,7 @@ import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import type {MetaTransitionPreviewView} from '../../packages/core/src/meta-account-transition-contract';
 
 test('Account preview preserves both payer intentions, recovers saved reads and never exposes an apply action',async({page},testInfo)=>{
+  await openNumberSections(page);
   const locale = process.env.WASALX_E2E_LOCALE === 'ar' ? 'ar' : 'en', role = process.env.WASALX_E2E_ROLE ?? 'tenant_owner';
   const copy:Record<string,string>=locale==='ar'?arabicTenantMessages:englishTenantMessages;
   const t=(key:string)=>copy[`tenant.connection.accountPreview.${key}`]!;

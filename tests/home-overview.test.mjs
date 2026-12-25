@@ -1,0 +1,483 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { after, before, test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+import { getMessages } from "../lib/i18n/messages/index.ts";
+import { can, tenantRoles } from "../lib/tenant-permissions.ts";
+
+const now = Date.parse("2026-12-07T12:00:00Z");
+const ago = (minutes) => new Date(now - minutes * 60_000).toISOString();
+const uuid = (number) =>
+  `16000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+const working = {
+  id: uuid(1),
+  name: "Main line",
+  provider: "WAHA",
+  state: "WORKING",
+  provider_session_state: "WORKING",
+  provider_state: "WORKING",
+  worker_ready: true,
+  last_heartbeat_at: ago(1),
+};
+const data = (overrides = {}) => ({
+  tenant: {},
+  connections: [working],
+  groups: [{ id: "g", enabled: 1 }],
+  rules: [],
+  deliveries: [],
+  audit: [],
+  reviews: [],
+  reviewSummary: null,
+  reviewQueueAvailable: true,
+  health: { zammad: { state: "WORKING" } },
+  ...overrides,
+});
+const totals = {
+  conversations: 21,
+  answered: 18,
+  closed: 0,
+  first_reply_median_seconds: 250,
+};
+const waiting = {
+  teams: [
+    {
+      id: "1",
+      name: "Front desk",
+      waiting: 1,
+      open: 12,
+      unassigned: 0,
+      longest_wait_since: ago(6),
+    },
+    {
+      id: "2",
+      name: "Technical",
+      waiting: 2,
+      open: 7,
+      unassigned: 1,
+      longest_wait_since: ago(22),
+    },
+    {
+      id: "3",
+      name: "Billing",
+      waiting: 0,
+      open: 3,
+      unassigned: 0,
+      longest_wait_since: null,
+    },
+  ],
+  totals: { waiting: 3, open: 22, unassigned: 1, answered_today: 18 },
+  longest: [
+    {
+      id: "1",
+      kind: "group",
+      name: "Partners",
+      ticket_number: "10385",
+      waiting_since: ago(22),
+      team: "Technical",
+      owner: null,
+    },
+    {
+      id: "2",
+      kind: "private",
+      name: "Huda Nasser",
+      ticket_number: "10384",
+      waiting_since: ago(9),
+      team: "Technical",
+      owner: "Sara",
+    },
+  ],
+};
+const live = { state: "ready", waiting, today: totals, week: totals };
+const none = { state: "none", waiting: null, today: null, week: null };
+const outage = data({
+  connections: [
+    working,
+    {
+      id: uuid(2),
+      name: "Billing desk",
+      provider: "WAHA",
+      state: "ACTION_REQUIRED",
+      group_count: 1,
+    },
+    {
+      id: uuid(3),
+      name: "Copy",
+      state: "ACTION_REQUIRED",
+      action_reason: "This WhatsApp account is already connected here",
+    },
+  ],
+  deliveries: [
+    {
+      id: uuid(4),
+      state: "OUTCOME_UNKNOWN",
+      ticket_number: "#10381",
+      outcome_review_id: uuid(5),
+    },
+    { id: uuid(6), state: "FAILED_TERMINAL", ticket_number: "#10380" },
+    { id: uuid(7), state: "SENT", ticket_number: "#10379" },
+  ],
+  reviews: [
+    { id: uuid(8), state: "OPEN", reason_code: "MEDIA_TOO_LARGE" },
+    {
+      id: uuid(9),
+      state: "OPEN",
+      reason_code: "MEDIA_TOO_LARGE",
+      ticket_number: "#10381",
+    },
+  ],
+  reviewQueueAvailable: false,
+  health: { zammad: { state: "DEGRADED" } },
+});
+
+let server, Home, Notices, dashboard, Provider;
+before(async () => {
+  server = await createServer({
+    configFile: false,
+    root: fileURLToPath(new URL("..", import.meta.url)),
+    logLevel: "error",
+    appType: "custom",
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, watch: null, ws: false },
+  });
+  [Home, Notices, dashboard, Provider] = await Promise.all(
+    [
+      "Home.tsx",
+      "NotificationCenter.tsx",
+      "dashboard-data.ts",
+      "I18nProvider.tsx",
+    ].map((file) => server.ssrLoadModule(`/app/${file}`)),
+  );
+});
+after(() => server?.close());
+
+const text = (html) =>
+  html
+    .replace(/<[^>]+>/gu, " ")
+    .replace(/&amp;/gu, "&")
+    .replace(/[\u2066-\u2069]/gu, "")
+    .replace(/\s+/gu, " ");
+function render(locale, element, props) {
+  return renderToStaticMarkup(
+    createElement(
+      Provider.I18nProvider,
+      { locale, messages: getMessages(locale), renderedAt: now },
+      createElement(element, props),
+    ),
+  );
+}
+const access = (role) => ({
+  canConfigure: can(role, "connection:write"),
+  canReadCases: can(role, "ticket:read"),
+  canReadReview: can(role, "review:read"),
+  canManageTeam: can(role, "team:read") && can(role, "team:write"),
+});
+const home = (role, props = {}, locale = "en") =>
+  render(locale, Home.HomeScreen, {
+    data: data(),
+    numbers: none,
+    navigate() {},
+    onReload() {},
+    onConnect: access(role).canConfigure ? () => {} : undefined,
+    ...access(role),
+    ...props,
+  });
+const items = (role, source, locale = "en") => {
+  const messages = getMessages(locale);
+  return dashboard.attentionItems(source, {
+    ...access(role),
+    locale,
+    t: (key, values = {}) =>
+      messages[key].replace(/\{(\w+)\}/gu, (_, name) => values[name]),
+  });
+};
+
+test("each role sees the live numbers it may read", () => {
+  for (const role of ["tenant_owner", "tenant_admin", "supervisor"]) {
+    const page = text(home(role, { numbers: live }));
+    assert.match(page, /Answered today 18 of 21/u, role);
+    assert.match(
+      page,
+      /Waiting now 3 conversations Longest wait 22 min Usual first reply 4 min/u,
+    );
+    assert.match(page, /Teams now Front desk 12 open 1 waiting, 6 min/u);
+    assert.match(page, /Technical 7 open 2 waiting, 22 min/u);
+    assert.match(page, /Billing 3 open All answered/u);
+    assert.equal(page.includes("Not assigned"), role === "supervisor");
+    assert.doesNotMatch(page, /Huda Nasser/u);
+  }
+  const agent = text(
+    home("agent", { numbers: { ...live, today: null, week: null } }),
+  );
+  assert.match(agent, /Answered today 18 Waiting now/u);
+  assert.match(
+    agent,
+    /Next Open Inbox .*Partners.*22 min.*Huda Nasser.*9 min/u,
+  );
+  assert.doesNotMatch(agent, /Teams now|of 21|first reply/u);
+  const auditor = text(
+    home("auditor", {
+      data: data({
+        audit: [
+          {
+            id: "a",
+            action: "group.updated",
+            actor_type: "USER",
+            actor_display_name: "Maya",
+            created_at: ago(3),
+          },
+        ],
+      }),
+    }),
+  );
+  assert.match(
+    auditor,
+    /Conversations are not visible to you\..*Audit log Open.*Maya Groups/u,
+  );
+  assert.doesNotMatch(auditor, /Waiting now|Teams now|Open Inbox/u);
+});
+
+test("missing live numbers are never shown as zeros, as in the private demo", () => {
+  for (const role of tenantRoles) {
+    const page = text(home(role));
+    assert.match(page, /Numbers working 1 of 1 Groups on 1/u, role);
+    assert.doesNotMatch(
+      page,
+      /\b0\b|Waiting now|Answered today|Teams now|Try again/u,
+      role,
+    );
+  }
+  const failed = text(
+    home("tenant_owner", { numbers: { ...none, state: "failed" } }),
+  );
+  assert.match(failed, /Waiting times did not load Try again/u);
+  assert.doesNotMatch(failed, /\b0\b/u);
+  // A day without a report keeps the count that is known and leaves the rest out.
+  const partial = text(
+    home("tenant_owner", { numbers: { ...live, today: null, week: null } }),
+  );
+  assert.match(partial, /Answered today 18 Waiting now/u);
+  assert.doesNotMatch(partial, /of 21|first reply/u);
+});
+
+test("problems open the exact record, and reviews stay with the roles that may read them", () => {
+  for (const role of tenantRoles) {
+    const review = can(role, "review:read");
+    const list = items(role, outage);
+    const of = (id) => list.find((item) => item.id === id);
+    assert.deepEqual(of(`connection-${uuid(2)}`).action, {
+      label: can(role, "connection:write") ? "Reconnect" : "View number",
+      view: "connections",
+      target: { connection: uuid(2) },
+    });
+    assert.equal(
+      of(`connection-${uuid(3)}`),
+      undefined,
+      "a rejected duplicate needs nobody",
+    );
+    assert.deepEqual(
+      of(`delivery-${uuid(4)}`).action.target,
+      review ? { workspace: "review", review: uuid(5) } : { delivery: uuid(4) },
+    );
+    assert.deepEqual(of(`delivery-${uuid(6)}`).action.target, {
+      delivery: uuid(6),
+    });
+    assert.equal(of(`delivery-${uuid(7)}`), undefined);
+    assert.deepEqual(
+      list
+        .filter((item) => item.action?.target?.workspace === "review")
+        .map((item) => item.id),
+      review
+        ? [
+            `delivery-${uuid(4)}`,
+            `review-${uuid(8)}`,
+            "review-queue-unavailable",
+          ]
+        : [],
+      "a review of a listed reply is not counted twice",
+    );
+    assert.equal(
+      of("case-health").action?.view,
+      ["tenant_owner", "tenant_admin"].includes(role) ? "team" : undefined,
+    );
+    assert.equal(
+      dashboard.attentionCount(outage, review),
+      dashboard.attentionTotal(list),
+    );
+    const page = text(home(role, { data: outage }));
+    assert.match(
+      page,
+      new RegExp(`See all ${dashboard.attentionTotal(list)}\\b`, "u"),
+    );
+    assert.equal(home(role, { data: outage }).match(/<li>/gu).length, 3);
+  }
+});
+
+test("every open review counts, also those beyond the first page", () => {
+  const reviews = Array.from({ length: 100 }, (_, index) => ({
+    id: uuid(100 + index),
+    state: "OPEN",
+    reason_code: "MEDIA_TOO_LARGE",
+  }));
+  const source = data({
+    reviews,
+    reviewSummary: { open: 105, attention: 103 },
+  });
+  const list = items("supervisor", source);
+  assert.equal(dashboard.attentionTotal(list), 103);
+  assert.deepEqual(list.at(-1).action.target, { workspace: "review" });
+  assert.equal(list.length, 6);
+  assert.deepEqual(items("agent", source), []);
+  const health = {
+    zammad: { state: "WORKING" },
+    deliveries: { terminal: 8, outcome_unknown: 1 },
+  };
+  assert.equal(dashboard.attentionTotal(items("agent", data({ health }))), 9);
+});
+
+test("a late queue and a workspace without a working number are never called fine", () => {
+  const queue = (seconds) =>
+    items(
+      "tenant_owner",
+      data({
+        health: {
+          inbox: { queue_age_seconds: seconds },
+          deliveries: { queue_age_seconds: seconds },
+        },
+      }),
+    );
+  assert.deepEqual(queue(60), []);
+  assert.deepEqual(
+    queue(180).map((item) => [item.id, item.detail]),
+    [
+      ["inbox-late", "The oldest has waited 3 min"],
+      ["deliveries-late", "The oldest has waited 3 min"],
+    ],
+  );
+  const paused = data({ connections: [{ ...working, state: "PAUSED" }] });
+  assert.equal(items("tenant_owner", paused)[0].id, "no-working-number");
+  assert.match(text(home("tenant_owner")), /Nothing needs you/u);
+  assert.doesNotMatch(
+    text(home("tenant_owner", { data: paused })),
+    /Nothing needs you/u,
+  );
+  const notReady = data({
+    connections: [
+      {
+        ...working,
+        provider: "META",
+        provider_state: "AVAILABLE",
+        webhook_state: "ACTIVE",
+        meta_routing_configuration_ready: true,
+      },
+    ],
+  });
+  assert.equal(
+    items("agent", notReady)[0].detail,
+    getMessages("en")["tenant.connections.inboundNotVerified"],
+  );
+});
+
+test("first setup is offered once, only to people who may connect a number", () => {
+  const empty = data({ connections: [], groups: [] });
+  for (const role of tenantRoles) {
+    const page = text(
+      home(role, { data: empty, numbers: { ...none, state: "none" } }),
+    );
+    const may = can(role, "connection:write");
+    assert.equal(
+      page.includes("Set up your workspace Connect a number"),
+      may,
+      role,
+    );
+    assert.equal(page.match(/ Connect /gu)?.length ?? 0, may ? 2 : 0);
+    assert.equal(page.includes("No numbers connected"), !may, role);
+  }
+});
+
+test("a connected number without a group leads to the groups, once and only for a quiet workspace", () => {
+  const quiet = {
+    ...live,
+    waiting: {
+      teams: [],
+      totals: { waiting: 0, open: 0, unassigned: 0, answered_today: 0 },
+      longest: [],
+    },
+    today: null,
+    week: null,
+  };
+  const fresh = data({ groups: [{ id: "g", enabled: 0 }] });
+  const steps = (role, source, numbers = quiet, locale) =>
+    text(home(role, { data: source, numbers }, locale));
+  for (const role of tenantRoles)
+    assert.equal(
+      steps(role, fresh).includes("Two steps left"),
+      can(role, "connection:write"),
+      role,
+    );
+  assert.match(
+    steps("tenant_owner", fresh),
+    /Connect a number Main line Done Pick a group or chats Choose what opens a case Choose Send a test message/u,
+  );
+  assert.match(
+    steps("tenant_owner", fresh, quiet, "ar"),
+    /بقيت خطوتان .*Main line تم اختيار مجموعة أو محادثات/u,
+  );
+  const official = { ...working, provider: "META" };
+  for (const [reason, source, numbers] of [
+    ["a group is on", data(), quiet],
+    ["people write already", fresh, live],
+    ["live numbers are missing", fresh, none],
+    [
+      "an official number needs no group",
+      data({ connections: [official], groups: [] }),
+      quiet,
+    ],
+    [
+      "a reply was sent",
+      data({ groups: [], deliveries: [{ id: uuid(7), state: "SENT" }] }),
+      quiet,
+    ],
+  ])
+    assert.doesNotMatch(
+      steps("tenant_owner", source, numbers),
+      /Set up your workspace/u,
+      reason,
+    );
+});
+
+test("notifications list the same problems, grouped, with their number in the name", async () => {
+  for (const [locale, name] of [
+    ["en", "6 notifications"],
+    ["ar", "الإشعارات: ٦"],
+  ]) {
+    const bell = render(locale, Notices.NotificationCenter, {
+      data: outage,
+      navigate() {},
+      canReadReview: true,
+      canManageTeam: true,
+    });
+    const total = dashboard.attentionTotal(
+      items("tenant_owner", outage, locale),
+    );
+    assert.equal(total, 6);
+    assert.ok(bell.includes(`aria-label="${name}"`), bell);
+    assert.match(bell, /aria-expanded="false"/u);
+  }
+});
+
+test("Arabic Home isolates names and formats its numbers", () => {
+  const page = home("tenant_owner", { data: outage, numbers: live }, "ar");
+  assert.ok(page.includes("\u2068Billing desk\u2069 غير متصل"));
+  assert.match(text(page), /تم الرد اليوم ١٨ من ٢١/u);
+  assert.match(text(page), /٢ بالانتظار، ٢٢ د/u);
+});
+
+test("report days follow the workspace calendar", async () => {
+  const { calendarDay } = await server.ssrLoadModule("/app/home-numbers.ts");
+  const late = Date.parse("2026-12-31T22:30:00Z");
+  assert.equal(calendarDay(late, "UTC"), "2026-12-31");
+  assert.equal(calendarDay(late, "Asia/Riyadh"), "2027-01-01");
+  assert.equal(calendarDay(late, "Asia/Riyadh", 6), "2026-12-26");
+});

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { botsFiles } from "./helpers/bots-source.mjs";
 import { tenantPortalFiles } from "./helpers/tenant-portal-source.mjs";
+import { customersFiles } from "./helpers/customers-source.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -12,9 +14,14 @@ test("focused marketing skip link keeps contrasting foreground above the anchor 
 
 const tenantFacingFiles = [
   ...tenantPortalFiles,
-  "app/BotAutomation.tsx",
+  ...botsFiles,
   "app/CaseLifecycle.tsx",
-  "app/ClientRouting.tsx",
+  "app/cases/AssignDialog.tsx",
+  "app/cases/AssignList.tsx",
+  "app/cases/CaseDetails.tsx",
+  "lib/i18n/messages/en/case-list.ts",
+  "lib/i18n/messages/ar/case-list.ts",
+  ...customersFiles,
   "app/layout.tsx",
   "lib/backend.ts",
   "lib/i18n/messages/en/marketing.ts",
@@ -64,7 +71,7 @@ test("public metadata describes WasalX without implementation vendors", async ()
   ]);
   assert.match(source, /translate\("common\.metadata\.defaultTitle"\)/u);
   assert.match(source, /translate\("common\.metadata\.description"\)/u);
-  assert.match(messages, /"common\.metadata\.defaultTitle": "WasalX — Connected support operations"/u);
+  assert.match(messages, /"common\.metadata\.defaultTitle": "WasalX | Shared inbox for teams"/u);
   const metadataMessages = messages
     .split("\n")
     .filter((line) => line.includes('"common.metadata.'))

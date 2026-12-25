@@ -144,25 +144,25 @@ async function initialize() {
 
     const now = new Date().toISOString();
     await db.batch([
-      db.prepare("INSERT INTO tenants (id,name,slug,plan,accent,created_at) VALUES (?,?,?,?,?,?)").bind(TENANT_ID,"Northstar Logistics","northstar","Pilot","#5B5BD6",now),
+      db.prepare("INSERT INTO tenants (id,name,slug,plan,accent,created_at) VALUES (?,?,?,?,?,?)").bind(TENANT_ID,"Northstar Services","northstar","Pilot","#5B5BD6",now),
       db.prepare("INSERT INTO connections (id,tenant_id,name,phone,provider,engine,state,group_count,last_event_at,action_reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind("12000000-0000-4000-8000-000000000001",TENANT_ID,"Operations line","12025550100","WAHA","GOWS","WORKING",4,new Date(Date.now()-120000).toISOString(),null,now),
       db.prepare("INSERT INTO connections (id,tenant_id,name,phone,provider,engine,state,group_count,last_event_at,action_reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind("12000000-0000-4000-8000-000000000002",TENANT_ID,"Returns desk","12025550101","WAHA","NOWEB","ACTION_REQUIRED",2,new Date(Date.now()-7200000).toISOString(),"Linked device authorization expired",now),
       ...[
-        ["grp_riyadh","12000000-0000-4000-8000-000000000001","Riyadh · Last mile","120363118@g.us","Riyadh Operations","Ten-digit shipment ID",1,38,4],
+        ["grp_riyadh","12000000-0000-4000-8000-000000000001","Riyadh · Field team","120363118@g.us","Riyadh Operations","Ten-digit reference",1,38,4],
         ["grp_jeddah","12000000-0000-4000-8000-000000000001","Jeddah · Escalations","120363204@g.us","Escalations","ABC reference",1,22,11],
-        ["grp_dammam","12000000-0000-4000-8000-000000000001","Dammam · Linehaul","120363338@g.us","Linehaul","Ten-digit shipment ID",1,17,26],
+        ["grp_dammam","12000000-0000-4000-8000-000000000001","Dammam · Visits","120363338@g.us","Visits","Ten-digit reference",1,17,26],
         ["grp_vip","12000000-0000-4000-8000-000000000001","VIP customers","120363401@g.us","Priority Support","VIP prefix",0,12,50],
         ["grp_returns","12000000-0000-4000-8000-000000000002","Returns approvals","120363512@g.us","Returns","ABC reference",1,29,121],
       ].map((g) => db.prepare("INSERT INTO whatsapp_groups (id,tenant_id,connection_id,name,external_group_id,zammad_group,rule_name,enabled,members,last_message_at) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(g[0],TENANT_ID,g[1],g[2],g[3],g[4],g[5],g[6],g[7],new Date(Date.now()-Number(g[8])*60000).toISOString())),
-      db.prepare("INSERT INTO trigger_rules (id,tenant_id,name,matcher_type,pattern,prefix,digit_length,priority,enabled,match_count,version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind("rule_digits",TENANT_ID,"Ten-digit shipment ID","exact_length","(?<!\\d)\\d{10}(?!\\d)",null,10,1,1,1842,3,now),
+      db.prepare("INSERT INTO trigger_rules (id,tenant_id,name,matcher_type,pattern,prefix,digit_length,priority,enabled,match_count,version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind("rule_digits",TENANT_ID,"Ten-digit reference","exact_length","(?<!\\d)\\d{10}(?!\\d)",null,10,1,1,1842,3,now),
       db.prepare("INSERT INTO trigger_rules (id,tenant_id,name,matcher_type,pattern,prefix,digit_length,priority,enabled,match_count,version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind("rule_abc",TENANT_ID,"ABC reference","prefix_length","\\bABC\\d{7}\\b","ABC",7,2,1,626,2,now),
       db.prepare("INSERT INTO trigger_rules (id,tenant_id,name,matcher_type,pattern,prefix,digit_length,priority,enabled,match_count,version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind("rule_vip",TENANT_ID,"VIP prefix","starts_with","VIP-",null,null,3,0,51,1,now),
       ...[
-        ["16000000-0000-4000-8000-000000000001","#10382","Riyadh · Last mile","Driver has been reassigned. ETA 18 minutes.","DELIVERED","WAHA",1,null,2],
-        ["16000000-0000-4000-8000-000000000002","#10381","Jeddah · Escalations","We are checking the POD with the hub.","SENT","WAHA",1,null,6],
-        ["16000000-0000-4000-8000-000000000003","#10380","Returns approvals","Return approved. Please use label RT-2391.","FAILED_RETRYABLE","WAHA",2,"Session needs reauthorization",13],
-        ["16000000-0000-4000-8000-000000000004","#10377","Dammam · Linehaul","Linehaul departed at 14:20.","DELIVERED","WAHA",1,null,34],
-        ["16000000-0000-4000-8000-000000000005","#10375","Riyadh · Last mile","Case assigned to Ahmed from dispatch.","READ","WAHA",1,null,51],
+        ["16000000-0000-4000-8000-000000000001","#10382","Riyadh · Field team","A technician is on the way. About 18 minutes.","DELIVERED","WAHA",1,null,2],
+        ["16000000-0000-4000-8000-000000000002","#10381","Jeddah · Escalations","We are checking this with the team.","SENT","WAHA",1,null,6],
+        ["16000000-0000-4000-8000-000000000003","#10380","Returns approvals","Approved. Your reference is RT-2391.","FAILED_RETRYABLE","WAHA",2,"Session needs reauthorization",13],
+        ["16000000-0000-4000-8000-000000000004","#10377","Dammam · Visits","The team left at 14:20.","DELIVERED","WAHA",1,null,34],
+        ["16000000-0000-4000-8000-000000000005","#10375","Riyadh · Field team","Case assigned to Ahmed.","READ","WAHA",1,null,51],
       ].map((x) => { const t=new Date(Date.now()-Number(x[8])*60000).toISOString(); return db.prepare("INSERT INTO deliveries (id,tenant_id,ticket_number,group_name,excerpt,state,provider,attempts,error_message,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind(x[0],TENANT_ID,x[1],x[2],x[3],x[4],x[5],x[6],x[7],t,t,`idem_${x[0]}`)}),
       ...[
         ["aud_1","Maya Al-Salem","connection.reauth_requested","Returns desk","Restarted secure authentication flow",4],
@@ -212,12 +212,6 @@ export async function getDashboardData() {
     })),
     audit,
   };
-}
-
-export async function restartConnection(id: string, actor: string, idempotencyKey?:string) {
-  if (fixtureMode) return (await fixture()).restartConnection(id,actor);
-  if (controlPlaneMode) return (await controlPlane()).restartConnection(id,actor,idempotencyKey);
-  throw sitesPrivateDemoError("Connection recovery");
 }
 
 export async function toggleGroup(id: string, enabled: boolean, actor: string, expectedRevision=0,idempotencyKey="") {
@@ -452,7 +446,7 @@ export async function getRuleSetVersions(input:{before?:string;limit?:number;sta
   return[{id:"d1-active-projection",family_id:"d1-operational-references",name:"Operational references",version:Math.max(1,...data.rules.map(rule=>rule.version)),state:"ACTIVE",revision:1,rules:data.rules}];
 }
 
-export async function getTicketEventConfiguration(){if(controlPlaneMode)return(await controlPlane()).getTicketEventConfiguration();throw sitesPrivateDemoError("Ticket event configuration")}
+export async function getTicketEventConfiguration(){if(controlPlaneMode)return(await controlPlane()).getTicketEventConfiguration();if(fixtureMode)return{bindings:[],groups:[],members:[]};throw sitesPrivateDemoError("Ticket event configuration")}
 export async function bindTicketEvent(input:Record<string,unknown>,idempotencyKey:string){if(controlPlaneMode)return(await controlPlane()).bindTicketEvent(input,idempotencyKey);throw sitesPrivateDemoError("Ticket event configuration")}
 export async function getBotFlows(){if(fixtureMode)return(await fixture()).getBotFlows();if(controlPlaneMode)return(await controlPlane()).getBotFlows();throw sitesPrivateDemoError("Bot flow management")}
 export async function getBotFlowCatalog(query=""){if(controlPlaneMode)return(await controlPlane()).getBotFlowCatalog(query);if(fixtureMode){const rows=await(await fixture()).getBotFlows();return{items:rows.map(item=>{const row={...item};delete row.definition;return row}),next_cursor:null}}throw sitesPrivateDemoError("Bot flow management")}
@@ -711,7 +705,7 @@ function staticZammadRoutingCatalog(){
   return{instanceId:"sites-private-demo",fetchedAt:fetchedAt.toISOString(),expiresAt:new Date(fetchedAt.getTime()+30_000).toISOString(),groups:[
     {id:"2",name:"Riyadh Operations",active:true,serviceIdentityCanCreate:true},
     {id:"3",name:"Escalations",active:true,serviceIdentityCanCreate:true},
-    {id:"4",name:"Linehaul",active:true,serviceIdentityCanCreate:true},
+    {id:"4",name:"Visits",active:true,serviceIdentityCanCreate:true},
     {id:"5",name:"Priority Support",active:true,serviceIdentityCanCreate:true},
     {id:"6",name:"Returns",active:true,serviceIdentityCanCreate:true},
   ],owners:[
@@ -719,4 +713,4 @@ function staticZammadRoutingCatalog(){
     {id:"21",name:"Amal Rahman",login:"amal@northstar.example",active:true,groupIds:["2","3","4"]},
   ],slas:[{id:"2",name:"Standard operations",active:true,calendarId:"2"},{id:"3",name:"Priority response",active:true,calendarId:"2"}],calendars:[{id:"2",name:"Riyadh business hours",active:true,timezone:"Asia/Riyadh"}]};
 }
-function staticZammadGroupId(name:string){return new Map([["Riyadh Operations","2"],["Escalations","3"],["Linehaul","4"],["Priority Support","5"],["Returns","6"]]).get(name)}
+function staticZammadGroupId(name:string){return new Map([["Riyadh Operations","2"],["Escalations","3"],["Visits","4"],["Priority Support","5"],["Returns","6"]]).get(name)}

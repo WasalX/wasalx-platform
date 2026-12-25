@@ -1,0 +1,90 @@
+/* Search and filters stand on the page; the list keeps the shared panel. */
+.tools :global(.toolbar) {
+  min-block-size: 0;
+  flex-wrap: wrap;
+  border: 0;
+  padding: 0 0 var(--wx-space-4);
+}
+
+.tools :global(.search) {
+  max-inline-size: none;
+  background: var(--surface);
+}
+
+.tools :global(.filter-select) select {
+  background: var(--surface);
+}
+
+.bulk,
+.feedback {
+  border: 0;
+  border-radius: var(--wx-radius-panel);
+  margin-block-end: var(--wx-space-4);
+}
+
+.name b {
+  display: block;
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.name small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+/* A list chip shows its whole label; a long rule or team name wraps. */
+td .whole bdi {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.noTeam {
+  display: inline-flex;
+  min-block-size: 1.75rem;
+  align-items: center;
+  gap: var(--wx-space-1);
+  border: 1px solid var(--wx-hue-amber-soft);
+  border-radius: var(--wx-radius-tag);
+  background: var(--wx-hue-amber-soft);
+  color: var(--wx-hue-amber-text);
+  padding-inline: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+
+.noTeam:hover {
+  border-color: var(--wx-hue-amber-text);
+}
+
+.noTeam svg {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+@media (width <= 760px) {
+  .tools :global(.toolbar) {
+    align-items: stretch;
+    flex-direction: column;
+    padding-block-end: var(--wx-space-3);
+  }
+
+  .tools :global(.search) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: var(--wx-control-height-touch);
+    flex: none;
+  }
+
+  .tools :global(.search) input {
+    font-size: var(--wx-font-size-4);
+  }
+}
+
+@media (forced-colors: active) {
+  .noTeam {
+    border-color: ButtonText;
+  }
+}
