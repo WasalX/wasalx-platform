@@ -82,6 +82,10 @@ export const englishOperatorBillingMessages = {
   "operatorBilling.settings.tax": "Tax rate (%)",
   "operatorBilling.settings.sarPerUsd": "Riyals per US dollar",
   "operatorBilling.settings.dueDays": "Days to pay",
+  "operatorBilling.settings.recordYears":
+    "Years to keep a closed workspace's invoices",
+  "operatorBilling.settings.recordYearsHelp":
+    "A closed workspace's invoices, credit notes and payments stay for this many years after the year they were made. After that they are deleted for good. Saudi rules ask for at least {minimum} years for VAT records and 10 for commercial records.",
   "operatorBilling.settings.prefix": "Invoice number prefix",
   "operatorBilling.settings.provider": "Payments",
   "operatorBilling.settings.provider.MANUAL": "Recorded by hand",

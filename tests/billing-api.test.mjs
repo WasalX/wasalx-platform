@@ -89,6 +89,7 @@ const settings = {
   taxBasisPoints: 0,
   sarPerUsd: 3.75,
   paymentDueDays: 14,
+  recordRetentionYears: 10,
   invoicePrefix: "INV-",
   paymentProvider: "MANUAL",
   expectedVersion: 1,
@@ -212,6 +213,7 @@ test("billing input takes exactly the known fields and safe amounts", () => {
     { taxBasisPoints: 1_500 },
     { ...seller, sellerAddress: { ...address, country: "AE" } },
     { sarPerUsd: 0 },
+    { recordRetentionYears: 5 },
     { paymentProvider: "UNKNOWN" },
     { invoicePrefix: "inv/" },
   ])

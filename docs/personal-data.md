@@ -31,6 +31,8 @@ Audit history is append-only. New audit entries in the control database store UU
 
 Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours.
 
+Issued invoices, credit notes and payments are kept as tax records after a workspace is closed, for the number of years set in the console (10 by default, at least 6), and then deleted. The billing details and billing email are deleted soon after closing; a document keeps the legal name, tax and registration numbers and address it was issued with. A privacy deletion does not remove these records. See [Billing](billing.md).
+
 ## Deletion and export
 
 What the portal added to conversations follows the ticket and the conversation:

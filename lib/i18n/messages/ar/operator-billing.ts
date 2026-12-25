@@ -80,6 +80,10 @@ export const arabicOperatorBillingMessages = {
   "operatorBilling.settings.tax": "نسبة الضريبة (%)",
   "operatorBilling.settings.sarPerUsd": "الريالات لكل دولار أمريكي",
   "operatorBilling.settings.dueDays": "أيام السداد",
+  "operatorBilling.settings.recordYears":
+    "سنوات الاحتفاظ بفواتير مساحة العمل المغلقة",
+  "operatorBilling.settings.recordYearsHelp":
+    "تبقى فواتير مساحة العمل المغلقة وإشعاراتها الدائنة ومدفوعاتها هذا العدد من السنوات بعد سنة إصدارها، ثم تُحذف نهائيًا. تتطلب الأنظمة السعودية {minimum} سنوات على الأقل لسجلات ضريبة القيمة المضافة و10 سنوات للسجلات التجارية.",
   "operatorBilling.settings.prefix": "بادئة رقم الفاتورة",
   "operatorBilling.settings.provider": "المدفوعات",
   "operatorBilling.settings.provider.MANUAL": "تُسجّل يدويًا",

@@ -140,6 +140,8 @@ export type BillingInvoicePage = {
   invoices: BillingInvoice[];
   nextCursor: string | null;
 };
+/** How many years the issued documents of a closed workspace are kept. */
+export const BILLING_RECORD_YEARS = { minimum: 6, maximum: 30 } as const;
 export type BillingSettings = {
   sellerName: string;
   sellerTaxNumber: string;
@@ -150,6 +152,7 @@ export type BillingSettings = {
   taxBasisPoints: number;
   sarPerUsd: number;
   paymentDueDays: number;
+  recordRetentionYears: number;
   invoicePrefix: string;
   paymentProvider: string;
   version: number;
@@ -397,6 +400,7 @@ export function parseBillingSettings(value: unknown) {
     "taxBasisPoints",
     "sarPerUsd",
     "paymentDueDays",
+    "recordRetentionYears",
     "invoicePrefix",
     "paymentProvider",
     "expectedVersion",
@@ -421,6 +425,11 @@ export function parseBillingSettings(value: unknown) {
     taxBasisPoints: whole(input.taxBasisPoints, 0, 10_000),
     sarPerUsd: Math.round(sarPerUsd * 10_000) / 10_000,
     paymentDueDays: whole(input.paymentDueDays, 0, 180),
+    recordRetentionYears: whole(
+      input.recordRetentionYears,
+      BILLING_RECORD_YEARS.minimum,
+      BILLING_RECORD_YEARS.maximum,
+    ),
     invoicePrefix,
     paymentProvider: choice(input.paymentProvider, BILLING_PAYMENT_PROVIDERS),
     expectedVersion: revision(input.expectedVersion, 1),

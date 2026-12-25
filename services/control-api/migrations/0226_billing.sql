@@ -37,6 +37,9 @@ CREATE TABLE public.billing_settings (
   -- MANUAL means payments are recorded by an operator. A payment service adds
   -- its key here once its adapter exists; invoices and payments do not change.
   payment_provider text NOT NULL DEFAULT 'MANUAL' CHECK (payment_provider ~ '^[A-Z][A-Z0-9_]{1,39}$'),
+  -- Whole years after the year of the last entry. ZATCA asks for six for VAT records,
+  -- the Saudi Law of Commercial Books for ten.
+  record_retention_years integer NOT NULL DEFAULT 10 CHECK (record_retention_years BETWEEN 6 AND 30),
   next_invoice_number bigint NOT NULL DEFAULT 1 CHECK (next_invoice_number>0),
   version bigint NOT NULL DEFAULT 1 CHECK (version>0),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -120,9 +123,12 @@ CREATE TABLE public.tenant_billing_profiles (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Invoices, credit notes and payments are tax records. They outlive a closed
+-- workspace, so nothing cascades into them: app.clear_closed_billing() is the only
+-- thing that deletes them, once their retention time is over.
 CREATE TABLE public.billing_invoices (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  tenant_id uuid NOT NULL REFERENCES public.tenants(id),
   invoice_number text NOT NULL UNIQUE,
   state text NOT NULL DEFAULT 'OPEN' CHECK (state IN ('OPEN','PAID','VOID')),
   plan_version_id uuid NOT NULL REFERENCES public.billing_plan_versions(id),
@@ -160,7 +166,7 @@ CREATE TABLE public.billing_credit_notes (
   credit_note_number text NOT NULL UNIQUE,
   reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 200 AND reason !~ '[[:cntrl:]]'),
   issued_at timestamptz NOT NULL DEFAULT now(),
-  FOREIGN KEY (tenant_id,invoice_id) REFERENCES public.billing_invoices(tenant_id,id) ON DELETE CASCADE
+  FOREIGN KEY (tenant_id,invoice_id) REFERENCES public.billing_invoices(tenant_id,id)
 );
 CREATE INDEX billing_credit_notes_tenant_idx ON public.billing_credit_notes (tenant_id,invoice_id);
 
@@ -179,7 +185,7 @@ CREATE TABLE public.billing_payments (
   received_on date NOT NULL,
   recorded_by text NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 255),
   created_at timestamptz NOT NULL DEFAULT now(),
-  FOREIGN KEY (tenant_id,invoice_id) REFERENCES public.billing_invoices(tenant_id,id) ON DELETE CASCADE
+  FOREIGN KEY (tenant_id,invoice_id) REFERENCES public.billing_invoices(tenant_id,id)
 );
 CREATE INDEX billing_payments_invoice_idx ON public.billing_payments (tenant_id,invoice_id);
 
@@ -407,6 +413,46 @@ BEGIN
   PERFORM app.refresh_subscription_standing(tenant_value);
 END $$;
 
+-- A closed workspace (tenant state DELETING) keeps only its issued documents and their
+-- payments. The contact email is not part of a document, so it goes at once with the
+-- billing details; the documents go after the retention time, unless a legal hold is active.
+CREATE FUNCTION app.clear_closed_billing(batch_size integer) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+DECLARE closed uuid;expired uuid[];changed integer:=0;
+  cutoff timestamptz:=(date_trunc('year',now() AT TIME ZONE 'UTC')
+    -make_interval(years=>(SELECT record_retention_years FROM public.billing_settings WHERE singleton))) AT TIME ZONE 'UTC';
+BEGIN
+  FOR closed IN SELECT t.id FROM public.tenants t WHERE t.state='DELETING'
+     AND (EXISTS (SELECT 1 FROM public.tenant_subscriptions s WHERE s.tenant_id=t.id)
+       OR EXISTS (SELECT 1 FROM public.tenant_billing_profiles p WHERE p.tenant_id=t.id))
+     LIMIT batch_size FOR UPDATE OF t SKIP LOCKED LOOP
+    DELETE FROM public.tenant_subscriptions WHERE tenant_id=closed;
+    DELETE FROM public.tenant_billing_profiles WHERE tenant_id=closed;
+    UPDATE public.billing_invoices SET buyer=buyer||'{"email":""}'::jsonb WHERE tenant_id=closed;
+    INSERT INTO public.platform_operations_audit_events (operator_subject,action,target_type,target_id,safe_metadata,request_id)
+    VALUES ('system:billing','billing.closed_workspace_cleared','tenant',closed::text,jsonb_build_object('tenant_id',closed),'billing-period');
+    changed:=changed+1;
+  END LOOP;
+  FOR closed IN SELECT t.id FROM public.tenants t WHERE t.state='DELETING'
+     AND EXISTS (SELECT 1 FROM public.billing_invoices i WHERE i.tenant_id=t.id AND i.issued_at<cutoff)
+     AND NOT EXISTS (SELECT 1 FROM public.privacy_legal_holds h WHERE h.tenant_id=t.id AND h.state='ACTIVE'
+       AND (h.expires_at IS NULL OR h.expires_at>now()))
+     LIMIT batch_size FOR UPDATE OF t SKIP LOCKED LOOP
+    SELECT array_agg(i.id) INTO expired FROM public.billing_invoices i WHERE i.tenant_id=closed AND i.issued_at<cutoff
+      AND NOT EXISTS (SELECT 1 FROM public.billing_credit_notes n WHERE n.tenant_id=closed AND n.invoice_id=i.id AND n.issued_at>=cutoff)
+      AND NOT EXISTS (SELECT 1 FROM public.billing_payments p WHERE p.tenant_id=closed AND p.invoice_id=i.id AND p.created_at>=cutoff);
+    CONTINUE WHEN expired IS NULL;
+    DELETE FROM public.billing_payments WHERE tenant_id=closed AND invoice_id=ANY(expired);
+    DELETE FROM public.billing_credit_notes WHERE tenant_id=closed AND invoice_id=ANY(expired);
+    DELETE FROM public.billing_invoices WHERE tenant_id=closed AND id=ANY(expired);
+    INSERT INTO public.platform_operations_audit_events (operator_subject,action,target_type,target_id,safe_metadata,request_id)
+    VALUES ('system:billing','billing.records_expired','tenant',closed::text,
+      jsonb_build_object('tenant_id',closed,'invoices',cardinality(expired),'issued_before',cutoff),'billing-period');
+    changed:=changed+1;
+  END LOOP;
+  RETURN changed;
+END $$;
+
 CREATE FUNCTION app.advance_billing_periods(batch_size integer DEFAULT 50) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
 DECLARE s public.tenant_subscriptions;plan_value uuid;start_value timestamptz;end_value timestamptz;anchor_value timestamptz;index_value integer;
@@ -444,7 +490,7 @@ BEGIN
     PERFORM app.refresh_subscription_standing(overdue);
     changed:=changed+1;
   END LOOP;
-  RETURN changed;
+  RETURN changed+app.clear_closed_billing(batch_size);
 END $$;
 
 -- Organization side. The tenant always comes from the verified session.
@@ -551,7 +597,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_te
     'settings',jsonb_build_object('sellerName',b.seller_name,'sellerTaxNumber',b.seller_tax_number,
       'sellerRegistrationNumber',b.seller_registration_number,'sarPerUsd',b.sar_per_usd,'sellerAddress',b.seller_address,
       'paymentInstructionsEn',b.payment_instructions_en,'paymentInstructionsAr',b.payment_instructions_ar,'taxBasisPoints',b.tax_basis_points,
-      'paymentDueDays',b.payment_due_days,'invoicePrefix',b.invoice_prefix,'paymentProvider',b.payment_provider,'version',b.version),
+      'paymentDueDays',b.payment_due_days,'invoicePrefix',b.invoice_prefix,'recordRetentionYears',b.record_retention_years,'paymentProvider',b.payment_provider,'version',b.version),
     'limitDefinitions',(SELECT jsonb_agg(jsonb_build_object('key',limit_key,'kind',kind) ORDER BY position) FROM public.billing_limit_definitions),
     'plans',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'key',p.plan_key,'position',p.position,'state',p.state,
         'selfService',p.self_service,'revision',p.revision,'current',app.billing_version_json(v.id),
@@ -609,7 +655,8 @@ BEGIN
     RETURN existing.response||'{"duplicate":true}'::jsonb;
   END IF;
   IF tenant_value IS NOT NULL THEN
-    PERFORM 1 FROM public.tenants WHERE id=tenant_value AND state<>'DELETING' FOR SHARE;
+    -- A closed workspace can still pay or have an invoice corrected.
+    PERFORM 1 FROM public.tenants WHERE id=tenant_value AND (state<>'DELETING' OR action_value IN ('RECORD_PAYMENT','VOID_INVOICE')) FOR SHARE;
     IF NOT FOUND THEN RAISE EXCEPTION 'tenant not found' USING ERRCODE='P0002'; END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('billing-subscription:'||tenant_value,0));
     SELECT * INTO s FROM public.tenant_subscriptions WHERE tenant_id=tenant_value FOR UPDATE;
@@ -623,11 +670,12 @@ BEGIN
       seller_registration_number=input->>'sellerRegistrationNumber',sar_per_usd=(input->>'sarPerUsd')::numeric,
       payment_instructions_en=input->>'paymentInstructionsEn',payment_instructions_ar=input->>'paymentInstructionsAr',
       tax_basis_points=(input->>'taxBasisPoints')::integer,payment_due_days=(input->>'paymentDueDays')::integer,
-      invoice_prefix=input->>'invoicePrefix',payment_provider=input->>'paymentProvider',version=version+1,updated_at=now()
+      invoice_prefix=input->>'invoicePrefix',record_retention_years=(input->>'recordRetentionYears')::integer,payment_provider=input->>'paymentProvider',version=version+1,updated_at=now()
      WHERE singleton AND version=(input->>'expectedVersion')::bigint;
     IF NOT FOUND THEN RAISE EXCEPTION 'settings changed' USING ERRCODE='40001'; END IF;
     event_action:='billing.settings_updated';target_type_value:='billing_settings';target_value:='platform';
-    change:=jsonb_build_object('tax_basis_points',input->'taxBasisPoints','payment_due_days',input->'paymentDueDays','payment_provider',input->'paymentProvider');
+    change:=jsonb_build_object('tax_basis_points',input->'taxBasisPoints','payment_due_days',input->'paymentDueDays','payment_provider',input->'paymentProvider',
+      'record_retention_years',input->'recordRetentionYears');
 
   WHEN 'SAVE_PLAN' THEN
     IF input->>'planId' IS NULL THEN
@@ -727,7 +775,7 @@ REVOKE ALL ON public.billing_limit_definitions,public.billing_settings,public.bi
 REVOKE ALL ON FUNCTION app.take_billing_number(),app.tenant_billing_invoice(uuid),app.operator_billing_invoice(uuid,uuid,text,text),app.reject_billing_plan_mutation(),app.billing_period_length(text),app.billing_usage(uuid,text,timestamptz),
   app.enforce_billing_limit(),app.billing_version_json(uuid),app.billing_invoice_json(public.billing_invoices),app.billing_tenant_json(uuid),
   app.issue_billing_invoice(uuid,uuid,timestamptz,timestamptz),app.start_subscription(uuid,uuid,integer),app.refresh_subscription_standing(uuid),
-  app.settle_billing_payment(uuid,uuid,bigint,text,text,date,text,text,text),app.advance_billing_periods(integer),app.billing_overview(),app.billing_invoice_page(uuid,text,uuid,integer),app.tenant_billing_invoices(uuid,integer),
+  app.settle_billing_payment(uuid,uuid,bigint,text,text,date,text,text,text),app.clear_closed_billing(integer),app.advance_billing_periods(integer),app.billing_overview(),app.billing_invoice_page(uuid,text,uuid,integer),app.tenant_billing_invoices(uuid,integer),
   app.choose_billing_plan(uuid,bigint),app.cancel_billing_plan(bigint),app.save_billing_profile(jsonb),app.operator_billing_catalog(),
   app.operator_billing_tenant(uuid,text,text),app.operator_billing_invoices(uuid,text,uuid,integer,text,text),
   app.operator_billing_command(text,uuid,jsonb,text,text,text,text) FROM PUBLIC,wasalx_app,wasalx_provisioner,wasalx_connector_worker;
