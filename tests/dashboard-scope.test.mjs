@@ -106,7 +106,7 @@ test("the server asks only for what the open view needs", async (t) => {
     const { pathname, search } = new URL(url);
     asked.push(pathname.replace("/v1/", ""));
     if (pathname === "/v1/deliveries") deliveryQuery = search;
-    return Response.json(/health|workspace$/u.test(pathname) ? {} : []);
+    return Response.json(/health|presentation$/u.test(pathname) ? {} : []);
   });
   const { getDashboardData } = await import(bridge);
   const read = async (role, scope) => {
@@ -115,7 +115,12 @@ test("the server asks only for what the open view needs", async (t) => {
     await getDashboardData(scope);
     return asked.toSorted();
   };
-  const always = ["connections", "deliveries", "health", "settings/workspace"];
+  const always = [
+    "connections",
+    "deliveries",
+    "health",
+    "workspace/presentation",
+  ];
   const everything = [...always, "audit-events", "groups", "rule-sets"];
   assert.deepEqual(await read("tenant_owner", "shell"), always);
   assert.equal(deliveryQuery, "?attention=true&limit=5");

@@ -1,5 +1,7 @@
 import { uuidReplayDigests } from "./uuid-replay-digests.js";
+import type { PublicSiteKind } from "@wasalx/core/public-site";
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -9,9 +11,12 @@ import { createHash } from "node:crypto";
 import { recordMetric, type MetricName } from "@wasalx/observability";
 import {
   PlatformOperationsRepository,
+  type PlatformAuditFilter,
   type PlatformTenantFilter,
   type PlatformUsageWindow,
+  type PublicSiteSave,
 } from "./platform-operations.repository.js";
+import type { ProductReleaseInput } from "@wasalx/core/product-release";
 import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 
 @Injectable()
@@ -59,8 +64,44 @@ export class PlatformOperationsService {
     return this.execute(()=>this.repository.withdrawMetaRuntime(receiptId,operator,requestId));
   }
 
+  releases(cursor: string | null, limit: number) {
+    return this.execute(() => this.repository.releases(cursor, limit));
+  }
+  workspaceVersions(cursor: string | null, limit: number) {
+    return this.execute(() => this.repository.workspaceVersions(cursor, limit));
+  }
+  saveRelease(id: string, expectedVersion: number | null, release: ProductReleaseInput, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.saveRelease(id, expectedVersion, release, operator, requestId));
+  }
+  setReleaseState(id: string, expectedVersion: number, state: "DRAFT" | "PUBLISHED", operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.setReleaseState(id, expectedVersion, state, operator, requestId));
+  }
+  deleteRelease(id: string, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.deleteRelease(id, expectedVersion, operator, requestId));
+  }
+  accessRequests(filter:{open:boolean;cursorTime:string|null;cursorId:string|null},operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.accessRequests(filter,operator,requestId));
+  }
+  setAccessRequestState(id:string,expectedVersion:number,state:string,operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.setAccessRequestState(id,expectedVersion,state,operator,requestId));
+  }
+  deleteAccessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.deleteAccessRequest(id,operator,requestId));
+  }
+
+  publicSite(){return this.execute(()=>this.repository.publicSite());}
+  publicSiteHistory(kind:PublicSiteKind,before:number|null){return this.execute(()=>this.repository.publicSiteHistory(kind,before));}
+  publicSiteVersion(kind:PublicSiteKind,version:number){return this.execute(()=>this.repository.publicSiteVersion(kind,version));}
+  savePublicSite(input:PublicSiteSave,operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.savePublicSite(input,operator,requestId));
+  }
+
   overview(operator: PlatformOperatorPrincipal, requestId: string) {
     return this.execute(() => this.repository.overview(operator, requestId));
+  }
+
+  audit(filter: PlatformAuditFilter, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.audit(filter, operator, requestId));
   }
 
   tenants(
@@ -163,8 +204,11 @@ export class PlatformOperationsService {
           "The platform configuration changed or the idempotency key was reused",
         );
       }
+      if (code === "22008") {
+        throw new BadRequestException("The effective date has passed");
+      }
       if (code === "P0002") {
-        throw new NotFoundException("The requested tenant was not found");
+        throw new NotFoundException("The requested record was not found");
       }
       throw new ServiceUnavailableException(
         "The platform operations service is temporarily unavailable",

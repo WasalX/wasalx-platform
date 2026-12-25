@@ -1,13 +1,8 @@
 import { portalDataBackend } from "./backend.ts";
+import { tenantRoles, type TenantRole } from "./tenant-permissions.ts";
 
-export const TENANT_ROLES = [
-  "tenant_owner",
-  "tenant_admin",
-  "supervisor",
-  "agent",
-  "auditor",
-] as const;
-export type FixtureTenantRole = (typeof TENANT_ROLES)[number];
+export const TENANT_ROLES = tenantRoles;
+export type FixtureTenantRole = TenantRole;
 
 export type FixturePersona = {
   userId: string;

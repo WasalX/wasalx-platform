@@ -175,7 +175,7 @@ test("public landing metadata and content use the bilingual catalog", async () =
   assert.match(marketing, /marketing\.hero\.title/u);
   assert.match(marketing, /MarketingInbox/u);
   assert.match(marketing, /marketing\.groups\.title/u);
-  assert.match(marketing, /process\.env\.PUBLIC_CONTACT_EMAIL/u);
+  assert.match(marketing, /await publicContactEmail\(\)/u);
   assert.match(marketing, /\/auth\/login\?return_to=\/app/u);
   assert.match(marketing, /redirect\(`\/app\?\$\{legacy\.toString\(\)\}`\)/u);
   assert.doesNotMatch(marketing, /I18nProvider/u);

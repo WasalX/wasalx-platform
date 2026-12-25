@@ -35,7 +35,7 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 
 The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL user needs access to that prefix. If Redis is unavailable, each replica counts on its own. A limited request gets `429` with the `RATE_LIMITED` code and a `Retry-After` header.
 
-- **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace.
+- **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each of its API keys.
 - **Invitation email:** `RATE_LIMIT_INVITATIONS_PER_HOUR` (200) invitations and resends for each workspace.
 - **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
 

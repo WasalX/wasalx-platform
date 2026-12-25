@@ -44,8 +44,10 @@ export const titles: Record<string, string> = {
   deliveries: "Home",
   reports: "Home",
   team: "People",
+  billing: "Billing",
   support: "Support access",
   audit: "Audit log",
+  releases: "What's new",
   settings: "General",
 };
 
@@ -99,11 +101,15 @@ export const placesByRole: Record<
   const admin = {
     General: "settings",
     People: "team",
+    Roles: "team",
     Teams: "team",
+    "API and webhooks": "settings",
+    Billing: "billing",
     ...setup,
     ...security,
     "Support access": "support",
     "Audit log": "audit",
+    "What's new": "releases",
   };
   return {
     tenant_owner: all({ ...admin, Email: "settings" }),
@@ -111,9 +117,11 @@ export const placesByRole: Record<
     supervisor: all({
       General: "settings",
       People: "team",
+      Roles: "team",
       ...setup,
       "Sign-in": "settings",
       "Audit log": "audit",
+      "What's new": "releases",
     }),
     agent: [
       ["Inbox", { Inbox: "inbox" }],
@@ -128,9 +136,13 @@ export const placesByRole: Record<
         {
           General: "settings",
           People: "team",
+          "API and webhooks": "settings",
+          Roles: "team",
+          Billing: "billing",
           ...security,
           "Support access": "support",
           "Audit log": "audit",
+          "What's new": "releases",
         },
       ],
     ],

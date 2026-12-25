@@ -82,7 +82,7 @@ export class SecretCleanupService implements OnApplicationBootstrap, OnModuleDes
   private timer?: NodeJS.Timeout;
   private active?: Promise<SecretCleanupDrainResult>;
 
-  constructor(repository: SecretCleanupRepository, secrets: SecretProvisioningService) {
+  constructor(private readonly repository: SecretCleanupRepository, private readonly secrets: SecretProvisioningService) {
     this.processor = new SecretCleanupProcessor(
       repository,
       secrets,
@@ -115,10 +115,22 @@ export class SecretCleanupService implements OnApplicationBootstrap, OnModuleDes
   private async runScheduled() {
     try {
       await this.drainOnce();
+      await deleteUnusedWebhookSecrets(this.repository, this.secrets);
     } catch {
       // References and provider details are intentionally excluded from logs.
       process.stderr.write(`${JSON.stringify({ level: "error", event: "secret-cleanup.tick.failed" })}\n`);
     }
+  }
+}
+
+/** Deleting twice is harmless, so an interrupted run simply repeats. */
+export async function deleteUnusedWebhookSecrets(
+  repository: Pick<SecretCleanupRepository, "unusedWebhookSecrets" | "forgetWebhookSecret">,
+  secrets: SecretWriter,
+) {
+  for (const secret of await repository.unusedWebhookSecrets(25)) {
+    await secrets.deleteSecret(secret.secret_reference);
+    await repository.forgetWebhookSecret(secret.id);
   }
 }
 

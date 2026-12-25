@@ -27,8 +27,10 @@ import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnRe
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
 import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, type ReviewSummary } from "../lib/operator-ui.ts";
+import { forgetUnownedAutomationDrafts } from "../lib/automation-drafts.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { useWorkspaceFeature } from "./use-workspace-features";
 import { listPagePath } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/abort-error.ts";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
@@ -70,12 +72,15 @@ const Rules = lazy(async () => ({ default: (await import("./Rules")).Rules }));
 const Deliveries = lazy(async () => ({ default: (await import("./Deliveries")).Deliveries }));
 const Audit = lazy(async () => ({ default: (await import("./Audit")).Audit }));
 const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).TeamAccess }));
+const Billing = lazy(async () => ({ default: (await import("./Billing")).Billing }));
 const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
 const Reports = lazy(async () => ({ default: (await import("./Reports")).Reports }));
 const AutomationLibrary = lazy(async () => ({ default: (await import("./AutomationLibrary")).AutomationLibrary }));
 const WorkspaceSwitcher = lazy(async () => ({ default: (await import("./AccountPanel")).WorkspaceSwitcher }));
 const LanguageControl = lazy(async () => ({ default: (await import("./LanguageControl")).LanguageControl }));
 const AccountPanel = lazy(async () => ({ default: (await import("./AccountPanel")).AccountPanel }));
+const Releases = lazy(async () => ({ default: (await import("./Releases")).Releases }));
+const Developer = lazy(async () => ({ default: (await import("./settings/developer/Developer")).Developer }));
 const WorkingHours = lazy(async () => ({ default: (await import("./settings/WorkingHours")).WorkingHours }));
 const ReplyTargets = lazy(async () => ({ default: (await import("./settings/ReplyTargets")).ReplyTargets }));
 const SavedReplies = lazy(async () => ({ default: (await import("./settings/SavedReplies")).SavedReplies }));
@@ -113,8 +118,10 @@ const NAV = [
   ["routing", "shell.view.routing", "route"],
   ["plugins", "shell.view.plugins", "plugin"],
   ["team", "shell.settings.people", "user"],
+  ["billing", "shell.settings.billing", "money"],
   ["support", "shell.settings.support", "support"],
   ["audit", "shell.settings.audit", "list"],
+  ["releases", "shell.settings.releases", "bell"],
   ["settings", "shell.place.settings", "sliders"],
 ] as const;
 
@@ -143,7 +150,7 @@ const SESSION_EXPIRED_EVENT = "wasalx:session-expired";
 
 const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "message", "workspace", "review"] as const;
 /** What a view keeps in the address for itself; none of it means anything in another view. */
-const VIEW_KEYS = ["tab", "filter", "q", "bot", "period", "from", "to", "team"] as const;
+const VIEW_KEYS = ["tab", "filter", "q", "bot", "period", "from", "to", "team", "area", "actor"] as const;
 
 function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}, landing: string = "overview") {
   const url = new URL(currentHref);
@@ -157,7 +164,7 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   } else if (nextView !== "inbox") {
     // `tab` names the open bot section, the open rule or the group filter, so a reload or a link keeps it.
     if (nextView !== "automation" && nextView !== "rules" && nextView !== "groups") url.searchParams.delete("tab");
-    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && !(nextView === "settings" && target.tab === "developer")) {
       url.searchParams.delete("filter");
     }
     if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
@@ -272,7 +279,7 @@ function TenantWasalXApp({
   role: TenantRole;
   inboxScope: string;
 }) {
-  const { t, locale, direction } = useI18n();
+  const { t, locale, direction, setWorkspaceTimeZone } = useI18n();
   const [shellHydrated, setShellHydrated] = useState(false);
   useEffect(() => {
     let active = true;
@@ -292,12 +299,14 @@ function TenantWasalXApp({
   const canReadCases = !isPrivateDemo && can(role, "case:read");
   const canDetachCases = can(role, "case:detach");
   const canAudit = can(role, "audit:read");
+  const canReadReleases = canAccessTenantView("releases", role, isPrivateDemo);
   const canExportAudit = can(role, "audit:export");
   const canReadReview = !isPrivateDemo && can(role, "review:read");
   const canReadSettings = can(role, "settings:read");
   const canWriteSettings = !isPrivateDemo && can(role, "settings:write");
   const canReadTeam = !isPrivateDemo && can(role, "team:read");
   const canManageTeam = can(role, "team:write");
+  const canReadBilling = !isPrivateDemo && can(role, "billing:read");
   const canReadSupport = !isPrivateDemo && can(role, "support:read");
   const canApproveSupport = can(role, "support:approve");
   const visibleNavigation = NAV.filter(([id]) => canAccessTenantView(id, role, isPrivateDemo));
@@ -307,8 +316,11 @@ function TenantWasalXApp({
   const canReadInbox = !isPrivateDemo && can(role, "ticket:read");
   const canAnswer = !isPrivateDemo && can(role, "ticket:write");
   const [liveData, setLiveData] = useState(initialData);
+  const workspaceTimeZone = typeof liveData.tenant.time_zone === "string" ? liveData.tenant.time_zone : null;
+  useEffect(() => setWorkspaceTimeZone(workspaceTimeZone), [setWorkspaceTimeZone, workspaceTimeZone]);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
   const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView! : landing);
+  const screenFeatureOn = useWorkspaceFeature(isPrivateDemo ? null : view === "routing" ? "routing.customer" : view === "plugins" ? "automation.plugin-actions" : null);
   const [sectionTab, setSectionTab] = useState<string | null>(() => validSectionTab(view, initialTab, role, isPrivateDemo));
   const [accountOpen, setAccountOpen] = useState(false);
   const accountHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -849,6 +861,7 @@ function TenantWasalXApp({
   const reportSupportTeamCount = useCallback((summary: { count: number; hasMore: boolean } | null) => {
     setSupportTeamCount(summary === null ? null : { scope: inboxScope, ...summary });
   }, [inboxScope]);
+  useEffect(() => forgetUnownedAutomationDrafts(() => window.localStorage), []);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
   // Capture runs before the screens' own guards, so a confirmed sign-out stops them and asks only once.
   useEffect(() => {
@@ -1037,6 +1050,8 @@ function TenantWasalXApp({
   }, [canOpenQuickJump, connectionModal, quickJumpOpen, selectedConnectionId]);
 
   const place = placeOf(view);
+  // An agent may open "What's new" without having the Settings place.
+  const settingsPlace = places.some((item) => item.id === "settings");
   const placeViews = places.find((item) => item.id === place)?.views ?? [];
   const settingsSection = settingsSectionOf(view, sectionTab, role, isPrivateDemo);
   // On phones Settings opens as a list; choosing a section adds its tab to the address.
@@ -1118,7 +1133,7 @@ function TenantWasalXApp({
             >
               <MarketingIcon name="search" />
             </button>
-            <NotificationCenter canManageTeam={canReadTeam && canManageTeam} data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
+            <NotificationCenter canManageTeam={canReadTeam && canManageTeam} data={dashboardData} navigate={navigate} canReadReview={canReadReview} mutationHeaders={mutationHeaders} openPreferences={openAccount} />
             <button ref={accountTriggerRef} type="button" className={styles.account} title={t("shell.account")}
               aria-current={accountOpen ? "page" : undefined} onClick={openAccount}>
               <Avatar initials={userInitials} name={user.displayName} />
@@ -1143,6 +1158,9 @@ function TenantWasalXApp({
                   theme={themeChoice ?? theme}
                   onThemeChange={chooseTheme}
                   availability={canAnswer ? executeAvailability : undefined}
+                  contactEmail={typeof liveData.tenant.contact_email === "string" ? liveData.tenant.contact_email : null}
+                  mutationHeaders={mutationHeaders}
+                  onOpenReleases={canReadReleases ? () => navigate("releases") : undefined}
                   signingOut={signingOut}
                   onSignOut={() => void signOut()}
                 />
@@ -1153,7 +1171,7 @@ function TenantWasalXApp({
           <div className={styles.page} hidden={accountOpen}>
             <div className={`page-heading ${styles.heading}`}>
               {place === "settings" ? (
-                <button type="button" className={styles.back} aria-label={t("shell.back")} title={t("shell.back")} onClick={() => navigate("settings")}><MarketingIcon name="chevronstart" /></button>
+                <button type="button" className={styles.back} aria-label={t("shell.back")} title={t("shell.back")} onClick={() => navigate(settingsPlace ? "settings" : landing)}><MarketingIcon name="chevronstart" /></button>
               ) : null}
               <h1 ref={pageHeadingRef} tabIndex={-1}>
                 {settingsRoot ? <><span className={styles.wideTitle}>{heading}</span><span className={styles.phoneTitle}>{t("shell.place.settings")}</span></> : heading}
@@ -1167,7 +1185,7 @@ function TenantWasalXApp({
               ) : null}
               <div id={PAGE_ACTIONS_ID} className={styles.actions} />
             </div>
-            {place === "settings" ? (
+            {place === "settings" && settingsPlace ? (
               <SettingsNavigation groups={visibleSettingsGroups(role, isPrivateDemo)} current={settingsSection} navigate={navigate}
                 account={<button type="button" className={styles.person} onClick={openAccount}><Avatar initials={userInitials} name={user.displayName} /><b dir="auto" title={user.displayName}>{user.displayName}</b><span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span></button>} />
             ) : placeViews.length > 1 && placeViews.includes(view as TenantViewId) ? (
@@ -1214,6 +1232,7 @@ function TenantWasalXApp({
                 )}
               </WorkspaceView>
             )}
+            {screenFeatureOn ? null : <p className="inline-warning" role="status">{t("shell.feature.off")}</p>}
             {view === "reports" && !isPrivateDemo && (
               <WorkspaceView view={view}>
                 <Reports key={inboxScope} execute={executeWorkspace} />
@@ -1280,6 +1299,7 @@ function TenantWasalXApp({
                   mutationHeaders={mutationHeaders}
                   connections={assignableConnections}
                   workspaceId={String(liveData.tenant.id)}
+                  recoveryScope={inboxRecoveryScope}
                   openTicket={!isPrivateDemo && can(role, "ticket:read") ? ticket => navigate("inbox", { ticket }) : undefined}
                 />
               </WorkspaceView>
@@ -1287,7 +1307,7 @@ function TenantWasalXApp({
             {view === "plugins" && (
               <WorkspaceView view={view}>
                 <PluginCatalog
-                  canWrite={canConfigure}
+                  canWrite={canConfigure && screenFeatureOn}
                   mutationHeaders={mutationHeaders}
                 />
               </WorkspaceView>
@@ -1295,7 +1315,7 @@ function TenantWasalXApp({
             {view === "routing" && (
               <WorkspaceView view={view}>
                 <ClientRouting
-                  canWrite={canConfigure}
+                  canWrite={canConfigure && screenFeatureOn}
                   mutationHeaders={mutationHeaders}
                   connections={assignableConnections}
                 />
@@ -1370,10 +1390,20 @@ function TenantWasalXApp({
                 canManage={canManageTeam}
                 mutationHeaders={mutationHeaders}
                 supportTeamCount={supportTeamCount?.scope === inboxScope ? supportTeamCount : null}
+                onChangeRole={canManageTeam ? () => navigate("team") : undefined}
                 supportTeams={canManageTeam ? <Suspense fallback={<SectionLoading />}>
                   <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} onCountChange={reportSupportTeamCount} />
                 </Suspense> : null}
               />
+              </WorkspaceView>
+            )}
+            {view === "billing" && canReadBilling && (
+              <WorkspaceView view={view}>
+                <Billing
+                  canExport={can(role, "billing:export")}
+                  canManage={can(role, "billing:write")}
+                  mutationHeaders={mutationHeaders}
+                />
               </WorkspaceView>
             )}
             {view === "support" && canReadSupport && (
@@ -1393,12 +1423,22 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
+            {view === "releases" && canReadReleases && (
+              <WorkspaceView view={view}>
+                <Releases />
+              </WorkspaceView>
+            )}
             {view === "settings" && SetupScreen && (
               <WorkspaceView view={view}>
                 <SetupScreen key={`${inboxScope}:${settingsTab}`} execute={executeWorkspace} recoveryScope={inboxRecoveryScope} />
               </WorkspaceView>
             )}
-            {view === "settings" && canReadSettings && !SetupScreen && (
+            {view === "settings" && settingsTab === "developer" && (
+              <WorkspaceView view={view}>
+                <Developer key={inboxScope} mutationHeaders={mutationHeaders} role={role} />
+              </WorkspaceView>
+            )}
+            {view === "settings" && canReadSettings && !SetupScreen && settingsTab !== "developer" && (
               <WorkspaceView view={view}>
               <Settings key={inboxScope} recoveryScope={inboxRecoveryScope}
                 editable={canWriteSettings}
@@ -1406,6 +1446,7 @@ function TenantWasalXApp({
                 isPrivateDemo={isPrivateDemo}
                 isFixturePreview={runtime === "FIXTURE"}
                 mutationHeaders={mutationHeaders}
+                saved={() => void loadDashboard()}
                 mailboxAdministration={canWriteSettings ? <Suspense fallback={<SectionLoading />}>
                   <MailboxAdministration key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} />
                 </Suspense> : null}

@@ -18,6 +18,7 @@ import { arabicChannelsMessages } from "./channels.ts";
 import { arabicNumberMessages } from "./number.ts";
 import { arabicGroupSetupMessages } from "./group-setup.ts";
 import { arabicOfficialNumberMessages } from "./official-number.ts";
+import { arabicMessageTemplatesMessages } from "./message-templates.ts";
 import { arabicOfficialAdminMessages } from "./official-admin.ts";
 import { arabicBotsMessages } from "./bots.ts";
 import { arabicBotListMessages } from "./bot-list.ts";
@@ -32,6 +33,9 @@ import { arabicConversationSetupMessages } from "./conversation-setup.ts";
 import { arabicOperatorToolsMessages } from "./operator-tools.ts";
 import { arabicQuickRepliesMessages } from "./quick-replies.ts";
 import { arabicAccountMessages } from "./account.ts";
+import { arabicReleasesMessages } from "./releases.ts";
+import { arabicBillingMessages } from "./billing.ts";
+import { arabicDeveloperMessages } from "./developer.ts";
 
 /** Every message /app can show. Areas with their own pages are added in index.ts. */
 export const arabicWorkspaceMessages = {
@@ -55,6 +59,7 @@ export const arabicWorkspaceMessages = {
   ...arabicNumberMessages,
   ...arabicGroupSetupMessages,
   ...arabicOfficialNumberMessages,
+  ...arabicMessageTemplatesMessages,
   ...arabicOfficialAdminMessages,
   ...arabicBotsMessages,
   ...arabicBotListMessages,
@@ -69,4 +74,7 @@ export const arabicWorkspaceMessages = {
   ...arabicOperatorToolsMessages,
   ...arabicQuickRepliesMessages,
   ...arabicAccountMessages,
+  ...arabicBillingMessages,
+  ...arabicReleasesMessages,
+  ...arabicDeveloperMessages,
 } as const;

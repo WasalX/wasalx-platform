@@ -25,11 +25,12 @@ import { AuthService } from "./auth.service.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
+import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { LimitsInvitationEmail } from "./rate-limit.js";
-import type { TenantRole } from "./rbac.js";
+import { isTenantRole, type TenantRole } from "./rbac.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
 import {
@@ -41,10 +42,11 @@ import {
   normalizeInvitationDisplayName,
   normalizeInvitationEmail,
 } from "@wasalx/core/operator-field-rules";
+import { workspaceContactEmailValid, workspaceTimeZoneValid } from "@wasalx/core/workspace-profile";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-const ROLES = new Set<TenantRole>(["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"]);
 const THEMES = new Set(["LIGHT", "DARK", "SYSTEM"]);
+const LOCALES = new Set(["en", "ar"]);
 
 type WorkspaceInput = {
   expectedVersion?: number;
@@ -54,14 +56,14 @@ type WorkspaceInput = {
   defaultTheme?: string;
   groupDisclosureEnabled?: boolean;
   groupDisclosureMessage?: string;
-  ssoEnforcementRequested?: boolean;
-  ssoProviderName?: string | null;
-  ssoIssuer?: string | null;
-  ssoEmailDomains?: string[];
   mfaRequiredRoles?: string[];
   sessionTimeoutMinutes?: number;
   privilegedReauthMinutes?: number;
   supportAccessRequiresApproval?: boolean;
+  /** Null follows each person's browser; left out keeps the saved value. */
+  defaultLocale?: string | null;
+  timeZone?: string | null;
+  contactEmail?: string | null;
 };
 
 type MemberRow = {
@@ -94,6 +96,12 @@ type InvitationRow = {
   delivery_updated_at?: string | null;
 };
 
+/** Whether the help desk has not yet taken the workspace's time zone. */
+const HELP_DESK_TIME_ZONE_PENDING = `(s.time_zone IS NOT NULL AND EXISTS (
+                SELECT 1 FROM zammad_instances z
+                  LEFT JOIN help_desk_time_zones h ON h.tenant_id=z.tenant_id AND h.zammad_instance_id=z.id
+                 WHERE z.tenant_id=s.tenant_id AND z.state='WORKING' AND h.time_zone IS DISTINCT FROM s.time_zone))`;
+
 @Controller("v1")
 export class TenantAdministrationController {
   constructor(
@@ -101,6 +109,7 @@ export class TenantAdministrationController {
     private readonly tokens: InvitationTokenService,
     private readonly auth: AuthService,
     private readonly nativeMembership: NativeMembershipService,
+    private readonly helpDeskTimeZone: HelpDeskTimeZoneService,
   ) {}
 
   @Get("settings/workspace")
@@ -110,13 +119,32 @@ export class TenantAdministrationController {
       request.principal.tenantId,
       `SELECT t.id,t.name,t.slug,t.state,s.accent_color,s.default_theme,
               s.group_disclosure_enabled,s.group_disclosure_message,
-              s.sso_enforcement_state,s.sso_provider_name,s.sso_issuer,s.sso_email_domains,
               s.mfa_required_roles,s.session_timeout_minutes,
               s.privileged_reauth_minutes,s.support_access_requires_approval,
               s.security_policy_state,s.policy_verified_at,
-              s.policy_verification_evidence_sha256,s.version,s.updated_at
+              s.policy_verification_evidence_sha256,
+              s.default_locale,s.time_zone,s.contact_email,s.version,s.updated_at,
+              ${HELP_DESK_TIME_ZONE_PENDING} AS help_desk_time_zone_pending,
+              (SELECT logo.sha256 FROM workspace_logos logo WHERE logo.tenant_id=t.id) AS logo_sha256
          FROM tenants t
          JOIN tenant_settings s ON s.tenant_id=t.id
+        WHERE t.id=$1`,
+      [request.principal.tenantId],
+    ))[0];
+    if (!row) throw new NotFoundException("Workspace settings were not found");
+    return row;
+  }
+
+  /** What the portal needs to present the workspace to every member, whatever their role. */
+  @Get("workspace/presentation")
+  @Requires("connection:read")
+  async presentation(@Req() request: AuthenticatedRequest) {
+    const row = (await this.database.rows<Record<string, unknown>>(
+      request.principal.tenantId,
+      `SELECT t.name,s.accent_color,s.default_theme,s.default_locale,s.time_zone,s.contact_email,
+              logo.sha256 AS logo_sha256
+         FROM tenants t JOIN tenant_settings s ON s.tenant_id=t.id
+         LEFT JOIN workspace_logos logo ON logo.tenant_id=t.id
         WHERE t.id=$1`,
       [request.principal.tenantId],
     ))[0];
@@ -132,15 +160,15 @@ export class TenantAdministrationController {
     }
     const input = validateWorkspace(body);
     try {
-      return await this.database.withTenant(request.principal.tenantId, async (client) => {
+      const saved = await this.database.withTenant(request.principal.tenantId, async (client) => {
         const previous = (await client.query<Record<string, unknown>>(
           `SELECT t.name,t.slug,s.accent_color,s.default_theme,
                   s.group_disclosure_enabled,s.group_disclosure_message,
-                  s.sso_enforcement_state,s.sso_provider_name,s.sso_issuer,s.sso_email_domains,
                   s.mfa_required_roles,s.session_timeout_minutes,
                   s.privileged_reauth_minutes,s.support_access_requires_approval,
                   s.security_policy_state,s.policy_verified_at,
-                  s.policy_verification_evidence_sha256,s.version,s.updated_at
+                  s.policy_verification_evidence_sha256,
+                  s.default_locale,s.time_zone,s.contact_email,s.version,s.updated_at
              FROM tenants t JOIN tenant_settings s ON s.tenant_id=t.id
             WHERE t.id=$1`,
           [request.principal.tenantId],
@@ -150,8 +178,8 @@ export class TenantAdministrationController {
           await requirePrivilegedAuthentication(client, request.principal, "changing workspace sign-in and security policy");
         }
         const updated = (await client.query<Record<string, unknown>>(
-          `SELECT * FROM app.update_tenant_workspace(
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
+          `SELECT * FROM app.save_tenant_workspace(
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15
            )`,
           [
             input.expectedVersion,
@@ -161,14 +189,13 @@ export class TenantAdministrationController {
             input.defaultTheme,
             input.groupDisclosureEnabled,
             input.groupDisclosureMessage,
-            input.ssoEnforcementRequested,
-            input.ssoProviderName,
-            input.ssoIssuer,
-            input.ssoEmailDomains,
             input.mfaRequiredRoles,
             input.sessionTimeoutMinutes,
             input.privilegedReauthMinutes,
             input.supportAccessRequiresApproval,
+            input.defaultLocale === undefined ? previous.default_locale ?? null : input.defaultLocale,
+            input.timeZone === undefined ? previous.time_zone ?? null : input.timeZone,
+            input.contactEmail === undefined ? previous.contact_email ?? null : input.contactEmail,
             request.principal.userId,
           ],
         )).rows[0];
@@ -178,11 +205,16 @@ export class TenantAdministrationController {
           targetType: "tenant",
           targetId: request.principal.tenantId,
           requestId: String(request.id),
-          previousValue: previous,
-          newValue: updated,
+          ...changedFields(previous, updated),
         });
-        return updated;
+        const helpDesk = (await client.query<{ pending: boolean }>(
+          `SELECT ${HELP_DESK_TIME_ZONE_PENDING} AS pending FROM tenant_settings s WHERE s.tenant_id=$1`,
+          [request.principal.tenantId],
+        )).rows[0];
+        return { ...updated, help_desk_time_zone_pending: helpDesk?.pending === true };
       });
+      if (saved.help_desk_time_zone_pending) this.helpDeskTimeZone.wake(request.principal.tenantId);
+      return saved;
     } catch (error) {
       const code = postgresCode(error);
       if (code === "40001") throw new ConflictException("The workspace changed; reload before saving");
@@ -671,11 +703,7 @@ export class TenantAdministrationController {
 /** Branding saves stay a single step; anything that changes how people sign in or re-verify does not. */
 function changesSecurityPolicy(previous: Record<string, unknown>, input: ReturnType<typeof validateWorkspace>) {
   const roles = (value: unknown) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
-  return input.ssoEnforcementRequested !== (previous.sso_enforcement_state !== "DISABLED")
-    || input.ssoProviderName !== previous.sso_provider_name
-    || input.ssoIssuer !== previous.sso_issuer
-    || roles(input.ssoEmailDomains) !== roles(previous.sso_email_domains)
-    || roles(input.mfaRequiredRoles) !== roles(previous.mfa_required_roles)
+  return roles(input.mfaRequiredRoles) !== roles(previous.mfa_required_roles)
     || input.sessionTimeoutMinutes !== Number(previous.session_timeout_minutes)
     || input.privilegedReauthMinutes !== Number(previous.privileged_reauth_minutes)
     || input.supportAccessRequiresApproval !== previous.support_access_requires_approval;
@@ -694,23 +722,34 @@ function validateWorkspace(body: WorkspaceInput) {
   if (!THEMES.has(defaultTheme)) throw new BadRequestException("Default theme is invalid");
   if (typeof body.groupDisclosureEnabled !== "boolean") throw new BadRequestException("Group disclosure setting is required");
   const groupDisclosureMessage = cleanRequired(body.groupDisclosureMessage, 1, 500, "Group disclosure message", true);
-  if (typeof body.ssoEnforcementRequested !== "boolean") throw new BadRequestException("SSO enforcement request setting is required");
-  const ssoProviderName = cleanOptional(body.ssoProviderName, 100, "Identity provider name");
-  const ssoIssuer = validateIssuer(body.ssoIssuer);
-  const ssoEmailDomains = validateDomains(body.ssoEmailDomains);
-  if (body.ssoEnforcementRequested && (!ssoProviderName || !ssoIssuer || !ssoEmailDomains.length)) {
-    throw new BadRequestException("An SSO enforcement request requires a provider name, HTTPS issuer, and verified email domain");
-  }
   const mfaRequiredRoles = validateMfaRoles(body.mfaRequiredRoles);
   if(body.supportAccessRequiresApproval!==true)throw new BadRequestException("Support access always requires workspace approval");
   return {
     expectedVersion,name,slug,accentColor,defaultTheme,
     groupDisclosureEnabled: body.groupDisclosureEnabled,groupDisclosureMessage,
-    ssoEnforcementRequested: body.ssoEnforcementRequested,ssoProviderName,ssoIssuer,ssoEmailDomains,mfaRequiredRoles,
+    mfaRequiredRoles,
     sessionTimeoutMinutes: integerRange(body.sessionTimeoutMinutes, 15, 1440, "Session timeout"),
     privilegedReauthMinutes: integerRange(body.privilegedReauthMinutes, 5, 120, "Privileged reauthentication window"),
     supportAccessRequiresApproval: true,
+    ...validateProfile(body),
   };
+}
+
+function validateProfile(body: WorkspaceInput) {
+  const { defaultLocale, timeZone } = body;
+  if (defaultLocale != null && !LOCALES.has(defaultLocale)) throw new BadRequestException("Workspace language is invalid");
+  if (timeZone != null && !workspaceTimeZoneValid(timeZone)) throw new BadRequestException("Workspace time zone is invalid");
+  const contactEmail = body.contactEmail === undefined ? undefined : normalizeInvitationEmail(body.contactEmail) || null;
+  if (contactEmail && !workspaceContactEmailValid(contactEmail)) throw new BadRequestException("Contact email is invalid");
+  return { defaultLocale, timeZone, contactEmail };
+}
+
+/** The audit entry names only what changed; the version ties it to the save. */
+function changedFields(previous: Record<string, unknown>, updated: Record<string, unknown>) {
+  const changed = Object.keys(previous).filter((key) =>
+    key === "version" || (key !== "updated_at" && JSON.stringify(previous[key]) !== JSON.stringify(updated[key])));
+  const pick = (row: Record<string, unknown>) => Object.fromEntries(changed.map((key) => [key, row[key] ?? null]));
+  return { previousValue: pick(previous), newValue: pick(updated) };
 }
 
 function validateInvite(body: { email?: string; displayName?: string; role?: string; expiresInDays?: number }) {
@@ -835,8 +874,8 @@ function requireIdempotencyKey(value: string | undefined) {
 }
 
 function requireRole(value: string | undefined) {
-  if (!value || !ROLES.has(value as TenantRole)) throw new BadRequestException({ code: "WORKSPACE_ROLE_INVALID", message: "Workspace role is invalid" });
-  return value as TenantRole;
+  if (!value || !isTenantRole(value)) throw new BadRequestException({ code: "WORKSPACE_ROLE_INVALID", message: "Workspace role is invalid" });
+  return value;
 }
 
 function validateMfaRoles(value: string[] | undefined) {
@@ -848,39 +887,12 @@ function validateMfaRoles(value: string[] | undefined) {
   return roles;
 }
 
-function validateDomains(value: string[] | undefined) {
-  if (!Array.isArray(value) || value.length > 20) throw new BadRequestException("SSO email domains are invalid");
-  return [...new Set(value.map((domain) => {
-    const normalized = String(domain).trim().toLowerCase();
-    if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u.test(normalized)) {
-      throw new BadRequestException(`Invalid SSO email domain: ${normalized || "empty value"}`);
-    }
-    return normalized;
-  }))];
-}
-
-function validateIssuer(value: string | null | undefined) {
-  const normalized = cleanOptional(value, 500, "SSO issuer");
-  if (!normalized) return null;
-  let url: URL;
-  try { url = new URL(normalized); } catch { throw new BadRequestException("SSO issuer must be a valid HTTPS URL"); }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-    throw new BadRequestException("SSO issuer must be an HTTPS URL without credentials, query, or fragment");
-  }
-  return url.toString().replace(/\/$/u, "");
-}
-
 function cleanRequired(value: unknown, minimum: number, maximum: number, label: string, allowNewline = false) {
   const normalized = String(value ?? "").trim();
   if (normalized.length < minimum || normalized.length > maximum || hasControlCharacters(normalized, allowNewline)) {
     throw new BadRequestException(`${label} must be between ${minimum} and ${maximum} characters`);
   }
   return normalized;
-}
-
-function cleanOptional(value: unknown, maximum: number, label: string) {
-  if (value === undefined || value === null || String(value).trim() === "") return null;
-  return cleanRequired(value, 1, maximum, label);
 }
 
 function positiveInteger(value: unknown, label: string) { return integerRange(value, 1, Number.MAX_SAFE_INTEGER, label); }

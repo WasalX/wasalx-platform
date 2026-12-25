@@ -22,9 +22,11 @@ const LIST_VIEWS = new Set([
 // These read only what the navigation shows: numbers, problem deliveries and health.
 const SHELL_VIEWS = new Set([
   "automation",
+  "billing",
   "cases",
   "inbox",
   "plugins",
+  "releases",
   "reports",
   "routing",
   "settings",

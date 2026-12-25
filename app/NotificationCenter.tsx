@@ -10,6 +10,8 @@ import {
 } from "react";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
+import type { StoredAlert } from "../lib/notifications";
+import { useStoredAlerts } from "./use-stored-alerts";
 import { formatNumber } from "../lib/i18n/format.ts";
 import {
   attentionItems,
@@ -28,11 +30,15 @@ export function NotificationCenter({
   data,
   navigate,
   canReadReview,
+  mutationHeaders = {},
+  openPreferences,
 }: {
   canManageTeam?: boolean;
   data: DashboardData;
   navigate: (view: string, target?: NavigationTarget) => void;
   canReadReview: boolean;
+  mutationHeaders?: Record<string, string>;
+  openPreferences?: () => void;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
@@ -50,13 +56,27 @@ export function NotificationCenter({
     },
     [close, navigate],
   );
+  const stored = useStoredAlerts(mutationHeaders);
+  const { openAlert, page } = stored;
+  const openStored = useCallback(
+    (alert: StoredAlert) => {
+      if (!alert.read_at) openAlert(alert.id);
+      close(true);
+      navigate(alert.view, alert.target ?? undefined);
+    },
+    [close, navigate, openAlert],
+  );
   const items = attentionItems(data, {
     canManageTeam,
     canReadReview,
     locale,
     t,
   });
-  const total = attentionTotal(items);
+  // Stored alerts replace what the open page can work out, except the help desk's own state.
+  const listed = page
+    ? items.filter((item) => item.kind === "helpDesk")
+    : items;
+  const total = attentionTotal(listed) + (page?.unread ?? 0);
 
   useEffect(() => {
     if (!open) return;
@@ -105,8 +125,17 @@ export function NotificationCenter({
       {open ? (
         <Suspense fallback={null}>
           <NotificationPanel
-            items={items}
+            items={listed}
             onClose={() => close(true)}
+            onChoose={
+              page && openPreferences
+                ? () => {
+                    close(true);
+                    openPreferences();
+                  }
+                : undefined
+            }
+            stored={page ? { ...stored, page, open: openStored } : undefined}
             onOpen={openItem}
           />
         </Suspense>

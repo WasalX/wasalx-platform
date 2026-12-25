@@ -40,13 +40,16 @@ export default async function TenantApplicationPage({ searchParams }: { searchPa
       const t=createTranslator(getMessages(locale));
       return <BoundaryThemeScope className="portal-session-expired" lang={locale} dir={textDirection(locale)}><section role="alert"><span aria-hidden="true"><MarketingIcon name="lock"/></span><h1>{t("tenant.accessDenied.heading")}</h1><p>{t("tenant.accessDenied.description")}</p><a className="button primary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a></section></BoundaryThemeScope>;
     }
-    return <MessagesProvider renderedAt={renderedAt}><WasalXApp initialData={dashboard} initialView={initialView} initialTab={initialTab} user={{ userId: session.userId, displayName: session.displayName, email: session.email, fullName: session.displayName, csrfToken: session.csrfToken, role: session.role }} /></MessagesProvider>;
+    return <MessagesProvider renderedAt={renderedAt} workspaceTimeZone={workspaceTimeZone(dashboard)}><WasalXApp initialData={dashboard} initialView={initialView} initialTab={initialTab} user={{ userId: session.userId, displayName: session.displayName, email: session.email, fullName: session.displayName, csrfToken: session.csrfToken, role: session.role }} /></MessagesProvider>;
   }
   const [dashboard, authenticatedUser] = await Promise.all([getDashboardData(scope), getChatGPTUser()]);
   const user = authenticatedUser ?? { userId: "local-preview", displayName: "Maya Al-Salem", email: "maya@northstar.example", fullName: "Maya Al-Salem" };
   const fixturePersona = portalFixturePersona();
-  return <MessagesProvider renderedAt={renderedAt}><WasalXApp initialData={dashboard} initialView={initialView} initialTab={initialTab} user={fixturePersona ?? { ...user, role: String(dashboard.tenant.role ?? "") }} /></MessagesProvider>;
+  return <MessagesProvider renderedAt={renderedAt} workspaceTimeZone={workspaceTimeZone(dashboard)}><WasalXApp initialData={dashboard} initialView={initialView} initialTab={initialTab} user={fixturePersona ?? { ...user, role: String(dashboard.tenant.role ?? "") }} /></MessagesProvider>;
 }
+
+const workspaceTimeZone = (dashboard: { tenant: object }) =>
+  (dashboard.tenant as { time_zone?: string | null }).time_zone ?? null;
 
 async function loadControlPlanePage(returnTo: string, scope: DashboardScope) {
   try {

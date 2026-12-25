@@ -1,3 +1,4 @@
+import { productFeatureEnabled } from "@wasalx/core/product-features";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -39,7 +40,12 @@ export class MetaSignupService {
 
   async capabilities(request: AuthenticatedRequest): Promise<MetaSignupCapabilities> {
     await this.authorize(request);
-    try { const { config } = await this.preflight(); return { enabled: true, payerModes: ["CUSTOMER"], sdk: sdk(config), businessAppEnabled: businessAppConfigured() }; }
+    try {
+      const { config } = await this.preflight(request);
+      const businessAppEnabled = businessAppConfigured() && await this.database.withTenant(request.principal.tenantId,
+        client => productFeatureEnabled(client, "meta.coexistence"));
+      return { enabled: true, payerModes: ["CUSTOMER"], sdk: sdk(config), businessAppEnabled };
+    }
     catch { return { enabled: false, unavailableReason: "META_SIGNUP_NOT_CONFIGURED", payerModes: ["CUSTOMER"] }; }
   }
 
@@ -65,7 +71,7 @@ export class MetaSignupService {
     const purpose = body.targetLegacyMigrationId ? "LEGACY_MIGRATION" : body.targetTransitionId ? "TRANSITION_READBACK" : body.targetConnectionId ? "RECONNECT" : body.purpose ?? "NEW_NUMBER";
     if (businessApp && purpose !== "NEW_NUMBER") throw invalid();
     await this.authorize(request); this.origin(request);
-    const { config } = await this.preflight(businessApp ? "BUSINESS_APP" : "STANDARD");
+    const { config } = await this.preflight(request, businessApp ? "BUSINESS_APP" : "STANDARD");
     const id = randomUUID(); const challenge = Buffer.from(randomBytes(32)).toString("base64url");
     const result = await this.database.withTenant(request.principal.tenantId, async client => {
       await this.authorize(request, client);
@@ -191,7 +197,7 @@ export class MetaSignupService {
     const appSecret = await this.webhookSecrets.resolveHmac(config.secretReference, { kind: "exact", expectedReference: config.secretReference });
     const attempt = await this.database.withTenant(request.principal.tenantId, async client => {
       await this.authorize(request, client);
-      const row = await this.row(client, request, id, true); this.current(row, request, body.expectedRevision);
+      const row = await this.row(client, request, id, true); await this.current(client, row, request, body.expectedRevision);
       await this.targetCurrent(client, row);
       if (row.status !== "AWAITING_AUTHORIZATION" || !timingSafeEqual(Buffer.from(hash(body.challenge)), Buffer.from(row.challenge_sha256))) throw conflict("META_SIGNUP_CONSUMED");
       const claimed = (await client.query<Attempt>(`UPDATE meta_signup_attempts SET status='EXCHANGING',code_sha256=$3,
@@ -238,9 +244,10 @@ export class MetaSignupService {
     only(body, ["expectedRevision"]); revision(body.expectedRevision); this.origin(request); await this.authorize(request);
     let attempt = await this.database.withTenant(request.principal.tenantId, async client => {
       const row = await this.row(client, request, id);
+      await this.requireFeatures(client, row.config.variant);
       if (row.revision !== body.expectedRevision || !sameConfig(row.config, configured(row.config.variant)) || row.config.origin !== this.origin(request)) throw conflict();
       if (row.status === "OUTCOME_UNKNOWN" && row.reason_code === "META_SIGNUP_CREDENTIAL_UNAVAILABLE" && row.credential_fingerprint && !row.connection_id) return row;
-      this.current(row, request, body.expectedRevision);
+      await this.current(client, row, request, body.expectedRevision);
       await this.targetCurrent(client, row);
       if (!row.credential_stored_at || !["SELECTION_REQUIRED", "NUMBER_REQUIRED", "ACTION_REQUIRED"].includes(row.status) || row.connection_id) throw conflict();
       return row;
@@ -265,7 +272,7 @@ export class MetaSignupService {
       const choices = await this.available(attempt, discovered.choices);
       await this.database.withTenant(attempt.tenant_id, async client => {
         await this.authorize(request, client);
-        const row = await this.row(client, request, id, true); this.current(row, request, attempt.revision);
+        const row = await this.row(client, request, id, true); await this.current(client, row, request, attempt.revision);
         await this.targetCurrent(client, row);
         await client.query(`UPDATE meta_signup_attempts SET choices=$3,credential_metadata=$4,status=$5,reason_code=$6,
           readiness=$7,selection_revision=selection_revision+1,revision=revision+1,updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2`,
@@ -284,7 +291,7 @@ export class MetaSignupService {
     this.origin(request); await this.authorize(request);
     if (typeof body.choiceId !== "string" || !uuid(body.choiceId) || (body.registrationPin !== undefined && (typeof body.registrationPin !== "string" || !/^\d{6}$/u.test(body.registrationPin)))) throw invalid();
     const attempt = await this.database.withTenant(request.principal.tenantId, async client => {
-      const row = await this.row(client, request, id); this.current(row, request, body.expectedRevision);
+      const row = await this.row(client, request, id); await this.current(client, row, request, body.expectedRevision);
       if (row.purpose !== "NEW_NUMBER" && Object.hasOwn(body, "registrationPin")) throw invalid();
       await this.targetCurrent(client, row);
       if (row.selection_revision !== body.selectionRevision) throw conflict();
@@ -330,7 +337,7 @@ export class MetaSignupService {
   /** Called from the existing connection provision transaction, never from another HTTP controller. */
   async bindProvision(client: PoolClient, request: AuthenticatedRequest, selection: SignupSelection, connectionId: string, operationId: string) {
     await this.authorize(request, client);
-    const row = await this.row(client, request, selection.attempt.id, true); this.current(row, request, selection.attempt.revision);
+    const row = await this.row(client, request, selection.attempt.id, true); await this.current(client, row, request, selection.attempt.revision);
     if (!["NEW_NUMBER", "ADD_ACCESS"].includes(row.purpose) || (row.purpose === "NEW_NUMBER" && row.config.variant !== "BUSINESS_APP" ? !selection.registrationPin : selection.registrationPin !== undefined)
       || row.purpose !== selection.attempt.purpose || row.status !== "SELECTION_REQUIRED" || row.connection_id || row.credential_fingerprint !== hash(selection.accessToken)
       || !metaSignupChoiceAdmission(selection.choice, undefined, row.purpose, row.config.variant).selectable) throw conflict();
@@ -394,7 +401,7 @@ export class MetaSignupService {
   async guardPromotion(client: PoolClient, request: AuthenticatedRequest, selection: SignupSelection, operation: { id: string; connection_id: string; payload: Record<string, unknown> }) {
     await this.authorize(request, client);
     const row = await this.row(client, request, selection.attempt.id, true);
-    this.current(row, request, selection.attempt.revision);
+    await this.current(client, row, request, selection.attempt.revision);
     if (!["NEW_NUMBER", "ADD_ACCESS"].includes(row.purpose) || row.purpose !== selection.attempt.purpose || row.status !== "PROVISIONING" || row.connection_id !== operation.connection_id || row.operation_id !== operation.id
       || operation.payload.metaSignupAttemptId !== row.id || (operation.payload.metaSignupPurpose ?? "NEW_NUMBER") !== row.purpose || row.selected_choice?.choiceId !== selection.choice.choiceId
       || row.credential_fingerprint !== hash(selection.accessToken)
@@ -415,7 +422,7 @@ export class MetaSignupService {
     await this.database.withTenant(request.principal.tenantId, async client => {
       await this.authorize(request, client);
       const row = await this.row(client, request, id, true);
-      this.current(row, request, row.revision);
+      await this.current(client, row, request, row.revision);
       if (row.config.variant !== "BUSINESS_APP" || !["AWAITING_AUTHORIZATION", "EXCHANGING"].includes(row.status)
         || !timingSafeEqual(Buffer.from(row.challenge_sha256, "hex"), Buffer.from(hash(body.challenge), "hex"))) throw conflict();
       // Diagnostic only: deliberately no status, selection, consent or clock transition.
@@ -428,7 +435,7 @@ export class MetaSignupService {
 
   async bindRotation(client: PoolClient, request: AuthenticatedRequest, selection: SignupSelection, operation: { id: string; connection_id: string }) {
     await this.authorize(request, client);
-    const row = await this.row(client, request, selection.attempt.id, true); this.current(row, request, selection.attempt.revision);
+    const row = await this.row(client, request, selection.attempt.id, true); await this.current(client, row, request, selection.attempt.revision);
     if (row.purpose !== "RECONNECT" || row.status !== "SELECTION_REQUIRED" || row.connection_id || row.target_connection_id !== operation.connection_id
       || row.credential_fingerprint !== hash(selection.accessToken) || selection.registrationPin !== undefined) throw conflict();
     await this.targetCurrent(client, row, operation.id);
@@ -443,7 +450,7 @@ export class MetaSignupService {
 
   async guardRotation(client: PoolClient, request: AuthenticatedRequest, selection: SignupSelection, operation: { id: string; connection_id: string; state: string; payload: Record<string, unknown> }) {
     await this.authorize(request, client);
-    const row = await this.row(client, request, selection.attempt.id, true); this.current(row, request, selection.attempt.revision);
+    const row = await this.row(client, request, selection.attempt.id, true); await this.current(client, row, request, selection.attempt.revision);
     if (row.purpose !== "RECONNECT" || row.connection_id !== operation.connection_id || row.operation_id !== operation.id
       || operation.payload.metaSignupAttemptId !== row.id || operation.payload.metaSignupPurpose !== row.purpose
       || row.selected_choice?.choiceId !== selection.choice.choiceId || row.credential_fingerprint !== hash(selection.accessToken)
@@ -533,7 +540,7 @@ export class MetaSignupService {
       || (legacy ? !selection.registrationPin : selection.registrationPin !== undefined)) throw invalid();
     const staged = await this.database.withTenant(request.principal.tenantId, async client => {
       await this.authorize(request, client);
-      const row = await this.row(client, request, selection.attempt.id); this.current(row, request, selection.attempt.revision);
+      const row = await this.row(client, request, selection.attempt.id); await this.current(client, row, request, selection.attempt.revision);
       const value = (await client.query<{ value: { operation: { id: string; payload: { newSecretReference: string } }; attemptRevision: number; claimed: boolean } }>(
         legacy ? "SELECT app.stage_meta_legacy_authorization($1,$2,$3,$4,$5,$6,$7,$8) AS value" : "SELECT app.stage_meta_transition_observer($1,$2,$3,$4,$5,$6,$7) AS value",
         [row.id, request.principal.userId, row.revision, selection.choice.choiceId, selection.choice, selection.credentialMetadata,
@@ -599,7 +606,7 @@ export class MetaSignupService {
   }
   private async guard(request: AuthenticatedRequest, expected: Attempt) {
     await this.database.withTenant(expected.tenant_id, async client => {
-      await this.authorize(request, client); const row = await this.row(client, request, expected.id); this.current(row, request, expected.revision);
+      await this.authorize(request, client); const row = await this.row(client, request, expected.id); await this.current(client, row, request, expected.revision);
       await this.targetCurrent(client, row);
       if (row.status !== expected.status || row.credential_fingerprint !== expected.credential_fingerprint) throw conflict();
     });
@@ -628,11 +635,19 @@ export class MetaSignupService {
       [request.principal.tenantId, id, request.principal.userId])).rows[0];
     if (!row) throw new NotFoundException("Authorization attempt not found"); return row;
   }
-  private current(row: Attempt, request: AuthenticatedRequest, expectedRevision: number) {
+  private async current(client: PoolClient, row: Attempt, request: AuthenticatedRequest, expectedRevision: number) {
+    await this.requireFeatures(client, row.config.variant);
     if (row.revision !== expectedRevision) throw conflict();
     // The authorization deadline does not invalidate an already-bound durable operation.
     if (!row.connection_id && new Date(row.expires_at).getTime() <= Date.now()) throw conflict("META_SIGNUP_EXPIRED");
     if (!sameConfig(row.config, configured(row.config.variant)) || row.config.origin !== this.origin(request)) throw conflict("META_SIGNUP_STATE_INVALID");
+  }
+  /** Business app setup continues only while both guided signup and coexistence are on for the workspace. */
+  private async requireFeatures(client: PoolClient, variant?: "STANDARD" | "BUSINESS_APP") {
+    if (!await productFeatureEnabled(client, "meta.guided-signup"))
+      throw new ServiceUnavailableException("Meta signup is not configured");
+    if (variant === "BUSINESS_APP" && !await productFeatureEnabled(client, "meta.coexistence"))
+      throw new ServiceUnavailableException("Business app setup is unavailable");
   }
   private origin(request: AuthenticatedRequest) {
     const expected = configured().origin;
@@ -649,7 +664,8 @@ export class MetaSignupService {
     if (allowed.rowCount !== 1) throw new ForbiddenException("Connection administration requires an active owner or administrator");
     await requirePrivilegedAuthentication(client, request.principal, "connecting a WhatsApp account");
   }
-  private async preflight(variant?: "STANDARD" | "BUSINESS_APP") {
+  private async preflight(request: AuthenticatedRequest, variant?: "STANDARD" | "BUSINESS_APP") {
+    await this.database.withTenant(request.principal.tenantId, client => this.requireFeatures(client, variant));
     const config = configured(variant);
     const [appSecret, ready] = await Promise.all([this.webhookSecrets.resolveHmac(config.secretReference, { kind: "exact", expectedReference: config.secretReference }), this.secrets.ready()]);
     if (!ready) throw new ServiceUnavailableException("Secure account setup is unavailable"); return { config, appSecret };
@@ -659,18 +675,23 @@ export class MetaSignupService {
   }
 }
 
+/** Whether the server holds what guided signup needs, apart from the feature being on. */
+export function metaSignupConfigured(variant?: "STANDARD" | "BUSINESS_APP") {
+  try { configured(variant); return true; } catch { return false; }
+}
+
 function configured(variant?: "STANDARD" | "BUSINESS_APP"): SignupConfig {
   if (variant === "BUSINESS_APP" && !businessAppConfigured()) throw new ServiceUnavailableException("Business app setup is unavailable");
   const appId = process.env.META_APP_ID ?? "", configId = (variant === "BUSINESS_APP" ? process.env.META_SIGNUP_BUSINESS_APP_CONFIG_ID : process.env.META_SIGNUP_CUSTOMER_CONFIG_ID) ?? "";
   const graphVersion = process.env.META_GRAPH_VERSION ?? "", secretReference = process.env.META_APP_SECRET_REFERENCE ?? "";
   const origin = process.env.PORTAL_PUBLIC_ORIGIN ?? "";
   let url: URL; try { url = new URL(origin); } catch { throw new ServiceUnavailableException("Meta signup is not configured"); }
-  if (process.env.META_SIGNUP_ENABLED !== "true" || !metaId(appId) || !metaId(configId) || graphVersion !== "v24.0"
+  if (!metaId(appId) || !metaId(configId) || graphVersion !== "v24.0"
     || !secretReference.startsWith("secret://") || url.origin !== origin || (url.protocol !== "https:" && process.env.NODE_ENV === "production")) {
     throw new ServiceUnavailableException("Meta signup is not configured");
   } return { appId, configId, graphVersion, secretReference, origin, ...(variant === "BUSINESS_APP" ? { variant } : {}) };
 }
-function businessAppConfigured() { return process.env.META_COEXISTENCE_ENABLED === "true" && metaId(process.env.META_SIGNUP_BUSINESS_APP_CONFIG_ID); }
+function businessAppConfigured() { return metaId(process.env.META_SIGNUP_BUSINESS_APP_CONFIG_ID); }
 function sameConfig(a: SignupConfig, b: SignupConfig) { return (a.variant ?? "STANDARD") === (b.variant ?? "STANDARD") && a.appId === b.appId && a.configId === b.configId && a.graphVersion === b.graphVersion && a.secretReference === b.secretReference && a.origin === b.origin; }
 function sdk(config: SignupConfig) { return { appId: config.appId, configId: config.configId, graphVersion: config.graphVersion,
   ...(config.variant === "BUSINESS_APP" ? { variant: config.variant, extras: { featureType: "whatsapp_business_app_onboarding" as const, sessionInfoVersion: "3" as const, setup: {} } } : {}) }; }

@@ -12,6 +12,7 @@ import { setPagesClientAssets } from "vinext/server/pages-client-assets";
 import { lazyViewStyles } from "../build/lazy-view-styles-vite-plugin.ts";
 import { withLazyViewStyles } from "../build/lazy-view-styles.ts";
 import { readCustomersSource } from "./helpers/customers-source.mjs";
+import { auditArea } from "../packages/core/src/audit-areas.ts";
 
 const root = new URL("../", import.meta.url);
 const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
@@ -74,7 +75,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
-  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 16);
+  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 18);
   assert.match(shell, /useVisibleRefresh\(refresh, phase !== "connected" && !signedOut, 2_000\)/u, "linking a phone polls only until it is connected");
   assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal, headers: \{ \[DASHBOARD_VIEW_HEADER\]: dashboardView\.current \} \}\)/u);
   assert.match(shell, /shouldPauseAutomaticRefresh\(\)[\s\S]{0,200}loadDashboard\(signal\)/u);
@@ -96,7 +97,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.doesNotMatch(shell, /setInterval\(\(\) => void refresh\(\), 5_000\)/u);
   assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*loadReviews\(\s*signal\s*,?\s*\)\s*,\s*mode\s*===\s*"review"\s*&&\s*canReadReview\s*&&\s*selectedReviewId\s*===\s*null\s*,?\s*\)/u);
   assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*deciding\s*===\s*null\s*,?\s*\)/u);
-  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!showsTeams\s*&&\s*!inviteOpen\s*&&\s*editing\s*===\s*null\s*&&\s*invitationId\s*===\s*null\s*&&\s*busy\s*===\s*null\s*,?\s*\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*showsPeople\s*&&\s*!inviteOpen\s*&&\s*editing\s*===\s*null\s*&&\s*invitationId\s*===\s*null\s*&&\s*busy\s*===\s*null\s*,?\s*\)/u);
   assert.match(shell, /reviewLoadFence\.current\.isCurrent\(request\)/u);
   assert.match(shell, /!isPrivateDemo && !dirty && !saving/u);
   assert.match(shell, /!isPrivateDemo\s*&&\s*!dirty\s*&&\s*busy\s*===\s*null\s*&&\s*!holdOpen\s*&&\s*!requestType\s*&&\s*!releaseHold\s*&&\s*!retryRequest\s*&&\s*!detailId/u);
@@ -330,7 +331,7 @@ test("tenant shell fails closed on expiry and keeps every place reachable at eac
   assert.match(frame, /@media \(width <= 900px\) \{[\s\S]*?\.places \{\s*position: fixed;[^}]*inset-block-end: 0;[^}]*grid-auto-flow: column;/u);
   // The bar leaves only where the screen has its own way back.
   assert.match(frame, /\.shell:has\(:global\(\[data-phone-immersive\]\)\) \.places,\s*\.shell\[data-settings="section"\] \.places,\s*\.shell\[data-place="account"\] \.places,\s*\.shell\[data-settings="section"\] \.tools \{\s*display: none;/u);
-  assert.match(source, /className=\{styles\.back\} aria-label=\{t\("shell\.back"\)\}[^>]*onClick=\{\(\) => navigate\("settings"\)\}/u);
+  assert.match(source, /className=\{styles\.back\} aria-label=\{t\("shell\.back"\)\}[^>]*onClick=\{\(\) => navigate\(settingsPlace \? "settings" : landing\)\}/u);
   assert.match(source, /className=\{styles\.back\} aria-label=\{t\("shell\.back"\)\}[^>]*onClick=\{closeAccount\}/u);
   for (const dictionary of [english, arabic]) {
     assert.match(dictionary, /"tenant\.session\.expiredTitle":/u);
@@ -403,9 +404,11 @@ test("audit history loads every retained page and keeps system identifiers out o
   assert.match(source, /t\("tenant\.audit\.actor\.automation"\)/u);
   assert.match(source, /action === "bot_action\.qualification_queued"[\s\S]{0,120}tenant\.audit\.action\.pluginActionTested/u);
   assertDictionaryCopy(english, "tenant.audit.action.pluginActionTested", "tested an action");
-  for (const alias of ['client: "routing"', 'review: "review"', 'waha: "connection"', 'zammad: "workspaceIntegration"']) {
-    assert.ok(source.includes(alias), `${alias} must render as a public audit category`);
-  }
+  for (const [action, area] of [
+    ["client_routing.activated", "routing"], ["review.resolved", "review"], ["waha.session_started", "connection"],
+    ["zammad.package_installed", "workspaceIntegration"], ["workspace_email.route_pinned", "workspaceIntegration"],
+    ["bot_action.created", "plugin"], ["bot_flow.created", "bot"], ["unknown.updated", "workspace"],
+  ]) assert.equal(auditArea(action), area, `${action} must render as a public audit category`);
   assertDictionaryCopy(english, "tenant.audit.loadOlder", "Load older activity");
   for (const dictionary of [english, arabic]) {
     assert.match(dictionary, /"tenant\.audit\.actor\.automation":/u);
@@ -654,7 +657,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /action: friendlyAuditAction\(action, t\)/u);
   assert.doesNotMatch(app, /action: showDiagnostics \? label\(action\)/u);
   assert.match(app, /"WORKSPACE_USER", "WORKSPACE_AGENT"/u);
-  assert.match(app, /\{canExport \? <PageActions><Button onClick=\{\(\) => \{ setExportError\(null\); setExportOpen\(true\); \}\}>/u);
+  assert.match(app, /\{canExport \? <PageActions><Button onClick=\{openExport\}>/u);
   assert.match(app, /\{canExport && exportOpen \? <ModalDialog/u);
   assert.match(app, /if \(tenantRole\) return <TenantWasalXApp/u);
   assert.doesNotMatch(app, /user\.role\s*\?\?\s*"tenant_owner"|isTenantRole\(\s*user\.role\s*,?\s*\)\s*\?\s*user\.role\s*:\s*"tenant_owner"/u);
@@ -715,7 +718,7 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   ]);
   assert.equal((app.match(/<dialog\b/gu) ?? []).length, 0, "tenant surfaces must delegate native dialog behavior");
   assert.equal((modal.match(/<dialog\b/gu) ?? []).length, 1, "only ModalDialog may render a native dialog");
-  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 24, "every tenant dialog surface must use ModalDialog");
+  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 34, "every tenant dialog surface must use ModalDialog");
   for (const accessibleName of [
     'aria-labelledby="invite-member-title"',
     'aria-labelledby="rule-order-title"',
@@ -978,7 +981,7 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
   assert.match(canvas,/change\.dragging !== true/u);
   assert.match(canvas,/onNodeDragStop=\{finishNodeDrag\}/u);
   assert.match(bots,/setPresentation\(\(current\) => \{[\s\S]*\.\.\.current\.nodePositions, \[nodeId\]: position/u);
-  assert.match(bots,/wasalx:workflow-draft:\$\{workspaceId\}/u);
+  assert.match(bots,/automationDraftKey\("flow", recoveryScope, recoveryKey\)/u);
   assert.match(canvas,/<ReactFlow[\s\S]*nodesConnectable[\s\S]*nodesDraggable[\s\S]*nodesFocusable/u);
   assert.match(canvas, /<MiniMap\s+pannable\s+zoomable/u);
   assert.match(canvas,/reconnectWorkflowNode/u);
@@ -1062,9 +1065,12 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
     "CaseLifecycle",
     "Deliveries",
     "TeamAccess",
+    "Billing",
     "SupportAccess",
     "Audit",
+    "Releases",
     "SetupScreen",
+    "Developer",
     "Settings",
   ]);
   const wrapped = (fallback) => [...source.matchAll(new RegExp(String.raw`<Suspense fallback=\{<${fallback}(?: quiet=\{!metaSectionLoaded\})? />\}>\s*(?:\{[^<]*)?<(\w+)`, "gu"))].map((match) => match[1]);
@@ -1087,7 +1093,7 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   const official = source.match(/\{official \? \(\s*<div data-number-account hidden=\{tab !== "account"\}>\s*<Card [^>]*>\s*<h3 [^>]*>\{t\("number\.official\.title"\)\}<\/h3>\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*(<Fold id="access"[\s\S]*?)<\/Suspense>\s*<\/Card>/u)?.[1];
   assert.ok(official, "the official number folds share one compact loading state");
   assert.match(official, /<Fold id="move" /u);
-  assert.match(source, /<div className=\{styles\.templates\} hidden=\{tab !== "templates"\}>\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MetaTemplatePreparation/u);
+  assert.match(source, /<div className=\{styles\.templates\} hidden=\{tab !== "templates"\}>\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MessageTemplates [^\n]*\s*\{!sessionExpired \? <MetaTemplatePreparation/u);
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
   const skeletons = [readTenantPortalSource(), ...await Promise.all([readBotsSource(), readCustomersSource(), read("app/CaseLifecycle.tsx"), read("app/NativeRoutingSync.tsx")])].join("\n");
   assert.deepEqual([...skeletons.matchAll(/<\w+ [^>]*role="status"[^>]*>/gu)].map((match) => match[0]).filter((tag) => tag.includes("aria-busy")), [], "a live region is never busy");

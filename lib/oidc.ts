@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload } from "jose";
 import type { Locale } from "./i18n/locales.ts";
+import { companySignInAlias, companySignInWorkspace } from "../packages/core/src/company-sign-in.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
 import { readBoundedJson } from "./bounded-json.ts";
 import { OIDC_TRANSACTION_MAX_AGE_SECONDS, validOidcState } from "./oidc-transaction-cookies.ts";
@@ -19,6 +20,8 @@ export type OidcTransaction = {
   returnTo: string;
   requestedTenantId?: string;
   stepUp?: "privileged" | "required_mfa";
+  /** The company sign-in this request goes to. */
+  provider?: string;
   createdAt: number;
 };
 type TokenResponse = {
@@ -41,10 +44,11 @@ type SessionDiscovery = {
     role: PortalSession["role"];
     mfaRequiredRoles: string[];
     sessionTimeoutMinutes: number;
+    signIn?: "company" | "own";
   }>;
 };
 
-export type OidcLoginFailureReason="expired"|"identity"|"membership"|"unavailable";
+export type OidcLoginFailureReason="expired"|"identity"|"membership"|"own_account"|"unavailable";
 export class OidcLoginError extends PortalSessionError{
   readonly reason:OidcLoginFailureReason;
   constructor(reason:OidcLoginFailureReason,message:string,status=401){super(message,status);this.reason=reason;this.name="OidcLoginError"}
@@ -90,6 +94,7 @@ export async function createOidcTransaction(input: {
   returnTo?: string;
   tenantId?: string;
   stepUp?: "privileged" | "required_mfa";
+  provider?: string;
 }) {
   const verifier = randomToken(64);
   const digest = await crypto.subtle.digest(
@@ -103,6 +108,7 @@ export async function createOidcTransaction(input: {
     returnTo: safeReturnPath(input.returnTo),
     requestedTenantId: validUuid(input.tenantId) ? input.tenantId : undefined,
     stepUp: input.stepUp,
+    provider: input.provider,
     createdAt: Date.now(),
   };
   return { transaction, challenge: base64url(new Uint8Array(digest)) };
@@ -126,6 +132,11 @@ export function authorizationUrl(
     code_challenge_method: "S256",
     ui_locales: locale,
   }).toString();
+  if (transaction.provider) {
+    url.searchParams.set("kc_idp_hint", transaction.provider);
+    // An existing session would otherwise answer without asking the company.
+    if (transaction.stepUp !== "required_mfa") url.searchParams.set("prompt", "login");
+  }
   if (transaction.stepUp === "privileged" || transaction.stepUp === "required_mfa") {
     const acrValues = required("OIDC_PRIVILEGED_ACR_VALUES").trim();
     if (!acrValues) throw new Error("OIDC_PRIVILEGED_ACR_VALUES is required");
@@ -257,15 +268,20 @@ export async function completeOidcLogin(input: {
     ? discovery.tenants.find(
         (tenant) => tenant.id === input.transaction.requestedTenantId,
       )
-    : discovery.tenants[0];
+    : discovery.tenants.find((tenant) => !tenant.signIn) ?? discovery.tenants[0];
   if (!selected)
     throw new OidcLoginError(
       "membership",
       "The requested workspace is not available to this account",
       403,
     );
+  const identityProvider = identityProviderClaim(verified.payload);
+  if (selected.signIn === "company" && !input.transaction.provider)
+    throw new PortalCompanySignInRequiredError(selected.id);
+  if (selected.signIn)
+    throw new OidcLoginError(selected.signIn === "own" ? "own_account" : "membership", "This workspace needs another sign-in", 403);
   if(selected.mfaRequiredRoles.includes(selected.role)&&!hasMfaClaims(verified.payload)){
-    throw new PortalMfaRequiredError(selected.id);
+    throw new PortalMfaRequiredError(selected.id, identityProvider);
   }
   const now = Math.floor(Date.now() / 1000);
   const sessionTimeoutSeconds=Math.min(Math.max(Number(selected.sessionTimeoutMinutes),15),1440)*60;
@@ -294,6 +310,7 @@ export async function completeOidcLogin(input: {
       : [],
     authenticationContext:
       typeof verified.payload.acr === "string" ? verified.payload.acr : undefined,
+    identityProvider,
     csrfToken: randomToken(32),
     createdAt: now,
     sessionTimeoutSeconds,
@@ -325,6 +342,8 @@ export async function refreshOidcSession(session: PortalSession) {
       "Access to this workspace has been revoked",
       403,
     );
+  if (tenant.signIn)
+    throw new PortalSessionError("This workspace needs another sign-in", 403);
   if(tenant.mfaRequiredRoles.includes(tenant.role)&&!hasMfaSession(session))throw new PortalSessionError("Multi-factor authentication is required",403);
   const now = Math.floor(Date.now() / 1000);
   const sessionTimeoutSeconds=Math.min(Math.max(Number(tenant.sessionTimeoutMinutes),15),1440)*60;
@@ -354,6 +373,7 @@ export function validOidcTransaction(value: OidcTransaction) {
       safeReturnPath(value.returnTo) === value.returnTo &&
       (value.requestedTenantId === undefined || validUuid(value.requestedTenantId)) &&
       (value.stepUp === undefined || value.stepUp === "privileged" || value.stepUp === "required_mfa") &&
+      (value.provider === undefined || companySignInWorkspace(value.provider) !== null) &&
       Number.isFinite(value.createdAt) && age >= 0 && age <= OIDC_TRANSACTION_MAX_AGE_SECONDS * 1_000,
   );
 }
@@ -505,7 +525,34 @@ export function assertRequiredMfaOidcClaims(payload: JWTPayload) {
   }
 }
 
-export class PortalMfaRequiredError extends PortalSessionError{readonly tenantId:string;constructor(tenantId:string){super("Multi-factor authentication is required",403);this.name="PortalMfaRequiredError";this.tenantId=tenantId}}
+export class PortalMfaRequiredError extends PortalSessionError {
+  readonly tenantId: string;
+  /** The company sign-in in use, which must also carry the second step. */
+  readonly provider?: string;
+  constructor(tenantId: string, provider?: string) {
+    super("Multi-factor authentication is required", 403);
+    this.name = "PortalMfaRequiredError";
+    this.tenantId = tenantId;
+    this.provider = provider;
+  }
+}
+
+export class PortalCompanySignInRequiredError extends PortalSessionError {
+  readonly tenantId: string;
+  readonly provider: string;
+  constructor(tenantId: string) {
+    super("Company sign-in is required", 403);
+    this.name = "PortalCompanySignInRequiredError";
+    this.tenantId = tenantId;
+    this.provider = companySignInAlias(tenantId);
+  }
+}
+
+/** The company sign-in a token came from, or undefined for WasalX's own sign-in. */
+export function identityProviderClaim(payload: JWTPayload) {
+  const value = payload.identity_provider;
+  return typeof value === "string" && companySignInWorkspace(value) ? value : undefined;
+}
 
 function hasMfaClaims(payload:JWTPayload){return hasMfaEvidence(Array.isArray(payload.amr)?payload.amr.filter((value):value is string=>typeof value==="string"):[],typeof payload.acr==="string"?payload.acr:undefined)}
 function hasMfaSession(session:PortalSession){return hasMfaEvidence(session.authenticationMethods??[],session.authenticationContext)}

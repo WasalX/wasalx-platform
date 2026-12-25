@@ -484,7 +484,15 @@ export class BotFlowsService {
     return {...row,revision:Number(row.revision),definition:canConfigure?row.definition:redactRoutingSecrets(row.definition)};
   }
 
-  routingCapabilities(){return{externalConnectorsEnabled:this.routingConnectors?.externalConnectorsEnabled===true,notionOAuthEnabled:this.routingConnectors?.notionOAuthEnabled===true}}
+  async routingCapabilities(principal:Principal){
+    const [externalConnectorsEnabled,notionOAuthEnabled]=await Promise.all([
+      this.externalConnectorsEnabled(principal.tenantId),
+      this.notionOAuthEnabled(principal.tenantId),
+    ]);
+    return{externalConnectorsEnabled,notionOAuthEnabled};
+  }
+  private async externalConnectorsEnabled(tenantId:string){return await this.routingConnectors?.externalConnectorsEnabled(tenantId)===true}
+  private async notionOAuthEnabled(tenantId:string){return await this.routingConnectors?.notionOAuthEnabled(tenantId)===true}
 
   async listRoutingIntegrations(principal: Principal, query: ListPageQuery = {}) {
     const cursor = listCursor(query.cursor);
@@ -527,7 +535,7 @@ export class BotFlowsService {
   }
 
   async storeRoutingCredential(principal:Principal,idempotencyKey:string,requestId:string,body:unknown){
-    if(this.routingConnectors?.externalConnectorsEnabled!==true)throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
+    if(!await this.externalConnectorsEnabled(principal.tenantId))throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
     if(!this.secretProvisioning)throw new ServiceUnavailableException("Routing credential storage is unavailable");
     const input=routingCredential(body);const keySha256=hash(operationKey(idempotencyKey));
     const credentialSha256=hash(input.credential);
@@ -581,7 +589,7 @@ export class BotFlowsService {
   }
 
   async testRoutingCredential(principal:Principal,integrationId:string,idempotencyKey:string,requestId:string,body:unknown){
-    if(this.routingConnectors?.externalConnectorsEnabled!==true)throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
+    if(!await this.externalConnectorsEnabled(principal.tenantId))throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
     const id=uuid(integrationId,"Routing integration ID");const input=routingCredentialTest(body);
     const row=(await this.database.rows<{provider:string;state:string;revision:string|number;source_id:string|null;snapshot_revision:string|number|null}>(principal.tenantId,`SELECT integration.provider,integration.state,integration.revision,
         source.source_id,source.snapshot_revision
@@ -621,7 +629,7 @@ export class BotFlowsService {
   }
 
   async qualifyRoutingSource(principal:Principal,versionIdValue:string,sourceId:string,idempotencyKey:string,requestId:string,body:unknown){
-    if(this.routingConnectors?.externalConnectorsEnabled!==true)throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
+    if(!await this.externalConnectorsEnabled(principal.tenantId))throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
     let versionId=uuid(versionIdValue,"Client routing version ID");if(!/^[a-z][a-z0-9_.-]{0,127}$/u.test(sourceId))throw new BadRequestException("Routing source is invalid");
     const input=routingSourceQualification(body);const requestKey=createHash("sha256").update(operationKey(idempotencyKey)).digest("hex");
     const [requestSha256, legacySha256] = uuidReplayDigests(
@@ -644,7 +652,7 @@ export class BotFlowsService {
     await this.drain.wakeRouting(principal.tenantId);return result;
   }
 
-  async startNotionRoutingOAuth(principal:Principal,requestId:string,body:unknown){const config=this.routingConnectors;if(!config?.notionOAuthEnabled)throw new ServiceUnavailableException("Notion connection is not configured in this deployment");const input=routingOAuthStart(body);const state=Buffer.from(randomBytes(32)).toString("base64url");const stateHash=createHash("sha256").update(state).digest("hex");const row=await this.database.withTenant(principal.tenantId,async client=>{
+  async startNotionRoutingOAuth(principal:Principal,requestId:string,body:unknown){const config=this.routingConnectors;if(!config||!await this.notionOAuthEnabled(principal.tenantId))throw new ServiceUnavailableException("Notion connection is not configured in this deployment");const input=routingOAuthStart(body);const state=Buffer.from(randomBytes(32)).toString("base64url");const stateHash=createHash("sha256").update(state).digest("hex");const row=await this.database.withTenant(principal.tenantId,async client=>{
     await requirePrivilegedAuthentication(client,principal,"connecting a Notion workspace");
     const created=(await client.query<{integration_id:string;secret_reference:string}>("SELECT * FROM app.begin_client_routing_notion_oauth($1,$2,$3,$4)",[principal.userId,stateHash,config.notionOAuthRedirectUri,input.integrationId??null])).rows[0];if(!created)throw new Error("Notion connection could not be started");
     await appendAudit(client,principal,{action:"client_routing.integration_started",targetType:"client_routing_integration",targetId:created.integration_id,requestId,newValue:{provider:"NOTION"}});return created;
@@ -655,7 +663,7 @@ export class BotFlowsService {
   async completeNotionRoutingOAuth(principal: Principal, requestId: string, body: unknown) {
     const config = this.routingConnectors;
     const secrets = this.secretProvisioning;
-    if (!config?.notionOAuthEnabled || !this.webhookSecrets || !secrets) {
+    if (!config || !await this.notionOAuthEnabled(principal.tenantId) || !this.webhookSecrets || !secrets) {
       throw new ServiceUnavailableException("Notion connection is not configured in this deployment");
     }
     const input = routingOAuthCallback(body);
@@ -774,9 +782,10 @@ export class BotFlowsService {
       WHERE item.tenant_id=source.tenant_id AND item.source_state_id=source.id
         AND (item.trigger_kind<>'SCHEDULED' OR item.available_at<=now()) ORDER BY item.created_at DESC LIMIT 1) job ON true
     WHERE source.tenant_id=$1 AND source.state<>'RETIRED' ORDER BY source.source_id`,[principal.tenantId]);const canConfigure=principal.role==="tenant_owner"||principal.role==="tenant_admin";
+    const connectorsEnabled=canConfigure&&await this.externalConnectorsEnabled(principal.tenantId);
     return Promise.all(rows.map(async ({secret_reference:secretReference,...source})=>{
       let webhook_path:string|null=null;
-      if(canConfigure&&this.routingConnectors?.externalConnectorsEnabled===true&&(source.sync_mode==="WEBHOOK"||source.sync_mode==="HYBRID")&&this.webhookSecrets)try{
+      if(connectorsEnabled&&(source.sync_mode==="WEBHOOK"||source.sync_mode==="HYBRID")&&this.webhookSecrets)try{
         webhook_path=`/webhooks/routing/${await this.webhookSecrets.routingRouteToken(secretReference,principal.tenantId,source.source_id)}`;
       }catch{webhook_path=null}
       return {...source,snapshot_revision:Number(source.snapshot_revision),webhook_path};
@@ -784,7 +793,7 @@ export class BotFlowsService {
   }
 
   async syncRoutingSource(principal:Principal,sourceId:string,idempotencyKey:string,requestId:string,body:unknown){
-    if(this.routingConnectors?.externalConnectorsEnabled!==true)throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
+    if(!await this.externalConnectorsEnabled(principal.tenantId))throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
     if(!/^[a-z][a-z0-9_.-]{0,127}$/u.test(sourceId))throw new BadRequestException("Routing source is invalid");
     const input=routingSourceSync(body);const requestKey=createHash("sha256").update(idempotencyKey).digest("hex");
     const result=await this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ROUTING_SYNC",idempotencyKey,
@@ -801,10 +810,10 @@ export class BotFlowsService {
     return result;
   }
 
-  createRouting(principal:Principal,idempotencyKey:string,requestId:string,body:unknown){
+  async createRouting(principal:Principal,idempotencyKey:string,requestId:string,body:unknown){
     const definition=clientRouting(body);
     assertTenantRoutingSecrets(definition,principal.tenantId);
-    this.assertExternalRoutingConnectorsEnabled(definition);
+    await this.assertExternalRoutingConnectorsEnabled(principal.tenantId,definition);
     return this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ROUTING_CREATE",idempotencyKey,
       hash({action:"ROUTING_CREATE",definition}),requestId,async()=>{
         if(definition.sources.some(source=>source.kind!=="MANUAL"))await requirePrivilegedAuthentication(client,principal,"configuring an external routing connection");
@@ -830,7 +839,7 @@ export class BotFlowsService {
     const version=(await this.database.rows<{definition:unknown}>(principal.tenantId,
       "SELECT definition FROM client_routing_versions WHERE tenant_id=$1 AND id=$2",[principal.tenantId,versionId]))[0];
     if(!version)throw new NotFoundException("Client routing version was not found");
-    const definition=clientRouting(version.definition);this.assertExternalRoutingConnectorsEnabled(definition);const catalog=await this.catalogs.get(principal.tenantId,true);
+    const definition=clientRouting(version.definition);await this.assertExternalRoutingConnectorsEnabled(principal.tenantId,definition);const catalog=await this.catalogs.get(principal.tenantId,true);
     const blockers=clientRoutingTargetBlockers(definition,catalog);if(blockers.length)throw new BadRequestException(blockers);
     return this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ROUTING_ACTIVATE",idempotencyKey,
       requestSha256,requestId,async()=>{
@@ -852,7 +861,7 @@ export class BotFlowsService {
 
   private async routingWebhookHashes(definition:ClientRoutingDefinition,tenantId:string){try{return Object.fromEntries(await Promise.all(definition.sources.filter(source=>source.syncMode==="WEBHOOK"||source.syncMode==="HYBRID").map(async source=>{if(!source.secretReference||!this.webhookSecrets)throw new Error("Webhook secret service is unavailable");const token=await this.webhookSecrets.routingRouteToken(source.secretReference,tenantId,source.id);return[source.id,createHash("sha256").update(token).digest("hex")]})))}catch{throw new ServiceUnavailableException("Routing webhook verification is temporarily unavailable")}}
 
-  private assertExternalRoutingConnectorsEnabled(definition:ClientRoutingDefinition){if(this.routingConnectors?.externalConnectorsEnabled===true)return;if(definition.sources.some(source=>source.kind!=="MANUAL"))throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment")}
+  private async assertExternalRoutingConnectorsEnabled(tenantId:string,definition:ClientRoutingDefinition){if(definition.sources.some(source=>source.kind!=="MANUAL")&&!await this.externalConnectorsEnabled(tenantId))throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment")}
 
   private async assertRoutingConnectionBindings(client:Pick<PoolClient,"query">,definition:ClientRoutingDefinition){
     const sources=definition.sources.filter(source=>source.kind!=="MANUAL");if(!sources.length)return;

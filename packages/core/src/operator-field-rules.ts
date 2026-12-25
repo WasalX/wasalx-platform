@@ -97,6 +97,32 @@ export function normalizeInvitationDisplayName(value: unknown) {
   return String(value).trim() || null;
 }
 
+export const PERSON_NAME_MAX_LENGTH = 60;
+
+/** A first or last name on a sign-in account. */
+export function personNameProblem(value: unknown): FieldProblem | null {
+  if (typeof value !== "string" || !value.trim()) return "required";
+  if (value.trim().length > PERSON_NAME_MAX_LENGTH) return "long";
+  // The identity provider refuses these characters in a person's name.
+  if (/[<>&"$%!#?§;*~/\\|^=[\]{}()]/u.test(value)) return "format";
+  return /\p{Cc}/u.test(value) ? "control" : null;
+}
+
+export const ACCOUNT_PASSWORD_LENGTH = { min: 12, max: 128 } as const;
+
+/** Mirrors `passwordPolicy` in the staff realm, which has the final say. */
+export function accountPasswordProblem(value: unknown): FieldProblem | null {
+  if (typeof value !== "string" || !value) return "required";
+  if (value.length < ACCOUNT_PASSWORD_LENGTH.min) return "short";
+  if (value.length > ACCOUNT_PASSWORD_LENGTH.max) return "long";
+  if (/\p{Cc}/u.test(value)) return "control";
+  return [/\p{Lu}/u, /\p{Ll}/u, /\p{Nd}/u, /[^\p{L}\p{Nd}]/u].every((kind) =>
+    kind.test(value),
+  )
+    ? null
+    : "format";
+}
+
 export const CONNECTION_NAME_MAX_LENGTH = 100;
 export const CONNECTION_NAME_ERROR = {
   code: "CONNECTION_NAME_INVALID",

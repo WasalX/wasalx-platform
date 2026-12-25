@@ -4,6 +4,8 @@ import { assertSignedInvitationBrowserJourneys } from "./support/slice-three-inv
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { assertNativeStepUpJourneys, prepareNativeStepUp } from "./support/slice-three-keycloak-step-up.fixture.mjs";
+import { assertCompanySignInJourneys } from "./support/company-sign-in.fixture.mjs";
+import { assertInvitedAccountJourneys } from "./support/invited-account.fixture.mjs";
 import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
@@ -196,7 +198,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       "SELECT DISTINCT action FROM platform_operations_audit_events WHERE operator_subject=$1 ORDER BY action",
       ["platform-operator-subject"],
     );
-    assert.deepEqual(platformAudit.rows.map(({ action }) => action), ["platform.overview_inspected", "platform.tenants_inspected"]);
+    assert.deepEqual(platformAudit.rows.map(({ action }) => action), ["platform.first_owner_assigned", "platform.operator_registered", "platform.overview_inspected", "platform.tenants_inspected", "workspace.closing_inspected"]);
     // This fixture has no help desk, so the Inbox an agent starts in is refused. Nothing else may fail.
     assert.deepEqual(browserErrors.filter((error) => error !== "response: 403 POST /api/inbox" && error !== forbiddenConsoleError), []);
     await context.close();
@@ -478,6 +480,8 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     // Invitation cases observe every fetch while the simulated provider is installed.
     const native = await prepareNativeStepUp({ freePort, nativeTenantRuntime });
     try {
+      await assertInvitedAccountJourneys(t, resources, native);
+      await assertCompanySignInJourneys(t, resources, native);
       await assertNativeStepUpJourneys(t, resources, native);
     } finally {
       await native.close();
@@ -698,7 +702,11 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     const tenantNavigation = platformTenantNavigation(page);
     await waitForStep("the tenants hash to change", page.evaluate(() => { window.location.hash = "tenants"; }));
     await expect(tenantNavigation).toHaveAttribute("aria-current", "page");
-    await waitForStep("the first focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
+    // The menu can be ready a moment before the page listens for focus, so repeat the event until it refreshes.
+    await expect.poll(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      return Boolean(refresh);
+    }, { message: "Focus should refresh the overview", timeout }).toBe(true);
     assert.equal(await waitForStep("the held overview response", refreshEntered.promise), 200);
     await waitForStep("the follow-up focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
     await waitForStep("the account menu to open", openPlatformAccount(page));

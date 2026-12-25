@@ -95,4 +95,11 @@ export const arabicHomeMessages = {
   "home.notices.numbers": "الأرقام",
   "home.notices.messages": "الرسائل",
   "home.notices.helpDesk": "نظام الدعم",
+  "home.notices.new": "جديدة",
+  "home.notices.earlier": "سابقة",
+  "home.notices.solved": "تم الحل",
+  "home.notices.readAll": "تحديد الكل كمقروء",
+  "home.notices.loadOlder": "عرض الأقدم",
+  "home.notices.failed": "لم ينجح ذلك. حاول مرة أخرى.",
+  "home.notices.choose": "اختيار التنبيهات",
 } as const;

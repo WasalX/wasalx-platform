@@ -59,6 +59,15 @@ export class SecretCleanupRepository implements SecretCleanupStore, OnModuleDest
     }));
   }
 
+  async unusedWebhookSecrets(limit: number) {
+    return (await this.pool.query<{ id: string; secret_reference: string }>(
+      "SELECT id,secret_reference FROM app.list_unused_webhook_secrets($1)", [limit])).rows;
+  }
+
+  async forgetWebhookSecret(id: string) {
+    await this.pool.query("SELECT app.forget_unused_webhook_secret($1)", [id]);
+  }
+
   async complete(task: SecretCleanupTask, leaseId: string) {
     const result = await this.pool.query<{ completed: boolean }>(
       "SELECT app.complete_secret_cleanup_task($1, $2, $3) AS completed",

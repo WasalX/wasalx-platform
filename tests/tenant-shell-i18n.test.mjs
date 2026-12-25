@@ -15,6 +15,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
+import { auditArea } from "../packages/core/src/audit-areas.ts";
 
 test("rule inspection renders saved parameters, escaped literals, and explicit missing values in both locales", async () => {
   const source = readTenantPortalSource();
@@ -61,7 +62,7 @@ test("audit events have distinct localized actions while direct-flow events reta
   const helper = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "friendlyAuditAction");
   assert.ok(helper);
   const compiled = ts.transpileModule(helper.getText(parsed), {}).outputText;
-  const friendlyAuditAction = new Function(`${compiled};return friendlyAuditAction;`)();
+  const friendlyAuditAction = new Function("auditArea", `${compiled};return friendlyAuditAction;`)(auditArea);
   const actions = {
     "connection.meta_number_released": "tenant.audit.action.metaNumberReleased",
     "bot_action.created": "tenant.audit.action.pluginActionCreated",
@@ -122,7 +123,7 @@ test("tenant shell uses the locale provider, explicit render time, and document 
     readTenantPortalSource(),
     readFile(new URL("../app/app/page.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(page, /<MessagesProvider renderedAt=\{renderedAt\}>/u);
+  assert.match(page, /<MessagesProvider renderedAt=\{renderedAt\} workspaceTimeZone=\{workspaceTimeZone\(dashboard\)\}>/u);
   for (const [name, locale] of [["EnglishProvider", "en"], ["ArabicProvider", "ar"]]) {
     assert.match(await readFile(new URL(`../app/${name}.tsx`, import.meta.url), "utf8"), new RegExp(`<I18nProvider \\{\\.\\.\\.props\\} locale="${locale}"`, "u"));
   }
@@ -134,9 +135,12 @@ test("tenant shell uses the locale provider, explicit render time, and document 
   assert.match(source, /\[\["inactive", "disabled", "consent_required"\], "common\.status\.inactive"/u);
   assert.match(source, /\[\["succeeded", "completed"\], "tenant\.status\.completed"/u);
   assert.match(source, /\[\["released"\], "tenant\.status\.released"/u);
-  // Time and language never come from a browser store; only the open People tab follows the address, with a fixed server value.
-  assert.deepEqual(source.match(/useSyncExternalStore\(.*\);/gu), ['useSyncExternalStore(subscribeToAddress, readTab, () => "");']);
-  assert.equal(source.match(/useSyncExternalStore\s*(?:<[^(]*>)?\(/gu).length, 1);
+  // Time and language never come from a browser store; only the open People tab and API area follow the address, with a fixed server value.
+  assert.deepEqual(source.match(/useSyncExternalStore\(.*\);/gu), [
+    "useSyncExternalStore(subscribe, areaInAddress, firstArea);",
+    'useSyncExternalStore(subscribeToAddress, readTab, () => "");',
+  ]);
+  assert.equal(source.match(/useSyncExternalStore\s*(?:<[^(]*>)?\(/gu).length, 2);
 });
 
 test("tenant errors are mapped to stable localized copy instead of raw provider detail", async () => {

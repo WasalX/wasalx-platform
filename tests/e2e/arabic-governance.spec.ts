@@ -20,6 +20,7 @@ import {
   registerSliceThreeTabletJourneys,
 } from "./slice-three-access.fixture";
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
+import { registerStoredAlertJourney } from "./stored-alerts.fixture";
 import { registerTeamActionJourneys } from "./team-actions.fixture";
 import { captureViewport } from "./viewport-capture";
 import {
@@ -28,6 +29,7 @@ import {
 } from "./workspace-access.fixture";
 
 installArabicHooks();
+if (role === "tenant_admin") registerStoredAlertJourney("ar", open);
 registerPrivacySettingsJourneys("ar", role);
 registerAuditPagingJourney("ar", role);
 

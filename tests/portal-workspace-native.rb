@@ -1434,6 +1434,34 @@ begin
     assert.call(http.response.headers['Cache-Control'].include?('no-store'), 'Backend health was cacheable')
   end
 
+  check.call('workspace-time-zone-reaches-native-setting-and-reports') do
+    path = '/api/v1/wasalx/workspace/settings'
+    previous = Setting.get('timezone_default')
+    apply_zone = lambda do |zone, secret = ENV.fetch('WASALX_SERVICE_JWT_SECRET')|
+      body = JSON.generate(tenant_id: ENV.fetch('WASALX_TENANT_ID'), instance_id: ENV.fetch('WASALX_ZAMMAD_INSTANCE_ID'), time_zone: zone)
+      timestamp = Time.now.to_i.to_s
+      http = ActionDispatch::Integration::Session.new(Rails.application)
+      http.host!('localhost')
+      http.post(path, params: body, headers: { 'Authorization' => "Token token=#{runtime.token}", 'Content-Type' => 'application/json',
+        'X-Wasalx-Timestamp' => timestamp, 'X-Wasalx-Signature' => OpenSSL::HMAC.hexdigest('SHA256', secret, "#{timestamp}\n#{body}") })
+      http.response.status
+    end
+    begin
+      %w[Asia/Tokyo America/New_York].each do |zone|
+        assert.call(apply_zone.call(zone) == 200, 'Workspace time zone was refused')
+        assert.call(Setting.get('timezone_default') == zone, 'Native setting did not take the workspace time zone')
+        day = Time.now.in_time_zone(zone).to_date.iso8601
+        status, report = call.call('REPORT_SUMMARY', { from: day, to: day }, members['owner'])
+        assert.call(status == 200 && report['timezone'] == zone, 'Reports did not follow the workspace time zone')
+      end
+      assert.call(apply_zone.call('Mars/Base') == 400, 'Unknown time zone was admitted')
+      assert.call(apply_zone.call('Asia/Tokyo', 'another-secret') == 403, 'Unsigned time zone was admitted')
+      assert.call(Setting.get('timezone_default') == 'America/New_York', 'A refused time zone changed the native setting')
+    ensure
+      Setting.set('timezone_default', previous)
+    end
+  end
+
   check.call('wasalx-mail-default-reconciliation-preserves-native-contract') do
     Trigger.transaction(requires_new: true) do
       row = Trigger.find_by!(name: 'auto reply (on new tickets)')

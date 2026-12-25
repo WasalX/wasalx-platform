@@ -80,7 +80,9 @@ test("Meta app callbacks isolate signatures, verification tokens and tenant rout
     tenant_id: `fixture-tenant-${index}`, connection_id: `fixture-connection-${index}`,
     provider: "META", hmac_secret_reference: app.secretReference,
   }]));
+  const stored = new Map();
   const database = {
+    resolveMetaWebhookApp: async appId => stored.get(appId) ?? null,
     resolveMetaWebhookRoute: async phone => { lookups.push(phone); return routes.get(phone) ?? null; },
     acceptWebhookEvent: async (route, input, appId) => {
       admitted.push([route.tenant_id, appId, input.metaRoutingEvidence.accountId]);
@@ -136,6 +138,19 @@ test("Meta app callbacks isolate signatures, verification tokens and tenant rout
   assert.deepEqual([secrets.length, lookups.length], before);
   assert.deepEqual(admitted, [["fixture-tenant-0", "10001", "30001"], ["fixture-tenant-1", "10002", "30001"]]);
   assert.deepEqual(wakes, ["fixture-tenant-0", "fixture-tenant-1"]);
+
+  // An app saved in the operator console replaces its file entry without a restart.
+  stored.set("10002", { ...apps[1], enabled: false });
+  assert.equal((await verify("10002", apps[1])).statusCode, 404);
+  assert.equal((await send("/webhooks/meta/apps/10002", apps[1], "20002")).statusCode, 404);
+  const replacement = { appId: "10002", secretReference: "secret://synthetic/replaced/hmac", verifyTokenReference: "secret://synthetic/replaced/verify" };
+  stored.set("10002", { ...replacement, enabled: true });
+  assert.equal((await verify("10002", replacement)).body, "123");
+  assert.equal((await verify("10002", apps[1])).statusCode, 401);
+  assert.equal((await send("/webhooks/meta/apps/10002", apps[1], "20002")).statusCode, 401);
+  // A stored row never replaces the main app, which the server configuration owns.
+  stored.set("10001", { ...replacement, appId: "10001", enabled: true });
+  assert.equal((await verify("10001", apps[0])).body, "123");
 
   for (const row of [{ ...apps[1], appId: apps[0].appId }, { ...apps[1], secretReference: apps[0].secretReference },
     { ...apps[1], verifyTokenReference: "plaintext-is-not-a-reference" }]) {
