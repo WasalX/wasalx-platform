@@ -70,7 +70,8 @@ test("mailbox writes deny each non-owner role before native delegation", async (
 });
 
 const setupWrites = ["TAG_CREATE", "TAG_SAVE", "TAG_DELETE", "FIELD_CREATE", "FIELD_SAVE", "FIELD_DELETE",
-  "SAVED_REPLY_CREATE", "SAVED_REPLY_SAVE", "SAVED_REPLY_DELETE"].map(operation => ({ operation, input: { operation_id: tenantId } }))
+  "SAVED_REPLY_CREATE", "SAVED_REPLY_SAVE", "SAVED_REPLY_DELETE", "HOURS_CREATE", "HOURS_SAVE", "HOURS_DELETE",
+  "TARGET_CREATE", "TARGET_SAVE", "TARGET_DELETE", "RATING_SAVE"].map(operation => ({ operation, input: { operation_id: tenantId } }))
   .concat({ operation: "SETUP_RECEIPT", input: { operation_id: tenantId, kind: "TAG_CREATE", cancel_if_missing: true } });
 
 test("workspace setup writes deny each non-owner role and stale authentication before native delegation", async t => {
@@ -89,7 +90,8 @@ test("workspace setup writes deny each non-owner role and stale authentication b
 
 test("workspace setup writes preserve native reauthentication and unknown outcomes for a current owner", async t => {
   const owner = { ...principal, role: "tenant_owner" };
-  for (const action of setupWrites) {
+  // Hours and target deletion first asks the database; portal-hours.test.mjs covers both.
+  for (const action of setupWrites.filter(({ operation }) => !/^(?:HOURS|TARGET)_DELETE$/u.test(operation))) {
     const { instance } = controller(t);
     const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ code: "REAUTHENTICATION_REQUIRED" }, { status: 403 }));
     await assert.rejects(() => instance.execute({ principal: owner }, action), error => error.getResponse().code === "REAUTHENTICATION_REQUIRED");
@@ -121,6 +123,17 @@ test("conversation tags and fields need conversation write access, not workspace
     await assert.rejects(() => instance.execute({ principal: { ...principal, role: "auditor" } }, action), error => error.getStatus() === 403);
     assert.equal(mock.mock.callCount(), 0);
     assert.deepEqual(await instance.execute({ principal }, action), { state: "APPLIED" });
+    mock.mock.restore();
+  }
+});
+
+test("an add-on that does not know an operation gives a clean unavailable answer and never an unknown outcome", async t => {
+  for (const operation of ["CONVERSATION_LIST", "TAG_LIST", "HOURS_LIST", "RATING_SHOW", "REPORT_SUMMARY", "AVAILABILITY_SHOW",
+    "CONVERSATION_START_OPTIONS", "TAG_CREATE", "HOURS_SAVE", "RATING_SAVE", "CONVERSATION_START", "AVAILABILITY_SAVE"]) {
+    const { instance } = controller(t);
+    const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ code: "INVALID_WORKSPACE_REQUEST" }, { status: 400 }));
+    await assert.rejects(() => instance.execute({ principal: { ...principal, role: "tenant_owner" } }, { operation, input: {} }),
+      error => error.getStatus() === 400 && /unavailable/u.test(error.message), operation);
     mock.mock.restore();
   }
 });

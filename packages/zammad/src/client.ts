@@ -137,6 +137,14 @@ export class ZammadClient{
       throw error;
     }
   }
+  /** Whether automation may give this person a conversation. Anything but a clear "away" keeps the requested owner, also with an older add-on. */
+  async ownerAvailable(ownerId:number):Promise<boolean>{
+    try{return (await this.request<{available?:unknown}|null>(`/api/v1/wasalx/owners/${ownerId}/availability`))?.available!==false;}
+    catch(error){
+      if(error instanceof ZammadError&&!error.retryable)return true;
+      throw error;
+    }
+  }
   updateTicket(ticketId:number,changes:Record<string,unknown>):Promise<ZammadTicket>{return this.request(`/api/v1/tickets/${ticketId}`,{method:"PUT",body:JSON.stringify(changes)})}
   async getTicket(ticketId:number):Promise<ZammadTicket>{
     if(!Number.isSafeInteger(ticketId)||ticketId<=0)throw new ZammadError("Invalid Zammad ticket ID",false);

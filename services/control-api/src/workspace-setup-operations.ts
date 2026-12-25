@@ -1,6 +1,6 @@
 import { can, type TenantRole } from "./rbac.js";
 
-/** Workspace setup lists. Every member with conversation access can read them; can_manage says who may change them. */
+/** Workspace setup lists. can_manage says who may change them; hours and targets also need settings:read. */
 export const SETUP_LISTS = ["TAG_LIST", "FIELD_LIST", "SAVED_REPLY_LIST", "HOURS_LIST", "TARGET_LIST"] as const;
 /** Workspace setup changes. They need settings:write and recent strong authentication; SETUP_RECEIPT recovers their outcome. */
 export const SETUP_WRITES = [

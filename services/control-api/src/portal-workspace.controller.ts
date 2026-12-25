@@ -89,9 +89,8 @@ export class PortalWorkspaceController {
       await refuseGroupSetupDeletion(this.database, request.principal.tenantId, body.operation, body.input);
     }
     if (body.operation === "REPORT_SUMMARY" && !REPORT_ROLES.has(request.principal.role)) throw new ForbiddenException("Reports are unavailable");
-    if (body.operation === "RATING_SHOW" && !can(request.principal.role, "settings:read")) {
-      throw new ForbiddenException("Customer rating is unavailable");
-    }
+    if (["HOURS_LIST", "TARGET_LIST", "RATING_SHOW"].includes(body.operation) && !can(request.principal.role, "settings:read"))
+      throw new ForbiddenException("Workspace settings are unavailable");
     const identity = body.operation.startsWith("IDENTITY_");
     if (identity) {
       if (request.principal.role !== "tenant_owner") throw new ForbiddenException("Only a workspace owner can manage service access");
