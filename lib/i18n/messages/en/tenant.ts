@@ -1980,6 +1980,8 @@ export const englishTenantMessages = {
   "tenant.deliveries.preview.body":
     "Detailed confirmations and resend controls are available only in a live workspace.",
   "tenant.deliveries.errors.reveal": "Message content could not be revealed.",
+  "tenant.deliveries.errors.revealAccess":
+    "You can read this message only if you have access to its conversation. Ask a workspace admin for access.",
   "tenant.deliveries.errors.reviewQueue":
     "The operator review queue could not be loaded.",
   "tenant.deliveries.errors.details": "Delivery details could not be loaded.",

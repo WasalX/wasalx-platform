@@ -1903,6 +1903,8 @@ export const arabicTenantMessages = {
   "tenant.deliveries.preview.body":
     "تتوفر التأكيدات التفصيلية وعناصر إعادة الإرسال في مساحة العمل المباشرة فقط.",
   "tenant.deliveries.errors.reveal": "تعذر إظهار محتوى الرسالة.",
+  "tenant.deliveries.errors.revealAccess":
+    "يمكنك قراءة هذه الرسالة فقط إذا كان لديك وصول إلى محادثتها. اطلب الوصول من مسؤول مساحة العمل.",
   "tenant.deliveries.errors.reviewQueue": "تعذر تحميل قائمة مراجعة المشغل.",
   "tenant.deliveries.errors.details": "تعذر تحميل تفاصيل التسليم.",
   "tenant.deliveries.errors.reviewDetails": "تعذر تحميل تفاصيل المراجعة.",

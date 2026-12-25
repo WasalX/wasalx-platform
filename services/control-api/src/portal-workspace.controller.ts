@@ -62,6 +62,20 @@ export class PortalWorkspaceController {
     return this.run(request, { operation: "PRIVACY_TARGET", input });
   }
 
+  // The case workspace owns ticket and team access, so ask it instead of guessing from local rows.
+  async canOpenConversation(request: AuthenticatedRequest, target: { ticketId: string | null; groupId: string | null }) {
+    if (!can(request.principal.role, "ticket:read")) return false;
+    const reads: WorkspaceRequest[] = [];
+    if (target.ticketId) reads.push({ operation: "SHOW", input: { ticket_id: target.ticketId } });
+    if (target.groupId) reads.push({ operation: "GROUP_CHECK", input: { group_id: target.groupId } });
+    const results = await Promise.allSettled(reads.map(body => this.run(request, body)));
+    if (results.some(result => result.status === "fulfilled")) return true;
+    for (const result of results)
+      if (result.status === "rejected" && !(result.reason instanceof ForbiddenException || result.reason instanceof NotFoundException))
+        throw result.reason;
+    return false;
+  }
+
   private async run(request: AuthenticatedRequest, body: WorkspaceRequest) {
     if (writesWorkspace(body) && !can(request.principal.role, "ticket:write")) throw new ForbiddenException("Workspace access is unavailable");
     if (body.operation.startsWith("TEAM_")) {

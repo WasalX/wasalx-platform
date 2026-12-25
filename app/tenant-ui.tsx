@@ -409,6 +409,10 @@ export function DeliveryTable({
         headers: mutationHeaders,
         body: JSON.stringify({ purpose: "OPERATIONAL_REVIEW", confirmation: "REVEAL" }),
       });
+      if (response.status === 403) {
+        const failure = await response.clone().json().catch(() => null) as { code?: unknown } | null;
+        if (failure?.code === "DELIVERY_ACCESS_DENIED") throw operatorLocalFailure(t("tenant.deliveries.errors.revealAccess"));
+      }
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const result = await response.json() as { body?: string;expires_in_seconds?:number };
       const seconds=Number(result.expires_in_seconds);

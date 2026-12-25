@@ -578,3 +578,33 @@ test("applied owner initialization row contention preserves unknown outcome and 
     t.mock.restoreAll();
   }
 });
+
+test("conversation access is granted by its case or its group and fails closed", async (t) => {
+  const groupId = "40000000-0000-4000-8000-000000000004";
+  const respond = (status, value) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+  const check = async (target, replies) => {
+    const { instance } = controller(t, Array(8).fill(actor));
+    const operations = [];
+    t.mock.method(globalThis, "fetch", async (_url, init) => {
+      const { operation, input } = JSON.parse(init.body);
+      operations.push([operation, input]);
+      return replies[operation]();
+    });
+    try { return { allowed: await instance.canOpenConversation({ id: "request", principal }, target), operations }; }
+    finally { t.mock.restoreAll(); }
+  };
+  const denied = () => respond(403, {}), groupDenied = () => respond(403, { code: "GROUP_ACCESS_DENIED", group_id: groupId });
+  const both = { ticketId: "42", groupId };
+
+  const byCase = await check(both, { SHOW: () => respond(200, { id: "42" }), GROUP_CHECK: groupDenied });
+  assert.equal(byCase.allowed, true);
+  assert.deepEqual(byCase.operations.sort(), [["GROUP_CHECK", { group_id: groupId }], ["SHOW", { ticket_id: "42" }]]);
+  assert.equal((await check(both, { SHOW: denied, GROUP_CHECK: () => respond(200, { allowed: true }) })).allowed, true);
+  assert.equal((await check(both, { SHOW: denied, GROUP_CHECK: groupDenied })).allowed, false);
+  assert.equal((await check(both, { SHOW: () => respond(404, {}), GROUP_CHECK: groupDenied })).allowed, false);
+  assert.deepEqual(await check({ ticketId: null, groupId: null }, {}), { allowed: false, operations: [] });
+  await assert.rejects(() => check(both, { SHOW: denied, GROUP_CHECK: () => respond(503, {}) }), error => error.getStatus() === 503);
+
+  const { instance } = controller(t);
+  assert.equal(await instance.canOpenConversation({ principal: { ...principal, role: "auditor" } }, both), false);
+});
