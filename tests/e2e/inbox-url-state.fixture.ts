@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { conversationPage } from "./conversation-page";
+import { conversationPage, emptyConversationExtras } from "./conversation-page";
 import type { ConversationListInput } from "../../lib/conversations-contract";
 import type { InboxTicket } from "../../lib/inbox-contract";
 import type { Locale } from "../../lib/i18n/locales";
@@ -62,6 +62,13 @@ async function installInbox(page: Page) {
     };
     if (operation === "CHECK")
       return route.fulfill({ json: { allowed: true } });
+    // Filter choices come from the loaded rows when these are empty.
+    if (operation === "WAITING_SUMMARY")
+      return route.fulfill({ json: { teams: [], longest: [] } });
+    if (operation === "CONVERSATION_START_OPTIONS")
+      return route.fulfill({ json: { connections: [] } });
+    const extras = emptyConversationExtras(operation);
+    if (extras) return route.fulfill({ json: extras });
     if (operation !== "CONVERSATION_LIST") return route.fallback();
     lists.push(input);
     const items = tickets.filter(
