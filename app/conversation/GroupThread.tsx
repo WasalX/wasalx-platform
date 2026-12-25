@@ -19,7 +19,7 @@ import type {
   GroupTicket,
 } from "./group-types";
 import { bubbleDelivery, mentionParts, threadItems } from "./group-logic";
-import { MessageBubble } from "./MessageBubble";
+import { MessageBubble, MessageText } from "./MessageBubble";
 import { ThreadMarker } from "./ThreadMarker";
 
 /** The reactions that the server accepts for WhatsApp groups. */
@@ -162,18 +162,18 @@ function GroupRow({
       : mentionParts(message.message_text, props.people);
   const content: ReactNode = !text ? null : !parts ? (
     <i>{text}</i>
-  ) : parts.every((part) => typeof part === "string") ? (
-    text
   ) : (
-    parts.map((part, index) =>
-      typeof part === "string" ? (
-        part
-      ) : (
-        <b key={index} className="wx-group-mention">
-          <bdi>@{part.name}</bdi>
-        </b>
-      ),
-    )
+    <span>
+      {parts.map((part, index) =>
+        typeof part === "string" ? (
+          <MessageText key={index} text={part} />
+        ) : (
+          <b key={index} className="wx-group-mention">
+            <bdi>@{part.name}</bdi>
+          </b>
+        ),
+      )}
+    </span>
   );
   const failed = message.delivery_state === "FAILED_TERMINAL";
   // The files of a failed message are gone, so only its text can be sent again.

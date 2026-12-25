@@ -136,7 +136,7 @@ export const arabicCaseMessages = {
   "inbox.downloadFailed": "تعذّر تنزيل المرفق. تحقق من صلاحياتك وحاول مرة أخرى.",
   "groups.title": "محادثة المجموعة",
   "groups.loading": "جارٍ التحميل…",
-  "groups.back": "العودة إلى صندوق الوارد",
+  "groups.back": "العودة إلى الوارد",
   "groups.choose": "اختر محادثة",
   "groups.unavailable": "هذه المجموعة غير متاحة لك.",
   "groups.whatsapp": "مجموعة واتساب",
