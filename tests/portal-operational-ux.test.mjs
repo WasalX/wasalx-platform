@@ -681,7 +681,8 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assertDictionaryCopy(await read("lib/i18n/messages/en/shell.ts"), "shell.view.overview", "Overview");
   assert.match(app, /window\.localStorage\.getItem\("wasalx\.theme"\)/u);
   assert.match(app, /window\.matchMedia\("\(prefers-color-scheme: dark\)"\)/u);
-  assert.match(app, /rememberBoundaryTheme\(\s*"tenant"\s*,\s*next\s*,?\s*\)/u);
+  assert.match(app, /rememberBoundaryTheme\(\s*"tenant"\s*,\s*choice\s*,?\s*\)/u, "an explicit theme is stored");
+  assert.match(app, /setItem\("wasalx\.theme", choice\)/u, "following the device is stored too");
   assert.match(app, /className="button primary icon-action connect-number-action"[\s\S]*aria-label=\{t\("tenant\.connections\.connect"\)\}/u);
   assertDictionaryCopy(messages, "tenant.connections.connect", "Connect number");
   assert.match(app, /const isDuplicateIdentityRejection/u);
