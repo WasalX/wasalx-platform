@@ -333,6 +333,7 @@ export function registerUrlStateJourneys(
           "replies",
           "tags",
           "rating",
+          "developer",
           "teams",
         ].map(sectionLabel),
       );

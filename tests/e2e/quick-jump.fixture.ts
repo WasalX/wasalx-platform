@@ -92,6 +92,7 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "replies",
     "tags",
     "rating",
+    "developer",
     "teams",
   ],
   supervisor: [
@@ -106,7 +107,14 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "rating",
   ],
   agent: [],
-  auditor: ["general", "identity", "security", "groupHistory", "privacy"],
+  auditor: [
+    "general",
+    "identity",
+    "security",
+    "groupHistory",
+    "privacy",
+    "developer",
+  ],
 };
 const seesReviewQueue: Record<QuickJumpRole, boolean> = {
   tenant_admin: true,
