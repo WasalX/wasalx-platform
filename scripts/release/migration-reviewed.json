@@ -218,5 +218,8 @@
   {"file": "0217_uuid_replay_digests.sql", "sha256": "16672d979eb0de44be03af62067bcd8ccfd54c63ad1c290c7c5073f77c47199e", "destructive": false},
   {"file": "0218_canonical_audit_targets.sql", "sha256": "4c5c67acc4c90f73ef4a9beb653b037ce8c57bfd94fed711b58b01968e45918a", "destructive": false},
   {"file": "0219_audit_target_lookup_index.sql", "sha256": "7f1e0a4f1cedc163e68801edb265e822c22aba468df366f17bf52c09550d54e1", "destructive": false},
-  {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false}
+  {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
+  {"file": "0221_audit_actor_lookup_index.sql", "sha256": "cc5a53b3a01ffdcd93355f634890deef92184e53a105e8b6f216b1fc4be56e5b", "destructive": false},
+  {"file": "0222_directory_tenant_isolation.sql", "sha256": "1245a6aa238ffa9a531950f6032dba62fc1122cbd81d7343131c0e18ff7c2b37", "destructive": false},
+  {"file": "0223_operator_transition_read_audit.sql", "sha256": "96ae8e722ed7f4cb3c0db4c3059e976d38412abd43e152b82430c97d5da4c598", "destructive": false}
 ]

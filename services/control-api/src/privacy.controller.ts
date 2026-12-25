@@ -601,7 +601,7 @@ export class PrivacyController {
       )
     )[0];
     if (!artifact) throw new NotFoundException("A downloadable export artifact is not available");
-    const url = await this.artifacts.signedDownloadUrl(artifact.object_key, 300);
+    const url = await this.artifacts.signedDownloadUrl(request.principal.tenantId, artifact.object_key, 300);
     await this.database.withTenant(request.principal.tenantId, async (client) => {
       await this.requirePrivacyPrincipal(client, request, "privacy:export", "downloading a privacy export");
       await client.query(
