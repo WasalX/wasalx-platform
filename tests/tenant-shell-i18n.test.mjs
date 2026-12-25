@@ -129,7 +129,10 @@ test("tenant shell uses the locale provider, explicit render time, and document 
   assert.match(source, /\[\["inactive", "disabled", "consent_required"\], "common\.status\.inactive"/u);
   assert.match(source, /\[\["succeeded", "completed"\], "tenant\.status\.completed"/u);
   assert.match(source, /\[\["released"\], "tenant\.status\.released"/u);
-  assert.doesNotMatch(source, /useSyncExternalStore/u);
+  // Only the team tab reads an outside store, and it reads the address; language and time never do.
+  assert.deepEqual(source.match(/useSyncExternalStore\([^;]*;/gu), [
+    'useSyncExternalStore(subscribeToAddress, readTab, () => "");',
+  ]);
 });
 
 test("tenant errors are mapped to stable localized copy instead of raw provider detail", async () => {
@@ -230,7 +233,10 @@ test("owner-facing health, access and settings states stay truthful and consiste
   // Zero working connections is never reported as healthy.
   assert.match(source, /numbers\.length === 0 &&\s*data\.connections\.length > 0 &&\s*!data\.connections\.some\(connectionIsReady\)\s*\)\s*items\.push/u);
   // Only pending invitations show an expiry; generic audit actors share one mark.
-  assert.match(source, /invitation\.state === "PENDING" \? <small>\{t\("tenant.[a-z]+.invitations.expires"\)\}/u);
+  assert.match(source, /invitation\.state === "PENDING" \? \(\s*<small>\s*\{t\("tenant\.team\.invitations\.expires"\)\}/u);
+  // The invitation's own panel holds to the same rule, so no other place shows an expiry.
+  assert.match(source, /invitation\.state === "PENDING" \? \(\s*<div>\s*<dt>\{t\("tenant\.team\.invitations\.expires"\)\}/u);
+  assert.equal(source.match(/tenant\.team\.invitations\.expires/gu)?.length, 2);
   assert.match(source, /<Avatar name=\{named \? person : "WasalX"\} initials=\{named \? formatInitials\(person, locale\) \|\| "W" : "W"\} \/>/u);
   // Owners are never told to ask the owner, and a held service is not reported as missing access.
   assert.match(inbox, /return owner \? "inbox\.accessDeniedOwner" : "inbox\.accessDenied";/u);
