@@ -2,11 +2,45 @@
   margin-block: var(--wx-space-4);
 }
 
+.panel > :first-child {
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.panel h2 {
+  min-inline-size: 0;
+  flex: 1;
+}
+
 .body {
   display: grid;
   gap: var(--wx-space-3);
   padding: var(--wx-space-4);
   font-size: var(--wx-font-size-2);
+}
+
+.body > [role="status"] > b {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.body > [role="status"] > p {
+  color: var(--muted);
+}
+
+.defaults {
+  display: grid;
+  padding: 0;
+  list-style: none;
+}
+
+.defaults > li {
+  display: flex;
+  min-block-size: 2.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+  border-block-start: 1px solid var(--border);
 }
 
 .body :is(p, ul) {
