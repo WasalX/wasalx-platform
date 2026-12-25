@@ -25,11 +25,11 @@ export function waitTime(since: string, now: number, locale: Locale) {
   });
 }
 
-/** Today shows the time, the last week the weekday, anything older the date. */
+/** Today and the last hours show the time, the last week the weekday, anything older the date. */
 export function rowTime(at: string, now: number, locale: Locale) {
   const day = (value: string | number) =>
     formatDateTime(value, locale, { dateStyle: "short" });
-  if (day(at) === day(now))
+  if (day(at) === day(now) || now - Date.parse(at) < 12 * 3_600_000)
     return formatDateTime(at, locale, { hour: "numeric", minute: "2-digit" });
   return now - Date.parse(at) < 6 * 86_400_000
     ? formatDateTime(at, locale, { weekday: "short" })
