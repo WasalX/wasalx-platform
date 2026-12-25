@@ -10,6 +10,7 @@ import {
   setExpectedNetworkErrors,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
+import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 
 installApplicationHooks();
 
@@ -55,12 +56,19 @@ installApplicationHooks();
       await route.fulfill({ response, json: data });
     });
     await open(page, "team");
-    const pending = page
-      .locator(".team-summary > div")
-      .filter({ has: page.getByText("Pending invitations", { exact: true }) });
-    await expect(pending).toContainText("Invitation details are restricted");
-    await expect(pending.locator("strong")).not.toHaveText("0");
-    await expect(pending).not.toContainText("No invitations waiting");
+    // Hidden invitations are named as restricted, never shown as none waiting.
+    const team = page.locator(".team-layout");
+    await expect(team.getByRole("table").getByRole("row").nth(1)).toBeVisible();
+    await expect(
+      team.getByText(
+        englishMessages["tenant.team.invitations.restrictedBody"],
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(team.getByText("Invited", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Invite", exact: true }),
+    ).toHaveCount(0);
 
     await page.route("**/api/dashboard", async (route) => {
       const response = await route.fetch();

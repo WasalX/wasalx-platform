@@ -3,6 +3,8 @@ import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwrig
 import { captureViewport } from "./viewport-capture";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
+import { englishPeopleMessages } from "../../lib/i18n/messages/en/people.ts";
+import { arabicPeopleMessages } from "../../lib/i18n/messages/ar/people.ts";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
 import { formatNumber } from "../../lib/i18n/format.ts";
@@ -22,7 +24,9 @@ export function consumeExpectedObservationFailure(page: Page, message: ConsoleMe
 }
 
 export async function accountObservationJourney(page: Page, testInfo: TestInfo, locale: "en" | "ar") {
-  const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
+  const messages: Readonly<Record<string, string>> = locale === "ar"
+    ? { ...arabicTenantMessages, ...arabicPeopleMessages }
+    : { ...englishTenantMessages, ...englishPeopleMessages };
   const t = (key: string) => messages[key]!;
   const userId = "32000000-0000-4000-8000-000000000005";
   let observation: NativeAccountObservation | undefined = { state: "VERIFIED", checkedAt: "2026-10-16T10:00:00Z", revision: 7, nativeUserId: "21" };
@@ -145,8 +149,8 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
 /** Local portal UI contract; no external identity, invitation or ticket effects. */
 export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, locale: "en" | "ar", owner: boolean) {
   const messages: Readonly<Record<string, string>> = locale === "ar"
-    ? { ...arabicTenantMessages, ...arabicAutomationMessages }
-    : { ...englishTenantMessages, ...englishAutomationMessages };
+    ? { ...arabicTenantMessages, ...arabicPeopleMessages, ...arabicAutomationMessages }
+    : { ...englishTenantMessages, ...englishPeopleMessages, ...englishAutomationMessages };
   const t = (key: string) => messages[key]!;
   const member = { user_id: "32000000-0000-4000-8000-000000000005", revision: 1, applied_revision: 0, native_user_id: null as string | null, member_state: "ACTIVE", sync_state: "ADOPTION_REQUIRED", nativeObservation: undefined as NativeAccountObservation | undefined };
   let enabled = false;

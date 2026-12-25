@@ -5,6 +5,7 @@ export const arabicPeopleMessages = {
   "people.more": "المزيد عن الأشخاص",
   "people.invited": "مدعو",
   "people.noMatches": "لا أحد يطابق هذا البحث",
+  "people.empty": "لا يوجد أحد هنا بعد",
   "people.past": "الدعوات السابقة ({count})",
   "people.pastList": "الدعوات السابقة",
   "people.accounts": "حسابات الحالات",

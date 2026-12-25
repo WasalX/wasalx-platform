@@ -34,7 +34,7 @@ installApplicationHooks();
     await inviteDialog.getByRole("button", { name: "Send invitation" }).click();
     const invitationFeedback = page.locator('.team-feedback[role="status"]');
     await expect(invitationFeedback).toBeVisible();
-    await expect(invitationFeedback).toContainText("Invitation scheduled.");
+    await expect(invitationFeedback).toContainText("Invitation saved.");
 
     await open(page, "support");
     const pendingRequest = page

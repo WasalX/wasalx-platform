@@ -72,9 +72,16 @@ const PEOPLE_TABS: readonly TeamTab[] = ["members", "accounts", "roles"];
 const isFinished = (invitation: TeamInvitation) =>
   invitation.state === "ACCEPTED" || invitation.state === "REVOKED";
 
+/** The shell sends this when it changes the tab in the address itself. */
+const SECTION_TAB_EVENT = "wasalx:settings-tab";
+
 function subscribeToAddress(changed: () => void) {
   window.addEventListener("popstate", changed);
-  return () => window.removeEventListener("popstate", changed);
+  window.addEventListener(SECTION_TAB_EVENT, changed);
+  return () => {
+    window.removeEventListener("popstate", changed);
+    window.removeEventListener(SECTION_TAB_EVENT, changed);
+  };
 }
 
 /** The address decides the tab: Back, Forward and a new Settings section all land here without a remount. */
@@ -107,9 +114,12 @@ function openTab(next: TeamTab) {
     )
   )
     return;
-  // pushState is silent: the shell and this screen both read the address again.
+  // pushState is silent. Teams is another Settings section, so the shell reads the address again too;
+  // inside People a popstate would make the router fetch the page and drop what the lists just learned.
   window.dispatchEvent(
-    new PopStateEvent("popstate", { state: window.history.state }),
+    next === "teams"
+      ? new PopStateEvent("popstate", { state: window.history.state })
+      : new Event(SECTION_TAB_EVENT),
   );
 }
 
@@ -532,7 +542,7 @@ export function TeamAccess({
                 flush
                 aria-label={t("people.list")}
               >
-                {shown || !searchNeedle ? (
+                {shown ? (
                   <PeopleTable>
                     {members.map((member) => (
                       <PersonRow
@@ -577,12 +587,16 @@ export function TeamAccess({
                 ) : (
                   <EmptyNote
                     action={
-                      <Button onClick={clearMemberQuery}>
-                        {t("tenant.team.search.clear")}
-                      </Button>
+                      searchNeedle ? (
+                        <Button onClick={clearMemberQuery}>
+                          {t("tenant.team.search.clear")}
+                        </Button>
+                      ) : null
                     }
                     icon="people"
-                    title={t("people.noMatches")}
+                    title={t(
+                      searchNeedle ? "people.noMatches" : "people.empty",
+                    )}
                   />
                 )}
               </Card>

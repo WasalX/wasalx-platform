@@ -304,13 +304,15 @@ export function InviteDialog({
             ) : null}
           </label>
         </div>
-        <p className={styles.roleHint} id="invite-role-hint">
-          {capabilities.length === ROLE_CAPABILITIES.length
-            ? t("people.roles.everything")
-            : t("people.roles.summary", {
-                list: formatList(capabilities, locale),
-              })}
-        </p>
+        {capabilities.length ? (
+          <p className={styles.roleHint} id="invite-role-hint">
+            {capabilities.length === ROLE_CAPABILITIES.length
+              ? t("people.roles.everything")
+              : t("people.roles.summary", {
+                  list: formatList(capabilities, locale),
+                })}
+          </p>
+        ) : null}
         <div className="modal-actions">
           <button
             type="button"

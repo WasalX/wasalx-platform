@@ -1164,8 +1164,9 @@ export function registerTeamActionJourneys(
     await openTeam(page, data);
 
     const people = page.getByRole("region", { name: t("people.list"), exact: true });
-    await expect(people.getByRole("table")).toBeVisible();
-    await expect(people.getByRole("row")).toHaveCount(1);
+    await expect(people.getByText(t("people.empty"), { exact: true })).toBeVisible();
+    await expect(people.getByRole("row")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: t("tenant.team.search.clear"), exact: true })).toHaveCount(0);
     await expect(page.getByText(t("people.invited"), { exact: true })).toHaveCount(0);
     await expect(page.locator(".team-layout details")).toHaveCount(0);
     await expect(inviteButton(page)).toBeEnabled();

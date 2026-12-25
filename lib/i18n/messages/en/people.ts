@@ -5,6 +5,7 @@ export const englishPeopleMessages = {
   "people.more": "More about people",
   "people.invited": "Invited",
   "people.noMatches": "No one matches this search",
+  "people.empty": "No one here yet",
   "people.past": "Earlier invitations ({count})",
   "people.pastList": "Earlier invitations",
   "people.accounts": "Case accounts",

@@ -1,5 +1,6 @@
 import {
   can,
+  isTenantRole,
   type Permission,
   type TenantRole,
 } from "../../lib/tenant-permissions.ts";
@@ -51,6 +52,8 @@ export function capabilityLevel(
   role: TenantRole,
   capability: { act: readonly Permission[]; see: readonly Permission[] },
 ): CapabilityLevel {
+  // A role this screen does not know yet promises nothing.
+  if (!isTenantRole(role)) return "none";
   if (capability.act.every((permission) => can(role, permission)))
     return "full";
   return capability.see.every((permission) => can(role, permission))
