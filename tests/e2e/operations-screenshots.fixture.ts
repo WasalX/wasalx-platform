@@ -417,7 +417,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             page.getByText(messages["bot.notice.recovered"], { exact: true }),
           ).toHaveCount(0);
         }
-        const detailCapture = await capture(screen.state, screen.detailReady(page));
+        await capture(screen.state, screen.detailReady(page));
         if (screen.area === "client-routing") {
           const clients = page.getByRole("group", { name: messages["routing.editor.clients"], exact: true });
           // A label wrapping a select also holds the option text, so name the select by its role.
