@@ -73,17 +73,9 @@ export const englishCaseMessages = {
   "cases.state.unknown": "Status unavailable",
   "cases.time.unknown": "Unknown",
   "inbox.title": "Inbox",
-  "inbox.workspace": "Conversation workspace",
-  "inbox.conversations": "Customer conversations",
   "inbox.groupConversations": "Group conversations",
   "inbox.description":
     "Read requests, reply, and keep every conversation with its team.",
-  "inbox.search": "Search conversations",
-  "inbox.filter": "Status",
-  "inbox.open": "Open",
-  "inbox.closed": "Closed",
-  "inbox.all": "All conversations",
-  "inbox.loading": "Loading conversations...",
   "inbox.failed":
     "The conversation workspace could not be loaded. Check your connection and try again.",
   "inbox.accessDenied":
@@ -94,19 +86,8 @@ export const englishCaseMessages = {
     "The case workspace is unavailable right now. Try again later.",
   "inbox.conflict":
     "This conversation changed. Reload it before saving your changes.",
-  "inbox.empty": "No conversations here",
-  "inbox.emptyBody":
-    "Try another search or status. New requests appear here when they reach your team.",
   "inbox.customer": "Customer",
-  "inbox.unassigned": "Unassigned",
   "inbox.channel.whatsapp": "WhatsApp",
-  "inbox.channel.email": "Email",
-  "inbox.channel.other": "Conversation",
-  "inbox.more": "Load more conversations",
-  "inbox.back": "Back to conversations",
-  "inbox.owner": "Assigned to",
-  "inbox.state": "Status",
-  "inbox.save": "Save changes",
   "inbox.history": "Conversation history",
   "inbox.older": "Load earlier messages",
   "inbox.note": "Internal note",
@@ -114,23 +95,13 @@ export const englishCaseMessages = {
   "inbox.teamReply": "Team reply",
   "inbox.customerMessage": "Customer message",
   "inbox.systemMessage": "System message",
-  "inbox.messageKind": "Message type",
-  "inbox.noteHelp": "Only your team can see this note.",
-  "inbox.replyHelp":
-    "Your reply follows the delivery channel for this conversation.",
-  "inbox.addNote": "Add note",
-  "inbox.send": "Send reply",
-  "inbox.saving": "Saving...",
   "inbox.replyUnavailable":
     "Customer replies are unavailable for this conversation. You can still add an internal note.",
   "inbox.readOnly":
     "You can read this conversation. Changes require team access.",
   "inbox.choose": "Choose a conversation",
-  "inbox.chooseBody":
-    "Customer messages, team replies and internal notes stay together here.",
   "inbox.unavailable":
     "This conversation is unavailable or outside your current team access.",
-  "inbox.saved": "Saved. Delivery continues in the background.",
   "inbox.unknown":
     "The result has not been confirmed. Check the submission before sending another message.",
   "inbox.checkSubmission": "Check submission",
@@ -138,7 +109,6 @@ export const englishCaseMessages = {
   "inbox.savedRefreshFailed":
     "Saved. The latest conversation could not be loaded. Reload to see the update.",
   "inbox.notApplied": "Nothing was submitted. Your draft is ready to send.",
-  "inbox.currentState": "Current status",
   "inbox.download": "Download {filename}",
   "inbox.downloadFailed":
     "The attachment could not be downloaded. Check your access and try again.",
@@ -306,7 +276,6 @@ export const englishCaseMessages = {
   "teamsAdmin.moreMembers": "Load more members",
   "teamsAdmin.corruptRecovery":
     "Recovery identifiers could not be read. Saving is blocked; keep this session and ask an administrator to reconcile the original change.",
-  "ticketExtras.newTicket": "New ticket",
   "ticketExtras.team": "Responsible team",
   "ticketExtras.chooseTeam": "Choose a team",
   "ticketExtras.findCustomer":
@@ -315,7 +284,6 @@ export const englishCaseMessages = {
   "ticketExtras.existingCustomer": "Existing customer",
   "ticketExtras.firstContact": "First contact",
   "ticketExtras.customerEmail": "Customer email",
-  "ticketExtras.customerName": "Customer name (optional)",
   "ticketExtras.chooseCustomer": "Choose an existing customer",
   "ticketExtras.subject": "Subject",
   "ticketExtras.messageKind": "Message type",
@@ -335,17 +303,12 @@ export const englishCaseMessages = {
     "Ticket options could not be loaded. Check your connection and try again.",
   "ticketExtras.createUnavailable":
     "Your current team access does not allow new tickets.",
-  "ticketExtras.createUnknown":
-    "The result has not been confirmed. Check the existing submission before creating another ticket.",
-  "ticketExtras.cancel": "Cancel",
   "ticketExtras.closeDraft": "Close draft",
   "ticketExtras.keepDraft": "Keep draft open",
   "ticketExtras.closeDraftHelp":
     "Closing clears this unsent draft. Attached files will expire if they are not used.",
   "ticketExtras.closeUnknownHelp":
     "Closing clears this draft but does not stop an unconfirmed submission. Its submission reference stays available in the inbox for checking.",
-  "ticketExtras.createNoteTicket": "Create ticket with note",
-  "ticketExtras.createEmailTicket": "Create ticket and email customer",
   "ticketExtras.attachmentsUnavailable":
     "Attachments are unavailable for this action.",
   "ticketExtras.bytes": "bytes",
@@ -364,27 +327,13 @@ export const englishCaseMessages = {
   "ticketExtras.storageUnavailable":
     "Submission recovery is unavailable. Restore browser storage before making changes.",
   "ticketExtras.cancelUnstarted": "Check and stop if it has not started",
-  "ticketExtras.created":
-    "Ticket saved. Email delivery continues in the background when selected.",
-  "ticketExtras.preview": "Preview reply",
   "ticketExtras.previewFailed":
     "The reply preview could not be loaded. Check the conversation and try again.",
-  "ticketExtras.previewRecipient": "Recipient:",
-  "ticketExtras.handover":
-    "A team handoff is required before this reply can be sent.",
   "ticketExtras.channel.internal_note":
     "Internal note — only your team can see it",
   "ticketExtras.channel.email": "Email",
   "ticketExtras.channel.whatsapp": "WhatsApp",
   "ticketExtras.channel.other": "Conversation",
-  "ticketExtras.routing.INTERNAL_ONLY": "This note stays with your team.",
-  "ticketExtras.routing.EMAIL":
-    "The configured team email address will be used.",
-  "ticketExtras.routing.WHATSAPP":
-    "The connected WhatsApp channel will be used.",
-  "ticketExtras.routing.HANDOVER_REQUIRED":
-    "Resolve the handoff before sending.",
-  "ticketExtras.routing.UNAVAILABLE": "Reply routing is unavailable.",
   "mailboxes.title": "Customer email",
   "mailboxes.body":
     "Connect customer mailboxes to your teams. Staff notification settings stay separate.",

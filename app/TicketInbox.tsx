@@ -13,6 +13,7 @@ import type {
   InboxUpload as TicketUpload,
   InboxUploadConstraints as UploadConstraints,
   InboxArticleContent as FullArticlePage,
+  InboxCompletenessContract as TicketCompletenessContract,
 } from "../lib/inbox-contract";
 
 export function filesFitTicketPolicy(

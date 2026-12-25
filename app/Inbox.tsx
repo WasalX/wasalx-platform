@@ -714,6 +714,31 @@ export function Inbox({
     notifyConversationsChanged();
     const id = String(intent.input.ticket_id);
     try {
+      // After a page reload only the reference is known. The text that did arrive must
+      // not wait in the field, where it could be sent a second time.
+      if (intent.operation === "REPLY" && !intent.draftKey) {
+        const { items } = await request<InboxPage<InboxArticle>>("ARTICLES", {
+          ticket_id: id,
+          limit: 50,
+        });
+        setDrafts((values) => {
+          const next = { ...values };
+          for (const kind of ["reply", "note"]) {
+            const key = `${id}:${kind}`;
+            if (
+              next[key] &&
+              items.some(
+                (item) =>
+                  item.sender === "Agent" &&
+                  item.internal === (kind === "note") &&
+                  item.body === next[key],
+              )
+            )
+              next[key] = "";
+          }
+          return next;
+        });
+      }
       return selection.current.id === id ? await loadDetail(id) : null;
     } catch {
       setError({ text: t("inbox.savedRefreshFailed"), refresh: true });

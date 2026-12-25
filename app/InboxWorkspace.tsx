@@ -3,7 +3,10 @@
 import { useCallback, useMemo, useState } from "react";
 import type { Conversation } from "../lib/conversations-contract";
 import { ConversationList } from "./conversation/ConversationList";
-import { NewConversation } from "./conversation/NewConversation";
+import {
+  NewConversation,
+  UnconfirmedConversationNotice,
+} from "./conversation/NewConversation";
 import { notifyConversationsChanged } from "./conversation/conversations-changed";
 import { GroupInbox } from "./GroupInbox";
 import { useI18n } from "./I18nProvider";
@@ -96,6 +99,14 @@ export function InboxWorkspace({
         active
         canWrite={canWrite}
         execute={execute}
+        notice={
+          canWrite ? (
+            <UnconfirmedConversationNotice
+              onReview={() => setCreating(true)}
+              recoveryScope={recoveryScope}
+            />
+          ) : null
+        }
         onNew={() => setCreating(true)}
         onOpen={open}
         onOpenTeamAccess={onOpenTeamAccess}

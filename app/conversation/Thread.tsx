@@ -267,6 +267,10 @@ export function Thread({
             ) : undefined
           }
           menu={menu.length ? menu : undefined}
+          moment={{
+            iso: article.created_at,
+            label: formatDateTime(article.created_at, locale),
+          }}
           showAuthor={starts && side !== "customer"}
           side={side}
           time={formatDateTime(article.created_at, locale, {

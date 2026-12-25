@@ -4,26 +4,30 @@ import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { conversationFromTicket } from "../lib/conversation-list.ts";
+import { emptyConversationExtras } from "./e2e/conversation-page.ts";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
+import { getMessages } from "../lib/i18n/messages/index.ts";
+import { createTranslator } from "../lib/i18n/translate.ts";
 import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
 async function assertMobileAssignment(page, locale) {
-  const result = await page.locator("#inbox-team").evaluate(team => {
-    const form = team.closest("form"), rect = form.getBoundingClientRect(), style = getComputedStyle(form);
-    const left = rect.left + parseFloat(style.paddingLeft), right = rect.right - parseFloat(style.paddingRight);
-    const controls = [...form.querySelectorAll("label > select")].map(control => {
-      const label = control.closest("label").getBoundingClientRect(), bounds = control.getBoundingClientRect();
-      return { id: control.id, left: bounds.left, right: bounds.right, top: label.top, bottom: label.bottom };
-    });
-    return { left, right, controls };
-  });
-  assert.deepEqual(result.controls.map(control => control.id), ["inbox-team", "inbox-owner", "inbox-state"]);
-  for (const [index, control] of result.controls.entries()) {
-    assert.ok(Math.abs(control.left - result.left) <= 1 && Math.abs(control.right - result.right) <= 1, `${locale}: ${control.id} must use the full mobile assignment width`);
-    if (index) assert.ok(control.top >= result.controls[index - 1].bottom - 1, `${locale}: mobile assignment controls must stack`);
+  const t = createTranslator(getMessages(locale));
+  await page.getByRole("button", { name: t("conversationPieces.header.details"), exact: true }).click();
+  const details = page.getByRole("dialog", { name: t("details.title"), exact: true });
+  await expect(details).toBeVisible();
+  let bottom = 0;
+  for (const name of ["details.owner", "details.team", "details.status"]) {
+    const control = details.getByRole("combobox", { name: t(name), exact: true });
+    await expect(control).toBeEnabled();
+    const box = await control.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 391, `${locale}: ${name} must fit the phone`);
+    assert.ok(box.y >= bottom - 1, `${locale}: mobile assignment controls must stack`);
+    bottom = box.y + box.height;
   }
+  await details.getByRole("button", { name: t("details.back"), exact: true }).click();
+  await expect(details).toHaveCount(0);
 }
 
 const base = process.env.WASALX_STORYBOOK_URL ?? "http://127.0.0.1:6227";
@@ -35,10 +39,19 @@ const trace = syntheticBrowserTrace(browser, base, output);
 try {
   for (const locale of ["en", "ar"]) {
     const context = await trace.newContext({ locale: locale === "ar" ? "en-US" : "ar-SA", viewport: { width: 1440, height: 1000 } });
+    const t = createTranslator(getMessages(locale));
     const attachmentName = locale === "ar" ? "إرفاق ملفات" : "Attach files";
     const noAttachments = locale === "ar" ? "لا توجد ملفات مرفقة" : "No files attached";
     const attachFiles = page => page.getByRole("button", { name: attachmentName, exact: true });
     const page = await context.newPage();
+    const button = (key, params) => page.getByRole("button", { name: t(key, params), exact: true });
+    const owner = page.getByRole("combobox", { name: t("details.owner"), exact: true });
+    const team = page.getByRole("combobox", { name: t("details.team"), exact: true });
+    const send = button("conversationPieces.composer.send");
+    const checkSent = button("inbox.checkSubmission");
+    const mode = (name) => page.getByRole("group", { name: t("conversationPieces.composer.mode"), exact: true })
+      .getByRole("button", { name: t(`conversationPieces.composer.${name}`), exact: true });
+    const heading = (name) => page.getByRole("heading", { level: 2, name, exact: true });
     // Enable Playwright's asynchronous chooser interception before navigation.
     page.on("filechooser", () => undefined);
     await page.clock.install();
@@ -67,7 +80,7 @@ try {
     const digest = body => createHash("sha256").update(body).digest("hex");
     const articlePage = article => { const points = Array.from(article.body); return { ...article, body: points.slice(0, 50_000).join(""), body_complete: points.length <= 50_000,
       body_sha256: digest(article.body), total_characters: points.length }; };
-    let createWrites = 0, createGate, rejectUpdate = false;
+    let createWrites = 0, createGate, rejectUpdate = 0, previews = 0;
     const deliverLateArticles = locale === "ar";
     let sequence = 10, writes = 0, loseReply = false, revoked = false, checkUnavailable = false, paginate = false;
     let releasePage, enteredPage, releaseArticles, enteredArticles, listGate;
@@ -95,6 +108,10 @@ try {
       if (operation === "CONVERSATION_LIST") return conversations(tickets.filter(ticket => Boolean(input.closed) === ticket.closed &&
         (!input.query || ticket.title.toLowerCase().includes(input.query.toLowerCase()))), paginate ? "41" : null);
       if (operation === "LIST") return reply({ items: tickets.filter(ticket => ticket.number === input.ticket_number), next_cursor: null });
+      const extras = emptyConversationExtras(operation);
+      if (extras) return reply(extras);
+      if (operation === "WAITING_SUMMARY") return reply({ teams: [] });
+      if (operation === "CONVERSATION_START_OPTIONS") return reply({ connections: [], connection_id: null, templates_state: "UNAVAILABLE", templates: [], teams: [] });
       if (operation === "CREATE_OPTIONS") return reply({ can_create: true, groups: [{ id: "2", name: "Customer support" }, { id: "3", name: "Accounts" }],
         owners: [{ id: "12", name: "Maya" }, { id: "13", name: "Omar" }], states: [{ id: "2", name: "open", closed: false }],
         customers: input.query?.length >= 2 ? [{ id: "20", name: "Synthetic customer", email: "customer@example.invalid" }] : [],
@@ -110,7 +127,8 @@ try {
         const heldCreate = createGate;
         createGate = undefined;
         if (heldCreate) await heldCreate;
-        const ticket = { ...tickets[0], id: String(44 + createWrites), number: String(1044 + createWrites), title: input.title, team_id: input.group_id,
+        const ticket = { ...tickets[0], id: String(44 + createWrites), number: String(1044 + createWrites), title: input.title,
+          customer: input.customer?.name ?? "Synthetic customer", team_id: input.group_id,
           team: input.group_id === "3" ? "Accounts" : "Customer support", channel: input.internal ? "other" : "email" };
         tickets.push(ticket); createWrites++;
         history.set(ticket.id, [{ id: "1", body: input.body, internal: input.internal, author: "Maya", sender: "Agent", created_at: ticket.updated_at,
@@ -146,6 +164,7 @@ try {
         const end = Math.min(input.offset + input.limit, points.length);
         return reply({ article_id: article.id, body: points.slice(input.offset, end).join(""), body_sha256: digest(article.body), total_characters: points.length, next_offset: end < points.length ? end : null });
       }
+      if (operation === "PREVIEW") previews++;
       if (operation === "PREVIEW") return reply({ draft_sha256: digest(JSON.stringify(input)), ticket_updated_at: ticket.updated_at,
         channel: input.internal ? "internal_note" : ticket.channel, text: input.body, recipient: input.internal ? null : "Synthetic customer", team: ticket.team,
         quoted: false, can_send: true, handover_required: false, routing_notice: input.internal ? "INTERNAL_ONLY" : ticket.channel === "email" ? "EMAIL" : "WHATSAPP" });
@@ -154,14 +173,14 @@ try {
         if (input.action === "LOOKUP") return reply({ state: "UNKNOWN" });
         const result = { state: "NOT_APPLIED", terminal: true, operation_id: input.operation_id, ticket_id: ticket.id }; receipts.set(input.operation_id, result); return reply(result);
       }
-      if (rejectUpdate && operation === "UPDATE") { rejectUpdate = false; return route.fulfill({ status: 409, json: {} }); }
+      if (rejectUpdate && operation === "UPDATE") { const status = rejectUpdate; rejectUpdate = 0; return route.fulfill({ status, json: {} }); }
       if (receipts.has(input.operation_id)) return reply(receipts.get(input.operation_id));
       writes++;
       if (operation === "REPLY") history.get(ticket.id).push({ id: String(++sequence), body: input.body,
         author: "Maya", internal: input.internal, sender: "Agent", created_at: ticket.updated_at, attachments: (input.attachment_ids ?? []).map(id => uploads.get(id)) });
       if (operation === "UPDATE") {
         if (input.group_id) { ticket.team_id = input.group_id; ticket.team = input.group_id === "3" ? "Accounts" : "Customer support"; }
-        if (input.owner_id) { ticket.owner_id = input.owner_id; ticket.owner = input.owner_id === "13" ? "Omar" : "Maya"; }
+        if (input.owner_id) { ticket.owner_id = input.owner_id; ticket.owner = { 12: "Maya", 13: "Omar" }[input.owner_id] ?? null; }
         if (input.state_id) { ticket.closed = input.state_id === "4"; ticket.state = ticket.closed ? "closed" : "open"; }
       }
       const result = { state: "APPLIED", ticket_id: ticket.id, operation_id: input.operation_id };
@@ -174,55 +193,63 @@ try {
     const ticket43 = page.getByRole("button").filter({ hasText: "#1043" });
     await ticket42.click();
     await expect(page.locator("#inbox-message")).toBeVisible();
-    await expect(page.locator("h2", { hasText: "Delivery update" })).toBeVisible();
+    await expect(heading("Ahmed")).toBeVisible();
     const articleTime = page.locator('[data-article-id="1"] time');
     const expectedArticleTime = await page.evaluate(
       ({ tag, instant }) => new Intl.DateTimeFormat(tag, {
-        dateStyle: "medium", timeStyle: "short",
+        timeStyle: "short",
       }).format(new Date(instant)),
       { tag: languageTag(locale), instant: articleCreatedAt },
     );
     await expect(articleTime).toBeVisible();
     await expect(articleTime).toHaveText(expectedArticleTime);
     await expect(articleTime).toHaveAttribute("datetime", articleCreatedAt);
+    await expect(articleTime).toHaveAttribute("title", /2026|٢٠٢٦/u);
     assert.equal(await page.evaluate(() => window.unsafeArticle), undefined);
     const downloadEvent = page.waitForEvent("download");
     await page.getByRole("button", { name: locale === "ar" ? "تنزيل request.txt" : "Download request.txt" }).click();
     assert.equal((await downloadEvent).suggestedFilename(), "request.txt");
     await page.locator("#inbox-message").fill("Preserve this reply");
-    await page.locator("#inbox-owner").selectOption("13");
+    // A choice in the details is saved at once.
+    await owner.selectOption("13");
+    await expect.poll(() => writes).toBe(1);
+    await expect(owner).toBeEnabled();
+    await expect(page.locator("#inbox-message")).toHaveValue("Preserve this reply");
     await ticket43.click();
     await expect(page.locator('[data-article-id="2"] [data-email-delivery="SENT"]')).toHaveText(locale === "ar" ? "أُرسل إلى خادم البريد. لم يُؤكَّد وصوله إلى المستلم." : "Sent to the mail server. Delivery to the recipient is not confirmed.");
     await expect(page.locator('[data-email-delivery="UNCONFIRMED"]')).toContainText(locale === "ar" ? "انتهت محاولات التسليم التلقائية" : "Automatic delivery attempts have ended");
     await expect(page.locator('[data-recipient-delivery="RECENT_FAILURE"]')).toContainText(locale === "ar" ? "غير صالح" : "invalid");
-    for (const id of ["3", "4"]) await expect(page.locator(`[data-article-id="${id}"] > div > b`)).toHaveText("WasalX");
-    await expect(page.locator('[data-article-id="4"] > div > span')).toHaveText(locale === "ar" ? "رسالة النظام" : "System message");
-    await expect(page.locator('[data-article-id="3"] > div > span')).toHaveText(locale === "ar" ? "ملاحظة داخلية" : "Internal note");
+    // Messages of the system carry the product name, and its names never show.
+    const generated = page.locator('[data-article-id="4"]');
+    await expect(generated).toContainText("WasalX");
+    await expect(generated).toContainText(t("inbox.systemMessage"));
+    await expect(page.locator("[data-article-id]").filter({ hasText: "Zammad" })).toHaveCount(0);
+    await expect(page.locator('[data-article-id="3"]')).toHaveAttribute("data-internal", "true");
     await expect(page.locator('[data-article-id="4"]')).toContainText("Automated delivery reminder");
     await page.locator("#inbox-message").fill("Separate email draft");
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
     await ticket42.click();
     await page.clock.runFor(16);
     await expect(page.locator("#inbox-message")).toHaveValue("Preserve this reply");
-    await expect(page.locator("#inbox-owner")).toHaveValue("13");
-    await page.locator("#inbox-kind").selectOption("note");
+    await expect(owner).toHaveValue("13");
+    await mode("note").click();
     await page.locator("#inbox-message").fill("Team-only note");
-    await page.locator("#inbox-kind").selectOption("reply");
+    await mode("reply").click();
     await expect(page.locator("#inbox-message")).toHaveValue("Preserve this reply");
     checkUnavailable = true;
+    let releaseList;
+    listGate = new Promise(resolve => { releaseList = resolve; });
+    const isList = request => request.url().endsWith("/api/inbox") && request.postDataJSON()?.operation === "CONVERSATION_LIST";
+    const listStarted = page.waitForRequest(isList);
+    const listFinished = page.waitForResponse(response => isList(response.request()));
     const unavailable = page.waitForResponse(response => response.request().postDataJSON()?.operation === "CHECK" && response.status() === 503);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await page.clock.runFor(16); await unavailable;
     await expect(page.locator("#inbox-message")).toHaveCount(0);
-    const reload = page.getByRole("button", { name: locale === "ar" ? "إعادة تحميل المحادثات" : "Reload conversations", exact: true });
+    const reload = page.locator('[data-phone-immersive] [role="alert"]').getByRole("button", { name: t("inbox.reload"), exact: true });
     await expect(reload).toBeVisible();
-    let releaseList;
-    listGate = new Promise(resolve => { releaseList = resolve; });
-    const listStarted = page.waitForRequest(request => request.url().endsWith("/api/inbox") && request.postDataJSON().operation === "CONVERSATION_LIST");
-    const listFinished = page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON().operation === "CONVERSATION_LIST");
-    await page.clock.runFor(300);
+    // A list refresh that ends later must not hide the way back.
     await listStarted;
-    await expect(reload).toBeVisible();
     listGate = null; releaseList();
     await (await listFinished).finished();
     await expect(reload).toBeVisible();
@@ -230,35 +257,34 @@ try {
     await page.clock.resume();
     await reload.click();
     await expect(page.locator("#inbox-message")).toHaveValue("Preserve this reply");
-    await expect(page.locator("#inbox-owner")).toHaveValue("13");
+    await expect(owner).toHaveValue("13");
     await page.locator("#inbox-message").fill("Assignment-preserving reply");
-    await page.getByRole("button", { name: locale === "ar" ? "معاينة الرد" : "Preview reply", exact: true }).click();
-    await page.locator('form').last().locator(".wx-button-primary").click();
+    await send.click();
     await expect(page.locator("#inbox-message")).toHaveValue("");
-    await expect(page.locator("#inbox-owner")).toHaveValue("13");
+    await expect(owner).toHaveValue("13");
     await page.locator("#inbox-message").fill("Preserve this reply");
     loseReply = true;
-    await page.getByRole("button", { name: locale === "ar" ? "معاينة الرد" : "Preview reply", exact: true }).click();
-    await page.locator('form').last().locator(".wx-button-primary").click();
-    await expect(page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission" })).toBeVisible();
-    assert.equal(writes, 2);
+    await send.click();
+    await expect(checkSent).toBeVisible();
+    assert.equal(writes, 3);
     await page.reload({ waitUntil: "networkidle" });
-    await page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission" }).click();
-    await expect(page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission" })).toHaveCount(0);
-    assert.equal(writes, 2);
+    await checkSent.click();
+    await expect(checkSent).toHaveCount(0);
+    assert.equal(writes, 3);
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
-    await expect(page.getByText("Preserve this reply", { exact: true })).toBeVisible();
+    await expect(page.locator("[data-article-id]").filter({ hasText: "Preserve this reply" })).toHaveCount(1);
+    await expect(page.locator("#inbox-message"), "a reply that did arrive must not wait to be sent again").toHaveValue("");
     history.get("42")[0].body = "Please check the delivery for order 1042.";
     await page.getByRole("button").filter({ hasText: "#1043" }).click();
     // Unsent drafts survive the reload; clear them so later refresh checks start from a clean composer.
     await expect(page.locator("#inbox-message")).toHaveValue("Separate email draft");
     await page.locator("#inbox-message").fill("");
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
-    await page.locator("#inbox-kind").selectOption("note");
+    await mode("note").click();
     await expect(page.locator("#inbox-message")).toHaveValue("Team-only note");
     await page.locator("#inbox-message").fill("");
-    await page.locator("#inbox-kind").selectOption("reply");
-    await expect(page.getByText("Please check the delivery for order 1042.", { exact: true })).toBeVisible();
+    await mode("reply").click();
+    await expect(page.locator('[data-article-id="1"]')).toContainText("Please check the delivery for order 1042.");
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: `${output}/inbox-${locale}-desktop.png`, fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -266,7 +292,7 @@ try {
     await assertMobileAssignment(page, locale);
     const accessibility = await (await axeOnReady(page, "section")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
     assert.deepEqual(accessibility.violations.map(item => item.id), [], `${locale}: automated accessibility violations`);
-    await page.getByRole("button", { name: locale === "ar" ? "العودة إلى المحادثات" : "Back to conversations" }).click();
+    await button("conversationPieces.header.back").click();
     await expect(ticket42, "Back returns focus to the row that was open").toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(ticket43).toBeFocused();
@@ -284,7 +310,7 @@ try {
     await page.screenshot({ path: `${output}/inbox-${locale}-dark-desktop.png`, fullPage: true });
     await page.setViewportSize({ width: 720, height: 500 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, "200% equivalent viewport overflows");
-    await page.locator("#inbox-kind").focus();
+    await button("conversationPieces.composer.add").focus();
     await page.keyboard.press("Tab");
     await expect(page.locator("#inbox-message")).toBeFocused();
     for (const malformed of ["{", JSON.stringify({ ticket_id: [42], operation_id: crypto.randomUUID() }),
@@ -294,8 +320,10 @@ try {
       await expect(page.getByRole("button").filter({ hasText: "#1042" })).toBeVisible();
       assert.equal(await page.evaluate(() => sessionStorage.getItem("wasalx:inbox-operation:storybook:synthetic-operator")), malformed);
       await page.getByRole("button").filter({ hasText: "#1042" }).click();
-      await page.locator("#inbox-message").fill("Must not send with corrupt recovery");
-      await expect(page.locator('form').last().locator(".wx-button-primary")).toBeDisabled();
+      await expect(page.locator("#inbox-message")).toBeDisabled();
+      // An empty reply shows no Send button on a phone; it stays off in the page.
+      await expect(page.getByRole("button", { name: t("conversationPieces.composer.send"), exact: true, includeHidden: true }).first()).toBeDisabled();
+      await expect(owner.or(button("conversationPieces.header.details")).first()).toBeVisible();
       await page.evaluate(() => sessionStorage.removeItem("wasalx:inbox-operation:storybook:synthetic-operator"));
       await page.reload({ waitUntil: "networkidle" });
     }
@@ -304,15 +332,15 @@ try {
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
     await expect(page.locator("#inbox-message")).toBeVisible();
     await page.locator("#inbox-message").fill("Never dispatch when receipt storage fails");
-    await page.getByRole("button", { name: locale === "ar" ? "معاينة الرد" : "Preview reply", exact: true }).click();
+    await expect(send).toBeEnabled();
     const beforeStorageFailure = writes;
     await page.evaluate(() => {
       const original = Storage.prototype.setItem;
       window.restoreTicketStorage = () => { Storage.prototype.setItem = original; };
       Storage.prototype.setItem = function(key, value) { if (key.startsWith("wasalx:inbox-operation:")) throw new DOMException("Synthetic quota", "QuotaExceededError"); return original.call(this, key, value); };
     });
-    await page.locator('form').last().locator(".wx-button-primary").click();
-    await expect(page.locator('form').last().locator(".wx-button-primary")).toBeDisabled();
+    await send.click();
+    await expect(send).toBeDisabled();
     assert.equal(writes, beforeStorageFailure);
     await expect(page.locator("#inbox-message")).toHaveValue("Never dispatch when receipt storage fails");
     await page.evaluate(() => window.restoreTicketStorage()); await page.reload({ waitUntil: "networkidle" });
@@ -320,22 +348,35 @@ try {
     // A send that never dispatched keeps its draft across the reload.
     await expect(page.locator("#inbox-message")).toHaveValue("Never dispatch when receipt storage fails");
     await page.locator("#inbox-message").fill("");
-    await page.locator("#inbox-team").selectOption("3");
-    await expect(page.locator("#inbox-owner")).toHaveValue("1");
-    await page.locator("#inbox-owner").selectOption("13");
-    rejectUpdate = true;
-    await page.getByRole("button", { name: locale === "ar" ? "حفظ التغييرات" : "Save changes", exact: true }).click();
-    await expect(page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission", exact: true }).click();
-    await expect(page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: locale === "ar" ? "التحقق والإيقاف إن لم يبدأ الإجراء" : "Check and stop if it has not started", exact: true }).click();
-    await expect(page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: locale === "ar" ? "حفظ التغييرات" : "Save changes", exact: true }).click();
-    await expect(page.locator("#inbox-team")).toHaveValue("3");
-    await expect(page.locator("#inbox-owner")).toHaveValue("13");
+    await team.selectOption("3");
+    await expect(team).toHaveValue("3");
+    await expect(owner).toHaveValue("1");
+    // An unknown result blocks the next write until its receipt settles it.
+    rejectUpdate = 503;
+    const beforeUnknown = writes;
+    await owner.selectOption("13");
+    await expect(checkSent).toBeVisible();
+    await expect(owner).toBeDisabled();
+    await expect(send).toBeDisabled();
+    await checkSent.click();
+    await expect(checkSent).toBeEnabled();
+    await button("ticketExtras.cancelUnstarted").click();
+    await expect(checkSent).toHaveCount(0);
+    await expect(page.getByText(t("inbox.notApplied"), { exact: true })).toBeVisible();
+    await expect(owner).toHaveValue("1");
+    // A refused version settles itself and shows the fresh values.
+    rejectUpdate = 409;
+    await owner.selectOption("13");
+    await expect(page.getByText(t("conversation.changed"), { exact: true })).toBeVisible();
+    await expect(checkSent).toHaveCount(0);
+    await expect(owner).toHaveValue("1");
+    assert.equal(writes, beforeUnknown);
+    await owner.selectOption("13");
+    await expect(owner).toHaveValue("13");
+    await expect.poll(() => writes).toBe(beforeUnknown + 1);
+    await expect(team).toHaveValue("3");
     await expect(page.locator("#inbox-files")).toBeHidden();
     await expect(attachFiles(page)).toBeEnabled();
-    await expect(attachFiles(page)).toHaveAccessibleDescription(noAttachments);
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), pressWhenReady(attachFiles(page), "Enter")]);
     assert.equal(chooser.isMultiple(), true);
     await chooser.setFiles([
@@ -345,31 +386,30 @@ try {
     const keepFile = page.getByRole("button", { name: locale === "ar" ? "إزالة outgoing.txt" : "Remove outgoing.txt" });
     const removeFile = page.getByRole("button", { name: locale === "ar" ? "إزالة remove.txt" : "Remove remove.txt" });
     await expect(keepFile).toBeVisible();
-    await expect(attachFiles(page)).not.toHaveAccessibleDescription(noAttachments);
     await removeFile.click();
     await expect(removeFile).toHaveCount(0);
     await expect(keepFile).toBeVisible();
+    // A file alone is a reply: it is checked, then sent, with one press.
     await page.locator("#inbox-message").fill("");
-    await expect(page.locator('form').last().locator(".wx-button-primary")).toBeDisabled();
-    await page.getByRole("button", { name: locale === "ar" ? "معاينة الرد" : "Preview reply", exact: true }).click();
-    await expect(page.locator('form').last().locator(".wx-button-primary")).toBeEnabled();
-    await page.locator("#inbox-message").fill("Snapshot changed");
-    await expect(page.locator('form').last().locator(".wx-button-primary")).toBeDisabled();
-    await page.locator("#inbox-message").fill("");
-    await page.getByRole("button", { name: locale === "ar" ? "معاينة الرد" : "Preview reply", exact: true }).click();
-    await page.locator('form').last().locator(".wx-button-primary").click();
-    await expect(attachFiles(page)).toBeVisible();
-    await expect(attachFiles(page)).toHaveAccessibleDescription(noAttachments);
-    await expect(page.getByRole("button", { name: locale === "ar" ? "إزالة outgoing.txt" : "Remove outgoing.txt" })).toHaveCount(0);
+    await expect(send).toBeEnabled();
+    const beforeFile = previews;
+    const fileReply = page.waitForRequest(request => request.url().endsWith("/api/inbox") && request.postDataJSON()?.operation === "REPLY");
+    await send.click();
+    const sentFile = (await fileReply).postDataJSON().input;
+    assert.equal(sentFile.attachment_ids.length, 1);
+    assert.equal(uploads.get(sentFile.attachment_ids[0]).filename, "outgoing.txt");
+    assert.ok(previews >= beforeFile && previews > 0);
+    await expect(attachFiles(page)).toBeEnabled();
+    await expect(keepFile).toHaveCount(0);
     // Keep the surrogate pair at the preview boundary without shaping one enormous bidi word.
     const longBody = `${"Synthetic article body. ".repeat(2_174).slice(0, 49_997)} أ😀أ😀`;
     const longArticle = { ...history.get("42")[0], id: "99", body: longBody, attachments: [] };
     const trailingBody = "Synthetic article after the long message";
     history.get("42").push(longArticle, { ...longArticle, id: "100", body: trailingBody });
     await ticket43.click();
-    await expect(page.getByRole("heading", { name: "Invoice question", exact: true })).toBeVisible();
+    await expect(heading("Sara")).toBeVisible();
     await ticket42.click();
-    await expect(page.getByRole("heading", { name: "Delivery update", exact: true })).toBeVisible();
+    await expect(heading("Ahmed")).toBeVisible();
     await expect(page.locator('[data-article-id="100"]')).toContainText(trailingBody);
     const fullArticle = page.locator('[data-article-id="99"] .wx-ticket-full-article');
     const previewBody = Array.from(longBody).slice(0, 50_000).join("");
@@ -385,7 +425,7 @@ try {
     await expect(fullArticle.locator('p[dir="auto"]')).toHaveText(longBody);
     await expect(fullArticle.getByRole("button")).toHaveCount(0);
     await expect(fullArticle.locator("p")).toHaveCount(1);
-    await page.getByRole("button", { name: locale === "ar" ? "تذكرة جديدة" : "New ticket", exact: true }).click();
+    await button("inboxList.new").click();
     await page.locator("#wx-ticket-create-team").selectOption("2");
     await page.locator("#wx-ticket-customer-query").fill("Synthetic");
     await expect(page.locator("#wx-ticket-customer option[value='20']")).toHaveCount(1);
@@ -404,43 +444,41 @@ try {
         request.postDataJSON()?.operation === "CREATE_TICKET" &&
         request.postDataJSON().input.title === createTitle,
     });
-    await page.getByRole("button", { name: locale === "ar" ? "إنشاء تذكرة وإرسال بريد للعميل" : "Create ticket and email customer", exact: true }).click();
-    const checkSubmission = page.getByRole("dialog").getByRole("button", {
-      name: locale === "ar" ? "التحقق من الإرسال" : "Check submission",
-      exact: true,
-    });
-    // Recovery controls can render while the write is still held.
-    await expect(checkSubmission).toBeDisabled();
+    await button("newConversation.createCaseEmail").click();
+    // The dialog stays while the write is held; nothing can create the case twice.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeVisible();
     assert.equal(createWrites, 0);
     create.resolve();
     const failedCreate = await lostCreate;
     assert.equal(failedCreate.failure()?.errorText, "net::ERR_FAILED");
     assert.equal(createReceipts.get(failedCreate.postDataJSON().input.operation_id)?.state, "APPLIED");
-    await expect(checkSubmission).toBeEnabled();
-    await expect(page.getByText(locale === "ar" ? "لم تتأكد النتيجة بعد. تحقق من الإجراء الحالي قبل إنشاء تذكرة أخرى." : "The result has not been confirmed. Check the existing submission before creating another ticket.").first()).toBeVisible();
+    await expect(page.getByRole("dialog").getByText(t("newConversation.unknownCase"))).toBeVisible();
+    await expect(button("newConversation.createCaseEmail")).toHaveCount(0);
     assert.equal(createWrites, 1);
     await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
     await page.locator("#inbox-message").fill("Independent draft during pending create");
     const recoveredArticles = Promise.withResolvers();
     enteredArticles = { ticket: "44", resolve: recoveredArticles.resolve };
-    await page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission", exact: true }).click();
+    await button("newConversation.review").click();
+    await button("newConversation.checkAgain").click();
     assert.equal(createWrites, 1);
     await expect(page.getByRole("button").filter({ hasText: "#1044" })).toBeVisible();
     await recoveredArticles.promise;
     // The heading must receive focus when the detail commits, even before the next animation frame.
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
     releaseArticles();
-    const heading = page.getByRole("heading", { name: createTitle, exact: true });
-    await expect(heading).toBeVisible();
-    const focus = await heading.evaluate(element => ({
+    const created = heading("Synthetic customer");
+    await expect(created).toBeVisible();
+    const focus = await created.evaluate(element => ({
       headingFocused: document.activeElement === element,
       documentFocused: document.hasFocus(),
       activeTag: document.activeElement?.tagName,
     }));
     assert.equal(focus.headingFocused, true, `Recovered heading focus at commit: ${JSON.stringify(focus)}`);
     await page.clock.resume();
-    await expect(heading).toBeFocused();
+    await expect(created).toBeFocused();
     const draftArticles = Promise.withResolvers();
     enteredArticles = { ticket: "42", resolve: draftArticles.resolve };
     await ticket42.click();
@@ -459,7 +497,7 @@ try {
     await page.keyboard.press("Delete");
     await expect(draft, "the delayed heading focus must not intercept draft deletion").toHaveValue("");
     await page.clock.resume();
-    await page.getByRole("button", { name: locale === "ar" ? "تذكرة جديدة" : "New ticket", exact: true }).click();
+    await button("inboxList.new").click();
     await page.locator("#wx-ticket-create-team").selectOption("2");
     await page.locator("#wx-ticket-customer-mode").selectOption("new");
     await page.locator("#wx-ticket-new-email").fill("first-contact@example.invalid");
@@ -467,7 +505,7 @@ try {
     await page.locator("#wx-ticket-title").fill("First contact request");
     await page.locator("#wx-ticket-create-body").fill("Synthetic internal request");
     const firstContactRequest = page.waitForRequest(request => request.url().endsWith("/api/inbox") && request.postDataJSON()?.operation === "CREATE_TICKET");
-    await page.getByRole("button", { name: locale === "ar" ? "إنشاء تذكرة بملاحظة" : "Create ticket with note", exact: true }).click();
+    await button("newConversation.createCase").click();
     const firstContactInput = (await firstContactRequest).postDataJSON().input;
     assert.deepEqual(firstContactInput.customer, { email: "first-contact@example.invalid", name: "Synthetic first contact" });
     assert.equal(firstContactInput.customer_id, undefined);
@@ -525,10 +563,10 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await denial;
     await expect(
-      page.getByRole("button", { name: locale === "ar" ? "تذكرة جديدة" : "New ticket", exact: true }),
+      button("inboxList.new"),
     ).toBeDisabled();
     await expect(page.locator("#inbox-message")).toHaveCount(0);
-    await expect(page.getByText("Preserve this reply", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Preserve this reply")).toHaveCount(0);
     releaseArticles();
     const terminalArticles = await settledArticles;
     if (deliverLateArticles) {

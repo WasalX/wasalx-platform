@@ -77,6 +77,7 @@ export function ConversationList({
   execute,
   onNew,
   onOpen,
+  notice,
   onOpenTeamAccess,
   owner = false,
   scope,
@@ -507,6 +508,7 @@ export function ConversationList({
           rows={rows?.items ?? []}
         />
       ) : null}
+      {notice}
       <p className="sr-only" role="status">
         {announcement}
       </p>

@@ -1,4 +1,4 @@
-import { conversationFromTicket } from "../../lib/conversation-list";
+import { conversationFromTicket } from "../../lib/conversation-list.ts";
 import type {
   Conversation,
   ConversationPage,

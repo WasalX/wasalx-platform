@@ -151,5 +151,7 @@ export type ConversationListProps = {
   onNew?: () => void;
   /** The denied state names the owner's own next step. */
   owner?: boolean;
+  /** Shown above the conversations, for example an unconfirmed new conversation. */
+  notice?: ReactNode;
   onOpenTeamAccess?: () => void;
 };
