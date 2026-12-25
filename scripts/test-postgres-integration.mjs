@@ -84,6 +84,7 @@ import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
+import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
 
@@ -6166,6 +6167,16 @@ if (shouldRun("platformSettings")) {
   } catch (error) {
     metaLifecycleFailures.push(error);
     console.error("Platform settings PostgreSQL failed", error);
+  }
+}
+if (shouldRun("developerAccess")) {
+  try {
+    await runRegisteredScenario("developerAccess", () => verifyDeveloperAccess({
+      adminUrl, appUrl, workerConfig: connectorWorkerConfig, cleanupUrl: cleanupUrl.toString(),
+    }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Developer access PostgreSQL failed", error);
   }
 }
 if (shouldRun("wahaWorkerModeIdempotency")) {

@@ -96,7 +96,7 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.deepEqual(sections("tenant_admin"), owner.filter((id) => id !== "email"));
   assert.deepEqual(
     sections("supervisor"),
-    owner.filter((id) => !["teams", "billing", "email", "privacy", "support"].includes(id)),
+    owner.filter((id) => !["teams", "billing", "developer", "email", "privacy", "support"].includes(id)),
   );
   // Release notes are for everyone; agents open them from their account page.
   assert.deepEqual(sections("agent"), ["releases"]);
@@ -118,6 +118,8 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.equal(at("settings", "groupHistory"), "privacy");
   assert.equal(at("settings", "mailboxes"), "email");
   assert.equal(at("settings", "mailboxes", "tenant_admin"), "general");
+  assert.equal(at("settings", "developer"), "developer");
+  assert.equal(at("settings", "developer", "supervisor"), "general");
   assert.equal(at("team", null), "people");
   assert.equal(at("team", "teams"), "teams");
   assert.equal(at("team", "roles", "auditor"), "roles");

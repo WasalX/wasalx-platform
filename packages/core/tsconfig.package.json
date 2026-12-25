@@ -49,6 +49,7 @@
     "src/audit-areas.ts",
     "src/platform-permissions.ts",
     "src/tenant-permissions.ts",
+    "src/developer-api.ts",
     "src/ticket-event-runtime.ts",
     "src/outbound-text.ts",
     "src/delivery.ts",

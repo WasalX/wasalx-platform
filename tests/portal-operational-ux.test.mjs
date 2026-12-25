@@ -718,7 +718,7 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   ]);
   assert.equal((app.match(/<dialog\b/gu) ?? []).length, 0, "tenant surfaces must delegate native dialog behavior");
   assert.equal((modal.match(/<dialog\b/gu) ?? []).length, 1, "only ModalDialog may render a native dialog");
-  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 29, "every tenant dialog surface must use ModalDialog");
+  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 34, "every tenant dialog surface must use ModalDialog");
   for (const accessibleName of [
     'aria-labelledby="invite-member-title"',
     'aria-labelledby="rule-order-title"',
@@ -1070,6 +1070,7 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
     "Audit",
     "Releases",
     "SetupScreen",
+    "Developer",
     "Settings",
   ]);
   const wrapped = (fallback) => [...source.matchAll(new RegExp(String.raw`<Suspense fallback=\{<${fallback}(?: quiet=\{!metaSectionLoaded\})? />\}>\s*(?:\{[^<]*)?<(\w+)`, "gu"))].map((match) => match[1]);

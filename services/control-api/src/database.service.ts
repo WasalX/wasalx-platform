@@ -37,6 +37,7 @@ export class DatabaseService implements OnModuleDestroy {
     return result.rows[0]?.result??{state:"UNAVAILABLE"};
   }
   async rows<T extends QueryResultRow>(tenantId:string,sql:string,values:unknown[]=[]){return this.withTenant(tenantId,async(client)=>(await client.query<T>(sql,values)).rows)}
+  async resolveApiKey(digest:string){const result=await this.pool.query<{tenant_id:string;api_key_id:string;scopes:string[];touch_due:boolean}>("SELECT * FROM app.resolve_api_key($1)",[digest]);return result.rows[0]??null}
   async acceptTenantInvitation(input:{tokenHash:string;oidcSubject:string;email:string;displayName:string}){
     const result=await this.pool.query<{
       tenant_id:string;tenant_name:string;tenant_slug:string;user_id:string;membership_role:string;

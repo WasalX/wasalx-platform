@@ -29,6 +29,7 @@ const AREA_OF: Record<Subject, Area> = {
   billing: "workspace",
   notification: "workspace",
   release: "workspace",
+  developer: "workspace",
   privacy: "security",
   support: "security",
   audit: "security",

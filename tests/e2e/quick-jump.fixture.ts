@@ -98,6 +98,7 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "replies",
     "tags",
     "rating",
+    "developer",
     "roles",
     "teams",
   ],
@@ -120,6 +121,7 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "security",
     "groupHistory",
     "privacy",
+    "developer",
     "roles",
   ],
 };

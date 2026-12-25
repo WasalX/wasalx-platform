@@ -103,6 +103,7 @@ export const placesByRole: Record<
     People: "team",
     Roles: "team",
     Teams: "team",
+    "API and webhooks": "settings",
     Billing: "billing",
     ...setup,
     ...security,
@@ -135,6 +136,7 @@ export const placesByRole: Record<
         {
           General: "settings",
           People: "team",
+          "API and webhooks": "settings",
           Roles: "team",
           Billing: "billing",
           ...security,

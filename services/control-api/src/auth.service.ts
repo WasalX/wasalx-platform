@@ -6,6 +6,8 @@ import { DatabaseService } from "./database.service.js";
 import { listCursor } from "./list-pagination.js";
 import { hasAuthoritativeMfa, hasRecentAuthentication } from "./privileged-auth.js";
 import type { Principal } from "./types.js";
+import { API_KEY_PATTERN } from "@wasalx/core/developer-api";
+import { apiKeyDigest, type ApiKeyIdentity } from "./api-key.js";
 
 const discoveryPageSize = 100;
 const discoveryMaximumBytes = 256 * 1024;
@@ -41,6 +43,15 @@ export class AuthService {
   }
   private async companyOwnsAddress(company: string, email: string) {
     return await this.database.companySignInWorkspace(emailDomain(email) ?? "") === company;
+  }
+  async authenticateApiKey(key: string): Promise<ApiKeyIdentity | null> {
+    if (!API_KEY_PATTERN.test(key)) return null;
+    const found = await this.database.resolveApiKey(apiKeyDigest(key));
+    if (!found) return null;
+    // Last use is shown to staff, so a few minutes of precision is enough.
+    if (found.touch_due)
+      await this.database.rows(found.tenant_id, "UPDATE api_keys SET last_used_at=now() WHERE tenant_id=$1 AND id=$2", [found.tenant_id, found.api_key_id]);
+    return { id: found.api_key_id, tenantId: found.tenant_id, scopes: found.scopes };
   }
   async discover(
     token: string,

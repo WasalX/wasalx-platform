@@ -41,6 +41,7 @@ export type SettingsSectionId =
   | "replies"
   | "tags"
   | "rating"
+  | "developer"
   | "signIn"
   | "privacy"
   | "support"
@@ -65,6 +66,7 @@ export const SETTINGS_GROUPS = [
       { id: "teams", icon: "people", view: "team", tab: "teams" },
       { id: "billing", icon: "money", view: "billing" },
       { id: "releases", icon: "bell", view: "releases" },
+      { id: "developer", icon: "link", view: "settings", tab: "developer" },
     ],
   },
   {
@@ -104,6 +106,7 @@ export const SETTINGS_TABS = [
   "replies",
   "tags",
   "rating",
+  "developer",
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
@@ -131,6 +134,8 @@ export function canAccessSettingsTab(
       return !isPrivateDemo && can(role, "ticket:read");
     case "privacy":
       return can(role, "privacy:read");
+    case "developer":
+      return !isPrivateDemo && can(role, "developer:read");
     case "mailboxes":
       return !isPrivateDemo && can(role, "settings:write");
     default:

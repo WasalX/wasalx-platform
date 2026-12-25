@@ -98,6 +98,7 @@ test("scheduler persists automatic group refreshes before discovering due work",
     async query(sql: string) {
       calls.push(sql);
       if(sql.includes("scan_meta_direct_transition_work"))return{rows:[{page:{nextCursor:null,examined:0,ready:[]}}]};
+      if(sql.includes("list_due_webhook_tenants"))return{rows:[]};
       return sql.includes("list_due_worker_tenants")
         ? { rows: [{ tenant_id: "10000000-0000-4000-8000-000000000001", work_type: "connection" }] }
         : { rows: [{ queue_due_group_syncs: 1 }] };
@@ -111,6 +112,7 @@ test("scheduler persists automatic group refreshes before discovering due work",
     "SELECT app.queue_due_group_syncs($1)",
     "SELECT tenant_id,work_type FROM app.list_due_worker_tenants($1)",
     "SELECT app.scan_meta_direct_transition_work($1,$2) AS page",
+    "SELECT tenant_id FROM app.list_due_webhook_tenants($1)",
   ]);
 });
 
@@ -194,7 +196,7 @@ test("Meta metadata wake advances actual pages across a held prefix, wrap, dedup
   const ids=Array.from({length:96},(_,index)=>`20000000-0000-4000-8000-${String(index+1).padStart(12,"0")}`);
   const examined:string[][]=[];
   const database={async query(sql:string,values?:unknown[]){
-    if(sql.includes("queue_due_group_syncs")||sql.includes("list_due_worker_tenants"))return{rows:[]};
+    if(sql.includes("queue_due_group_syncs")||sql.includes("list_due_worker_tenants")||sql.includes("list_due_webhook_tenants"))return{rows:[]};
     assert.equal(sql,"SELECT app.scan_meta_direct_transition_work($1,$2) AS page");
     const after=values?.[1] as string|null;
     const start=after===null?0:ids.indexOf(after)+1;

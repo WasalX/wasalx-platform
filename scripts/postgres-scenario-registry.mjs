@@ -14,7 +14,7 @@ export const postgresScenarioGroups = [
   [ // 88.3 s
     "metaLegacyMigration", "metaManagedSoftware", "metaTransitionOperatorReviews",
     "metaPublicTariffAcceptance", "postgresLoadRecovery", "metaCostRetention", "metaCostCustomerHistory",
-    "metaLifecycle/worker", "qualificationFixtures", "notifications",
+    "metaLifecycle/worker", "qualificationFixtures", "notifications", "developerAccess",
   ],
   [ // 88.2 s
     "metaCostStatements", "metaSignup", "metaDeletion", "metaCostAgedExpiry", "metaCostMoney",

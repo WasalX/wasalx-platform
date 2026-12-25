@@ -41,6 +41,7 @@ export const arabicPeopleMessages = {
   "people.roles.can.automation": "تغيير البوتات والقواعد",
   "people.roles.can.people": "دعوة الأشخاص وإدارتهم",
   "people.roles.can.settings": "تغيير إعدادات مساحة العمل وتسجيل الدخول",
+  "people.roles.can.developer": "إدارة مفاتيح API والإشعارات الآلية",
   "people.roles.can.privacy": "ضبط قواعد البيانات وتصديرها وحذفها",
   "people.roles.can.support": "السماح لدعم WasalX بالاطلاع",
   "people.roles.can.costs": "تصدير التكاليف",
@@ -95,6 +96,8 @@ export const arabicPeopleMessages = {
   "people.roles.may.notification:own":
     "عرض التنبيهات الخاصة واختيار ما يصل منها",
   "people.roles.may.release:read": "قراءة الجديد في WasalX",
+  "people.roles.may.developer:read": "عرض مفاتيح API والإشعارات الآلية",
+  "people.roles.may.developer:write": "إدارة مفاتيح API والإشعارات الآلية",
   "people.roles.may.settings:read": "عرض إعدادات مساحة العمل",
   "people.roles.may.settings:write":
     "تغيير إعدادات مساحة العمل والبريد وتسجيل الدخول",

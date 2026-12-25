@@ -135,9 +135,12 @@ test("tenant shell uses the locale provider, explicit render time, and document 
   assert.match(source, /\[\["inactive", "disabled", "consent_required"\], "common\.status\.inactive"/u);
   assert.match(source, /\[\["succeeded", "completed"\], "tenant\.status\.completed"/u);
   assert.match(source, /\[\["released"\], "tenant\.status\.released"/u);
-  // Time and language never come from a browser store; only the open People tab follows the address, with a fixed server value.
-  assert.deepEqual(source.match(/useSyncExternalStore\(.*\);/gu), ['useSyncExternalStore(subscribeToAddress, readTab, () => "");']);
-  assert.equal(source.match(/useSyncExternalStore\s*(?:<[^(]*>)?\(/gu).length, 1);
+  // Time and language never come from a browser store; only the open People tab and API area follow the address, with a fixed server value.
+  assert.deepEqual(source.match(/useSyncExternalStore\(.*\);/gu), [
+    "useSyncExternalStore(subscribe, areaInAddress, firstArea);",
+    'useSyncExternalStore(subscribeToAddress, readTab, () => "");',
+  ]);
+  assert.equal(source.match(/useSyncExternalStore\s*(?:<[^(]*>)?\(/gu).length, 2);
 });
 
 test("tenant errors are mapped to stable localized copy instead of raw provider detail", async () => {

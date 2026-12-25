@@ -26,6 +26,7 @@ export const ROLE_CAPABILITIES = [
   },
   { id: "people", act: ["team:invite", "team:write"], see: ["team:read"] },
   { id: "settings", act: ["settings:write"], see: ["settings:read"] },
+  { id: "developer", act: ["developer:write"], see: ["developer:read"] },
   {
     id: "privacy",
     act: [

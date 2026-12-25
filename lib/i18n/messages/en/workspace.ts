@@ -35,6 +35,7 @@ import { englishQuickRepliesMessages } from "./quick-replies.ts";
 import { englishAccountMessages } from "./account.ts";
 import { englishReleasesMessages } from "./releases.ts";
 import { englishBillingMessages } from "./billing.ts";
+import { englishDeveloperMessages } from "./developer.ts";
 
 /** Every message /app can show. Areas with their own pages are added in index.ts. */
 export const englishWorkspaceMessages = {
@@ -75,4 +76,5 @@ export const englishWorkspaceMessages = {
   ...englishAccountMessages,
   ...englishBillingMessages,
   ...englishReleasesMessages,
+  ...englishDeveloperMessages,
 } as const;

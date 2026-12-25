@@ -803,3 +803,10 @@ function staticZammadRoutingCatalog(){
   ],slas:[{id:"2",name:"Standard operations",active:true,calendarId:"2"},{id:"3",name:"Priority response",active:true,calendarId:"2"}],calendars:[{id:"2",name:"Riyadh business hours",active:true,timezone:"Asia/Riyadh"}]};
 }
 function staticZammadGroupId(name:string){return new Map([["Riyadh Operations","2"],["Escalations","3"],["Visits","4"],["Priority Support","5"],["Returns","6"]]).get(name)}
+
+/** Keys, webhooks and their log. `path` must have passed isDeveloperRoute. */
+export async function developerRequest(method:import("./developer-contract").DeveloperMethod,path:string,query:ListQuery,body:Record<string,unknown>={}){
+  if(fixtureMode)return(await import("./fixture-developer")).fixtureDeveloperRequest(method,path,query,body);
+  if(controlPlaneMode)return(await controlPlane()).developerRequest(method,path,query,Object.keys(body).length?body:undefined);
+  throw sitesPrivateDemoError("Developer access");
+}

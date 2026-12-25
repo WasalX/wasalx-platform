@@ -5,6 +5,8 @@ import { METHOD_METADATA, MODULE_METADATA } from "../services/control-api/node_m
 import { MetadataScanner, Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import { signServiceJwt } from "../services/connector-worker/dist/packages/core/src/service-auth.js";
 import { AppModule } from "../services/control-api/dist/app.module.js";
+import { API_KEY_SCOPES } from "../services/connector-worker/dist/packages/core/src/developer-api.js";
+import { API_KEY_ROUTE } from "../services/control-api/dist/api-key.js";
 import { PUBLIC_ROUTE } from "../services/control-api/dist/auth.guard.js";
 import { HealthController } from "../services/control-api/dist/health.controller.js";
 import { GroupsController } from "../services/control-api/dist/groups.controller.js";
@@ -84,7 +86,9 @@ test("every registered control API route declares a tenant permission or explici
       const targets = [handler, controller];
       const permission = reflector.getAllAndOverride(permissionKey, targets);
       const skipTenantAuth = reflector.getAllAndOverride(PUBLIC_ROUTE, targets) === true;
-      const valid = skipTenantAuth ? permission === undefined : tenantPermissions.includes(permission);
+      // A customer API route has a key scope instead of a staff permission, never both.
+      const scope = reflector.getAllAndOverride(API_KEY_ROUTE, targets);
+      const valid = scope !== undefined ? permission === undefined && !skipTenantAuth && API_KEY_SCOPES.includes(scope) : skipTenantAuth ? permission === undefined : tenantPermissions.includes(permission);
       if (!valid) invalid.push(`${controller.name}.${method}`);
     }
   }

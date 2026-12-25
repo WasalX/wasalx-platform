@@ -42,6 +42,7 @@ export const englishPeopleMessages = {
   "people.roles.can.automation": "Change bots and rules",
   "people.roles.can.people": "Invite and manage people",
   "people.roles.can.settings": "Change workspace and sign-in settings",
+  "people.roles.can.developer": "Manage API keys and webhooks",
   "people.roles.can.privacy": "Set data rules, export and delete data",
   "people.roles.can.support": "Allow WasalX support to look in",
   "people.roles.can.costs": "Export costs",
@@ -95,6 +96,8 @@ export const englishPeopleMessages = {
   "people.roles.may.billing:write": "Change the plan and billing details",
   "people.roles.may.notification:own": "See own alerts and choose which to get",
   "people.roles.may.release:read": "Read what is new in WasalX",
+  "people.roles.may.developer:read": "See API keys and webhooks",
+  "people.roles.may.developer:write": "Manage API keys and webhooks",
   "people.roles.may.settings:read": "See workspace settings",
   "people.roles.may.settings:write":
     "Change workspace, email and sign-in settings",

@@ -31,6 +31,7 @@ export const arabicShellMessages = {
   "shell.settings.replies": "ردود محفوظة",
   "shell.settings.tags": "الوسوم والحقول",
   "shell.settings.rating": "تقييم العملاء",
+  "shell.settings.developer": "API والإشعارات الآلية",
   "shell.settings.signIn": "تسجيل الدخول",
   "shell.settings.privacy": "الخصوصية",
   "shell.settings.support": "وصول الدعم",
