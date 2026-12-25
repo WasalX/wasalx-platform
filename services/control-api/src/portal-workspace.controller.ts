@@ -156,6 +156,9 @@ export class PortalWorkspaceController {
       if (response.status === 403 || response.status === 401) throw new ForbiddenException("Workspace access is unavailable");
       if (response.status === 404) throw new NotFoundException("Conversation is unavailable");
       if (response.status === 409) throw new ConflictException("Conversation changed. Reload before continuing.");
+      // These sends commit a receipt before the provider send, so a late native 422 does not prove that nothing left.
+      if (response.status === 422 && ["CONVERSATION_START", "TICKET_TEMPLATE_SEND"].includes(body.operation))
+        throw new ServiceUnavailableException({ code: "WORKSPACE_OUTCOME_UNKNOWN", message: "Check the operation before trying again." });
       if (response.status === 400 || response.status === 422) throw new BadRequestException("This conversation action is unavailable. Check the conversation settings.");
       throw new ServiceUnavailableException("Workspace service is unavailable");
     }
