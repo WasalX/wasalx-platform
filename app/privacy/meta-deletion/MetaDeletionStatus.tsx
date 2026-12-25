@@ -8,6 +8,7 @@ import {
 } from "react";
 import { useI18n } from "../../I18nProvider";
 import { LocaleSwitcher } from "../../LocaleSwitcher";
+import entry from "../../EntryPage.module.css";
 import styles from "./MetaDeletionStatus.module.css";
 
 const states = [
@@ -117,19 +118,21 @@ export function MetaDeletionStatus({ helpUrl }: { helpUrl?: string }) {
     void lookup(code);
   }
   return (
-    <main className={`${styles.page} theme-light`} dir={direction}>
-      <div className={styles.card}>
-        <header>
-          <p>WasalX</p>
-          <LocaleSwitcher
-            locale={locale}
-            label={t("common.locale.label")}
-            errorMessage={t("common.errors.generic")}
-          />
-        </header>
+    <main
+      className={`theme-light wx-design-system ${entry.page}`}
+      dir={direction}
+    >
+      <span
+        aria-label={t("common.brand.name")}
+        className={entry.mark}
+        role="img"
+      >
+        W
+      </span>
+      <div className={`${entry.panel} ${styles.panel}`}>
         <h1>{t("platform.deletion.title")}</h1>
         <p>{t("platform.deletion.description")}</p>
-        <form onSubmit={submit}>
+        <form className={styles.form} onSubmit={submit}>
           <label>
             {t("platform.deletion.code")}
             <input
@@ -146,13 +149,35 @@ export function MetaDeletionStatus({ helpUrl }: { helpUrl?: string }) {
               pattern="[0-9a-f]{64}"
             />
           </label>
-          <button disabled={busy} type="submit">
+          <button
+            className="wx-button wx-button-primary"
+            disabled={busy}
+            type="submit"
+          >
             {t(busy ? "platform.deletion.loading" : "platform.deletion.check")}
           </button>
         </form>
-        {failed ? <p role="alert">{t("platform.deletion.error")}</p> : null}
+        {failed ? (
+          <p className={styles.error} role="alert">
+            {t("platform.deletion.error")}
+          </p>
+        ) : null}
         {state ? (
-          <section aria-live="polite">
+          <section aria-live="polite" className={styles.result}>
+            {/* Only what the receipt proves: it was received, and its review is open or decided. Nothing here reports a deletion. */}
+            {state === "UNAVAILABLE" ? null : (
+              <ol
+                aria-label={t("entry.deletion.steps")}
+                className={styles.steps}
+              >
+                <li>{t("entry.deletion.received")}</li>
+                {state === "REFUSED" ? (
+                  <li>{t("entry.deletion.checked")}</li>
+                ) : (
+                  <li aria-current="step">{t("entry.deletion.checking")}</li>
+                )}
+              </ol>
+            )}
             <h2>{t(`platform.deletion.state.${state}`)}</h2>
             <p>{t(`platform.deletion.detail.${state}`)}</p>
             {state === "REFUSED" && policyUrl ? (
@@ -164,11 +189,17 @@ export function MetaDeletionStatus({ helpUrl }: { helpUrl?: string }) {
         ) : null}
         <p>{t("platform.deletion.support")}</p>
         {helpUrl ? (
-          <a href={helpUrl} rel="noreferrer">
+          <a className={entry.quiet} href={helpUrl} rel="noreferrer">
             {t("platform.deletion.contact")}
           </a>
         ) : null}
       </div>
+      <LocaleSwitcher
+        className={entry.language}
+        locale={locale}
+        label={t("common.locale.label")}
+        errorMessage={t("common.errors.generic")}
+      />
     </main>
   );
 }

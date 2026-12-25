@@ -981,14 +981,13 @@ export const englishTenantMessages = {
   "tenant.loading.workspace": "Loading workspace…",
   "tenant.loading.section": "Loading this section…",
   "tenant.boundary.error.heading": "Workspace temporarily unavailable",
-  "tenant.accessDenied.heading": "Workspace access unavailable",
+  "tenant.accessDenied.heading": "You cannot open this workspace",
   "tenant.accessDenied.description":
-    "Your account cannot access this workspace. Membership may have been suspended or removed. Contact a workspace administrator, or sign in with an account that has access.",
+    "Ask a workspace owner for access, or sign in with another account.",
   "tenant.boundary.error.description":
     "WasalX could not load this workspace. No change was reported as successful. Try again, or sign in again if the issue continues.",
-  "tenant.session.expiredTitle": "Your session has ended",
-  "tenant.session.expiredBody":
-    "Sign in again to continue. No workspace data remains visible on this screen.",
+  "tenant.session.expiredTitle": "You were signed out",
+  "tenant.session.expiredBody": "Sign in to pick up where you left off.",
   "tenant.session.signIn": "Sign in again",
   "tenant.sidebar.pin": "Pin sidebar open",
   "tenant.sidebar.unpin": "Use automatic sidebar",

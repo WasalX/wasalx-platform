@@ -938,14 +938,13 @@ export const arabicTenantMessages = {
   "tenant.loading.workspace": "جارٍ تحميل مساحة العمل…",
   "tenant.loading.section": "جارٍ تحميل هذا القسم…",
   "tenant.boundary.error.heading": "مساحة العمل غير متاحة مؤقتًا",
-  "tenant.accessDenied.heading": "الوصول إلى مساحة العمل غير متاح",
+  "tenant.accessDenied.heading": "لا يمكنك فتح مساحة العمل هذه",
   "tenant.accessDenied.description":
-    "لا يمكن لحسابك الوصول إلى مساحة العمل هذه. ربما أُوقفت العضوية أو أُزيلت. تواصل مع مسؤول مساحة العمل، أو سجّل الدخول بحساب لديه صلاحية الوصول.",
+    "اطلب الوصول من مالك مساحة العمل، أو سجّل الدخول بحساب آخر.",
   "tenant.boundary.error.description":
     "تعذّر على WasalX تحميل مساحة العمل هذه. لم يُسجّل أي تغيير على أنه ناجح. حاول مجددًا، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
-  "tenant.session.expiredTitle": "انتهت جلستك",
-  "tenant.session.expiredBody":
-    "سجّل الدخول مجددًا للمتابعة. لم تعد بيانات مساحة العمل ظاهرة على هذه الشاشة.",
+  "tenant.session.expiredTitle": "تم تسجيل خروجك",
+  "tenant.session.expiredBody": "سجّل الدخول لتتابع من حيث توقفت.",
   "tenant.session.signIn": "تسجيل الدخول مجددًا",
   "tenant.sidebar.pin": "تثبيت الشريط الجانبي مفتوحًا",
   "tenant.sidebar.unpin": "استخدام الشريط الجانبي التلقائي",

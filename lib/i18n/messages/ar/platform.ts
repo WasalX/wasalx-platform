@@ -58,9 +58,8 @@ export const arabicPlatformMessages = {
   "platform.metaRouting.role.escalation": "التصعيد",
   "platform.metaRouting.role.marketing": "التسويق",
   "platform.metaRouting.role.utility": "الخدمات",
-  "platform.deletion.title": "طلب حذف البيانات",
-  "platform.deletion.description":
-    "تحقق من حالة الطلب المرسل عبر فيسبوك. استلام الطلب لا يعني حذف بياناتك.",
+  "platform.deletion.title": "طلب بياناتك",
+  "platform.deletion.description": "استلام الطلب لا يعني حذف بياناتك.",
   "platform.deletion.code": "رمز التأكيد",
   "platform.deletion.policy": "اطّلع على سياسة الاحتفاظ",
   "platform.deletion.contact": "تواصل مع الدعم",
@@ -70,9 +69,8 @@ export const arabicPlatformMessages = {
   "platform.deletion.error":
     "الحالة غير متاحة مؤقتًا. حاول مجددًا؛ لم تتم إعادة إرسال طلبك.",
   "platform.deletion.support":
-    "للمساعدة أو لتقديم معلومات عن نطاق الطلب، تواصل مع WasalX عبر قناة الدعم المعتادة واذكر رمز التأكيد. لا ترسل كلمات المرور أو رموز الوصول.",
-  "platform.deletion.state.SCOPE_REVIEW_REQUIRED":
-    "تم الاستلام — يلزم التحقق من النطاق",
+    "تحتاج مساعدة؟ تواصل مع WasalX واذكر رمز التأكيد. لا ترسل كلمات المرور أبدًا.",
+  "platform.deletion.state.SCOPE_REVIEW_REQUIRED": "نراجع طلبك",
   "platform.deletion.detail.SCOPE_REVIEW_REQUIRED":
     "استلمنا طلبك. يجب التحقق من السجلات التي يشملها قانونيًا قبل اتخاذ إجراء. هذه ليست شهادة حذف.",
   "platform.deletion.state.NEEDS_INFORMATION": "يلزم تقديم معلومات إضافية",

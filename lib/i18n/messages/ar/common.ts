@@ -23,7 +23,7 @@ export const arabicCommonMessages = {
   "common.shortcut.search": "Ctrl K",
   "common.shortcut.filter": "/",
   "common.actions.signIn": "تسجيل الدخول",
-  "common.actions.goHome": "الانتقال إلى الصفحة الرئيسية",
+  "common.actions.goHome": "الذهاب إلى الرئيسية",
   "common.actions.save": "حفظ",
   "common.forms.required": "(مطلوب)",
   "common.forms.controlCharacters":
@@ -55,5 +55,4 @@ export const arabicCommonMessages = {
   "common.boundary.error.description":
     "لم يُسجّل أي إجراء على أنه مكتمل. حاول مجددًا، أو سجّل الدخول إذا استمرت المشكلة.",
   "common.notFound.title": "الصفحة غير موجودة",
-  "common.notFound.body": "ربما نُقلت الصفحة أو ليست لديك صلاحية للوصول إليها.",
 } as const satisfies DictionaryFor<typeof englishCommonMessages>;

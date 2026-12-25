@@ -280,7 +280,11 @@ test("locale endpoint is fail-closed and relative time advances only after hydra
 test("the framework 404 is branded, localized, and safe", async () => {
   const source = await readFile(new URL("../app/not-found.tsx", import.meta.url), "utf8");
   assert.match(source, /common\.notFound\.title/u);
-  assert.match(source, /common\.notFound\.body/u);
+  // One line and one way out: the home of the surface the path belongs to, as a link that starts no sign-in early.
+  assert.match(source, /<BoundaryHomeLink className="wx-button wx-button-primary">/u);
+  const router = await readFile(new URL("../app/boundary-router.ts", import.meta.url), "utf8");
+  assert.match(router, /surfaceHome = \{ tenant: "\/app", platform: "\/platform", public: "\/" \}/u);
+  assert.match(router, /createElement\("a", \{ \.\.\.props, href \}\)/u);
   assert.match(source, /common\.actions\.goHome/u);
   assert.match(source, /\brobots\s*:\s*\{\s*index\s*:\s*false\s*,\s*follow\s*:\s*false\s*,?\s*\}/u);
   assert.doesNotMatch(source, /provider|zammad|waha|gows/iu);
