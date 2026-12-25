@@ -213,6 +213,9 @@
 .list > li + li {
   border-block-start: 1px solid var(--border);
 }
+.list time {
+  white-space: nowrap;
+}
 .list > li > div {
   padding-inline: 0;
 }

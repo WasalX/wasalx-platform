@@ -101,7 +101,8 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.deepEqual(sections("agent"), []);
   assert.deepEqual(
     sections("auditor"),
-    owner.filter((id) => !["teams", "email"].includes(id)),
+    // The inbox service that holds conversation setup refuses an auditor.
+    owner.filter((id) => !["teams", "email", "hours", "targets", "replies", "tags", "rating"].includes(id)),
   );
   assert.deepEqual(sections("tenant_owner", true), ["privacy", "audit"]);
   assert.deepEqual(sections("agent", true), []);

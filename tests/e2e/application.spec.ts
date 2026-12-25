@@ -89,6 +89,8 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(page.getByRole("heading", { level: 1, name: "Your account" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Your account", exact: true })).toBeFocused();
 
+  // An agent stood on Home when the account opened, so Home has to open again to read its numbers.
+  if (role === "agent") await navigationLink(page, "Inbox").click();
   await navigationLink(page, "Home").click();
   if (role !== "agent") await expect(page).toHaveURL(/\/app$/u);
   // Without live conversation numbers Home shows what the dashboard knows.

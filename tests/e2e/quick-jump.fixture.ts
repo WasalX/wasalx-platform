@@ -110,11 +110,6 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "security",
     "groupHistory",
     "privacy",
-    "hours",
-    "targets",
-    "replies",
-    "tags",
-    "rating",
   ],
 };
 const seesReviewQueue: Record<QuickJumpRole, boolean> = {

@@ -128,7 +128,6 @@ export const placesByRole: Record<
         {
           General: "settings",
           People: "team",
-          ...setup,
           ...security,
           "Support access": "support",
           "Audit log": "audit",

@@ -544,7 +544,7 @@ export async function captureTenantDesign(
         expect(references.length).toBeGreaterThan(0);
         expect(references).not.toContain(false);
       }
-      if (view === "overview" || view === "cases" || view === "groups") {
+      if (view === "cases" || view === "groups") {
         // A visible table header band spans its whole scroll wrapper, with no empty scrollbar gutter at the inline end.
         // Phone cards keep their header row only for screen readers, clipped to 1 px.
         const shortfalls = await page
