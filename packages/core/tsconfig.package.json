@@ -67,6 +67,7 @@
     "src/meta-billing-policy-contract.ts",
     "src/operator-field-rules.ts",
     "src/feature-flags.ts",
+    "src/workspace-sizes.ts",
     "src/product-features.ts"
   ],
   "exclude": [

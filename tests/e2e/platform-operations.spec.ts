@@ -165,6 +165,17 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
   page,
 }) => {
   const writes: unknown[] = [];
+  const options = {
+    zammadVersions: ["9.1.0", "9.0.2"],
+    resourceProfiles: ["small", "medium", "large"],
+    regions: ["fixture-region-1", "fixture-region-2"],
+  };
+  let optionReads = 0;
+  await page.route(`**${api}/tenants/deployment-options`, (route) =>
+    ++optionReads === 1
+      ? route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } })
+      : route.fulfill({ json: options }),
+  );
   await page.route(`**${api}/tenants`, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const body = route.request().postDataJSON();
@@ -207,9 +218,9 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
       displayName: "Fixture Owner",
     },
     deployment: {
-      region: "sa-riyadh-1",
+      region: "fixture-region-2",
       resourceProfile: "small",
-      zammadVersion: "7.2.3",
+      zammadVersion: "9.1.0",
     },
   };
   for (const rejected of [false, true]) {
@@ -255,6 +266,22 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
     await dialog
       .getByRole("textbox", { name: t("platform.form.ownerOidc"), exact: true })
       .fill(workspace.owner.oidcSubject);
+    const region = dialog.getByRole("combobox", {
+      name: t("platform.form.region"),
+      exact: true,
+    });
+    if (!rejected) {
+      await expect(dialog.getByRole("alert")).toContainText(
+        t("operator.new.optionsFailed"),
+      );
+      await expect(submit).toBeDisabled();
+      await dialog
+        .getByRole("button", { name: t("platform.error.retry"), exact: true })
+        .click();
+      await expect(slug).toHaveValue(workspace.slug);
+    }
+    await expect(region.getByRole("option")).toHaveText(options.regions);
+    await region.selectOption(workspace.deployment.region);
     await submit.click();
 
     if (!rejected) {

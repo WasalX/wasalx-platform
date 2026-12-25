@@ -1,3 +1,4 @@
+import type { WorkspaceSize } from "@wasalx/core/workspace-sizes";
 export const provisioningSteps = [
   "identity",
   "database",
@@ -28,7 +29,7 @@ export type TenantProvisioningSpec = {
   };
   deployment: {
     region: string;
-    resourceProfile: "small" | "medium" | "large";
+    resourceProfile: WorkspaceSize;
     zammadVersion: string;
     release: {
       packageVersion: string;
@@ -108,7 +109,7 @@ export type WorkspaceSpec = {
   displayName: string;
   slug: string;
   region: string;
-  resourceProfile: "small" | "medium" | "large";
+  resourceProfile: WorkspaceSize;
   retentionDays: number;
   owner: {
     oidcSubject: string;

@@ -1,3 +1,4 @@
+import type { WorkspaceSize } from "../../packages/core/src/workspace-sizes.ts";
 import type { PlatformPermission, PlatformRole } from "../../packages/core/src/platform-permissions.ts";
 
 export type PlatformOverview = {
@@ -148,6 +149,13 @@ export type TenantUsage = {
     version: number | string;
     updated_at: string;
   }>;
+};
+
+/** What the server accepts for a new workspace; the first of each is preselected. */
+export type TenantDeploymentOptions = {
+  zammadVersions: string[];
+  resourceProfiles: WorkspaceSize[];
+  regions: string[];
 };
 
 export type PlatformOperatorAccess = { subject: string; roles: PlatformRole[]; permissions: PlatformPermission[] };

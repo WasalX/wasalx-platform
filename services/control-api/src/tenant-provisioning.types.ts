@@ -1,3 +1,4 @@
+import type { WorkspaceSize } from "@wasalx/core/workspace-sizes";
 import type { PlatformPermission } from "@wasalx/core/platform-permissions";
 import type { FastifyRequest } from "fastify";
 
@@ -60,9 +61,16 @@ export type TenantProvisioningCreateSpec = {
   };
   deployment: {
     region: string;
-    resourceProfile: "small" | "medium" | "large";
+    resourceProfile: WorkspaceSize;
     zammadVersion: string;
   };
+};
+
+/** The choices this installation accepts when an operator creates a workspace. */
+export type TenantDeploymentOptions = {
+  zammadVersions: string[];
+  resourceProfiles: WorkspaceSize[];
+  regions: string[];
 };
 
 export type TenantProvisioningSpec = Omit<TenantProvisioningCreateSpec, "deployment"> & {

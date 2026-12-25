@@ -5,6 +5,7 @@ import { acceptCoexistence, type CoexistenceIngressInput } from "./meta-coexiste
 import type { MetaRoutingEvidence } from "@wasalx/core/meta-routing";
 import { resolveMetaTestStatusRecipientLink, type MetaTestRecipientLink } from "@wasalx/core/meta-test-recipient-link";
 import { parseWahaTestRecipientAllowlist } from "@wasalx/core/waha-test-recipient-scope";
+import type { TenantRole } from "@wasalx/core/tenant-permissions";
 import { setMetaTestPhoneTransaction } from "@wasalx/core/meta-test-phone-policy";
 import type { parseMetaMarketingPreferences } from "@wasalx/core/meta-marketing-preferences";
 
@@ -203,7 +204,7 @@ export type OidcMembership = OidcAccount & (
       tenant_name: string;
       tenant_slug: string;
       tenant_state: string;
-      membership_role: "tenant_owner" | "tenant_admin" | "supervisor" | "agent" | "auditor";
+      membership_role: TenantRole;
       mfa_required_roles: string[] | null;
       session_timeout_minutes: number | null;
     }

@@ -29,7 +29,7 @@ import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { LimitsInvitationEmail } from "./rate-limit.js";
-import type { TenantRole } from "./rbac.js";
+import { isTenantRole, type TenantRole } from "./rbac.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
 import {
@@ -43,7 +43,6 @@ import {
 } from "@wasalx/core/operator-field-rules";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-const ROLES = new Set<TenantRole>(["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"]);
 const THEMES = new Set(["LIGHT", "DARK", "SYSTEM"]);
 
 type WorkspaceInput = {
@@ -835,8 +834,8 @@ function requireIdempotencyKey(value: string | undefined) {
 }
 
 function requireRole(value: string | undefined) {
-  if (!value || !ROLES.has(value as TenantRole)) throw new BadRequestException({ code: "WORKSPACE_ROLE_INVALID", message: "Workspace role is invalid" });
-  return value as TenantRole;
+  if (!value || !isTenantRole(value)) throw new BadRequestException({ code: "WORKSPACE_ROLE_INVALID", message: "Workspace role is invalid" });
+  return value;
 }
 
 function validateMfaRoles(value: string[] | undefined) {
