@@ -4,36 +4,43 @@
   --hue-text: var(--wx-hue-violet-text);
   --hue-solid: var(--wx-hue-violet-solid);
 }
+
 [data-hue="teal"] {
   --hue-soft: var(--wx-hue-teal-soft);
   --hue-text: var(--wx-hue-teal-text);
   --hue-solid: var(--wx-hue-teal-solid);
 }
+
 [data-hue="amber"] {
   --hue-soft: var(--wx-hue-amber-soft);
   --hue-text: var(--wx-hue-amber-text);
   --hue-solid: var(--wx-hue-amber-solid);
 }
+
 [data-hue="coral"] {
   --hue-soft: var(--wx-hue-coral-soft);
   --hue-text: var(--wx-hue-coral-text);
   --hue-solid: var(--wx-hue-coral-solid);
 }
+
 [data-hue="sky"] {
   --hue-soft: var(--wx-hue-sky-soft);
   --hue-text: var(--wx-hue-sky-text);
   --hue-solid: var(--wx-hue-sky-solid);
 }
+
 [data-hue="pink"] {
   --hue-soft: var(--wx-hue-pink-soft);
   --hue-text: var(--wx-hue-pink-text);
   --hue-solid: var(--wx-hue-pink-solid);
 }
+
 [data-hue="lime"] {
   --hue-soft: var(--wx-hue-lime-soft);
   --hue-text: var(--wx-hue-lime-text);
   --hue-solid: var(--wx-hue-lime-solid);
 }
+
 [data-hue="gray"] {
   --hue-soft: var(--wx-hue-gray-soft);
   --hue-text: var(--wx-hue-gray-text);
@@ -55,25 +62,30 @@
   font-weight: var(--wx-weight-medium);
   line-height: var(--wx-line-height-compact);
 }
+
 .tag bdi {
   min-inline-size: 0;
   overflow: hidden;
+
   /* Arabic letters are taller than the compact line and would lose their dots. */
   line-height: var(--wx-line-height-relaxed);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .tag svg {
   inline-size: 0.8125rem;
   block-size: 0.8125rem;
   flex: none;
   color: var(--hue-text);
 }
+
 .tag.filled {
   border-color: var(--hue-soft);
   background: var(--hue-soft);
   color: var(--hue-text);
 }
+
 .dot {
   inline-size: 0.4375rem;
   block-size: 0.4375rem;
@@ -93,21 +105,25 @@
   font-weight: var(--wx-weight-semibold);
   line-height: 1;
 }
+
 .small {
   inline-size: 1.75rem;
   block-size: 1.75rem;
   font-size: var(--wx-font-size-1);
 }
+
 .medium {
   inline-size: 2.375rem;
   block-size: 2.375rem;
   font-size: var(--wx-font-size-2);
 }
+
 .large {
   inline-size: 4.75rem;
   block-size: 4.75rem;
   font-size: var(--wx-font-size-6);
 }
+
 .badge {
   position: absolute;
   inset-block-end: calc(-1 * var(--wx-space-1));
@@ -121,15 +137,18 @@
   background: var(--hue-solid);
   color: var(--wx-color-on-solid);
 }
+
 .badge svg {
   inline-size: 0.625rem;
   block-size: 0.625rem;
 }
+
 .large .badge {
   inline-size: 1.75rem;
   block-size: 1.75rem;
   border-width: 2px;
 }
+
 .large .badge svg {
   inline-size: 1rem;
   block-size: 1rem;
@@ -146,10 +165,12 @@
   background: var(--surface);
   color: var(--hue-text);
 }
+
 .tile.filled {
   border-color: var(--hue-soft);
   background: var(--hue-soft);
 }
+
 .tile svg {
   inline-size: 1.1875rem;
   block-size: 1.1875rem;
@@ -167,11 +188,13 @@
   color: var(--muted);
   padding: 0;
 }
+
 .iconButton:hover,
 .iconButton[aria-expanded="true"] {
   background: var(--wx-hue-violet-soft);
   color: var(--wx-hue-violet-text);
 }
+
 .iconButton svg {
   inline-size: 1.1875rem;
   block-size: 1.1875rem;
@@ -184,6 +207,7 @@
   justify-content: space-between;
   gap: var(--wx-space-3);
 }
+
 .sectionHead h2 {
   margin: 0;
   font-size: var(--wx-font-size-4);
@@ -198,6 +222,7 @@
   background: var(--surface);
   padding: var(--wx-space-4);
 }
+
 .card.flush {
   overflow: hidden;
   padding: 0;
@@ -211,12 +236,15 @@
   gap: var(--wx-space-3);
   padding: var(--wx-space-3) var(--wx-space-4);
 }
+
 .row + .row {
   border-block-start: 1px solid var(--border);
 }
+
 .row[data-opens="true"]:hover {
   background: var(--surface-2);
 }
+
 .rowText {
   display: flex;
   min-inline-size: 0;
@@ -225,6 +253,7 @@
   align-items: flex-start;
   gap: var(--wx-space-1);
 }
+
 .rowTitle {
   max-inline-size: 100%;
   border: 0;
@@ -236,20 +265,24 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
+
 /* The title's hit area is the whole row, on touch too; tags and actions stay above it. */
 .row .rowText > button.rowTitle {
   min-block-size: 0;
 }
+
 button.rowTitle::after {
   content: "";
   position: absolute;
   inset: 0;
 }
+
 .rowText small {
   color: var(--muted);
   font-size: var(--wx-font-size-2);
   overflow-wrap: anywhere;
 }
+
 .rowEnd {
   position: relative;
   display: flex;
@@ -268,6 +301,7 @@ button.rowTitle::after {
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
 }
+
 .segmented button {
   display: inline-flex;
   min-block-size: var(--wx-control-height);
@@ -283,17 +317,21 @@ button.rowTitle::after {
   font-weight: var(--wx-weight-medium);
   white-space: nowrap;
 }
+
 .segmented button:hover {
   background: var(--surface-2);
 }
+
 .segmented button[aria-pressed="true"] {
   background: var(--wx-hue-violet-soft);
   color: var(--wx-hue-violet-text);
 }
+
 .segmented button span {
   color: var(--muted);
   font-weight: var(--wx-weight-regular);
 }
+
 .segmented button:focus-visible {
   outline-offset: -2px;
 }
@@ -306,41 +344,49 @@ button.rowTitle::after {
   padding: var(--wx-space-12) var(--wx-space-4);
   text-align: center;
 }
+
 .empty p {
   margin: 0;
   color: var(--muted);
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .iconButton {
     inline-size: var(--wx-control-height-touch);
     block-size: var(--wx-control-height-touch);
   }
+
   .segmented button {
     min-block-size: var(--wx-control-height-touch);
   }
 }
+
 @media (forced-colors: active) {
   .tag,
   .avatar,
   .tile {
     border: 1px solid CanvasText;
   }
+
   .tag svg,
   .tile svg {
     color: CanvasText;
   }
+
   .dot {
     background: CanvasText;
   }
+
   .segmented button[aria-pressed="true"] {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
   }
+
   .segmented button[aria-pressed="true"] span {
     color: HighlightText;
   }
+
   .segmented button[aria-pressed="true"]:focus-visible {
     outline-color: HighlightText;
     outline-offset: -4px;

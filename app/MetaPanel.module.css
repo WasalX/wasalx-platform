@@ -130,11 +130,13 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-@media (max-width: 520px) {
+
+@media (width <= 520px) {
   .actions > :global(.button) {
     flex: 1 1 100%;
   }
 }
+
 @media (any-pointer: coarse) {
   .actions > :global(.button) {
     min-height: var(--wx-control-height-touch);

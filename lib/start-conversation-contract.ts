@@ -17,10 +17,18 @@ export type ApprovedTemplate = {
   body: string;
   variables: number;
 };
-export type StartConversationOptionsInput = { connection_id?: string; query?: string };
+export type StartConversationOptionsInput = {
+  connection_id?: string;
+  query?: string;
+};
 export type StartConversationOptions = {
   /** `templates` is false when the number cannot start a conversation now. */
-  connections: { id: string; name: string; phone: string | null; templates: boolean }[];
+  connections: {
+    id: string;
+    name: string;
+    phone: string | null;
+    templates: boolean;
+  }[];
   /** The number the templates belong to. */
   connection_id: string | null;
   templates_state: "READY" | "UNAVAILABLE";
@@ -50,8 +58,13 @@ export type TicketTemplateSendInput = {
 };
 /** CANCEL_IF_UNADMITTED closes an operation that never arrived. */
 export type TemplateReceiptAction = "LOOKUP" | "CANCEL_IF_UNADMITTED";
-export type StartConversationReceiptInput = { operation_id: string; action?: TemplateReceiptAction };
-export type TicketTemplateReceiptInput = StartConversationReceiptInput & { ticket_id: string };
+export type StartConversationReceiptInput = {
+  operation_id: string;
+  action?: TemplateReceiptAction;
+};
+export type TicketTemplateReceiptInput = StartConversationReceiptInput & {
+  ticket_id: string;
+};
 
 export type TemplateRefusal =
   | "NUMBER_UNAVAILABLE"
@@ -77,6 +90,11 @@ export type TemplateSendResult =
   /** The person already has an open case. Nothing was sent; open that case. */
   | { state: "EXISTING"; ticket_id: string; ticket_number: string }
   /** Final: nothing was sent and no case was created. */
-  | { state: "NOT_APPLIED"; effect: "NONE"; terminal: true; reason: TemplateRefusal }
+  | {
+      state: "NOT_APPLIED";
+      effect: "NONE";
+      terminal: true;
+      reason: TemplateRefusal;
+    }
   /** Ask for the receipt again. Never send with a new operation_id. */
   | { state: "UNKNOWN" };

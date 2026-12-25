@@ -57,7 +57,7 @@
 </#macro>
 
 <#macro password name label value="" required=false forgotPassword=false fieldName=name error=messagesPerField.get(fieldName) autocomplete="off" autofocus=false>
-  <#-- The footer shows the recovery link under the form, on the pages whose password field offers it. -->
+<#-- The footer shows the recovery link under the form, on the pages whose password field offers it. -->
   <#if forgotPassword><#global wasalxForgotPassword = true></#if>
   <@group name=name label=label error=error required=required>
     <div class="${properties.kcInputGroup}">

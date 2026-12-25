@@ -574,7 +574,7 @@
   flex: 1 1 8rem;
 }
 
-@media (max-width: 980px) {
+@media (width <= 980px) {
   .pair {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -584,7 +584,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .test.test > div:nth-child(2) {
     grid-template-columns: minmax(0, 1fr);
   }

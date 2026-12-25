@@ -2,16 +2,19 @@
   display: grid;
   gap: var(--wx-space-4);
 }
+
 .numbers {
   display: grid;
   min-inline-size: 0;
   gap: var(--wx-space-3);
 }
+
 .numbers > :global(.toolbar) {
   flex-wrap: wrap;
   border: 0;
   padding: 0;
 }
+
 .list {
   display: grid;
   gap: var(--wx-space-3);
@@ -19,6 +22,7 @@
   padding: 0;
   list-style: none;
 }
+
 .columns,
 .route {
   display: grid;
@@ -28,26 +32,32 @@
   align-items: center;
   gap: var(--wx-space-3);
 }
+
 .columns {
   margin-block-end: calc(var(--wx-space-1) * -1);
   padding-inline: calc(var(--wx-space-6) + 1px);
   color: var(--muted);
   font-size: var(--wx-font-size-2);
 }
+
 .columns > :first-child {
   grid-column: 1;
 }
+
 .columns > :nth-child(2) {
   grid-column: 3;
   text-align: center;
 }
+
 .columns > :last-child {
   grid-column: 5;
   text-align: end;
 }
+
 .card.card.card {
   padding-block: var(--wx-space-4) var(--wx-space-2);
 }
+
 .head {
   position: relative;
   display: flex;
@@ -55,6 +65,7 @@
   gap: var(--wx-space-3);
   padding: 0 var(--wx-space-6) var(--wx-space-2);
 }
+
 .route {
   position: relative;
   min-block-size: 3.5rem;
@@ -62,14 +73,17 @@
   border-radius: var(--wx-radius-control);
   padding-inline: var(--wx-space-2);
 }
+
 .route:has(button):hover {
   background: var(--surface-2);
 }
+
 .route > :first-child {
   grid-area: 1 / 1;
   inline-size: 2rem;
   block-size: 2rem;
 }
+
 .route .routeName.routeName {
   min-inline-size: 0;
   min-block-size: 0;
@@ -84,29 +98,36 @@
   overflow-wrap: anywhere;
   text-align: start;
 }
+
 .tags {
   display: contents;
 }
+
 .line {
   border-block-start: 1px solid var(--border-strong);
 }
+
 .handled,
 .team {
   display: flex;
   min-inline-size: 0;
   justify-content: center;
 }
+
 .team {
   justify-content: flex-end;
 }
+
 .route > svg {
   inline-size: 1.125rem;
   block-size: 1.125rem;
   color: var(--muted);
 }
+
 .route > svg:dir(rtl) {
   scale: -1 1;
 }
+
 .all {
   min-block-size: 2.75rem;
   margin-inline: var(--wx-space-6);
@@ -117,6 +138,7 @@
   font-size: var(--wx-font-size-3);
   font-weight: var(--wx-weight-medium);
 }
+
 .text {
   display: grid;
   min-inline-size: 0;
@@ -124,6 +146,7 @@
   justify-items: start;
   gap: var(--wx-space-1);
 }
+
 .name {
   max-inline-size: 100%;
   min-block-size: 0;
@@ -137,6 +160,7 @@
   overflow-wrap: anywhere;
   text-align: start;
 }
+
 /* The name opens the number from anywhere in the card's head, and each row from anywhere on it. */
 .name::after,
 button.routeName::after {
@@ -145,15 +169,18 @@ button.routeName::after {
   border-radius: var(--wx-radius-control);
   content: "";
 }
+
 .name:focus-visible,
 .routeName:focus-visible {
   outline: none;
 }
+
 .name:focus-visible::after,
 .routeName:focus-visible::after {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
 .meta,
 .note {
   margin: 0;
@@ -161,17 +188,21 @@ button.routeName::after {
   font-size: var(--wx-font-size-2);
   line-height: var(--wx-line-height-default);
 }
+
 .meta {
   display: flex;
   flex-wrap: wrap;
   column-gap: var(--wx-space-4);
 }
+
 .note[data-tone="warning"] {
   color: var(--wx-hue-amber-text);
 }
+
 .note[data-tone="danger"] {
   color: var(--wx-hue-coral-text);
 }
+
 .end {
   display: flex;
   flex-wrap: wrap;
@@ -179,14 +210,17 @@ button.routeName::after {
   justify-content: flex-end;
   gap: var(--wx-space-2);
 }
+
 .end > button {
   position: relative;
   z-index: 1;
 }
+
 .end .working.working {
   border-color: transparent;
   background: transparent;
 }
+
 .kind {
   display: inline-flex;
   min-block-size: 1.5rem;
@@ -198,48 +232,58 @@ button.routeName::after {
   font-weight: var(--wx-weight-medium);
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .columns,
   .line,
   .add {
     display: none;
   }
+
   .head {
     flex-wrap: wrap;
     padding-inline: var(--wx-space-4);
   }
+
   .text {
     flex: 1 1 7rem;
   }
+
   .meta {
     display: none;
   }
+
   .end > button {
     min-block-size: var(--wx-control-height-touch);
   }
+
   .route {
     grid-template-columns: 2rem minmax(0, 1fr) 1.125rem;
     row-gap: var(--wx-space-1);
     margin-inline: var(--wx-space-2);
     padding-block: var(--wx-space-3);
   }
+
   .route > :first-child {
     grid-area: 1 / 1 / 3 / 2;
   }
+
   .route .routeName.routeName {
     grid-area: 1 / 2;
     margin: 0;
   }
+
   .tags {
     display: flex;
     flex-wrap: wrap;
     gap: var(--wx-space-1) var(--wx-space-2);
     grid-area: 2 / 2;
   }
+
   .route > svg {
     grid-area: 1 / 3 / 3 / 4;
   }
 }
+
 @media (forced-colors: active) {
   .name:focus-visible::after {
     outline-color: Highlight;

@@ -376,7 +376,7 @@ div.narrow {
 }
 
 /* Small tablets have the phone frame, so a team shows its name and its wait. */
-@media (max-width: 900px) {
+@media (width <= 900px) {
   .section > :first-child {
     padding-inline: var(--wx-space-2);
   }
@@ -421,7 +421,7 @@ div.narrow {
 }
 
 /* The rail and narrower screens leave no room for three cards beside each other. */
-@media (max-width: 1100px) {
+@media (width <= 1100px) {
   .needs {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--wx-space-2);
@@ -442,7 +442,7 @@ div.narrow {
   }
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .home {
     gap: var(--wx-space-4);
   }
