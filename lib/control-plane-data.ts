@@ -251,6 +251,8 @@ export async function getDashboardData() {
       enabled: Boolean(rule.enabled),
       matchCount: Number(rule.match_count ?? set.matched_reference_count ?? 0),
       version: Number(set.version),
+      ruleSetId: String(set.id),
+      ruleSetName: String(set.name),
     })),
   );
   return {
