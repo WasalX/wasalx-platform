@@ -1,10 +1,11 @@
 "use client";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { Conversation, ConversationPage } from "../lib/conversations-contract";
 import { isAbortError } from "../lib/bot-conversations";
 import { formatNumber } from "../lib/i18n/format";
+import { ArrivalStatus } from "./conversation/ArrivalStatus";
 import { Composer } from "./conversation/Composer";
 import { ConversationHeader } from "./conversation/ConversationHeader";
 import type { MenuAction } from "./conversation/contracts";
@@ -711,10 +712,12 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     setDenied(false); setError(null); if (value) setGroup(value);
     if (groupId) { await loadMessages(undefined, undefined, current.current.context ?? undefined); await loadTickets(); }
   });
+  const arrivals = useMemo(() => messages.map(item => ({ id: item.id, theirs: !item.from_me })).reverse(), [messages]);
   const headerMenu: MenuAction[] = group && onSetUpGroup ? [{ id: "setup", icon: "settings", label: t("groupChat.setUp"), onSelect: () => onSetUpGroup(group.id) }] : [];
   const feedback = error && !action ? <div className="wx-group-feedback" role="alert"><p>{error}</p>
     {activeRecovery.length ? null : <button type="button" className={button} disabled={busy} onClick={reload}>{t("groups.reload")}</button>}</div> : null;
   const quoteCase = draft?.quote ? tickets.find(item => item.links.some(link => link.message_id === draft.quote!.id))?.ticket_number ?? null : null;
+  const incomingLabel = t(incoming === 1 ? "groups.newMessages.one" : "groups.newMessages", { count: formatNumber(incoming, locale) });
   return <section ref={root} className="wx-group" dir={direction} aria-label={t("groups.title")} data-phone-immersive={immersive ? "" : undefined}
     data-details={wide && detailsShown ? "" : undefined}>
     <div className="wx-group-conversation" aria-busy={groupLoading}>
@@ -728,6 +731,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
           status={conversation?.mine ? t("groupChat.answering") : conversation?.team ?? conversation?.connection_name ?? t("groups.whatsapp")}
           menu={headerMenu.length ? headerMenu : undefined} onDetails={toggleDetails} detailsOpen={detailsShown} />
         <div className="wx-group-stage">
+          <ArrivalStatus messages={arrivals} />
+          <p className="wx-visually-hidden" role="status">{incoming ? incomingLabel : null}</p>
           <ScrollRegion ref={timeline} className="wx-group-history" aria-label={t("groups.history")} onScroll={() => {
             const region = timeline.current; if (!region) return;
             const near = region.scrollHeight - region.scrollTop - region.clientHeight < 64;
@@ -747,7 +752,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
             </div>
           </ScrollRegion>
           {incoming || contextMode || !following ? <button type="button" className="wx-group-latest" disabled={busy} onClick={jumpLatest}
-            aria-label={incoming ? t(incoming === 1 ? "groups.newMessages.one" : "groups.newMessages", { count: formatNumber(incoming, locale) }) : t("groups.latest")} title={t("groups.latest")}>
+            aria-label={incoming ? incomingLabel : t("groups.latest")} title={t("groups.latest")}>
             <MarketingIcon name="chevrondown" />{incoming ? <b aria-hidden="true">{formatNumber(incoming, locale)}</b> : null}</button> : null}
         </div>
         <div className="wx-group-foot" onKeyDownCapture={mentionKeys}>

@@ -37,6 +37,7 @@ export const englishInboxListMessages = {
   "inboxList.empty": "No conversations yet",
   "inboxList.emptyWaiting": "All caught up",
   "inboxList.emptyMine": "No conversations are yours",
+  "inboxList.found": "Conversations found: {count}",
   "inboxList.noMatch": "No conversations match",
   "inboxList.waiting": "Waiting {time}",
   "inboxList.notSent": "Not sent",

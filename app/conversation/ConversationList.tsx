@@ -101,6 +101,8 @@ export function ConversationList({
   const fence = useRef(createLatestRequestFence());
   // The kind of request that runs now: a background refresh never replaces one the person asked for.
   const running = useRef<"open" | "more" | "refresh" | null>(null);
+  // Where the next page starts; the button that loaded it may be gone by then.
+  const moreFrom = useRef<number | null>(null);
   // The open case that already had its chance to join the list.
   const joined = useRef<string | null>(null);
   const latest = useRef<{ loaded: Loaded | null; basic: boolean }>({
@@ -283,7 +285,17 @@ export function ConversationList({
         }
         joined.current = selected.ticket;
         const waiting = counts?.waiting ?? 0;
-        if (before?.counts && waiting > before.counts.waiting)
+        if (!before && (text || activeFilterCount(filters)))
+          setAnnouncement(
+            items.length
+              ? t("inboxList.found", {
+                  count: `${formatNumber(items.length, locale)}${cursor ? "+" : ""}`,
+                })
+              : t("inboxList.noMatch"),
+          );
+        else if (!before?.counts || waiting < before.counts.waiting)
+          setAnnouncement("");
+        else if (waiting > before.counts.waiting)
           setAnnouncement(
             t("inboxList.nowWaiting", { count: formatNumber(waiting, locale) }),
           );
@@ -346,6 +358,16 @@ export function ConversationList({
     )
       void newestLoad.current("refresh");
   }, [selected.ticket]);
+
+  useEffect(() => {
+    const from = moreFrom.current;
+    if (from === null || loadingMore) return;
+    moreFrom.current = null;
+    if (document.activeElement === document.body)
+      list.current
+        ?.querySelectorAll<HTMLElement>("[data-conversation]")
+        [from]?.focus();
+  }, [loadingMore]);
 
   // Back on a phone: the conversation is gone, so focus returns to the row it came from.
   const lastSelected = useRef(selected);
@@ -582,9 +604,13 @@ export function ConversationList({
             </ul>
             {rows.cursor ? (
               <button
+                aria-disabled={loadingMore || undefined}
                 className={`wx-button wx-button-secondary ${styles.more}`}
-                disabled={loadingMore}
-                onClick={() => void load("more")}
+                onClick={() => {
+                  if (loadingMore) return;
+                  moreFrom.current = rows.items.length;
+                  void load("more");
+                }}
                 type="button"
               >
                 {t("inboxList.more")}

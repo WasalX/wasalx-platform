@@ -8,7 +8,7 @@
 /* The bubble brings the space of a new author; the next ones of the same author stand close. */
 .articles > li[data-starts="false"] article { margin-block-start: var(--wx-space-1); }
 .older { align-self: center; min-block-size: var(--wx-control-height); margin-block-end: var(--wx-space-3); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); background: var(--wx-color-surface); color: var(--wx-color-text); padding-inline: var(--wx-space-4); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); cursor: pointer; }
-.older:disabled { opacity: 0.6; cursor: progress; }
+.older[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .subject { display: flex; align-items: center; gap: var(--wx-space-2); margin: 0 0 var(--wx-space-3); font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); overflow-wrap: anywhere; }
 .subject svg { inline-size: 1.125rem; block-size: 1.125rem; flex: none; }
 .jump { position: absolute; z-index: 1; inset-block-end: var(--wx-space-3); inset-inline-end: var(--wx-space-4); display: inline-flex; min-block-size: var(--wx-control-height); align-items: center; gap: var(--wx-space-2); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-dialog); background: var(--wx-color-surface); box-shadow: var(--wx-shadow-dialog); color: var(--wx-color-text); padding-inline: var(--wx-space-3) var(--wx-space-4); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); cursor: pointer; }

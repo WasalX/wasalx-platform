@@ -1071,6 +1071,14 @@ function TenantWasalXApp({
             ) : workspaceLoadState==="ready"?<span className="tag">{t("tenant.workspace.isolated")}</span>:null}
           </div>
   );
+  const toastNotice = toast ? (
+          <div className={`toast ${styles.toast} ${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"}>
+            <span aria-hidden="true">{toast.tone === "error" ? "!" : "✓"}</span>
+            <p>{toast.message}</p>
+            {toast.retry ? <button className="toast-action" onClick={toast.retry}>{t("tenant.actions.retrySameRequest")}</button> : null}
+            <button className="toast-dismiss" aria-label={t("tenant.notifications.dismiss")} onClick={() => setToast(null)}>×</button>
+          </div>
+  ) : null;
   return (
     <>
       <div
@@ -1398,14 +1406,9 @@ function TenantWasalXApp({
           </section>
           </div>
         </main>
-        {toast && (
-          <div className={`toast ${styles.toast} ${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"} aria-live={toast.tone === "error" ? "assertive" : "polite"}>
-            <span aria-hidden="true">{toast.tone === "error" ? "!" : "✓"}</span>
-            <p>{toast.message}</p>
-            {toast.retry ? <button className="toast-action" onClick={toast.retry}>{t("tenant.actions.retrySameRequest")}</button> : null}
-            <button className="toast-dismiss" aria-label={t("tenant.notifications.dismiss")} onClick={() => setToast(null)}>×</button>
-          </div>
-        )}
+        {/* Always there, so a result that appears is read out; an error interrupts by itself. */}
+        <div aria-live="polite">{toast?.tone === "error" ? null : toastNotice}</div>
+        {toast?.tone === "error" ? toastNotice : null}
         {/* Overlays load their module on open; an inline fallback would shift the shell layout. */}
         {quickJumpOpen && canOpenQuickJump && (
           <Suspense fallback={null}>
