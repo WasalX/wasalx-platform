@@ -20,8 +20,8 @@ RUN sh /usr/local/bin/fetch-source-archive ruby/ruby 366f5fdc00cbd2e7997e03b6654
     d691ae3d7c16f1e1b2a0633f35789c9eef16ad75d2fd577e0b31c346c7a85a68 /source ext/openssl
 
 FROM archive-tools AS addon-source
-RUN sh /usr/local/bin/fetch-source-archive WasalX/wasalx-zammad-addon 07bcd36d0f355aed82cc81df35654517e9a4bf8a \
-    d7eac04c54eab6a8f166a5ce86266fe497c5a6a6fe36eae4e20ed5db6dc98cca /src
+RUN sh /usr/local/bin/fetch-source-archive WasalX/wasalx-zammad-addon 841d391437cde8f7c831c6718313ce9cc090c720 \
+    e70434accb468d0cd7ea512858ace19f6d8e536caf8e061e88de3fe6361ae48c /src
 
 FROM ${ZAMMAD_BASE_IMAGE} AS zammad-base
 
@@ -54,15 +54,15 @@ COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 RUN node scripts/build-zammad-package.mjs
 
 FROM zammad-base AS package-source
-ARG WASALX_PACKAGE_VERSION=0.5.102
-ARG WASALX_PACKAGE_SHA256=284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063
+ARG WASALX_PACKAGE_VERSION=0.5.103
+ARG WASALX_PACKAGE_SHA256=86a5fa34049b13847f38185a06a4ea33c810f63f92ee57031b8863a3a451df0a
 USER 0:0
 RUN ruby -rresolv -e 'abort "Zammad base must provide resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
 COPY --from=node-toolchain /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=node-toolchain /usr/local/bin /usr/local/bin
 COPY --chown=1000:1000 --from=node-toolchain /usr/local/share/corepack /usr/local/share/corepack
 ENV COREPACK_HOME=/usr/local/share/corepack COREPACK_ENABLE_NETWORK=0
-COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.102.zpm /tmp/wasalx.zpm
+COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.103.zpm /tmp/wasalx.zpm
 
 COPY --chown=1000:1000 infra/docker/full/zammad/unpack-zpm.mjs /tmp/unpack-zpm.mjs
 COPY --chown=1000:1000 scripts/prepare-zammad-typecheck.mjs /tmp/prepare-zammad-typecheck.mjs
@@ -111,8 +111,8 @@ RUN rm -rf \
 USER 1000:1000
 
 FROM cgr.dev/chainguard/ruby:latest-dev@sha256:b3e852a523fac55410decfd7cd95ef26fb04b9af0e4cc3c53a72732e33e71ca6
-ARG WASALX_PACKAGE_VERSION=0.5.102
-ARG WASALX_PACKAGE_SHA256=284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063
+ARG WASALX_PACKAGE_VERSION=0.5.103
+ARG WASALX_PACKAGE_SHA256=86a5fa34049b13847f38185a06a4ea33c810f63f92ee57031b8863a3a451df0a
 
 ARG OPENSSL_VERSION=3.6.5-r1
 
