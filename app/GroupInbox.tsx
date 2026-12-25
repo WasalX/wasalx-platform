@@ -56,6 +56,7 @@ type SagaRecovery = { group_id: string; message_id: string; operation_id: string
 type Recovery = NetworkRecovery | SagaRecovery;
 type Draft = { text: string; quote: Message | null; mentions: Participant[]; attachments: Upload[]; cache: string };
 type Recording = { instance: MediaRecorder; stream: MediaStream; discard: boolean; send: boolean; group: string; scope: string; timer?: ReturnType<typeof setTimeout> };
+const NO_PEOPLE: Participant[] = [];
 const emptyDraft = (): Draft => ({ text: "", quote: null, mentions: [], attachments: [], cache: crypto.randomUUID() });
 const mergeById = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter(item => !a.some(old => old.id === item.id))];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -715,6 +716,32 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const feedback = error && !action ? <div className="wx-group-feedback" role="alert"><p>{error}</p>
     {activeRecovery.length ? null : <button type="button" className={button} disabled={busy} onClick={reload}>{t("groups.reload")}</button>}</div> : null;
   const quoteCase = draft?.quote ? tickets.find(item => item.links.some(link => link.message_id === draft.quote!.id))?.ticket_number ?? null : null;
+  // The history keeps the same handlers, so writing a message does not draw every message again.
+  const history = {
+    accessDenied: (groupId?: string) => groupId ? clearGroupAccess(groupId) : clearAccess(),
+    onQuote: (message: Message) => { if (!group) return; updateDraft(group.id, value => ({ ...value, quote: message })); requestAnimationFrame(() => composer.current?.focus()); },
+    onReact: (message: Message, emoji: string | null) => { if (group) void run(() => mutate({ operation: "GROUP_REACTION", input: { group_id: group.id, message_id: message.id,
+      request_token: crypto.randomUUID(), ...(emoji ? { emoji } : { removed: true as const }) } })); },
+    onOpenCase: openCase,
+    onAddToCase: (message: Message) => { setError(null); setAction({ message, mode: "link" }); },
+    onRetry: retryFailed,
+    onCopy: (message: Message) => { void navigator.clipboard?.writeText(message.message_text ?? "").then(() => setNotice(t("groupChat.copied"))).catch(() => undefined); },
+    onShowMessage: showMessage,
+    onShowCase: selectTicket,
+  };
+  const latestHistory = useRef(history);
+  useLayoutEffect(() => { latestHistory.current = history; });
+  const [onHistory] = useState<typeof history>(() => ({
+    accessDenied: groupId => latestHistory.current.accessDenied(groupId),
+    onQuote: message => latestHistory.current.onQuote(message),
+    onReact: (message, emoji) => latestHistory.current.onReact(message, emoji),
+    onOpenCase: message => latestHistory.current.onOpenCase(message),
+    onAddToCase: message => latestHistory.current.onAddToCase(message),
+    onRetry: message => latestHistory.current.onRetry(message),
+    onCopy: message => latestHistory.current.onCopy(message),
+    onShowMessage: id => latestHistory.current.onShowMessage(id),
+    onShowCase: number => latestHistory.current.onShowCase(number),
+  }));
   return <section ref={root} className="wx-group" dir={direction} aria-label={t("groups.title")} data-phone-immersive={immersive ? "" : undefined}
     data-details={wide && detailsShown ? "" : undefined}>
     <div className="wx-group-conversation" aria-busy={groupLoading}>
@@ -735,15 +762,9 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
           }}>
             <div className="wx-group-scroll">
               {older ? <button type="button" className={`${button} wx-group-older`} disabled={busy} onClick={() => void run(() => loadMessages(undefined, older))}>{t("groups.older")}</button> : null}
-              {messages.length ? <GroupThread groupId={group.id} messages={messages} tickets={tickets} people={Array.isArray(people) ? people : []} newFrom={newFrom}
+              {messages.length ? <GroupThread groupId={group.id} messages={messages} tickets={tickets} people={Array.isArray(people) ? people : NO_PEOPLE} newFrom={newFrom}
                 highlighted={contextTarget?.id ?? null} latestRef={latest} canWrite={canWrite} ready={ready} writable={writable} reactions={group.reactions_available}
-                active={active} headers={mutationHeaders} accessDenied={groupId => groupId ? clearGroupAccess(groupId) : clearAccess()}
-                onQuote={message => { updateDraft(group.id, value => ({ ...value, quote: message })); requestAnimationFrame(() => composer.current?.focus()); }}
-                onReact={(message, emoji) => void run(() => mutate({ operation: "GROUP_REACTION", input: { group_id: group.id, message_id: message.id,
-                  request_token: crypto.randomUUID(), ...(emoji ? { emoji } : { removed: true as const }) } }))}
-                onOpenCase={openCase} onAddToCase={message => { setError(null); setAction({ message, mode: "link" }); }} onRetry={retryFailed}
-                onCopy={message => { void navigator.clipboard?.writeText(message.message_text ?? "").then(() => setNotice(t("groupChat.copied"))).catch(() => undefined); }}
-                onShowMessage={showMessage} onShowCase={selectTicket} /> : <EmptyNote icon="chat" title={t("groups.noMessages")} />}
+                active={active} headers={mutationHeaders} {...onHistory} /> : <EmptyNote icon="chat" title={t("groups.noMessages")} />}
             </div>
           </ScrollRegion>
           {incoming || contextMode || !following ? <button type="button" className="wx-group-latest" disabled={busy} onClick={jumpLatest}

@@ -839,22 +839,3 @@ export function NewConversation(props: NewConversationProps) {
   // Drafts and references never cross from one person or workspace to another.
   return <Dialog {...props} key={props.recoveryScope} />;
 }
-
-/** Stands in the Inbox while the dialog is closed and a result is still unknown. */
-export function UnconfirmedConversationNotice({
-  onReview,
-  recoveryScope,
-}: {
-  onReview: () => void;
-  recoveryScope: string;
-}) {
-  const { t } = useI18n();
-  const unconfirmed = useUnconfirmedStart(recoveryScope);
-  if (!unconfirmed) return null;
-  return (
-    <div className={styles.notice} data-unsaved role="status">
-      <p>{t("newConversation.pending")}</p>
-      <Button onClick={onReview}>{t("newConversation.review")}</Button>
-    </div>
-  );
-}

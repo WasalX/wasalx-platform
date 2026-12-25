@@ -2,6 +2,7 @@
 
 import {
   Fragment,
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -60,7 +61,7 @@ type GroupThreadProps = {
   onShowCase: (number: string) => void;
 };
 
-export function GroupThread(props: GroupThreadProps) {
+export const GroupThread = memo(function GroupThread(props: GroupThreadProps) {
   const { t, locale } = useI18n();
   const clock = useRelativeClock();
   const { messages, tickets, newFrom } = props;
@@ -126,7 +127,7 @@ export function GroupThread(props: GroupThreadProps) {
       )}
     </ol>
   );
-}
+});
 
 function GroupRow({
   message,

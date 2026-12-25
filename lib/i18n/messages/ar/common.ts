@@ -1,5 +1,6 @@
 import type { DictionaryFor } from "../../translate.ts";
 import type { englishCommonMessages } from "../en/common.ts";
+import { arabicErrorMessages } from "./errors.ts";
 
 export const arabicCommonMessages = {
   "common.brand.name": "WasalX",
@@ -39,18 +40,7 @@ export const arabicCommonMessages = {
   "common.status.loading": "جار التحميل",
   "common.status.pending": "قيد الانتظار",
   "common.status.failed": "فشل",
-  "common.errors.generic": "حدث خطأ. حاول مرة أخرى.",
-  "common.errors.unauthenticated": "سجل الدخول للمتابعة.",
-  "common.errors.reauthenticationRequired": "أعد التحقق من هويتك للمتابعة.",
-  "common.errors.forbidden": "ليست لديك صلاحية لتنفيذ هذا الإجراء.",
-  "common.errors.notFound": "تعذر العثور على العنصر المطلوب.",
-  "common.errors.conflict": "تم تغيير هذا العنصر. أعد التحميل وحاول مرة أخرى.",
-  "common.errors.rateLimited":
-    "هناك طلبات كثيرة. انتظر قليلا ثم حاول مرة أخرى.",
-  "common.errors.invalid": "تحقق من المعلومات وحاول مرة أخرى.",
-  "common.errors.unavailable": "هذه الخدمة غير متاحة مؤقتا.",
-  "common.errors.network": "تحقق من اتصالك ثم حاول مرة أخرى.",
-  "common.errors.timeout": "استغرق الطلب وقتا طويلا. حاول مرة أخرى.",
+  ...arabicErrorMessages,
   "common.boundary.error.heading": "WasalX غير متاح مؤقتًا",
   "common.boundary.error.description":
     "لم يُسجّل أي إجراء على أنه مكتمل. حاول مجددًا، أو سجّل الدخول إذا استمرت المشكلة.",

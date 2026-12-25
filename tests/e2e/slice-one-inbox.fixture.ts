@@ -437,6 +437,41 @@ export function registerSliceOneInboxJourneys(
     });
 
     if (role === "agent") {
+      test("writing a reply does not draw the earlier messages again", async ({
+        page,
+      }) => {
+        await installInbox(page, (path, status) =>
+          expectFailure(page, path, status),
+        );
+        await start(page);
+        const body = "Synthetic incoming message";
+        await expect(page.locator("[data-article-id]")).toContainText(body);
+        // Drawing a message looks for case numbers in its text; count those looks.
+        await page.evaluate((text) => {
+          const counter = window as unknown as { messageDraws: number };
+          const { split } = String.prototype;
+          counter.messageDraws = 0;
+          String.prototype.split = function (
+            this: string,
+            ...args: Parameters<typeof split>
+          ) {
+            if (String(this) === text) counter.messageDraws++;
+            return split.apply(this, args);
+          } as typeof split;
+        }, body);
+        await message(page).pressSequentially("Synthetic reply");
+        await expect(message(page)).toHaveValue("Synthetic reply");
+        const draws = () =>
+          page.evaluate(
+            () => (window as unknown as { messageDraws: number }).messageDraws,
+          );
+        expect(await draws()).toBe(0);
+        // The count is real: the sent reply does draw the conversation again.
+        await send(page).click();
+        await expect(page.locator("[data-article-id]")).toHaveCount(2);
+        expect(await draws()).toBeGreaterThan(0);
+      });
+
       // Issue 1418 (#1392): a sidebar list refresh must not unmount, reload or refocus the open conversation.
       test("keeps the open conversation mounted while the list refreshes", async ({
         page,

@@ -245,8 +245,8 @@ test("localized UI errors never expose raw provider messages", () => {
 
 test("client UI error localization does not import the full product catalog", async () => {
   const source = await readFile(new URL("../lib/ui-error.ts", import.meta.url), "utf8");
-  assert.match(source, /messages\/en\/common\.ts/u);
-  assert.match(source, /messages\/ar\/common\.ts/u);
+  assert.match(source, /messages\/en\/errors\.ts/u);
+  assert.match(source, /messages\/ar\/errors\.ts/u);
   assert.doesNotMatch(source, /messages\/index\.ts|getMessages/u);
 });
 
@@ -274,7 +274,9 @@ test("locale endpoint is fail-closed and relative time advances only after hydra
   assert.match(provider, /<RelativeClockContext\.Provider\s+value=\{\s*relativeClock\s*\}\s*>/u);
   assert.match(provider, /\bexport\s+function\s+useRelativeClock\(\s*\)/u);
   assert.doesNotMatch(provider, /\brenderedAt\s*:\s*relativeClock\b/u);
-  assert.match(provider, /\[\s*locale\s*,\s*messages\s*,\s*timeZone\s*,?\s*\]/u);
+  assert.match(provider, /\[\s*locale\s*,\s*t\s*,\s*timeZone\s*,?\s*\]/u);
+  // Requests depend on the translator: it changes with the messages, never with the zone, or every screen loads twice.
+  assert.match(provider, /useCallback<I18nContextValue\["t"\]>\(\s*\(key, values\) => translateMessage\(messages, key, values\),\s*\[messages\],?\s*\)/u);
 });
 
 test("the framework 404 is branded, localized, and safe", async () => {

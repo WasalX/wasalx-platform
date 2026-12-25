@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import type { Conversation } from "../lib/conversations-contract";
 import { ConversationList } from "./conversation/ConversationList";
-import {
-  NewConversation,
-  UnconfirmedConversationNotice,
-} from "./conversation/NewConversation";
 import { notifyConversationsChanged } from "./conversation/conversations-changed";
+import { UnconfirmedConversationNotice } from "./conversation/UnconfirmedConversationNotice";
 import { GroupInbox } from "./GroupInbox";
 import { useI18n } from "./I18nProvider";
 import { Inbox } from "./Inbox";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import styles from "./InboxWorkspace.module.css";
+
+const NewConversation = lazy(async () => ({
+  default: (await import("./conversation/NewConversation")).NewConversation,
+}));
 
 export function InboxWorkspace({
   mode,
@@ -154,18 +155,20 @@ export function InboxWorkspace({
         </div>
       </div>
       {creating ? (
-        <NewConversation
-          canWrite={canWrite}
-          execute={execute}
-          mutationHeaders={mutationHeaders}
-          onClose={() => setCreating(false)}
-          onOpened={(number) => {
-            setCreating(false);
-            selectTicket(number);
-            notifyConversationsChanged();
-          }}
-          recoveryScope={recoveryScope}
-        />
+        <Suspense fallback={null}>
+          <NewConversation
+            canWrite={canWrite}
+            execute={execute}
+            mutationHeaders={mutationHeaders}
+            onClose={() => setCreating(false)}
+            onOpened={(number) => {
+              setCreating(false);
+              selectTicket(number);
+              notifyConversationsChanged();
+            }}
+            recoveryScope={recoveryScope}
+          />
+        </Suspense>
       ) : null}
     </section>
   );

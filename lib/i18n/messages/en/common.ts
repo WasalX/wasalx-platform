@@ -1,4 +1,5 @@
 import type { MessageDictionary } from "../../translate.ts";
+import { englishErrorMessages } from "./errors.ts";
 
 export const englishCommonMessages = {
   "common.brand.name": "WasalX",
@@ -38,19 +39,7 @@ export const englishCommonMessages = {
   "common.status.loading": "Loading",
   "common.status.pending": "Pending",
   "common.status.failed": "Failed",
-  "common.errors.generic": "Something went wrong. Try again.",
-  "common.errors.unauthenticated": "Sign in to continue.",
-  "common.errors.reauthenticationRequired": "Reauthenticate to continue.",
-  "common.errors.forbidden":
-    "You do not have permission to perform this action.",
-  "common.errors.notFound": "The requested item could not be found.",
-  "common.errors.conflict": "This item changed. Reload and try again.",
-  "common.errors.rateLimited":
-    "Too many requests. Wait a moment and try again.",
-  "common.errors.invalid": "Check the information and try again.",
-  "common.errors.unavailable": "This service is temporarily unavailable.",
-  "common.errors.network": "Check your connection and try again.",
-  "common.errors.timeout": "The request took too long. Try again.",
+  ...englishErrorMessages,
   "common.boundary.error.heading": "WasalX is temporarily unavailable",
   "common.boundary.error.description":
     "Nothing was recorded as complete. Try again, or sign in if the problem continues.",

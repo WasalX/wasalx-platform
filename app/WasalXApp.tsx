@@ -1,6 +1,5 @@
 "use client";
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   lazy,
   Suspense,
@@ -29,7 +28,7 @@ import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation,
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { listPagePath } from "../lib/list-page.ts";
-import { isAbortError } from "../lib/bot-conversations";
+import { isAbortError } from "../lib/abort-error.ts";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
@@ -40,6 +39,7 @@ import { PlacesNavigation, SectionTabs, SettingsNavigation, type SectionViewId }
 import styles from "./Shell.module.css";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
+import type { MoreWorkspacesState, WorkspaceOption } from "./WorkspaceSwitcher";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
 import { readUrlQueryParam } from "./url-view-state";
 
@@ -70,6 +70,7 @@ const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).T
 const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
 const Reports = lazy(async () => ({ default: (await import("./Reports")).Reports }));
 const AutomationLibrary = lazy(async () => ({ default: (await import("./AutomationLibrary")).AutomationLibrary }));
+const WorkspaceSwitcher = lazy(async () => ({ default: (await import("./AccountPanel")).WorkspaceSwitcher }));
 const LanguageControl = lazy(async () => ({ default: (await import("./LanguageControl")).LanguageControl }));
 const AccountPanel = lazy(async () => ({ default: (await import("./AccountPanel")).AccountPanel }));
 const WorkingHours = lazy(async () => ({ default: (await import("./settings/WorkingHours")).WorkingHours }));
@@ -84,13 +85,6 @@ type ToastNotice = {
   retry?: () => void;
   tone: "error" | "success";
 };
-type WorkspaceOption = {
-  id: string;
-  name: string;
-  slug: string;
-  role: string;
-  current: boolean;
-};
 
 async function readWorkspacePage(response: Response) {
   const result = await readBoundedJson<{ data?: WorkspaceOption[] }>(response);
@@ -99,16 +93,6 @@ async function readWorkspacePage(response: Response) {
     typeof row.current === "boolean" && isTenantRole(row.role)
   )) throw new Error("workspace_list_unavailable");
   return { rows: result.data, cursor: response.headers.get(LIST_CURSOR_HEADER) || null };
-}
-
-function closeWorkspacePicker(event: ReactKeyboardEvent<HTMLElement>) {
-  if (event.key !== "Escape") return;
-  const details = event.currentTarget.closest("details");
-  if (!details?.open) return;
-  event.preventDefault();
-  event.stopPropagation();
-  details.open = false;
-  details.querySelector("summary")?.focus();
 }
 
 // The search dialog lists every view with its own icon; the five places group them (places.ts).
@@ -360,15 +344,7 @@ function TenantWasalXApp({
   const [shellValidationState,setShellValidationState]=useState<"checking"|"ready"|"failed">(runtime==="CONTROL_PLANE"?"checking":"ready");
   const workspaceLoadFence=useRef(createLatestRequestFence());
   const [workspacePage, setWorkspacePage] = useState<{ request: number; cursor: string | null } | null>(null);
-  const [moreState, setMoreState] = useState<"idle" | "checking" | "loading" | "loaded" | "empty" | "failed">("idle");
-  const moreMessage = ({
-    idle: null,
-    checking: null,
-    loading: "common.status.loading",
-    loaded: "tenant.workspace.moreLoaded",
-    empty: "tenant.workspace.noneAdded",
-    failed: "tenant.workspace.moreFailed",
-  } as const)[moreState];
+  const [moreState, setMoreState] = useState<MoreWorkspacesState>("idle");
   const moreRequest = useRef<AbortController | null>(null);
   const consumedCursors = useRef(new Set<string>());
   const pickerOptions = useRef<HTMLDivElement>(null);
@@ -584,8 +560,6 @@ function TenantWasalXApp({
     };
   }, [verifyWorkspaces, maskShell, runtime, signingOut]);
   const userInitials = formatInitials(user.displayName, locale) || "U";
-  const initialsFor=(name:string)=>formatInitials(name, locale)||"W";
-  const workspaceInitials=initialsFor(String(liveData.tenant.name));
   const loadOpenReviews = useCallback(async (signal?: AbortSignal) => {
     if (runtime === "D1" || !canReadReview) return;
     const request=openReviewsLoadFence.current.begin();
@@ -667,7 +641,8 @@ function TenantWasalXApp({
   }, [initialData.tenant.id,role]);
   useVisibleRefresh(async (signal) => {
     if (shouldPauseAutomaticRefresh()) return;
-    if(!await verifyWorkspaces(signal))return;
+    // Coming back to the window already started a check; join it instead of replacing it.
+    if(!await (accessCheck.current??verifyWorkspaces(signal)))return;
     if(await loadDashboard(signal))await loadOpenReviews(signal);
   }, !signingOut && expiredSessionReturnTo === null && !connectionModal);
   const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
@@ -784,33 +759,44 @@ function TenantWasalXApp({
     if (!response.ok) throw Object.assign(new Error(t("teamsAdmin.failed")), { status: response.status, code: result.code });
     return result as T;
   }, [mutationHeaders, t]);
-  const loadWaiting = useCallback(async (signal?: AbortSignal) => {
-    if (!canReadInbox) return;
+  // Any screen that reads the waiting summary also refreshes the number beside Inbox.
+  const executeCounted = useCallback<WorkspaceExecutor>(async <T,>(operation: string, input: Record<string, unknown>, signal?: AbortSignal) => {
+    const counted = operation === "WAITING_SUMMARY";
     try {
-      const summary = await executeWorkspace<Partial<WaitingSummary>>("WAITING_SUMMARY", {}, signal);
-      const waiting = summary.totals?.waiting;
-      if (!signal?.aborted) setWaitingCount(typeof waiting === "number" && waiting > 0 ? waiting : null);
+      const result = await executeWorkspace<T>(operation, input, signal);
+      const waiting = (result as Partial<WaitingSummary> | null)?.totals?.waiting;
+      if (counted && !signal?.aborted) setWaitingCount(typeof waiting === "number" && waiting > 0 ? waiting : null);
+      return result;
     } catch (problem) {
-      if (!isAbortError(problem)) setWaitingCount(null);
+      if (counted && !signal?.aborted && !isAbortError(problem)) setWaitingCount(null);
+      throw problem;
     }
-  }, [canReadInbox, executeWorkspace]);
+  }, [executeWorkspace]);
+  // Home polls that summary itself, so the shell asks only while another screen is open.
+  const shellReadsWaiting = canReadInbox && view !== "overview";
+  const loadWaiting = useCallback(async (signal?: AbortSignal) => {
+    if (shellReadsWaiting) await executeCounted("WAITING_SUMMARY", {}, signal).catch(() => undefined);
+  }, [shellReadsWaiting, executeCounted]);
   // The avatar shows the person's availability; the account page changes it through the same executor.
   const executeAvailability = useCallback<WorkspaceExecutor>(async <T,>(operation: string, input: Record<string, unknown>, signal?: AbortSignal) => {
     const result = await executeWorkspace<T & { available?: unknown }>(operation, input, signal);
     if (typeof result.available === "boolean") setAvailable(result.available);
     return result;
   }, [executeWorkspace]);
+  const canPollShell = shellValidationState === "ready" && expiredSessionReturnTo === null && !signingOut;
   useEffect(() => {
-    if (shellValidationState !== "ready" || expiredSessionReturnTo !== null || signingOut) return;
+    if (!canPollShell) return;
     const controller = new AbortController();
-    queueMicrotask(() => {
-      if (controller.signal.aborted) return;
-      void loadWaiting(controller.signal);
-      if (canAnswer) void executeAvailability("AVAILABILITY_SHOW", {}, controller.signal).catch(() => undefined);
-    });
+    queueMicrotask(() => { if (!controller.signal.aborted) void loadWaiting(controller.signal); });
     return () => controller.abort();
-  }, [canAnswer, executeAvailability, expiredSessionReturnTo, loadWaiting, shellValidationState, signingOut]);
-  useVisibleRefresh((signal) => loadWaiting(signal), canReadInbox && !signingOut && expiredSessionReturnTo === null);
+  }, [canPollShell, loadWaiting]);
+  useEffect(() => {
+    if (!canPollShell || !canAnswer) return;
+    const controller = new AbortController();
+    queueMicrotask(() => { if (!controller.signal.aborted) void executeAvailability("AVAILABILITY_SHOW", {}, controller.signal).catch(() => undefined); });
+    return () => controller.abort();
+  }, [canAnswer, canPollShell, executeAvailability]);
+  useVisibleRefresh((signal) => loadWaiting(signal), shellReadsWaiting && !signingOut && expiredSessionReturnTo === null);
   useEffect(() => {
     // The account page is one step of the tab's history, so Back closes it and a language reload keeps it open.
     queueMicrotask(() => {
@@ -1037,40 +1023,18 @@ function TenantWasalXApp({
   }
   const SetupScreen = isSetupScreen(settingsTab) ? SETUP_SCREENS[settingsTab] : null;
   const workspaceSwitcher = (
-          <div className="workspace-switcher" role="group" tabIndex={-1} aria-label={t("tenant.workspace.currentIsolated")} title={String(liveData.tenant.name)}>
-            <span className="workspace-avatar" aria-hidden="true">{workspaceInitials}</span>
-            <span className="workspace-identity">
-              <b>{String(liveData.tenant.name)}</b>
-              <small>{t("tenant.workspace.plan", { plan: liveData.tenant.plan === "Managed" ? t("tenant.workspace.planManaged") : liveData.tenant.plan === "Standard" ? t("tenant.workspace.planStandard") : String(liveData.tenant.plan) })}</small>
-            </span>
-            {workspaceLoadState==="failed"?(
-              <span className="workspace-load-error" role="alert"><small>{t("tenant.workspace.loadFailed")}</small><button type="button" className="text-button" onClick={()=>void verifyWorkspaces()}>{t("common.actions.retry")}</button></span>
-            ):workspaces.length > 1 || workspacePage?.cursor || moreState === "empty" ? (
-              <details className="workspace-select">
-                <summary aria-label={t("tenant.workspace.switch")} title={t("tenant.workspace.switch")} onKeyDown={closeWorkspacePicker}>
-                  <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 8 4 4 4-4"/></svg>
-                </summary>
-                <div className="workspace-options" ref={pickerOptions}>
-                  {workspaces.map((workspace) => (
-                    <button key={workspace.id} type="button" aria-label={workspace.name} aria-current={workspace.current?"true":undefined}
-                      disabled={workspace.current} aria-disabled={workspace.current || moreState === "checking" || signingOut}
-                      onKeyDown={closeWorkspacePicker} onClick={() => switchWorkspace(workspace.id)}>
-                      <span className="workspace-option-avatar" aria-hidden="true">{initialsFor(workspace.name)}</span>
-                      <b><bdi dir="auto">{workspace.name}</bdi></b>
-                      {workspace.current ? <span className="workspace-option-check" aria-hidden="true">✓</span> : null}
-                    </button>
-                  ))}
-                  {workspacePage?.cursor ? (
-                    <button type="button" aria-disabled={moreState === "loading" || moreState === "checking" || signingOut}
-                      onKeyDown={closeWorkspacePicker} onClick={event => void loadMoreWorkspaces(event.currentTarget)}>
-                      {t("tenant.workspace.loadMore")}
-                    </button>
-                  ) : null}
-                  <small role="status">{moreMessage ? t(moreMessage) : ""}</small>
-                </div>
-              </details>
-            ) : workspaceLoadState==="ready"?<span className="tag">{t("tenant.workspace.isolated")}</span>:null}
-          </div>
+    <WorkspaceSwitcher
+      tenant={liveData.tenant}
+      loadState={workspaceLoadState}
+      moreState={moreState}
+      workspaces={workspaces}
+      hasMore={Boolean(workspacePage?.cursor)}
+      signingOut={signingOut}
+      optionsRef={pickerOptions}
+      onRetry={() => void verifyWorkspaces()}
+      onSwitch={switchWorkspace}
+      onLoadMore={button => void loadMoreWorkspaces(button)}
+    />
   );
   return (
     <>
@@ -1170,7 +1134,7 @@ function TenantWasalXApp({
             {view === "overview" && (
               <WorkspaceView view={view}>
                 <HomeOverview
-                  execute={isPrivateDemo ? undefined : executeWorkspace}
+                  execute={isPrivateDemo ? undefined : executeCounted}
                   data={dashboardData}
                   navigate={navigate}
                   onConnect={canConfigure ? () => setConnectionModal(true) : undefined}

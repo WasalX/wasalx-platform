@@ -1,9 +1,9 @@
 import type { Locale } from "./i18n/locales.ts";
-import { arabicCommonMessages } from "./i18n/messages/ar/common.ts";
-import { englishCommonMessages } from "./i18n/messages/en/common.ts";
+import { arabicErrorMessages } from "./i18n/messages/ar/errors.ts";
+import { englishErrorMessages } from "./i18n/messages/en/errors.ts";
 import { translateMessage, type TranslationValues } from "./i18n/translate.ts";
 
-type CommonMessageKey = keyof typeof englishCommonMessages;
+type ErrorMessageKey = keyof typeof englishErrorMessages;
 
 export type UiErrorCode =
   | "UNAUTHENTICATED"
@@ -30,7 +30,7 @@ const errorMessageKeys = {
   NETWORK_ERROR: "common.errors.network",
   TIMEOUT: "common.errors.timeout",
   UNKNOWN: "common.errors.generic",
-} as const satisfies Record<UiErrorCode, CommonMessageKey>;
+} as const satisfies Record<UiErrorCode, ErrorMessageKey>;
 
 const knownCodes = new Set<UiErrorCode>(
   Object.keys(errorMessageKeys) as UiErrorCode[],
@@ -65,7 +65,7 @@ export function uiErrorMessage(
   values?: TranslationValues,
 ) {
   return translateMessage(
-    locale === "ar" ? arabicCommonMessages : englishCommonMessages,
+    locale === "ar" ? arabicErrorMessages : englishErrorMessages,
     errorMessageKeys[code],
     values,
   );
