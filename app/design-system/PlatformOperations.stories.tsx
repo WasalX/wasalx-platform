@@ -4,6 +4,7 @@ import { defaultLocale, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { I18nProvider } from "../I18nProvider";
 import { PlatformConsole } from "../platform/PlatformConsole";
+import "../globals.css";
 import type {
   PlatformOverview,
   TenantOperationsPage,

@@ -95,6 +95,7 @@ const wrap = {
   flexWrap: "wrap",
   alignItems: "center",
   gap: "var(--wx-space-2)",
+  paddingBlock: "var(--wx-space-1)",
 } as const;
 
 function SharedPieces({ locale = "en" }: { locale?: "en" | "ar" }) {

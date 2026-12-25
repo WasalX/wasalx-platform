@@ -8,6 +8,7 @@ import { EmojiPicker } from "../conversation/EmojiPicker";
 import { MessageBubble } from "../conversation/MessageBubble";
 import { ThreadMarker } from "../conversation/ThreadMarker";
 import { I18nProvider } from "../I18nProvider";
+import "../globals.css";
 import { Avatar, IconButton } from "./kit";
 import { Button } from "./primitives";
 

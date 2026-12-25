@@ -9,6 +9,7 @@ import {
   waitTime,
 } from "../conversation/ConversationRow";
 import { I18nProvider } from "../I18nProvider";
+import "../globals.css";
 
 type Locale = "en" | "ar";
 const now = Date.parse("2026-10-17T16:00:00Z");
