@@ -7,6 +7,7 @@ export const englishShellMessages = {
   "shell.view.overview": "Overview",
   "shell.view.deliveries": "Messages",
   "shell.view.cases": "Cases",
+  "shell.feature.off": "Changes are switched off for this workspace. What is already set up keeps working.",
   "shell.view.reports": "Reports",
   "shell.view.connections": "Numbers",
   "shell.view.groups": "Groups",

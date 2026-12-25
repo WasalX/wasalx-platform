@@ -5,6 +5,7 @@ export const englishOperatorMessages = {
   "operator.navigation.console": "Console",
   "operator.navigation.costs": "Costs",
   "operator.navigation.reviews": "Reviews",
+  "operator.navigation.settings": "Settings",
   "operator.account.open": "Account",
   "operator.account.signOut": "Sign out",
   "operator.summary.attention": "Need attention",

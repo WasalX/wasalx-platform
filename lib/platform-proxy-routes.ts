@@ -1,6 +1,8 @@
 export function allowedPlatformProxyRoute(method: string, path: string) {
   const routes: Record<string, RegExp[]> = {
     GET: [
+      /^settings\/(?:features|meta-apps)$/u,
+      /^settings\/features\/[a-z0-9._-]{1,128}\/(?:workspaces|history)$/u,
       /^operations\/tenants\/[0-9a-f-]{36}\/connections\/[0-9a-f-]{36}\/meta-routing-review$/iu,
       /^operations\/tenants\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/meta\/account-transitions(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/review)?$/iu,
       /^meta-deletion$/u,
@@ -36,6 +38,9 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/finance-retention$/iu,
     ],
     PUT: [
+      /^settings\/features\/[a-z0-9._-]{1,128}$/u,
+      /^settings\/features\/[a-z0-9._-]{1,128}\/workspaces\/[0-9a-f-]{36}$/iu,
+      /^settings\/meta-apps\/[0-9]{5,32}$/u,
       /^metering\/tenants\/[0-9a-f-]{36}\/quotas\/[A-Z_]+$/u,
     ],
     PATCH: [/^waha-workers\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/mode$/u],
