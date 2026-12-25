@@ -215,6 +215,13 @@ export function BotAutomation({
   const [tab, setTab] = useState<Tab>("flows");
   const [botId, setBotId] = useState<string | null>(null);
   const [chosenId, setSelectedId] = useState<string | null>(null);
+  const [editor, setEditor] = useState<{
+    sourceId?: string;
+    definition: BotFlowDefinition;
+    presentation: WorkflowPresentation;
+    storageKey: string;
+    initialSnapshot: string;
+  } | null>(null);
   useEffect(() => {
     let active = true;
     const restoreTab = (event?: PopStateEvent) => {
@@ -301,13 +308,6 @@ export function BotAutomation({
     events: Row[];
     error: boolean;
   }>({ executionId: "", events: [], error: false });
-  const [editor, setEditor] = useState<{
-    sourceId?: string;
-    definition: BotFlowDefinition;
-    presentation: WorkflowPresentation;
-    storageKey: string;
-    initialSnapshot: string;
-  } | null>(null);
   const editorReturnFocus = useRef<HTMLElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [activationTarget, setActivationTarget] = useState<Row | null>(null);
