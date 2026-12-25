@@ -41,7 +41,8 @@ COPY scripts/deploy-image-package.sh /tmp/deploy-image-package.sh
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
     sh /tmp/deploy-image-package.sh @wasalx/control-api /control-api @wasalx/observability @wasalx/core
-RUN cp -R services/control-api/dist /control-api/dist && cp -R services/control-api/migrations /control-api/migrations && cp -R release /control-api/release
+RUN cp -R services/control-api/dist /control-api/dist && cp -R services/control-api/migrations /control-api/migrations && cp -R release /control-api/release \
+    && mkdir -p /control-api/assets && cp -R services/control-api/assets/. /control-api/assets/
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS runtime
 COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh

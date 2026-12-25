@@ -269,6 +269,7 @@ resource "helm_release" "control_plane" {
         redisImage              = var.tenant_provisioning.redis_image
         memcachedImage          = var.tenant_provisioning.memcached_image
         zammadImages            = var.tenant_provisioning.zammad_images
+        regions                 = var.tenant_provisioning.regions
         backupSchedule          = var.tenant_provisioning.backup_schedule
         allowedEgressCidrs      = var.tenant_provisioning.controller_egress_cidrs
         admissionPolicy         = { enabled = true }

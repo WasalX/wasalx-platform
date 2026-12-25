@@ -1,0 +1,499 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  BillingController,
+  PlatformBillingController,
+  billingInvoiceCsv,
+} from "../services/control-api/dist/billing.controller.js";
+import { PermissionGuard } from "../services/control-api/dist/permission.guard.js";
+import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
+import {
+  parseBillingPayment,
+  parseBillingPlan,
+  parseBillingProfile,
+  parseBillingSettings,
+} from "../packages/core/src/billing.ts";
+import { isProductFeature } from "../packages/core/dist/product-features.js";
+import {
+  issuedDocument,
+  taxQrContent,
+} from "../services/control-api/dist/billing-document.js";
+import { eInvoiceXml } from "../services/control-api/dist/billing-einvoice.js";
+import { billingPdf } from "../services/control-api/dist/billing-pdf.js";
+import { fixtureBillingInvoices } from "../lib/fixture-billing.ts";
+import { allowedPlatformProxyRoute } from "../lib/platform-proxy-routes.ts";
+
+const tenant = "41000000-0000-4000-8000-000000000001",
+  plan = "41000000-0000-4000-8000-000000000002",
+  invoice = "41000000-0000-4000-8000-000000000003";
+const request = {
+  id: "billing-test",
+  principal: { tenantId: tenant, userId: "billing-user", role: "tenant_owner" },
+  platformOperator: { subject: "billing-operator" },
+};
+const planInput = {
+  planId: null,
+  expectedRevision: 0,
+  key: "starter",
+  position: 0,
+  state: "ACTIVE",
+  selfService: true,
+  nameEn: "Starter",
+  nameAr: "البداية",
+  descriptionEn: "",
+  descriptionAr: "",
+  currency: "SAR",
+  priceMinor: 19_900,
+  interval: "MONTH",
+  trialDays: 14,
+  limits: [{ key: "NUMBERS", value: 1, enforcement: "BLOCK" }],
+  features: [{ key: "reports", included: false }],
+};
+const payment = {
+  amountMinor: 100,
+  method: "BANK_TRANSFER",
+  reference: "TR-1",
+  receivedOn: "2026-10-05",
+  expectedRevision: 1,
+};
+const address = {
+  street: "Example Street",
+  buildingNumber: "1234",
+  district: "Al Olaya",
+  city: "Riyadh",
+  postalCode: "12345",
+  country: "SA",
+};
+const profile = {
+  legalName: "Example",
+  taxNumber: "",
+  registrationNumber: "1010000000",
+  address,
+  billingEmail: "accounts@example.test",
+  expectedRevision: 0,
+};
+const settings = {
+  sellerName: "",
+  sellerTaxNumber: "",
+  sellerRegistrationNumber: "",
+  sellerAddress: {
+    street: "",
+    buildingNumber: "",
+    district: "",
+    city: "",
+    postalCode: "",
+    country: "SA",
+  },
+  paymentInstructionsEn: "",
+  paymentInstructionsAr: "",
+  taxBasisPoints: 0,
+  abroadTaxTreatment: "STANDARD",
+  outOfScopeReasonEn: "Synthetic reason",
+  outOfScopeReasonAr: "سبب",
+  sarPerUsd: 3.75,
+  paymentDueDays: 14,
+  recordRetentionYears: 10,
+  invoicePrefix: "INV-",
+  paymentProvider: "MANUAL",
+  expectedVersion: 1,
+};
+
+test("only an owner changes billing, and support roles never read it", () => {
+  const guard = new PermissionGuard(new Reflector());
+  const allowed = {
+    overview: ["tenant_owner", "tenant_admin", "auditor"],
+    invoices: ["tenant_owner", "tenant_admin", "auditor"],
+    export: ["tenant_owner", "tenant_admin", "auditor"],
+    pdf: ["tenant_owner", "tenant_admin", "auditor"],
+    choosePlan: ["tenant_owner"],
+    cancel: ["tenant_owner"],
+    saveProfile: ["tenant_owner"],
+  };
+  for (const [method, roles] of Object.entries(allowed))
+    for (const role of [
+      "tenant_owner",
+      "tenant_admin",
+      "auditor",
+      "supervisor",
+      "agent",
+    ]) {
+      const context = {
+        getHandler: () => BillingController.prototype[method],
+        getClass: () => BillingController,
+        switchToHttp: () => ({ getRequest: () => ({ principal: { role } }) }),
+      };
+      if (roles.includes(role))
+        assert.equal(guard.canActivate(context), true, `${method} ${role}`);
+      else
+        assert.throws(
+          () => guard.canActivate(context),
+          (error) => error.getStatus() === 403,
+          `${method} ${role}`,
+        );
+    }
+  assert.equal(
+    Reflect.getMetadata("wasalx:platform-operator", PlatformBillingController),
+    true,
+  );
+});
+
+test("billing input takes exactly the known fields and safe amounts", () => {
+  assert.equal(
+    parseBillingPlan(planInput, isProductFeature).priceMinor,
+    19_900,
+  );
+  for (const change of [
+    { priceMinor: 1.5 },
+    { priceMinor: -1 },
+    { currency: "XXX" },
+    { key: "Bad Key" },
+    { tenantId: tenant },
+    { nameAr: " " },
+    { limits: [planInput.limits[0], planInput.limits[0]] },
+    { limits: [{ key: "NUMBERS", value: "1", enforcement: "BLOCK" }] },
+    { features: [{ key: "unknown", included: true }] },
+    { features: [planInput.features[0], planInput.features[0]] },
+  ])
+    assert.throws(
+      () => parseBillingPlan({ ...planInput, ...change }, isProductFeature),
+      JSON.stringify(change),
+    );
+  assert.equal(parseBillingPayment(payment).amountMinor, 100);
+  for (const change of [
+    { amountMinor: 0 },
+    { receivedOn: "2026-02-30" },
+    { method: "CRYPTO" },
+    { expectedRevision: 0 },
+  ])
+    assert.throws(
+      () => parseBillingPayment({ ...payment, ...change }),
+      JSON.stringify(change),
+    );
+  assert.deepEqual(parseBillingProfile(profile).address, address);
+  // Outside Saudi Arabia the parts of a national address are not asked for.
+  assert.ok(
+    parseBillingProfile({
+      ...profile,
+      registrationNumber: "",
+      address: {
+        ...address,
+        buildingNumber: "",
+        district: "",
+        postalCode: "",
+        country: "AE",
+      },
+    }),
+  );
+  for (const change of [
+    { billingEmail: "nobody" },
+    { registrationNumber: "" },
+    { taxNumber: "123" },
+    { address: { ...address, buildingNumber: "12" } },
+    { address: { ...address, district: "" } },
+    { address: { ...address, country: "XX" } },
+    { legalName: "" },
+    { legalName: "a\u0000b" },
+  ])
+    assert.throws(
+      () => parseBillingProfile({ ...profile, ...change }),
+      JSON.stringify(change),
+    );
+  assert.equal(parseBillingSettings(settings).sarPerUsd, 3.75);
+  const seller = {
+    sellerName: "Example Seller",
+    sellerTaxNumber: "310000000000003",
+    sellerRegistrationNumber: "7010000000",
+    sellerAddress: address,
+  };
+  assert.equal(
+    parseBillingSettings({ ...settings, ...seller, taxBasisPoints: 1_500 })
+      .taxBasisPoints,
+    1_500,
+  );
+  for (const change of [
+    { taxBasisPoints: 10_001 },
+    // Tax needs a seller that is registered for it.
+    { taxBasisPoints: 1_500 },
+    { ...seller, sellerAddress: { ...address, country: "AE" } },
+    { sarPerUsd: 0 },
+    { abroadTaxTreatment: "EXEMPT" },
+    { outOfScopeReasonAr: "" },
+    { recordRetentionYears: 5 },
+    { paymentProvider: "UNKNOWN" },
+    { invoicePrefix: "inv/" },
+  ])
+    assert.throws(
+      () => parseBillingSettings({ ...settings, ...change }),
+      JSON.stringify(change),
+    );
+});
+
+test("a plan change uses the signed-in workspace, needs a recent sign-in and is audited", async () => {
+  const calls = [];
+  const database = {
+    withTenant: async (scope, run) => {
+      assert.equal(scope, tenant);
+      return run({
+        query: async (sql, args) => {
+          calls.push({ sql, args });
+          if (sql.includes("choose_billing_plan"))
+            return { rows: [{ result: { subscription: null } }] };
+          return {
+            rows: sql.includes("privileged_reauth_minutes")
+              ? [{ privileged_reauth_minutes: 15 }]
+              : [],
+            rowCount: 1,
+          };
+        },
+      });
+    },
+  };
+  const controller = new BillingController(database);
+  const now = Math.floor(Date.now() / 1000);
+  const signedIn = (authenticatedAt) => ({
+    ...request,
+    principal: {
+      ...request.principal,
+      authenticatedAt,
+      authenticationMethods: ["mfa"],
+    },
+  });
+  const body = { planVersionId: plan, expectedRevision: 0 };
+  assert.throws(
+    () => controller.choosePlan(signedIn(now), { ...body, tenantId: tenant }),
+    (error) => error.getStatus() === 400,
+  );
+  await assert.rejects(
+    () => controller.choosePlan(signedIn(now - 3_600), body),
+    (error) => error.getStatus() === 403,
+  );
+  assert.equal(
+    calls.some(({ sql }) => sql.includes("choose_billing_plan")),
+    false,
+  );
+  await controller.choosePlan(signedIn(now), body);
+  assert.deepEqual(
+    calls.find(({ sql }) => sql.includes("choose_billing_plan")).args,
+    [plan, 0],
+  );
+  assert.equal(
+    calls.find(({ sql }) => sql.includes("INSERT INTO audit_events")).args[2],
+    "billing.plan_changed",
+  );
+});
+
+test("operator commands carry the operator, the workspace and one idempotency key", async () => {
+  const commands = [];
+  const controller = new PlatformBillingController({
+    isConfigured: () => true,
+    command: async (...args) => {
+      commands.push(args);
+      return {};
+    },
+  });
+  await controller.recordPayment(
+    request,
+    "payment-key",
+    tenant,
+    invoice,
+    payment,
+  );
+  assert.deepEqual(commands[0], [
+    {
+      action: "RECORD_PAYMENT",
+      tenantId: tenant,
+      input: { invoiceId: invoice, ...payment },
+      idempotencyKey: "payment-key",
+    },
+    { subject: "billing-operator", requestId: "billing-test" },
+  ]);
+  for (const key of [undefined, "", " padded", "line\nbreak"])
+    assert.throws(
+      () => controller.savePlan(request, key, planInput),
+      (error) => error.getStatus() === 400,
+    );
+  assert.throws(
+    () =>
+      controller.cancel(request, "key", "not-a-tenant", {
+        when: "NOW",
+        expectedRevision: 1,
+      }),
+    (error) => error.getStatus() === 400,
+  );
+  assert.equal(commands.length, 1);
+});
+
+test("billing database failures become bounded errors without private detail", async () => {
+  for (const [code, status] of [
+    ["40001", 409],
+    ["P0002", 404],
+    ["23514", 400],
+    ["XX000", 503],
+  ]) {
+    const controller = new PlatformBillingController({
+      isConfigured: () => true,
+      catalog: async () => {
+        throw Object.assign(new Error("private detail"), { code });
+      },
+    });
+    await assert.rejects(
+      () => controller.catalog(),
+      (error) =>
+        error.getStatus() === status &&
+        !error.message.includes("private detail"),
+    );
+  }
+});
+
+test("the invoice export keeps exact amounts and defuses spreadsheet formulas", () => {
+  const csv = billingInvoiceCsv([
+    {
+      number: "INV-000001",
+      state: "PAID",
+      planNameEn: "=HYPERLINK(1)",
+      currency: "SAR",
+      subtotalMinor: 19_905,
+      taxMinor: 2_986,
+      totalMinor: 22_891,
+      paidMinor: 5,
+      periodStart: "2026-10-01T00:00:00.000Z",
+      periodEnd: "2026-11-01T00:00:00.000Z",
+      issuedAt: "2026-10-01T00:00:00.000Z",
+      dueAt: "2026-10-15T00:00:00.000Z",
+    },
+  ]);
+  assert.ok(csv.startsWith("\uFEFF"));
+  for (const value of ["199.05", "29.86", "228.91", "0.05"])
+    assert.ok(csv.includes(value), value);
+  assert.match(csv, /'=HYPERLINK/u);
+});
+
+test("the console proxy passes only the known billing routes", () => {
+  for (const [method, path] of [
+    ["GET", "billing/catalog"],
+    ["GET", "billing/invoices"],
+    ["GET", `billing/tenants/${tenant}`],
+    ["POST", "billing/plans"],
+    ["POST", "billing/settings"],
+    ["POST", `billing/tenants/${tenant}/subscription`],
+    ["POST", `billing/tenants/${tenant}/cancellation`],
+    ["POST", `billing/tenants/${tenant}/invoices/${invoice}/payments`],
+    ["POST", `billing/tenants/${tenant}/invoices/${invoice}/void`],
+    ["GET", `billing/tenants/${tenant}/invoices/${invoice}/pdf`],
+    ["GET", `billing/tenants/${tenant}/invoices/${invoice}/xml`],
+  ])
+    assert.ok(allowedPlatformProxyRoute(method, path), `${method} ${path}`);
+  for (const [method, path] of [
+    ["POST", "billing/catalog"],
+    ["GET", "billing/plans"],
+    ["DELETE", "billing/plans"],
+    ["GET", "billing/tenants/other"],
+    ["POST", `billing/tenants/${tenant}`],
+  ])
+    assert.ok(!allowedPlatformProxyRoute(method, path), `${method} ${path}`);
+});
+
+const voided = {
+  ...fixtureBillingInvoices()[0],
+  state: "VOID",
+  currency: "USD",
+  sarRate: 3.75,
+  // 21:30 UTC is after midnight in Saudi Arabia, so the document is dated the next day.
+  issuedAt: "2026-07-01T21:30:05.000Z",
+  creditNote: {
+    id: "46000000-0000-4000-8000-000000000001",
+    number: "CN-INV-000004",
+    reason: "Wrong plan <1 & 2>",
+    issuedAt: "2026-07-03T09:00:00.000Z",
+  },
+};
+
+test("the tax QR code states the seller, time and amounts in riyals", () => {
+  const bytes = Buffer.from(
+    taxQrContent(issuedDocument(voided, "invoice")),
+    "base64",
+  );
+  const values = [];
+  for (let at = 0; at < bytes.length; at += 2 + bytes[at + 1]) {
+    assert.equal(bytes[at], values.length + 1);
+    values.push(bytes.subarray(at + 2, at + 2 + bytes[at + 1]).toString());
+  }
+  assert.deepEqual(values, [
+    "Example Seller",
+    "310000000000003",
+    "2026-07-02T00:30:05",
+    "858.19",
+    "111.94",
+  ]);
+});
+
+test("the e-invoice file states both currencies, and a credit note names its invoice and reason", () => {
+  const xml = eInvoiceXml(issuedDocument(voided, "invoice"));
+  for (const part of [
+    '<cbc:InvoiceTypeCode name="0100000">388<',
+    "<cbc:IssueDate>2026-07-02</cbc:IssueDate><cbc:IssueTime>00:30:05<",
+    '<cac:TaxTotal><cbc:TaxAmount currencyID="SAR">111.94</cbc:TaxAmount></cac:TaxTotal>',
+    '<cbc:PayableAmount currencyID="USD">228.85<',
+    '<cbc:ID schemeID="CRN">1010000000<',
+    "<cbc:ActualDeliveryDate>2026-07-01</cbc:ActualDeliveryDate><cbc:LatestDeliveryDate>2026-07-31<",
+  ])
+    assert.ok(xml.includes(part), part);
+  assert.ok(!xml.includes("BillingReference"));
+  const credit = eInvoiceXml(issuedDocument(voided, "credit-note"));
+  for (const part of [
+    '<cbc:InvoiceTypeCode name="0100000">381<',
+    "<cbc:ID>CN-INV-000004</cbc:ID>",
+    "<cac:InvoiceDocumentReference><cbc:ID>INV-000003</cbc:ID>",
+    "<cbc:InstructionNote>Wrong plan &lt;1 &amp; 2&gt;</cbc:InstructionNote>",
+  ])
+    assert.ok(credit.includes(part), part);
+});
+
+test("an invoice without tax gives ZATCA's category and the reason", () => {
+  const untaxed = {
+    ...voided,
+    taxBasisPoints: 0,
+    taxMinor: 0,
+    totalMinor: voided.subtotalMinor,
+    taxReason: { en: "Synthetic reason", ar: "سبب" },
+  };
+  const xml = (taxTreatment) =>
+    eInvoiceXml(issuedDocument({ ...untaxed, taxTreatment }, "invoice"));
+  const zero = xml("ZERO_RATED");
+  for (const part of [
+    'name="0100100">388<',
+    "<cac:TaxCategory><cbc:ID>Z</cbc:ID><cbc:Percent>0.00</cbc:Percent><cbc:TaxExemptionReasonCode>VATEX-SA-33</cbc:TaxExemptionReasonCode><cbc:TaxExemptionReason>سبب | Synthetic reason</cbc:TaxExemptionReason><cac:TaxScheme>",
+    "<cac:ClassifiedTaxCategory><cbc:ID>Z</cbc:ID><cbc:Percent>0.00</cbc:Percent><cac:TaxScheme>",
+  ])
+    assert.ok(zero.includes(part), part);
+  const outside = xml("OUT_OF_SCOPE");
+  for (const part of [
+    'name="0100000">388<',
+    "<cac:TaxCategory><cbc:ID>O</cbc:ID><cbc:TaxExemptionReasonCode>VATEX-SA-OOS<",
+  ])
+    assert.ok(outside.includes(part), part);
+  assert.ok(!outside.includes("cbc:Percent"));
+});
+
+test("PDFs are made for invoices and credit notes, and a missing document is refused", async () => {
+  for (const kind of ["invoice", "credit-note"]) {
+    const pdf = await billingPdf(issuedDocument(voided, kind));
+    assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+    // Only the used letters are embedded; a whole font would make each file far larger.
+    assert.ok(pdf.length < 100_000, String(pdf.length));
+  }
+  const controller = new PlatformBillingController({
+    isConfigured: () => true,
+    invoice: async () => ({ ...voided, creditNote: null, taxBasisPoints: 0 }),
+  });
+  for (const [method, kind, status] of [
+    ["pdf", "credit-note", 404],
+    ["pdf", "receipt", 400],
+    ["xml", "invoice", 409],
+  ])
+    await assert.rejects(
+      () => controller[method](request, {}, tenant, invoice, kind),
+      (error) => error.getStatus() === status,
+      `${method} ${kind}`,
+    );
+});

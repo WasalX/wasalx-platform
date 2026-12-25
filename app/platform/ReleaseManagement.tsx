@@ -80,9 +80,11 @@ const statusOf = (failure: unknown) =>
 /** Where operators write the notes that every workspace reads, and see which versions are installed. */
 export function ReleaseManagement({
   operator,
+  canManage,
   active,
 }: {
   operator: { csrfToken: string };
+  canManage: boolean;
   active: boolean;
 }) {
   const { locale, t } = useI18n();
@@ -436,15 +438,17 @@ export function ReleaseManagement({
             <h2 id="release-notes-title">{t("operator.releases.notes")}</h2>
             <p>{t("operator.releases.help")}</p>
           </div>
-          <button
-            type="button"
-            className={styles.primaryButton}
-            disabled={busy || Boolean(draft)}
-            onClick={() => edit(emptyDraft())}
-          >
-            <MarketingIcon name="plus" />
-            {t("operator.releases.new")}
-          </button>
+          {canManage ? (
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={busy || Boolean(draft)}
+              onClick={() => edit(emptyDraft())}
+            >
+              <MarketingIcon name="plus" />
+              {t("operator.releases.new")}
+            </button>
+          ) : null}
         </div>
         {draft && draft.version === null ? form : null}
         {!releases && busy ? (
@@ -520,43 +524,49 @@ export function ReleaseManagement({
                   <Tag filled hue={published ? "teal" : "gray"}>
                     {t(`operator.releases.state.${release.state}`)}
                   </Tag>
-                  <button
-                    type="button"
-                    className={styles.secondaryButton}
-                    disabled={busy || Boolean(draft)}
-                    aria-label={t("operator.releases.editLabel", { number })}
-                    onClick={() => edit(draftOf(release))}
-                  >
-                    {t("operator.releases.edit")}
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.secondaryButton}
-                    disabled={busy || Boolean(draft)}
-                    aria-label={t(`operator.releases.${toggle}Label`, {
-                      number,
-                    })}
-                    onClick={() =>
-                      setConfirming({ id: release.id, action: toggle })
-                    }
-                  >
-                    {t(`operator.releases.${toggle}`)}
-                  </button>
-                  {published ? null : (
-                    <button
-                      type="button"
-                      className={`${styles.secondaryButton} ${styles.dangerAction}`}
-                      disabled={busy || Boolean(draft)}
-                      aria-label={t("operator.releases.deleteLabel", {
-                        number,
-                      })}
-                      onClick={() =>
-                        setConfirming({ id: release.id, action: "delete" })
-                      }
-                    >
-                      {t("operator.releases.delete")}
-                    </button>
-                  )}
+                  {canManage ? (
+                    <>
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        disabled={busy || Boolean(draft)}
+                        aria-label={t("operator.releases.editLabel", {
+                          number,
+                        })}
+                        onClick={() => edit(draftOf(release))}
+                      >
+                        {t("operator.releases.edit")}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        disabled={busy || Boolean(draft)}
+                        aria-label={t(`operator.releases.${toggle}Label`, {
+                          number,
+                        })}
+                        onClick={() =>
+                          setConfirming({ id: release.id, action: toggle })
+                        }
+                      >
+                        {t(`operator.releases.${toggle}`)}
+                      </button>
+                      {published ? null : (
+                        <button
+                          type="button"
+                          className={`${styles.secondaryButton} ${styles.dangerAction}`}
+                          disabled={busy || Boolean(draft)}
+                          aria-label={t("operator.releases.deleteLabel", {
+                            number,
+                          })}
+                          onClick={() =>
+                            setConfirming({ id: release.id, action: "delete" })
+                          }
+                        >
+                          {t("operator.releases.delete")}
+                        </button>
+                      )}
+                    </>
+                  ) : null}
                 </span>
               </article>
             );

@@ -18,6 +18,7 @@ export const TENANT_VIEW_TITLES: Record<
   routing: ["shell.view.routing", "tenant.description.routing"],
   plugins: ["shell.view.plugins", "tenant.description.plugins"],
   team: ["shell.settings.people", "tenant.description.team"],
+  billing: ["shell.settings.billing", "tenant.description.billing"],
   support: ["shell.settings.support", "tenant.description.support"],
   audit: ["shell.settings.audit", "tenant.description.audit"],
   releases: ["shell.settings.releases", "releases.description"],

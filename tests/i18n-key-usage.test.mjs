@@ -22,6 +22,11 @@ const clientSurfaces = [
   "../app/cases/AssignList.tsx",
   "../app/cases/CaseDetails.tsx",
   "../app/platform/PlatformConsole.tsx",
+  "../app/platform/PlatformDialog.tsx",
+  "../app/platform/OperatorRoles.tsx",
+  "../app/platform/SendingStop.tsx",
+  "../app/platform/WaitingForRole.tsx",
+  "../app/platform/WorkspaceClosing.tsx",
   "../app/platform/ReleaseManagement.tsx",
 ];
 

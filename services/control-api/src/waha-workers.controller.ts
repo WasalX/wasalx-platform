@@ -13,6 +13,7 @@ import { requireOperationKey } from "./idempotent-operation.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
@@ -34,6 +35,7 @@ export class WahaWorkersController {
   }
 
   @Patch(":workerKey/mode")
+  @RequiresPlatform("capacity:manage")
   changeMode(
     @Req() request: PlatformOperatorRequest,
     @Param("workerKey") rawWorkerKey: string,

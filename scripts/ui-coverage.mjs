@@ -1217,12 +1217,22 @@ export function uiCoverage({
     "playwright.application.config.ts",
     read("playwright.application.config.ts"),
   );
-  const declarations = new Map(
-    config.statements
-      .flatMap((statement) => statement.declarationList?.declarations ?? [])
-      .map(({ name, initializer }) => [name.getText(), initializer]),
+  const topLevelDeclarations = (source) =>
+    new Map(
+      source.statements
+        .flatMap((statement) => statement.declarationList?.declarations ?? [])
+        .map(({ name, initializer }) => [name.getText(), initializer]),
+    );
+  const declarations = topLevelDeclarations(config);
+  // The application config imports its roles from the shared permission file.
+  const rolesFile = "packages/core/src/tenant-permissions.ts";
+  const roles = value(
+    declarations.get("tenantRoles") ??
+      topLevelDeclarations(parse(rolesFile, read(rolesFile))).get(
+        "tenantRoles",
+      ),
+    new Map(),
   );
-  const roles = value(declarations.get("tenantRoles"), new Map());
   const options = config.statements.find(ts.isExportAssignment)?.expression
     .arguments?.[0];
   const matches = property(options, "testMatch");

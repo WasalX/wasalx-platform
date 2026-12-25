@@ -25,6 +25,7 @@ const MetaNumberRelease = lazy(async () => ({ default: (await import("./MetaNumb
 // Once the Meta section code is cached its slot no longer suspends, so the number-release slot must announce instead (#325).
 let metaSectionLoaded = false;
 const MetaTemplatePreparation = lazy(async () => { const { MetaTemplatePreparation: loaded } = await import("./MetaTemplatePreparation"); metaSectionLoaded = true; return { default: loaded }; });
+const MessageTemplates = lazy(async () => { const { MessageTemplates: loaded } = await import("./MessageTemplates"); metaSectionLoaded = true; return { default: loaded }; });
 const MetaLegacyMigration = lazy(async () => ({ default: (await import("./MetaLegacyMigration")).MetaLegacyMigration }));
 const MetaCoexistence = lazy(async () => ({ default: (await import("./MetaCoexistence")).MetaCoexistence }));
 const MetaBillingDiagnostics = lazy(async () => ({ default: (await import("./MetaBillingDiagnostics")).MetaBillingDiagnostics }));
@@ -1658,6 +1659,7 @@ export function ConnectionDetail({
                 {official ? (
                   <div className={styles.templates} hidden={tab !== "templates"}>
                     <Suspense fallback={<SectionLoading />}>
+                      {!sessionExpired ? <MessageTemplates key={`${tenantId}:${id}`} connectionId={id} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
                       {!sessionExpired ? <MetaTemplatePreparation connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
                     </Suspense>
                   </div>

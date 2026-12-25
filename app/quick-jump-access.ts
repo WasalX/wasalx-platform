@@ -12,6 +12,7 @@ export type TenantViewId =
   | "cases"
   | "deliveries"
   | "team"
+  | "billing"
   | "support"
   | "audit"
   | "settings"
@@ -50,6 +51,8 @@ export function canAccessTenantView(
       return can(role, "delivery:read");
     case "team":
       return !isPrivateDemo && can(role, "team:read");
+    case "billing":
+      return !isPrivateDemo && can(role, "billing:read");
     case "support":
       return !isPrivateDemo && can(role, "support:read");
     case "audit":

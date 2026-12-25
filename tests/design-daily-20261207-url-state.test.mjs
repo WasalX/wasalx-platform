@@ -14,6 +14,7 @@ import {
   readWindowSearch,
   syncUrlViewParams,
 } from "../app/url-view-state.ts";
+import { AUDIT_AREAS, auditArea } from "../packages/core/src/audit-areas.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -797,7 +798,7 @@ test("Customer email is a Settings section with RBAC, and older section links op
   assert.match(audit, /readUrlQueryParam\(params, "q"\)/u);
   assert.match(
     audit,
-    /syncUrlViewParams\(\{ filter: next \? "all" : null \}, "audit"\)/u,
+    /syncUrlViewParams\(\{\s*filter: next\.routine \? "all" : null,\s*area: [^}]*\}, "audit"\)/u,
   );
   assert.match(
     audit,
@@ -843,7 +844,7 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
     assert.notEqual(englishMessages[key], arabicMessages[key], `Arabic translation for ${key} must be localized`);
   }
 
-  // 2. Transpile and test auditActionCategory and AUDIT_CATEGORY_LABELS directly from app/Audit.tsx.
+  // 2. Transpile and test AUDIT_CATEGORY_LABELS directly from app/Audit.tsx, with the shared area of every action.
   const parsed = ts.createSourceFile(
     "Audit.tsx",
     auditSource,
@@ -858,26 +859,17 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
         (decl) => decl.name.getText(parsed) === "AUDIT_CATEGORY_LABELS",
       ),
   );
-  const categoryFn = parsed.statements.find(
-    (node) =>
-      ts.isFunctionDeclaration(node) &&
-      node.name?.text === "auditActionCategory",
-  );
   assert.ok(labelsStmt, "AUDIT_CATEGORY_LABELS must be defined in Audit.tsx");
-  assert.ok(categoryFn, "auditActionCategory must be defined in Audit.tsx");
 
   const compilerOptions = { target: ts.ScriptTarget.ES2022 };
   const labelsJs = ts.transpileModule(
     labelsStmt.getText(parsed).replace(/^export /u, ""),
     { compilerOptions },
   ).outputText;
-  const categoryJs = ts.transpileModule(
-    categoryFn.getText(parsed).replace(/^export /u, ""),
-    { compilerOptions },
-  ).outputText;
-  const { AUDIT_CATEGORY_LABELS, auditActionCategory } = new Function(
-    `${labelsJs}\n${categoryJs}\nreturn { AUDIT_CATEGORY_LABELS, auditActionCategory };`,
+  const AUDIT_CATEGORY_LABELS = new Function(
+    `${labelsJs}\nreturn AUDIT_CATEGORY_LABELS;`,
   )();
+  assert.deepEqual(Object.keys(AUDIT_CATEGORY_LABELS).sort(), [...AUDIT_AREAS].sort());
 
   for (const [category, key] of Object.entries(AUDIT_CATEGORY_LABELS)) {
     assert.ok(
@@ -912,42 +904,40 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
     "review.resolved": "review",
     "zammad.sync_updated": "workspaceIntegration",
     "audit.exported": "audit",
-    "workspace_email.route_pinned": "workspace",
+    "workspace_email.route_pinned": "workspaceIntegration",
+    "billing.plan_changed": "billing",
     "unknown.updated": "workspace",
     "__proto__.test": "workspace",
     "": "workspace",
   };
   for (const [action, expected] of Object.entries(expectedCategories)) {
     assert.equal(
-      auditActionCategory(action),
+      auditArea(action),
       expected,
       `Expected ${action} to map to ${expected}`,
     );
   }
-  assert.equal(auditActionCategory(null), "workspace");
-  assert.equal(auditActionCategory(undefined), "workspace");
+  assert.equal(auditArea(null), "workspace");
+  assert.equal(auditArea(undefined), "workspace");
 
   // 3. Category filter dropdown, combined filtering, and one-click Clear filters in no-matches Empty state.
   assert.match(
     auditSource,
-    /<label className="filter-select">\s*<span className="sr-only">\{t\("auditLog\.areaLabel"\)\}<\/span>\s*<select value=\{activeCategory\}/u,
+    /<span className="sr-only">\{t\("auditLog\.areaLabel"\)\}<\/span>\s*<select disabled=\{!scopeReady\} value=\{view\.area\}/u,
   );
   assert.match(
     auditSource,
     /<option value="all">\{t\("auditLog\.allAreas"\)\}<\/option>/u,
   );
-  assert.match(auditSource, /availableCategories\.map\(\(category\) =>/u);
+  assert.match(auditSource, /AUDIT_AREAS\.map\(\(area\) =>/u);
+  assert.match(auditSource, /matchesAuditFilter\(row, activeFilter\)/u);
   assert.match(
     auditSource,
-    /activeCategory === "all" \|\| auditActionCategory\(row\.action\) === activeCategory/u,
+    /const clearFilters = \(\) => \{\s*setQuery\(""\);[\s\S]{0,140}loadView\(\{ \.\.\.DEFAULT_VIEW, routine: view\.routine \}, true\);\s*\};/u,
   );
   assert.match(
     auditSource,
-    /const clearFilters = \(\) => \{\s*setQuery\(""\);\s*setCategoryFilter\("all"\);\s*\};/u,
-  );
-  assert.match(
-    auditSource,
-    /action=\{entries\.length && hasActiveFilters \? <Button onClick=\{clearFilters\}>\{t\("common\.actions\.clearFilters"\)\}<\/Button> : undefined\}/u,
+    /action=\{hasActiveFilters \? <Button onClick=\{clearFilters\}>\{t\("common\.actions\.clearFilters"\)\}<\/Button> : undefined\}/u,
   );
 
   // 4. Every row keeps its exact timestamp under a day heading (SSR-safe + localized EN/AR).

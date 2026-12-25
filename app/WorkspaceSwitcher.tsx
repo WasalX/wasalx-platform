@@ -3,6 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 import { formatInitials } from "../lib/i18n/format.ts";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
+import { WorkspaceAvatar } from "./WorkspaceAvatar";
 
 export type WorkspaceOption = {
   id: string;
@@ -68,9 +69,11 @@ export function WorkspaceSwitcher({
       aria-label={t("tenant.workspace.currentIsolated")}
       title={String(tenant.name)}
     >
-      <span className="workspace-avatar" aria-hidden="true">
-        {initialsFor(String(tenant.name))}
-      </span>
+      <WorkspaceAvatar
+        name={String(tenant.name)}
+        accent={String(tenant.accent ?? "")}
+        logo={typeof tenant.logo === "string" ? tenant.logo : null}
+      />
       <span className="workspace-identity">
         <b>{String(tenant.name)}</b>
         <small>

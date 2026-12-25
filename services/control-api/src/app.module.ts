@@ -7,6 +7,9 @@ import { NativeMembershipController, NativeMembershipInternalController } from "
 import { NativeMembershipService } from "./native-membership.service.js";
 import { APP_GUARD } from "@nestjs/core";
 import { AuditController } from "./audit.controller.js";
+import { PlatformAuditController } from "./platform-audit.controller.js";
+import { BillingController, PlatformBillingController } from "./billing.controller.js";
+import { BillingRepository } from "./billing.repository.js";
 import { MetaCostController, PlatformMetaCostController } from "./meta-cost.controller.js";
 import { AuthGuard } from "./auth.guard.js";
 import { AuthService } from "./auth.service.js";
@@ -16,6 +19,7 @@ import { DeliveriesController } from "./deliveries.controller.js";
 import { HealthController } from "./health.controller.js";
 import { GroupsController } from "./groups.controller.js";
 import { PermissionGuard } from "./permission.guard.js";
+import { RateLimitGuard, RateLimitService } from "./rate-limit.js";
 import { RulesController } from "./rules.controller.js";
 import { RuleGovernanceService } from "./rule-governance.service.js";
 import { RuleTestController } from "./rule-test.controller.js";
@@ -37,6 +41,9 @@ import { WahaAdminSecretService } from "./waha-admin-secret.service.js";
 import { WahaAuthorizationClientFactory } from "./waha-authorization.client.js";
 import { WahaAuthorizationController } from "./waha-authorization.controller.js";
 import { WahaAuthorizationService } from "./waha-authorization.service.js";
+import { PlatformOperatorsController } from "./platform-operators.controller.js";
+import { WorkspaceClosureController } from "./workspace-closure.controller.js";
+import { WorkspaceClosureService } from "./workspace-closure.service.js";
 import {
   PlatformOperatorAuthService,
   PlatformOperatorGuard,
@@ -50,12 +57,18 @@ import { MetaCredentialService } from "./meta-credential.service.js";
 import { MetaGroupsClientFactory } from "./meta-groups.client.js";
 import { MetaGroupsController } from "./meta-groups.controller.js";
 import { MetaGroupsService } from "./meta-groups.service.js";
+import { MessageTemplatesController } from "./message-templates.controller.js";
+import { MessageTemplatesService } from "./message-templates.service.js";
 import { MetaRoutingController,PlatformMetaRoutingController,MetaThreadControlController } from "./meta-routing.controller.js";
 import { MetaRoutingService } from "./meta-routing.service.js";
 import { MetaThreadControlService } from "./meta-thread-control.service.js";
 import { PrivacyArtifactService } from "./privacy-artifact.service.js";
 import { PrivacyController } from "./privacy.controller.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
+import { IdentityAccountsService } from "./identity-accounts.service.js";
+import { CompanySignInController, DomainProofService, SignInRouteController } from "./company-sign-in.controller.js";
+import { IdentityProvidersService } from "./identity-providers.service.js";
+import { InvitationAccountController } from "./invitation-account.controller.js";
 import { TenantAdministrationController } from "./tenant-administration.controller.js";
 import { QuarantineController } from "./quarantine.controller.js";
 import {
@@ -90,5 +103,13 @@ import { MetaDeletionCallbackController, MetaDeletionReviewController } from "./
 import { MetaDeletionService } from "./meta-deletion.service.js";
 import { PlatformReleasesController, ReleasesController } from "./releases.controller.js";
 import { MetaCoexistenceController } from "./meta-coexistence.controller.js";
-@Module({controllers:[ReleasesController,PlatformReleasesController,PortalWorkspaceController,NativeRoutingSyncController,MetaDeletionCallbackController,MetaDeletionReviewController,MetaCostController,PlatformMetaCostController,MetaRoutingController,PlatformMetaRoutingController,MetaThreadControlController,MetaCoexistenceController,NativeMembershipController,NativeMembershipInternalController,BotFlowsController,HealthController,TenantHealthController,SessionController,ConnectionsController,WahaAuthorizationController,MetaGroupsController,GroupsController,GroupWorkspaceController,ZammadGroupWorkspaceController,ZammadRoutingCatalogController,RulesController,RuleTestController,CasesController,DeliveriesController,QuarantineController,AuditController,PrivacyController,TenantAdministrationController,TenantSupportAccessController,TenantWahaOutboundSafetyController,ZammadInternalController,ZammadTicketStateController,WebhookIngressController,TenantProvisioningController,PlatformSupportAccessController,WahaWorkersController,PlatformWahaOutboundSafetyController,PlatformOperationsController,PlatformMeteringController,MeteringIngestController],providers:[PortalWorkspaceController,NativeRoutingSyncService,MetaDeletionService,MetaManagedApprovalService,MetaRoutingService,MetaThreadControlService,MetaSignupService,NativeMembershipService,BotFlowsService,RoutingConnectorsConfig,DatabaseService,AuthService,ZammadServiceSecretService,ZammadRoutingCatalogService,ServiceAuthService,TenantDrainService,WebhookSecretService,SecretProvisioningService,SecretCleanupRepository,SecretCleanupService,WahaAdminSecretService,WahaAuthorizationClientFactory,WahaAuthorizationService,MetaCredentialService,MetaGroupsClientFactory,MetaGroupsService,PrivacyArtifactService,RuleTestService,RuleGovernanceService,InvitationTokenService,SupportAccessRepository,SupportAccessService,WahaWorkersService,WahaOutboundSafetyService,PlatformOperatorAuthService,PlatformOperatorGuard,TenantProvisioningRepository,HttpTenantProvisioningDriver,TenantProvisioningWorker,TenantProvisioningService,PlatformOperationsRepository,PlatformOperationsService,MeteringAuthService,MeteringRepository,MeteringService,MeteringReconcilerService,{provide:APP_GUARD,useClass:AuthGuard},{provide:APP_GUARD,useClass:PermissionGuard}]})
+import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
+import { WorkspaceLogoController } from "./workspace-logo.controller.js";
+import { NotificationsController } from "./notifications.controller.js";
+import { NotificationDispatchService } from "./notifications.js";
+import { FeatureGuard } from "./feature.guard.js";
+import { FeaturesController } from "./features.controller.js";
+import { PlatformSettingsController } from "./platform-settings.controller.js";
+import { PlatformSettingsService } from "./platform-settings.service.js";
+@Module({controllers:[ReleasesController,PlatformReleasesController,MessageTemplatesController,WorkspaceLogoController,NotificationsController,PlatformAuditController,FeaturesController,PlatformSettingsController,BillingController,PlatformBillingController,PortalWorkspaceController,NativeRoutingSyncController,MetaDeletionCallbackController,MetaDeletionReviewController,MetaCostController,PlatformMetaCostController,MetaRoutingController,PlatformMetaRoutingController,MetaThreadControlController,MetaCoexistenceController,NativeMembershipController,NativeMembershipInternalController,BotFlowsController,HealthController,TenantHealthController,SessionController,ConnectionsController,WahaAuthorizationController,MetaGroupsController,GroupsController,GroupWorkspaceController,ZammadGroupWorkspaceController,ZammadRoutingCatalogController,RulesController,RuleTestController,CasesController,DeliveriesController,QuarantineController,AuditController,PrivacyController,TenantAdministrationController,InvitationAccountController,CompanySignInController,SignInRouteController,TenantSupportAccessController,TenantWahaOutboundSafetyController,ZammadInternalController,ZammadTicketStateController,WebhookIngressController,TenantProvisioningController,PlatformSupportAccessController,WahaWorkersController,PlatformWahaOutboundSafetyController,PlatformOperationsController,PlatformMeteringController,PlatformOperatorsController,WorkspaceClosureController,MeteringIngestController],providers:[MessageTemplatesService,HelpDeskTimeZoneService,NotificationDispatchService,PlatformSettingsService,PortalWorkspaceController,NativeRoutingSyncService,MetaDeletionService,MetaManagedApprovalService,MetaRoutingService,MetaThreadControlService,MetaSignupService,NativeMembershipService,BotFlowsService,RoutingConnectorsConfig,DatabaseService,AuthService,ZammadServiceSecretService,ZammadRoutingCatalogService,ServiceAuthService,TenantDrainService,WebhookSecretService,SecretProvisioningService,SecretCleanupRepository,SecretCleanupService,WahaAdminSecretService,WahaAuthorizationClientFactory,WahaAuthorizationService,MetaCredentialService,MetaGroupsClientFactory,MetaGroupsService,PrivacyArtifactService,RuleTestService,RuleGovernanceService,InvitationTokenService,IdentityAccountsService,IdentityProvidersService,DomainProofService,SupportAccessRepository,SupportAccessService,WahaWorkersService,WahaOutboundSafetyService,PlatformOperatorAuthService,PlatformOperatorGuard,TenantProvisioningRepository,HttpTenantProvisioningDriver,TenantProvisioningWorker,TenantProvisioningService,PlatformOperationsRepository,BillingRepository,PlatformOperationsService,MeteringAuthService,MeteringRepository,MeteringService,MeteringReconcilerService,WorkspaceClosureService,RateLimitService,{provide:APP_GUARD,useClass:AuthGuard},{provide:APP_GUARD,useClass:RateLimitGuard},{provide:APP_GUARD,useClass:PermissionGuard},{provide:APP_GUARD,useClass:FeatureGuard}]})
 export class AppModule{}

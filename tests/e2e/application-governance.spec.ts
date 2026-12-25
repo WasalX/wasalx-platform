@@ -9,6 +9,7 @@ import { registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
 import { supportScopeJourney } from "./workspace-access.fixture";
 import { registerTeamActionJourneys } from "./team-actions.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
+import { registerStoredAlertJourney } from "./stored-alerts.fixture";
 import {
   installApplicationHooks,
   navigationLink,
@@ -18,6 +19,7 @@ import {
 import { expect, test } from "@playwright/test";
 
 installApplicationHooks();
+if (role === "tenant_admin") registerStoredAlertJourney("en", open);
 registerPrivacySettingsJourneys("en", role);
 registerAuditPagingJourney("en", role);
 

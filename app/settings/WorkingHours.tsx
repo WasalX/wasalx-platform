@@ -78,7 +78,7 @@ type Dialog =
 const HOLIDAYS_SHOWN = 5;
 
 export function WorkingHours(props: SetupScreenProps) {
-  const { locale, t } = useI18n();
+  const { locale, t, timeZone } = useI18n();
   const now = useRelativeClock();
   const { records, state } = useSetupRecords<HoursRow, HoursList>(AREA, props);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -396,6 +396,7 @@ export function WorkingHours(props: SetupScreenProps) {
                   name: "",
                   timezone:
                     (rows.find((item) => item.default) ?? rows[0])?.timezone ??
+                    state.page.timezones.find((zone) => zone === timeZone) ??
                     "UTC",
                   days: NEW_WEEK,
                   holidays: [],

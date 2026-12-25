@@ -19,6 +19,8 @@ export type PortalSession = {
   authenticatedAt?: number;
   authenticationMethods?: string[];
   authenticationContext?: string;
+  /** The company sign-in this session came from. */
+  identityProvider?: string;
   csrfToken: string;
   createdAt: number;
   sessionTimeoutSeconds: number;
@@ -180,7 +182,8 @@ export function safeReturnPath(value: string | null | undefined) {
   try {
     const url = new URL(value, "https://portal.invalid");
     if (url.origin !== "https://portal.invalid") return "/app";
-    if (url.pathname.startsWith("/auth/")) return "/app";
+    // Dot segments can leave a "//host" path, which browsers resolve to another site.
+    if (url.pathname.startsWith("/auth/") || url.pathname.startsWith("//")) return "/app";
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return "/app";

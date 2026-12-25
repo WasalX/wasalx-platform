@@ -5,11 +5,13 @@ import type { Locale } from "../../../lib/i18n/locales.ts";
 import { InvitationShell, type EntryShellCopy } from "../InvitationShell";
 import styles from "../../EntryPage.module.css";
 import { MarketingIcon } from "../../MarketingIcon";
+import { AccountSetup, type AccountSetupCopy, type InvitedAccount } from "./AccountSetup";
 
 type State = "preparing" | "invalid" | "unavailable";
 
 export type InvitationAcceptanceCopy = {
   shell: EntryShellCopy;
+  account: AccountSetupCopy;
   preparingTitle: string;
   preparingDetail: string;
   invalidTitle: string;
@@ -28,6 +30,7 @@ export function InvitationAcceptance({
   copy: InvitationAcceptanceCopy;
 }) {
   const [state, setState] = useState<State>("preparing");
+  const [setup, setSetup] = useState<{ token: string; account: InvitedAccount } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,6 +42,7 @@ export function InvitationAcceptance({
       const requestController = new AbortController();
       controller = requestController;
       setState("preparing");
+      setSetup(null);
       const fragment = new URLSearchParams(window.location.hash.replace(/^#/u, ""));
       const token = fragment.get("token");
       if (!token || !/^[A-Za-z0-9_-]{43}$/u.test(token)) {
@@ -54,8 +58,18 @@ export function InvitationAcceptance({
           credentials: "same-origin",
           signal: requestController.signal,
         });
-        const result = await response.json() as { authorizeUrl?: string };
+        const result = await response.json() as { authorizeUrl?: string; resultUrl?: string; account?: InvitedAccount };
         if (cancelled || current !== generation || requestController.signal.aborted) return;
+        if (response.ok && result.account) {
+          // The one-time value now lives only in this page's memory until the account is created.
+          window.history.replaceState(null, "", window.location.pathname);
+          setSetup({ token, account: result.account });
+          return;
+        }
+        if (response.ok && result.resultUrl) {
+          window.location.replace(result.resultUrl);
+          return;
+        }
         if (!response.ok || !result.authorizeUrl) {
           if (!cancelled && current === generation) setState(response.status === 400 ? "invalid" : "unavailable");
           return;
@@ -74,12 +88,30 @@ export function InvitationAcceptance({
     };
     const handleHashChange = () => void begin();
     // Returning with Back from the identity provider restores this page from the back/forward cache after the one-time value was removed.
-    const handlePageShow = (event: PageTransitionEvent) => { if (event.persisted) setState("invalid"); };
+    const handlePageShow = (event: PageTransitionEvent) => { if (event.persisted) { setSetup(null); setState("invalid"); } };
     window.addEventListener("hashchange", handleHashChange);
     window.addEventListener("pageshow", handlePageShow);
     void begin();
     return () => { cancelled = true; controller?.abort(); window.removeEventListener("hashchange", handleHashChange); window.removeEventListener("pageshow", handlePageShow); };
   }, [locale]);
+
+  if (setup) {
+    return (
+      <InvitationShell locale={locale} copy={copy.shell}>
+        <AccountSetup
+          account={setup.account}
+          copy={copy.account}
+          token={setup.token}
+          onContinue={({ authorizeUrl, resultUrl }) => {
+            if (!authorizeUrl) return window.location.replace(resultUrl!);
+            const url = new URL(authorizeUrl);
+            url.searchParams.set("ui_locales", locale);
+            window.location.assign(url.toString());
+          }}
+        />
+      </InvitationShell>
+    );
+  }
 
   const content = state === "preparing"
     ? {

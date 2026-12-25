@@ -1,0 +1,246 @@
+import {
+  Injectable,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+} from "@nestjs/common";
+import {
+  isNotificationKind,
+  notificationKinds,
+  type NotificationKind,
+  type NotificationParams,
+} from "@wasalx/core/notifications";
+import {
+  recordStructuredLog,
+  safeErrorCode,
+  safeTenantLogId,
+} from "@wasalx/observability";
+import type { PoolClient } from "pg";
+import { DatabaseService } from "./database.service.js";
+import { can, type TenantRole } from "./rbac.js";
+
+export const NOTIFICATION_RETENTION_DAYS = 90;
+const EVENT_BATCH = 100;
+
+/**
+ * Queues an alert inside the caller's tenant transaction, so it exists only if
+ * the change does. Raising the same open key again counts on the same alert.
+ */
+export async function raiseNotification(
+  client: PoolClient,
+  input: { kind: NotificationKind; key: string; params?: NotificationParams },
+) {
+  await client.query("SELECT app.raise_notification($1,$2,$3::jsonb)", [
+    input.kind,
+    input.key,
+    JSON.stringify(input.params ?? {}),
+  ]);
+}
+
+/** Closes an alert because the problem behind it is over. */
+export async function resolveNotification(
+  client: PoolClient,
+  input: { kind: NotificationKind; key: string },
+) {
+  await client.query("SELECT app.resolve_notification($1,$2)", [
+    input.kind,
+    input.key,
+  ]);
+}
+
+export type NotificationChannels = { inApp: boolean; email: boolean };
+
+export function defaultChannels(
+  kind: NotificationKind,
+  role: TenantRole,
+): NotificationChannels {
+  const { emailPermission } = notificationKinds[kind];
+  return {
+    inApp: true,
+    email: emailPermission !== null && can(role, emailPermission),
+  };
+}
+
+type NotificationEvent = {
+  id: string;
+  action: "RAISE" | "RESOLVE";
+  kind: string;
+  dedupe_key: string;
+  params: NotificationParams;
+};
+type Recipient = { userId: string } & NotificationChannels;
+
+/** Turns queued events into one alert per person, and an email where that person wants one. */
+@Injectable()
+export class NotificationDispatchService
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
+  private timer?: ReturnType<typeof setInterval>;
+  private running = false;
+
+  constructor(private readonly database: DatabaseService) {}
+
+  onApplicationBootstrap() {
+    this.timer = setInterval(() => void this.drain(), 5_000);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  async drain() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (const tenantId of await this.database.pendingNotificationTenants()) {
+        try {
+          await this.dispatchTenant(tenantId);
+        } catch (error) {
+          recordStructuredLog("error", "notifications.dispatch_failed", {
+            tenant_id: safeTenantLogId(tenantId),
+            error_code: safeErrorCode(error),
+          });
+        }
+      }
+    } catch (error) {
+      recordStructuredLog("error", "notifications.discovery_failed", {
+        error_code: safeErrorCode(error),
+      });
+    } finally {
+      this.running = false;
+    }
+  }
+
+  async dispatchTenant(tenantId: string) {
+    await this.database.withTenant(tenantId, async (client) => {
+      // One replica at a time per tenant keeps a raise ahead of its resolve.
+      const lock = await client.query<{ locked: boolean }>(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended('notifications:'||$1::uuid::text,0)) AS locked",
+        [tenantId],
+      );
+      if (!lock.rows[0]?.locked) return;
+      await client.query(
+        "DELETE FROM notifications WHERE tenant_id=$1 AND raised_at < now()-make_interval(days=>$2)",
+        [tenantId, NOTIFICATION_RETENTION_DAYS],
+      );
+      const events = (
+        await client.query<NotificationEvent>(
+          "SELECT id,action,kind,dedupe_key,params FROM notification_events WHERE tenant_id=$1 ORDER BY id LIMIT $2",
+          [tenantId, EVENT_BATCH],
+        )
+      ).rows;
+      if (events.length === 0) return;
+      const recipients = await this.loadRecipients(client, tenantId);
+      for (const event of events) {
+        if (!isNotificationKind(event.kind)) {
+          recordStructuredLog("error", "notifications.kind_unknown", {
+            event_kind: event.kind,
+          });
+        } else if (event.action === "RESOLVE") {
+          await client.query(
+            `UPDATE notifications SET resolved_at=now()
+              WHERE tenant_id=$1 AND kind=$2 AND dedupe_key=$3 AND resolved_at IS NULL`,
+            [tenantId, event.kind, event.dedupe_key],
+          );
+        } else {
+          await this.deliver(client, tenantId, event, recipients(event.kind));
+        }
+      }
+      await client.query(
+        "DELETE FROM notification_events WHERE tenant_id=$1 AND id=ANY($2::bigint[])",
+        [tenantId, events.map((event) => event.id)],
+      );
+    });
+  }
+
+  private async loadRecipients(client: PoolClient, tenantId: string) {
+    const members = (
+      await client.query<{ user_id: string; role: TenantRole }>(
+        "SELECT user_id,role FROM tenant_memberships WHERE tenant_id=$1 AND state='ACTIVE'",
+        [tenantId],
+      )
+    ).rows;
+    const saved = new Map(
+      (
+        await client.query<{
+          user_id: string;
+          kind: string;
+          in_app: boolean;
+          email: boolean;
+        }>(
+          "SELECT user_id,kind,in_app,email FROM notification_preferences WHERE tenant_id=$1",
+          [tenantId],
+        )
+      ).rows.map((row) => [
+        `${row.user_id}:${row.kind}`,
+        { inApp: row.in_app, email: row.email },
+      ]),
+    );
+    return (kind: NotificationKind): Recipient[] =>
+      members
+        .filter((member) =>
+          can(member.role, notificationKinds[kind].permission),
+        )
+        .map((member) => ({
+          userId: member.user_id,
+          ...(saved.get(`${member.user_id}:${kind}`) ??
+            defaultChannels(kind, member.role)),
+        }))
+        .filter((recipient) => recipient.inApp || recipient.email);
+  }
+
+  private async deliver(
+    client: PoolClient,
+    tenantId: string,
+    event: NotificationEvent,
+    recipients: Recipient[],
+  ) {
+    if (recipients.length === 0) return;
+    const alerts = (
+      await client.query<{ id: string; user_id: string }>(
+        `INSERT INTO notifications (tenant_id,user_id,kind,dedupe_key,params,in_app)
+         SELECT $1,person.user_id,$2,$3,$4::jsonb,person.in_app
+           FROM unnest($5::uuid[],$6::boolean[]) AS person(user_id,in_app)
+         ON CONFLICT (tenant_id,user_id,kind,dedupe_key) WHERE resolved_at IS NULL
+         DO UPDATE SET params=EXCLUDED.params,in_app=EXCLUDED.in_app,raised_at=now(),read_at=NULL,
+           occurrences=CASE WHEN notifications.read_at IS NULL THEN notifications.occurrences+1 ELSE 1 END
+         RETURNING id,user_id`,
+        [
+          tenantId,
+          event.kind,
+          event.dedupe_key,
+          JSON.stringify(event.params),
+          recipients.map((recipient) => recipient.userId),
+          recipients.map((recipient) => recipient.inApp),
+        ],
+      )
+    ).rows;
+    const wantsEmail = new Set(
+      recipients
+        .filter((recipient) => recipient.email)
+        .map(({ userId }) => userId),
+    );
+    // Two minutes let a short outage end without an email. A problem that keeps
+    // coming back sends one email an hour at most, however often it is resolved.
+    await client.query(
+      `INSERT INTO notification_emails (tenant_id,notification_id,available_at)
+       SELECT alert.tenant_id,alert.id,greatest(now()+interval '2 minutes',(
+                SELECT max(email.created_at)+interval '1 hour'
+                  FROM notification_emails email
+                  JOIN notifications earlier
+                    ON earlier.tenant_id=email.tenant_id AND earlier.id=email.notification_id
+                 WHERE earlier.tenant_id=alert.tenant_id AND earlier.user_id=alert.user_id
+                   AND earlier.kind=alert.kind AND earlier.dedupe_key=alert.dedupe_key
+                   AND email.state<>'CANCELLED'))
+         FROM notifications alert
+        WHERE alert.tenant_id=$1 AND alert.id=ANY($2::uuid[])
+       ON CONFLICT DO NOTHING`,
+      [
+        tenantId,
+        alerts
+          .filter((alert) => wantsEmail.has(alert.user_id))
+          .map((alert) => alert.id),
+      ],
+    );
+  }
+}

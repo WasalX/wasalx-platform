@@ -11,6 +11,7 @@ export type UiErrorCode =
   | "FORBIDDEN"
   | "NOT_FOUND"
   | "CONFLICT"
+  | "PLAN_LIMIT_REACHED"
   | "RATE_LIMITED"
   | "VALIDATION_ERROR"
   | "SERVICE_UNAVAILABLE"
@@ -24,6 +25,7 @@ const errorMessageKeys = {
   FORBIDDEN: "common.errors.forbidden",
   NOT_FOUND: "common.errors.notFound",
   CONFLICT: "common.errors.conflict",
+  PLAN_LIMIT_REACHED: "common.errors.planLimitReached",
   RATE_LIMITED: "common.errors.rateLimited",
   VALIDATION_ERROR: "common.errors.invalid",
   SERVICE_UNAVAILABLE: "common.errors.unavailable",

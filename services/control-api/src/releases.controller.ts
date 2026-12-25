@@ -30,6 +30,7 @@ import { PlatformOperationsService } from "./platform-operations.service.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
@@ -91,6 +92,7 @@ export class PlatformReleasesController {
   }
 
   @Put(":id")
+  @RequiresPlatform("settings:manage")
   save(
     @Req() request: PlatformOperatorRequest,
     @Param("id") id: string,
@@ -110,6 +112,7 @@ export class PlatformReleasesController {
   }
 
   @Post(":id/publish")
+  @RequiresPlatform("settings:manage")
   publish(
     @Req() request: PlatformOperatorRequest,
     @Param("id") id: string,
@@ -119,6 +122,7 @@ export class PlatformReleasesController {
   }
 
   @Post(":id/withdraw")
+  @RequiresPlatform("settings:manage")
   withdraw(
     @Req() request: PlatformOperatorRequest,
     @Param("id") id: string,
@@ -128,6 +132,7 @@ export class PlatformReleasesController {
   }
 
   @Post(":id/delete")
+  @RequiresPlatform("settings:manage")
   remove(
     @Req() request: PlatformOperatorRequest,
     @Param("id") id: string,

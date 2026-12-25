@@ -30,13 +30,16 @@ RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
 FROM dependencies AS build
 COPY services/invitation-mailer ./services/invitation-mailer
 COPY packages/observability ./packages/observability
+COPY packages/core ./packages/core
+COPY lib/domain.ts lib/literal-matcher.ts ./lib/
 COPY tsconfig.json ./tsconfig.json
 RUN pnpm --filter @wasalx/observability build \
+    && pnpm --filter @wasalx/core build \
     && pnpm --filter @wasalx/invitation-mailer build
 COPY scripts/deploy-image-package.sh /tmp/deploy-image-package.sh
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    sh /tmp/deploy-image-package.sh @wasalx/invitation-mailer /invitation-mailer @wasalx/observability
+    sh /tmp/deploy-image-package.sh @wasalx/invitation-mailer /invitation-mailer @wasalx/observability @wasalx/core
 RUN cp -R services/invitation-mailer/dist /invitation-mailer/dist
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS runtime
@@ -50,7 +53,7 @@ ENV NODE_ENV=production
 ENV PORT=8085
 WORKDIR /app
 COPY --from=build --chown=65532:65532 /invitation-mailer/ ./
-RUN node -e "import('@wasalx/observability/node')"
+RUN node -e "Promise.all([import('@wasalx/observability/node'),import('@wasalx/core/notifications')])"
 COPY --chown=65532:65532 services/invitation-mailer/healthcheck.mjs ./
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen

@@ -19,6 +19,8 @@ import {
 } from "../services/control-api/dist/tenant-provisioning.controller.js";
 import {
   TenantProvisioningService,
+  assertConfiguredRegion,
+  configuredDeploymentOptions,
   configuredRelease,
   requestHash,
 } from "../services/control-api/dist/tenant-provisioning.service.js";
@@ -73,6 +75,7 @@ function releaseEnvironment(overrides = {}) {
     ZAMMAD_NGINX_IMAGE: release.images.nginx,
     ZAMMAD_REDIS_IMAGE: release.images.redis,
     ZAMMAD_MEMCACHED_IMAGE: release.images.memcached,
+    WORKSPACE_REGIONS: "sa-riyadh-1,sa-jeddah-1",
     ...overrides,
   };
 }
@@ -94,6 +97,33 @@ function task(overrides = {}) {
     ...overrides,
   };
 }
+
+test("deployment options list exactly what workspace creation accepts", () => {
+  const environment = releaseEnvironment({
+    ZAMMAD_IMAGE_BY_VERSION_JSON: JSON.stringify({ "7.2.3": release.images.zammad, "7.10.0": release.images.zammad }),
+  });
+  const options = configuredDeploymentOptions(environment);
+  assert.deepEqual(options, {
+    zammadVersions: ["7.10.0", "7.2.3"],
+    resourceProfiles: ["small", "medium", "large"],
+    regions: ["sa-riyadh-1", "sa-jeddah-1"],
+  });
+  for (const zammadVersion of options.zammadVersions) configuredRelease(zammadVersion, environment);
+  for (const region of options.regions) assertConfiguredRegion(region, environment);
+  for (const resourceProfile of options.resourceProfiles) {
+    const deployment = { region: options.regions[0], zammadVersion: options.zammadVersions[0], resourceProfile };
+    assert.equal(parseSpec({ ...spec.tenant, owner: spec.owner, deployment }).deployment.resourceProfile, resourceProfile);
+  }
+  assert.throws(() => assertConfiguredRegion("eu-west-1", environment), /region is not supported/);
+  for (const overrides of [
+    { WORKSPACE_REGIONS: undefined },
+    { WORKSPACE_REGIONS: "sa-riyadh-1,sa-riyadh-1" },
+    { WORKSPACE_REGIONS: "SA_Riyadh" },
+    { ZAMMAD_IMAGE_BY_VERSION_JSON: "unconfigured" },
+    { ZAMMAD_IMAGE_BY_VERSION_JSON: "{}" },
+    { ZAMMAD_NGINX_IMAGE: undefined },
+  ]) assert.throws(() => configuredDeploymentOptions(releaseEnvironment(overrides)), JSON.stringify(overrides));
+});
 
 test("reactivation reason uses the same bounded safe confirmation contract", () => {
   assert.equal(parseResumeReason({ reason: " Fresh health verification " }), "Fresh health verification");
@@ -121,6 +151,7 @@ test("platform operator claims require the dedicated role, MFA, and recent authe
       email: "operator@example.test",
       displayName: "Platform Operator",
       authenticatedAt: now - 60,
+      emailVerified: false,
     },
   );
   assert.throws(
@@ -170,7 +201,8 @@ test("platform operator guard rejects tenant-session headers and uses only its d
         return principal;
       },
     },
-    { getAllAndOverride: () => true },
+    { getAllAndOverride: () => true, get: () => undefined },
+    { resolveOperatorRoles: async () => ["viewer"] },
   );
   const withTenantHeader = context({
     authorization: "Bearer platform-token",
@@ -182,9 +214,13 @@ test("platform operator guard rejects tenant-session headers and uses only its d
   );
   assert.equal(authenticated, 0);
 
-  const request = { headers: { authorization: "Bearer platform-token" } };
+  const request = { method: "GET", headers: { authorization: "Bearer platform-token" } };
   assert.equal(await guard.canActivate(context(request.headers, request)), true);
-  assert.equal(request.platformOperator, principal);
+  assert.deepEqual(request.platformOperator, {
+    ...principal,
+    roles: ["viewer"],
+    permissions: ["platform:read"],
+  });
   assert.equal(authenticated, 1);
 });
 
@@ -702,6 +738,9 @@ test("operator service fails closed without the real driver and parses pinned de
     }),
     spec,
   );
+  const invitedOwner = { email: spec.owner.email, displayName: spec.owner.displayName };
+  assert.deepEqual(parseSpec({ ...spec.tenant, owner: invitedOwner, deployment: spec.deployment }).owner, invitedOwner);
+  assert.throws(() => parseSpec({ ...spec.tenant, owner: { ...spec.owner, oidcSubject: "" }, deployment: spec.deployment }), /Owner OIDC subject/);
   assert.throws(
     () => parseSpec({ ...spec.tenant, owner: spec.owner, deployment: { ...spec.deployment, zammadVersion: "latest" } }),
     /pinned semantic Zammad version/,
@@ -745,6 +784,31 @@ test("create snapshots the server release once and replays without consulting a 
     assert.equal(created.requestSha256, requestHash({ action: "CREATE", spec }));
     assert.equal("release" in spec.deployment, false);
     assert.equal(kicks, 1);
+    const invitedSpec = { ...spec, owner: { email: spec.owner.email, displayName: spec.owner.displayName } };
+    const envelope = { tokenHash: "a".repeat(64), ciphertext: Buffer.alloc(128), keyVersion: "v1" };
+    const inviting = (accounts) => new TenantProvisioningService(
+      store({
+        replayCreate: async () => null,
+        create: async (input) => { created = input; return { tenant_id: tenantId, duplicate: false }; },
+      }),
+      { isConfigured: () => true },
+      { isOperational: () => true, kick: () => {} },
+      accounts,
+      { issue: () => envelope },
+    );
+    await inviting({ enabled: true, reserve: async (...owner) => {
+      assert.deepEqual(owner, [spec.owner.email, spec.owner.displayName]);
+      return "reserved-subject";
+    } }).create(invitedSpec, { ...operator, idempotencyKey: "create-invited-owner" });
+    assert.equal(created.ownerInvitation, envelope);
+    assert.equal(created.spec.owner.oidcSubject, "reserved-subject");
+    assert.equal(created.requestSha256, requestHash({ action: "CREATE", spec: invitedSpec }));
+    created = undefined;
+    await assert.rejects(
+      () => inviting({ enabled: false }).create(invitedSpec, operator),
+      (error) => error?.getStatus?.() === 422 && error.getResponse().code === "OWNER_ID_REQUIRED",
+    );
+    assert.equal(created, undefined);
     await assert.rejects(
       () => service.create(
         { ...spec, deployment: { ...spec.deployment, zammadVersion: "7.0.2" } },
@@ -752,6 +816,15 @@ test("create snapshots the server release once and replays without consulting a 
       ),
       (error) => error?.getStatus?.() === 422,
     );
+
+    await assert.rejects(
+      () => service.create(
+        { ...spec, deployment: { ...spec.deployment, region: "eu-west-1" } },
+        { ...operator, idempotencyKey: "create-unsupported-region" },
+      ),
+      (error) => error?.getStatus?.() === 422,
+    );
+    assert.equal(kicks, 1);
 
     for (const name of names) delete process.env[name];
     const replay = { tenant_id: tenantId, duplicate: true };

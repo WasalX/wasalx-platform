@@ -618,6 +618,7 @@ async function runNativeChecks({ directory, evidenceDirectory, runStep, runRunti
   assert.deepEqual(soleGroupProof.source, nativeProof.source);
   assert.deepEqual([...nativeProof.proof].sort(), [
     "native-team-read-write-and-channel-boundaries",
+    "signed-conversation-list-scope-filters-and-cursor",
     "signed-inbox-invalid-cursor-and-limit",
     "signed-inbox-read-reply-and-media-deny-other-teams",
     "article-and-attachment-authorization",
@@ -645,6 +646,7 @@ async function runNativeChecks({ directory, evidenceDirectory, runStep, runRunti
     "native-privileged-expiry-after-lock-retains-true-denials",
     "current-membership-and-assurance-denials",
     "native-backend-health-has-no-operator-content",
+    "workspace-time-zone-reaches-native-setting-and-reports",
     "wasalx-mail-default-reconciliation-preserves-native-contract",
     "wasalx-mail-links-through-native-renderer",
     "native-mailbox-administration-tls",

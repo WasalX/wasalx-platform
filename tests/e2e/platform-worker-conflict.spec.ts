@@ -29,9 +29,13 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
     locale === "ar" ? "rtl" : "ltr",
   );
 
-  const overviewResponse = await page.request.get(overviewPath);
-  expect(overviewResponse.ok()).toBe(true);
-  const overview = (await overviewResponse.json()) as PlatformOverview;
+  // Read through the page: the browser replaces a kept connection that the server has just closed.
+  const overviewRead = await page.evaluate(async (path) => {
+    const response = await fetch(path);
+    return { ok: response.ok, body: await response.json() };
+  }, overviewPath);
+  expect(overviewRead.ok).toBe(true);
+  const overview = overviewRead.body as PlatformOverview;
   let current = overview.workers.find(
     ({ worker_key }) => worker_key === worker,
   )!;
