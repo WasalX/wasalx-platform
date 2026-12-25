@@ -19,6 +19,8 @@ import {
 } from "../services/control-api/dist/tenant-provisioning.controller.js";
 import {
   TenantProvisioningService,
+  assertConfiguredRegion,
+  configuredDeploymentOptions,
   configuredRelease,
   requestHash,
 } from "../services/control-api/dist/tenant-provisioning.service.js";
@@ -73,6 +75,7 @@ function releaseEnvironment(overrides = {}) {
     ZAMMAD_NGINX_IMAGE: release.images.nginx,
     ZAMMAD_REDIS_IMAGE: release.images.redis,
     ZAMMAD_MEMCACHED_IMAGE: release.images.memcached,
+    WORKSPACE_REGIONS: "sa-riyadh-1,sa-jeddah-1",
     ...overrides,
   };
 }
@@ -94,6 +97,33 @@ function task(overrides = {}) {
     ...overrides,
   };
 }
+
+test("deployment options list exactly what workspace creation accepts", () => {
+  const environment = releaseEnvironment({
+    ZAMMAD_IMAGE_BY_VERSION_JSON: JSON.stringify({ "7.2.3": release.images.zammad, "7.10.0": release.images.zammad }),
+  });
+  const options = configuredDeploymentOptions(environment);
+  assert.deepEqual(options, {
+    zammadVersions: ["7.10.0", "7.2.3"],
+    resourceProfiles: ["small", "medium", "large"],
+    regions: ["sa-riyadh-1", "sa-jeddah-1"],
+  });
+  for (const zammadVersion of options.zammadVersions) configuredRelease(zammadVersion, environment);
+  for (const region of options.regions) assertConfiguredRegion(region, environment);
+  for (const resourceProfile of options.resourceProfiles) {
+    const deployment = { region: options.regions[0], zammadVersion: options.zammadVersions[0], resourceProfile };
+    assert.equal(parseSpec({ ...spec.tenant, owner: spec.owner, deployment }).deployment.resourceProfile, resourceProfile);
+  }
+  assert.throws(() => assertConfiguredRegion("eu-west-1", environment), /region is not supported/);
+  for (const overrides of [
+    { WORKSPACE_REGIONS: undefined },
+    { WORKSPACE_REGIONS: "sa-riyadh-1,sa-riyadh-1" },
+    { WORKSPACE_REGIONS: "SA_Riyadh" },
+    { ZAMMAD_IMAGE_BY_VERSION_JSON: "unconfigured" },
+    { ZAMMAD_IMAGE_BY_VERSION_JSON: "{}" },
+    { ZAMMAD_NGINX_IMAGE: undefined },
+  ]) assert.throws(() => configuredDeploymentOptions(releaseEnvironment(overrides)), JSON.stringify(overrides));
+});
 
 test("reactivation reason uses the same bounded safe confirmation contract", () => {
   assert.equal(parseResumeReason({ reason: " Fresh health verification " }), "Fresh health verification");
@@ -752,6 +782,15 @@ test("create snapshots the server release once and replays without consulting a 
       ),
       (error) => error?.getStatus?.() === 422,
     );
+
+    await assert.rejects(
+      () => service.create(
+        { ...spec, deployment: { ...spec.deployment, region: "eu-west-1" } },
+        { ...operator, idempotencyKey: "create-unsupported-region" },
+      ),
+      (error) => error?.getStatus?.() === 422,
+    );
+    assert.equal(kicks, 1);
 
     for (const name of names) delete process.env[name];
     const replay = { tenant_id: tenantId, duplicate: true };

@@ -233,6 +233,8 @@ provisioner:
     redisImage: ""
     memcachedImage: ""
     zammadImages: {}
+    # Regions operators can choose for a new workspace. The first is preselected.
+    regions: [sa-riyadh-1]
     resourceProfiles:
       small: { cpu: "1", memory: 2Gi, storage: 20Gi, replicas: 1 }
       medium: { cpu: "2", memory: 4Gi, storage: 50Gi, replicas: 2 }

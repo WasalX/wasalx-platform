@@ -212,6 +212,10 @@
       "types": "./dist/operator-field-rules.d.ts",
       "default": "./dist/operator-field-rules.js"
     },
+    "./workspace-sizes": {
+      "types": "./dist/workspace-sizes.d.ts",
+      "default": "./dist/workspace-sizes.js"
+    },
     "./feature-flags": {
       "types": "./dist/feature-flags.d.ts",
       "default": "./dist/feature-flags.js"

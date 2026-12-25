@@ -12,6 +12,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/export$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/[0-9a-f-]{36})?$/iu,
       /^tenants\/[0-9a-f-]{36}\/provisioning$/iu,
+      /^tenants\/deployment-options$/u,
       /^waha-workers$/u,
       /^support-access\/[0-9a-f-]{36}$/iu,
       /^support-access\/[0-9a-f-]{36}\/overview$/iu,

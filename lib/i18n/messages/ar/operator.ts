@@ -28,6 +28,8 @@ export const arabicOperatorMessages = {
   "operator.new.emailPlaceholder": "name@company.com",
   "operator.new.next": "التالي",
   "operator.new.back": "رجوع",
+  "operator.new.optionsFailed": "تعذّر تحميل الأحجام والمناطق والإصدارات",
+  "operator.new.optionsFailedHelp": "ما كتبته محفوظ. إذا تكرر ذلك، فتحقق من ضبط إعداد مساحات العمل على الخادم.",
   "operator.workers.inUse": "{used} من {capacity}",
   "operator.workers.full": "ممتلئ",
   "operator.workers.useAgain": "استخدامه مجددًا",

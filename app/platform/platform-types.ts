@@ -1,3 +1,5 @@
+import type { WorkspaceSize } from "../../packages/core/src/workspace-sizes.ts";
+
 export type PlatformOverview = {
   generated_at: string;
   tenant_summary: {
@@ -146,4 +148,11 @@ export type TenantUsage = {
     version: number | string;
     updated_at: string;
   }>;
+};
+
+/** What the server accepts for a new workspace; the first of each is preselected. */
+export type TenantDeploymentOptions = {
+  zammadVersions: string[];
+  resourceProfiles: WorkspaceSize[];
+  regions: string[];
 };

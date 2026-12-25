@@ -1,13 +1,6 @@
 import { delimiter, dirname, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-
-const tenantRoles = [
-  "tenant_owner",
-  "tenant_admin",
-  "supervisor",
-  "agent",
-  "auditor",
-] as const;
+import { tenantRoles } from "./packages/core/src/tenant-permissions.ts";
 
 const configuredRole = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
 if (!(tenantRoles as readonly string[]).includes(configuredRole)) {

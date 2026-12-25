@@ -46,6 +46,7 @@ import { PostgresProviderStore } from "../services/workspace-provider/dist/repos
 import { verifyGroupQuoteProjection, verifyTicketEventTargets } from "../tests/group-quote-postgres.mjs";
 import { verifyGroupParticipantDedup } from "../tests/group-participant-dedup-postgres.mjs";
 import { verifyDirectKeepOpenConstraints } from "../tests/direct-keep-open-postgres.mjs";
+import { verifyTenantRoleConstraints } from "../tests/tenant-roles-postgres.mjs";
 import { verifyTeamNumberValidation } from "../tests/team-numbers-postgres.mjs";
 import { verifyOwnedWorkRestoration } from "../tests/owned-work-restoration-postgres.mjs";
 import { verifyParticipantIdentityProjection } from "../tests/participant-identity-postgres.mjs";
@@ -569,6 +570,7 @@ try{
   assert.deepEqual((await admin.query("SELECT name FROM wasalx_schema_migrations ORDER BY name DESC LIMIT 1")).rows,[
     {name:migrationFiles.at(-1)},
   ]);
+  await verifyTenantRoleConstraints(admin);
   const tenantCreatePrivileges=await admin.query(`SELECT
     has_function_privilege('wasalx_provisioning_client','app.operator_create_tenant(text,text,text,text,integer,jsonb,text,text,text,text,text)','EXECUTE') AS client_wrapper,
     has_function_privilege('wasalx_provisioning_runtime','app.operator_create_tenant(text,text,text,text,integer,jsonb,text,text,text,text,text)','EXECUTE') AS runtime_wrapper,

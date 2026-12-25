@@ -416,7 +416,11 @@ test("operator states, provisioning choices, metering totals, and session recove
   const danger = componentSource.indexOf('["FAILED", "UNHEALTHY", "REVOKED", "DENIED", "NEEDS_ATTENTION"]');
   const success = componentSource.indexOf('["HEALTHY", "ACTIVE", "WORKING", "COMPLETE", "APPROVED"]');
   assert.ok(danger > 0 && danger < success, "UNHEALTHY must be classified before HEALTHY");
-  assert.match(componentSource, /<select dir="ltr" name="zammadVersion" defaultValue="7\.2\.3">/u);
+  // Versions, sizes and regions come from the server, never from the form.
+  assert.match(componentSource, /"tenants\/deployment-options"/u);
+  assert.doesNotMatch(componentSource, /sa-riyadh-1|<option value="(?:\d+\.\d+\.\d+|small)"/u);
+  assert.equal(allowedPlatformProxyRoute("GET", "tenants/deployment-options"), true);
+  assert.equal(allowedPlatformProxyRoute("POST", "tenants/deployment-options"), false);
   assert.doesNotMatch(componentSource, /defaultValue="7\.0\.1"/u);
   assert.match(componentSource, /const estimatedByCurrency = new Map<string, number>\(\)/u);
   assert.match(componentSource, /\[\.\.\.estimatedByCurrency\]\.map/u);
@@ -436,7 +440,7 @@ test("operator states, provisioning choices, metering totals, and session recove
   assert.match(componentSource, /name="name" required minLength=\{2\} maxLength=\{120\}/u);
   assert.match(componentSource, /name="displayName" required maxLength=\{120\}/u);
   assert.match(componentSource, /name="email" required type="email" maxLength=\{320\}/u);
-  assert.match(componentSource, /name="region" required maxLength=\{63\} pattern=\{"\[a-z0-9\]/u);
+  assert.match(componentSource, /name="region" required disabled=\{!deployment\}/u);
   assert.match(recoveryMigrationSource, /'allowed_actions',allowed_actions/u);
   assert.match(recoveryMigrationSource, /p\.status IN \('FAILED','FAILED_RETRYABLE'\)[\s\S]*jsonb_build_array\('RETRY'\)/u);
   assert.match(recoveryMigrationSource, /t\.state='ACTIVE' AND p\.status='COMPLETE' AND z\.state='WORKING'[\s\S]*jsonb_build_array\('SUSPEND'\)/u);

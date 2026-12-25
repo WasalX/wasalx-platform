@@ -28,6 +28,8 @@ export const englishOperatorMessages = {
   "operator.new.emailPlaceholder": "name@company.com",
   "operator.new.next": "Next",
   "operator.new.back": "Back",
+  "operator.new.optionsFailed": "Sizes, regions and versions could not be loaded",
+  "operator.new.optionsFailedHelp": "What you typed is kept. If this keeps happening, check that workspace setup is configured on the server.",
   "operator.workers.inUse": "{used} of {capacity}",
   "operator.workers.full": "Full",
   "operator.workers.useAgain": "Use again",

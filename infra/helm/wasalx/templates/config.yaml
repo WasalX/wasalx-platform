@@ -151,6 +151,7 @@ data:
   ZAMMAD_REDIS_IMAGE: {{ required "provisioner.controller.redisImage is required" .Values.provisioner.controller.redisImage | quote }}
   ZAMMAD_MEMCACHED_IMAGE: {{ required "provisioner.controller.memcachedImage is required" .Values.provisioner.controller.memcachedImage | quote }}
   ZAMMAD_IMAGE_BY_VERSION_JSON: {{ toJson .Values.provisioner.controller.zammadImages | quote }}
+  WORKSPACE_REGIONS: {{ join "," .Values.provisioner.controller.regions | quote }}
 {{- end }}
 {{- if ne .Values.deploymentProfile "assisted-alpha" }}
 ---

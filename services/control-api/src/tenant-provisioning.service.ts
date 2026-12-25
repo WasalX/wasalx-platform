@@ -1,3 +1,4 @@
+import { workspaceSizes } from "@wasalx/core/workspace-sizes";
 import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import {
   ConflictException,
@@ -11,6 +12,7 @@ import { HttpTenantProvisioningDriver } from "./tenant-provisioning.driver.js";
 import { TenantProvisioningRepository } from "./tenant-provisioning.repository.js";
 import type {
   PlatformOperatorPrincipal,
+  TenantDeploymentOptions,
   TenantProvisioningCreateSpec,
   TenantProvisioningRelease,
   TenantProvisioningSpec,
@@ -31,6 +33,14 @@ export class TenantProvisioningService {
     private readonly worker: TenantProvisioningWorker,
   ) {}
 
+  deploymentOptions(): TenantDeploymentOptions {
+    try {
+      return configuredDeploymentOptions();
+    } catch {
+      throw new ServiceUnavailableException("Workspace deployment options are not configured");
+    }
+  }
+
   async create(spec: TenantProvisioningCreateSpec, input: OperatorCall) {
     this.assertDatabase();
     try {
@@ -38,6 +48,7 @@ export class TenantProvisioningService {
       const replay = await this.repository.replayCreate({ ...input, requestSha256 });
       if (replay) return replay;
       this.assertOperational();
+      assertConfiguredRegion(spec.deployment.region);
       const persistedSpec: TenantProvisioningSpec = {
         ...spec,
         deployment: {
@@ -139,20 +150,60 @@ export class TenantProvisioningService {
   }
 }
 
-export function configuredRelease(
-  zammadVersion: string,
+export function configuredDeploymentOptions(
   environment: NodeJS.ProcessEnv = process.env,
-): TenantProvisioningRelease {
+): TenantDeploymentOptions {
+  const zammadVersions = Object.keys(configuredZammadImages(environment))
+    .sort((left, right) => right.localeCompare(left, "en", { numeric: true }));
+  // Checks the whole release, so an incomplete one is never offered.
+  for (const version of zammadVersions) configuredRelease(version, environment);
+  if (!zammadVersions.length) throw new Error("The tenant runtime release configuration is incomplete");
+  return {
+    zammadVersions,
+    resourceProfiles: [...workspaceSizes],
+    regions: configuredRegions(environment),
+  };
+}
+
+export function assertConfiguredRegion(
+  region: string,
+  environment: NodeJS.ProcessEnv = process.env,
+) {
+  if (!configuredRegions(environment).includes(region)) {
+    throw new UnprocessableEntityException("The requested region is not supported");
+  }
+}
+
+function configuredRegions(environment: NodeJS.ProcessEnv) {
+  const regions = requiredReleaseValue(environment, "WORKSPACE_REGIONS").split(",");
+  if (
+    new Set(regions).size !== regions.length ||
+    regions.some((region) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(region))
+  ) {
+    throw new Error("The workspace region configuration is invalid");
+  }
+  return regions;
+}
+
+function configuredZammadImages(environment: NodeJS.ProcessEnv): Record<string, unknown> {
   let imagesByVersion: unknown;
   try { imagesByVersion = JSON.parse(requiredReleaseValue(environment, "ZAMMAD_IMAGE_BY_VERSION_JSON")); }
   catch { throw new Error("The tenant runtime release configuration is invalid"); }
   if (!imagesByVersion || typeof imagesByVersion !== "object" || Array.isArray(imagesByVersion)) {
     throw new Error("The tenant runtime release configuration is invalid");
   }
+  return imagesByVersion as Record<string, unknown>;
+}
+
+export function configuredRelease(
+  zammadVersion: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): TenantProvisioningRelease {
+  const imagesByVersion = configuredZammadImages(environment);
   if (!Object.hasOwn(imagesByVersion, zammadVersion)) {
     throw new UnprocessableEntityException("The requested Zammad version is not supported");
   }
-  const zammad = (imagesByVersion as Record<string, unknown>)[zammadVersion];
+  const zammad = imagesByVersion[zammadVersion];
   const release = {
     packageVersion: requiredReleaseValue(environment, "WASALX_ZAMMAD_PACKAGE_VERSION"),
     packageSha256: requiredReleaseValue(environment, "WASALX_ZAMMAD_PACKAGE_SHA256").toLowerCase(),

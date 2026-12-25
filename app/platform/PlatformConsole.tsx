@@ -15,7 +15,7 @@ import { MetaTransitionOperator } from "./MetaTransitionOperator";
 import { platformRequest } from "../../lib/platform-client";
 import { PlatformMetaCosts } from "./MetaCostManagement";
 import styles from "./PlatformConsole.module.css";
-import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
+import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantDeploymentOptions, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
 
 import { META_ROUTING_ROLES, type MetaRoutingOperatorDto, type MetaRoutingReviewBody, type MetaRoutingReviewResult, type MetaRoutingRole } from "../../lib/meta-routing-contract";
 import { validMetaRoutingAssetId, validMetaRoutingReviewEvidence } from "../../lib/meta-routing-input";
@@ -485,7 +485,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       {supportInspection ? <SupportInspectionDrawer inspection={supportInspection} busy={busy} feedback={feedback} close={() => setSupportInspection(null)} cancel={() => cancelSupport(supportInspection.request)} /> : null}
       {modal?.kind === "meta-routing" ? <MetaRoutingReviewDialog key={`${modal.tenant.tenant_id}:${operator.csrfToken}`} tenant={modal.tenant} operator={operator} close={() => setModal(null)} /> : null}
       {modal?.kind === "meta-transition" ? <MetaTransitionOperator key={`${operator.recoveryScope}:${operator.csrfToken}:${modal.tenant.tenant_id}`} tenantId={modal.tenant.tenant_id} tenantName={modal.tenant.name} recoveryScope={operator.recoveryScope} request={(path, options) => platformRequest(operator, path, options)} close={() => setModal(null)} /> : null}
-      {modal?.kind === "workspace" ? <WorkspaceDialog busy={busy} feedback={feedback} close={() => setModal(null)} submit={(body) => mutate("tenants", body)} /> : null}
+      {modal?.kind === "workspace" ? <WorkspaceDialog operator={operator} busy={busy} feedback={feedback} close={() => setModal(null)} submit={(body) => mutate("tenants", body)} /> : null}
       {modal?.kind === "support" ? <SupportDialog busy={busy} feedback={feedback} tenants={tenants.items} tenantId={modal.tenantId} close={() => setModal(null)} submit={(body) => mutate("support-access", body)} /> : null}
       {modal?.kind === "suspend" ? <SuspendDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/suspend`, body)} /> : null}
       {modal?.kind === "resume" ? <ResumeDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/resume`, body)} /> : null}
@@ -758,8 +758,11 @@ function Status({ value, label }: { value: string; label?: string }) {
   return <Tag filled hue={state === "danger" ? "coral" : "amber"} icon={state === "danger" ? "alert" : "clock"}>{text}</Tag>;
 }
 
-function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
+function WorkspaceDialog({ busy, close, submit, feedback, operator }: DialogProps & { operator: Operator }) {
   const { locale, t } = useI18n();
+  const [options, setOptions] = useState<TenantDeploymentOptions | "loading" | "failed">("loading");
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
+  const deployment = typeof options === "object" ? options : undefined;
   const [step, setStep] = useState<1 | 2>(1);
   const firstField = useRef<HTMLInputElement>(null);
   const secondField = useRef<HTMLInputElement>(null);
@@ -777,6 +780,13 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
   useEffect(() => {
     if (moved.current) (step === 1 ? firstField : secondField).current?.focus();
   }, [step]);
+  useEffect(() => {
+    const controller = new AbortController();
+    platformRequest<TenantDeploymentOptions>(operator, "tenants/deployment-options", { signal: controller.signal })
+      .then((next) => { if (!controller.signal.aborted) setOptions(next); })
+      .catch(() => { if (!controller.signal.aborted) setOptions("failed"); });
+    return () => controller.abort();
+  }, [operator, optionsAttempt]);
   // The second step stays disabled until the first is valid, so the browser never blocks on a hidden field.
   return <Dialog title={t("platform.dialog.workspace.title")} feedback={feedback} busy={busy} close={close}>{() => <form onSubmit={onSubmit}>
     <p className={styles.dialogStep} role="status">{t("operator.new.step", { step: formatNumber(step, locale), total: formatNumber(2, locale) })}</p>
@@ -790,12 +800,13 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
       <legend className="wx-visually-hidden">{t("operator.workspace.setup")}</legend>
       <label className={styles.wide}>{t("platform.form.slug")}<input ref={secondField} dir="ltr" name="slug" required pattern={"[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"} placeholder={t("platform.form.slugPlaceholder")} /></label>
       <label className={styles.wide}>{t("platform.form.ownerOidc")}<input dir="ltr" name="oidcSubject" required maxLength={255} /></label>
-      <label>{t("platform.form.resourceProfile")}<select name="resourceProfile" defaultValue="small"><option value="small">{t("platform.resource.small")}</option><option value="medium">{t("platform.resource.medium")}</option><option value="large">{t("platform.resource.large")}</option></select></label>
-      <label>{t("platform.form.region")}<input dir="ltr" name="region" required maxLength={63} pattern={"[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"} defaultValue="sa-riyadh-1" /></label>
-      <label>{t("platform.form.zammadVersion")}<select dir="ltr" name="zammadVersion" defaultValue="7.2.3"><option value="7.2.3">7.2.3</option></select></label>
+      <label>{t("platform.form.resourceProfile")}<select name="resourceProfile" required disabled={!deployment}>{deployment?.resourceProfiles.map((size) => <option key={size} value={size}>{t(`platform.resource.${size}`)}</option>)}</select></label>
+      <label>{t("platform.form.region")}<select dir="ltr" name="region" required disabled={!deployment}>{deployment?.regions.map((region) => <option key={region} value={region}>{region}</option>)}</select></label>
+      <label>{t("platform.form.zammadVersion")}<select dir="ltr" name="zammadVersion" required disabled={!deployment}>{deployment?.zammadVersions.map((version) => <option key={version} value={version}>{version}</option>)}</select></label>
       <label>{t("platform.form.retentionDays")}<input name="retentionDays" required type="number" min={1} max={3650} defaultValue={90} /></label>
     </fieldset>
-    <footer className={`${styles.dialogActions} ${styles.wideActions}`}>{step === 2 ? <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => goTo(1)}>{t("operator.new.back")}</button> : null}<button type="submit" className={styles.primaryButton} disabled={busy}>{t(busy ? "platform.actions.submitting" : step === 1 ? "operator.new.next" : "platform.actions.startProvisioning")}</button></footer>
+    {step === 2 && options === "failed" ? <div className={styles.warningBox} role="alert"><span aria-hidden="true">!</span><p><b>{t("operator.new.optionsFailed")}</b><small>{t("operator.new.optionsFailedHelp")}</small><button type="button" className={styles.secondaryButton} onClick={() => { setOptions("loading"); setOptionsAttempt((attempt) => attempt + 1); }}>{t("platform.error.retry")}</button></p></div> : null}
+    <footer className={`${styles.dialogActions} ${styles.wideActions}`}>{step === 2 ? <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => goTo(1)}>{t("operator.new.back")}</button> : null}<button type="submit" className={styles.primaryButton} disabled={busy || (step === 2 && !deployment)}>{t(busy ? "platform.actions.submitting" : step === 1 ? "operator.new.next" : "platform.actions.startProvisioning")}</button></footer>
   </form>}</Dialog>;
 }
 
