@@ -29,9 +29,10 @@ LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
 USER 1000:1000
 # Check the Compose readiness shell as the runtime user during the image build.
-RUN /bin/bash -ec '/opt/keycloak/bin/kc.sh --version && /opt/keycloak/bin/kcadm.sh --help >/dev/null'
 # Start the final image's server with both SPIs without persisting the H2 or augmented build files.
 RUN /bin/bash -ec '\
+    /opt/keycloak/bin/kc.sh --version; \
+    /opt/keycloak/bin/kcadm.sh --help >/dev/null; \
     work=$(mktemp -d); pid=; \
     cleanup() { if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf "$work"; }; \
     trap cleanup EXIT; \

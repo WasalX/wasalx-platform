@@ -58,15 +58,14 @@ public final class PublicHttpsClientFactory extends DefaultHttpClientFactory {
             };
           }
         };
-    client.setDnsResolver(
-        host -> {
-          InetAddress[] addresses = dns.resolve(host);
-          if (direct.get() != null
-              && !privateHosts.contains(host.toLowerCase(Locale.ROOT))
-              && !Arrays.stream(addresses).allMatch(PublicHttpsClientFactory::isPublic))
-            throw new UnknownHostException(host + " did not resolve to public addresses");
-          return addresses;
-        });
+    client.setDnsResolver(host -> {
+      InetAddress[] addresses = dns.resolve(host);
+      if (direct.get() != null
+          && !privateHosts.contains(host.toLowerCase(Locale.ROOT))
+          && !Arrays.stream(addresses).allMatch(PublicHttpsClientFactory::isPublic))
+        throw new UnknownHostException(host + " did not resolve to public addresses");
+      return addresses;
+    });
     return new HttpClientBuilder(client);
   }
 
