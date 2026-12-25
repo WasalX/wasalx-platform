@@ -20,6 +20,7 @@ import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import { ScrollRegion } from "../tenant-ui";
 import { FullTicketArticle } from "../TicketInbox";
+import { ArrivalStatus } from "./ArrivalStatus";
 import type { MenuAction } from "./contracts";
 import styles from "./Conversation.module.css";
 import { MessageBubble, MessageText } from "./MessageBubble";
@@ -121,6 +122,7 @@ export const Thread = memo(function Thread({
   const oldest = useRef<{ id: string; height: number; top: number } | null>(
     null,
   );
+  const keepsFocus = useRef(false);
   const newest = articles[0]?.id ?? null;
   const viewer = detail.owners.find(
     (owner) => owner.id === detail.viewer_id,
@@ -128,6 +130,14 @@ export const Thread = memo(function Thread({
   const [away, setAway] = useState(false);
   const [seen, setSeen] = useState(newest);
   const ordered = useMemo(() => [...articles].reverse(), [articles]);
+  const arrivals = useMemo(
+    () =>
+      ordered.map((article) => ({
+        id: article.id,
+        theirs: articleSide(article) === "customer",
+      })),
+    [ordered],
+  );
   const newFrom = firstUnanswered(ordered, detail.waiting_since);
   const entries = useMemo(
     () => threadEntries(ordered, newFrom, locale),
@@ -173,6 +183,14 @@ export const Thread = memo(function Thread({
       oldest.current = null;
     } else if (following.current) element.scrollTop = element.scrollHeight;
   }, [first, newest, pending, end]);
+
+  // The button leaves after the first message is loaded; focus stays in the history.
+  useLayoutEffect(() => {
+    if (canLoadOlder || !keepsFocus.current) return;
+    keepsFocus.current = false;
+    if (document.activeElement === document.body)
+      viewport.current?.focus({ preventScroll: true });
+  }, [canLoadOlder]);
 
   // Photos, a growing reply field and the phone keyboard change the height.
   useEffect(() => {
@@ -314,6 +332,7 @@ export const Thread = memo(function Thread({
 
   return (
     <div className={styles.threadFrame}>
+      <ArrivalStatus messages={arrivals} />
       <ScrollRegion
         aria-label={t("inbox.history")}
         className={styles.thread}
@@ -323,9 +342,16 @@ export const Thread = memo(function Thread({
         <div className={styles.threadContent} ref={content}>
           {canLoadOlder ? (
             <button
+              aria-disabled={loadingOlder || undefined}
               className={styles.older}
-              disabled={loadingOlder}
+              onBlur={(event) => {
+                // Removing the button blurs it too; only a move to another control counts.
+                if (event.relatedTarget) keepsFocus.current = false;
+              }}
               onClick={older}
+              onFocus={() => {
+                keepsFocus.current = true;
+              }}
               type="button"
             >
               {t(loadingOlder ? "conversation.loading" : "inbox.older")}

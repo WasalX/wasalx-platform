@@ -179,3 +179,20 @@ export function parseRecentEmoji(stored: string | null): string[] {
 
 export const withRecentEmoji = (recent: readonly string[], emoji: string) =>
   [emoji, ...recent.filter((item) => item !== emoji)].slice(0, RECENT_LIMIT);
+
+export type Arrival = {
+  id: string;
+  /** Written by the customer or by someone in the group, not by the team. */
+  theirs: boolean;
+};
+
+/** How many of their messages stand after the last known one; none when that one is not in the list. */
+export function arrivedSince(
+  messages: readonly Arrival[],
+  last: string | undefined,
+) {
+  const from = messages.findIndex((message) => message.id === last);
+  return from < 0
+    ? 0
+    : messages.slice(from + 1).filter((message) => message.theirs).length;
+}

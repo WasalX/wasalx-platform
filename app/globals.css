@@ -17,7 +17,7 @@ button:disabled { cursor: wait; opacity: .6; }
 .theme-dark,.theme-light { min-height:100vh; background:var(--bg); color:var(--text); }
 .theme-dark{color-scheme:dark}.theme-light{color-scheme:light}
 .shell-validation-mask{position:fixed;inset:0;z-index:110;display:grid;place-items:center;background:var(--bg);color:var(--text);padding:var(--wx-space-6)}.shell-validation-mask>div{display:flex;width:min(32rem,100%);align-items:center;gap:var(--wx-space-3);border:1px solid var(--border);border-radius:var(--wx-radius-dialog);background:var(--surface);padding:var(--wx-space-4);box-shadow:var(--shadow)}.shell-validation-mask b{flex:1;font-size:var(--wx-font-size-2);line-height:1.5}[data-shell-validation="checking"]>.app-shell,[data-shell-validation="failed"]>.app-shell{visibility:hidden}
-.skip-link { position:fixed; z-index:100; top:8px; inset-inline-start:var(--wx-space-2); transform:translateY(-160%); border-radius:var(--wx-radius-control); background:var(--text); color:var(--bg); padding:var(--wx-space-2) var(--wx-space-3); font-weight:650; }
+.skip-link { position:fixed; z-index:100; top:8px; inset-inline-start:var(--wx-space-2); transform:translateY(-160%); border-radius:var(--wx-radius-control); background:var(--text); color:var(--bg); padding:var(--wx-space-3); font-weight:650; }
 .skip-link:focus { transform:none; }
 .brand-mark { width:25px; height:25px; display:grid; place-items:center; background:linear-gradient(145deg,var(--wx-color-brand-start),var(--wx-color-brand-end)); color:var(--wx-color-on-solid); border-radius:var(--wx-radius-panel); font-weight:750; font-size:var(--wx-font-size-2); box-shadow:inset 0 0 0 1px var(--wx-color-inset); }
 .workspace-switcher { width:100%; border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:var(--wx-radius-panel); padding:var(--wx-space-2); display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:var(--wx-space-2); text-align:start; margin:var(--wx-space-3) 0 var(--wx-space-3); }
@@ -322,6 +322,10 @@ th,td small,.timeline :where(p,small),.audit-note small,.support-layout :where(s
   .switch.on span { border-color: HighlightText; background: HighlightText; }
   .switch:disabled { border-color: GrayText; background: Canvas; }
   .switch:disabled span { border-color: GrayText; background: GrayText; }
+  /* A pressed choice loses its background here, so every one of them takes the system highlight. */
+  button[aria-pressed="true"]:not(#pressed) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  button[aria-pressed="true"]:not(#pressed) * { color: inherit; }
+  button[aria-pressed="true"]:not(#pressed):focus-visible { outline: 2px solid HighlightText; outline-offset: -4px; }
   .switch:focus-visible, .workspace-select summary:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
   .tabs button, .settings-nav:not(.settings-skeleton-nav) button { border-block-end-color: transparent; padding-inline: var(--wx-space-2); }
   .tabs button:not(.active):not([aria-selected="true"]):not([aria-pressed="true"]), .settings-nav:not(.settings-skeleton-nav) button:not(.active):not([aria-selected="true"]) { border-block-end-width: 0; }

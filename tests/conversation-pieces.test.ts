@@ -8,6 +8,7 @@ import type {
   MessageBubbleProps,
 } from "../app/conversation/contracts.ts";
 import {
+  arrivedSince,
   composerKeyAction,
   DELIVERY_ICONS,
   deliveryLabelKey,
@@ -406,5 +407,22 @@ test("the header offers back, details and the heading in both languages", () => 
   assert.match(
     render("ThreadMarker", { kind: "new", children: "New" }),
     /data-kind="new"><span>New/u,
+  );
+});
+
+test("only messages from the other side that came after the last known one are announced", () => {
+  const thread = [
+    { id: "1", theirs: true },
+    { id: "2", theirs: false },
+    { id: "3", theirs: true },
+    { id: "4", theirs: true },
+  ];
+  assert.equal(arrivedSince(thread, "4"), 0);
+  assert.equal(arrivedSince(thread, "1"), 2, "the team's own reply is not news");
+  assert.equal(arrivedSince(thread, undefined), 0, "opening is silent");
+  assert.equal(
+    arrivedSince(thread, "gone"),
+    0,
+    "a jump to an old message is silent",
   );
 });

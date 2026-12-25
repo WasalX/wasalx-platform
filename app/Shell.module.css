@@ -292,6 +292,8 @@
 .tabs a {
   display: flex;
   min-block-size: 2.75rem;
+  min-inline-size: 2.75rem;
+  justify-content: center;
   flex: none;
   align-items: center;
   border-block-end: 2px solid transparent;
@@ -557,6 +559,12 @@
     gap: var(--wx-space-1);
     inset-block-start: var(--wx-space-6);
     inset-inline-end: var(--wx-space-6);
+  }
+
+  /* With large text the three tools stay touch size, so the title keeps its room. */
+  .tools > button,
+  .tools :global(.notification) {
+    inline-size: min(2.75rem, max(44px, 12vw));
   }
 
   .account i {

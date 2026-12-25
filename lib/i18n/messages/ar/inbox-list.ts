@@ -36,6 +36,7 @@ export const arabicInboxListMessages = {
   "inboxList.empty": "لا توجد محادثات بعد",
   "inboxList.emptyWaiting": "لا شيء بالانتظار",
   "inboxList.emptyMine": "لا توجد محادثات مسندة إليك",
+  "inboxList.found": "المحادثات المطابقة: {count}",
   "inboxList.noMatch": "لا توجد نتائج",
   "inboxList.waiting": "بانتظار {time}",
   "inboxList.notSent": "لم تُرسل",
