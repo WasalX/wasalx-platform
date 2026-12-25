@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { Availability, HoursList, TargetList } from "../../lib/hours-contract.ts";
+import type { Availability, HoursList, TargetAlerts, TargetList } from "../../lib/hours-contract.ts";
 import type { SavedReplyList } from "../../lib/saved-replies-contract.ts";
 import type { FieldList, TagList } from "../../lib/tags-contract.ts";
 import type { RatingSettings, ReportSummary, WaitingSummary } from "../../lib/reports-contract.ts";
@@ -7,7 +7,7 @@ import type { ConversationPage } from "../../lib/conversations-contract.ts";
 import type { IdentityStatus } from "../../lib/service-access-contract.ts";
 
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
-type SetupRead = TagList | FieldList | SavedReplyList | HoursList | TargetList | RatingSettings;
+type SetupRead = TagList | FieldList | SavedReplyList | HoursList | TargetList | TargetAlerts | RatingSettings;
 /** What the help desk settings screens read when nothing is set up yet. */
 function setupRead(operation: unknown, input: Record<string, unknown>, can_manage: boolean): SetupRead | null {
   const shape = JSON.stringify(input);
@@ -17,6 +17,7 @@ function setupRead(operation: unknown, input: Record<string, unknown>, can_manag
   if (operation === "SAVED_REPLY_LIST" && shape === '{"limit":100}') return list;
   if (operation === "HOURS_LIST" && shape === '{"limit":100}') return { ...list, timezones: ["UTC"] };
   if (operation === "TARGET_LIST" && (shape === '{"limit":100}' || shape === "{}")) return list;
+  if (operation === "TARGET_ALERTS_SHOW" && shape === "{}") return { warn_minutes: null, missed_team_id: null, missed_team_name: null, version: "0", can_manage };
   if (operation === "RATING_SHOW" && shape === "{}")
     return { enabled: false, question_en: "", question_ar: "", delay_minutes: 0, team_ids: [], version: "a".repeat(64), can_manage };
   return null;

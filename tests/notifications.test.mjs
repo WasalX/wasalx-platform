@@ -51,7 +51,12 @@ test("every alert has text in both languages that uses only declared values", ()
       const { title, body } = notificationText(
         kind,
         locale,
-        { name: "Line", host: "hooks.example.com", date: "2027-01-08" },
+        {
+          name: "Line",
+          host: "hooks.example.com",
+          date: "2027-01-08",
+          ticket: "10042",
+        },
         3,
       );
       assert.ok(title && body);
@@ -89,6 +94,15 @@ test("an alert email carries both languages and escapes names", () => {
     ).actionUrl,
     "https://portal.example.com/app?view=settings&tab=developer",
   );
+  const target = notificationEmail(
+    { ...job, kind: "reply_target.missed", params: { ticket: "10042" } },
+    config.portalOrigin,
+  );
+  assert.equal(
+    target.actionUrl,
+    "https://portal.example.com/app?view=inbox&ticket=10042",
+  );
+  assert.match(target.subject, /^Reply target missed: conversation #10042 · /u);
   assert.throws(
     () =>
       notificationEmail(

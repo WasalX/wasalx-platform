@@ -27,7 +27,7 @@ const READS = new Set(["CONVERSATION_LIST",
   "GROUP_MESSAGES", "GROUP_CONTEXT", "GROUP_PARTICIPANTS", "GROUP_TICKETS", "GROUP_TEAMS", "GROUP_RECEIPT", "GROUP_TICKET_RECEIPT",
   "IDENTITY_STATUS", "IDENTITY_RECEIPT", "TEAM_LIST", "TEAM_SHOW", "TEAM_RECEIPT", "MAILBOX_LIST", "MAILBOX_SHOW", "MAILBOX_VERIFY_STATUS", "MAILBOX_SIGNATURE_SHOW", "MAILBOX_RECEIPT",
   ...SETUP_LISTS, "SETUP_RECEIPT", "CONVERSATION_FIELDS_SHOW", "AVAILABILITY_SHOW",
-  "WAITING_SUMMARY", "REPORT_SUMMARY", "RATING_SHOW",
+  "WAITING_SUMMARY", "REPORT_SUMMARY", "RATING_SHOW", "TARGET_ALERTS_SHOW",
   "CONVERSATION_START_OPTIONS", "CONVERSATION_START_RECEIPT", "TICKET_TEMPLATE_LIST", "TICKET_TEMPLATE_RECEIPT"]);
 const REPORT_ROLES = new Set(["tenant_owner", "tenant_admin", "supervisor"]);
 const WRITES = new Set(["IDENTITY_INITIALIZE", "IDENTITY_PREPARE", "IDENTITY_GRANT", "IDENTITY_BIND", "IDENTITY_COMPLETE", "REPLY", "UPDATE", "CREATE_TICKET", "REMOVE_UPLOAD", "GROUP_REMOVE_UPLOAD", "GROUP_READ", "GROUP_SEND", "GROUP_REACTION", "GROUP_CREATE_TICKET",
@@ -105,7 +105,7 @@ export class PortalWorkspaceController {
     }
     if (body.operation === "REPORT_SUMMARY" && !REPORT_ROLES.has(request.principal.role)) throw new ForbiddenException("Reports are unavailable");
     if (body.operation === "REPORT_SUMMARY") await this.database.withTenant(request.principal.tenantId, client => requireFeature(client, "reports"));
-    if (["HOURS_LIST", "TARGET_LIST", "RATING_SHOW"].includes(body.operation) && !can(request.principal.role, "settings:read"))
+    if (["HOURS_LIST", "TARGET_LIST", "TARGET_ALERTS_SHOW", "RATING_SHOW"].includes(body.operation) && !can(request.principal.role, "settings:read"))
       throw new ForbiddenException("Workspace settings are unavailable");
     const identity = body.operation.startsWith("IDENTITY_");
     if (identity) {

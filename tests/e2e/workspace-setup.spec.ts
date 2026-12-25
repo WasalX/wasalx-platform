@@ -384,10 +384,113 @@ agentTest(
     for (const operation of [
       "HOURS_LIST",
       "TARGET_LIST",
+      "TARGET_ALERTS_SHOW",
       "FIELD_LIST",
       "RATING_SHOW",
     ])
       expect(operations).not.toContain(operation);
+  },
+);
+
+const alertsCard = (page: Page) =>
+  page.getByRole("region", {
+    name: t("workspaceSetup.targets.alerts.title"),
+    exact: true,
+  });
+const alertsField = (page: Page, key: "warn" | "tell") =>
+  alertsCard(page).getByLabel(t(`workspaceSetup.targets.alerts.${key}`), {
+    exact: true,
+  });
+
+adminTest(
+  "reply target alerts start off, save both choices and keep them on a conflict",
+  async ({ page }) => {
+    const server = setupWorkspace({ locale });
+    await open(page, "targets", server);
+    const card = alertsCard(page);
+    await expect(alertsField(page, "warn")).toHaveValue("");
+    await expect(alertsField(page, "tell")).toHaveValue("");
+    await expect(save(card)).toHaveCount(0);
+    await alertsField(page, "warn").selectOption("10");
+    await alertsField(page, "tell").selectOption({ label: billing });
+    await expect(
+      card.getByText(t("workspaceSetup.targets.alerts.readers")),
+    ).toBeVisible();
+    await save(card).click();
+    await expect(
+      card.getByText(t("conversationSetup.notice.saved")),
+    ).toBeVisible();
+    expect(server.writes.map(({ operation }) => operation)).toEqual([
+      "TARGET_ALERTS_SAVE",
+    ]);
+    expect(server.writes[0].input).toMatchObject({
+      warn_minutes: 10,
+      missed_team_id: "3",
+      expected_version: "0",
+    });
+    await page.reload();
+    await expect(alertsField(page, "warn")).toHaveValue("10");
+    await expect(alertsField(page, "tell")).toHaveValue("3");
+
+    server.changeElsewhere("TARGET_ALERTS", "", { warn_minutes: 45 });
+    await alertsField(page, "tell").selectOption("");
+    await save(card).click();
+    await expect(
+      card.getByText(t("conversationSetup.conflict.changed")),
+    ).toBeVisible();
+    expect(server.writes).toHaveLength(1);
+    await button(card, "conversationSetup.conflict.latest").click();
+    await expect(alertsField(page, "warn")).toHaveValue("45");
+    await expect(alertsField(page, "tell")).toHaveValue("3");
+  },
+);
+
+adminTest(
+  "an unknown save of reply target alerts is checked and never sent twice",
+  async ({ page }) => {
+    const server = setupWorkspace({ locale });
+    await open(page, "targets", server);
+    const card = alertsCard(page);
+    await alertsField(page, "warn").selectOption("30");
+    server.failNextWrite("after");
+    await save(card).click();
+    await expect(
+      card.getByText(t("conversationSetup.unknown.body")),
+    ).toBeVisible();
+    await expect(alertsField(page, "warn")).toBeDisabled();
+    page.once("dialog", (question) => question.accept());
+    await page.reload();
+    await button(card, "conversationSetup.unknown.check").click();
+    await expect(
+      card.getByText(t("conversationSetup.notice.saved")),
+    ).toBeVisible();
+    await expect(alertsField(page, "warn")).toHaveValue("30");
+    expect(server.writes).toHaveLength(1);
+  },
+);
+
+readerTest(
+  "reply target alerts are read only without the right and absent on an older help desk",
+  async ({ page }) => {
+    const server = setupWorkspace({ locale, canManage: false });
+    server.changeElsewhere("TARGET_ALERTS", "", {
+      warn_minutes: 15,
+      missed_team_id: "3",
+    });
+    await open(page, "targets", server);
+    const card = alertsCard(page);
+    await expect(card.getByText(billing, { exact: true })).toBeVisible();
+    await expect(card.getByRole("combobox")).toHaveCount(0);
+    await page.unrouteAll({ behavior: "wait" });
+    const main = await open(
+      page,
+      "targets",
+      setupWorkspace({ locale, targetAlerts: false }),
+    );
+    await expect(
+      main.getByRole("region", { name: t("workspaceSetup.targets.list") }),
+    ).toBeVisible();
+    await expect(card).toHaveCount(0);
   },
 );
 

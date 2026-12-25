@@ -22,6 +22,7 @@ const setupWrites = [
   "TARGET_CREATE",
   "TARGET_SAVE",
   "TARGET_DELETE",
+  "TARGET_ALERTS_SAVE",
 ];
 const principal = (role, age = 0) => ({
   tenantId,
@@ -86,7 +87,7 @@ test("working hours and reply targets are changed only by a role with settings:w
         (error) => error.getStatus() === 403,
         `${role} ${operation}`,
       );
-  for (const operation of ["HOURS_LIST", "TARGET_LIST"])
+  for (const operation of ["HOURS_LIST", "TARGET_LIST", "TARGET_ALERTS_SHOW"])
     await assert.rejects(
       () =>
         instance.execute(
@@ -135,6 +136,7 @@ test("a lost setup or availability write stays unknown and is not retried", asyn
   for (const [role, operation] of [
     ["tenant_owner", "HOURS_CREATE"],
     ["tenant_owner", "TARGET_SAVE"],
+    ["tenant_owner", "TARGET_ALERTS_SAVE"],
     ["agent", "AVAILABILITY_SAVE"],
   ]) {
     const { instance } = controller(t);
@@ -254,6 +256,25 @@ test("lists add WhatsApp group use and report who can manage by workspace role",
     }
 });
 
+test("only an owner is offered to change who gets reply target alerts", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ warn_minutes: 10, version: "1", can_manage: true }),
+  );
+  for (const [role, manage] of [
+    ["tenant_owner", true],
+    ["tenant_admin", false],
+    ["supervisor", false],
+  ])
+    assert.deepEqual(
+      await controller(t).instance.execute(
+        { principal: principal(role) },
+        { operation: "TARGET_ALERTS_SHOW", input: {} },
+      ),
+      { warn_minutes: 10, version: "1", can_manage: manage },
+      role,
+    );
+});
+
 test("the routing catalog still reads edited hours and targets", async (t) => {
   const routes = {
     "/api/v1/users/me": { id: 1, group_ids: { 1: ["full"] } },
@@ -312,6 +333,7 @@ test("the shared contract names every operation the control API admits", () => {
     ...setupWrites,
     "HOURS_LIST",
     "TARGET_LIST",
+    "TARGET_ALERTS_SHOW",
     "AVAILABILITY_SHOW",
     "AVAILABILITY_SAVE",
   ])

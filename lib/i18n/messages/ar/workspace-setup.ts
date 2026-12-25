@@ -134,6 +134,14 @@ export const arabicWorkspaceSetupMessages = {
     "{count} من الأتمتة أو مجموعات واتساب",
   "workspaceSetup.hours.usedElsewhere.other":
     "{count} من الأتمتة أو مجموعات واتساب",
+  "workspaceSetup.targets.alerts.title": "قبل انتهاء الوقت",
+  "workspaceSetup.targets.alerts.warn": "تنبيه المسؤول",
+  "workspaceSetup.targets.alerts.before": "قبل {time}",
+  "workspaceSetup.targets.alerts.never": "أبدًا",
+  "workspaceSetup.targets.alerts.tell": "عند تجاوز الهدف، أبلغ",
+  "workspaceSetup.targets.alerts.nobody": "لا أحد",
+  "workspaceSetup.targets.alerts.readers":
+    "يصل التنبيه فقط إلى الأعضاء الذين يمكنهم فتح المحادثة.",
   "workspaceSetup.targets.teams.zero": "لا توجد فرق",
   "workspaceSetup.targets.teams.one": "فريق واحد",
   "workspaceSetup.targets.teams.two": "فريقان",

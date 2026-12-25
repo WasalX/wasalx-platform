@@ -21,13 +21,15 @@ The signed-in portal reads and changes conversations through `POST /api/inbox` w
 | Own availability | `AVAILABILITY_SHOW` | `AVAILABILITY_SAVE` | `ticket:write` |
 | Tags, fields, saved replies | `TAG_LIST`, `FIELD_LIST`, `SAVED_REPLY_LIST` | `_CREATE`, `_SAVE` and `_DELETE` for `TAG`, `FIELD` and `SAVED_REPLY` | `settings:write` |
 | Working hours and reply targets | `HOURS_LIST`, `TARGET_LIST` | `_CREATE`, `_SAVE` and `_DELETE` for `HOURS` and `TARGET` | `settings:write` |
+| Alerts about reply targets (add-on 0.5.105) | `TARGET_ALERTS_SHOW` | `TARGET_ALERTS_SAVE` | `settings:write` |
 | Customer rating | `RATING_SHOW` | `RATING_SAVE` | `settings:write` |
 | Reports | `REPORT_SUMMARY` | | |
 
 - Changes that need `settings:write` also need a recent strong sign-in. `SETUP_RECEIPT` returns the result of any of them; with `cancel_if_missing` it stops a change that never arrived.
-- `HOURS_LIST`, `TARGET_LIST` and `RATING_SHOW` need `settings:read`. `REPORT_SUMMARY` is for owners, administrators and supervisors and covers at most 92 days.
+- `HOURS_LIST`, `TARGET_LIST`, `TARGET_ALERTS_SHOW` and `RATING_SHOW` need `settings:read`. `REPORT_SUMMARY` is for owners, administrators and supervisors and covers at most 92 days.
 - "Within target" in `REPORT_SUMMARY` is the share of first replies sent in the period that met their reply target. Zammad measures it in working hours, from the start of the conversation, and records it with the ticket, so the target that applied then counts. A conversation without a target is left out, and so is one that still waits for a first reply. A WhatsApp chat keeps one ticket through many cases, and Zammad measures only the first of them: replies in its later cases are not counted. The figure is absent when no first reply had a target.
 - "What people ask about" lists the five most used tags of the conversations with a customer message in the period, as they are tagged now. The tags of a WhatsApp chat stay with it through its cases. Both figures follow the team filter and the teams that the person may read, and need an add-on that returns them.
+- Every minute the add-on compares waiting conversations with their native escalation time and sends the ones to alert about to `POST /internal/v1/zammad/target-alerts`, with the people who can read them. A conversation is waiting when the customer wrote last and no bot has it. The owner gets one alert before the time and the chosen team gets one after it. The [staff alert](notifications.md) ends when someone answers.
 - The counts in `CONVERSATION_LIST` stop at 1,000.
 - `CONVERSATION_LIST` with `view: "waiting"` starts with the conversation that has waited longest, over cases and group chats. The wait of a case starts at the first customer message after the last staff or bot message, the wait of a group chat at the first message the person has not read. Every other view starts with the newest message. This order needs both a current add-on and a current control API; until both are updated the waiting view keeps the newest message first.
 - `next_cursor` keeps the order of its first page. A cursor of the waiting order is refused in another view.

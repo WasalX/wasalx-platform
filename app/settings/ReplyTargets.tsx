@@ -32,6 +32,7 @@ import { SetupDialog, SetupListState, SetupNotice } from "./SetupNotice";
 import setup from "./setup.module.css";
 import { useSetupRecords } from "./use-setup-records";
 import type { SetupScreenProps } from "./workspace-executor";
+import { TargetAlerts } from "./TargetAlerts";
 import styles from "./ReplyTargets.module.css";
 
 const AREA: SetupArea = {
@@ -49,7 +50,7 @@ const timeLabel = {
   close_minutes: "workspaceSetup.targets.close",
 } as const satisfies Record<TargetTime, string>;
 
-type Choice = { id: string; name: string };
+type Choice = { id: string; name: string; active?: boolean };
 type Choices = { teams: Choice[]; hours: Choice[]; defaultHours: string };
 /** id and version are null for a new target. */
 type Edit = { id: string | null; version: string | null; draft: TargetDraft };
@@ -288,6 +289,11 @@ export function ReplyTargets(props: SetupScreenProps) {
           {t("workspaceSetup.state.more")}
         </Button>
       ) : null}
+      <TargetAlerts
+        execute={execute}
+        recoveryScope={props.recoveryScope}
+        teams={typeof choices === "object" ? choices.teams : []}
+      />
       {edit && canManage ? (
         <TargetDialog
           busy={state.busy !== null}

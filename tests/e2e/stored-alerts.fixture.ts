@@ -58,6 +58,16 @@ const alerts = () => [
     },
     { target: { tab: "developer" } },
   ),
+  alert(
+    5,
+    "messages",
+    "inbox",
+    {
+      en: { title: "Reply target missed: conversation #10042", body: "Reply." },
+      ar: { title: "تجاوزت هدف الرد: المحادثة #10042", body: "رد." },
+    },
+    { target: { ticket: "10042" } },
+  ),
 ];
 
 /** The preview workspace stores no alerts, so the browser answers in place of the service. */
@@ -131,7 +141,7 @@ export function registerStoredAlertJourney(
 
     await bell.click();
     const fresh = panel.getByRole("list", { name: t["home.notices.new"] });
-    await expect(fresh.getByRole("listitem")).toHaveCount(3);
+    await expect(fresh.getByRole("listitem")).toHaveCount(4);
     await expect(
       panel.getByRole("list", { name: t["home.notices.earlier"] }),
     ).toContainText(t["home.notices.solved"]!);
@@ -144,10 +154,15 @@ export function registerStoredAlertJourney(
     await fresh.getByRole("button").first().click();
     await expect(page).toHaveURL(/view=deliveries/u);
     await bell.click();
-    await expect(fresh.getByRole("listitem")).toHaveCount(2);
+    await expect(fresh.getByRole("listitem")).toHaveCount(3);
     await fresh.getByRole("button", { name: /hooks\.example\.com/u }).click();
     await expect(page).toHaveURL(/view=settings&tab=developer/u);
     // On a phone, an open settings section has its own bar in place of the bell.
+    await page.goBack();
+    await bell.click();
+    await expect(fresh.getByRole("listitem")).toHaveCount(2);
+    await fresh.getByRole("button", { name: /#10042/u }).click();
+    await expect(page).toHaveURL(/view=inbox&ticket=10042/u);
     await page.goBack();
     await bell.click();
     await expect(fresh.getByRole("listitem")).toHaveCount(1);
