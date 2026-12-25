@@ -3,11 +3,12 @@ FROM quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae
 
 FROM docker.io/library/eclipse-temurin:21.0.13.1_2-jdk-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13 AS mail-fence
 COPY infra/docker/full/keycloak/mail-fence/ /build/src/
-COPY --from=keycloak /opt/keycloak/lib/lib/main/ /keycloak-jars/
+COPY --from=keycloak /opt/keycloak/lib/lib/main/ /opt/keycloak/lib/lib/boot/ /keycloak-jars/
 RUN --network=none mkdir -p /build/classes /build/test \
     && javac -cp '/keycloak-jars/*' -d /build/classes /build/src/*Factory.java \
-    && javac -cp '/keycloak-jars/*:/build/classes' -d /build/test /build/src/MailFenceTest.java \
+    && javac -cp '/keycloak-jars/*:/build/classes' -d /build/test /build/src/MailFenceTest.java /build/src/PublicHttpsClientTest.java \
     && java -cp '/keycloak-jars/*:/build/classes:/build/test' org.wasalx.keycloak.MailFenceTest \
+    && java -cp '/keycloak-jars/*:/build/classes:/build/test' org.wasalx.keycloak.PublicHttpsClientTest \
     && jar --create --file /build/wasalx-mail-fence.jar -C /build/classes . -C /build/src META-INF
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
