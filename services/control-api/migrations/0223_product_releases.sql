@@ -18,9 +18,10 @@ CREATE TABLE public.platform_releases (
   CHECK (state='DRAFT' OR (published_at IS NOT NULL AND jsonb_array_length(notes)>0))
 );
 
--- Workspaces read published rows only; drafts stay with the operators.
+-- Workspaces read published rows only; drafts stay with the operators. The policy
+-- names no role, so a backup also restores where the runtime roles do not exist.
 ALTER TABLE public.platform_releases ENABLE ROW LEVEL SECURITY;
-CREATE POLICY published_releases ON public.platform_releases FOR SELECT TO wasalx_app
+CREATE POLICY published_releases ON public.platform_releases FOR SELECT
   USING (state='PUBLISHED');
 REVOKE ALL ON public.platform_releases FROM PUBLIC;
 GRANT SELECT ON public.platform_releases TO wasalx_app;
