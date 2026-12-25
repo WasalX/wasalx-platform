@@ -52,14 +52,14 @@ export function registerSliceFourRegressionJourneys(
   const canConnect = role === "tenant_admin";
   const connectName = t("tenant.connections.connect");
 
-  // #1341: one contextual Connect number action on Connections, never in the global top bar.
-  test(`${locale} Connect number lives on Connections for ${role}, not in the top bar`, async ({
+  // #1341: one contextual Connect number action on Connections, never in the rail.
+  test(`${locale} Connect number lives on Connections for ${role}, not in the rail`, async ({
     page,
   }) => {
     for (const view of ["overview", "groups", "automation"]) {
       await open(page, view);
       await expect(
-        page.locator(".topbar").getByRole("button", {
+        page.locator("#primary-navigation").locator("..").getByRole("button", {
           name: connectName,
           exact: true,
           includeHidden: true,
@@ -68,7 +68,7 @@ export function registerSliceFourRegressionJourneys(
     }
     await open(page, "connections");
     await expect(
-      page.locator(".topbar").getByRole("button", {
+      page.locator("#primary-navigation").locator("..").getByRole("button", {
         name: connectName,
         exact: true,
         includeHidden: true,

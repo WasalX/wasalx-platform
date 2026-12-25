@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openAccountPage } from "./helpers/account-page.mjs";
 import { fixtureNetwork, fixtureNetworkArgs } from "./support/ci-fixture-network.mjs";
 import { fixtureImage } from "./support/ci-fixture-image.mjs";
 import { createHash, createHmac, randomUUID } from "node:crypto";
@@ -233,7 +234,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     const page = await context.newPage();
 
     await waitForApplication(page, resources, () => page.goto(`${portalOrigin}/auth/login?tenant_id=${tenantA}&return_to=/app`));
-    await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /Connections/u }).click();
+    await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /Channels/u }).click();
     await assertWorkspace(page, "Tenant Alpha", "ALPHA-ONLY-CONNECTION", "BETA-ONLY-CONNECTION");
     const sessionA = await portalSession(context, resources.redis, portalOrigin);
     assert.equal(sessionA.value.tenantId, tenantA);
@@ -243,7 +244,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertWorkspacePicker(t, resources.browser, context, portalOrigin, tenantA, tenantB);
 
     await page.setViewportSize({width:390,height:844});
-    await page.getByRole("button",{name:"Menu"}).click();
+    await openAccountPage(page);
     const shell = page.locator('[data-application-ready="true"]');
     const workspaceSwitcher = shell.locator(".workspace-switcher");
     const workspaceSwitch = workspaceSwitcher.getByLabel("Switch workspace");
@@ -438,16 +439,19 @@ async function waitForApplication(page, resources, start) {
 
 async function assertWorkspace(page, workspace, visible, hidden) {
   const connections = await waitForTenantView(page, "connections");
+  await assert.doesNotReject(() =>
+    connections.getByText(visible, { exact: true }).first().waitFor(),
+  );
+  assert.equal(await page.getByText(hidden, { exact: true }).count(), 0);
+  await openAccountPage(page);
   const identity = page.locator(
     '[data-application-ready="true"] .workspace-identity',
   );
   await assert.doesNotReject(() =>
     identity.getByText(workspace, { exact: true }).waitFor(),
   );
-  await assert.doesNotReject(() =>
-    connections.getByText(visible, { exact: true }).first().waitFor(),
-  );
-  assert.equal(await page.getByText(hidden, { exact: true }).count(), 0);
+  await page.goBack();
+  await connections.getByText(visible, { exact: true }).first().waitFor();
 }
 
 async function portalSession(context, redis, origin) {
@@ -1419,7 +1423,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
                 await expect(page.locator("html")).toHaveAttribute("lang", locale);
                 await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
                 await expect(page).toHaveURL(origin + "/app");
-                await expect(page.getByRole("heading", { name: getMessages(locale)["tenant.title.overview"], exact: true })).toBeVisible();
+                await expect(page.getByRole("heading", { name: getMessages(locale)["shell.place.home"], exact: true })).toBeVisible();
                 const response = await phone.request.post(origin + inbox, {
                   headers,
                   data: { operation: "GROUP_MESSAGES", input: { group_id: historyGroup } },
@@ -1446,7 +1450,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
                     const overview = await waitForTenantView(page, "overview");
                     await expect(
                       overview.getByRole("heading", {
-                        name: copy["tenant.title.overview"],
+                        name: copy["shell.place.home"],
                         exact: true,
                       }),
                     ).toBeVisible();

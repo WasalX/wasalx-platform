@@ -1,3 +1,4 @@
+import { setTheme } from "./shell";
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
@@ -271,11 +272,11 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   };
   await expect(appShell).toHaveClass("theme-dark");
   await expectReloadLabelToFit();
-  await page.getByRole("button", { name: t("tenant.theme.switchLight"), exact: true }).click();
+  await setTheme(page, "light");
   await expect(appShell).toHaveClass("theme-light");
   await expectReloadLabelToFit();
   await testInfo.attach(`workspace-access-light-${locale}`, { body: await section.screenshot(), contentType: "image/png" });
-  await page.getByRole("button", { name: t("tenant.theme.switchDark"), exact: true }).click();
+  await setTheme(page, "dark");
   await expect(appShell).toHaveClass("theme-dark");
   await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
   const readyMember = section.locator(".team-invite").filter({ hasText: "Amal Rahman" });
@@ -316,7 +317,7 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   expect(noteSize).toBe(noticeSize);
   const dark = await capture("dark");
   await testInfo.attach(`workspace-access-${locale}`, { body: dark, contentType: "image/png" });
-  await page.getByRole("button", { name: t("tenant.theme.switchLight"), exact: true }).click();
+  await setTheme(page, "light");
   await expect(application).toHaveClass("theme-light");
   await capture("light");
 }

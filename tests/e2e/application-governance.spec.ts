@@ -42,7 +42,7 @@ test(
     const workspaceName = page.getByLabel("Workspace name", { exact: true });
     await workspaceName.fill("Northstar Logistics draft");
 
-    const stayClick = navigationLink(page, "Overview").click();
+    const stayClick = navigationLink(page, "Home").click();
     const stay = await page.waitForEvent("dialog");
     expect(stay.type()).toBe("confirm");
     expect(stay.message()).toContain("unsaved changes");
@@ -51,13 +51,13 @@ test(
     await expect(page).toHaveURL(/[?&]view=settings(?:&|$)/u);
     await expect(workspaceName).toHaveValue("Northstar Logistics draft");
 
-    const leaveClick = navigationLink(page, "Overview").click();
+    const leaveClick = navigationLink(page, "Home").click();
     const leave = await page.waitForEvent("dialog");
     await leave.accept();
     await leaveClick;
     await expect(page).toHaveURL(/\/app$/u);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Operational overview" }),
+      page.getByRole("heading", { level: 1, name: "Home" }),
     ).toBeVisible();
   },
 );

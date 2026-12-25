@@ -1,3 +1,4 @@
+import { setTheme } from "./shell";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
@@ -164,12 +165,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
         await page.goto(`/app?view=${screen.view}`);
         await expect(application).toHaveAttribute("data-locale", locale);
         if (theme === "light") {
-          await page
-            .getByRole("button", {
-              name: messages["tenant.theme.switchLight"],
-              exact: true,
-            })
-            .click();
+          await setTheme(page, "light");
         }
 
         const capture = async (state: string, ready: Locator) => {

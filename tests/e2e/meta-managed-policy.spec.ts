@@ -1,3 +1,4 @@
+import { openAccount } from "./shell";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
@@ -116,7 +117,7 @@ test('approved managed terms record intent without a funding or send-ready claim
    const details=page.getByRole('dialog',{name:currentMessages['tenant.connection.detailsLabel'],exact:true});
    await details.getByRole('button',{name:currentMessages['tenant.connection.closeDetails'],exact:true}).click();
    await expect(details).toHaveCount(0);expect(posts).toHaveLength(pendingPosts);
-   await page.locator('.top-locale-switcher button[aria-pressed="false"]').click();
+   await openAccount(page);await page.locator('.top-locale-switcher button[aria-pressed="false"]').click();
    await expect(page.locator('html')).toHaveAttribute('lang',targetLocale);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
    await page.goto(`/app?view=connections&connection=${id}`);
    await expect(page.locator('html')).toHaveAttribute('lang',targetLocale);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();

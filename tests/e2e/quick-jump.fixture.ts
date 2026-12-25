@@ -8,23 +8,24 @@ import {
   readStableLayout,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
-import { expectNameStartsWithLabel } from "./label-in-name";
 import { waitForTenantView } from "./tenant-view-ready";
 
 type QuickJumpRole = "tenant_admin" | "supervisor" | "agent" | "auditor";
 
-// Independent oracle from the role permission table, in sidebar order.
+// Independent oracle from the role permission table, in the order of the places.
 const expectedViews: Record<QuickJumpRole, readonly string[]> = {
   tenant_admin: [
     "overview",
     "inbox",
-    "cases",
     "deliveries",
+    "cases",
+    "reports",
     "connections",
     "groups",
-    "routing",
+    "library",
     "automation",
     "rules",
+    "routing",
     "plugins",
     "team",
     "support",
@@ -34,13 +35,15 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
   supervisor: [
     "overview",
     "inbox",
-    "cases",
     "deliveries",
+    "cases",
+    "reports",
     "connections",
     "groups",
-    "routing",
+    "library",
     "automation",
     "rules",
+    "routing",
     "plugins",
     "team",
     "audit",
@@ -52,20 +55,22 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "deliveries",
     "connections",
     "groups",
-    "routing",
+    "library",
     "automation",
     "rules",
+    "routing",
     "plugins",
   ],
   auditor: [
     "overview",
-    "cases",
     "deliveries",
+    "cases",
     "connections",
     "groups",
-    "routing",
+    "library",
     "automation",
     "rules",
+    "routing",
     "plugins",
     "team",
     "support",
@@ -74,10 +79,43 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
   ],
 };
 const expectedSections: Record<QuickJumpRole, readonly string[]> = {
-  tenant_admin: ["general", "identity", "security", "groupHistory", "privacy"],
-  supervisor: ["general", "identity", "security", "groupHistory"],
+  tenant_admin: [
+    "general",
+    "identity",
+    "security",
+    "groupHistory",
+    "privacy",
+    "hours",
+    "targets",
+    "replies",
+    "tags",
+    "rating",
+    "teams",
+  ],
+  supervisor: [
+    "general",
+    "identity",
+    "security",
+    "groupHistory",
+    "hours",
+    "targets",
+    "replies",
+    "tags",
+    "rating",
+  ],
   agent: [],
-  auditor: ["general", "identity", "security", "groupHistory", "privacy"],
+  auditor: [
+    "general",
+    "identity",
+    "security",
+    "groupHistory",
+    "privacy",
+    "hours",
+    "targets",
+    "replies",
+    "tags",
+    "rating",
+  ],
 };
 const seesReviewQueue: Record<QuickJumpRole, boolean> = {
   tenant_admin: true,
@@ -99,22 +137,27 @@ export function registerQuickJumpJourneys(
   if (!isQuickJumpRole(role)) return;
   const t = createTranslator(getMessages(locale));
   const direction = locale === "ar" ? "rtl" : "ltr";
+  const labelKeys: Record<string, MessageKey> = {
+    overview: "shell.place.home",
+    inbox: "shell.place.inbox",
+    library: "shell.place.automation",
+    team: "shell.settings.people",
+    support: "shell.settings.support",
+    audit: "shell.settings.audit",
+    settings: "shell.place.settings",
+  };
   const navigationLabel = (view: string): string =>
-    view === "inbox"
-      ? t("inbox.title")
-      : t(`tenant.navigation.${view}` as MessageKey);
-  const viewTitle = (view: string) => t(TENANT_VIEW_TITLES[view]![0]);
-  // includeHidden also reads the aria-hidden key hint into the name, so this
-  // lookup matches the label prefix; the visible trigger's exact name is
-  // asserted in the trigger journey below.
+    t(labelKeys[view] ?? (`shell.view.${view}` as MessageKey));
+  const sectionLabel = (tab: string): string =>
+    t(
+      (tab === "identity" || tab === "groupHistory"
+        ? `tenant.settings.sections.${tab}`
+        : `shell.settings.${tab === "security" ? "signIn" : tab}`) as MessageKey,
+    );
+  const pageTitle = (view: string) =>
+    view === "settings" ? t("shell.settings.general") : t(TENANT_VIEW_TITLES[view]![0]);
   const trigger = (page: Page) =>
-    page.locator(".topbar").getByRole("button", {
-      name: new RegExp(
-        `^${t("tenant.quickJump.trigger").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}`,
-        "u",
-      ),
-      includeHidden: true,
-    });
+    page.getByRole("button", { name: t("shell.search"), exact: true });
   const dialog = (page: Page) =>
     page.getByRole("dialog", {
       name: t("tenant.quickJump.title"),
@@ -166,9 +209,7 @@ export function registerQuickJumpJourneys(
         await expect(
           group(page, "sections").getByRole("option").locator("b"),
         ).toHaveText(
-          sections.map((tab) =>
-            t(`tenant.settings.sections.${tab}` as MessageKey),
-          ),
+          sections.map(sectionLabel),
         );
       } else {
         await expect(group(page, "sections")).toHaveCount(0);
@@ -210,7 +251,7 @@ export function registerQuickJumpJourneys(
       );
       await waitForTenantView(page, target);
       await expect(
-        page.getByRole("heading", { level: 1, name: viewTitle(target) }),
+        page.getByRole("heading", { level: 1, name: pageTitle(target) }),
       ).toBeVisible();
     },
   );
@@ -279,7 +320,7 @@ export function registerQuickJumpJourneys(
       await expect(dialog(page)).toHaveCount(0);
       await waitForTenantView(page, "overview");
       await expect(
-        page.getByRole("heading", { level: 1, name: viewTitle("overview") }),
+        page.getByRole("heading", { level: 1, name: pageTitle("overview") }),
       ).toBeVisible();
       await expect(page).not.toHaveURL(/[?&]view=connections(?:&|$)/u);
     },
@@ -350,38 +391,29 @@ export function registerQuickJumpJourneys(
       await expect(dialog(page)).toHaveCount(0);
       await waitForTenantView(page, "settings");
       await expect(
-        page.getByRole("heading", { level: 1, name: viewTitle("settings") }),
+        page.getByRole("heading", { level: 1, name: pageTitle("settings") }),
       ).toBeVisible();
     },
   );
 
   test(
-    `${locale} quick jump trigger is hidden at phone width and shown above it`,
+    `${locale} quick jump trigger is a named 44 px button at every width`,
     { tag: "@tablet" },
     async ({ page }) => {
       await open(page, "overview");
-      await expect(trigger(page)).toHaveCount(1);
       const viewport = page.viewportSize()!;
-      if (viewport.width <= 760) {
-        await expect(trigger(page)).toBeHidden();
-        return;
-      }
-      await expect(trigger(page)).toBeVisible();
-      await expectNameStartsWithLabel(trigger(page), t("tenant.quickJump.trigger"));
-      await expect(trigger(page)).toHaveAccessibleName(
-        t("tenant.quickJump.trigger"),
-      );
-      if (
-        await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)
-      ) {
+      for (const width of new Set([viewport.width, 761, 760])) {
+        await page.setViewportSize({ width, height: viewport.height });
+        await expect(trigger(page)).toBeVisible();
+        await expect(trigger(page)).toHaveAttribute("title", t("shell.search"));
         const box = (await readyBoundingBox(trigger(page)))!;
         expect(box.width).toBeGreaterThanOrEqual(44);
         expect(box.height).toBeGreaterThanOrEqual(44);
       }
-      await page.setViewportSize({ width: 760, height: viewport.height });
-      await expect(trigger(page)).toBeHidden();
-      await page.setViewportSize({ width: 761, height: viewport.height });
-      await expect(trigger(page)).toBeVisible();
+      await openFromTrigger(page);
+      await page.keyboard.press("Escape");
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(trigger(page)).toBeFocused();
     },
   );
 }

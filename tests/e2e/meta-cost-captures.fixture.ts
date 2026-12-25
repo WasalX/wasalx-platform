@@ -1,3 +1,4 @@
+import { setTheme } from "./shell";
 import { expect, test, type Locator } from "@playwright/test";
 import type {
   MetaCostStatementSummary,
@@ -99,12 +100,7 @@ export function registerMetaCostCaptures(
       await page.goto("/app?view=connections");
       const main = await waitForTenantView(page, "connections");
       if (theme === "light") {
-        await page
-          .getByRole("button", {
-            name: t("tenant.theme.switchLight"),
-            exact: true,
-          })
-          .click();
+        await setTheme(page, "light");
       }
       const application = page.locator('[data-application-ready="true"]');
       await expect(application).toHaveAttribute("data-locale", locale);

@@ -1,3 +1,4 @@
+import { navigateToView, openAccount } from "./shell";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type Response } from "@playwright/test";
@@ -315,7 +316,7 @@ export function registerSliceOneInboxJourneys(
       await expect(
         page.getByRole("heading", {
           level: 1,
-          name: t("tenant.title.overview"),
+          name: t("shell.place.home"),
         }),
       ).toBeVisible();
       await expect(
@@ -731,39 +732,15 @@ export function registerSliceOneInboxJourneys(
       await message(page).fill(draft);
       await expect(message(page)).toHaveValue(draft);
 
-      const nav = page.getByRole("navigation", {
-        name: t("tenant.navigation.primary"),
-      });
-      if ((page.viewportSize()?.width ?? 0) === 390)
-        await page
-          .getByRole("button", {
-            name: t("tenant.sidebar.openNavigation"),
-            exact: true,
-          })
-          .click();
       let confirmation: string | undefined;
       page.once("dialog", async (dialog) => {
         confirmation = dialog.message();
         await dialog.accept();
       });
-      await nav
-        .getByRole("link", {
-          name: t("tenant.navigation.overview"),
-          exact: true,
-        })
-        .click();
+      await navigateToView(page, "overview");
       await expect(page).toHaveURL(/\/app$/u);
       expect(confirmation).toBe(t("tenant.settings.confirmLeave"));
-      if ((page.viewportSize()?.width ?? 0) === 390)
-        await page
-          .getByRole("button", {
-            name: t("tenant.sidebar.openNavigation"),
-            exact: true,
-          })
-          .click();
-      await nav
-        .getByRole("link", { name: t("inbox.title"), exact: true })
-        .click();
+      await navigateToView(page, "inbox");
       await ticket(page).click();
       await expect(message(page)).toHaveValue("");
       expect(fixture.sends).toEqual([]);
@@ -780,6 +757,15 @@ export function registerSliceOneInboxJourneys(
       );
     const heading = (page: Page, title: string) =>
       page.getByRole("heading", { name: title, exact: true });
+    // On a phone the Inbox has no account button: people leave it for Home first, which asks about the reply.
+    const signOut = async (page: Page) => {
+      if ((page.viewportSize()?.width ?? 0) === 390)
+        await navigateToView(page, "overview");
+      await openAccount(page);
+      await page
+        .getByRole("button", { name: t("tenant.profile.signOut"), exact: true })
+        .click();
+    };
 
     test("keeps an unsent reply across a reload and clears it on send", async ({
       page,
@@ -870,16 +856,7 @@ export function registerSliceOneInboxJourneys(
         if (dialog.type() === "confirm") confirmations.push(dialog.message());
         await dialog.accept();
       });
-      if ((page.viewportSize()?.width ?? 0) === 390)
-        await page
-          .getByRole("button", {
-            name: t("tenant.sidebar.openNavigation"),
-            exact: true,
-          })
-          .click();
-      await page
-        .getByRole("button", { name: t("tenant.profile.signOut"), exact: true })
-        .click();
+      await signOut(page);
       await page.waitForURL(/\/app\?view=inbox$/u);
       await expect(
         page.locator('[data-application-ready="true"]'),
@@ -920,21 +897,11 @@ export function registerSliceOneInboxJourneys(
         dialogs.push({ type: dialog.type(), message: dialog.message() });
         await dialog.accept();
       });
-      if ((page.viewportSize()?.width ?? 0) === 390)
-        await page
-          .getByRole("button", {
-            name: t("tenant.sidebar.openNavigation"),
-            exact: true,
-          })
-          .click();
       const logout = page.waitForRequest("**/auth/logout");
-      await page
-        .getByRole("button", { name: t("tenant.profile.signOut"), exact: true })
-        .click();
+      await signOut(page);
       await logout;
-      // The phone navigation drawer makes the reply box inert, so only wider layouts can type during sign-out.
-      if ((page.viewportSize()?.width ?? 0) !== 390)
-        await message(page).fill(`${kept} 2`);
+      // The conversation waits hidden under the account page, so nothing can be typed during sign-out.
+      await expect(message(page)).toBeHidden();
       release();
       await page.waitForURL(/\/auth\/login\?return_to=%2Fapp$/u);
       expect(dialogs).toEqual([

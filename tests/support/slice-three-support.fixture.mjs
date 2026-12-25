@@ -225,7 +225,7 @@ export async function assertSignedSupportJourneys(
             assert.equal(owner.role, "tenant_owner");
             await expect(
               page.getByRole("heading", {
-                name: copy("tenant.title.support"),
+                name: copy("shell.settings.support"),
                 level: 1,
               }),
             ).toBeVisible();

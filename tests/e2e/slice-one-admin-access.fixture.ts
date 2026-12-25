@@ -56,11 +56,8 @@ export function registerSliceOneAdminAndAccessJourneys(
           ).toBeVisible();
           await expect(page).toHaveURL(/\/app$/u);
           await expect(
-            page.getByRole("heading", {
-              level: 1,
-              name: t("tenant.title.overview"),
-            }),
-          ).toBeVisible();
+            page.getByRole("heading", { level: 1, name: t("shell.place.inbox") }),
+          ).toHaveCount(1);
         } else {
           await open(page, "cases");
           const table = page.getByRole("table");

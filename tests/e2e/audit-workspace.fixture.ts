@@ -1,3 +1,4 @@
+import { setTheme } from "./shell";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
@@ -97,14 +98,14 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   const exportButton = page.getByRole("button", { name: copy["tenant.audit.export.open"], exact: true });
   if (role === "agent") {
-    await expect(page.getByRole("link", { name: copy["tenant.navigation.audit"], exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: copy["shell.settings.audit"], exact: true })).toHaveCount(0);
     await expect(page.locator(".audit-row")).toHaveCount(0);
     await expect(exportButton).toHaveCount(0);
     expect(requests).toEqual([]);
     return;
   }
-  await expect(page.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true })).toBeVisible();
-  const heading = page.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true });
+  await expect(page.getByRole("heading", { level: 1, name: copy["shell.settings.audit"], exact: true })).toBeVisible();
+  const heading = page.getByRole("heading", { level: 1, name: copy["shell.settings.audit"], exact: true });
   await page.getByRole("combobox", { name: copy["tenant.audit.scope.label"] }).selectOption("include");
   const entries = page.locator(".audit-row");
   await expect(entries).toContainText(actions.map(([, key]) => copy[`tenant.audit.action.${key}`]));
@@ -125,11 +126,10 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   if (info.project.name === "tablet-820") {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(820);
     await info.attach("audit-workspace-dark", { body: await captureViewport(page, heading, [entries.first()]), contentType: "image/png" });
-    await page.getByRole("button", { name: copy["tenant.theme.switchLight"], exact: true }).click();
-    const darkThemeButton = page.getByRole("button", { name: copy["tenant.theme.switchDark"], exact: true });
-    await expect(darkThemeButton).toBeVisible();
+    await setTheme(page, "light");
+    await expect(page.locator('[data-application-ready="true"]')).toHaveClass("theme-light");
     await info.attach("audit-workspace-light", { body: await captureViewport(page, heading, [entries.first()]), contentType: "image/png" });
-    await darkThemeButton.click();
+    await setTheme(page, "dark");
   } else if (["tenant_owner", "auditor"].includes(role)) {
     await info.attach("audit-workspace", { body: await captureViewport(page, heading, [entries.first()]), contentType: "image/png" });
   }

@@ -1,3 +1,4 @@
+import { closeAccount, navigateToView, openAccount } from "./shell";
 import {
   pressWhenReady,
   readyBoundingBox,
@@ -15,7 +16,6 @@ import {
   expectNetworkFailure,
   expectPathFailure,
   installApplicationHooks,
-  navigateFromSidebar,
   open,
   role,
 } from "./application-spec.fixture";
@@ -122,7 +122,9 @@ installApplicationHooks();
         expect(bounds?.width).toBeGreaterThanOrEqual(minimumWidth);
       }
     };
+    await openAccount(page);
     await assertTargets(".top-locale-switcher .wx-button", 44);
+    await closeAccount(page);
     await assertTargets(".bot-starter select", 48);
     await assertTargets(".bot-automation .button.small", 48);
     await page.getByRole("button", { name: "New flow", exact: true }).click();
@@ -654,7 +656,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   ).toBeVisible();
   await expect(page.getByText("Support team: Riyadh Operations")).toBeVisible();
 
-  await navigateFromSidebar(page, "Plugins", testInfo.project.name);
+  await navigateToView(page, "plugins");
   await expect(
     page.getByRole("heading", { level: 1, name: "Plugins" }),
   ).toBeVisible();
@@ -663,7 +665,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   ).toBeVisible();
   await expect(page.getByText("Create Notion case")).toBeVisible();
 
-  await navigateFromSidebar(page, "Client routing", testInfo.project.name);
+  await navigateToView(page, "routing");
   await expect(
     page.getByRole("heading", { level: 1, name: "Client routing" }),
   ).toBeVisible();
@@ -835,7 +837,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       ),
     ).toBeVisible();
   }
-  await navigateFromSidebar(page, "Plugins", testInfo.project.name);
+  await navigateToView(page, "plugins");
 
   if (canWrite) {
     await expect(
@@ -890,7 +892,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       await expect(
         page.getByRole("heading", { name: "Configure action" }),
       ).toHaveCount(0);
-      await navigateFromSidebar(page, "Workflows", testInfo.project.name);
+      await navigateToView(page, "automation");
       await page.getByRole("tab", { name: "Numbers & handoff" }).click();
       await expect(page.locator("#bot-assignment-zammad")).toHaveValue("2");
       await expect(

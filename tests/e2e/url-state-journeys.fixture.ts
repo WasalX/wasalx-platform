@@ -1,3 +1,4 @@
+import { navigateToView } from "./shell";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
 import { formatNumber } from "../../lib/i18n/format.ts";
@@ -105,33 +106,6 @@ export function registerUrlStateJourneys(
     getMessages(locale) as Readonly<Record<string, string>>,
   );
   const number = (value: number) => formatNumber(value, locale);
-
-  async function navigateFromSidebar(
-    page: Page,
-    view: string,
-    testInfo: TestInfo,
-  ) {
-    if (testInfo.project.name === "mobile-390") {
-      const toggle = page.getByRole("button", {
-        name: t("tenant.sidebar.openNavigation"),
-        exact: true,
-      });
-      if (
-        (await toggle.isVisible()) &&
-        (await toggle.getAttribute("aria-expanded")) === "false"
-      ) {
-        await toggle.click();
-      }
-    }
-    await page
-      .getByRole("navigation", {
-        name: t("tenant.navigation.primary"),
-        exact: true,
-      })
-      .locator(`a[href="/app?view=${view}"]`)
-      .click();
-    await waitForTenantView(page, view);
-  }
 
   if (role === "tenant_admin") {
     test("Team member search and section tabs persist in the URL across reload and history", async ({
@@ -250,7 +224,8 @@ export function registerUrlStateJourneys(
       await expect(accounts).toBeVisible();
       await expect.poll(() => urlParam(page, "tab")).toBe("accounts");
 
-      await navigateFromSidebar(page, "audit", testInfo);
+      await navigateToView(page, "audit");
+      await waitForTenantView(page, "audit");
       await expect.poll(() => urlParam(page, "view")).toBe("audit");
       expect(urlParam(page, "tab")).toBeNull();
 
@@ -322,7 +297,8 @@ export function registerUrlStateJourneys(
       await waitForTenantView(page, "settings");
       await expectSection("security");
 
-      await navigateFromSidebar(page, "team", testInfo);
+      await navigateToView(page, "team");
+      await waitForTenantView(page, "team");
       expect(urlParam(page, "tab")).toBeNull();
       await page.goBack();
       await waitForTenantView(page, "settings");
@@ -339,7 +315,7 @@ export function registerUrlStateJourneys(
 
       // Quick Jump lists the readable Settings sections in their own group and opens the exact tab.
       const trigger = page.getByRole("button", {
-        name: t("tenant.quickJump.trigger"),
+        name: t("shell.search"),
         exact: true,
       });
       const dialog = page.getByRole("dialog", {
@@ -357,7 +333,8 @@ export function registerUrlStateJourneys(
           }),
         });
 
-      await navigateFromSidebar(page, "team", testInfo);
+      await navigateToView(page, "team");
+      await waitForTenantView(page, "team");
       // At 760 px and below the Quick Jump trigger is hidden by design (QuickJumpTrigger.module.css).
       if (testInfo.project.name === "mobile-390") {
         await expect(trigger).toBeHidden();
@@ -487,7 +464,8 @@ export function registerUrlStateJourneys(
       await expect(entries.first()).toContainText(query);
       expect(urlParam(page, "filter")).toBe("all");
 
-      await navigateFromSidebar(page, "team", testInfo);
+      await navigateToView(page, "team");
+      await waitForTenantView(page, "team");
       expect(urlParam(page, "q")).toBeNull();
       expect(urlParam(page, "filter")).toBeNull();
       await page.goBack();

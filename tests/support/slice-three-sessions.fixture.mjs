@@ -1,3 +1,4 @@
+import { openAccountPage } from "../helpers/account-page.mjs";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
@@ -166,22 +167,12 @@ export async function assertSignedSessionJourneys(
                   ? await durableMemberships()
                   : undefined;
                 const audit = await tenantAudit();
-                const openMobileMenu = async () => {
-                  if (width === 390)
-                    await page
-                      .getByRole("button", {
-                        name: copy("tenant.sidebar.openNavigation"),
-                        exact: true,
-                      })
-                      .click();
-                };
                 await run({
                   page,
                   context,
                   initial,
                   before,
                   audit,
-                  openMobileMenu,
                   openView,
                 });
               } finally {
@@ -203,10 +194,9 @@ export async function assertSignedSessionJourneys(
                 initial,
                 before,
                 audit,
-                openMobileMenu,
               }) => {
                 const authorizations = identity.authorizations.length;
-                await openMobileMenu();
+                await openAccountPage(page);
                 const workspace = page.getByRole("group", {
                   name: copy("tenant.workspace.currentIsolated"),
                 });
@@ -273,12 +263,11 @@ export async function assertSignedSessionJourneys(
                 initial: active,
                 before,
                 audit,
-                openMobileMenu,
               }) => {
                 const previousProviderSession =
                   identity.authorizations.at(-1).sessionId;
                 const logouts = identity.logouts.length;
-                await openMobileMenu();
+                await openAccountPage(page);
                 const callback = page.waitForResponse(
                   (response) =>
                     new URL(response.url()).pathname === "/auth/callback",
@@ -341,7 +330,7 @@ export async function assertSignedSessionJourneys(
                     await expect(page).toHaveURL(origin + "/app");
                     await expect(
                       page.getByRole("heading", {
-                        name: copy("tenant.title.overview"),
+                        name: copy(role === "agent" ? "shell.place.inbox" : "shell.place.home"),
                         level: 1,
                       }),
                     ).toBeVisible();

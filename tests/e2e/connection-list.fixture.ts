@@ -1,3 +1,4 @@
+import { setTheme } from "./shell";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format";
@@ -137,12 +138,7 @@ export function registerConnectionListJourneys(
 
       const { rows } = await openList(page);
       if (theme === "light") {
-        await page
-          .getByRole("button", {
-            name: messages["tenant.theme.switchLight"],
-            exact: true,
-          })
-          .click();
+        await setTheme(page, "light");
       }
       const application = page.locator('[data-application-ready="true"]');
       const capture = async (
@@ -170,8 +166,8 @@ export function registerConnectionListJourneys(
       );
       await actionRequired.scrollIntoViewIfNeeded();
       await expect(actionRequired).toBeInViewport();
-      // The sidebar count of connections that need action is a number, not a copyable value.
-      await expectInterfaceFont(locale, { count: page.locator(".sidebar nav em") });
+      // The Channels count of numbers that need action is a number, not a copyable value.
+      await expectInterfaceFont(locale, { count: page.locator("#primary-navigation em").last() });
       await expectTokenColor(
         page.getByRole("button", {
           name: messages["tenant.connections.connect"],
@@ -390,31 +386,25 @@ export function registerConnectionListJourneys(
       caseWorkspaceState: "FAILED",
     });
     await expect(rows).toHaveCount(2);
-    // The sidebar link's name starts with its visible label and count, then says they need action (#1486).
-    // Phones keep the sidebar behind the Menu button, out of the accessibility tree.
-    if (testInfo.project.name !== "mobile-390") {
-      const connectionsLink = page
-        .getByRole("navigation", {
-          name: messages["tenant.navigation.primary"],
-          exact: true,
-        })
-        .locator('a[href="/app?view=connections"]');
-      // Only the Returns desk needs action, so the badge and name say one, in the form the plural rule picks.
-      const actionCount = formatNumber(1, locale);
-      await expect(connectionsLink.locator("em")).toHaveText(actionCount);
-      await expectNameStartsWithLabel(
-        connectionsLink,
-        `${messages["tenant.navigation.connections"]} ${actionCount}`,
-      );
-      await expect(connectionsLink).toHaveAccessibleName(
-        interpolateMessage(
-          messages[
-            `tenant.navigation.connectionsNeedAction.${pluralCategory(locale, 1)}`
-          ],
-          { count: actionCount },
-        ),
-      );
-    }
+    // The Channels link's name starts with its visible label and count, then says they need action (#1486).
+    const channelsLink = page
+      .getByRole("navigation", {
+        name: messages["tenant.navigation.primary"],
+        exact: true,
+      })
+      .locator('a[href="/app?view=connections"]');
+    // Only the Returns desk needs action, so the badge and name say one, in the form the plural rule picks.
+    const actionCount = formatNumber(1, locale);
+    await expect(channelsLink.locator("em")).toHaveText(actionCount);
+    await expect(channelsLink).toHaveText(
+      new RegExp(`${messages["shell.place.channels"]}$`, "u"),
+    );
+    await expect(channelsLink).toHaveAccessibleName(
+      interpolateMessage(
+        messages[`shell.channelsNeedAction.${pluralCategory(locale, 1)}`],
+        { count: actionCount },
+      ),
+    );
     const panel = page.getByRole("region", {
       name: messages["tenant.connections.messagingTitle"],
       exact: true,
@@ -466,19 +456,13 @@ export function registerConnectionListJourneys(
     );
     await expect(search).not.toContainText("⌕");
 
-    // The footer's second line explains its first instead of repeating it.
-    const health = page.locator(".system-health");
-    await expect(health.locator("b")).toHaveText(
-      messages["tenant.health.coreAttention"],
-    );
-    await expect(health.locator("small")).toHaveText(
-      messages["tenant.notifications.caseAttentionBody"],
-    );
-
-    // On desktop the signed-in name stays on one line and ends in an ellipsis when long;
+    // On phones the person's row in Settings keeps the name on one line, ending in an ellipsis when long;
     // the full name stays in the element's text and its title.
-    if (testInfo.project.name === "desktop") {
-      const name = page.locator(".profile b");
+    if (testInfo.project.name === "mobile-390") {
+      await page.locator('#primary-navigation a[href="/app?view=settings"]').click();
+      const name = page
+        .getByRole("navigation", { name: messages["shell.place.settings"], exact: true })
+        .locator("button b");
       await expect(name).toBeVisible();
       await expect(name).toHaveCSS("white-space", "nowrap");
       await expect(name).toHaveCSS("text-overflow", "ellipsis");
@@ -493,9 +477,8 @@ export function registerConnectionListJourneys(
       const fullName = (await name.textContent())!;
       expect(fullName.length).toBeGreaterThan(0);
       await expect(name).toHaveAttribute("title", fullName);
-      await expect(
-        page.getByRole("group", { name: messages["tenant.profile.signedIn"], exact: true }),
-      ).toContainText(fullName);
+      await page.goBack();
+      await expect(rows).toHaveCount(2);
     }
 
     // A working number whose routing is held shows one tone for its badge and its note.
@@ -509,12 +492,7 @@ export function registerConnectionListJourneys(
     const application = page.locator('[data-application-ready="true"]');
     for (const theme of ["dark", "light"] as const) {
       if (theme === "light") {
-        await page
-          .getByRole("button", {
-            name: messages["tenant.theme.switchLight"],
-            exact: true,
-          })
-          .click();
+        await setTheme(page, "light");
       }
       await expect(application).toHaveCSS("color-scheme", theme);
       await expect

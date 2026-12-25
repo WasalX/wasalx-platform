@@ -83,7 +83,7 @@ export async function assertSignedInvitationBrowserJourneys(
             phase("prepare-owner-invite-form");
             await expect(
               page.getByRole("heading", {
-                name: copy["tenant.title.team"],
+                name: copy["shell.settings.people"],
                 level: 1,
               }),
             ).toBeVisible();
@@ -353,7 +353,7 @@ export async function assertSignedInvitationBrowserJourneys(
               await page.waitForURL(origin + "/app");
               await expect(
                 page.getByRole("heading", {
-                  name: copy["tenant.title.overview"],
+                  name: copy["shell.place.home"],
                   level: 1,
                 }),
               ).toBeVisible();

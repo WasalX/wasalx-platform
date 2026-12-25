@@ -1,3 +1,4 @@
+import { setTheme } from "./shell";
 import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   expect,
@@ -681,10 +682,7 @@ export function registerTeamActionJourneys(
         ]),
       );
       if (theme === "light") {
-        await page.getByRole("button", {
-          name: t("tenant.theme.switchLight"),
-          exact: true,
-        }).click();
+        await setTheme(page, "light");
       }
       const application = page.locator('[data-application-ready="true"]');
       const team = application.locator(".team-layout");
@@ -1130,7 +1128,7 @@ export function registerTeamActionJourneys(
 
       if (testInfo.project.name === "desktop") {
         const quickJumpTrigger = page.getByRole("button", {
-          name: t("tenant.quickJump.trigger"),
+          name: t("shell.search"),
           exact: true,
         });
         await expect(quickJumpTrigger).toBeVisible();

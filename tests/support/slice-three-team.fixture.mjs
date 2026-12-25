@@ -62,7 +62,7 @@ export async function assertSignedTeamBrowserJourneys(
             );
             await expect(
               page.getByRole("heading", {
-                name: copy["tenant.title.team"],
+                name: copy["shell.settings.people"],
                 level: 1,
               }),
             ).toBeVisible();

@@ -151,7 +151,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     resources.identity.profile = "valid-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/app");
-    await page.getByRole("heading", { name: "Operational overview" }).waitFor();
+    await page.getByRole("heading", { name: "Home" }).waitFor();
     await assertBasicAxe(page);
     const tenantSession = await storedSession(context, resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
     assert.equal(tenantSession.value.tenantId, tenantId);
@@ -272,7 +272,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
           assert.equal(winners.length, 1);
           const winner = winners[0];
           const loser = pages.find((candidate) => candidate !== winner);
-          await expect(winner.getByRole("heading", { name: messages["tenant.title.overview"] })).toBeVisible();
+          await expect(winner.getByRole("heading", { name: messages["shell.place.home"] })).toBeVisible();
           await loser.waitForURL("**/invitations/result?state=expired_or_used");
           await expect(loser.getByRole("heading", { name: messages["invitation.result.expired.title"] })).toBeVisible();
           for (const candidate of pages) await expect(candidate.locator("html")).toHaveAttribute("lang", locale);

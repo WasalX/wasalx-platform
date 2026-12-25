@@ -213,7 +213,7 @@ export function registerConnectionNotFoundJourneys(
     await expect(
       workspace.getByRole("heading", {
         level: 1,
-        name: t("tenant.title.connections"),
+        name: t("shell.place.channels"),
         exact: true,
       }),
     ).toBeVisible();

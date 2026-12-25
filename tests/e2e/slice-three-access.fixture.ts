@@ -216,10 +216,10 @@ export function registerSliceThreeAccessJourneys(
       await expect(page).toHaveURL(/\/app$/u);
       await expect(
         page.getByRole("heading", {
-          name: t("tenant.title.overview"),
+          name: t(role === "agent" ? "shell.place.inbox" : "shell.place.home"),
           level: 1,
         }),
-      ).toBeVisible();
+      ).toHaveCount(1);
       await expect(
         page.locator('nav a[href="/app?view=' + view + '"]'),
       ).toHaveCount(0);

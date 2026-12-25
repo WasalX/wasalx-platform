@@ -1,3 +1,5 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { navigateToView, openAccount, setTheme } from "./shell";
 import { waitForTenantView } from "./tenant-view-ready";
 import { workspaceAccessJourney } from "./workspace-access.fixture";
 import { registerOperationsScreenshots } from "./operations-screenshots.fixture";
@@ -7,13 +9,13 @@ import { registerConnectionListJourneys } from "./connection-list.fixture";
 import {
   expectNetworkFailure,
   installApplicationHooks,
-  navigationByRole,
+  documentTitles,
   navigationLink,
   open,
   personas,
+  placesByRole,
   role,
   titles,
-  viewForNavigation,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
 
@@ -35,35 +37,50 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   test.skip(testInfo.project.name !== "desktop", "desktop owns the exhaustive navigation transaction");
   await open(page);
 
+  // Every place and section is reached by its own link, names itself in the title, and keeps its address.
+  const primary = page.getByRole("navigation", { name: "Primary navigation", exact: true });
+  const places = placesByRole[role];
+  await expect(primary.getByRole("link")).toHaveCount(places.length);
+  expect(Math.round((await readyBoundingBox(primary.locator("..")))!.width)).toBe(84);
+  for (const [place, views] of places) {
+    await navigationLink(page, place).click();
+    await expect(navigationLink(page, place)).toHaveAttribute("aria-current", "page");
+    await expect(primary.locator('[aria-current="page"]')).toHaveCount(1);
+    const names = Object.keys(views);
+    const sections = page.getByRole("navigation", { name: place === "Settings" ? "Settings" : "Sections", exact: true });
+    if (names.length === 1) {
+      await expect(sections).toHaveCount(0);
+      await expect(page).toHaveURL(new RegExp(`[?&]view=${views[names[0]!]}(?:&|$)|/app/?$`, "u"));
+      await expect(page.getByRole("heading", { level: 1, name: place, exact: true })).toHaveCount(1);
+      continue;
+    }
+    expect((await sections.getByRole("link").allTextContents()).sort()).toEqual([...names].sort());
+    for (const name of names) {
+      const link = sections.getByRole("link", { name, exact: true });
+      const view = views[name]!;
+      await link.click();
+      await expect(link).toHaveAttribute("aria-current", "page");
+      await expect(sections.locator('[aria-current="page"]')).toHaveCount(1);
+      const heading = place === "Settings" ? name : place;
+      await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+      await expect(page).toHaveTitle(`${place === "Settings" ? name : documentTitles[view]} · WasalX`);
+      await expect(page).toHaveURL(view === "overview" && role !== "agent" ? /^http:\/\/localhost:\d+\/app\/?$/u : new RegExp(`[?&]view=${view}(?:&|$)`, "u"));
+    }
+  }
+
+  // The account page names the person and role, holds the workspace, and returns to the open screen.
   const persona = personas[role];
-  await expect(page.locator(".profile")).toContainText(persona.name);
-  await expect(page.locator(".profile")).toContainText(persona.label);
+  await openAccount(page);
+  await expect(primary.locator('[aria-current="page"]')).toHaveCount(places.some(([place]) => place === "Home") ? 1 : 0);
+  await expect(page.locator("#main-content")).toContainText(persona.name);
+  await expect(page.locator("#main-content")).toContainText(persona.label);
   await expect(page.locator(".workspace-switcher")).toHaveAttribute("role", "group");
-  await expect(page.locator(".profile")).toHaveAttribute("role", "group");
-  const sidebarPin = page.getByRole("button", { name: "Pin sidebar open" });
-  await expect(sidebarPin).toHaveAttribute("aria-pressed", "false");
-  await sidebarPin.click();
-  await expect(page.getByRole("button", { name: "Use automatic sidebar" })).toHaveAttribute("aria-pressed", "true");
-  await page.reload();
-  await expect(page.getByRole("button", { name: "Use automatic sidebar" })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Use automatic sidebar" }).click();
-  await expect(page.getByRole("button", { name: "Pin sidebar open" })).toHaveAttribute("aria-pressed", "false");
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Your account" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Your account", exact: true })).toBeFocused();
 
-  const primary = page.getByRole("navigation", { name: "Primary navigation" });
-  await expect(primary.getByRole("link")).toHaveCount(navigationByRole[role].length);
-  for (const name of navigationByRole[role]) {
-    await expect(navigationLink(page, name)).toBeVisible();
-  }
-
-  for (const name of navigationByRole[role]) {
-    const view = viewForNavigation[name];
-    await navigationLink(page, name).click();
-    await expect(page.getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
-    await expect(page).toHaveTitle(`${titles[view]} · WasalX`);
-    await expect(page).toHaveURL(view === "overview" ? /^http:\/\/localhost:\d+\/app\/?$/u : new RegExp(`[?&]view=${view}(?:&|$)`, "u"));
-  }
-
-  await navigationLink(page, "Overview").click();
+  await navigationLink(page, "Home").click();
+  if (role !== "agent") await expect(page).toHaveURL(/\/app$/u);
   const workingConnections = page.getByRole("button", { name: /Working connections/u });
   await expect(workingConnections).toContainText("1 / 2");
   let readinessRefreshes = 0;
@@ -93,23 +110,24 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await recoveredDashboardRefresh;
   await expect(workingConnections).toContainText("2 / 2");
-  await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/app\/?$/u);
-  await expect(page).toHaveTitle("Operational overview · WasalX");
-  await navigationLink(page, "Connections").click();
-  await navigationLink(page, "Groups").click();
+  await expect(page).toHaveURL(role === "agent" ? /[?&]view=overview(?:&|$)/u : /^http:\/\/localhost:\d+\/app\/?$/u);
+  await expect(page).toHaveTitle("Home · WasalX");
+  await navigateToView(page, "connections");
+  await navigateToView(page, "groups");
+  await expect(page).toHaveTitle("Groups · WasalX");
   await page.goBack();
-  await expect(page.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
-  await expect(page).toHaveTitle("Connections · WasalX");
+  await expect(page.getByRole("heading", { level: 1, name: "Channels" })).toBeVisible();
+  await expect(page).toHaveTitle("Channels · WasalX");
 
-  const themeButton = page.getByRole("button", { name: /Switch to (light|dark) theme/u });
-  const initialThemeLabel = await themeButton.getAttribute("aria-label");
-  await themeButton.click();
-  await expect(themeButton).not.toHaveAttribute("aria-label", initialThemeLabel ?? "");
-  const persistedThemeLabel = await themeButton.getAttribute("aria-label");
+  const application = page.locator('[data-application-ready="true"]');
+  const initialTheme = (await application.getAttribute("class"))!.includes("theme-dark") ? "dark" : "light";
+  const nextTheme = initialTheme === "dark" ? "light" : "dark";
+  await setTheme(page, nextTheme);
+  await expect(application).toHaveClass(`theme-${nextTheme}`);
   await page.reload();
-  await expect(page.getByRole("button", { name: persistedThemeLabel ?? "" })).toBeVisible();
+  await expect(application).toHaveClass(`theme-${nextTheme}`);
 
-  await navigationLink(page, "Connections").click();
+  await navigateToView(page, "connections");
   const connectionSearch = page.getByLabel("Search numbers or connection methods");
   await expect(connectionSearch).toBeVisible();
   await page.keyboard.press("/");
@@ -127,7 +145,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
 
   await expectAxeClean(page);
 
-  const quickJumpTrigger = page.getByRole("button", { name: "Quick jump", exact: true });
+  const quickJumpTrigger = page.getByRole("button", { name: "Search", exact: true });
   await quickJumpTrigger.focus();
   await expect(quickJumpTrigger).toBeFocused();
   await page.keyboard.press("Meta+K");
@@ -146,10 +164,8 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await page.keyboard.press("Control+K");
   await expect(quickJumpDialog).toBeVisible();
   await expect(quickJumpInput).toBeFocused();
-  await quickJumpInput.fill("Managed groups");
-  await expect(quickJumpOptions).toHaveCount(1);
+  await quickJumpInput.fill("Groups");
   await expect(quickJumpOptions.first()).toContainText("Groups");
-  await page.keyboard.press("ArrowDown");
   await expect(quickJumpOptions.first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(quickJumpDialog).toHaveCount(0);
@@ -163,25 +179,47 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   const viewport = testInfo.project.name === "mobile-390" ? 390 : 820;
   expect(await page.evaluate(() => window.innerWidth)).toBe(viewport);
 
-  const primary = page.getByRole("navigation", { name: "Primary navigation" });
-  const target = role === "agent" ? "Deliveries" : role === "auditor" ? "Settings" : "Groups";
-  if (testInfo.project.name === "mobile-390") {
-    await expect(primary.getByRole("link")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
-    await page.getByRole("button", { name: "Menu" }).click();
-    const closeMenu = page.getByRole("button", { name: "Close menu" });
-    await closeMenu.focus();
-    await page.keyboard.press("Shift+Tab");
-    await expect(page.getByRole("button", { name: "Sign out" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(closeMenu).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "Menu" })).toBeFocused();
-    await page.getByRole("button", { name: "Menu" }).click();
+  // The places are one bar along the bottom edge, in 44 px targets, and the tools stand beside the title.
+  const primary = page.getByRole("navigation", { name: "Primary navigation", exact: true });
+  const places = placesByRole[role];
+  await expect(primary.getByRole("link")).toHaveCount(places.length);
+  const bar = (await readyBoundingBox(primary))!;
+  expect(Math.round(bar.y + bar.height)).toBe(await page.evaluate(() => window.innerHeight));
+  expect(Math.round(bar.width)).toBe(viewport);
+  for (const target of [
+    ...(await primary.getByRole("link").all()),
+    page.getByRole("button", { name: "Search", exact: true }),
+    page.getByRole("button", { name: "Your account", exact: true }),
+    page.locator(".notification-center > button"),
+  ]) {
+    const box = (await readyBoundingBox(target))!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
   }
-  await expect(primary.getByRole("link")).toHaveCount(navigationByRole[role].length);
-  await navigationLink(page, target).click();
-  await expect(page.getByRole("heading", { level: 1, name: titles[viewForNavigation[target]] })).toBeVisible();
+  const [place, views] = places.at(-1)!;
+  await navigationLink(page, place).click();
+  if (place === "Settings") {
+    const sections = page.getByRole("navigation", { name: "Settings", exact: true });
+    await expect(sections.getByRole("link")).toHaveCount(Object.keys(views).length);
+    if (testInfo.project.name === "mobile-390") {
+      // On a phone Settings is a list first; a section covers it and has its own way back.
+      await expect(page.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeVisible();
+      await expect(page.locator(".content")).toBeHidden();
+      await sections.getByRole("link", { name: "People", exact: true }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "People", exact: true })).toBeVisible();
+      await expect(primary).toBeHidden();
+      await expect(sections).toBeHidden();
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(sections).toBeVisible();
+      await expect(primary).toBeVisible();
+    } else {
+      await sections.getByRole("link", { name: "People", exact: true }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "People", exact: true })).toBeVisible();
+      await expect(sections).toBeVisible();
+    }
+  } else {
+    await expect(page.getByRole("heading", { level: 1, name: place, exact: true })).toBeVisible();
+  }
 
   const geometry = await page.evaluate(() => ({
     viewport: window.innerWidth,
@@ -190,15 +228,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   }));
   expect(geometry.root).toBeLessThanOrEqual(geometry.viewport);
   expect(Number(geometry.main?.width ?? 0)).toBeLessThanOrEqual(viewport);
-  const pin = page.getByRole("button", { name: "Pin sidebar open" });
   if (testInfo.project.name === "tablet-820") {
-    await expect(pin).toBeVisible();
-    expect(await page.locator(".sidebar").evaluate((element) => element.getBoundingClientRect().width)).toBe(72);
-    await pin.click();
-    expect(await page.locator(".sidebar").evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(150);
-    await page.getByRole("button", { name: "Use automatic sidebar" }).click();
-    expect(await page.locator(".sidebar").evaluate((element) => element.getBoundingClientRect().width)).toBe(72);
-
     const inbox = navigationLink(page, "Inbox");
     if (role === "auditor") {
       await expect(inbox).toHaveCount(0);
@@ -209,17 +239,11 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
         await route.fulfill({ json: { items: [], next_cursor: null } });
       });
       await inbox.click();
-      await expect(page.getByRole("heading", { level: 1, name: titles.inbox })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: titles.inbox })).toHaveCount(1);
       await expect(page.getByRole("navigation", { name: "Conversation workspace" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "No conversations here" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport);
     }
-  } else {
-    await expect(pin).toBeHidden();
-    await expect(primary.getByRole("link")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Menu" })).toHaveAttribute("aria-expanded", "false");
-    await page.getByRole("button", { name: "Menu" }).click();
-    await expect(navigationLink(page, "Overview").locator(".nav-label")).toBeVisible();
   }
   await expectAxeClean(page);
 });

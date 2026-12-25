@@ -1,3 +1,4 @@
+import { closeAccount, openAccount } from "./shell";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
 import { formatNativeDateValue } from "../../lib/i18n/format";
@@ -252,12 +253,9 @@ export async function captureTenantDesign(
       await open(page, view);
       if (view !== "overview") await expect(ready[view]).toBeVisible();
       if (view === "overview") {
-        // The top bar theme and notification buttons draw shared line icons, never text glyphs.
+        // The search and notification buttons draw shared line icons, never text glyphs.
         for (const button of [
-          page.getByRole("button", {
-            name: messages[theme === "dark" ? "tenant.theme.switchLight" : "tenant.theme.switchDark"],
-            exact: true,
-          }),
+          page.getByRole("button", { name: messages["shell.search"], exact: true }),
           page.locator(".notification-center > button"),
         ]) {
           await expect(button.locator('svg.marketing-icon[aria-hidden="true"]')).toHaveCount(1);
@@ -282,7 +280,7 @@ export async function captureTenantDesign(
           ].map(async (target) => (await readyBoundingBox(target))!),
         );
         expect(prefix.x + prefix.width).toBeLessThanOrEqual(slug.x + 1);
-        await expect(page.locator(".profile b")).toHaveCSS("direction", "ltr");
+        await expect(page.locator('button b[dir="auto"]')).toHaveCSS("direction", "ltr");
         // The version badge is a copyable mono value in one script: a Latin "v" and Latin digits.
         await expect(ready.settings.locator(".settings-version")).toHaveText(/^v[0-9]+$/u);
       }
@@ -403,9 +401,16 @@ export async function captureTenantDesign(
       if (view === "overview") {
         // Initials avatars are interface marks, not copyable values, so they follow the locale sans stack.
         await expectInterfaceFont(locale, {
-          workspaceAvatar: page.locator(".workspace-avatar"),
-          profileAvatar: page.locator(".profile .avatar"),
+          accountAvatar: page
+            .getByRole("button", { name: messages["shell.account"], exact: true })
+            .locator("span")
+            .first(),
         });
+        await openAccount(page);
+        await expectInterfaceFont(locale, {
+          workspaceAvatar: page.locator(".workspace-avatar"),
+        });
+        await closeAccount(page);
       }
       if (view === "overview" || view === "cases") {
         // Durations, states and counts use the interface font; mono is only for values an operator copies.
@@ -492,31 +497,13 @@ export async function captureTenantDesign(
       if (view === "overview" && testInfo.project.name === "desktop") {
         const desktopViewport = page.viewportSize()!;
         await page.setViewportSize({ width: 390, height: 844 });
-        await page
-          .getByRole("button", {
-            name: messages["tenant.sidebar.openNavigation"],
-            exact: true,
-          })
-          .click();
-        const menu = page.getByRole("dialog", {
+        const places = page.getByRole("navigation", {
           name: messages["tenant.navigation.primary"],
           exact: true,
         });
-        await expect(menu.getByRole("navigation")).toBeVisible();
-        await capture(
-          "tenant-shell-menu-open",
-          menu.getByRole("navigation"),
-          [],
-          "mobile-390",
-        );
-        await menu
-          .getByRole("button", {
-            name: messages["tenant.sidebar.closeNavigation"],
-            exact: true,
-          })
-          .click();
-        await expect(menu).toHaveCount(0);
-        // WCAG 2.4.11: a control that Tab reaches below the fold is never left under the sticky top bar.
+        await expect(places).toBeVisible();
+        await capture("tenant-shell-menu-open", places, [], "mobile-390");
+        // WCAG 2.4.11: a control that Tab reaches below the fold is never left under the fixed bottom bar.
         const parked = await page.evaluate(() => {
           scrollTo(0, 0);
           const focusable = [
@@ -533,19 +520,19 @@ export async function captureTenantDesign(
           // Scroll room on a short page (en); the cleanup below removes it before the next capture.
           document.body.style.paddingBottom = "100vh";
           focusable[index - 1]!.focus({ preventScroll: true });
-          // Park the target 8 px below the viewport top, where only scroll padding moves it clear of the bar.
-          scrollBy(0, target.getBoundingClientRect().top - 8);
-          const top = target.getBoundingClientRect().top;
-          return Math.abs(top - 8) <= 1 ? "parked" : `target parked at ${top}`;
+          // Park the target 8 px above the viewport end, where only scroll padding moves it clear of the bar.
+          scrollBy(0, target.getBoundingClientRect().bottom - innerHeight + 8);
+          const gap = innerHeight - target.getBoundingClientRect().bottom;
+          return Math.abs(gap - 8) <= 1 ? "parked" : `target parked ${gap} above the end`;
         });
         expect(parked).toBe("parked");
         await page.keyboard.press("Tab");
         const probe = page.locator("[data-focus-probe]");
         await expect(probe).toBeFocused();
         const [bar, focused] = await Promise.all(
-          [page.locator(".topbar"), probe].map(async (target) => (await readyBoundingBox(target))!),
+          [places, probe].map(async (target) => (await readyBoundingBox(target))!),
         );
-        expect(focused.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+        expect(focused.y + focused.height).toBeLessThanOrEqual(bar.y);
         await probe.evaluate((element) => {
           element.removeAttribute("data-focus-probe");
           element.blur();
@@ -553,10 +540,10 @@ export async function captureTenantDesign(
           scrollTo(0, 0);
         });
         await page.setViewportSize({ width: 820, height: 1_180 });
-        await expect(page.locator(".sidebar")).toHaveCSS("width", "72px");
+        await expect(places).toHaveCSS("width", "820px");
         await capture(
           "tenant-shell-collapsed-rail",
-          page.locator(".sidebar"),
+          places,
           [page.locator("#main-content h1")],
           "tablet-820",
         );

@@ -1,3 +1,4 @@
+import { navigateToView } from "./shell";
 import { waitForTenantView } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import {
@@ -11,7 +12,6 @@ import {
   expectNetworkFailure,
   expectPathFailure,
   installApplicationHooks,
-  navigateFromSidebar,
   navigationLink,
   open,
   role,
@@ -412,13 +412,13 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "mobile-390");
     await open(page);
-    await navigateFromSidebar(page, "Connections", testInfo.project.name);
+    await navigateToView(page, "connections");
     await expect(
-      page.getByRole("heading", { level: 1, name: "Connections" }),
+      page.getByRole("heading", { level: 1, name: "Channels" }),
     ).toBeVisible();
 
     await expect(
-      page.locator(".topbar").getByRole("button", { name: "Connect number" }),
+      page.locator("#primary-navigation").locator("..").getByRole("button", { name: "Connect number" }),
     ).toHaveCount(0);
 
     const opener = page.getByRole("button", {
@@ -547,7 +547,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
       name: /Returns desk.*Revoked.*extra linked connection was removed/u,
     }),
   ).toBeVisible();
-  await expect(navigationLink(page, "Connections").locator("em")).toHaveCount(
+  await expect(navigationLink(page, "Channels").locator("em")).toHaveCount(
     0,
   );
   await page.getByRole("button", { name: /operational notification/u }).click();

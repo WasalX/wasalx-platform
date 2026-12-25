@@ -1,3 +1,4 @@
+import { openAccount } from "./shell";
 import { expectAxeClean } from "../helpers/axe";
 import {
   registerSliceThreeAccessJourneys,
@@ -51,9 +52,12 @@ installApplicationHooks();
     await expect(
       page.getByRole("heading", { name: "Retention and deletion policy" }),
     ).toBeVisible();
+    await openAccount(page);
     await page.getByRole("button", { name: "العربية" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+    await openAccount(page);
     await page.getByRole("button", { name: "English" }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(
       page.getByRole("heading", { name: "Retention and deletion policy" }),
     ).toBeVisible();
@@ -146,10 +150,8 @@ installApplicationHooks();
     );
     await open(page, "team");
     await expect(page.getByText("Read-only access")).toBeVisible();
-    await page.evaluate(() =>
-      window.sessionStorage.setItem("wasalx:settings-section", "privacy"),
-    );
-    await open(page, "settings");
+    // A link to a section the role may not read opens General.
+    await page.goto("/app?view=settings&tab=privacy");
     await expect(
       page.getByRole("tab", { name: "Privacy & retention" }),
     ).toHaveCount(0);
@@ -180,8 +182,8 @@ installApplicationHooks();
     ).toBeVisible();
     await page.goto("/app?view=settings");
     await expect(
-      page.getByRole("heading", { level: 1, name: "Operational overview" }),
-    ).toBeVisible();
+      page.getByRole("heading", { level: 1, name: "Inbox", exact: true }),
+    ).toHaveCount(1);
     await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/app\/?$/u);
   },
 );

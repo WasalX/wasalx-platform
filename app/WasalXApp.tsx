@@ -12,11 +12,8 @@ import {
   useState,
 } from "react";
 import type { ChatGPTUser } from "./chatgpt-auth";
-import { LocaleSwitcher } from "./LocaleSwitcher";
-import { MetaCostDisclosure } from "./MetaCostDisclosure";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { HomeOverview } from "./Home";
 import { NotificationCenter } from "./NotificationCenter";
 import { PAGE_ACTIONS_ID } from "./PageActions";
 import { attentionCount, issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
@@ -44,6 +41,8 @@ import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
 import { readUrlQueryParam } from "./url-view-state";
 
+const HomeOverview = lazy(async () => ({ default: (await import("./Home")).HomeOverview }));
+const MetaCostDisclosure = lazy(async () => ({ default: (await import("./MetaCostDisclosure")).MetaCostDisclosure }));
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
 const MailboxAdministration = lazy(async () => ({ default: (await import("./MailboxAdministration")).MailboxAdministration }));
@@ -71,6 +70,7 @@ const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).T
 const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
 const Reports = lazy(async () => ({ default: (await import("./Reports")).Reports }));
 const AutomationLibrary = lazy(async () => ({ default: (await import("./AutomationLibrary")).AutomationLibrary }));
+const LanguageControl = lazy(async () => ({ default: (await import("./LanguageControl")).LanguageControl }));
 const AccountPanel = lazy(async () => ({ default: (await import("./AccountPanel")).AccountPanel }));
 const WorkingHours = lazy(async () => ({ default: (await import("./settings/WorkingHours")).WorkingHours }));
 const ReplyTargets = lazy(async () => ({ default: (await import("./settings/ReplyTargets")).ReplyTargets }));
@@ -152,14 +152,13 @@ const isSetupScreen = (tab: string | null): tab is keyof typeof SETUP_SCREENS =>
   tab !== null && Object.hasOwn(SETUP_SCREENS, tab);
 
 const SESSION_EXPIRED_EVENT = "wasalx:session-expired";
-const LOCALE_FOCUS_KEY = "wasalx.locale.restore-focus";
 
 
 const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "message", "workspace", "review"] as const;
 
 function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}, landing: string = "overview") {
   const url = new URL(currentHref);
-  const currentView = url.searchParams.get("view") ?? "overview";
+  const currentView = url.searchParams.get("view") ?? landing;
   if (nextView === "overview" && landing === "overview") url.searchParams.delete("view");
   else url.searchParams.set("view", nextView);
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
@@ -215,31 +214,6 @@ function SessionExpired({
 }
 
 /** The language buttons; after the reload that a change needs, focus returns to them once the shell shows. */
-function LanguageControl({ ready }: { ready: boolean }) {
-  const { t, locale } = useI18n();
-  const container = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ready) return;
-    try {
-      if (window.sessionStorage.getItem(LOCALE_FOCUS_KEY) !== "true") return;
-      window.sessionStorage.removeItem(LOCALE_FOCUS_KEY);
-      window.requestAnimationFrame(() => {
-        container.current
-          ?.querySelector<HTMLElement>(".top-locale-switcher button:not([aria-pressed='true'])")
-          ?.focus({ preventScroll: true });
-      });
-    } catch { /* A blocked session preference leaves normal document focus unchanged. */ }
-  }, [ready]);
-  return (
-    <div ref={container} onClickCapture={() => {
-      try { window.sessionStorage.setItem(LOCALE_FOCUS_KEY, "true"); }
-      catch { /* The language change still works when session storage is blocked. */ }
-    }}>
-      <LocaleSwitcher className={`top-locale-switcher ${styles.language}`} locale={locale} label={t("common.locale.label")} errorMessage={t("common.errors.generic")} />
-    </div>
-  );
-}
-
 function WorkspaceViewReady({ view }: { view: string }) {
   useLayoutEffect(() => {
     const main = document.getElementById("main-content");
@@ -836,6 +810,10 @@ function TenantWasalXApp({
     queueMicrotask(() => {
       if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) setAccountOpen(true);
     });
+  }, []);
+  // A reload, such as a language change, keeps the account page open.
+  useLayoutEffect(() => {
+    if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) queueMicrotask(() => setAccountOpen(true));
   }, []);
   const openAccount = () => {
     if (accountOpen) return;

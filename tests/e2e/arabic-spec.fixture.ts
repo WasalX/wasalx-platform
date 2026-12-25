@@ -1,3 +1,4 @@
+import { viewPath } from "./shell";
 import { expect, test, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { consumeExpectedAddAccessDenial } from "./meta-add-access.fixture";
@@ -15,6 +16,7 @@ import { consumeExpectedSignupDenial } from "./meta-signup.fixture";
 import { consumeExpectedTemplateDenial } from "./meta-template-preparation.fixture";
 import { consumeExpectedPrivacyResponse } from "./privacy-settings.fixture";
 import { consumeExpectedTeamActionError } from "./team-actions.fixture";
+import { TENANT_VIEW_TITLES } from "../../lib/tenant-view-titles";
 import { waitForTenantView } from "./tenant-view-ready";
 import { consumeExpectedObservationFailure } from "./workspace-access.fixture";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
@@ -97,21 +99,24 @@ export const viewsByRole: Record<string, string[]> = {
   ],
 };
 
+/** The page title: the place, or the section inside Settings. */
 export const titleKey: Record<string, keyof typeof arabicMessages> = {
-  overview: "tenant.title.overview",
-  inbox: "inbox.title",
-  connections: "tenant.title.connections",
-  groups: "tenant.title.groups",
-  rules: "tenant.title.rules",
-  automation: "tenant.title.automation",
-  plugins: "tenant.title.plugins",
-  routing: "tenant.title.routing",
-  cases: "tenant.title.cases",
-  deliveries: "tenant.title.deliveries",
-  team: "tenant.title.team",
-  support: "tenant.title.support",
-  audit: "tenant.title.audit",
-  settings: "tenant.title.settings",
+  overview: "shell.place.home",
+  inbox: "shell.place.inbox",
+  connections: "shell.place.channels",
+  groups: "shell.place.channels",
+  rules: "shell.place.automation",
+  library: "shell.place.automation",
+  automation: "shell.place.automation",
+  plugins: "shell.place.automation",
+  routing: "shell.place.automation",
+  cases: "shell.place.home",
+  deliveries: "shell.place.home",
+  reports: "shell.place.home",
+  team: "shell.settings.people",
+  support: "shell.settings.support",
+  audit: "shell.settings.audit",
+  settings: "shell.settings.general",
 };
 
 const expectedBackendErrors = new WeakMap<
@@ -190,7 +195,7 @@ export function installArabicHooks() {
 }
 
 export async function open(page: Page, view: string) {
-  await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
+  await page.goto(viewPath(view, role));
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await waitForTenantView(page, view);
@@ -198,5 +203,7 @@ export async function open(page: Page, view: string) {
   await expect(
     page.getByRole("heading", { level: 1, name: title }),
   ).toBeVisible();
-  await expect(page).toHaveTitle(`${title} · WasalX`);
+  const documentTitle =
+    view === "settings" ? title : arabicMessages[TENANT_VIEW_TITLES[view][0]];
+  await expect(page).toHaveTitle(`${documentTitle} · WasalX`);
 }
