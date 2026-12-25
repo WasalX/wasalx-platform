@@ -10,8 +10,10 @@ import {
 } from "react";
 import { AttachmentFilePicker } from "./AttachmentFilePicker";
 import { InlineConfirmation, ModalDialog } from "./ModalDialog";
-import { formatNumber } from "../lib/i18n/format";
+import { formatBytes, formatNumber } from "../lib/i18n/format";
+import { IconButton } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
+import { MarketingIcon } from "./MarketingIcon";
 import "./TicketInbox.css";
 
 import type {
@@ -142,6 +144,88 @@ export function TicketAttachmentPicker({
               >
                 {t("ticketExtras.removeFile", { filename: file.name })}
               </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {pending ? <p role="status">{t("ticketExtras.staging")}</p> : null}
+      {error ? <p role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
+/** Attach as one icon button in the reply field. The Inbox checks the limits and stages the files. */
+export function TicketAttachButton({
+  id,
+  limits,
+  disabled,
+  onSelect,
+}: {
+  id: string;
+  limits: UploadConstraints;
+  disabled: boolean;
+  onSelect: (files: File[]) => void;
+}) {
+  const { t } = useI18n();
+  const input = useRef<HTMLInputElement>(null);
+  if (limits.accepted !== null && !limits.accepted.length) return null;
+  return (
+    <>
+      <input
+        accept={limits.accepted?.map((rule) => rule.mime_type).join(",")}
+        disabled={disabled}
+        hidden
+        id={id}
+        multiple
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (files.length) onSelect(files);
+        }}
+        ref={input}
+        type="file"
+      />
+      <IconButton
+        disabled={disabled}
+        icon="clip"
+        label={t("conversation.attach")}
+        onClick={() => input.current?.click()}
+      />
+    </>
+  );
+}
+
+/** The staged files above the reply field, with their limits error and progress. */
+export function TicketFileList({
+  files,
+  disabled,
+  pending,
+  error,
+  onRemove,
+}: {
+  files: TicketUpload[];
+  disabled: boolean;
+  pending: boolean;
+  error: string | null;
+  onRemove: (file: TicketUpload) => void;
+}) {
+  const { t, locale } = useI18n();
+  if (!files.length && !pending && !error) return null;
+  return (
+    <div className="wx-ticket-files">
+      {files.length ? (
+        <ul>
+          {files.map((file) => (
+            <li key={file.id}>
+              <MarketingIcon name="file" />
+              <bdi dir="auto">{file.name}</bdi>
+              <small>{formatBytes(file.bytes, locale)}</small>
+              <IconButton
+                disabled={disabled}
+                icon="close"
+                label={t("ticketExtras.removeFile", { filename: file.name })}
+                onClick={() => onRemove(file)}
+              />
             </li>
           ))}
         </ul>
@@ -291,7 +375,7 @@ export function FullTicketArticle({
   };
   return (
     <div className="wx-ticket-full-article">
-      <p dir="auto">{value.body}</p>
+      {value.body ? <p dir="auto">{value.body}</p> : null}
       {value.next !== null ? (
         <>
           <p>

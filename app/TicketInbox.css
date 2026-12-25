@@ -75,6 +75,7 @@
 }
 
 .wx-ticket-full-article p {
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: var(--wx-line-height-relaxed);
@@ -91,14 +92,57 @@
   }
 }
 
-.wx-ticket-preview {
-  padding: var(--wx-space-3);
-  border: 1px solid var(--wx-color-border);
-  border-radius: var(--wx-radius-control);
-  background: var(--wx-color-surface-raised);
+/* Staged files of a reply. */
+.wx-ticket-files {
+  display: grid;
+  gap: var(--wx-space-2);
 }
 
-.wx-ticket-preview p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.wx-ticket-files ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wx-ticket-files li {
+  display: flex;
+  max-inline-size: 100%;
+  align-items: center;
+  gap: var(--wx-space-2);
+  padding-inline-start: var(--wx-space-3);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  font-size: var(--wx-font-size-2);
+}
+
+.wx-ticket-files bdi {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wx-ticket-files small,
+.wx-ticket-files [role="status"] {
+  flex: none;
+  color: var(--wx-color-text-muted);
+}
+
+.wx-ticket-files svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+  flex: none;
+}
+
+.wx-ticket-files p {
+  margin: 0;
+  font-size: var(--wx-font-size-2);
+}
+
+.wx-ticket-files [role="alert"] {
+  color: var(--wx-hue-coral-text);
 }

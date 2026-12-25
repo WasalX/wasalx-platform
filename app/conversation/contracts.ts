@@ -1,7 +1,10 @@
 import type { ReactNode, Ref } from "react";
 import type { IconName } from "../MarketingIcon";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
-import type { Conversation, MessageDeliveryState } from "../../lib/conversations-contract";
+import type {
+  Conversation,
+  MessageDeliveryState,
+} from "../../lib/conversations-contract";
 import type { InboxDetail } from "../../lib/inbox-contract";
 
 /** Props shared by the private, email and group conversation screens. */
@@ -11,6 +14,8 @@ export type MenuAction = {
   label: string;
   danger?: boolean;
   disabled?: boolean;
+  /** Shown beside the label. In the composer's send menu Ctrl or Cmd with Enter runs "mod+enter". */
+  shortcut?: "enter" | "mod+enter";
   onSelect: () => void;
 };
 
@@ -18,6 +23,8 @@ export type MessageBubbleProps = {
   /** Customer messages stand at the start; team, bot and notes at the end. */
   side: "customer" | "team" | "bot" | "note";
   author?: string;
+  /** Groups: the sender's small avatar. It keeps its space while showAuthor is false. */
+  avatar?: ReactNode;
   /** Shown only when the author changes. */
   showAuthor?: boolean;
   /** Email subject line and recipients, folded away by default. */
@@ -76,6 +83,10 @@ export type ComposerProps = {
   above?: ReactNode;
   /** Icon buttons: attach, saved replies, emoji, voice. */
   tools?: ReactNode;
+  /** One icon button that phones keep inside the text box, such as saved replies. */
+  quickTool?: ReactNode;
+  /** The record button: phones show it in place of Send while there is nothing to send. */
+  voiceTool?: ReactNode;
   /** Replaces the text field, for example while recording. */
   replacement?: ReactNode;
   inputRef?: Ref<HTMLTextAreaElement>;
@@ -109,6 +120,10 @@ export type ConversationDetailsProps = {
   /** Reload the conversation after tags or fields were saved. */
   onChanged: () => void;
   onClose: () => void;
+  /** Keeps an unknown save apart per workspace and person across a reload. Without it, only while the panel is open. */
+  recoveryScope?: string;
+  /** The help desk account of the signed-in person, so their own name reads "You". */
+  currentOwnerId?: string | null;
 };
 
 export type NewConversationProps = {
