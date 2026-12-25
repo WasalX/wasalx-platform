@@ -209,6 +209,7 @@ try {
     const downloadEvent = page.waitForEvent("download");
     await page.getByRole("button", { name: locale === "ar" ? "تنزيل request.txt" : "Download request.txt" }).click();
     assert.equal((await downloadEvent).suggestedFilename(), "request.txt");
+    await expect(page.locator("#inbox-message")).toHaveAttribute("maxlength", "4096");
     await page.locator("#inbox-message").fill("Preserve this reply");
     // A choice in the details is saved at once.
     await owner.selectOption("13");
@@ -226,6 +227,9 @@ try {
     await expect(page.locator("[data-article-id]").filter({ hasText: "Zammad" })).toHaveCount(0);
     await expect(page.locator('[data-article-id="3"]')).toHaveAttribute("data-internal", "true");
     await expect(page.locator('[data-article-id="4"]')).toContainText("Automated delivery reminder");
+    // Email takes the longer text; only WhatsApp keeps its own limit.
+    await page.locator("#inbox-message").fill("a".repeat(20_001));
+    await expect(page.locator("#inbox-message")).toHaveValue("a".repeat(20_000));
     await page.locator("#inbox-message").fill("Separate email draft");
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
     await ticket42.click();
@@ -233,6 +237,7 @@ try {
     await expect(page.locator("#inbox-message")).toHaveValue("Preserve this reply");
     await expect(owner).toHaveValue("13");
     await mode("note").click();
+    await expect(page.locator("#inbox-message")).toHaveAttribute("maxlength", "20000");
     await page.locator("#inbox-message").fill("Team-only note");
     await mode("reply").click();
     await expect(page.locator("#inbox-message")).toHaveValue("Preserve this reply");
@@ -503,6 +508,7 @@ try {
     await page.locator("#wx-ticket-new-email").fill("first-contact@example.invalid");
     await page.locator("#wx-ticket-new-name").fill("Synthetic first contact");
     await page.locator("#wx-ticket-title").fill("First contact request");
+    await expect(page.locator("#wx-ticket-create-body")).toHaveAttribute("maxlength", "20000");
     await page.locator("#wx-ticket-create-body").fill("Synthetic internal request");
     const firstContactRequest = page.waitForRequest(request => request.url().endsWith("/api/inbox") && request.postDataJSON()?.operation === "CREATE_TICKET");
     await button("newConversation.createCase").click();
