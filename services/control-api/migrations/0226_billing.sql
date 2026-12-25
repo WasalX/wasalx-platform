@@ -30,6 +30,14 @@ CREATE TABLE public.billing_settings (
   payment_instructions_en text NOT NULL DEFAULT '' CHECK (length(payment_instructions_en)<=2000),
   payment_instructions_ar text NOT NULL DEFAULT '' CHECK (length(payment_instructions_ar)<=2000),
   tax_basis_points integer NOT NULL DEFAULT 0 CHECK (tax_basis_points BETWEEN 0 AND 10000),
+  -- What a customer outside the seller's country pays. The same rate is the safe
+  -- choice; the others need an accountant's confirmation.
+  abroad_tax_treatment text NOT NULL DEFAULT 'STANDARD' CHECK (abroad_tax_treatment IN ('STANDARD','ZERO_RATED','OUT_OF_SCOPE')),
+  -- Printed on invoices that are outside the scope of tax, which must say why.
+  out_of_scope_reason_en text NOT NULL DEFAULT 'Service supplied to a customer outside Saudi Arabia'
+    CHECK (length(out_of_scope_reason_en) BETWEEN 1 AND 200 AND out_of_scope_reason_en !~ '[[:cntrl:]]'),
+  out_of_scope_reason_ar text NOT NULL DEFAULT 'خدمة مقدمة إلى عميل خارج المملكة العربية السعودية'
+    CHECK (length(out_of_scope_reason_ar) BETWEEN 1 AND 200 AND out_of_scope_reason_ar !~ '[[:cntrl:]]'),
   -- Saudi tax invoices state their VAT in riyals whatever currency they are in.
   sar_per_usd numeric(8,4) NOT NULL DEFAULT 3.75 CHECK (sar_per_usd>0),
   payment_due_days integer NOT NULL DEFAULT 14 CHECK (payment_due_days BETWEEN 0 AND 180),
@@ -136,6 +144,11 @@ CREATE TABLE public.billing_invoices (
   subtotal_minor bigint NOT NULL CHECK (subtotal_minor>0),
   tax_basis_points integer NOT NULL CHECK (tax_basis_points BETWEEN 0 AND 10000),
   tax_minor bigint NOT NULL CHECK (tax_minor>=0),
+  tax_treatment text NOT NULL CHECK (tax_treatment IN ('STANDARD','ZERO_RATED','OUT_OF_SCOPE')),
+  -- Why no tax is charged, in both languages, as printed.
+  tax_reason jsonb CHECK (jsonb_typeof(tax_reason)='object'),
+  CHECK ((tax_treatment='STANDARD')=(tax_reason IS NULL)),
+  CHECK (tax_treatment='STANDARD' OR tax_basis_points=0),
   total_minor bigint NOT NULL CHECK (total_minor=subtotal_minor+tax_minor),
   paid_minor bigint NOT NULL DEFAULT 0 CHECK (paid_minor BETWEEN 0 AND total_minor),
   sar_rate numeric(8,4) NOT NULL CHECK (sar_rate>0),
@@ -307,6 +320,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_te
     'state',CASE WHEN invoice.state='OPEN' AND invoice.due_at<=now() THEN 'OVERDUE' ELSE invoice.state END,
     'planNameEn',v.name_en,'planNameAr',v.name_ar,'currency',invoice.currency,
     'subtotalMinor',invoice.subtotal_minor,'taxBasisPoints',invoice.tax_basis_points,'taxMinor',invoice.tax_minor,
+    'taxTreatment',invoice.tax_treatment,'taxReason',invoice.tax_reason,
     'totalMinor',invoice.total_minor,'paidMinor',invoice.paid_minor,'sarRate',invoice.sar_rate,'periodStart',invoice.period_start,'periodEnd',invoice.period_end,
     'issuedAt',invoice.issued_at,'dueAt',invoice.due_at,'seller',invoice.seller,'buyer',invoice.buyer,'revision',invoice.revision,
     'creditNote',(SELECT jsonb_build_object('id',n.id,'number',n.credit_note_number,'reason',n.reason,'issuedAt',n.issued_at)
@@ -346,7 +360,7 @@ $$;
 -- One invoice per organization, plan version and period; a free plan has none.
 CREATE FUNCTION app.issue_billing_invoice(tenant_value uuid,version_value uuid,start_value timestamptz,end_value timestamptz) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
-DECLARE plan public.billing_plan_versions;settings public.billing_settings;tax bigint;result uuid;
+DECLARE plan public.billing_plan_versions;settings public.billing_settings;buyer_value jsonb;treatment text:='STANDARD';rate integer;tax bigint;result uuid;
 BEGIN
   SELECT * INTO STRICT plan FROM public.billing_plan_versions WHERE id=version_value;
   IF plan.price_minor=0 THEN RETURN NULL; END IF;
@@ -354,18 +368,31 @@ BEGIN
    WHERE tenant_id=tenant_value AND period_start=start_value AND plan_version_id=version_value;
   IF result IS NOT NULL THEN RETURN result; END IF;
   settings:=app.take_billing_number();
-  tax:=round(plan.price_minor::numeric*settings.tax_basis_points/10000);
+  SELECT jsonb_build_object('name',legal_name,'taxNumber',tax_number,'registrationNumber',registration_number,'address',address,'email',billing_email)
+    INTO buyer_value FROM public.tenant_billing_profiles WHERE tenant_id=tenant_value;
+  IF buyer_value IS NULL THEN
+    SELECT jsonb_build_object('name',name,'taxNumber','','registrationNumber','','email','','address',
+      '{"street":"","buildingNumber":"","district":"","city":"","postalCode":"","country":""}'::jsonb) INTO buyer_value FROM public.tenants WHERE id=tenant_value;
+  END IF;
+  rate:=settings.tax_basis_points;
+  -- An unknown country, or a Saudi VAT number, is taxed like a customer at home.
+  IF rate>0 AND buyer_value#>>'{address,country}' NOT IN ('',settings.seller_address->>'country')
+     AND buyer_value->>'taxNumber' !~ '^3[0-9]{13}3$' THEN
+    treatment:=settings.abroad_tax_treatment;
+    IF treatment<>'STANDARD' THEN rate:=0; END IF;
+  END IF;
+  tax:=round(plan.price_minor::numeric*rate/10000);
   INSERT INTO public.billing_invoices (tenant_id,invoice_number,plan_version_id,currency,subtotal_minor,tax_basis_points,tax_minor,total_minor,
-    sar_rate,period_start,period_end,due_at,seller,buyer)
+    tax_treatment,tax_reason,sar_rate,period_start,period_end,due_at,seller,buyer)
   VALUES (tenant_value,settings.invoice_prefix||lpad((settings.next_invoice_number-1)::text,6,'0'),version_value,plan.currency,plan.price_minor,
-    settings.tax_basis_points,tax,plan.price_minor+tax,
+    rate,tax,plan.price_minor+tax,
+    -- The zero rate's reason is ZATCA's own wording for code VATEX-SA-33.
+    treatment,CASE treatment WHEN 'ZERO_RATED' THEN '{"en":"Export of services","ar":"صادرات المملكة من الخدمات"}'::jsonb
+      WHEN 'OUT_OF_SCOPE' THEN jsonb_build_object('en',settings.out_of_scope_reason_en,'ar',settings.out_of_scope_reason_ar) END,
     CASE plan.currency WHEN 'SAR' THEN 1 ELSE settings.sar_per_usd END,start_value,end_value,now()+make_interval(days=>settings.payment_due_days),
     jsonb_build_object('name',settings.seller_name,'taxNumber',settings.seller_tax_number,
       'registrationNumber',settings.seller_registration_number,'address',settings.seller_address),
-    COALESCE((SELECT jsonb_build_object('name',legal_name,'taxNumber',tax_number,'registrationNumber',registration_number,'address',address,'email',billing_email)
-        FROM public.tenant_billing_profiles WHERE tenant_id=tenant_value),
-      (SELECT jsonb_build_object('name',name,'taxNumber','','registrationNumber','','email','','address',
-        '{"street":"","buildingNumber":"","district":"","city":"","postalCode":"","country":""}'::jsonb) FROM public.tenants WHERE id=tenant_value)))
+    buyer_value)
   RETURNING id INTO result;
   RETURN result;
 END $$;
@@ -597,6 +624,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_te
     'settings',jsonb_build_object('sellerName',b.seller_name,'sellerTaxNumber',b.seller_tax_number,
       'sellerRegistrationNumber',b.seller_registration_number,'sarPerUsd',b.sar_per_usd,'sellerAddress',b.seller_address,
       'paymentInstructionsEn',b.payment_instructions_en,'paymentInstructionsAr',b.payment_instructions_ar,'taxBasisPoints',b.tax_basis_points,
+      'abroadTaxTreatment',b.abroad_tax_treatment,'outOfScopeReasonEn',b.out_of_scope_reason_en,'outOfScopeReasonAr',b.out_of_scope_reason_ar,
       'paymentDueDays',b.payment_due_days,'invoicePrefix',b.invoice_prefix,'recordRetentionYears',b.record_retention_years,'paymentProvider',b.payment_provider,'version',b.version),
     'limitDefinitions',(SELECT jsonb_agg(jsonb_build_object('key',limit_key,'kind',kind) ORDER BY position) FROM public.billing_limit_definitions),
     'plans',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'key',p.plan_key,'position',p.position,'state',p.state,
@@ -669,12 +697,13 @@ BEGIN
     UPDATE public.billing_settings SET seller_name=input->>'sellerName',seller_tax_number=input->>'sellerTaxNumber',seller_address=input->'sellerAddress',
       seller_registration_number=input->>'sellerRegistrationNumber',sar_per_usd=(input->>'sarPerUsd')::numeric,
       payment_instructions_en=input->>'paymentInstructionsEn',payment_instructions_ar=input->>'paymentInstructionsAr',
+      abroad_tax_treatment=input->>'abroadTaxTreatment',out_of_scope_reason_en=input->>'outOfScopeReasonEn',out_of_scope_reason_ar=input->>'outOfScopeReasonAr',
       tax_basis_points=(input->>'taxBasisPoints')::integer,payment_due_days=(input->>'paymentDueDays')::integer,
       invoice_prefix=input->>'invoicePrefix',record_retention_years=(input->>'recordRetentionYears')::integer,payment_provider=input->>'paymentProvider',version=version+1,updated_at=now()
      WHERE singleton AND version=(input->>'expectedVersion')::bigint;
     IF NOT FOUND THEN RAISE EXCEPTION 'settings changed' USING ERRCODE='40001'; END IF;
     event_action:='billing.settings_updated';target_type_value:='billing_settings';target_value:='platform';
-    change:=jsonb_build_object('tax_basis_points',input->'taxBasisPoints','payment_due_days',input->'paymentDueDays','payment_provider',input->'paymentProvider',
+    change:=jsonb_build_object('tax_basis_points',input->'taxBasisPoints','abroad_tax_treatment',input->'abroadTaxTreatment','payment_due_days',input->'paymentDueDays','payment_provider',input->'paymentProvider',
       'record_retention_years',input->'recordRetentionYears');
 
   WHEN 'SAVE_PLAN' THEN

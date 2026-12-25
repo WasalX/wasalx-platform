@@ -473,6 +473,63 @@ export async function verifyBilling({
       "2026-03-31T00:00:00.000Z",
     );
 
+    // Abroad follows the setting when an invoice is issued; home, an unknown country or a Saudi VAT number does not.
+    const taxed = async (treatment, country, taxNumber = "") => {
+      const current = (
+        await platform.query("SELECT app.operator_billing_catalog() AS result")
+      ).rows[0].result.settings;
+      await command("SAVE_SETTINGS", null, {
+        ...current,
+        sellerAddress: { ...current.sellerAddress, country: "SA" },
+        abroadTaxTreatment: treatment,
+        expectedVersion: current.version,
+      });
+      const id = randomUUID();
+      await admin.query(
+        "INSERT INTO tenants(id,name,slug,state) VALUES($1::uuid,'Synthetic',$1::text,'ACTIVE')",
+        [id],
+      );
+      if (country)
+        await admin.query(
+          `INSERT INTO tenant_billing_profiles(tenant_id,legal_name,tax_number,address,billing_email)
+           VALUES($1,'Synthetic',$2,$3::jsonb,'accounts@example.test')`,
+          [id, taxNumber, JSON.stringify({ country })],
+        );
+      await command("SET_SUBSCRIPTION", id, {
+        planVersionId: (await version(growth)).id,
+        when: "NOW",
+        trialDays: 0,
+        expectedRevision: 0,
+      });
+      const [issued] = await invoices(id);
+      return [
+        issued.taxTreatment,
+        issued.taxBasisPoints,
+        issued.taxMinor,
+        issued.taxReason?.en ?? null,
+      ];
+    };
+    const standard = ["STANDARD", 1500, 7500, null];
+    assert.deepEqual(await taxed("STANDARD", "AE"), standard);
+    assert.deepEqual(await taxed("ZERO_RATED", "AE"), [
+      "ZERO_RATED",
+      0,
+      0,
+      "Export of services",
+    ]);
+    assert.deepEqual(await taxed("OUT_OF_SCOPE", "GB"), [
+      "OUT_OF_SCOPE",
+      0,
+      0,
+      "Service supplied to a customer outside Saudi Arabia",
+    ]);
+    assert.deepEqual(await taxed("ZERO_RATED", "SA"), standard);
+    assert.deepEqual(await taxed("ZERO_RATED", null), standard);
+    assert.deepEqual(
+      await taxed("ZERO_RATED", "AE", "310000000000003"),
+      standard,
+    );
+
     // Closing a workspace keeps its tax records, without the details they do not need.
     await command("SET_SUBSCRIPTION", foreign, {
       planVersionId: (await version(growth)).id,

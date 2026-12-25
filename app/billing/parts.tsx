@@ -366,6 +366,9 @@ export function InvoiceBody({ invoice }: { invoice: BillingInvoice }) {
             {t("billing.invoice.tax", {
               rate: taxRate(invoice.taxBasisPoints, locale),
             })}
+            {invoice.taxReason ? (
+              <small>{invoice.taxReason[locale]}</small>
+            ) : null}
           </dt>
           <dd>{amount(invoice.taxMinor)}</dd>
         </div>

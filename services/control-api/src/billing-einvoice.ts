@@ -1,4 +1,4 @@
-import type { BillingParty } from "@wasalx/core/billing";
+import type { BillingParty, BillingTaxTreatment } from "@wasalx/core/billing";
 import {
   decimal,
   lastDay,
@@ -16,6 +16,14 @@ export const FIRST_IN_CHAIN: EInvoiceChain = {
   previousHash:
     "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ==",
 };
+
+/** ZATCA's tax categories, with the reason code each needs when no tax is charged. */
+const CATEGORIES: Record<BillingTaxTreatment, { id: string; reason?: string }> =
+  {
+    STANDARD: { id: "S" },
+    ZERO_RATED: { id: "Z", reason: "VATEX-SA-33" },
+    OUT_OF_SCOPE: { id: "O", reason: "VATEX-SA-OOS" },
+  };
 
 type Node = string | false | null;
 const escape = (value: string) =>
@@ -94,11 +102,19 @@ export function eInvoiceXml(
   const amount = (name: string, minor: number, unit: string = currency) =>
     cbc(name, decimal(minor), { currencyID: unit });
   const percent = decimal(invoice.taxBasisPoints);
-  const category = (name: string) =>
+  const category = (name: string, reason?: string) =>
     cac(
       name,
-      cbc("ID", "S"),
-      cbc("Percent", percent),
+      cbc("ID", CATEGORIES[invoice.taxTreatment].id),
+      // What is outside the scope of tax has no rate.
+      invoice.taxTreatment !== "OUT_OF_SCOPE" && cbc("Percent", percent),
+      reason !== undefined && cbc("TaxExemptionReasonCode", reason),
+      reason !== undefined &&
+        invoice.taxReason &&
+        cbc(
+          "TaxExemptionReason",
+          `${invoice.taxReason.ar} | ${invoice.taxReason.en}`,
+        ),
       cac("TaxScheme", cbc("ID", "VAT")),
     );
   return `<?xml version="1.0" encoding="UTF-8"?>\n${element(
@@ -116,8 +132,9 @@ export function eInvoiceXml(
     cbc("IssueDate", issued.date),
     cbc("IssueTime", issued.time),
     // 01 is a standard invoice between businesses, which ZATCA clears before it is shared.
+    // The fifth digit marks an export.
     cbc("InvoiceTypeCode", kind === "invoice" ? "388" : "381", {
-      name: "0100000",
+      name: invoice.taxTreatment === "ZERO_RATED" ? "0100100" : "0100000",
     }),
     cbc("DocumentCurrencyCode", currency),
     cbc("TaxCurrencyCode", "SAR"),
@@ -162,7 +179,7 @@ export function eInvoiceXml(
         "TaxSubtotal",
         amount("TaxableAmount", invoice.subtotalMinor),
         amount("TaxAmount", invoice.taxMinor),
-        category("TaxCategory"),
+        category("TaxCategory", CATEGORIES[invoice.taxTreatment].reason),
       ),
     ),
     cac("TaxTotal", amount("TaxAmount", taxSarMinor, "SAR")),

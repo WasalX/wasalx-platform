@@ -19,6 +19,13 @@ export const BILLING_INVOICE_STATES = [
  */
 export const BILLING_PAYMENT_PROVIDERS = ["MANUAL"] as const;
 
+/** How customers outside the seller's country are taxed. */
+export const BILLING_TAX_TREATMENTS = [
+  "STANDARD",
+  "ZERO_RATED",
+  "OUT_OF_SCOPE",
+] as const;
+export type BillingTaxTreatment = (typeof BILLING_TAX_TREATMENTS)[number];
 export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
 export type BillingInterval = (typeof BILLING_INTERVALS)[number];
 export type BillingPaymentMethod = (typeof BILLING_PAYMENT_METHODS)[number];
@@ -108,6 +115,9 @@ export type BillingInvoice = {
   subtotalMinor: number;
   taxBasisPoints: number;
   taxMinor: number;
+  taxTreatment: BillingTaxTreatment;
+  /** Why no tax is charged; null at the standard rate. */
+  taxReason: { en: string; ar: string } | null;
   totalMinor: number;
   paidMinor: number;
   /** Riyals for one unit of the invoice currency on the day it was issued. */
@@ -150,6 +160,9 @@ export type BillingSettings = {
   paymentInstructionsEn: string;
   paymentInstructionsAr: string;
   taxBasisPoints: number;
+  abroadTaxTreatment: BillingTaxTreatment;
+  outOfScopeReasonEn: string;
+  outOfScopeReasonAr: string;
   sarPerUsd: number;
   paymentDueDays: number;
   recordRetentionYears: number;
@@ -250,7 +263,10 @@ export function billingPartyProblems(
 
 /** Why no Saudi e-invoice can be made for an issued invoice; empty when one can. */
 export function billingEInvoiceProblems(
-  invoice: Pick<BillingInvoice, "seller" | "buyer" | "taxBasisPoints">,
+  invoice: Pick<
+    BillingInvoice,
+    "seller" | "buyer" | "taxBasisPoints" | "taxReason"
+  >,
 ) {
   return [
     ...billingPartyProblems(invoice.seller, "seller").map(
@@ -259,8 +275,8 @@ export function billingEInvoiceProblems(
     ...billingPartyProblems(invoice.buyer, "buyer").map(
       (field) => `buyer.${field}`,
     ),
-    // A zero rate needs an exemption reason, which nobody has stated.
-    ...(invoice.taxBasisPoints > 0 ? [] : ["taxRate"]),
+    // A zero rate needs its reason.
+    ...(invoice.taxBasisPoints > 0 || invoice.taxReason ? [] : ["taxRate"]),
   ];
 }
 
@@ -398,6 +414,9 @@ export function parseBillingSettings(value: unknown) {
     "paymentInstructionsEn",
     "paymentInstructionsAr",
     "taxBasisPoints",
+    "abroadTaxTreatment",
+    "outOfScopeReasonEn",
+    "outOfScopeReasonAr",
     "sarPerUsd",
     "paymentDueDays",
     "recordRetentionYears",
@@ -423,6 +442,12 @@ export function parseBillingSettings(value: unknown) {
       lines: true,
     }),
     taxBasisPoints: whole(input.taxBasisPoints, 0, 10_000),
+    abroadTaxTreatment: choice(
+      input.abroadTaxTreatment,
+      BILLING_TAX_TREATMENTS,
+    ),
+    outOfScopeReasonEn: text(input.outOfScopeReasonEn, 200, { minimum: 1 }),
+    outOfScopeReasonAr: text(input.outOfScopeReasonAr, 200, { minimum: 1 }),
     sarPerUsd: Math.round(sarPerUsd * 10_000) / 10_000,
     paymentDueDays: whole(input.paymentDueDays, 0, 180),
     recordRetentionYears: whole(

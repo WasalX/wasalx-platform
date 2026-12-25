@@ -224,5 +224,5 @@
   {"file": "0223_platform_feature_rollouts.sql", "sha256": "52e514696df3ae6028987e225a767b93328ebfa5d3ba0e7cc32dcfc73bcc132f", "destructive": false},
   {"file": "0224_platform_settings_history_index.sql", "sha256": "eb0a42b16db41bee42ca6845fd9e00293de2efd9ebd451c5f49b647ae7ac3841", "destructive": false},
   {"file": "0225_platform_meta_webhook_apps.sql", "sha256": "5fd044a491176036fd7e7e569ed1573bb8d47d5cc10aeac34915631c79841527", "destructive": false},
-  {"file": "0226_billing.sql", "sha256": "7c3ed4f5577010931607107c1a25260ea5525d6c5b3e9d5157b57166abbd4a0f", "destructive": false}
+  {"file": "0226_billing.sql", "sha256": "01a34c8f382b12ba184fbb58f2b7c6aa5b58a376a86667db8cbf27936b0f0d51", "destructive": false}
 ]

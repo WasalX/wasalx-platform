@@ -151,6 +151,8 @@ const invoice = (
   subtotalMinor: 19_900,
   taxBasisPoints: 1_500,
   taxMinor: 2_985,
+  taxTreatment: "STANDARD",
+  taxReason: null,
   totalMinor: 22_885,
   paidMinor: state === "PAID" ? 22_885 : 0,
   sarRate: 1,
