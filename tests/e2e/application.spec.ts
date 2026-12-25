@@ -230,6 +230,8 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   }
   const [place, views] = places.at(-1)!;
   await navigationLink(page, place).click();
+  // Home reads the first of an agent's own conversations with exactly the input that the fixture allows.
+  if (role === "agent") await expect(page.getByRole("region", { name: "Your open cases", exact: true })).toContainText("No open cases");
   if (place === "Settings") {
     const sections = page.getByRole("navigation", { name: "Settings", exact: true });
     await expect(sections.getByRole("link")).toHaveCount(Object.keys(views).length);
@@ -273,6 +275,8 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
           expect(read.input).toEqual({});
           return route.fallback();
         }
+        // An agent's Home may still refresh the person's own conversations.
+        if (role === "agent" && read.operation === "CONVERSATION_LIST" && read.input.view === "mine") return route.fallback();
         expect(read).toEqual({ operation: "CONVERSATION_LIST", input: { view: "all", limit: 50 } });
         await route.fulfill({ json: { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } } });
       });

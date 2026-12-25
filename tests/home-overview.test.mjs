@@ -89,8 +89,49 @@ const waiting = {
     },
   ],
 };
-const live = { state: "ready", waiting, today: totals, week: totals };
-const none = { state: "none", waiting: null, today: null, week: null };
+const live = {
+  state: "ready",
+  waiting,
+  today: totals,
+  week: totals,
+  mine: null,
+};
+const none = {
+  state: "none",
+  waiting: null,
+  today: null,
+  week: null,
+  mine: null,
+};
+const people = [
+  { id: "7", name: "Amal Rahman", open: 7, available: true },
+  { id: "8", name: "Layla Ahmed", open: 0, available: false },
+];
+const conversation = (overrides) => ({
+  kind: "private",
+  id: "11",
+  ticket_number: "10411",
+  title: "Order",
+  name: "Reem Adel",
+  preview: null,
+  last_sender: "customer",
+  last_at: ago(4),
+  waiting_since: ago(4),
+  unread: 1,
+  state: "open",
+  closed: false,
+  team: "Billing",
+  team_id: "3",
+  owner: "Sara",
+  owner_id: "5",
+  mine: true,
+  bot: false,
+  tags: [],
+  connection_id: null,
+  connection_name: null,
+  delivery_failed: false,
+  ...overrides,
+});
 const outage = data({
   connections: [
     working,
@@ -262,6 +303,77 @@ test("a supervisor sees today's share within the reply target when a target appl
   assert.match(
     text(home("supervisor", { numbers: { ...live, today: untargeted } })),
     /Usual first reply 4 min/u,
+  );
+});
+
+test("a supervisor sees who can take a conversation, and the teams while the help desk does not say", () => {
+  const numbers = {
+    ...live,
+    waiting: { ...waiting, people, people_total: 31 },
+  };
+  const page = text(home("supervisor", { numbers }));
+  assert.match(
+    page,
+    /Not assigned .*People now .*Amal Rahman 7 open Available .*Layla Ahmed 0 open Away 2 of 31 shown/u,
+  );
+  assert.doesNotMatch(page, /Teams now/u);
+  assert.match(
+    text(home("supervisor", { numbers }, "ar")),
+    /الأشخاص الآن .*Amal Rahman ٧ مفتوحة متاح .*Layla Ahmed ٠ مفتوحة غير متاح المعروض ٢ من ٣١/u,
+  );
+  numbers.waiting.people_total = 2;
+  assert.doesNotMatch(text(home("supervisor", { numbers })), /shown/u);
+  for (const role of ["tenant_owner", "agent"])
+    assert.doesNotMatch(text(home(role, { numbers })), /People now/u, role);
+  assert.match(text(home("supervisor", { numbers: live })), /Teams now/u);
+});
+
+test("an agent sees the first of the conversations that are theirs", () => {
+  const mine = {
+    items: [
+      conversation({}),
+      conversation({
+        kind: "group",
+        id: uuid(20),
+        ticket_number: null,
+        name: "Partners",
+        waiting_since: null,
+      }),
+    ],
+    next_cursor: "x",
+    counts: { waiting: 1, mine: 7, all: 9 },
+  };
+  const page = text(home("agent", { numbers: { ...live, mine } }));
+  assert.match(
+    page,
+    /Your open cases .*Reem Adel Billing · #10411 4 min .*Partners Billing 2 of 7 shown/u,
+  );
+  assert.match(
+    text(home("agent", { numbers: { ...live, mine } }, "ar")),
+    /حالاتك المفتوحة .*Reem Adel .*٤ د .*المعروض ٢ من ٧/u,
+  );
+  const empty = { ...mine, items: [], counts: { ...mine.counts, mine: 0 } };
+  assert.match(
+    text(home("agent", { numbers: { ...live, mine: empty } })),
+    /Your open cases No open cases/u,
+  );
+  assert.doesNotMatch(
+    text(home("agent", { numbers: live })),
+    /Your open cases/u,
+  );
+});
+
+test("nothing that a later list would push down shows while the numbers load", () => {
+  const numbers = { ...none, state: "loading" };
+  for (const role of ["supervisor", "agent"])
+    assert.doesNotMatch(
+      text(home(role, { data: outage, numbers })),
+      /Needs you|Nothing needs you/u,
+      role,
+    );
+  assert.match(
+    text(home("tenant_owner", { data: outage, numbers })),
+    /Needs you/u,
   );
 });
 

@@ -19,6 +19,7 @@ import { connectionIsReady } from "../lib/connection-readiness.ts";
 import {
   withinTarget,
   type WaitingConversation,
+  type WaitingPerson,
   type WaitingSummary,
 } from "../lib/reports-contract";
 import {
@@ -91,7 +92,9 @@ export function HomeScreen({
   // People who answer but do not oversee others see their next conversations instead of the teams.
   const agent = canReadCases && !canReadReview;
   const supervisor = canReadCases && canReadReview && !canManageTeam;
-  const { waiting } = numbers;
+  const { mine, waiting } = numbers;
+  // Lists come in above the problems for these people, so the problems wait for them.
+  const settling = (agent || supervisor) && numbers.state === "loading";
   const idle =
     waiting?.totals.open === 0 && waiting.totals.answered_today === 0;
   // A group number does nothing until its first group is on. Official numbers need no group.
@@ -191,13 +194,17 @@ export function HomeScreen({
           title={t("home.next")}
         />
       ) : null}
-      {agent && availability ? (
-        <Card as="div" className={styles.availability}>
-          <AvailabilityRow execute={availability} />
-        </Card>
+      {agent && mine ? (
+        <Conversations
+          empty={t("home.mineNothing")}
+          navigate={navigate}
+          rows={mine.items}
+          title={t("home.mine")}
+          total={mine.counts.mine}
+        />
       ) : null}
       {unassigned}
-      {items.length > 0 ? (
+      {settling ? null : items.length > 0 ? (
         <Needs items={items} navigate={navigate} />
       ) : agent || setup || noNumbers ? null : (
         <p className={styles.clear}>
@@ -206,8 +213,18 @@ export function HomeScreen({
           </Tag>
         </p>
       )}
-      {!agent && !quiet && waiting && waiting.teams.length > 0 ? (
+      {supervisor && !quiet && waiting?.people?.length ? (
+        <People
+          people={waiting.people}
+          total={waiting.people_total ?? waiting.people.length}
+        />
+      ) : !agent && !quiet && waiting && waiting.teams.length > 0 ? (
         <Teams waiting={waiting} />
+      ) : null}
+      {agent && availability && !settling ? (
+        <Card as="div" className={styles.availability}>
+          <AvailabilityRow execute={availability} />
+        </Card>
       ) : null}
       {!canReadCases && data.audit.length > 0 ? (
         <AuditPreview navigate={navigate} rows={data.audit.slice(0, 4)} />
@@ -498,19 +515,84 @@ function Teams({ waiting }: { waiting: WaitingSummary }) {
   );
 }
 
-/** Waiting conversations, longest wait first; each opens in the Inbox. */
+/** Says that a list holds only the first of its records. */
+function Shown({ count, total }: { count: number; total: number }) {
+  const { t, locale } = useI18n();
+  return total > count ? (
+    <p className={styles.shown}>
+      {t("home.shown", {
+        shown: formatNumber(count, locale),
+        count: formatNumber(total, locale),
+      })}
+    </p>
+  ) : null;
+}
+
+/** Who can take a conversation, and how many each one has open. */
+function People({ people, total }: { people: WaitingPerson[]; total: number }) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  return (
+    <Card aria-labelledby={id} flush>
+      <div className={styles.cardHead}>
+        <SectionHead id={id} title={t("home.people")} />
+      </div>
+      {people.map((person) => (
+        <Row
+          detail={t("home.teamOpen", {
+            count: formatNumber(person.open, locale),
+          })}
+          end={
+            person.available ? (
+              <span className={styles.answered}>
+                <MarketingIcon name="check" />
+                {t("home.available")}
+              </span>
+            ) : (
+              <Tag>{t("home.away")}</Tag>
+            )
+          }
+          key={person.id}
+          lead={
+            <Avatar
+              initials={formatInitials(person.name, locale)}
+              name={person.name}
+            />
+          }
+          title={<bdi>{person.name}</bdi>}
+        />
+      ))}
+      <Shown count={people.length} total={total} />
+    </Card>
+  );
+}
+
+type ConversationRow = Pick<
+  WaitingConversation,
+  "id" | "kind" | "name" | "team"
+> & {
+  /** A group chat has none. */
+  ticket_number: string | null;
+  waiting_since: string | null;
+};
+
+/** Conversations, each opens in the Inbox. */
 function Conversations({
   action,
   assign = false,
+  empty,
   navigate,
   rows,
   title,
+  total = rows.length,
 }: {
   action?: ReactNode;
   assign?: boolean;
+  empty?: string;
   navigate: Navigate;
-  rows: WaitingConversation[];
+  rows: ConversationRow[];
   title: string;
+  total?: number;
 }) {
   const { t, locale } = useI18n();
   const now = useRelativeClock();
@@ -522,25 +604,33 @@ function Conversations({
       </div>
       {rows.length ? (
         rows.map((row) => {
-          const seconds = waitSeconds(row.waiting_since, now);
-          const open = () => navigate("inbox", { ticket: row.ticket_number });
+          const seconds = row.waiting_since
+            ? waitSeconds(row.waiting_since, now)
+            : null;
+          const number = row.ticket_number?.replace(/^#/u, "");
+          const open = () =>
+            navigate(
+              "inbox",
+              row.ticket_number
+                ? { ticket: row.ticket_number }
+                : { workspace: "groups", group: row.id },
+            );
           return (
             <Row
               detail={
                 <>
-                  {row.team ? (
-                    <>
-                      <bdi>{row.team}</bdi> ·{" "}
-                    </>
-                  ) : null}
-                  <bdi dir="ltr">#{row.ticket_number.replace(/^#/u, "")}</bdi>
+                  {row.team ? <bdi>{row.team}</bdi> : null}
+                  {row.team && number ? " · " : null}
+                  {number ? <bdi dir="ltr">#{number}</bdi> : null}
                 </>
               }
               end={
                 <>
-                  <WaitTag seconds={seconds}>
-                    {shortWait(seconds, locale)}
-                  </WaitTag>
+                  {seconds === null ? null : (
+                    <WaitTag seconds={seconds}>
+                      {shortWait(seconds, locale)}
+                    </WaitTag>
+                  )}
                   {assign ? (
                     <Button
                       aria-label={`${t("home.assign")}: ${row.name}`}
@@ -575,8 +665,9 @@ function Conversations({
           );
         })
       ) : (
-        <EmptyNote icon="check" title={t("home.nextNothing")} />
+        <EmptyNote icon="check" title={empty ?? t("home.nextNothing")} />
       )}
+      <Shown count={rows.length} total={total} />
     </Card>
   );
 }

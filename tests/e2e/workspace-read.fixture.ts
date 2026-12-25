@@ -31,7 +31,8 @@ export function workspaceReadFixture(role: string, method: string, body: unknown
     if (body.operation === "WAITING_SUMMARY" && Object.keys(input).length === 0) return { teams: [], totals: { waiting: 0, open: 0, unassigned: 0, answered_today: 0 }, longest: [] };
     if (body.operation === "AVAILABILITY_SHOW" && Object.keys(input).length === 0) return { available: false, since: null };
     if (body.operation === "CHECK" && Object.keys(input).length === 0) return { allowed: true };
-    if (body.operation === "CONVERSATION_LIST" && Object.keys(input).sort().join() === "limit,view" && input.limit === 50 && input.view === "all")
+    // The Inbox, and an agent's own conversations on Home.
+    if (body.operation === "CONVERSATION_LIST" && Object.keys(input).sort().join() === "limit,view" && (input.limit === 50 && input.view === "all" || role === "agent" && input.limit === 5 && input.view === "mine"))
       return { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } };
     if (body.operation === "LIST" && Object.keys(input).sort().join() === "limit,state" && input.limit === 50 && input.state === "open") return { items: [], next_cursor: null };
   }

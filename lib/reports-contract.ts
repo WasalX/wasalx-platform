@@ -19,6 +19,13 @@ export type WaitingConversation = {
   team: string | null;
   owner: string | null;
 };
+export type WaitingPerson = {
+  id: string;
+  name: string;
+  /** Open conversations they own in the teams of this summary. */
+  open: number;
+  available: boolean;
+};
 export type WaitingSummary = {
   teams: WaitingTeam[];
   totals: {
@@ -28,6 +35,12 @@ export type WaitingSummary = {
     answered_today: number;
   };
   longest: WaitingConversation[];
+  /**
+   * People who can own a conversation, those with the most open ones first, and
+   * how many there are in all. Agents and older add-ons get neither.
+   */
+  people?: WaitingPerson[];
+  people_total?: number;
 };
 
 export const REPORT_MAXIMUM_DAYS = 92;
