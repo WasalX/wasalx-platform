@@ -446,7 +446,7 @@ export async function getRuleSetVersions(input:{before?:string;limit?:number;sta
   return[{id:"d1-active-projection",family_id:"d1-operational-references",name:"Operational references",version:Math.max(1,...data.rules.map(rule=>rule.version)),state:"ACTIVE",revision:1,rules:data.rules}];
 }
 
-export async function getTicketEventConfiguration(){if(controlPlaneMode)return(await controlPlane()).getTicketEventConfiguration();throw sitesPrivateDemoError("Ticket event configuration")}
+export async function getTicketEventConfiguration(){if(controlPlaneMode)return(await controlPlane()).getTicketEventConfiguration();if(fixtureMode)return{bindings:[],groups:[],members:[]};throw sitesPrivateDemoError("Ticket event configuration")}
 export async function bindTicketEvent(input:Record<string,unknown>,idempotencyKey:string){if(controlPlaneMode)return(await controlPlane()).bindTicketEvent(input,idempotencyKey);throw sitesPrivateDemoError("Ticket event configuration")}
 export async function getBotFlows(){if(fixtureMode)return(await fixture()).getBotFlows();if(controlPlaneMode)return(await controlPlane()).getBotFlows();throw sitesPrivateDemoError("Bot flow management")}
 export async function getBotFlowCatalog(query=""){if(controlPlaneMode)return(await controlPlane()).getBotFlowCatalog(query);if(fixtureMode){const rows=await(await fixture()).getBotFlows();return{items:rows.map(item=>{const row={...item};delete row.definition;return row}),next_cursor:null}}throw sitesPrivateDemoError("Bot flow management")}
