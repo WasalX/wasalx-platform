@@ -355,27 +355,31 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
     true,
     ts.ScriptKind.TSX,
   );
-  const variable = file.statements.find(
-    (node) =>
-      ts.isVariableStatement(node) &&
-      node.declarationList.declarations.some(
-        (item) => item.name.getText(file) === "NAVIGATION_TARGET_KEYS",
-      ),
-  );
+  const constants = ["NAVIGATION_TARGET_KEYS", "VIEW_KEYS"].map((name) => {
+    const variable = file.statements.find(
+      (node) =>
+        ts.isVariableStatement(node) &&
+        node.declarationList.declarations.some(
+          (item) => item.name.getText(file) === name,
+        ),
+    );
+    assert.ok(variable, `${name} must stay in WasalXApp.tsx`);
+    return variable.getText(file);
+  });
   const fn = file.statements.find(
     (node) =>
       ts.isFunctionDeclaration(node) && node.name?.text === "navigationUrl",
   );
-  assert.ok(variable, "NAVIGATION_TARGET_KEYS must stay in WasalXApp.tsx");
   assert.ok(fn, "navigationUrl must stay in WasalXApp.tsx");
   const options = { compilerOptions: { target: ts.ScriptTarget.ES2022 } };
-  const keysJs = ts.transpileModule(variable.getText(file), options).outputText;
+  const keysJs = ts.transpileModule(constants.join("\n"), options).outputText;
   const fnJs = ts.transpileModule(fn.getText(file), options).outputText;
   const factory = `${keysJs}${fnJs}; return navigationUrl;`;
   const navigationUrl = new Function(factory)();
 
   for (const key of VIEW_STATE_PARAM_KEYS) {
     assert.match(fn.getText(file), new RegExp(`"${key}"`, "u"));
+    assert.match(constants[1], new RegExp(`"${key}"`, "u"));
   }
 
   // Switching views clears tab, filter, and q so params never leak.

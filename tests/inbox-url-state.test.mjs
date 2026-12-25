@@ -79,24 +79,27 @@ test("navigationUrl keeps Inbox filter and search within the Inbox and drops the
     ts.ScriptKind.TSX,
   );
   const pick = (predicate) => file.statements.find(predicate)?.getText(file);
-  const keys = pick(
-    (node) =>
-      ts.isVariableStatement(node) &&
-      node.declarationList.declarations.some(
-        (item) => item.name.getText(file) === "NAVIGATION_TARGET_KEYS",
-      ),
-  );
+  const constant = (name) =>
+    pick(
+      (node) =>
+        ts.isVariableStatement(node) &&
+        node.declarationList.declarations.some(
+          (item) => item.name.getText(file) === name,
+        ),
+    );
+  const targetKeys = constant("NAVIGATION_TARGET_KEYS");
+  const viewKeys = constant("VIEW_KEYS");
   const fn = pick(
     (node) =>
       ts.isFunctionDeclaration(node) && node.name?.text === "navigationUrl",
   );
   assert.ok(
-    keys && fn,
-    "navigationUrl and NAVIGATION_TARGET_KEYS must stay in WasalXApp.tsx",
+    targetKeys && viewKeys && fn,
+    "navigationUrl, NAVIGATION_TARGET_KEYS and VIEW_KEYS must stay in WasalXApp.tsx",
   );
   const options = { compilerOptions: { target: ts.ScriptTarget.ES2022 } };
   const navigationUrl = new Function(
-    `${ts.transpileModule(keys, options).outputText}${ts.transpileModule(fn, options).outputText}; return navigationUrl;`,
+    `${ts.transpileModule(`${targetKeys}\n${viewKeys}`, options).outputText}${ts.transpileModule(fn, options).outputText}; return navigationUrl;`,
   )();
 
   const filtered = `${origin}/app?view=inbox&filter=closed&q=refund`;

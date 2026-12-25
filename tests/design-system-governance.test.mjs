@@ -264,10 +264,10 @@ test("app source has no fullwidth plus, which has no glyph in the app fonts, and
     if (/\.(?:[cm]?[jt]sx?|css|json|md|html)$/u.test(path) && (await read(path)).includes("＋")) found.push(path);
   }
   assert.deepEqual(found, [], 'use <MarketingIcon name="plus" /> instead of U+FF0B');
-  const [icon, app, connections, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/WasalXApp.tsx", "app/Connections.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/settings/Privacy.tsx", "app/globals.css"].map(read));
+  const [icon, groups, library, connections, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/Groups.tsx", "app/AutomationLibrary.tsx", "app/Connections.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/settings/Privacy.tsx", "app/globals.css"].map(read));
   assert.equal(marketingIconPaths(icon).get("plus"), "M12 5v14M5 12h14");
   assert.match(icon, /aria-hidden="true"/u);
-  for (const [name, source] of Object.entries({ app, connections, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
+  for (const [name, source] of Object.entries({ groups, library, connections, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
   assert.match(globals, /:is\(\s*\.connect-number-action\s*,\s*\.icon-action\s*,\s*\.icon-button\s*,\s*\.team-access-note\s*>\s*span\s*,\s*\.search\s*\)\s*>\s*\.marketing-icon\s*\{\s*inline-size:\s*var\(--wx-icon-size-inline\)\s*;\s*block-size:\s*var\(--wx-icon-size-inline\)/u);
 });
 
@@ -585,12 +585,11 @@ test("the phone bar and header grow with their text and never cover the content"
 });
 
 test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565", async () => {
-  const [app, connections, settings, mailbox, mailboxList] = await Promise.all(["app/WasalXApp.tsx", "app/Connections.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx", "app/email-setup/MailboxList.tsx"].map(read));
-  // Overview and the Connections header each render a Connect number button.
-  for (const [name, source] of Object.entries({ app, connections })) {
-    assert.doesNotMatch(source, /\uff0b/u, `${name}: the fullwidth plus has no glyph in the app fonts`);
-    assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u, `${name}: Connect number uses the shared plus icon and its label`);
-  }
+  const [app, home, connections, settings, mailbox, mailboxList] = await Promise.all(["app/WasalXApp.tsx", "app/Home.tsx", "app/Connections.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx", "app/email-setup/MailboxList.tsx"].map(read));
+  for (const [name, source] of Object.entries({ app, home, connections })) assert.doesNotMatch(source, /\uff0b/u, `${name}: the fullwidth plus has no glyph in the app fonts`);
+  // The Numbers page adds a number; the first step of Home's setup list has its own icon and a plain Connect button.
+  assert.match(connections, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u, "Connect number uses the shared plus icon and its label");
+  assert.match(home, /<Button onClick=\{onConnect\} variant="primary">\s*\{t\("home\.setup\.connectAction"\)\}\s*<\/Button>/u, "Home setup connects a number with the shared button");
   assert.match(app, /<b\s+dir="auto"\s+title=\{\s*user\.displayName\s*\}\s*>\s*\{\s*user\.displayName\s*\}\s*<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
   assert.match(settings, /<div\s+className=\{`input-prefix [^`]*`\}\s+dir="ltr"\s*>/u, "the slug URL reads left to right in Arabic too");
   for (const [source, key] of [[mailbox, "setupRequired"], [mailbox, "templateReview"], [mailboxList, "loading"]]) {

@@ -31,6 +31,7 @@ export const englishShellMessages = {
   "shell.settings.privacy": "Privacy",
   "shell.settings.support": "Support access",
   "shell.settings.audit": "Audit log",
+  "shell.search.customerEmail": "Customer email",
   "shell.sections": "Sections",
   "shell.search": "Search",
   "shell.account": "Your account",

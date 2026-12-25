@@ -168,7 +168,8 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   if (currentView !== nextView) {
     for (const key of VIEW_KEYS) url.searchParams.delete(key);
   } else if (nextView !== "inbox") {
-    if (nextView !== "automation") url.searchParams.delete("tab");
+    // `tab` names the open bot section, the open rule or the group filter, so a reload or a link keeps it.
+    if (nextView !== "automation" && nextView !== "rules" && nextView !== "groups") url.searchParams.delete("tab");
     if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
       url.searchParams.delete("filter");
     }
@@ -709,8 +710,8 @@ function TenantWasalXApp({
       message: target.group ? safeNavigationTarget(target.message ?? null, "message") ?? undefined : undefined,
       workspace: target.workspace === "groups" ? "groups" : canReadReview&&target.workspace==="review"?"review":undefined,
       review: canReadReview?safeNavigationTarget(target.review??null,"review")??undefined:undefined,
-      bot: typeof target.bot === "string" && /^[a-zA-Z0-9-]+$/u.test(target.bot) ? target.bot : undefined,
-      tab: (hasSections(nextView) || nextView === "automation" || nextView === "rules") && typeof target.tab === "string" && /^[a-zA-Z0-9-]+$/u.test(target.tab) ? target.tab : undefined,
+      bot: typeof target.bot === "string" && /^[\w-]+$/u.test(target.bot) ? target.bot : undefined,
+      tab: (hasSections(nextView) || nextView === "automation" || nextView === "rules") && typeof target.tab === "string" && /^[\w-]+$/u.test(target.tab) ? target.tab : undefined,
     };
     if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
     const nextTab = validSectionTab(nextView, normalizedTarget.tab, role, isPrivateDemo);

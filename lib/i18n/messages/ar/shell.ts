@@ -31,6 +31,7 @@ export const arabicShellMessages = {
   "shell.settings.privacy": "الخصوصية",
   "shell.settings.support": "وصول الدعم",
   "shell.settings.audit": "سجل التدقيق",
+  "shell.search.customerEmail": "البريد الإلكتروني للعملاء",
   "shell.sections": "الأقسام",
   "shell.search": "بحث",
   "shell.account": "حسابي",

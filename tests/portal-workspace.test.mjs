@@ -424,9 +424,11 @@ test("source navigation keeps exact UUID targets on WasalX and removes malformed
     // Shared helpers are exported from tenant-ui; the compiled declaration is evaluated as a plain function.
     return ts.transpileModule(node.getText(file).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   };
-  const variable = file.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(item => item.name.getText(file) === "NAVIGATION_TARGET_KEYS"));
-  assert.ok(variable);
-  const keys = ts.transpileModule(variable.getText(file), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const keys = ["NAVIGATION_TARGET_KEYS", "VIEW_KEYS"].map(name => {
+    const variable = file.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(item => item.name.getText(file) === name));
+    assert.ok(variable, name);
+    return ts.transpileModule(variable.getText(file), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  }).join("");
   const { navigationUrl, safeNavigationTarget } = new Function(keys + declaration("safeNavigationTarget") + declaration("navigationUrl") + ";return { navigationUrl, safeNavigationTarget };")();
   const group = "12000000-0000-4000-8000-000000000001", message = "13000000-0000-4000-8000-000000000001";
   const result = navigationUrl("https://portal.example.test/app?ticket=1042&message=old", "inbox", { workspace: "groups", group, message });

@@ -267,7 +267,7 @@ test("problems open the exact record, and reviews stay with the roles that may r
     const list = items(role, outage);
     const of = (id) => list.find((item) => item.id === id);
     assert.deepEqual(of(`connection-${uuid(2)}`).action, {
-      label: can(role, "connection:write") ? "Reconnect" : "Open number",
+      label: can(role, "connection:write") ? "Reconnect" : "View number",
       view: "connections",
       target: { connection: uuid(2) },
     });

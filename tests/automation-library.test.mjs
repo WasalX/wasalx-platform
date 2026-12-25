@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
 import { canAccessTenantView } from "../app/quick-jump-access.ts";
 import {
   actionItems,
@@ -365,4 +366,97 @@ test("a rule is edited only from the version in use", () => {
   ];
   assert.equal(activeSetOf(sets, "a"), undefined);
   assert.equal(activeSetOf(sets, "b")?.id, "s2");
+});
+
+test("the library opens a bot and a rule by address, and both leave it with the view", async () => {
+  const source = await readFile(
+    new URL("../app/WasalXApp.tsx", import.meta.url),
+    "utf8",
+  );
+  const file = ts.createSourceFile(
+    "WasalXApp.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const named = (name) =>
+    file.statements.find((node) =>
+      ts.isVariableStatement(node)
+        ? node.declarationList.declarations.some(
+            (item) => item.name.getText(file) === name,
+          )
+        : ts.isFunctionDeclaration(node) && node.name?.text === name,
+    );
+  let opener;
+  const visit = (node) => {
+    if (
+      ts.isJsxSelfClosingElement(node) &&
+      node.tagName.getText(file) === "AutomationLibrary"
+    )
+      opener = node.attributes.properties.find(
+        (item) => item.name?.getText(file) === "open",
+      )?.initializer.expression;
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const parts = [
+    ...["NAVIGATION_TARGET_KEYS", "VIEW_KEYS", "navigationUrl"].map(named),
+    opener,
+  ];
+  assert.ok(parts.every(Boolean), "the shell still wires the library");
+  const code = parts.map((node) => node.getText(file));
+  const { navigationUrl, openWith } = new Function(
+    ts.transpileModule(
+      `${code.slice(0, 3).join("\n")}\nconst openWith = (navigate) => (${code[3]});`,
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+    ).outputText + "return { navigationUrl, openWith };",
+  )();
+  const library = "https://portal.example.test/app?view=library&q=care";
+  // The same call the library's row makes with an item's target.
+  const press = ({ target: { view, tab, id } }) => {
+    let opened;
+    openWith((next, target) => {
+      opened = navigationUrl(library, next, target);
+    })(view, { ...(tab ? { tab } : {}), ...(id ? { id } : {}) });
+    return opened;
+  };
+
+  const bot = press(botItems([flow("v1", 1, "ACTIVE")])[0]);
+  assert.equal(bot.search, "?view=automation&bot=care");
+  const openRule = press(ruleItems([rule])[0]);
+  assert.equal(openRule.search, "?view=rules&tab=r1");
+
+  // The shell rebuilds the address when a view opens or reloads; the open record must survive that.
+  assert.equal(navigationUrl(bot.href, "automation").search, bot.search);
+  assert.equal(navigationUrl(openRule.href, "rules").search, openRule.search);
+
+  assert.equal(
+    navigationUrl(
+      "https://portal.example.test/app?view=groups&tab=paused",
+      "groups",
+    ).search,
+    "?view=groups&tab=paused",
+  );
+  // The sample workspace names records like rule_digits; the shell must not drop such an id.
+  for (const key of ["bot", "tab"])
+    assert.ok(
+      source.includes(`/^[\\w-]+$/u.test(target.${key}) ? target.${key}`),
+      `${key} accepts every record id`,
+    );
+
+  for (const opened of [bot, openRule])
+    for (const next of ["library", "groups", "inbox", "settings", "overview"]) {
+      const left = navigationUrl(opened.href, next).searchParams;
+      assert.equal(left.has("bot"), false, `bot stays out of ${next}`);
+      assert.equal(left.has("tab"), false, `tab stays out of ${next}`);
+    }
+  assert.equal(
+    navigationUrl(`${bot.href}&tab=ticket-events`, "rules").search,
+    "?view=rules",
+  );
+  assert.equal(
+    navigationUrl(openRule.href, "automation").search,
+    "?view=automation",
+  );
 });

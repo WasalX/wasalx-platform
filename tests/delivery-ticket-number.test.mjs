@@ -54,8 +54,11 @@ test("portal strips internal ticket IDs and makes ticketless deliveries non-navi
   assert.match(portal, /ticketNumber \? openCase \?/u);
   assert.match(portal, /openCase\(ticketNumber\)/u);
   assert.doesNotMatch(portal, /directDestination|agentTicketView/u);
-  assert.match(portal, /typeof delivery\.ticket_number === "string" \? delivery\.ticket_number : t\("tenant\.deliveries\.table\.noCase"\)/u);
-  assert.match(portal, /tenant\.deliveries\.table\.noCase/u);
+  // The list and the message details read the same friendly number; without one both say so and offer no link.
+  assert.match(portal, /const ticketNumber = typeof row\.ticket_number === "string" && row\.ticket_number \? row\.ticket_number : null;/u);
+  assert.match(portal, /const ticketNumber=typeof detail\?\.ticket_number==="string"&&detail\.ticket_number\?detail\.ticket_number:null;/u);
+  assert.match(portal, /: <span className="muted">\{t\("tenant\.deliveries\.table\.noCase"\)\}<\/span>\}/u);
+  assert.match(portal, /:<bdi>\{ticketNumber\}<\/bdi>:t\("tenant\.deliveries\.table\.noCase"\)\}/u);
   assert.match(english, /"tenant\.deliveries\.table\.noCase": "No case"/u);
   assert.match(arabic, /"tenant\.deliveries\.table\.noCase": "لا توجد حالة"/u);
 });

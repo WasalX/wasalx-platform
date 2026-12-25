@@ -142,6 +142,7 @@ const SETTINGS_SECTION_SPECS: ReadonlyArray<
     "shell.settings.signIn",
     "tenant.settings.sections.security",
     "tenant.settings.heading.security",
+    "shell.settingsGroup.security",
   ],
   [
     "groupHistory",
@@ -155,6 +156,7 @@ const SETTINGS_SECTION_SPECS: ReadonlyArray<
     "email",
     "shell.settings.email",
     "tenant.settings.sections.mailboxes",
+    "shell.search.customerEmail",
   ],
   ["hours", "clock", "shell.settings.hours"],
   ["targets", "star", "shell.settings.targets"],

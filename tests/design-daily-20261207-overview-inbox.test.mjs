@@ -26,8 +26,8 @@ const read = async (path) => sourceText(path, await readFile(new URL(path, root)
 
 // Home and its notifications are rendered and checked for every role in home-overview.test.mjs.
 test("only roles that may set up or review get those parts of Home (#1311)", async () => {
-  const [app, connections, tenantUi] = await Promise.all(
-    ["app/WasalXApp.tsx", "app/Connections.tsx", "app/tenant-ui.tsx"].map(read),
+  const [app, connections, tenantUi, dashboard] = await Promise.all(
+    ["app/WasalXApp.tsx", "app/Connections.tsx", "app/tenant-ui.tsx", "app/dashboard-data.ts"].map(read),
   );
   assert.deepEqual(
     tenantRoles.filter((role) => can(role, "connection:write")),
@@ -55,7 +55,15 @@ test("only roles that may set up or review get those parts of Home (#1311)", asy
   );
   assert.match(
     connections,
-    /<small className="warning-text">\s*\{t\(connectionNotReadyReasonKey\(row\)\)\}\s*<\/small>/u,
+    /: state\.id === "notReady"\s*\? t\(connectionNotReadyReasonKey\(row\)\)/u,
+  );
+  assert.match(
+    connections,
+    /\{note \? \(\s*<p className=\{styles\.note\} data-tone=\{state\.tone\}>\s*\{note\}\s*<\/p>/u,
+  );
+  assert.match(
+    dashboard,
+    /state === "WORKING"\s*\? t\(connectionNotReadyReasonKey\(row\)\)/u,
   );
 });
 
@@ -114,6 +122,7 @@ test("Home actions stay distinct from the setup dialog in both languages (#1311,
   const homeActions = [
     "home.need.reconnect",
     "home.need.openNumber",
+    "home.need.openNumbers",
     "home.need.openMessage",
     "home.need.openReview",
     "home.need.openReviews",
@@ -472,7 +481,7 @@ test("Team view keeps its URL-synced screens, attention count, member search, an
   );
   assert.match(
     app,
-    /if \(nextView !== "automation"\) url\.searchParams\.delete\("tab"\);[\s\S]*nextView === "team" \|\| nextView === "automation"\) && target\.tab\) url\.searchParams\.set\("tab", target\.tab\)/u,
+    /if \(nextView !== "automation" && nextView !== "rules" && nextView !== "groups"\) url\.searchParams\.delete\("tab"\);[\s\S]*nextView === "team" \|\| nextView === "automation" \|\| nextView === "rules"\) && target\.tab\) url\.searchParams\.set\("tab", target\.tab\)/u,
   );
   assert.match(
     app,
@@ -656,7 +665,7 @@ test("ServiceAccess uses defined panel inset classes and BiDi legacy-account iso
   );
 });
 
-test("Team and Mailbox secondary section CTAs stay secondary while Invite remains primary (#1377)", async () => {
+test("People, Teams and Email each show one primary action beside the page title (#1377)", async () => {
   const [team, supportTeams, mailbox] = await Promise.all([
     read("app/TeamAccess.tsx"),
     read("app/SupportTeams.tsx"),
@@ -669,12 +678,27 @@ test("Team and Mailbox secondary section CTAs stay secondary while Invite remain
   );
   assert.match(
     supportTeams,
-    /<button type="button" className="button secondary icon-action" disabled=\{blocked\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/>\{t\("teamsAdmin\.createTeam"\)\}<\/button>/u,
+    /<button type="button" className="wx-button wx-button-primary" disabled=\{blocked\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/><span>\{t\("teamsAdmin\.createTeam"\)\}<\/span><\/button>/u,
   );
   assert.match(
     mailbox,
-    /<button type="button" className="button secondary icon-action" disabled=\{disabled \|\| !canCreate\} onClick=\{\(\) => void open\(null\)\}><MarketingIcon name="plus" \/>\{t\("mailboxes\.create"\)\}<\/button>/u,
+    /<button type="button" className="wx-button wx-button-primary" disabled=\{disabled \|\| !canCreate\} onClick=\{\(\) => void open\(null\)\}><MarketingIcon name="plus" \/><span>\{t\("mailboxes\.create"\)\}<\/span><\/button>/u,
   );
+  // Teams replaces People, and the open record's Save replaces Create, so two primary actions never meet.
+  assert.match(
+    team,
+    /if \(showsTeams\) return <div className="team-layout">\{supportTeams\}<\/div>;/u,
+  );
+  assert.match(
+    supportTeams,
+    /<PageActions>\{selected !== null\s*\? editing \? <Button form="team-form" [^>]*variant="primary"/u,
+  );
+  assert.match(
+    mailbox,
+    /<PageActions>\{editing\s*\? selected\?\.active \? null : <Button form="mailbox-form" [^>]*variant="primary"/u,
+  );
+  for (const source of [team, supportTeams, mailbox])
+    assert.equal(source.match(/<PageActions>/gu)?.length, 1);
 });
 
 test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are aria-hidden (#1377)", async () => {
