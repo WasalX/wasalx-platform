@@ -129,6 +129,27 @@ export const notificationKinds = {
       },
     },
   },
+  "workspace.closing": {
+    category: "workspace",
+    permission: "privacy:read",
+    emailPermission: "privacy:export",
+    view: "settings",
+    tab: "privacy",
+    label: {
+      en: "This workspace is being closed",
+      ar: "إغلاق مساحة العمل هذه",
+    },
+    text: {
+      en: {
+        title: "This workspace closes on {date}",
+        body: "Its data is deleted from that day. Download the export under Privacy before then.",
+      },
+      ar: {
+        title: "تُغلق مساحة العمل هذه في {date}",
+        body: "تُحذف بياناتها ابتداءً من ذلك اليوم. نزّل ملف التصدير من صفحة الخصوصية قبل ذلك.",
+      },
+    },
+  },
 } as const satisfies Record<string, NotificationKindDefinition>;
 
 export type NotificationKind = keyof typeof notificationKinds;
@@ -147,6 +168,12 @@ export function notificationText(
   const fill = (template: string) =>
     template.replace(/\{([a-z_]+)\}/gu, (_match, name: string) => {
       const value = values[name] ?? "";
+      // A day such as 2027-01-08, written the way each language writes it.
+      if (name === "date" && !Number.isNaN(Date.parse(String(value))))
+        return new Intl.DateTimeFormat(
+          locale === "ar" ? "ar-SA-u-ca-gregory-nu-arab" : "en",
+          { dateStyle: "long", timeZone: "UTC" },
+        ).format(new Date(value));
       return typeof value === "number"
         ? new Intl.NumberFormat(
             locale === "ar" ? "ar-SA-u-nu-arab" : "en",

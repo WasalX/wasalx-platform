@@ -36,6 +36,14 @@ const config = {
   sender: ["alerts", "example.home.arpa"].join("@"),
 };
 
+test("a closing alert writes its day in each language", () => {
+  const title = (locale) =>
+    notificationText("workspace.closing", locale, { date: "2027-01-08" }, 1)
+      .title;
+  assert.equal(title("en"), "This workspace closes on January 8, 2027");
+  assert.equal(title("ar"), "تُغلق مساحة العمل هذه في ٨ يناير ٢٠٢٧");
+});
+
 test("every alert has text in both languages that uses only declared values", () => {
   for (const [kind, definition] of Object.entries(notificationKinds)) {
     for (const locale of ["en", "ar"]) {
@@ -43,7 +51,7 @@ test("every alert has text in both languages that uses only declared values", ()
       const { title, body } = notificationText(
         kind,
         locale,
-        { name: "Line", host: "hooks.example.com" },
+        { name: "Line", host: "hooks.example.com", date: "2027-01-08" },
         3,
       );
       assert.ok(title && body);
