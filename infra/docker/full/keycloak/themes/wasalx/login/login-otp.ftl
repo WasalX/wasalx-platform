@@ -34,8 +34,8 @@
         <@buttons.button id="kc-login" name="login" label="doContinue" />
       </@buttons.actionGroup>
     </form>
-    <script>
-      <#outputformat "JavaScript">
+    <#outputformat "JavaScript">
+      <script>
         function toggleOTP(index, value) {
             // select the clicked OTP credential
             document.getElementById("selectedCredentialId").value = value;
@@ -44,7 +44,7 @@
             // add selected class to the clicked OTP credential
             document.getElementById("kc-otp-credential-" + index).classList.add(${properties.kcLoginOTPListSelectedClass!?c});
         }
-      </#outputformat>
-    </script>
+      </script>
+    </#outputformat>
   </#if>
 </@layout.registrationLayout>
