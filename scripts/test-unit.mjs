@@ -146,6 +146,7 @@ export const unitFiles = [
   "tests/unread-settlement.test.mjs",
   "tests/workflow-quality-sequence.test.mjs",
   "tests/zammad-integration-contract.test.ts",
+  "tests/workspace-hours.test.ts",
   "tests/fetch-zammad-addon.test.mjs",
   "tests/corresponding-source-pin.test.mjs",
   "tests/deployment-image-verification.test.mjs",
