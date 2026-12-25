@@ -80,7 +80,7 @@ export async function assertSignedMailboxPaging(
               await more.click();
               await expect(rows).toHaveCount(count);
             }
-            await expect(rows.locator("bdi")).toHaveText(
+            await expect(rows.locator('bdi[dir="ltr"]')).toHaveText(
               mailboxes.map((row) => row.config.email),
             );
             await expect(more).toHaveCount(0);
@@ -155,7 +155,7 @@ export async function assertSignedMailboxTablet(
           request.postDataJSON()?.operation === "MAILBOX_SAVE"
         );
       }),
-      region
+      page
         .getByRole("button", { name: copy["mailboxes.saveDraft"], exact: true })
         .click(),
     ]);
