@@ -730,6 +730,7 @@ export function registerSliceFourJourneys(
       });
       await row.getByRole("button", { name: retry, exact: true }).click();
       await page
+        .getByRole("alert")
         .getByRole("button", {
           name: t("tenant.actions.retrySameRequest"),
           exact: true,

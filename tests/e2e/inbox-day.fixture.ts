@@ -478,7 +478,7 @@ export function registerInboxDayJourney(
       expect(writes).toHaveLength(5);
       await dialog
         .locator("#new-conversation-template")
-        .selectOption({ label: text.template });
+        .selectOption("synthetic-template");
       for (const [index, value] of text.values.entries())
         await dialog
           .locator(`#new-conversation-value-${index + 1}`)

@@ -18,8 +18,8 @@ const t = (key: string, values?: Record<string, string>) => {
   return interpolateMessage(messages[key], values);
 };
 const adminTest = role === "tenant_admin" ? test : test.skip;
-// Agents have no settings:read, so these screens do not open for them.
-const readerTest = role === "agent" ? test.skip : test;
+// Agents have no settings:read, and the inbox service refuses auditors, so these screens do not open for them.
+const readerTest = ["agent", "auditor"].includes(role) ? test.skip : test;
 const agentTest = role === "agent" ? test : test.skip;
 const billing = locale === "ar" ? "الفواتير" : "Billing";
 type Server = ReturnType<typeof setupWorkspace>;

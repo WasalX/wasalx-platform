@@ -251,7 +251,12 @@ export function registerSliceThreeUiRegressions(
       name: t("shell.place.settings"),
       exact: true,
     });
-    for (const id of ["workspace", "conversations", "security"] as const) {
+    // An auditor may open no conversation setup, so that group is not listed at all.
+    const groups = (["workspace", "conversations", "security"] as const).filter(
+      (id) => role !== "auditor" || id !== "conversations",
+    );
+    await expect(sections.getByRole("group")).toHaveCount(groups.length);
+    for (const id of groups) {
       const label = t(`shell.settingsGroup.${id}`);
       const group = sections.getByRole("group", { name: label, exact: true });
       await expect(group).toBeVisible();

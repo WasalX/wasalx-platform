@@ -387,7 +387,7 @@ export function registerSliceFourTabletJourneys(
         expectFailure(page, retryPath, 503);
         await button(delivery, t("tenant.deliveries.actions.retry")).click();
         const retrySameRequest = button(
-          page,
+          page.getByRole("alert"),
           t("tenant.actions.retrySameRequest"),
         );
         await expect(retrySameRequest).toBeEnabled();
@@ -719,6 +719,8 @@ export function registerSliceFourTabletJourneys(
         };
         await openPolicy();
         // Payment is folded until someone opens it; the open section survives the reload below.
+        // It stands behind the account tab, which the page remembers too.
+        await page.locator("#number-tab-account").click();
         await page.locator('[data-number-section="payment"] > summary').click();
         const section = page.locator(
           `section[aria-labelledby="payment-policy-${metaConnection}"]`,
