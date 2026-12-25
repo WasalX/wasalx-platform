@@ -73,6 +73,7 @@ import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
+import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
@@ -6118,6 +6119,17 @@ const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
 if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeMembership",()=>verifyNativeMembership(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native membership PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
+if (shouldRun("platformSettings")) {
+  try {
+    const result = await runRegisteredScenario("platformSettings", () =>
+      verifyPlatformSettings(adminUrl, appUrl, platformOperationsUrl.toString()),
+    );
+    console.log(JSON.stringify({ platformSettings: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Platform settings PostgreSQL failed", error);
+  }
+}
 if (shouldRun("wahaWorkerModeIdempotency")) {
   try {
     const result = await runRegisteredScenario("wahaWorkerModeIdempotency", () =>

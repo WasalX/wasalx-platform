@@ -220,5 +220,8 @@
   {"file": "0219_audit_target_lookup_index.sql", "sha256": "7f1e0a4f1cedc163e68801edb265e822c22aba468df366f17bf52c09550d54e1", "destructive": false},
   {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
-  {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false}
+  {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
+  {"file": "0223_platform_feature_rollouts.sql", "sha256": "52e514696df3ae6028987e225a767b93328ebfa5d3ba0e7cc32dcfc73bcc132f", "destructive": false},
+  {"file": "0224_platform_settings_history_index.sql", "sha256": "eb0a42b16db41bee42ca6845fd9e00293de2efd9ebd451c5f49b647ae7ac3841", "destructive": false},
+  {"file": "0225_platform_meta_webhook_apps.sql", "sha256": "5fd044a491176036fd7e7e569ed1573bb8d47d5cc10aeac34915631c79841527", "destructive": false}
 ]

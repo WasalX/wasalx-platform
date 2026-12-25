@@ -113,7 +113,7 @@ function controller(t, { auditFails = false } = {}) {
               if (auditFails) throw new Error("synthetic audit outage");
               audits.push({ sql, values });
             }
-            return { rows: [{ privileged_reauth_minutes: 15 }] };
+            return { rows: [{ privileged_reauth_minutes: 15, enabled: true }] };
           },
         });
       },
