@@ -14,6 +14,8 @@ const journeys = [
   { surface: "administration", script: "tests/admin-browser.mjs", observedSeconds: 135 },
   { surface: "service-access", script: "tests/service-access-browser.mjs", observedSeconds: 81 },
   { surface: "privacy", script: "tests/privacy-target-browser.mjs", observedSeconds: 44 },
+  // Estimated locally; replace with the hosted bound after the first runs.
+  { surface: "conversation-setup", script: "tests/conversation-setup-browser.mjs", observedSeconds: 135 },
 ];
 const teardownMs = 5_000;
 
