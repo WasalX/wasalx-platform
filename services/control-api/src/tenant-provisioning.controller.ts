@@ -1,3 +1,4 @@
+import { isWorkspaceSize, workspaceSizes } from "@wasalx/core/workspace-sizes";
 import {
   BadRequestException,
   Body,
@@ -14,6 +15,7 @@ import {
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import { TenantProvisioningService } from "./tenant-provisioning.service.js";
@@ -30,6 +32,7 @@ export class TenantProvisioningController {
   constructor(private readonly provisioning: TenantProvisioningService) {}
 
   @Post()
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   create(
     @Req() request: PlatformOperatorRequest,
@@ -41,6 +44,11 @@ export class TenantProvisioningController {
       operator: request.platformOperator,
       requestId: String(request.id),
     });
+  }
+
+  @Get("deployment-options")
+  deploymentOptions() {
+    return this.provisioning.deploymentOptions();
   }
 
   @Get(":tenantId/provisioning")
@@ -56,6 +64,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/provisioning/retry")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   retry(
     @Req() request: PlatformOperatorRequest,
@@ -82,6 +91,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/owner-invitation/resend")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   resendOwnerInvitation(
     @Req() request: PlatformOperatorRequest,
@@ -96,6 +106,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/suspend")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   suspend(
     @Req() request: PlatformOperatorRequest,
@@ -112,6 +123,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/resume")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   resume(
     @Req() request: PlatformOperatorRequest,
@@ -155,8 +167,8 @@ export function parseSpec(body: unknown): TenantProvisioningCreateSpec {
     throw new BadRequestException("Deployment region must be DNS-label safe");
   }
   const resourceProfile = body.deployment.resourceProfile;
-  if (!isResourceProfile(resourceProfile)) {
-    throw new BadRequestException("Resource profile must be small, medium, or large");
+  if (!isWorkspaceSize(resourceProfile)) {
+    throw new BadRequestException(`Resource profile must be one of: ${workspaceSizes.join(", ")}`);
   }
   const zammadVersion = requiredString(
     body.deployment.zammadVersion,
@@ -228,12 +240,6 @@ function requiredString(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function isResourceProfile(
-  value: unknown,
-): value is "small" | "medium" | "large" {
-  return value === "small" || value === "medium" || value === "large";
 }
 
 function hasControlCharacters(value: string) {

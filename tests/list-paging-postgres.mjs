@@ -10,11 +10,8 @@ import { SessionController } from "../services/control-api/dist/session.controll
 import { SupportAccessService } from "../services/control-api/dist/support-access.service.js";
 import { createMetaTemplatePreparationFixture } from "./meta-template-preparation-fixture-postgres.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
-import {
-  verifyAuditTargetLookup,
-  verifyAuditTargetWrites,
-  verifyStoppedDeliveryAudit,
-} from "./audit-targets-postgres.mjs";
+import { verifyAuditTargetLookup, verifyAuditTargetWrites, verifyStoppedDeliveryAudit } from "./audit-targets-postgres.mjs";
+import { verifyAuditFilters, verifyPlatformAuditLog } from "./audit-log-postgres.mjs";
 import { verifyReviewSummary } from "./review-summary-postgres.mjs";
 
 const timestamp = "2026-11-25T12:00:00.123456Z";
@@ -42,14 +39,10 @@ export async function verifyListPaging(options) {
     const bots = new BotFlowsController(new BotFlowsService(database, {}, {}));
     const suites = [
       ["canonical audit target writes", () => verifyAuditTargetWrites(f)],
-      [
-        "legacy audit target lookup",
-        () => verifyAuditTargetLookup(f, database),
-      ],
-      [
-        "legacy stopped-delivery audit target",
-        () => verifyStoppedDeliveryAudit(f, database),
-      ],
+      ["legacy audit target lookup", () => verifyAuditTargetLookup(f, database)],
+      ["legacy stopped-delivery audit target", () => verifyStoppedDeliveryAudit(f, database)],
+      ["audit filters, people and paging", () => verifyAuditFilters(f, database)],
+      ["platform operator audit log", () => verifyPlatformAuditLog(f)],
       [
         "support access",
         () =>
@@ -108,7 +101,7 @@ export async function verifyListPaging(options) {
         () => assertTemplateTargets(f, members.targets),
       ],
       ["workspace discovery bound", () => assertWorkspaceDiscoveryBound(f)],
-      ["review summary across pages", () => verifyReviewSummary(f, review)],
+      ["review summary across pages", () => verifyReviewSummary(f, review, database)],
     ];
     const failures = [];
     for (const [name, verify] of suites) {

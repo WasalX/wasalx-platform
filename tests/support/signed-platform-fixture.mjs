@@ -209,6 +209,7 @@ export async function withSignedPlatformFixture(run) {
       OIDC_JWKS_URI: `${resources.identity.origin}/jwks`,
       PLATFORM_OPERATOR_OIDC_ISSUER: resources.identity.origin,
       PLATFORM_OPERATOR_OIDC_AUDIENCE: "wasalx-platform-api",
+      PLATFORM_OWNER_EMAIL: "operator@platform.test",
       PLATFORM_OPERATOR_OIDC_JWKS_URI: `${resources.identity.origin}/jwks`,
       ALLOW_INSECURE_PLATFORM_OPERATOR_OIDC: "true",
       CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "false",

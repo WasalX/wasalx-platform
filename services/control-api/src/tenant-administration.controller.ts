@@ -27,7 +27,9 @@ import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
-import type { TenantRole } from "./rbac.js";
+import { requirePrivilegedAuthentication } from "./privileged-auth.js";
+import { LimitsInvitationEmail } from "./rate-limit.js";
+import { isTenantRole, type TenantRole } from "./rbac.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
 import {
@@ -41,7 +43,6 @@ import {
 } from "@wasalx/core/operator-field-rules";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-const ROLES = new Set<TenantRole>(["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"]);
 const THEMES = new Set(["LIGHT", "DARK", "SYSTEM"]);
 
 type WorkspaceInput = {
@@ -138,6 +139,9 @@ export class TenantAdministrationController {
           [request.principal.tenantId],
         )).rows[0];
         if (!previous) throw new NotFoundException("Workspace settings were not found");
+        if (changesSecurityPolicy(previous, input)) {
+          await requirePrivilegedAuthentication(client, request.principal, "changing workspace sign-in and security policy");
+        }
         const updated = (await client.query<Record<string, unknown>>(
           `SELECT * FROM app.update_tenant_workspace(
              $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
@@ -266,6 +270,7 @@ export class TenantAdministrationController {
 
   @Post("team/invitations")
   @Requires("team:invite")
+  @LimitsInvitationEmail()
   async invite(
     @Req() request: AuthenticatedRequest,
     @Headers("idempotency-key") idempotencyHeader: string | undefined,
@@ -295,6 +300,7 @@ export class TenantAdministrationController {
         }
         return invitationResponse(replay, true);
       }
+      await requirePrivilegedAuthentication(client, request.principal, "inviting a team member");
 
       const expired = (await client.query<{ id: string; version: string | number }>(
         `UPDATE tenant_invitations SET state='EXPIRED',version=version+1,updated_at=now()
@@ -361,6 +367,7 @@ export class TenantAdministrationController {
 
   @Post("team/invitations/:id/resend")
   @Requires("team:invite")
+  @LimitsInvitationEmail()
   async resend(
     @Req() request: AuthenticatedRequest,
     @Param("id") id: string,
@@ -399,6 +406,7 @@ export class TenantAdministrationController {
         }
         return invitationResponse(replay, true);
       }
+      await requirePrivilegedAuthentication(client, request.principal, "resending an invitation");
       const previous = (await client.query<InvitationRow>(
         `SELECT id,email,display_name,role,state,expires_at,version,created_at,updated_at
            FROM tenant_invitations WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
@@ -546,6 +554,9 @@ export class TenantAdministrationController {
       const numberOnlySelfUpdate = previous.user_id === request.principal.userId
         && role === previous.role && state === previous.state && body.whatsappNumbers !== undefined;
       assertCanManageMember(request.principal, previous, role, numberOnlySelfUpdate);
+      if (role !== previous.role || state !== previous.state) {
+        await requirePrivilegedAuthentication(client, request.principal, "changing workspace access");
+      }
       if (Number(previous.version) !== expectedVersion) {
         throw new ConflictException("The membership changed; reload before saving");
       }
@@ -591,6 +602,7 @@ export class TenantAdministrationController {
       const previous = await memberForUpdate(client, request.principal.tenantId, id);
       if (!previous) throw new NotFoundException("Team member not found");
       assertCanManageMember(request.principal, previous);
+      await requirePrivilegedAuthentication(client, request.principal, "removing a team member");
       if (Number(previous.version) !== expectedVersion) {
         throw new ConflictException("The membership changed; reload before removing it");
       }
@@ -648,6 +660,15 @@ export class TenantAdministrationController {
       throw error;
     }
   }
+}
+
+/** Branding saves stay a single step; anything that changes how people sign in or re-verify does not. */
+function changesSecurityPolicy(previous: Record<string, unknown>, input: ReturnType<typeof validateWorkspace>) {
+  const roles = (value: unknown) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
+  return roles(input.mfaRequiredRoles) !== roles(previous.mfa_required_roles)
+    || input.sessionTimeoutMinutes !== Number(previous.session_timeout_minutes)
+    || input.privilegedReauthMinutes !== Number(previous.privileged_reauth_minutes)
+    || input.supportAccessRequiresApproval !== previous.support_access_requires_approval;
 }
 
 function validateWorkspace(body: WorkspaceInput) {
@@ -797,8 +818,8 @@ function requireIdempotencyKey(value: string | undefined) {
 }
 
 function requireRole(value: string | undefined) {
-  if (!value || !ROLES.has(value as TenantRole)) throw new BadRequestException({ code: "WORKSPACE_ROLE_INVALID", message: "Workspace role is invalid" });
-  return value as TenantRole;
+  if (!value || !isTenantRole(value)) throw new BadRequestException({ code: "WORKSPACE_ROLE_INVALID", message: "Workspace role is invalid" });
+  return value;
 }
 
 function validateMfaRoles(value: string[] | undefined) {

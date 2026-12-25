@@ -4,6 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./notifications": {
+      "types": "./dist/notifications.d.ts",
+      "default": "./dist/notifications.js"
+    },
+    "./billing": {
+      "types": "./dist/billing.d.ts",
+      "default": "./dist/billing.js"
+    },
     "./list-page": {
       "types": "./dist/list-page.d.ts",
       "default": "./dist/list-page.js"
@@ -116,6 +124,14 @@
       "types": "./dist/group-invite.d.ts",
       "default": "./dist/group-invite.js"
     },
+    "./audit-areas": {
+      "types": "./dist/audit-areas.d.ts",
+      "default": "./dist/audit-areas.js"
+    },
+    "./platform-permissions": {
+      "types": "./dist/platform-permissions.d.ts",
+      "default": "./dist/platform-permissions.js"
+    },
     "./tenant-permissions": {
       "types": "./dist/tenant-permissions.d.ts",
       "default": "./dist/tenant-permissions.js"
@@ -219,6 +235,14 @@
     "./company-sign-in": {
       "types": "./dist/company-sign-in.d.ts",
       "default": "./dist/company-sign-in.js"
+    },
+    "./workspace-sizes": {
+      "types": "./dist/workspace-sizes.d.ts",
+      "default": "./dist/workspace-sizes.js"
+    },
+    "./product-features": {
+      "types": "./dist/product-features.d.ts",
+      "default": "./dist/product-features.js"
     },
     "./feature-flags": {
       "types": "./dist/feature-flags.d.ts",

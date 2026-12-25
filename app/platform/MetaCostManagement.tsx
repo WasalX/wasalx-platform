@@ -66,7 +66,11 @@ function marketName(
     : market;
 }
 
-export function PlatformMetaCosts({ tenantId, csrfToken }: OperatorScope) {
+export function PlatformMetaCosts({
+  tenantId,
+  csrfToken,
+  canManage,
+}: OperatorScope & { canManage: boolean }) {
   // Scope is stable across local state refreshes; a workspace change remounts the drawer.
   const scope = useMemo(() => ({ tenantId, csrfToken }), [tenantId, csrfToken]);
   const { t } = useI18n(),
@@ -167,7 +171,7 @@ export function PlatformMetaCosts({ tenantId, csrfToken }: OperatorScope) {
           platform={scope}
           refreshKey={revision}
           management={(snapshot, account, window) =>
-            account === "unattributed" ? null : (
+            !canManage || account === "unattributed" ? null : (
               <div key={account} className={styles.stack}>
                 <Management
                   scope={scope}

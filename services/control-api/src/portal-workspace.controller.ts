@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { MediaUploadAdmission, WORKSPACE_INLINE_MEDIA_TYPES } from "@wasalx/core/media";
 import { readWorkspaceUpload, validateWorkspaceUpload, WORKSPACE_UPLOAD_TYPE } from "./workspace-binary.js";
 import { appendAudit, appendOperationAudit } from "./audit.js";
+import { requireFeature } from "./feature.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
@@ -70,6 +71,20 @@ export class PortalWorkspaceController {
     return this.run(request, { operation: "PRIVACY_TARGET", input });
   }
 
+  // The case workspace owns ticket and team access, so ask it instead of guessing from local rows.
+  async canOpenConversation(request: AuthenticatedRequest, target: { ticketId: string | null; groupId: string | null }) {
+    if (!can(request.principal.role, "ticket:read")) return false;
+    const reads: WorkspaceRequest[] = [];
+    if (target.ticketId) reads.push({ operation: "SHOW", input: { ticket_id: target.ticketId } });
+    if (target.groupId) reads.push({ operation: "GROUP_CHECK", input: { group_id: target.groupId } });
+    const results = await Promise.allSettled(reads.map(body => this.run(request, body)));
+    if (results.some(result => result.status === "fulfilled")) return true;
+    for (const result of results)
+      if (result.status === "rejected" && !(result.reason instanceof ForbiddenException || result.reason instanceof NotFoundException))
+        throw result.reason;
+    return false;
+  }
+
   private async run(request: AuthenticatedRequest, body: WorkspaceRequest) {
     if (writesWorkspace(body) && !can(request.principal.role, "ticket:write")) throw new ForbiddenException("Workspace access is unavailable");
     if (body.operation.startsWith("TEAM_")) {
@@ -89,6 +104,7 @@ export class PortalWorkspaceController {
       await refuseGroupSetupDeletion(this.database, request.principal.tenantId, body.operation, body.input);
     }
     if (body.operation === "REPORT_SUMMARY" && !REPORT_ROLES.has(request.principal.role)) throw new ForbiddenException("Reports are unavailable");
+    if (body.operation === "REPORT_SUMMARY") await this.database.withTenant(request.principal.tenantId, client => requireFeature(client, "reports"));
     if (["HOURS_LIST", "TARGET_LIST", "RATING_SHOW"].includes(body.operation) && !can(request.principal.role, "settings:read"))
       throw new ForbiddenException("Workspace settings are unavailable");
     const identity = body.operation.startsWith("IDENTITY_");

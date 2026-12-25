@@ -20,11 +20,13 @@ export function OwnerInvitation({
   operator,
   tenantId,
   revision,
+  canResend,
 }: {
   operator: { csrfToken: string };
   tenantId: string;
   /** Changes whenever the workspace does, so the invitation is read again. */
   revision: string;
+  canResend: boolean;
 }) {
   const { locale, t } = useI18n();
   const [invitation, setInvitation] = useState<OwnerInvitationState | null>(
@@ -86,7 +88,7 @@ export function OwnerInvitation({
     <section className={styles.panel} aria-labelledby="platform-owner-title">
       <div className={styles.panelHeader}>
         <h2 id="platform-owner-title">{t("operator.owner.title")}</h2>
-        {invitation?.workspace_active && waiting ? (
+        {canResend && invitation?.workspace_active && waiting ? (
           <button
             type="button"
             className={styles.secondaryButton}

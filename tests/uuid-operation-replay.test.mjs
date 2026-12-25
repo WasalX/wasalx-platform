@@ -53,7 +53,7 @@ const catalog = {
 };
 function bot(database) {
   return new BotFlowsService(database, wake, catalog, undefined, {
-    externalConnectorsEnabled: true,
+    externalConnectorsEnabled: async()=>true,
   });
 }
 const flow = (assetId) => ({

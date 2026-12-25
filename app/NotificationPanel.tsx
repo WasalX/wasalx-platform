@@ -1,11 +1,32 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
+import type { StoredAlert, StoredAlertPage } from "../lib/notifications";
 import type { AttentionItem } from "./dashboard-data";
-import { EmptyNote, IconTile } from "./design-system/kit";
+import { EmptyNote, IconTile, Tag } from "./design-system/kit";
+import { Button } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
-import { MarketingIcon } from "./MarketingIcon";
+import { MarketingIcon, type IconName } from "./MarketingIcon";
 import styles from "./NotificationCenter.module.css";
+import { RelativeTime } from "./tenant-ui";
+
+type StoredAlerts = {
+  page: StoredAlertPage;
+  busy: boolean;
+  problem: boolean;
+  open: (alert: StoredAlert) => void;
+  readAll: () => void;
+  loadOlder: () => void;
+};
+
+const categoryIcons: Record<string, IconName> = {
+  numbers: "phone",
+  messages: "send",
+  security: "lock",
+  billing: "money",
+  workspace: "sliders",
+  integrations: "plugin",
+};
 
 function NoticeRow({
   item,
@@ -30,15 +51,97 @@ function NoticeRow({
   );
 }
 
+function StoredRow({
+  alert,
+  onOpen,
+}: {
+  alert: StoredAlert;
+  onOpen: (alert: StoredAlert) => void;
+}) {
+  const { locale, t } = useI18n();
+  const { title, body } = alert.text[locale];
+  return (
+    <li>
+      <button onClick={() => onOpen(alert)} type="button">
+        <IconTile
+          filled
+          hue={alert.resolved_at ? "gray" : "amber"}
+          icon={categoryIcons[alert.category] ?? "bell"}
+        />
+        <span className={styles.text}>
+          <b>{title}</b>
+          <small>{body}</small>
+          <small>
+            <RelativeTime pastOnly value={alert.raised_at} />
+          </small>
+        </span>
+        {alert.resolved_at ? (
+          <Tag hue="teal">{t("home.notices.solved")}</Tag>
+        ) : null}
+        <span aria-hidden="true" className={styles.chevron}>
+          <MarketingIcon name="chevronend" />
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function StoredList({ stored }: { stored: StoredAlerts }) {
+  const { t } = useI18n();
+  const isNew = (alert: StoredAlert) => !alert.read_at && !alert.resolved_at;
+  const groups = [
+    {
+      id: "new",
+      title: t("home.notices.new"),
+      items: stored.page.items.filter(isNew),
+    },
+    {
+      id: "earlier",
+      title: t("home.notices.earlier"),
+      items: stored.page.items.filter((alert) => !isNew(alert)),
+    },
+  ].filter((group) => group.items.length > 0);
+  return (
+    <>
+      {groups.map((group) => (
+        <div className={styles.group} key={group.id}>
+          <h3 id={`notifications-${group.id}`}>{group.title}</h3>
+          <ul aria-labelledby={`notifications-${group.id}`}>
+            {group.items.map((alert) => (
+              <StoredRow alert={alert} key={alert.id} onOpen={stored.open} />
+            ))}
+          </ul>
+        </div>
+      ))}
+      {stored.problem ? (
+        <p className={styles.problem} role="alert">
+          {t("home.notices.failed")}
+        </p>
+      ) : null}
+      {stored.page.next_cursor ? (
+        <Button loading={stored.busy} onClick={stored.loadOlder}>
+          {t("home.notices.loadOlder")}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 /** The list behind the bell. The bell owns opening, closing and the way focus returns. */
 export function NotificationPanel({
   items,
+  onChoose,
   onClose,
   onOpen,
+  stored,
 }: {
   items: AttentionItem[];
+  /** Opens the person's own choice of alerts. */
+  onChoose?: () => void;
   onClose: () => void;
   onOpen: (item: AttentionItem) => void;
+  /** Absent until stored alerts load, and where alerts are not stored. */
+  stored?: StoredAlerts;
 }) {
   const { t } = useI18n();
   const panel = useRef<HTMLElement>(null);
@@ -84,7 +187,19 @@ export function NotificationPanel({
           <MarketingIcon name="chevronstart" />
         </button>
       </header>
-      {groups.length ? (
+      {onChoose || stored?.page.unread ? (
+        <div className={styles.actions}>
+          {stored?.page.unread ? (
+            <Button loading={stored.busy} onClick={stored.readAll}>
+              {t("home.notices.readAll")}
+            </Button>
+          ) : null}
+          {onChoose ? (
+            <Button onClick={onChoose}>{t("home.notices.choose")}</Button>
+          ) : null}
+        </div>
+      ) : null}
+      {groups.length || stored?.page.items.length ? (
         groups.map((group) => (
           <div className={styles.group} key={group.kind}>
             <h3 id={`notifications-${group.kind}`}>{group.title}</h3>
@@ -98,6 +213,7 @@ export function NotificationPanel({
       ) : (
         <EmptyNote icon="check" title={t("home.needsNothing")} />
       )}
+      {stored?.page.items.length ? <StoredList stored={stored} /> : null}
     </section>
   );
 }

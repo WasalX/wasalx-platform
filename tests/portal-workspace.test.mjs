@@ -29,7 +29,7 @@ function controller(t, rows = [actor, actor]) {
     return rows[index++] ? [rows[index - 1]] : [];
   }, withTenant: async (tenant, block) => {
     assert.equal(tenant, tenantId);
-    return block({ query: async () => ({ rows: [{ privileged_reauth_minutes: 15 }] }) });
+    return block({ query: async () => ({ rows: [{ privileged_reauth_minutes: 15, enabled: true }] }) });
   } }, { resolveCredentials: async (reference, binding) => {
     assert.equal(reference, actor.service_secret_reference);
     assert.deepEqual(binding, { tenantId, instanceId });
@@ -542,7 +542,7 @@ function protectedSetupController(t, state = { sync: "PROTECTED", revision: 4, n
     assert.equal(tenant, tenantId);
     return block({ query: async (sql, values) => {
       if (state.busyQuery && sql.includes(state.busyQuery)) throw Object.assign(new Error("Synthetic row contention"), { code: "55P03" });
-      if (sql.startsWith("SELECT privileged_reauth_minutes")) { state.duringMfa?.(state); return { rows: [{ privileged_reauth_minutes: 15 }] }; }
+      if (sql.startsWith("SELECT privileged_reauth_minutes")) { state.duringMfa?.(state); return { rows: [{ privileged_reauth_minutes: 15, enabled: true }] }; }
       if (sql.includes("FOR UPDATE OF p")) { beforeSettlement(state); return { rows: state.revoked ? [] : [{ native_user_id: state.native, revision: state.revision, applied_revision: state.native ? state.revision : 0, sync_state: state.sync }] }; }
       if (sql.startsWith("UPDATE native_membership_projections")) { assert.equal(values[3], 4); state.sync = "READY"; state.native = "12"; settled++; return { rowCount: 1, rows: [] }; }
       if (sql.includes("app.lock_current_operator_principal(")) {
@@ -693,4 +693,34 @@ test("applied owner initialization row contention preserves unknown outcome and 
     assert.equal(setup.state.sync, "READY"); assert.equal(setup.state.native, "12");
     t.mock.restoreAll();
   }
+});
+
+test("conversation access is granted by its case or its group and fails closed", async (t) => {
+  const groupId = "40000000-0000-4000-8000-000000000004";
+  const respond = (status, value) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+  const check = async (target, replies) => {
+    const { instance } = controller(t, Array(8).fill(actor));
+    const operations = [];
+    t.mock.method(globalThis, "fetch", async (_url, init) => {
+      const { operation, input } = JSON.parse(init.body);
+      operations.push([operation, input]);
+      return replies[operation]();
+    });
+    try { return { allowed: await instance.canOpenConversation({ id: "request", principal }, target), operations }; }
+    finally { t.mock.restoreAll(); }
+  };
+  const denied = () => respond(403, {}), groupDenied = () => respond(403, { code: "GROUP_ACCESS_DENIED", group_id: groupId });
+  const both = { ticketId: "42", groupId };
+
+  const byCase = await check(both, { SHOW: () => respond(200, { id: "42" }), GROUP_CHECK: groupDenied });
+  assert.equal(byCase.allowed, true);
+  assert.deepEqual(byCase.operations.sort(), [["GROUP_CHECK", { group_id: groupId }], ["SHOW", { ticket_id: "42" }]]);
+  assert.equal((await check(both, { SHOW: denied, GROUP_CHECK: () => respond(200, { allowed: true }) })).allowed, true);
+  assert.equal((await check(both, { SHOW: denied, GROUP_CHECK: groupDenied })).allowed, false);
+  assert.equal((await check(both, { SHOW: () => respond(404, {}), GROUP_CHECK: groupDenied })).allowed, false);
+  assert.deepEqual(await check({ ticketId: null, groupId: null }, {}), { allowed: false, operations: [] });
+  await assert.rejects(() => check(both, { SHOW: denied, GROUP_CHECK: () => respond(503, {}) }), error => error.getStatus() === 503);
+
+  const { instance } = controller(t);
+  assert.equal(await instance.canOpenConversation({ principal: { ...principal, role: "auditor" } }, both), false);
 });

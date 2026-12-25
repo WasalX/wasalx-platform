@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { formatNumber } from "../lib/i18n/format.ts";
+import { tenantRoles } from "../lib/tenant-permissions.ts";
 import {
   confirmUnsavedNavigation,
   operatorFailureMessage,
@@ -24,7 +25,7 @@ import { CompanySignIn } from "./settings/CompanySignIn";
 import { GroupHistoryDefaults, PrivacySettings } from "./settings/Privacy";
 import { Fact, SwitchRow, formatMinutes } from "./settings/parts";
 import styles from "./settings/Settings.module.css";
-import { apiError } from "./tenant-ui";
+import { apiError, ReauthenticateLink, RelativeTime } from "./tenant-ui";
 import {
   isCurrentUrlView,
   readUrlEnumParam,
@@ -56,13 +57,6 @@ const MERGED_SECTIONS: Readonly<Record<string, SettingsSection>> = {
   identity: "security",
   groupHistory: "privacy",
 };
-const ROLES = [
-  "tenant_owner",
-  "tenant_admin",
-  "supervisor",
-  "agent",
-  "auditor",
-] as const;
 const SESSION_MINUTES = [15, 30, 60, 120, 240, 480, 720, 1440];
 const REAUTH_MINUTES = [5, 10, 15, 30, 60, 120];
 const withCurrent = (choices: number[], current: string) =>
@@ -353,7 +347,7 @@ export function Settings({
       </section>
     );
   }
-  const everyone = ROLES.every((item) => form.mfaRequiredRoles.includes(item));
+  const everyone = tenantRoles.every((item) => form.mfaRequiredRoles.includes(item));
   const showRoles = chooseRoles || !everyone;
   const fields = `settings-fields ${styles.fields}`;
   return (
@@ -371,6 +365,7 @@ export function Settings({
         >
           <span aria-hidden="true">!</span>
           <p>{error}</p>
+          <ReauthenticateLink error={error} returnTo={`/app?view=settings&tab=${activeSection}`} />
           <Button
             onClick={() => {
               if (confirmUnsavedNavigation(t("tenant.settings.confirmLeave")))
@@ -586,7 +581,7 @@ export function Settings({
                     onChange={(event) => {
                       const all = event.target.value === "ALL";
                       setChooseRoles(!all);
-                      if (all) update("mfaRequiredRoles", [...ROLES]);
+                      if (all) update("mfaRequiredRoles", [...tenantRoles]);
                     }}
                   >
                     <option value="ALL">{t("security.signIn.everyone")}</option>
@@ -618,7 +613,7 @@ export function Settings({
                 {showRoles ? (
                   <fieldset className="settings-role-grid settings-wide">
                     <legend>{t("tenant.settings.security.mfaRoles")}</legend>
-                    {ROLES.map((item) => (
+                    {tenantRoles.map((item) => (
                       <label key={item}>
                         <input
                           type="checkbox"

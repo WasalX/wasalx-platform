@@ -348,10 +348,13 @@ export async function assertNativeStepUpJourneys(
           assert.equal(await redis.exists(sessionPrefix + initial.id), 0);
 
           assert.equal((await approve()).ok(), true);
+          // The decision closes, and the request offers to end the access it now gives.
+          await expect(page.getByRole("alertdialog")).toHaveCount(0);
           await expect(
-            page
-              .getByRole("dialog")
-              .getByText(copy["tenant.status.approved"], { exact: true }),
+            row.getByRole("button", {
+              name: copy["tenant.support.actions.revokeEllipsis"],
+              exact: true,
+            }),
           ).toBeVisible();
           assert.deepEqual(await read(), [
             {

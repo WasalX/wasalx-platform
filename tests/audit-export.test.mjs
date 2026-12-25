@@ -10,6 +10,8 @@ import {
   csvCell,
 } from "../services/control-api/dist/audit.controller.js";
 
+import { PlatformAuditController, platformAuditCsv } from "../services/control-api/dist/platform-audit.controller.js";
+
 const portalBridge = await readFile(new URL("../lib/control-plane-data.ts", import.meta.url), "utf8");
 
 test("demo audit list and CSV match UUID targets before limiting and preserve opaque casing", async (t) => {
@@ -68,6 +70,7 @@ test("demo audit list and CSV match UUID targets before limiting and preserve op
 });
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
+const actorId = "30000000-0000-4000-8000-000000000003";
 const request = {
   id: "audit-export-request",
   principal: {
@@ -95,6 +98,7 @@ test("audit CSV is spreadsheet-safe and recursively redacts secret-like values",
       previous_value: {
         state: "WORKING",
         hmacKey: "must-not-export",
+        scope_value: "+12025550199",
         nested: { access_token: "also-secret", safe: "visible" },
       },
       new_value: {
@@ -110,7 +114,7 @@ test("audit CSV is spreadsheet-safe and recursively redacts secret-like values",
   assert.match(csv, /\[REDACTED\]/);
   assert.match(csv, /visible/);
   assert.match(csv, /DEGRADED/);
-  assert.doesNotMatch(csv, /must-not-export|also-secret|private group content/);
+  assert.doesNotMatch(csv, /must-not-export|also-secret|private group content|12025550199/);
 });
 
 test("the portal audit-export bridge never reflects upstream error bodies", () => {
@@ -301,7 +305,7 @@ test("audit activity uses a complete cursor and excludes routine no-op checks be
   assert.equal(JSON.stringify(listed).includes("private"), false);
   assert.equal(JSON.stringify(listed).includes("visible"), true);
   assert.equal(calls[0].selectedTenant, tenantId);
-  assert.match(calls[0].sql, /\(a\.created_at,a\.id\)<\(\$2,\$3::uuid\)/u);
+  assert.match(calls[0].sql, /\(a\.created_at,a\.id\)<\(COALESCE\(\(SELECT last\.created_at[\s\S]*last\.tenant_id=\$1 AND last\.id=\$3::uuid\),\$2::timestamptz\),\$3::uuid\)/u);
   assert.match(calls[0].sql, /ORDER BY a\.created_at DESC,a\.id DESC LIMIT 100/u);
   assert.match(calls[0].sql, /privacy\.job_succeeded[\s\S]*EXISTS \([\s\S]*privacy_jobs job[\s\S]*job\.tenant_id=a\.tenant_id[\s\S]*job\.id::text=a\.target_id[\s\S]*job\.job_type='RETENTION_SWEEP'[\s\S]*LIMIT 100/u);
   for (const counter of ["zammadTickets", "botConversations", "normalizedMessages", "participantIdentities", "groupWorkspaceParticipants", "mediaObjects", "exportArtifacts", "unmatchedDiagnostics"]) {
@@ -322,4 +326,58 @@ test("audit activity uses a complete cursor and excludes routine no-op checks be
   );
   await controller.list(request, undefined, undefined, "include");
   assert.equal(calls[1].values[3], true);
+});
+
+test("audit filters combine by area, person and time, and the export records what it was limited to", async () => {
+  const calls = [];
+  const query = async (sql, values) => { calls.push({ sql, values }); return { rows: [], rowCount: 0 }; };
+  const controller = new AuditController({
+    rows: async (_tenant, sql, values) => (await query(sql, values)).rows,
+    withTenant: async (_tenant, run) => run({ query }),
+  });
+  const from = "2026-08-01T00:00:00.000Z";
+  const to = "2026-08-08T00:00:00.000Z";
+  const actor = request.principal.userId;
+  await controller.list(request, undefined, undefined, undefined, undefined, { area: "connection", actor, from, to });
+  assert.match(calls[0].sql, /a\.created_at>=\$5[\s\S]*a\.created_at<\$6/u);
+  assert.deepEqual(calls[0].values.slice(4, 6), [from, to]);
+  assert.ok(calls[0].values.flat().includes("waha"), "an area covers every action root it owns");
+  assert.ok(calls[0].values.includes(actor));
+
+  const reply = { header() { return this; }, send() { return this; } };
+  await controller.export(request, reply, from, to, "10", undefined, { area: "team", actor: "automation" });
+  const recorded = calls.find(({ sql }) => sql.includes("INSERT INTO audit_events"));
+  assert.match(JSON.stringify(recorded.values), /automation/u);
+  assert.match(JSON.stringify(recorded.values), /area/u);
+
+  for (const invalid of [{ area: "unknown" }, { area: ["team"] }, { actor: "someone" }, { actor: [actor] }, { from: to, to: from }, { from: "later" }])
+    await assert.rejects(controller.list(request, undefined, undefined, undefined, undefined, invalid), BadRequestException, JSON.stringify(invalid));
+});
+
+test("the operators' log validates filters before storage and exports redacted, spreadsheet-safe rows", async () => {
+  const calls = [];
+  const row = {
+    id: actorId, created_at: "2026-08-01T00:00:00.123456Z", operator_subject: "=operator", operator_name: null, is_self: false,
+    action: "platform.quota_changed", target_type: "tenant", target_id: tenantId, tenant_id: tenantId, tenant_name: "Example",
+    details: { access_token: "must-not-export", limit: 5 }, request_id: "request",
+  };
+  const controller = new PlatformAuditController({
+    audit: async (filter) => { calls.push(filter); return { items: [row], next_cursor: { time: row.created_at, id: row.id } }; },
+  });
+  const operatorRequest = { id: "request", platformOperator: { subject: "operator" } };
+  const page = await controller.list(operatorRequest, { tenantId, operator: "operator" });
+  assert.equal(calls[0].exporting, false);
+  assert.equal(JSON.stringify(page).includes("must-not-export"), false);
+  assert.equal(page.next_cursor, `${row.created_at}~${row.id}`, "the cursor keeps microseconds");
+  await controller.list(operatorRequest, { cursor: page.next_cursor });
+  assert.deepEqual(calls[1].cursor, { time: row.created_at, id: row.id });
+
+  for (const invalid of [{ tenantId: "x" }, { cursor: "x" }, { cursor: `${row.created_at}~x` }, { reads: "x" }, { other: "x" }, { operator: ["a"] }])
+    await assert.rejects(controller.list(operatorRequest, invalid), BadRequestException, JSON.stringify(invalid));
+  assert.equal(calls.length, 2, "an invalid filter never reaches storage");
+
+  const csv = platformAuditCsv([row]);
+  assert.match(csv, /'=operator/u);
+  assert.match(csv, /\[REDACTED\]/u);
+  assert.doesNotMatch(csv, /must-not-export/u);
 });

@@ -31,12 +31,24 @@ export async function platformBinaryRequest(operator:{csrfToken:string},path:str
   return response;
 }
 
+export async function platformDownload(path: string) {
+  const response = await fetch(`/api/platform-console/${path}`, { cache: "no-store", redirect: "error" });
+  await assertPlatformResponse(response);
+  return response.blob();
+}
+
 async function assertPlatformResponse(response:Response){
   if(response.status===401){const returnTo=`${window.location.pathname}${window.location.search}${window.location.hash}`;window.location.assign(`/platform/auth/login?return_to=${encodeURIComponent(returnTo)}`);}
   if(!response.ok){
     const body=await response.json().catch(()=>null) as {code?:unknown}|null;
-    throw Object.assign(new Error("platform_request_failed"),{status:response.status,code:body?.code});
+    throw Object.assign(new Error("platform_request_failed"),{status:response.status,code:typeof body?.code==="string"?body.code:undefined});
   }
 }
 
 export function platformFailureCode(failure:unknown){return failure&&typeof failure==="object"&&"code" in failure?failure.code:undefined;}
+
+/** The HTTP status of a refused platform request; undefined when no answer arrived. */
+export function platformFailureStatus(failure:unknown){
+  const status=failure&&typeof failure==="object"&&"status" in failure?failure.status:undefined;
+  return typeof status==="number"?status:undefined;
+}

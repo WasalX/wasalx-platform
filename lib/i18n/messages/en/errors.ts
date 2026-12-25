@@ -9,6 +9,7 @@ export const englishErrorMessages = {
     "You do not have permission to perform this action.",
   "common.errors.notFound": "The requested item could not be found.",
   "common.errors.conflict": "This item changed. Reload and try again.",
+  "common.errors.planLimitReached": "Your plan’s limit is reached. Change the plan or remove something first.",
   "common.errors.rateLimited":
     "Too many requests. Wait a moment and try again.",
   "common.errors.invalid": "Check the information and try again.",
