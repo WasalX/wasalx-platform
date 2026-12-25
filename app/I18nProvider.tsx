@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -58,14 +59,14 @@ export function I18nProvider({
     return () => window.clearInterval(timer);
   }, [renderedAt]);
 
+  // Requests depend on `t`, so it must not change when the zone becomes known: each screen would load twice.
+  const t = useCallback<I18nContextValue["t"]>(
+    (key, values) => translateMessage(messages, key, values),
+    [messages],
+  );
   const value = useMemo<I18nContextValue>(
-    () => ({
-      locale,
-      direction: textDirection(locale),
-      timeZone,
-      t: (key, values) => translateMessage(messages, key, values),
-    }),
-    [locale, messages, timeZone],
+    () => ({ locale, direction: textDirection(locale), timeZone, t }),
+    [locale, t, timeZone],
   );
   return (
     <I18nContext.Provider value={value}>

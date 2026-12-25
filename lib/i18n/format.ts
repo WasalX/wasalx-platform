@@ -36,6 +36,37 @@ export function formatDateTime(
   }).format(date);
 }
 
+/** The name of a zone in the page language, such as "Saudi Arabia Time". */
+export function formatTimeZone(timeZone: string, locale: Locale) {
+  try {
+    return (
+      new Intl.DateTimeFormat(languageTag(locale), {
+        timeZone,
+        timeZoneName: "shortGeneric",
+      })
+        .formatToParts(0)
+        .find((part) => part.type === "timeZoneName")?.value ?? timeZone
+    );
+  } catch {
+    return timeZone;
+  }
+}
+
+/** For calculations, never for display: the local time in a zone as YYYY-MM-DDTHH:MM. "" for an unknown zone. */
+export function wallClock(value: DateValue, timeZone: string) {
+  try {
+    return new Intl.DateTimeFormat("sv-SE", {
+      timeZone,
+      dateStyle: "short",
+      timeStyle: "short",
+    })
+      .format(dateValue(value))
+      .replace(" ", "T");
+  } catch {
+    return "";
+  }
+}
+
 // A native date, datetime-local or time field shows its value in the browser's own
 // locale, not the page's (#1445). Its value is a wall-clock string in the zone its
 // label names, so formatting it as UTC shows exactly what was chosen. "" when empty
@@ -162,10 +193,16 @@ export function formatDuration(totalSeconds: number, locale: Locale) {
 }
 
 // Avatar initials skip name parts that start with a separator such as "·", so the mark shows only letters or digits.
+// Arabic letters join into a word, so an Arabic name gets one letter, without the article "ال".
 export function formatInitials(name: string, locale: Locale) {
-  return name
+  const parts = name
     .split(/\s+/u)
-    .filter((part) => /^[\p{L}\p{N}]/u.test(part))
+    .filter((part) => /^[\p{L}\p{N}]/u.test(part));
+  if (/^\p{Script=Arabic}/u.test(parts[0] ?? "")) {
+    const letter = Array.from(parts[0]!.replace(/^ال(?=..)/u, ""))[0]!;
+    return letter === "ه" ? "هـ" : letter;
+  }
+  return parts
     .slice(0, 2)
     .map((part) => Array.from(part)[0])
     .join("")
@@ -195,3 +232,6 @@ export function formatBytes(bytes: number, locale: Locale) {
     maximumFractionDigits: unitIndex === 0 ? 0 : 1,
   }).format(value);
 }
+
+/** Keeps a name, number or code from changing the direction of the text around it. */
+export const isolate = (value: string) => `\u2068${value}\u2069`;

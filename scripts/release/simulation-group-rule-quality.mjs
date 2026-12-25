@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import {verifyOwnerEvidence,bindOwnerEvidenceRows} from './simulation-owner-evidence.mjs';
 import {readDirectProviderReceipts} from './simulation-direct-capabilities.mjs';
 import assert from 'node:assert/strict';
@@ -31,7 +32,7 @@ export async function checkGroupMemberPickerPointer(page,dialog){
  await dialog.locator('#group-history-subject-type').selectOption('USER');
  assert.equal(await dialog.locator('#group-history-subject-type').inputValue(),'USER');
  const picker=dialog.locator('#group-history-subject');
- assert.equal(await dialog.getByRole('combobox',{name:'Team member',exact:true}).count(),1);
+ assert.equal(await dialog.getByRole('combobox',{name:'Person',exact:true}).count(),1);
  await picker.waitFor({state:'visible'});assert.equal(await picker.isDisabled(),false,'Restricted-history member picker must be ready');
  await picker.scrollIntoViewIfNeeded();
  const hit=await picker.evaluate(element=>{const r=element.getBoundingClientRect(),target=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return Boolean(target&&(target===element||element.contains(target)));});
@@ -51,9 +52,9 @@ export async function runIsolationRuleEmpty(s,f,c,viewport=viewports.desktop){
  const p=c.page,at=new Date().toISOString(),mutations=[],rows=[];await p.setViewportSize(viewport);
  const binding=await s.verifyOwner(p,c.userId,'tenant_owner',f.tenantId);assert(binding.userMatched&&binding.workspaceMatched);
  const read=()=>p.evaluate(async()=>{const r=await fetch('/api/rule-sets?limit=200',{cache:'no-store'});if(r.status!==200)throw Error('Isolation rule catalog unavailable');return r.json();});
- const guard=async route=>{const r=route.request();if(new URL(r.url()).origin===s.portalOrigin&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push(r.method());return route.abort();}return route.fallback();};await p.route('**/api/**',guard);
+ const guard=async route=>{const r=route.request();if(new URL(r.url()).origin===s.portalOrigin&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,s.portalOrigin)){mutations.push(r.method());return route.abort();}return route.fallback();};await p.route('**/api/**',guard);
  const beforeReceipts=hash(await s.directCallbacks.providerRead());
- try{assert.deepEqual(await read(),[],'A genuine empty authorized catalog is required');let result='passed',proof;try{await p.goto(s.portalOrigin+'/app?view=rules');await p.getByRole('button',{name:'Compare versions',exact:true}).click();const d=p.getByRole('dialog',{name:'Compare, activate, or roll back',exact:true});await d.getByText('No governed rule versions',{exact:true}).waitFor();assert.equal(await d.locator('.rule-version-actions').count(),0);await d.getByRole('button',{name:'Close rule governance',exact:true}).click();await p.reload();proof={actualActorId:c.userId,actualTenantId:f.tenantId,viewport:p.viewportSize(),genuineAuthorizedCatalogEmpty:true,noFaultInjection:true,emptyCopy:'No governed rule versions',unchangedAfterReload:true};}catch(e){result='failed';proof={classification:'requires-review',errorClass:e.name,messageSha256:hash(e.message)};}for(const prefix of [prefixes.rules,prefixes.commands]){const row={testId:prefix+'::ui-quality::empty',result,startedAt:at,finishedAt:new Date().toISOString(),proof};rows.push(row);await s.checkpoint({phase:'group-rule-quality',...row});}
+ try{assert.deepEqual(await read(),[],'A genuine empty authorized catalog is required');let result='passed',proof;try{await p.goto(s.portalOrigin+'/app?view=rules');await p.getByRole('button',{name:'Compare versions',exact:true}).click();const d=p.getByRole('dialog',{name:'Compare or restore versions',exact:true});await d.getByText('No rules yet',{exact:true}).waitFor();assert.equal(await d.locator('.rule-version-actions').count(),0);await d.getByRole('button',{name:'Close versions',exact:true}).click();await p.reload();proof={actualActorId:c.userId,actualTenantId:f.tenantId,viewport:p.viewportSize(),genuineAuthorizedCatalogEmpty:true,noFaultInjection:true,emptyCopy:'No rules yet',unchangedAfterReload:true};}catch(e){result='failed';proof={classification:'requires-review',errorClass:e.name,messageSha256:hash(e.message)};}for(const prefix of [prefixes.rules,prefixes.commands]){const row={testId:prefix+'::ui-quality::empty',result,startedAt:at,finishedAt:new Date().toISOString(),proof};rows.push(row);await s.checkpoint({phase:'group-rule-quality',...row});}
  }finally{await p.unroute('**/api/**',guard);await s.verifyOwner(p,c.userId,'tenant_owner',f.tenantId);assert.deepEqual(await read(),[],'A genuine empty authorized catalog is required');assert.equal(mutations.length,0);assert.equal(hash(await s.directCallbacks.providerRead()),beforeReceipts);}
  return rows;
 }
@@ -65,7 +66,7 @@ export async function runGroupRuleQuality({page,origin,groupId,namespace,checkpo
  const read=p=>page.evaluate(async p=>{const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw Error('Owned read unavailable');return r.json();},p);
  const durable=async()=>({rules:await scoped('SELECT id,state,revision,snapshot_sha256 FROM rule_sets ORDER BY id'),bindings:await scoped('SELECT id,rule_set_id,revision FROM group_bindings ORDER BY id')});
  const before=await durable(),receipts=hash(await providerRead());
- const guard=async route=>{const r=route.request();if(new URL(r.url()).origin===origin&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push({method:r.method(),path:new URL(r.url()).pathname});return route.abort();}return route.fallback();};await page.route('**/api/**',guard);
+ const guard=async route=>{const r=route.request();if(new URL(r.url()).origin===origin&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push({method:r.method(),path:new URL(r.url()).pathname});return route.abort();}return route.fallback();};await page.route('**/api/**',guard);
  const record=async(ps,suffix,result,proof,startedAt)=>{for(const p of ps){if(p===prefixes.groups&&suffix==='reload')continue;if(selected&&!selected.has(p+'::ui-quality::'+suffix))continue;const row={testId:p+'::ui-quality::'+suffix,result,startedAt,finishedAt:new Date().toISOString(),proof:{...proof,viewport:page.viewportSize(),surface:'portal',boundaryMode:'owned-internal-GET',providerSimulation:false}};results.push(row);await checkpoint({phase:'group-rule-quality',...row});}};
  const check=async(ps,suffix,fn,diagnostic)=>{const at=new Date().toISOString();try{const proof=await fn();await record(ps,suffix,'passed',proof,at);return {result:'passed',proof,at};}catch(e){const proof=await groupRuleFailureProof(e,diagnostic?.());await record(ps,suffix,'failed',proof,at);return{result:'failed',proof,at};}};
  try{
@@ -75,7 +76,7 @@ export async function runGroupRuleQuality({page,origin,groupId,namespace,checkpo
    const trigger=()=>kind==='groups'?page.getByRole('button',{name:'Configure '+groupName,exact:true}):page.getByRole('button',{name:'Compare versions',exact:true});
    let groupName,groupConnectionId;await page.goto(url);const initial=await read(path);if(kind==='groups'){assert.equal(initial.group_id??initial.id,groupId);groupName=initial.display_name;groupConnectionId=initial.connection_id;assert(groupName&&groupConnectionId);}else assert(Array.isArray(initial)&&initial.length,'Current rule versions required');
    const diagnostic=(step,stepStartedAt,ownedGetSeen=0)=>({page,trigger,dialogTitleId:kind==='groups'?'group-config-title':'rule-history-title',step,stepStartedAt,ownedGetSeen});
-    const close=async()=>{if(await d().count())await d().getByRole('button',{name:kind==='groups'?'Close group configuration':'Close rule governance',exact:true}).click();};
+    const close=async()=>{if(await d().count())await d().getByRole('button',{name:kind==='groups'?'Close group settings':'Close versions',exact:true}).click();};
     const prepareTrigger=async()=>{if(kind==='groups')return findExactGroupPermissionTrigger(page,{name:groupName,canWrite:true,connectionId:groupConnectionId});const exact=trigger();await exact.waitFor({state:'visible'});return exact;};
     const open=async()=>{await (await prepareTrigger()).click();await d().waitFor();};
     const ready=()=>d().locator(kind==='groups'?'.group-config-form':'.rule-version-list article').first().waitFor();
@@ -98,7 +99,7 @@ export async function runGroupRuleQuality({page,origin,groupId,namespace,checkpo
      keyboardMark('wait-dialog-hidden');await d().waitFor({state:'hidden'});
      keyboardMark('verify-trigger-focus-return');assert(await trigger().evaluate(e=>e===document.activeElement));
      let pointer={};
-     if(kind==='groups'&&viewport.width===820){keyboardMark('tablet-member-picker-pointer');await open();await ready();pointer=await checkGroupMemberPickerPointer(page,d());await close();}
+     if(kind==='groups'&&viewport.width===820){keyboardMark('tablet-member-picker-pointer');await open();await ready();await d().getByRole('tab',{name:'Access and history',exact:true}).click();pointer=await checkGroupMemberPickerPointer(page,d());await close();}
      return{keyboardReach:true,forwardReverseOrder:true,visibleFocus:true,escapeReturn:true,...pointer};
      },()=>diagnostic(keyboardStep,keyboardStepAt));await close();
      if(!selected){for(const mode of ['delay','error']){

@@ -1,3 +1,4 @@
+import { setTheme } from "./shell";
 import { expect, test, type Locator } from "@playwright/test";
 import type {
   MetaCostStatementSummary,
@@ -99,12 +100,7 @@ export function registerMetaCostCaptures(
       await page.goto("/app?view=connections");
       const main = await waitForTenantView(page, "connections");
       if (theme === "light") {
-        await page
-          .getByRole("button", {
-            name: t("tenant.theme.switchLight"),
-            exact: true,
-          })
-          .click();
+        await setTheme(page, "light");
       }
       const application = page.locator('[data-application-ready="true"]');
       await expect(application).toHaveAttribute("data-locale", locale);
@@ -156,6 +152,12 @@ export function registerMetaCostCaptures(
       };
 
       // #1445: the period fields show their values in the page locale below them.
+      await cost
+        .getByRole("combobox", {
+          name: t("officialAdmin.costs.month"),
+          exact: true,
+        })
+        .selectOption("custom");
       const period = (["cost.from", "cost.to"] as const).map((key) =>
         cost.getByLabel(t(key), { exact: true }),
       );
@@ -191,6 +193,18 @@ export function registerMetaCostCaptures(
         usageAmounts,
       );
 
+      // On a phone the open details fill the screen, so the statement's own row proves its amount first.
+      const statementAmount = history.getByText(`USD ${statement.amount}`, {
+        exact: true,
+      });
+      await history
+        .locator("tbody")
+        .getByRole("row")
+        .first()
+        .scrollIntoViewIfNeeded();
+      await expect(statementAmount, "statement amount").toBeInViewport({
+        ratio: 1,
+      });
       await history
         .getByRole("button", { name: t("cost.statement.details"), exact: true })
         .click();
@@ -206,10 +220,9 @@ export function registerMetaCostCaptures(
         "meta-cost-statements",
         detail,
         [difference, adjustment],
-        [
-          history.getByText(`USD ${statement.amount}`, { exact: true }),
-          adjustment,
-        ],
+        testInfo.project.name === "mobile-390"
+          ? [difference, adjustment]
+          : [statementAmount, adjustment],
       );
     });
   }

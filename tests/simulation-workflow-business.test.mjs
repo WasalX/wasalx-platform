@@ -23,17 +23,20 @@ test('workflow views require current draft and actual restricted capability bind
 });
 
 test('workflow selection waits for the exact asynchronous catalog card before counting and opening it',async()=>{
- const calls=[],detail={waitFor:async()=>calls.push('detail-ready')},card={filter(options){assert.equal(options.has.scope,'page');return this},waitFor:async options=>{assert.deepEqual(options,{state:'visible'});calls.push('card-visible')},count:async()=>{calls.push('card-count');return 1},click:async()=>calls.push('card-click')},panel={getByRole:(role)=>{assert.equal(role,'button');return card},locator:(selector,options)=>{if(selector==='.bot-flow-detail')return detail;assert(['b','small'].includes(selector));if(selector==='b')assert.equal(options.hasText,'Owned draft');else assert(options.hasText.test('Version 7 · Draft'));return{selector}}},page={setViewportSize:async value=>calls.push(['viewport',value]),goto:async value=>calls.push(['goto',value]),locator:(selector,options)=>{if(selector==='#bot-panel-flows')return panel;assert(['b','small'].includes(selector));if(selector==='b')assert.equal(options.hasText,'Owned draft');else assert(options.hasText.test('Version 7 · Draft'));return{selector,scope:'page'}}};
- await selectWorkflowVersion(page,'https://portal.test',{name:'Owned draft',version:7});assert.deepEqual(calls,[['viewport',{width:1440,height:1000}],['goto','https://portal.test/app?view=automation'],'card-visible','card-count','card-click','detail-ready']);
+ const calls=[],detail={waitFor:async()=>calls.push('detail-ready')},card={waitFor:async options=>{assert.deepEqual(options,{state:'visible'});calls.push('card-visible')},count:async()=>{calls.push('card-count');return 1},click:async()=>calls.push('card-click')};
+ const versions={getByRole:(role,{name})=>{assert.equal(role,'button');assert(name.test('Version 7 Draft'));assert(!name.test('Version 70 Draft'));assert(!name.test('Restore version 7'));return card}};
+ const page={setViewportSize:async value=>calls.push(['viewport',value]),goto:async value=>calls.push(['goto',value]),getByRole:(role,options)=>{assert.equal(role,'tab');assert.deepEqual(options,{name:'Steps',exact:true});return{click:async()=>calls.push('steps')}},locator:selector=>{if(selector==='#bot-panel-versions')return versions;assert.equal(selector,'#bot-panel-flows .bot-flow-detail');return detail}};
+ await selectWorkflowVersion(page,'https://portal.test',{familyId:'family',version:7});assert.deepEqual(calls,[['viewport',{width:1440,height:1000}],['goto','https://portal.test/app?view=automation&tab=versions&bot=family'],'card-visible','card-count','card-click','steps','detail-ready']);
+ await assert.rejects(selectWorkflowVersion(page,'https://portal.test',{version:7}));
 });
-test('restricted workflow proof excludes raw and edit surfaces without rejecting the read-only simulator',()=>{const source=readFileSync(new URL('../scripts/release/simulation-workflow-views.mjs',import.meta.url),'utf8');assert(source.includes('.routing-raw,.bot-heading-actions,[role="region"][aria-label="Interactive workflow graph"]'));assert(!source.includes("panel.locator('pre,textarea,input')"));});
+test('restricted workflow proof excludes raw and edit surfaces without rejecting the read-only simulator',()=>{const source=readFileSync(new URL('../scripts/release/simulation-workflow-views.mjs',import.meta.url),'utf8');assert(source.includes('.routing-raw,.bot-heading-actions,[role="region"][aria-label="Bot steps"]'));assert(!source.includes("panel.locator('pre,textarea,input')"));});
 
 test('workflow selection tags the exact failed operation without exposing page text',async()=>{
  for(const broken of ['viewport','navigate','card-visible','card-count','card-click','detail-visible']){
   const fail=phase=>{if(phase===broken)throw Error('PRIVATE page text');};
-  const card={filter(){return this},waitFor:async()=>fail('card-visible'),count:async()=>{fail('card-count');return 1},click:async()=>fail('card-click')};
-  const panel={getByRole:()=>card,locator:selector=>selector==='.bot-flow-detail'?{waitFor:async()=>fail('detail-visible')}:{}};const page={setViewportSize:async()=>fail('viewport'),goto:async()=>fail('navigate'),locator:selector=>selector==='#bot-panel-flows'?panel:{scope:'page'}};
-  await assert.rejects(selectWorkflowVersion(page,'https://portal.test',{name:'Draft',version:1}),error=>error.qualificationOperation==='workflow-select-'+broken);
+  const card={waitFor:async()=>fail('card-visible'),count:async()=>{fail('card-count');return 1},click:async()=>fail('card-click')};
+  const page={setViewportSize:async()=>fail('viewport'),goto:async()=>fail('navigate'),getByRole:()=>({click:async()=>{}}),locator:selector=>selector==='#bot-panel-versions'?{getByRole:()=>card}:{waitFor:async()=>fail('detail-visible')}};
+  await assert.rejects(selectWorkflowVersion(page,'https://portal.test',{familyId:'family',version:1}),error=>error.qualificationOperation==='workflow-select-'+broken);
  }
 });
 test('bounded UI mutation reports reconciliation and fails when neither response nor durable effect settles',async()=>{

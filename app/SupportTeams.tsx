@@ -5,13 +5,19 @@ import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { createLatestRequestFence } from "../lib/operator-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
-import styles from "./SupportTeams.module.css";
+import { PageActions, PageRecord } from "./PageActions";
+import { Button } from "./design-system/primitives";
+import { Card } from "./design-system/kit";
+import { sameAccess, type Access, type Team, type TeamDetail as Detail, type TeamMember } from "./teams/access";
+import { Field, PendingChange, Switch } from "./teams/AdminParts";
+import { TeamList } from "./teams/TeamList";
+import { TeamPeople } from "./teams/TeamPeople";
+import { TeamTurnOff } from "./teams/TeamTurnOff";
+import { useTeamFacts } from "./teams/use-team-facts";
+import styles from "./teams/AdminPages.module.css";
 import { ServiceAccess } from "./ServiceAccess";
 import type { IdentityOperation } from "../lib/service-access-contract";
 
-type Access = "full" | "read" | "create" | "change" | "overview";
-type Team = { id: string; name: string; note: string; active: boolean; version: string };
-type Detail = Team & { can_manage: boolean; can_grant: boolean; members_next_cursor: string | null; members: Array<{ id: string; name: string; email: string; version: string; direct_access: Access[]; effective_access: Access[]; editable: boolean }> };
 type Intent = { operation_id: string; kind: "TEAM_CREATE" | "TEAM_SAVE" | "TEAM_GRANT_SAVE"; team_id?: string; member_id?: string };
 export type TeamOperation = Intent["kind"] | "TEAM_LIST" | "TEAM_SHOW" | "TEAM_RECEIPT" | IdentityOperation;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -67,6 +73,12 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
       throw cause;
     }
   }, [execute, live]);
+  const [checking, setChecking] = useState(false);
+  const [turningOff, setTurningOff] = useState(false);
+  const [automationOpen, setAutomationOpen] = useState(false);
+  const { facts, remember } = useTeamFacts({ execute: execute as Parameters<typeof useTeamFacts>[0]["execute"], owner, teams });
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const returnTo = useRef<string | null>(null);
   const storageKey = `wasalx:team-operation:${scope}`;
   const dirty = selected === "new" ? Boolean(draft.name || draft.note) : Boolean(detail && (draft.name !== detail.name || draft.note !== detail.note || draft.active !== detail.active || Object.keys(grants).length));
   const blocked = busy || Boolean(pending) || recoveryCorrupt || !recoveryReady || denied;
@@ -82,7 +94,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
       lifecycle.current.generation++; inFlight.current = false; setDenied(true); setCursor(null);
       setTeams(null); setDetail(null); setSelected(null); setDraft({ name: "", note: "", active: true }); setGrants({}); setGrantVersions({}); setDraftVersion(null);
       fence.current.invalidate(); listFence.current.invalidate();
-      setBusy(false); setLoading(false);
+      setBusy(false); setLoading(false); setTurningOff(false);
     }
     setError(t("teamsAdmin.failed"));
   }, [t]);
@@ -105,11 +117,11 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     if (hydratedStorage.current === storageKey) return;
     const timer = window.setTimeout(() => {
       hydratedStorage.current = storageKey;
-      try { setPending(parseTeamRecovery(sessionStorage.getItem(storageKey))); setRecoveryReady(true); }
+      try { setPending(parseTeamRecovery(sessionStorage.getItem(storageKey))); setRecoveryReady(true); setAutomationOpen(sessionStorage.getItem(`wasalx:identity-operation:${scope}`) !== null); }
       catch { setRecoveryCorrupt(true); setError(t("teamsAdmin.corruptRecovery")); }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [storageKey, t]);
+  }, [scope, storageKey, t]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -179,7 +191,13 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     if (result.state !== "APPLIED" && result.state !== "CANCELLED") return;
     sessionStorage.removeItem(storageKey); setPending(null);
     if (result.state === "APPLIED" && result.team_id) {
-      const next = await request<Detail>("TEAM_SHOW", { team_id: result.team_id });
+      let next = await request<Detail>("TEAM_SHOW", { team_id: result.team_id });
+      // Keep everyone who was already on the page, with their current versions.
+      const wanted = detail?.id === next.id ? detail.members.length : 0;
+      while (next.members_next_cursor && next.members.length < wanted) {
+        const page = await request<Detail>("TEAM_SHOW", { team_id: next.id, members_after: next.members_next_cursor });
+        next = { ...next, members_next_cursor: page.members_next_cursor, members: [...next.members, ...page.members] };
+      }
       if (!live(generation)) return;
       setSelected(next.id); setDetail(next);
       if (intent?.kind !== "TEAM_GRANT_SAVE" || detail?.id !== next.id) { setDraft({ name: next.name, note: next.note, active: next.active }); setDraftVersion(next.version); }
@@ -190,16 +208,17 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     await load();
   };
 
-  const mutate = async (kind: Intent["kind"], input: Record<string, unknown>) => {
-    if (inFlight.current || blocked) return;
+  /** True once the server confirmed the change and the team was read again. */
+  const mutate = async (kind: Intent["kind"], input: Record<string, unknown>): Promise<boolean> => {
+    if (inFlight.current || blocked) return false;
     const generation = lifecycle.current.generation;
     const intent: Intent = { operation_id: crypto.randomUUID(), kind, ...(detail ? { team_id: detail.id } : {}), ...(typeof input.member_id === "string" ? { member_id: input.member_id } : {}) };
     // Fail closed if reload-safe receipt identifiers cannot be persisted before dispatch.
-    try { sessionStorage.setItem(storageKey, JSON.stringify(intent)); } catch { setError(t("teamsAdmin.storage")); return; }
+    try { sessionStorage.setItem(storageKey, JSON.stringify(intent)); } catch { setError(t("teamsAdmin.storage")); return false; }
     inFlight.current = true; setBusy(true); setPending(intent); setError(null); setNotice(null);
     let confirmed = false;
-    try { const result = await request<{ state: string; team_id?: string }>(kind, { ...input, operation_id: intent.operation_id }); if (!live(generation)) return; confirmed = result.state === "APPLIED" || result.state === "CANCELLED"; await finish(result, intent); }
-    catch (cause) { if (confirmed || (cause as { code?: string }).code === "REAUTHENTICATION_REQUIRED" || [401, 403].includes((cause as { status?: number }).status ?? 0)) failure(cause); else if (live(generation)) setError(t("teamsAdmin.unknown")); }
+    try { const result = await request<{ state: string; team_id?: string }>(kind, { ...input, operation_id: intent.operation_id }); if (!live(generation)) return false; confirmed = result.state === "APPLIED" || result.state === "CANCELLED"; await finish(result, intent); return confirmed && live(generation); }
+    catch (cause) { if (confirmed || (cause as { code?: string }).code === "REAUTHENTICATION_REQUIRED" || [401, 403].includes((cause as { status?: number }).status ?? 0)) failure(cause); else if (live(generation)) setError(t("teamsAdmin.unknown")); return false; }
     finally { if (live(generation)) { inFlight.current = false; setBusy(false); } }
   };
 
@@ -216,34 +235,75 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     finally { if (live(generation)) { inFlight.current = false; setBusy(false); } }
   };
 
-  const save = (event: FormEvent) => {
-    event.preventDefault();
-    void mutate(detail ? "TEAM_SAVE" : "TEAM_CREATE", { name: draft.name, note: draft.note,
-      ...(detail ? { team_id: detail.id, expected_version: draftVersion, active: draft.active } : {}) });
+  const settle = (cancel: boolean) => { setChecking(true); void reconcile(cancel).finally(() => setChecking(false)); };
+  const detailsChanged = (active: boolean) => Boolean(detail && (draft.name !== detail.name || draft.note !== detail.note || active !== detail.active));
+  // Access goes first: saving the team itself gives every person a new version. Each change keeps its own receipt,
+  // and the first one that is not confirmed stops the rest, which stay on the page unsaved.
+  const saveAll = async (active: boolean) => {
+    if (!detail) { await mutate("TEAM_CREATE", { name: draft.name, note: draft.note }); return; }
+    for (const member of detail.members) {
+      const access = grants[member.id];
+      if (access && !(await mutate("TEAM_GRANT_SAVE", { team_id: detail.id, member_id: member.id, expected_version: grantVersions[member.id] ?? member.version, access }))) return;
+    }
+    if (detailsChanged(active)) await mutate("TEAM_SAVE", { name: draft.name, note: draft.note, team_id: detail.id, expected_version: draftVersion, active });
   };
-  const updateGrant = (member: Detail["members"][number], access: Access[]) => {
+  const save = (event: FormEvent) => { event.preventDefault(); void saveAll(draft.active); };
+  const updateGrant = (member: TeamMember, access: Access[]) => {
+    if (sameAccess(access, member.direct_access)) {
+      setGrants(current => { const remaining = { ...current }; delete remaining[member.id]; return remaining; });
+      setGrantVersions(current => { const remaining = { ...current }; delete remaining[member.id]; return remaining; });
+      return;
+    }
     setGrantVersions(current => ({ ...current, [member.id]: current[member.id] ?? member.version }));
     setGrants(current => ({ ...current, [member.id]: access }));
   };
+  const close = () => {
+    if (inFlight.current || dirty && !window.confirm(t("teamsAdmin.discard"))) return;
+    fence.current.invalidate(); returnTo.current = selected;
+    if (detail) remember(detail);
+    setSelected(null); setDetail(null); setDraft({ name: "", note: "", active: true }); setGrants({}); setGrantVersions({}); setDraftVersion(null); setError(null); setNotice(null);
+  };
+  // Opening a team moves focus to its name; going back returns it to the team's line.
+  useEffect(() => {
+    if (selected !== null) headingRef.current?.focus();
+    else if (returnTo.current) {
+      document.querySelector<HTMLElement>(`[data-team="${CSS.escape(returnTo.current)}"]`)?.focus();
+      returnTo.current = null;
+    }
+  }, [selected]);
 
-  return <section className={`panel ${styles.section}`} aria-labelledby="support-teams-heading" data-unsaved={dirty || undefined}>
-    <div className="panel-heading"><div><h2 id="support-teams-heading">{t("teamsAdmin.title")}</h2><p>{t("teamsAdmin.body")}</p></div>{teams !== null || denied ? <button type="button" className="button secondary icon-action" disabled={blocked} onClick={() => void open("new")}><MarketingIcon name="plus" />{t("teamsAdmin.createTeam")}</button> : null}</div>
-    {error ? <div className={`settings-feedback error ${styles.feedback}`}>
+  const editing = selected === "new" || detail !== null;
+  const canManage = detail?.can_manage !== false;
+  const retry = () => { if (selected !== null && selected !== "new" && !detail) void open(selected); else void reload(); };
+  return <section className={styles.page} aria-labelledby="support-teams-heading" data-unsaved={dirty || undefined}>
+    <h2 id="support-teams-heading" className="sr-only">{t("teamsAdmin.title")}</h2>
+    <PageActions>{selected !== null
+      ? editing ? <Button form="team-form" type="submit" variant="primary" loading={busy} disabled={blocked || !draft.name.trim() || !dirty}>{t("teamsAdmin.save")}</Button> : null
+      : teams !== null || denied ? <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={blocked} onClick={() => void open("new")}><MarketingIcon name="plus" /><span>{t("teamsAdmin.createTeam")}</span></button> : null}</PageActions>
+    {selected !== null ? <PageRecord back={t("teamsAdmin.title")} disabled={busy} onBack={close} title={detail?.name ?? (selected === "new" ? t("teamsAdmin.createTeam") : teams?.find(team => team.id === selected)?.name ?? "")} titleRef={headingRef} /> : null}
+    {error && !(pending && error === t("teamsAdmin.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}>
       <p role="alert">{listUnavailable ? t("teamsAdmin.listFailed") : error}</p>
-      <button type="button" className={listUnavailable ? "wx-button wx-button-primary" : "button secondary"} disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</button>
+      <Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={retry} variant={listUnavailable ? "primary" : "secondary"}>{t("common.actions.retry")}</Button>
     </div> : null}
     {reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dteam">{t("tenant.privacy.action.reauthenticate")}</a> : null}
     {notice ? <p role="status" className="settings-feedback success">{notice}</p> : null}
-    {pending ? <div className="settings-validation"><p>{t("teamsAdmin.unknown")}</p><button type="button" className="button secondary" disabled={busy} onClick={() => void reconcile(false)}>{t("teamsAdmin.check")}</button><button type="button" className="button secondary" disabled={busy} onClick={() => void reconcile(true)}>{t("teamsAdmin.cancelMissing")}</button></div> : null}
-    {owner ? <ServiceAccess execute={execute} scope={scope} teamId={detail?.id ?? null}/> : null}
-    {teams === null && loading ? <div className={styles.workspace}><p role="status">{t("teamsAdmin.loading")}</p></div> : null}
-    {teams !== null ? <div className={styles.workspace}>
-      <nav aria-label={t("teamsAdmin.title")}><ul className={styles.list}>{teams.map(team => <li key={team.id}><button type="button" className="button secondary" aria-current={selected === team.id ? "true" : undefined} disabled={blocked} onClick={() => void open(team.id)}><bdi>{team.name}</bdi> · {t(team.active ? "teamsAdmin.active" : "teamsAdmin.archived")}</button></li>)}</ul>{loading ? <p role="status">{t("teamsAdmin.loading")}</p> : !teams.length ? <p>{t("teamsAdmin.empty")}</p> : null}{cursor ? <button type="button" className="button secondary" disabled={blocked} onClick={() => void reload(cursor)}>{t("teamsAdmin.more")}</button> : null}</nav>
-      {selected === "new" || detail ? <div><form className="settings-form" onSubmit={save}><fieldset disabled={blocked || detail?.can_manage === false}><legend>{t(detail ? "teamsAdmin.edit" : "teamsAdmin.createTeam")}</legend><label>{t("teamsAdmin.name")}<input required maxLength={160} value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/></label><label>{t("teamsAdmin.note")}<input maxLength={250} value={draft.note} onChange={event => setDraft(current => ({ ...current, note: event.target.value }))}/></label>{detail ? <label>{t("teamsAdmin.status")}<select value={draft.active ? "active" : "archived"} onChange={event => setDraft(current => ({ ...current, active: event.target.value === "active" }))}><option value="active">{t("teamsAdmin.active")}</option><option value="archived">{t("teamsAdmin.archived")}</option></select></label> : null}<button className="button primary" disabled={!draft.name.trim()}>{t("teamsAdmin.save")}</button></fieldset></form>
-      {detail ? <section aria-labelledby="team-grants-heading"><div className={`panel-heading ${styles.accessHeading}`}><div><h3 id="team-grants-heading">{t("teamsAdmin.access")}</h3><p>{t("teamsAdmin.inherited")}</p></div></div>{detail.members.map(member => {
-        const value = grants[member.id] ?? member.direct_access;
-        return <form key={member.id} className={styles.member} onSubmit={event => { event.preventDefault(); void mutate("TEAM_GRANT_SAVE", { team_id: detail.id, member_id: member.id, expected_version: grantVersions[member.id] ?? member.version, access: value }); }}><fieldset disabled={blocked || !detail.can_grant || !member.editable}><legend><bdi>{member.name}</bdi></legend><p><bdi>{member.email}</bdi></p><p>{t("teamsAdmin.effective")}: {member.effective_access.length ? member.effective_access.map(item => t(`teamsAdmin.${item}`)).join(" · ") : t("teamsAdmin.none")}</p><label className="check"><input type="checkbox" checked={value.includes("full")} onChange={event => updateGrant(member, event.target.checked ? ["full"] : [])}/>{t("teamsAdmin.full")}</label>{(["read", "create", "change", "overview"] as const).map(access => <label className="check" key={access}><input type="checkbox" checked={value.includes("full") || value.includes(access)} disabled={value.includes("full")} onChange={event => updateGrant(member, event.target.checked ? [...value, access] : value.filter(item => item !== access))}/>{t(`teamsAdmin.${access}`)}</label>)}<button className="button secondary" disabled={!grants[member.id]}>{t("teamsAdmin.saveAccess")}</button></fieldset></form>;
-      })}{detail.members_next_cursor ? <button type="button" className="button secondary" disabled={blocked} onClick={() => void moreMembers()}>{t("teamsAdmin.moreMembers")}</button> : null}</section> : null}</div> : teams.length > 0 && <p>{t("teamsAdmin.choose")}</p>}
-    </div> : null}
+    {pending && (!busy || checking) ? <PendingChange busy={busy} message={t("teamsAdmin.unknown")} check={t("teamsAdmin.check")} cancel={t("teamsAdmin.cancelMissing")} onCheck={() => settle(false)} onCancel={() => settle(true)} /> : null}
+    {loading && teams === null || selected !== null && !editing && busy ? <Card><p role="status">{t("teamsAdmin.loading")}</p></Card> : null}
+    {teams !== null && selected === null ? <>
+      <TeamList disabled={blocked} facts={facts} onOpen={id => void open(id)} teams={teams} />
+      {cursor ? <Button className={styles.more} disabled={blocked} onClick={() => void reload(cursor)}>{t("teamsAdmin.more")}</Button> : null}
+    </> : null}
+    {editing ? <>
+      <form id="team-form" className={styles.form} onSubmit={save}><fieldset disabled={blocked || !canManage}><Card as="div">
+        <div className={styles.fields}>
+          <Field label={t("teamsAdmin.name")}><input required maxLength={160} value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/></Field>
+          <Field label={t("teamsAdmin.note")}><input maxLength={250} value={draft.note} onChange={event => setDraft(current => ({ ...current, note: event.target.value }))}/></Field>
+        </div>
+        {detail ? <div className={styles.setting}><span aria-hidden="true">{t("teamsAdmin.active")}</span><Switch checked={draft.active} disabled={blocked || !canManage} label={t("teamsAdmin.active")} onChange={active => { if (!active && detail.active) setTurningOff(true); else setDraft(current => ({ ...current, active })); }} /></div> : null}
+      </Card></fieldset></form>
+      {detail ? <TeamPeople detail={detail} disabled={blocked} grants={grants} onChange={updateGrant} onMore={() => void moreMembers()} /> : null}
+    </> : null}
+    {turningOff && detail ? <TeamTurnOff emails={facts.emails?.[detail.id] ?? []} name={detail.name} open={facts.open?.[detail.id]} onClose={() => setTurningOff(false)} onConfirm={() => { setTurningOff(false); setDraft(current => ({ ...current, active: false })); void saveAll(false); }} /> : null}
+    {owner ? <details className={styles.moreSettings} open={automationOpen || denied || Boolean(detail)} onToggle={event => { if (!denied && !detail) setAutomationOpen(event.currentTarget.open); }}><summary>{t("teams.serviceAccess")}</summary><div className="panel"><ServiceAccess execute={execute} scope={scope} teamId={detail?.id ?? null}/></div></details> : null}
   </section>;
 }

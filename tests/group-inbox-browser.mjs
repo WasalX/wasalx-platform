@@ -1,8 +1,9 @@
 // Component UI proof with synthetic requests/devices only. No provider or backend acceptance.
-import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
+import { emptyConversationExtras } from "./e2e/conversation-page.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
@@ -20,7 +21,8 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const summary = [];
 
 async function translations(locale) {
-  const source = await readFile(`lib/i18n/messages/${locale}/cases.ts`, "utf8");
+  const source = (await Promise.all(["cases", "group-chat", "details", "conversation-pieces", "inbox-list"]
+    .map(area => readFile(`lib/i18n/messages/${locale}/${area}.ts`, "utf8")))).join("\n");
   const values = Object.fromEntries([...source.matchAll(/"([^"]+)":\s*("(?:[^"\\]|\\.)*")/gu)].map(match => [match[1], JSON.parse(match[2])]));
   return (key, vars = {}) => {
     assert.equal(typeof values[key], "string", `missing test translation ${locale}:${key}`);
@@ -50,7 +52,7 @@ async function fixture(page) {
   })]], [B, [message(BM, "Independent operations B request.")]]]);
   const tickets = [{ ticket_number: "1042", title: "Delivery update", owner: "Maya", team: "Customer support",
     state_category: "OPEN", links: [{ message_id: OLD }] }];
-  const state = { calls, writes, receipts, failNext, revoked, messages, uploads: [], uploadAttempts: 0, failUploadAt: 0, waitForForbiddenShowBody: false, mediaStatus: 200, sourceDenied: false,
+  const state = { calls, writes, receipts, failNext, revoked, messages, teams: [{ id: "2", name: "Customer support" }], uploads: [], uploadAttempts: 0, failUploadAt: 0, waitForForbiddenShowBody: false, unavailable: null, mediaStatus: 200, sourceDenied: false,
     hold(operation, predicate = () => true) { const gate = deferred(); held.push({ operation, predicate, gate }); return gate; },
     count(operation) { return calls.filter(call => call.operation === operation).length; },
     last(operation) { return [...calls].reverse().find(call => call.operation === operation); } };
@@ -80,20 +82,29 @@ async function fixture(page) {
         await page.waitForFunction(() => window.__groupUi.forbiddenShowBodies > 0, undefined, { timeout: 5000 });
       return route.fulfill({ status: 403, json: { code: "GROUP_ACCESS_DENIED", group_id: input.group_id } });
     }
+    if (operation === state.unavailable) return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
     switch (operation) {
       case "CHECK": return reply({ allowed: true });
       case "LIST": return reply({ items: [{ id: "42", number: "1042", title: "Delivery update", customer: "Customer", team: "Customer support", team_id: "2",
         owner_id: "12", owner: "Maya", updated_at: stamp, closed: false, state: "open", channel: "whatsapp" }], next_cursor: null });
       case "SHOW": return reply({ id: "42", number: "1042", title: "Delivery update", customer: "Customer", team: "Customer support", team_id: "2", owner_id: "12", owner: "Maya",
-        updated_at: stamp, closed: false, state: "open", channel: "whatsapp", can_update: true, can_reply: true, owner_team_id: "2", owners: [], teams: [], states: [],
+        updated_at: stamp, closed: tickets[0].state_category === "CLOSED", state: tickets[0].state_category === "CLOSED" ? "closed" : "open", channel: "whatsapp", can_update: true, can_reply: true, owner_team_id: "2", owners: [], teams: [],
+        states: [{ id: "2", name: "open", closed: false }, { id: "4", name: "closed", closed: true }],
         upload_constraints: { accepted: null, maximum_file_bytes: 50000000, maximum_files: 10, maximum_total_bytes: 50000000 } });
       case "ARTICLES": return reply({ items: [{ id: "901", has_source: true, body: "Earlier original customer request.", body_complete: true, total_characters: 34,
         body_sha256: "0".repeat(64), internal: false, author: "Customer", sender: "Customer", created_at: stamp, attachments: [] }], next_cursor: null });
       case "SOURCE_CONTEXT": assert.deepEqual(input, { ticket_id: "42", article_id: "901" });
         return state.sourceDenied ? route.fulfill({ status: 404, json: { code: "UNAVAILABLE" } }) : reply({ group_id: A, message_id: OLD });
+      case "CONVERSATION_LIST": {
+        const base = { title: "Delivery update", preview: null, last_sender: "customer", last_at: stamp, waiting_since: null, state: "open", closed: false,
+          team: "Customer support", team_id: "2", owner: null, owner_id: null, mine: false, bot: false, tags: [], connection_id: null, connection_name: null, delivery_failed: false };
+        const items = [...groups.filter(group => !revoked.has(group.id)).map(group => ({ ...base, kind: "group", id: group.id, ticket_number: null,
+          title: group.name, name: group.name, state: null, unread: group.unread_count })),
+        { ...base, kind: "private", id: "42", ticket_number: "1042", name: "Customer", unread: 0 }];
+        return reply({ items, next_cursor: null, counts: { all: items.length, waiting: 0, mine: 0 } });
+      }
       case "GROUP_CHECK": return reply({ allowed: true });
-      case "GROUP_LIST": return reply({ items: groups.filter(group => !revoked.has(group.id) &&
-        (input.scope !== "TEAM" || group.id === B)), next_cursor: null });
+      case "SAVED_REPLY_LIST": case "TAG_LIST": case "FIELD_LIST": case "CONVERSATION_FIELDS_SHOW": return reply(emptyConversationExtras(operation));
       case "GROUP_SHOW": return reply(groups.find(group => group.id === input.group_id));
       case "GROUP_MESSAGES": return reply({ items: input.before ? [input.before === OLD
         ? message(ANCIENT, "Customer request before the historical source.", { provider_timestamp: ancientMessageTime })
@@ -103,13 +114,22 @@ async function fixture(page) {
         provider_timestamp: "2026-10-18T08:00:00.000Z",
       })], next_cursor: OLD });
       case "GROUP_TICKETS": return reply({ items: input.group_id === A && input.state !== "CLOSED" ? tickets : [], next_cursor: null });
-      case "GROUP_TEAMS": return reply([{ id: "2", name: "Customer support" }]);
+      case "GROUP_TEAMS": return reply(state.teams);
       case "GROUP_PARTICIPANTS": return reply([
         { id: "44123@lid", name: "Resolved phone", phone: "12025550142", mention_token: "12025550142" },
         { id: "44123@lid", name: "Same participant alias", phone: "12025550142", mention_token: "12025550142" },
       ]);
       case "GROUP_READ": return reply({ acknowledged: true });
       case "GROUP_REMOVE_UPLOAD": return reply({ removed: true });
+      case "UPDATE": {
+        assert.equal(writes.some(write => write.input.operation_id === input.operation_id), false, "UI never replays an uncertain write");
+        writes.push({ operation, input: structuredClone(input) });
+        tickets[0].state_category = input.state_id === "4" ? "CLOSED" : "OPEN";
+        receipts.set(input.operation_id, { state: "APPLIED" });
+        if (failNext.delete(operation)) return route.abort("failed");
+        return reply({ state: "APPLIED" });
+      }
+      case "RECEIPT": return reply(receipts.get(input.operation_id) ?? { state: "UNKNOWN" });
       case "GROUP_RECEIPT": case "GROUP_TICKET_RECEIPT": {
         const value = receipts.get(input.operation_id) ?? { state: "UNKNOWN" };
         if (input.action === "CANCEL_IF_UNADMITTED" && value.cancel) return reply(value.cancel);
@@ -192,6 +212,17 @@ async function instrumentation(context) {
 const browser = await chromium.launch({ ...(process.env.WASALX_VISUAL_BROWSER_PATH ? { executablePath: process.env.WASALX_VISUAL_BROWSER_PATH } : {}), headless: true });
 const trace = syntheticBrowserTrace(browser, base, output);
 await mkdir(output, { recursive: true });
+// The group message behind a case message opens from the actions of that message.
+const caseSource = (page, t) => {
+  const actions = page.locator('[data-article-id="901"]').getByRole("button", { name: t("conversationPieces.message.actions"), exact: true });
+  return {
+    actions,
+    open: async () => {
+      await actions.click();
+      await page.getByRole("menuitem", { name: t("groups.sourceMessage"), exact: true }).click();
+    },
+  };
+};
 try {
   for (const locale of ["en", "ar"]) {
     const t = await translations(locale);
@@ -207,11 +238,26 @@ try {
     const button = key => group().getByRole("button", { name: t(key), exact: true });
     const row = id => group().locator(`[data-message-id="${id}"]`);
     const choose = async (name, writable = true) => {
-      if (await group().locator(".wx-group-back").isVisible()) await button("groups.back").click();
-      await group().getByRole("button", { name: new RegExp(name, "u") }).click();
-      await expect(group().getByRole("heading", { name })).toBeVisible();
+      const row = page.locator("[data-conversation^='group:']").filter({ hasText: name });
+      const back = button("conversationPieces.header.back");
+      await expect(row.or(back).filter({ visible: true }).first()).toBeVisible();
+      if (!await row.isVisible()) await back.click();
+      await row.click();
+      await expect(group().getByRole("heading", { level: 2, name })).toBeVisible();
       if (writable) await expect(page.locator("#wx-group-message")).toBeEnabled();
     };
+    // Message actions sit behind one button; the keyboard opens the same menu.
+    const act = async (id, key) => {
+      await row(id).hover();
+      await row(id).getByRole("button", { name: t("conversationPieces.message.actions"), exact: true }).click();
+      await page.getByRole("menuitem", { name: t(key), exact: true }).click();
+    };
+    const react = async id => {
+      await act(id, "groups.react");
+      await row(id).getByRole("button", { name: t("groups.reactionLike"), exact: true }).click();
+    };
+    const related = () => group().locator('.wx-group-related [data-case="1042"]');
+    const showSource = () => related().getByRole("button", { name: t("groupChat.showMessage") }).click();
     const writes = operation => state.writes.filter(write => write.operation === operation);
     const assertNoNewReads = (count, start, phase) => assert.equal(state.count("GROUP_READ"), count,
       `source context must not acknowledge unseen newer messages: ${JSON.stringify({ locale, phase,
@@ -223,20 +269,21 @@ try {
     });
     await page.goto(story, { waitUntil: "networkidle" });
     await choose("Customers A");
-    await expect(group().getByRole("heading", { name: "Customers A" })).toBeFocused();
+    await expect(group().getByRole("heading", { level: 2, name: "Customers A" })).toBeFocused();
     await page.locator("#wx-group-message").fill("Draft A");
-    await row(M).getByRole("button", { name: t("groups.quoteReply"), exact: true }).click();
+    await act(M, "groups.quoteReply");
     const historyFixture = state.messages.get(B);
-    state.messages.set(B, [...historyFixture, ...Array.from({ length: 12 }, (_, index) =>
+    state.messages.set(B, [...historyFixture, ...Array.from({ length: 30 }, (_, index) =>
       message(`history-${index}`, `Earlier operations update ${index + 1}`, {
         provider_timestamp: new Date(Date.parse(stamp) - (index + 1) * 60_000).toISOString(),
       }))]);
     await choose("Operations B");
     const history = group().getByRole("region", { name: t("groups.history"), exact: true });
-    await expect(history.locator("li")).toHaveCount(13);
+    await expect(history.locator("[data-message-id]")).toHaveCount(31);
     state.messages.set(B, historyFixture);
-    await expect(group().getByRole("heading", { name: "Operations B" })).toBeFocused();
-    await page.keyboard.press("Tab");
+    await expect(group().getByRole("heading", { level: 2, name: "Operations B" })).toBeFocused();
+    // Only the header buttons stand between the name and the messages.
+    for (let step = 0; step < 4 && !await history.evaluate(element => element === document.activeElement); step++) await page.keyboard.press("Tab");
     await expect(history).toBeFocused();
     const { top, max } = await history.evaluate(element => ({ top: element.scrollTop, max: element.scrollHeight - element.clientHeight }));
     expect(max).toBeGreaterThan(1);
@@ -246,7 +293,9 @@ try {
     await page.locator("#wx-group-message").fill("Draft B");
     const lateLoad = state.hold("GROUP_SHOW", (input) => input.group_id === A);
     const showsBefore = state.count("GROUP_SHOW");
-    await group().getByRole("button", { name: /Customers A/u }).click();
+    const groupA = page.locator(`[data-conversation="group:${A}"]`), groupB = page.locator(`[data-conversation="group:${B}"]`);
+    const ticketRow = page.locator("[data-conversation='case:42']");
+    await groupA.click();
     await expect.poll(() => state.count("GROUP_SHOW")).toBe(showsBefore + 1);
     // The button mounts after the load. Hold its queued focus frame until the operator moves focus.
     await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1000));
@@ -265,7 +314,7 @@ try {
     // A later upload failure must keep the file already acknowledged by the server.
     state.failUploadAt = state.uploadAttempts + 3;
     await expect(page.locator("#wx-group-files")).toBeHidden();
-    await expect(button("attachments.choose")).toHaveAccessibleDescription(t("attachments.none"));
+    await expect(group().locator(".wx-group-context li")).toHaveCount(0);
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), pressWhenReady(attachmentButton, "Space", { alreadyFocused: true })]);
     assert.equal(chooser.isMultiple(), true);
     await chooser.setFiles([
@@ -275,24 +324,28 @@ try {
     ]);
     await expect(group().getByRole("button", { name: t("groups.removeAttachment", { filename: "kept.txt" }), exact: true })).toBeVisible();
     await expect(group().getByRole("button", { name: t("groups.removeAttachment", { filename: "failed.txt" }), exact: true })).toHaveCount(0);
-    await expect(button("attachments.choose")).not.toHaveAccessibleDescription(t("attachments.none"));
+    await expect(group().locator(".wx-group-context li")).toHaveCount(2);
     assert.equal(state.uploads.length, 2);
     const removeFile = group().getByRole("button", { name: t("groups.removeAttachment", { filename: "remove.txt" }), exact: true });
     await removeFile.click();
     await expect(removeFile).toHaveCount(0);
     await expect(group().getByRole("button", { name: t("groups.removeAttachment", { filename: "kept.txt" }), exact: true })).toBeVisible();
     await button("groups.mention").click();
-    await group().getByRole("button", { name: /Resolved phone/u }).click();
+    await group().getByRole("option", { name: /Resolved phone/u }).click();
     await expect(page.locator("#wx-group-message")).toHaveValue("Draft A @12025550142 ");
     await button("groups.mention").click();
-    await expect(group().getByRole("button", { name: /Same participant alias/u })).toBeDisabled();
-    await button("groups.mention").click();
+    const alias = group().getByRole("option", { name: /Same participant alias/u });
+    await expect(alias).toHaveAttribute("aria-disabled", "true");
+    await alias.click({ force: true });
+    await expect(page.locator("#wx-group-message")).toHaveValue("Draft A @12025550142 @");
+    await page.locator("#wx-group-message").press("Escape");
+    await expect(group().getByRole("listbox")).toHaveCount(0);
     // Numeric suffix lookalikes must not keep the original participant identity selected.
     await page.locator("#wx-group-message").fill("Draft A @120255501420");
     await expect(group().getByRole("button", { name: t("groups.removeMention", { name: "Resolved phone" }), exact: true })).toHaveCount(0);
     await button("groups.mention").click();
-    await group().getByRole("button", { name: /Resolved phone/u }).click();
-    await button("groups.send").click();
+    await group().getByRole("option", { name: /Resolved phone/u }).click();
+    await button("conversationPieces.composer.send").click();
     await expect.poll(() => writes("GROUP_SEND").length).toBe(1);
     await expect(page.locator("#wx-group-message")).toHaveValue("");
     assert.deepEqual(writes("GROUP_SEND")[0].input.mentions, ["44123@lid"]);
@@ -304,25 +357,25 @@ try {
     const olderGate = state.hold("GROUP_MESSAGES", input => input.group_id === A && Boolean(input.before));
     await button("groups.older").click();
     await expect.poll(() => state.calls.some(call => call.operation === "GROUP_MESSAGES" && call.input.before)).toBe(true);
-    await group().getByRole("button", { name: /Operations B/u }).click();
+    await groupB.click();
     await expect(group().getByText("Independent operations B request.", { exact: true })).toBeVisible();
     olderGate.resolve();
     await expect(page.locator("#wx-group-message")).toBeEnabled();
     await expect(group().getByText("Earlier original customer request.", { exact: true })).toHaveCount(0);
     await choose("Customers A");
-    const listGate = state.hold("GROUP_LIST", input => input.scope === "TEAM");
-    await page.locator("#wx-group-scope").selectOption("TEAM");
-    await expect.poll(() => state.last("GROUP_LIST").input.scope).toBe("TEAM");
-    await expect(group().getByRole("heading", { name: "Customers A" })).toBeVisible();
-    await page.locator("#wx-group-scope").selectOption("ALL");
-    await expect.poll(() => state.last("GROUP_LIST").input.scope).toBe("ALL");
+    // The open chat stays while the list beside it loads again.
+    const listGate = state.hold("CONVERSATION_LIST"), listsBefore = state.count("CONVERSATION_LIST");
+    await page.evaluate(() => window.dispatchEvent(new Event("wasalx:conversations-changed")));
+    await expect.poll(() => state.count("CONVERSATION_LIST")).toBeGreaterThan(listsBefore);
+    await expect(group().getByRole("heading", { level: 2, name: "Customers A" })).toBeVisible();
+    await expect(page.locator("#wx-group-message")).toBeEnabled();
     listGate.resolve();
-    await expect(group().getByRole("button", { name: /Customers A/u })).toBeVisible();
+    await expect(groupA).toBeVisible();
 
     // Unknown send: LOOKUP cannot unlock UNKNOWN; cancellation needs a terminal receipt.
     state.failNext.set("GROUP_SEND", { state: "UNKNOWN", cancel: { state: "CANCELLED", terminal: false } });
     await page.locator("#wx-group-message").fill("Unknown send A");
-    await button("groups.send").click();
+    await button("conversationPieces.composer.send").click();
     await expect(button("groups.checkSubmission")).toBeVisible();
     const sendToken = writes("GROUP_SEND").at(-1).input.request_token;
     const recovery = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)), recoveryKey);
@@ -339,10 +392,12 @@ try {
     assert.equal(writes("GROUP_SEND").length, 2, "receipt checks/cancel never dispatch another send");
 
     state.failNext.set("GROUP_REACTION", { state: "UNKNOWN" });
-    await row(M).getByRole("combobox", { name: t("groups.react"), exact: true }).selectOption("👍");
+    await react(M);
     await expect(button("groups.checkSubmission")).toBeVisible();
     const reactionToken = writes("GROUP_REACTION").at(-1).input.request_token;
     await button("groups.checkSubmission").click();
+    await expect(group().getByText(t("groups.pending"), { exact: true })).toBeVisible();
+    await expect(button("groups.checkSubmission")).toBeEnabled();
     state.receipts.set(reactionToken, { state: "ADMITTED" });
     await button("groups.checkSubmission").click();
     await expect(button("groups.checkSubmission")).toHaveCount(0);
@@ -350,11 +405,21 @@ try {
 
     // A partially completed create survives reload and repairs its existing link exactly once.
     state.failNext.set("GROUP_CREATE_TICKET", { state: "PARTIAL", ticket_number: "1045" });
-    await row(M).getByRole("button", { name: t("groups.createTicket"), exact: true }).click();
-    await expect(page.locator("#wx-group-ticket-team")).toHaveValue("2");
-    await page.getByRole("dialog").getByRole("button", { name: t("groups.save"), exact: true }).click();
+    // Several teams: the dialog asks and never guesses. One team: one step.
+    state.teams = [{ id: "3", name: "Technical" }, { id: "4", name: "Billing" }];
+    await act(M, "groups.createTicket");
+    await expect(page.locator("#wx-group-ticket-subject")).toHaveValue("Order A needs a delivery update.");
+    await expect(page.locator("#wx-group-ticket-team")).toHaveValue("");
+    await expect(page.getByRole("dialog").getByRole("button", { name: t("groups.createTicket"), exact: true })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    assert.equal(writes("GROUP_CREATE_TICKET").length, 0);
+    state.teams = [{ id: "2", name: "Customer support" }];
+    await act(M, "groups.createTicket");
     await expect(button("groups.checkSubmission")).toBeVisible();
-    await page.getByRole("dialog").getByRole("button", { name: t("groups.cancel"), exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    assert.equal(writes("GROUP_CREATE_TICKET")[0].input.target_group_id, "2");
+    assert.equal(writes("GROUP_CREATE_TICKET")[0].input.title, "Order A needs a delivery update.");
     await page.reload({ waitUntil: "networkidle" });
     await choose("Customers A", false);
     await button("groups.checkSubmission").click();
@@ -364,11 +429,12 @@ try {
     assert.equal(writes("GROUP_CREATE_TICKET").length, 1);
     assert.equal(state.count("GROUP_REPAIR_TICKET_LINK"), 1);
     state.failNext.set("GROUP_LINK_TICKET", { state: "UNKNOWN", cancel: { state: "NOT_APPLIED", terminal: true } });
-    await row(M).getByRole("button", { name: t("groups.linkTicket"), exact: true }).click();
+    await act(M, "groups.linkTicket");
+    await expect(page.locator("#wx-group-ticket-number")).toBeFocused();
     await page.locator("#wx-group-ticket-number").fill("1042");
-    await page.getByRole("dialog").getByRole("button", { name: t("groups.save"), exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: t("groupChat.addToCase", { number: "1042" }), exact: true }).click();
     await expect(button("groups.checkSubmission")).toBeVisible();
-    await page.getByRole("dialog").getByRole("button", { name: t("groups.cancel"), exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await button("groups.checkSubmission").click();
     await button("groups.cancelTicketIfUnadmitted").click();
     await expect(button("groups.checkSubmission")).toHaveCount(0);
@@ -376,10 +442,9 @@ try {
 
     // Context jump and related-ticket round trip preserve the group draft.
     await page.locator("#wx-group-message").fill("Keep across Tickets pane");
-    await group().getByText(t("groups.relatedTickets"), { exact: true }).click();
     const relatedContext = state.hold("GROUP_CONTEXT", input => input.group_id === A && input.message_id === OLD);
     const relatedReads = state.count("GROUP_READ"), relatedCalls = state.calls.length, relatedContexts = state.count("GROUP_CONTEXT");
-    await button("groups.sourceMessage").click();
+    await showSource();
     await expect.poll(() => state.count("GROUP_CONTEXT")).toBe(relatedContexts + 1);
     await exerciseReadCallbacks();
     assertNoNewReads(relatedReads, relatedCalls, "related-ticket context pending");
@@ -400,7 +465,7 @@ try {
       { tag: languageTag(locale), instant: ancientMessageTime },
     );
     await expect(messageTime).toBeVisible();
-    await expect(messageTime).toHaveText(expectedMessageTime);
+    await expect(messageTime).toHaveAttribute("title", expectedMessageTime);
     await expect(messageTime).toHaveAttribute("datetime", ancientMessageTime);
     await expect(button("groups.older")).toHaveCount(0);
     await exerciseReadCallbacks();
@@ -408,9 +473,22 @@ try {
     await expect(row(OLD)).toHaveAttribute("data-source-target", "true");
     assertNoNewReads(relatedReads, relatedCalls, "historical older page");
     await button("groups.latest").click();
-    await group().getByRole("button", { name: /#1042/u }).click();
-    const groupsMode = page.getByRole("button", { name: t("inbox.groupConversations"), exact: true });
-    await expect(groupsMode).toHaveAttribute("aria-pressed", "false");
+    // A case closes beside the chat; a lost answer blocks the next change until its receipt is read.
+    const caseButton = key => related().getByRole("button", { name: `${t(key)} #1042`, exact: true });
+    await caseButton("details.closeCase").click();
+    await expect(caseButton("details.reopen")).toBeEnabled();
+    assert.equal(writes("UPDATE").at(-1).input.state_id, "4");
+    state.failNext.set("UPDATE", true);
+    await caseButton("details.reopen").click();
+    const caseAlert = group().locator(".wx-group-related").getByRole("alert");
+    await expect(caseAlert).toContainText(t("groupChat.caseState.unknown"));
+    await expect(caseButton("details.closeCase")).toBeDisabled();
+    await caseAlert.getByRole("button", { name: t("groupChat.caseState.check"), exact: true }).click();
+    await expect(caseAlert).toHaveCount(0);
+    await expect(caseButton("details.closeCase")).toBeEnabled();
+    assert.equal(writes("UPDATE").length, 2, "checking a lost change never sends it again");
+    await related().getByRole("button", { name: "#1042", exact: true }).click();
+    await expect(group()).toBeHidden();
     const readsWhileHidden = state.count("GROUP_READ"), groupChecksWhileHidden = state.count("GROUP_CHECK");
     const ticketCheck = page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON().operation === "CHECK");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -418,43 +496,43 @@ try {
     assert.equal(state.count("GROUP_READ"), readsWhileHidden, "hidden group pane never advances read cursor");
     assert.equal(state.count("GROUP_CHECK"), groupChecksWhileHidden, "hidden group pane does not poll");
     // A stale article hint cannot bypass current source grants; the ticket draft stays intact.
-    const source = page.locator('[data-article-id="901"]').getByRole("button", { name: t("groups.sourceMessage"), exact: true });
-    await expect(source).toBeVisible();
+    const source = caseSource(page, t);
+    await expect(source.actions).toBeVisible();
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
-    await page.locator("#inbox-search").fill("Delivery");
+    await page.locator('[aria-controls="inbox-search-field"]').click();
+    await page.locator("#inbox-search-field #inbox-search").fill("Delivery");
     state.sourceDenied = true;
     const sourceDenied = page.waitForResponse(response => response.url().endsWith("/api/inbox")
       && response.request().postDataJSON().operation === "SOURCE_CONTEXT" && response.status() === 404);
-    await source.click();
+    await source.open();
     await sourceDenied;
     await expect(page.getByText(t("inbox.sourceUnavailable"), { exact: true })).toBeVisible();
-    const sourceListGate = state.hold("LIST"), sourceListCalls = state.count("LIST");
-    const listFinished = page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON().operation === "LIST");
+    const sourceListGate = state.hold("CONVERSATION_LIST"), sourceListCalls = state.count("CONVERSATION_LIST");
+    const listFinished = page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON().operation === "CONVERSATION_LIST");
     await page.clock.runFor(300);
-    await expect.poll(() => state.count("LIST")).toBe(sourceListCalls + 1);
+    await expect.poll(() => state.count("CONVERSATION_LIST")).toBe(sourceListCalls + 1);
     await expect(page.getByText(t("inbox.sourceUnavailable"), { exact: true })).toBeVisible();
     sourceListGate.resolve();
     await (await listFinished).finished();
     await expect(page.getByText(t("inbox.sourceUnavailable"), { exact: true })).toBeVisible();
     await page.clock.resume();
-    await expect(groupsMode).toHaveAttribute("aria-pressed", "false");
+    await expect(group()).toBeHidden();
     state.sourceDenied = false;
     const sourceGate = state.hold("SOURCE_CONTEXT"), sourceCallsBefore = state.count("SOURCE_CONTEXT");
-    await source.click();
+    await source.open();
     await expect.poll(() => state.count("SOURCE_CONTEXT")).toBe(sourceCallsBefore + 1);
-    await groupsMode.click();
     await choose("Operations B");
     const ignoredSource = page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON().operation === "SOURCE_CONTEXT");
     sourceGate.resolve(); await ignoredSource;
-    await expect(group().getByRole("heading", { name: "Operations B" })).toBeFocused();
+    await expect(group().getByRole("heading", { level: 2, name: "Operations B" })).toBeFocused();
     await expect(row(OLD)).toHaveCount(0);
-    await page.getByRole("button", { name: t("inbox.conversations"), exact: true }).click();
-    await expect(source).toBeEnabled();
+    await page.locator("[data-conversation='case:42']").click();
+    await expect(source.actions).toBeEnabled();
     const contextsBeforeSource = state.count("GROUP_CONTEXT"), readsBeforeSource = state.count("GROUP_READ");
     const sourceCallsStart = state.calls.length;
     const heldSourceContext = state.hold("GROUP_CONTEXT", input => input.group_id === A && input.message_id === OLD);
-    await source.click();
-    await expect(groupsMode).toHaveAttribute("aria-pressed", "true");
+    await source.open();
+    await expect(group()).toBeVisible();
     await expect.poll(() => state.count("GROUP_CONTEXT")).toBe(contextsBeforeSource + 1);
     await exerciseReadCallbacks();
     assertNoNewReads(readsBeforeSource, sourceCallsStart, "ticket source context pending");
@@ -492,21 +570,19 @@ try {
       && response.request().postDataJSON().input.message_id === OLD);
     const reactionsBeforeContext = writes("GROUP_REACTION").length;
     const reactionContext = contextRefresh();
-    await row(OLD).getByRole("combobox", { name: t("groups.react"), exact: true }).selectOption("👍");
+    await react(OLD);
     await (await reactionContext).finished();
     await exerciseReadCallbacks();
     await expect(row(OLD)).toHaveAttribute("data-source-target", "true");
     assertNoNewReads(quoteReads, quoteCalls, "historical reaction refresh");
     state.failNext.set("GROUP_REACTION", { state: "UNKNOWN" });
-    await row(OLD).getByRole("combobox", { name: t("groups.react"), exact: true }).selectOption("👍");
+    await react(OLD);
     await expect(button("groups.checkSubmission")).toBeVisible();
     const historicalReaction = writes("GROUP_REACTION").at(-1).input.request_token;
-    const reloadContext = contextRefresh();
-    await button("groups.reload").click();
-    await (await reloadContext).finished();
+    await expect(button("groups.reload")).toHaveCount(0);
     await exerciseReadCallbacks();
     await expect(row(OLD)).toHaveAttribute("data-source-target", "true");
-    assertNoNewReads(quoteReads, quoteCalls, "historical error reload");
+    assertNoNewReads(quoteReads, quoteCalls, "historical refresh while a reaction is unresolved");
     state.receipts.set(historicalReaction, { state: "ADMITTED" });
     const recoveryContext = contextRefresh();
     await button("groups.checkSubmission").click();
@@ -515,6 +591,18 @@ try {
     await expect(row(OLD)).toHaveAttribute("data-source-target", "true");
     await expect(button("groups.latest")).toBeVisible();
     assertNoNewReads(quoteReads, quoteCalls, "historical receipt recovery");
+    state.unavailable = "GROUP_SHOW";
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(button("groups.reload")).toBeVisible();
+    await expect(row(OLD)).toHaveAttribute("data-source-target", "true");
+    state.unavailable = null;
+    const reloadContext = contextRefresh();
+    await button("groups.reload").click();
+    await (await reloadContext).finished();
+    await exerciseReadCallbacks();
+    await expect(button("groups.reload")).toHaveCount(0);
+    await expect(row(OLD)).toHaveAttribute("data-source-target", "true");
+    assertNoNewReads(quoteReads, quoteCalls, "historical error reload");
     assert.equal(writes("GROUP_REACTION").length, reactionsBeforeContext + 2, "reload and receipt recovery never replay a reaction");
     state.messages.get(A).unshift(message(NEWEST, "New customer message after the historical context.", { provider_timestamp: "2026-10-18T09:01:00.000Z" }));
     await button("groups.latest").click();
@@ -523,55 +611,52 @@ try {
     assert.equal(state.calls.slice(quoteCalls).some(call => call.operation === "GROUP_READ" && call.input.message_id === OLD), false,
       "historical source messages are not acknowledged while Latest resumes current-message reads");
 
-    await group().getByText(t("groups.relatedTickets"), { exact: true }).click();
     const staleContext = state.hold("GROUP_CONTEXT", input => input.group_id === A && input.message_id === OLD);
     const contextsBeforeStale = state.count("GROUP_CONTEXT");
-    await button("groups.sourceMessage").click();
+    await showSource();
     await expect.poll(() => state.count("GROUP_CONTEXT")).toBe(contextsBeforeStale + 1);
-    await group().getByRole("button", { name: /Operations B/u }).click();
-    await expect(group().getByRole("heading", { name: "Operations B" })).toBeFocused();
+    await groupB.click();
+    await expect(group().getByRole("heading", { level: 2, name: "Operations B" })).toBeFocused();
     staleContext.resolve();
     await expect(row(OLD)).toHaveCount(0);
-    await expect(group().getByRole("heading", { name: "Operations B" })).toBeFocused();
+    await expect(group().getByRole("heading", { level: 2, name: "Operations B" })).toBeFocused();
     await choose("Customers A");
 
     // Media object URLs and synthetic microphone tracks are released when the pane hides.
-    await group().getByRole("button", { name: t("groups.loadMedia", { filename: "customer.png" }), exact: true }).click();
     await expect(group().getByRole("img", { name: t("groups.imageAttachment") })).toBeVisible();
     await button("groups.recordVoice").click();
     await expect(button("groups.discardVoice")).toBeVisible();
     const uploadsBeforeHide = state.uploadAttempts;
-    await page.getByRole("button", { name: t("inbox.conversations"), exact: true }).click();
+    await page.locator("[data-conversation='case:42']").click();
     await expect.poll(() => page.evaluate(() => window.__groupUi.tracksStopped)).toBeGreaterThan(0);
     await expect.poll(() => page.evaluate(() => window.__groupUi.opened.every(url => window.__groupUi.revoked.includes(url)))).toBe(true);
     assert.equal(state.uploadAttempts, uploadsBeforeHide, "hiding discards recording rather than uploading it");
-    await groupsMode.click();
+    await groupA.click();
 
-    await expect(group().getByRole("heading", { name: "Customers A" })).toBeFocused();
+    await expect(group().getByRole("heading", { level: 2, name: "Customers A" })).toBeFocused();
 
     // A media body finishing after hide/reopen cannot revoke access or replace a fresh object URL.
     const reopenGroupMedia = async () => {
       const requests = ["GROUP_SHOW", "GROUP_MESSAGES"].map(operation => page.waitForRequest(request =>
         request.url().endsWith("/api/inbox") && request.postDataJSON().operation === operation && request.postDataJSON().input.group_id === A));
-      await groupsMode.click();
+      await groupA.click();
       for (const request of await Promise.all(requests)) {
         const response = await request.response();
         assert.ok(response?.ok(), "fresh group activation must complete before loading media");
         await response.finished();
       }
-      await expect(group().getByRole("heading", { name: "Customers A" })).toBeFocused();
+      await expect(group().getByRole("heading", { level: 2, name: "Customers A" })).toBeFocused();
     };
     for (const bodyKind of ["json", "blob"]) {
-      await page.getByRole("button", { name: t("inbox.conversations"), exact: true }).click();
-      await reopenGroupMedia();
+      await page.locator("[data-conversation='case:42']").click();
       const heldBefore = await page.evaluate(() => window.__groupUi.heldMediaBodies);
       state.mediaStatus = bodyKind === "json" ? 403 : 200;
       await page.evaluate(kind => { window.__groupUi.holdMediaBody = kind; }, bodyKind);
-      await group().getByRole("button", { name: t("groups.loadMedia", { filename: "customer.png" }), exact: true }).click();
-      await expect.poll(() => page.evaluate(() => window.__groupUi.heldMediaBodies)).toBe(heldBefore + 1);
-      await page.getByRole("button", { name: t("inbox.conversations"), exact: true }).click();
+      // Photos load by themselves when they come near the screen.
       await reopenGroupMedia();
-      await group().getByRole("button", { name: t("groups.loadMedia", { filename: "customer.png" }), exact: true }).click();
+      await expect.poll(() => page.evaluate(() => window.__groupUi.heldMediaBodies)).toBe(heldBefore + 1);
+      await page.locator("[data-conversation='case:42']").click();
+      await reopenGroupMedia();
       const image = group().getByRole("img", { name: t("groups.imageAttachment") });
       await expect(image).toBeVisible();
       const currentUrl = await image.getAttribute("src"), openedBeforeRelease = await page.evaluate(() => window.__groupUi.opened.length);
@@ -579,7 +664,7 @@ try {
       await expect(image).toHaveAttribute("src", currentUrl);
       assert.equal(await page.evaluate(() => window.__groupUi.opened.length), openedBeforeRelease, "old body cannot allocate an unowned URL");
       await expect(page.locator("#wx-group-message")).toBeEnabled();
-      await expect(group().getByRole("heading", { name: "Customers A" })).toBeVisible();
+      await expect(group().getByRole("heading", { level: 2, name: "Customers A" })).toBeVisible();
     }
 
     // A revoked group disappears; another authorized group remains independently usable.
@@ -591,69 +676,70 @@ try {
     await expect(group().getByText("Order A needs a delivery update.", { exact: true })).toHaveCount(0);
     await choose("Operations B");
     await page.locator("#wx-group-message").fill("Still authorized B");
-    await button("groups.send").click();
+    await button("conversationPieces.composer.send").click();
     await expect(page.locator("#wx-group-message")).toHaveValue("");
     assert.equal(writes("GROUP_SEND").at(-1).input.group_id, B);
 
     // Both themes/locale layouts, mobile chooser focus and keyboard controls.
     for (const theme of ["light", "dark"]) {
       if (theme === "dark") {
+        await page.setViewportSize({ width: 1440, height: 1000 });
         await page.goto(`${story}&globals=theme:dark`, { waitUntil: "networkidle" });
         // A group that finishes loading after the operator moved focus must not take focus back.
         const lateShow = state.hold("GROUP_SHOW", input => input.group_id === B), showsBefore = state.count("GROUP_SHOW");
-        if (await group().locator(".wx-group-back").isVisible()) await button("groups.back").click();
-        await group().getByRole("button", { name: /Operations B/u }).click();
+        if (!await groupB.isVisible()) await button("conversationPieces.header.back").click();
+        await groupB.click();
         await expect.poll(() => state.count("GROUP_SHOW")).toBe(showsBefore + 1);
-        await groupsMode.focus();
+        await ticketRow.focus();
         lateShow.resolve();
-        await expect(group().getByRole("heading", { name: "Operations B" })).toBeVisible();
+        await expect(group().getByRole("heading", { level: 2, name: "Operations B" })).toBeVisible();
         await expect(page.locator("#wx-group-message")).toBeEnabled();
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        await expect(groupsMode).toBeFocused();
+        await expect(ticketRow).toBeFocused();
 
+        await ticketRow.click();
         await choose("Operations B");
-        await expect(group().getByRole("heading", { name: "Operations B" })).toBeFocused();
+        await expect(group().getByRole("heading", { level: 2, name: "Operations B" })).toBeFocused();
       }
       await page.evaluate(() => document.fonts.ready);
       for (const [name, width, height] of [["desktop", 1440, 1000], ["mobile", 390, 844], ["zoom-equivalent", 720, 500]]) {
         await page.setViewportSize({ width, height });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${locale}:${theme}:${name}: overflow`);
-        const ticketsMode = page.getByRole("button", { name: t("inbox.conversations"), exact: true });
-        await ticketsMode.focus();
-        await page.keyboard.press("Tab");
-        await expect(groupsMode).toBeFocused();
-        await expect(groupsMode).toHaveAttribute("aria-pressed", "true");
-        await expect(groupsMode).toHaveCSS("outline-width", "2px");
-        await expect(groupsMode).toHaveCSS("outline-style", "solid");
-        // Inbox views are a one-line `.tabs` strip (DESIGN.md Tabs): inset focus ring, current view marked by colour and underline.
-        await expect(groupsMode).toHaveCSS("outline-offset", "-2px");
-        await expect(groupsMode).toHaveClass(/(^| )active( |$)/u);
-        const strip = await page.locator(".wx-inbox-switch").evaluate(nav => ({ height: nav.getBoundingClientRect().height,
-          tabs: [...nav.children].map(tab => ({ top: tab.getBoundingClientRect().top, color: getComputedStyle(tab).color })) }));
-        assert.ok(strip.tabs.length === 2 && strip.height <= 51 && Math.abs(strip.tabs[0].top - strip.tabs[1].top) <= 1
-          && strip.tabs[0].color !== strip.tabs[1].color, `${locale}:${theme}:${name}: inbox views are not a one-line tab strip: ${JSON.stringify(strip)}`);
-        // Card actions (DESIGN.md): one row in reading order on desktop; an equal full-width stack at 760 px and below.
-        const actionRows = await group().locator(".wx-group-messages button").evaluateAll((buttons, names) => [...new Set(buttons
-          .filter(item => names.includes(item.textContent)).map(item => item.parentElement))].map(row => ({ rtl: getComputedStyle(row).direction === "rtl",
-          width: row.getBoundingClientRect().width, items: [...row.children].map(item => item.getBoundingClientRect()).filter(box => box.width)
-            .map(box => ({ left: box.left, right: box.right, width: box.width, middle: (box.top + box.bottom) / 2 })) })),
-        [t("groups.quoteReply"), t("groups.createTicket"), t("groups.linkTicket")]);
-        assert.ok(actionRows.some(row => row.items.length >= 3), `${locale}:${theme}:${name}: message actions render`);
-        for (const { rtl, width: rowWidth, items } of actionRows) items.forEach((item, index) => assert.ok(width <= 760
-          ? Math.abs(item.width - rowWidth) <= 1 && Math.abs(item.left - items[0].left) <= 1
-          : Math.abs(item.middle - items[0].middle) <= 1 && (!index || (rtl ? item.right <= items[index - 1].left : item.left >= items[index - 1].right)),
-        `${locale}:${theme}:${name}: message action ${index} breaks the card actions layout: ${JSON.stringify({ rowWidth, items })}`));
+        // One list beside the conversation; a phone shows only the open conversation.
+        if (width > 760) {
+          await expect(groupA).toHaveCount(0);
+          await ticketRow.focus();
+          await page.keyboard.press("ArrowUp");
+          await expect(groupB).toBeFocused();
+          await expect(groupB).toHaveAttribute("aria-current", "true");
+          await expect(ticketRow).not.toHaveAttribute("aria-current", "true");
+          await expect(groupB).toHaveCSS("outline-width", "2px");
+          await expect(groupB).toHaveCSS("outline-style", "solid");
+          await expect(groupB).toHaveCSS("outline-offset", "-2px");
+        } else await expect(groupB).toBeHidden();
+        // The chat fills its frame, the composer stays on screen, and every message keeps its actions within reach.
+        const frame = await readyBoundingBox(group()), send = await readyBoundingBox(group().locator("#wx-group-message"));
+        assert.ok(send.y >= 0 && send.y + send.height <= height, `${locale}:${theme}:${name}: the text field is on screen: ${JSON.stringify(send)}`);
+        if (width <= 760) assert.ok(Math.abs(frame.height - height) <= 1 && Math.abs(frame.width - width) <= 1,
+          `${locale}:${theme}:${name}: the open chat fills a phone: ${JSON.stringify(frame)}`);
+        const triggers = group().getByRole("button", { name: t("conversationPieces.message.actions"), exact: true });
+        assert.equal(await triggers.count(), await group().locator("[data-message-id]").count(), `${locale}:${theme}:${name}: every message has actions`);
+        await pressWhenReady(triggers.first(), "Enter");
+        const actions = page.getByRole("menu", { name: t("conversationPieces.message.actions"), exact: true });
+        for (const key of ["groups.quoteReply", "groups.react", "groups.createTicket", "groups.linkTicket"])
+          await expect(actions.getByRole("menuitem", { name: t(key), exact: true })).toBeInViewport();
+        await page.keyboard.press("Escape");
+        await expect(actions).toHaveCount(0);
+        await expect(triggers.first()).toBeFocused();
         await page.screenshot({ path: `${output}/group-${locale}-${theme}-${name}.png`, fullPage: true });
         const accessibility = await (await axeOnReady(page, ".wx-group")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
         assert.deepEqual(accessibility.violations.map(item => ({ id: item.id, impact: item.impact })), [], `${locale}:${theme}:${name}: axe`);
       }
     }
-    await button("groups.back").click();
-    await expect(page.locator("#wx-group-scope")).toBeFocused();
-    await page.keyboard.press("Tab");
-    assert.equal(await group().locator(".wx-group-choice").evaluateAll(nodes => nodes.includes(document.activeElement)), true);
+    await button("conversationPieces.header.back").click();
+    await expect(groupB, "Back returns focus to the group that was open").toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(group().getByRole("heading", { name: "Operations B" })).toBeFocused();
+    await expect(group().getByRole("heading", { level: 2, name: "Operations B" })).toBeFocused();
     assert.deepEqual(pageErrors, [], `${locale}: uncaught component errors`);
     summary.push({ locale, mode: "synthetic-component-ui", writes: state.writes.map(write => ({ operation: write.operation,
       request_token: write.input.request_token })), checks: state.calls.length, themes: ["light", "dark"], screenshots: ["desktop", "mobile", "zoom-equivalent"],
@@ -665,13 +751,12 @@ try {
     const page = await context.newPage(), state = await fixture(page);
     await page.goto(`${base}/iframe.html?id=product-group-inbox--source-lifecycle-${locale === "ar" ? "arabic" : "english"}`, { waitUntil: "networkidle" });
     const group = page.locator(".wx-group");
-    await group.getByRole("button", { name: /Customers A/u }).click();
-    await expect(group.getByRole("heading", { name: "Customers A" })).toBeVisible();
-    await group.getByText(t("groups.relatedTickets"), { exact: true }).click();
-    await group.getByRole("button", { name: /#1042/u }).click();
-    const source = page.locator('[data-article-id="901"]').getByRole("button", { name: t("groups.sourceMessage"), exact: true });
-    await expect(source).toBeVisible();
-    const held = state.hold("SOURCE_CONTEXT"); await source.click();
+    await page.locator("[data-conversation^='group:']").filter({ hasText: "Customers A" }).click();
+    await expect(group.getByRole("heading", { level: 2, name: "Customers A" })).toBeVisible();
+    await group.locator('.wx-group-related [data-case="1042"]').getByRole("button", { name: "#1042", exact: true }).click();
+    const source = caseSource(page, t);
+    await expect(source.actions).toBeVisible();
+    const held = state.hold("SOURCE_CONTEXT"); await source.open();
     await expect.poll(() => state.count("SOURCE_CONTEXT")).toBe(1);
     await page.locator('[data-source-harness="toggle"]').click();
     await expect(page.locator('[data-source-harness="outside"]')).toBeVisible();
@@ -683,20 +768,51 @@ try {
     await expect(page.locator(".wx-group")).toHaveCount(0);
     await trace.closeContext(context);
   }
+  {
+    // Try again is offered only for a message that certainly did not leave; a recording goes out with one button.
+    const t = await translations("en"), context = await trace.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    await instrumentation(context);
+    const page = await context.newPage(), state = await fixture(page);
+    const team = { from_me: true, participant_name: null, ticket_creatable: false };
+    state.messages.set(A, [message(M, "This one failed.", { ...team, delivery_state: "FAILED_TERMINAL" }),
+      message(BM, "This one is not certain.", { ...team, delivery_state: "OUTCOME_UNKNOWN" }), message(OLD, "Linked request.")]);
+    await page.goto(`${base}/iframe.html?id=product-group-inbox--english`, { waitUntil: "networkidle" });
+    await page.locator(`[data-conversation="group:${A}"]`).click();
+    const group = page.locator(".wx-group"), retry = group.getByRole("button", { name: t("groupChat.retry"), exact: true });
+    await expect(retry).toHaveCount(1);
+    await expect(group.locator(`[data-message-id="${BM}"]`)).toContainText(t("groups.delivery.OUTCOME_UNKNOWN"));
+    await expect(group.locator(`[data-message-id="${OLD}"]`).getByRole("button", { name: /#1042/u })).toBeVisible();
+    await group.locator(`[data-message-id="${M}"]`).getByRole("button", { name: t("groupChat.retry"), exact: true }).click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    assert.equal(state.writes[0].operation, "GROUP_SEND");
+    assert.equal(state.writes[0].input.message, "This one failed.");
+    await group.getByRole("button", { name: t("groups.recordVoice"), exact: true }).click();
+    await expect(group.getByRole("timer")).toHaveText(/^0:0\d$/u);
+    await group.locator(".wx-group-recording").getByRole("button", { name: t("groupChat.sendVoice"), exact: true }).click();
+    await expect.poll(() => state.writes.length).toBe(2);
+    assert.equal(state.uploads.length, 1);
+    assert.deepEqual(state.writes[1].input.upload_store_ids, [state.uploads[0].id]);
+    assert.notEqual(state.writes[1].input.request_token, state.writes[0].input.request_token);
+    await expect(page.locator("#wx-group-message")).toBeEnabled();
+    await expect(group.locator(".wx-group-context li")).toHaveCount(0);
+    await trace.closeContext(context);
+  }
   const context = await trace.newContext({ hasTouch: true, viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage(), state = await fixture(page);
   await page.goto(`${base}/iframe.html?id=product-group-inbox--read-only`, { waitUntil: "networkidle" });
   assert.equal(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches), true);
-  const switchButtons = page.locator(".wx-inbox-switch").getByRole("button");
-  await expect(switchButtons).toHaveCount(2);
-  for (const button of await switchButtons.all()) {
-    await expect(button).toHaveCSS("min-inline-size", "44px");
-    await expect(button).toHaveCSS("min-block-size", "44px");
-  }
-  await page.locator(".wx-group-choice").filter({ hasText: "Customers A" }).click();
-  await expect(page.locator(".wx-group-header h2")).toHaveText("Customers A");
+  const rows = page.locator("[data-conversation]");
+  await expect(rows).toHaveCount(3);
+  for (const row of await rows.all())
+    assert.ok((await readyBoundingBox(row)).height >= 44, "each conversation is a full touch target");
+  await rows.filter({ hasText: "Customers A" }).click();
+  await expect(page.locator(".wx-group h2")).toHaveText("Customers A");
   await expect(page.locator("#wx-group-message")).toHaveCount(0);
-  await expect(page.locator(".wx-group-messages .wx-card-actions")).toHaveCount(0);
+  const readOnly = await translations("en"), first = page.locator(".wx-group [data-message-id]").first();
+  await first.getByRole("button", { name: readOnly("conversationPieces.message.actions"), exact: true }).click();
+  await expect(page.getByRole("menuitem")).toHaveText([readOnly("groupChat.copy")]);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".wx-group").getByRole("button", { name: readOnly("groups.createTicket"), exact: true })).toHaveCount(0);
   assert.equal(state.writes.length, 0);
   assert.equal(state.count("GROUP_READ"), 0, "read-only view does not advance team read markers");
   await trace.closeContext(context);

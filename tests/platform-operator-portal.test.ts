@@ -7,6 +7,8 @@ import { registerHooks } from "node:module";
 import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { englishPlatformMessages } from "../lib/i18n/messages/en/platform.ts";
+import { arabicOperatorMessages } from "../lib/i18n/messages/ar/operator.ts";
+import { englishOperatorMessages } from "../lib/i18n/messages/en/operator.ts";
 import { allowedPlatformProxyRoute } from "../lib/platform-proxy-routes.ts";
 import {
   platformClaims,
@@ -363,7 +365,7 @@ test("platform page is managed-control-plane only and supports real operator wor
   assert.match(componentSource, /<select name="tenantId"/);
   assert.doesNotMatch(componentSource, />Tenant ID<input/);
   assert.match(componentSource, /platform\.workers\.title/);
-  assert.match(componentSource, /platform\.dialog\.worker\.eyebrow/);
+  assert.match(componentSource, /platform\.dialog\.worker\.description/);
   assert.match(componentSource, /"PATCH"/);
   assert.match(componentSource, /allowedActions\.has\("RESUME"\)/);
   assert.doesNotMatch(componentSource, /tenant\.tenant_state === "(?:ACTIVE|SUSPENDED)"/);
@@ -399,16 +401,19 @@ test("platform page is managed-control-plane only and supports real operator wor
   assert.match(errorSource, /platform\.error\.description/);
   assert.match(errorSource, /onClick=\{retry\}/);
   assert.match(loadingSource, /aria-busy="true"/);
-  assert.match(errorSource, /PlatformBoundary\.module\.css/);
+  assert.match(errorSource, /EntryPage\.module\.css/);
   assert.match(loadingSource, /PlatformBoundary\.module\.css/);
   assert.doesNotMatch(errorSource, /PlatformConsole\.module\.css/);
   assert.doesNotMatch(loadingSource, /PlatformConsole\.module\.css/);
-  const rowActions = componentSource.slice(componentSource.indexOf("<div className={styles.rowActions}"), componentSource.indexOf("</div></td>", componentSource.indexOf("<div className={styles.rowActions}")));
-  assert.equal(rowActions.match(/disabled=\{loadingTenants \|\|/gu)?.length, 7);
+  // Every action of an open workspace waits for the list and for a running write.
+  assert.match(componentSource, /<WorkspaceView\s+tenant=\{workspace\}\s+disabled=\{loadingTenants \|\| busy\}/);
+  const workspaceView = componentSource.slice(componentSource.indexOf("function WorkspaceView("), componentSource.indexOf("function WorkspaceStatus("));
+  assert.equal(workspaceView.match(/<button\b/gu)?.length, 7);
+  assert.equal(workspaceView.match(/disabled=\{disabled(?: \|\| loadingUsage)?\}/gu)?.length, 7);
 });
 
 test("operator states, provisioning choices, metering totals, and session recovery remain truthful", () => {
-  const danger = componentSource.indexOf('["FAILED", "UNHEALTHY", "REVOKED", "DENIED"]');
+  const danger = componentSource.indexOf('["FAILED", "UNHEALTHY", "REVOKED", "DENIED", "NEEDS_ATTENTION"]');
   const success = componentSource.indexOf('["HEALTHY", "ACTIVE", "WORKING", "COMPLETE", "APPROVED"]');
   assert.ok(danger > 0 && danger < success, "UNHEALTHY must be classified before HEALTHY");
   assert.match(componentSource, /<select dir="ltr" name="zammadVersion" defaultValue="7\.2\.3">/u);
@@ -417,14 +422,17 @@ test("operator states, provisioning choices, metering totals, and session recove
   assert.match(componentSource, /\[\.\.\.estimatedByCurrency\]\.map/u);
   assert.doesNotMatch(componentSource, /usage\.usage\.reduce\(\(sum, row\) => sum \+ Number\(row\.estimated_cost_micros/u);
   assert.match(platformClientSource, /window\.location\.pathname.*window\.location\.search.*window\.location\.hash/u);
-  assert.doesNotMatch(componentSource, /<Status value="HEALTHY" label=\{t\("platform\.workers\.healthyRatio"/u);
+  // Every worker that is not healthy shows its own state and what is known about it.
+  assert.match(componentSource, /const healthy = worker\.health_state === "HEALTHY";/u);
+  assert.match(componentSource, /\{!healthy \? <Status value=\{worker\.health_state\} \/> : null\}/u);
+  assert.match(componentSource, /\{healthy && worker\.rollout_mode === "STABLE" \? null : <small>[^\n]*platform\.workers\.noHeartbeat/u);
   assert.match(componentSource, /overview\.metering_capture/);
   assert.match(componentSource, /monthCostSummary/);
   // The overview month is the UTC calendar month (#263), so the label says so in both languages.
-  for (const key of ["platform.summary.monthCost", "platform.summary.monthCostUnpriced"] as const) {
-    assert.match(englishPlatformMessages[key], /this month \(UTC\)/u, key);
-    assert.match(arabicPlatformMessages[key], /هذا الشهر بتوقيت UTC/u, key);
-  }
+  assert.match(componentSource, /label=\{t\("operator\.costs\.estimate"\)\} value=\{monthCost\.cost\}/u);
+  assert.match(componentSource, /label=\{t\("operator\.costs\.unpriced"\)\} value=\{monthCost\.unpriced\}/u);
+  assert.match(englishOperatorMessages["operator.costs.estimate"], /this month \(UTC\)/u);
+  assert.match(arabicOperatorMessages["operator.costs.estimate"], /هذا الشهر بتوقيت UTC/u);
   assert.match(componentSource, /name="name" required minLength=\{2\} maxLength=\{120\}/u);
   assert.match(componentSource, /name="displayName" required maxLength=\{120\}/u);
   assert.match(componentSource, /name="email" required type="email" maxLength=\{320\}/u);
@@ -449,8 +457,12 @@ test("platform operator copy is bilingual, locale-selectable, and RTL-safe", () 
     Object.keys(arabicPlatformMessages).sort(),
     Object.keys(englishPlatformMessages).sort(),
   );
-  assert.equal(arabicPlatformMessages["platform.actions.support"], "طلب صلاحية الدعم");
-  assert.equal(englishPlatformMessages["platform.actions.support"], "Request support access");
+  assert.deepEqual(
+    Object.keys(arabicOperatorMessages).sort(),
+    Object.keys(englishOperatorMessages).sort(),
+  );
+  assert.equal(arabicPlatformMessages["platform.dialog.support.title"], "طلب وصول الدعم");
+  assert.equal(englishPlatformMessages["platform.dialog.support.title"], "Ask for support access");
   assert.match(formatNumber(1234, "ar"), /[١٢٣٤]/u);
   assert.notEqual(
     formatDateTime("2026-08-16T08:00:00.000Z", "ar"),
@@ -464,20 +476,23 @@ test("platform operator copy is bilingual, locale-selectable, and RTL-safe", () 
   assert.match(componentSource, /<LocaleSwitcher locale=\{locale\}/u);
   assert.match(localeSwitcherSource, /const localeFocusKey = "wasalx:locale-focus"/u);
   assert.match(localeSwitcherSource, /fieldsetRef/u);
-  assert.match(cssSource, /margin-inline-start:var\(--wx-sidebar-width\)/);
+  assert.match(cssSource, /margin-inline-start:var\(--console-nav-width\)/);
   assert.match(cssSource, /border-inline-end:/);
   assert.match(cssSource, /unicode-bidi:isolate/);
   assert.doesNotMatch(cssSource, /(?:border|margin|padding)-(?:left|right):/);
 });
 
 test("operator shell remains operable on mobile and protects in-progress work", () => {
-  assert.match(componentSource, /aria-controls="platform-navigation"/u);
-  assert.match(componentSource, /data-mobile-navigation-open=\{mobileNavigationOpen\}/u);
-  assert.match(componentSource, /window\.addEventListener\("hashchange", syncActiveSection\)/u);
-  assert.match(componentSource, /aria-current=\{activeSection === "overview" \? "page" : undefined\}/u);
+  assert.match(componentSource, /aria-controls="platform-account"/u);
+  assert.match(componentSource, /aria-expanded=\{open\}/u);
+  assert.match(componentSource, /window\.addEventListener\("hashchange", changeView\)/u);
+  assert.match(componentSource, /aria-current=\{view\.place === id \? "page" : undefined\}/u);
   assert.doesNotMatch(componentSource, /aria-current="page"/u);
-  assert.match(cssSource, /\.sidebar\[data-mobile-navigation-open="false"\] \.navigation\{display:none\}/u);
-  assert.match(cssSource, /\.navigation a\{display:flex;min-height:44px[;}]/u);
+  // On phones the places are tabs under the title that are always there, so nothing hides behind a menu.
+  const phoneCss = cssSource.slice(cssSource.indexOf("@media(max-width:760px)"));
+  assert.match(phoneCss, /\.sidebar\{position:absolute;inset-block:var\(--console-title-height\) auto;/u);
+  assert.match(phoneCss, /\.navigation a\{[^}]*min-height:44px[;}]/u);
+  assert.doesNotMatch(cssSource, /\.navigation\{[^}]*display:none/u);
   assert.match(componentSource, /<ScrollRegion\s+className=\{styles\.tableScroll\}\s+aria-label=\{t\("platform\.tenants\.tableLabel"\)\}/u);
   assert.match(cssSource, /\.tableScroll:focus-visible/u);
   assert.match(cssSource, /@media\(any-pointer:coarse\)/u);
@@ -488,6 +503,16 @@ test("operator shell remains operable on mobile and protects in-progress work", 
   assert.match(cssSource, /height:100dvh/u);
   assert.match(cssSource, /env\(safe-area-inset-top\)/u);
   assert.match(cssSource, /place-items:safe center/u);
+});
+
+test("an unconfirmed review or cost request survives moving between places, and old addresses still open", () => {
+  // Both hold an idempotency key for a request whose result was lost, so leaving the place must not unmount them.
+  assert.match(componentSource, /id="reviews" hidden=\{view\.place !== "reviews"\}>\s*<MetaDeletionReview /u);
+  assert.match(componentSource, /id="costs" hidden=\{view\.place !== "costs"\}/u);
+  assert.match(componentSource, /\{costTenantId \? <div [^>]*><PlatformMetaCosts key=\{costTenantId\}/u);
+  assert.match(cssSource, /\.stack\[hidden\]\{display:none\}/u);
+  assert.match(componentSource, /place === "meta-deletion"\) return \{ place: "reviews" \}/u);
+  for (const place of ["tenants", "capacity", "support"]) assert.match(componentSource, new RegExp(`\\{ id: "${place}", icon:`, "u"));
 });
 
 test("operator preferences persist and unknown states fail to localized safe copy", () => {
@@ -501,7 +526,7 @@ test("operator preferences persist and unknown states fail to localized safe cop
 test("operator console feature CSS uses WasalX design tokens and responsive states", () => {
   assert.match(cssSource, /var\(--wx-color-page\)/);
   assert.match(cssSource, /var\(--wx-space-4\)/);
-  assert.match(cssSource, /@media\(max-width:48rem\)/);
+  assert.match(cssSource, /@media\(max-width:760px\)/);
   assert.doesNotMatch(cssSource, /#[0-9a-f]{3,8}\b/iu);
   assert.match(boundaryCssSource, /var\(--wx-color-page\)/);
   assert.match(boundaryCssSource, /var\(--wx-space-4\)/);

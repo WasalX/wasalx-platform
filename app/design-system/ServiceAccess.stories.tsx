@@ -46,6 +46,8 @@ function Workspace({
         lang={locale}
         dir={locale === "ar" ? "rtl" : "ltr"}
       >
+        {/* The shell keeps this slot beside the page title. */}
+        <div id="page-actions" />
         {protectedOwner ? (
           <SupportTeams
             execute={execute}

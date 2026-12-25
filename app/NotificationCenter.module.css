@@ -1,0 +1,189 @@
+/* The notifications are a page of their own beside the rail. The top layer keeps them above the open screen, which stays as it was. */
+.panel {
+  position: fixed;
+  box-sizing: border-box;
+  inline-size: auto;
+  max-inline-size: none;
+  block-size: auto;
+  max-block-size: none;
+  overflow-y: auto;
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+  inset-block: 0;
+  inset-inline: var(--wx-sidebar-width) 0;
+  margin: 0;
+  padding: var(--wx-space-8);
+  overscroll-behavior: contain;
+}
+
+.panel:focus {
+  outline: 0;
+}
+
+.panel > * {
+  max-inline-size: 45rem;
+}
+
+.panel > header {
+  display: flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+  margin-block-end: var(--wx-space-4);
+}
+
+.panel > header button {
+  display: grid;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+}
+
+.panel > header button:hover {
+  background: var(--surface-2);
+}
+
+.panel > header button > svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.panel > header button > svg:last-child {
+  display: none;
+}
+
+[dir="rtl"] .panel > header button > svg:last-child {
+  transform: scaleX(-1);
+}
+
+.panel h2,
+.panel h3 {
+  margin: 0;
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+}
+
+.panel h2 {
+  font-size: var(--wx-font-size-6);
+}
+
+.panel h3 {
+  padding: var(--wx-space-4) var(--wx-space-4) var(--wx-space-2);
+  font-size: var(--wx-font-size-4);
+}
+
+.group {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  margin-block-end: var(--wx-space-3);
+  padding-block-end: var(--wx-space-2);
+}
+
+.group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.group li + li {
+  border-block-start: 1px solid var(--border);
+}
+
+.group button {
+  display: flex;
+  inline-size: 100%;
+  align-items: center;
+  gap: var(--wx-space-3);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: var(--wx-space-3) var(--wx-space-4);
+  text-align: start;
+}
+
+.group button:hover {
+  background: var(--surface-2);
+}
+
+.group button:focus-visible {
+  outline-offset: -2px;
+}
+
+.text {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+}
+
+.text b {
+  font-size: var(--wx-font-size-message);
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.text small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  overflow-wrap: anywhere;
+}
+
+.chevron {
+  display: inline-grid;
+  flex: none;
+  color: var(--muted);
+}
+
+.chevron svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+
+[dir="rtl"] .chevron svg {
+  transform: scaleX(-1);
+}
+
+/* Without the rail the page takes the whole window and has a way back before its title. */
+@media (width <= 900px) {
+  .panel {
+    inset-inline: 0;
+    padding: var(--wx-space-4) var(--wx-space-3);
+  }
+
+  .panel > * {
+    max-inline-size: none;
+  }
+
+  .panel > header {
+    justify-content: flex-start;
+    gap: var(--wx-space-1);
+    margin-block-end: var(--wx-space-3);
+  }
+
+  .panel > header button {
+    order: -1;
+  }
+
+  .panel > header button > svg:first-child {
+    display: none;
+  }
+
+  .panel > header button > svg:last-child {
+    display: block;
+  }
+
+  .panel h2 {
+    font-size: var(--wx-font-size-5);
+  }
+}

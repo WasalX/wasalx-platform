@@ -228,6 +228,6 @@ test("both portal and control API content endpoints require the explicit permiss
   assert.match(data, /if\(controlPlaneMode\)return\(await controlPlane\(\)\)\.revealDeliveryContent\(id\)/u);
   assert.match(portal, /const canReadDeliveryContent = !isPrivateDemo && can\(role, "delivery:content:read"\)/u);
   assert.match(portal, /canReadContent=\{canReadDeliveryContent\}/u);
-  assert.match(portal, /canReadContent && !compact && row\.body_available === true/u);
+  assert.match(portal, /canReadContent &&\s*!compact &&\s*row\.body_available === true/u);
   assert.match(portal, /if \(!canReadContent \|\| !revealId/u);
 });

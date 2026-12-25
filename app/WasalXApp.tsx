@@ -1,6 +1,6 @@
 "use client";
+import type { ThemeChoice } from "./AccountPanel";
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   lazy,
   Suspense,
@@ -12,30 +12,38 @@ import {
   useState,
 } from "react";
 import type { ChatGPTUser } from "./chatgpt-auth";
-import { LocaleSwitcher } from "./LocaleSwitcher";
-import { MetaCostDisclosure } from "./MetaCostDisclosure";
-import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
-import { pluralCategory } from "../lib/i18n/translate.ts";
+import { HomeOverview } from "./Home";
+import { MetaCostDisclosure } from "./MetaCostDisclosure";
+import { NotificationCenter } from "./NotificationCenter";
+import { PAGE_ACTIONS_ID, PAGE_RECORD_ID } from "./PageActions";
+import { attentionCount, issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
+import { formatInitials } from "../lib/i18n/format.ts";
+import { Avatar, Tag } from "./design-system/kit.tsx";
+import type { WaitingSummary } from "../lib/reports-contract.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
-import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, unmatchedReviewItems, type ReviewSummary } from "../lib/operator-ui.ts";
+import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, type ReviewSummary } from "../lib/operator-ui.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { listPagePath } from "../lib/list-page.ts";
-import { isAbortError } from "../lib/bot-conversations";
+import { isAbortError } from "../lib/abort-error.ts";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
-import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
 import { BoundaryThemeScope } from "./boundary-router.ts";
-import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-access.ts";
+import { canAccessTenantView, hasOpenModalDialog, type TenantViewId } from "./quick-jump-access.ts";
+import { canAccessSettingsTab, landingView, placeOf, settingsSectionOf, visiblePlaces, visibleSettingsGroups, type SettingsTab } from "./places.ts";
+import { PlacesNavigation, SectionTabs, SettingsNavigation, type SectionViewId } from "./ShellNavigation";
+import styles from "./Shell.module.css";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
-import { type RecordRow, type ConnectionDetailRow, connectionNotReadyReasonKey, isDuplicateIdentityRejection, RelativeTime, duration, apiError, statusPresentation, Empty, WorkspaceLoading, SectionLoading, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
-import { readUrlQueryParam } from "./url-view-state";
+import type { WorkspaceExecutor } from "./settings/workspace-executor";
+import type { MoreWorkspacesState, WorkspaceOption } from "./WorkspaceSwitcher";
+import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
+import { readUrlQueryParam, syncUrlViewParams } from "./url-view-state";
+import type { GroupsTarget } from "./number/number-sources";
 
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
@@ -62,41 +70,22 @@ const Deliveries = lazy(async () => ({ default: (await import("./Deliveries")).D
 const Audit = lazy(async () => ({ default: (await import("./Audit")).Audit }));
 const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).TeamAccess }));
 const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
+const Reports = lazy(async () => ({ default: (await import("./Reports")).Reports }));
+const AutomationLibrary = lazy(async () => ({ default: (await import("./AutomationLibrary")).AutomationLibrary }));
+const WorkspaceSwitcher = lazy(async () => ({ default: (await import("./AccountPanel")).WorkspaceSwitcher }));
+const LanguageControl = lazy(async () => ({ default: (await import("./LanguageControl")).LanguageControl }));
+const AccountPanel = lazy(async () => ({ default: (await import("./AccountPanel")).AccountPanel }));
+const WorkingHours = lazy(async () => ({ default: (await import("./settings/WorkingHours")).WorkingHours }));
+const ReplyTargets = lazy(async () => ({ default: (await import("./settings/ReplyTargets")).ReplyTargets }));
+const SavedReplies = lazy(async () => ({ default: (await import("./settings/SavedReplies")).SavedReplies }));
+const TagsAndFields = lazy(async () => ({ default: (await import("./settings/TagsAndFields")).TagsAndFields }));
+const CustomerRating = lazy(async () => ({ default: (await import("./settings/CustomerRating")).CustomerRating }));
 const QuickJumpDialog = lazy(async () => ({ default: (await import("./QuickJumpDialog")).QuickJumpDialog }));
 
-type NavigationTarget = {
-  connection?: string;
-  delivery?: string;
-  ticket?: string;
-  group?: string;
-  message?: string;
-  workspace?: "review" | "groups";
-  review?: string;
-  tab?: string;
-};
 type ToastNotice = {
   message: string;
   retry?: () => void;
   tone: "error" | "success";
-};
-type DashboardData = {
-  tenant: RecordRow;
-  connections: RecordRow[];
-  groups: RecordRow[];
-  rules: TriggerRule[];
-  deliveries: RecordRow[];
-  audit: RecordRow[];
-  reviews?: RecordRow[];
-  reviewSummary?: ReviewSummary | null;
-  reviewQueueAvailable?: boolean;
-  health?: RecordRow;
-};
-type WorkspaceOption = {
-  id: string;
-  name: string;
-  slug: string;
-  role: string;
-  current: boolean;
 };
 
 async function readWorkspacePage(response: Response) {
@@ -108,109 +97,72 @@ async function readWorkspacePage(response: Response) {
   return { rows: result.data, cursor: response.headers.get(LIST_CURSOR_HEADER) || null };
 }
 
-function closeWorkspacePicker(event: ReactKeyboardEvent<HTMLElement>) {
-  if (event.key !== "Escape") return;
-  const details = event.currentTarget.closest("details");
-  if (!details?.open) return;
-  event.preventDefault();
-  event.stopPropagation();
-  details.open = false;
-  details.querySelector("summary")?.focus();
-}
-
-const connectionNeedsAttention = (row: RecordRow) =>
-  ["CONNECTING", "ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(connectionDisplayState(row))
-  || (connectionDisplayState(row) === "WORKING" && !connectionIsReady(row));
-
+// The search dialog lists every view with its own icon; the five places group them (places.ts).
 const NAV = [
-  ["overview", "tenant.navigation.overview", "group"],
-  ["inbox", "inbox.title", "chat"],
-  ["cases", "tenant.navigation.cases", "ticket"],
-  ["deliveries", "tenant.navigation.deliveries", "send"],
-  ["connections", "tenant.navigation.connections", "link"],
-  ["groups", "tenant.navigation.groups", "groups"],
-  ["routing", "tenant.navigation.routing", "route"],
-  ["automation", "tenant.navigation.automation", "bot"],
-  ["rules", "tenant.navigation.rules", "filter"],
-  ["plugins", "tenant.navigation.plugins", "plugin"],
-  ["team", "tenant.navigation.team", "person"],
-  ["support", "tenant.navigation.support", "support"],
-  ["audit", "tenant.navigation.audit", "clock"],
-  ["settings", "tenant.navigation.settings", "settings"],
+  ["overview", "shell.place.home", "home"],
+  ["inbox", "shell.place.inbox", "inbox"],
+  ["deliveries", "shell.view.deliveries", "send"],
+  ["cases", "shell.view.cases", "cases"],
+  ["reports", "shell.view.reports", "chart"],
+  ["connections", "shell.view.connections", "phone"],
+  ["groups", "shell.view.groups", "people"],
+  ["library", "shell.place.automation", "bolt"],
+  ["automation", "shell.view.automation", "bot"],
+  ["rules", "shell.view.rules", "tag"],
+  ["routing", "shell.view.routing", "route"],
+  ["plugins", "shell.view.plugins", "plugin"],
+  ["team", "shell.settings.people", "user"],
+  ["support", "shell.settings.support", "support"],
+  ["audit", "shell.settings.audit", "list"],
+  ["settings", "shell.place.settings", "sliders"],
 ] as const;
 
-type NavItem = (typeof NAV)[number];
-type NavId = NavItem[0];
+/** Views whose sections the shell itself switches through the `tab` in the address. */
+const hasSections = (view: string) => view === "settings" || view === "team";
 
-const NAV_SECTIONS: readonly {
-  id: "operate" | "channels" | "workspace";
-  labelKey:
-    | "tenant.navigation.sections.operate"
-    | "tenant.navigation.sections.channels"
-    | "tenant.navigation.sections.workspace";
-  items: readonly NavId[];
-}[] = [
-  {
-    id: "operate",
-    labelKey: "tenant.navigation.sections.operate",
-    items: ["overview", "inbox", "cases", "deliveries"],
-  },
-  {
-    id: "channels",
-    labelKey: "tenant.navigation.sections.channels",
-    items: ["connections", "groups", "routing", "automation", "rules", "plugins"],
-  },
-  {
-    id: "workspace",
-    labelKey: "tenant.navigation.sections.workspace",
-    items: ["team", "support", "audit", "settings"],
-  },
-];
-
-function groupVisibleNavigation(items: readonly NavItem[]) {
-  const byId = new Map<NavId, NavItem>(items.map((item) => [item[0], item]));
-  return NAV_SECTIONS.map((section) => ({
-    ...section,
-    items: section.items
-      .map((id) => byId.get(id))
-      .filter((item): item is NavItem => item !== undefined),
-  })).filter((section) => section.items.length > 0);
+function validSectionTab(view: string, tab: string | null | undefined, role: TenantRole, isPrivateDemo: boolean) {
+  if (!tab) return null;
+  if (view === "settings") return [tab, "general"].find(id => canAccessSettingsTab(id, role, isPrivateDemo)) ?? null;
+  if (view === "team") return tab === "accounts" || tab === "roles" || (tab === "teams" && can(role, "team:write")) ? tab : null;
+  return null;
 }
+
+const SETUP_SCREENS = {
+  hours: WorkingHours,
+  targets: ReplyTargets,
+  replies: SavedReplies,
+  tags: TagsAndFields,
+  rating: CustomerRating,
+};
+const isSetupScreen = (tab: string | null): tab is keyof typeof SETUP_SCREENS =>
+  tab !== null && Object.hasOwn(SETUP_SCREENS, tab);
 
 const SESSION_EXPIRED_EVENT = "wasalx:session-expired";
-const SIDEBAR_PIN_KEY = "wasalx.sidebar.pinned";
-const LOCALE_FOCUS_KEY = "wasalx.locale.restore-focus";
 
-
-function issueDeliveries(data: DashboardData) {
-  return data.deliveries.filter((delivery) =>
-    String(delivery.state).includes("FAILED") || String(delivery.state) === "OUTCOME_UNKNOWN"
-  );
-}
-
-function unmatchedReviews(data: DashboardData) {
-  return unmatchedReviewItems(issueDeliveries(data), data.reviews ?? []);
-}
 
 const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "message", "workspace", "review"] as const;
+/** What a view keeps in the address for itself; none of it means anything in another view. */
+const VIEW_KEYS = ["tab", "filter", "q", "bot", "period", "from", "to", "team"] as const;
 
-function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}) {
+function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}, landing: string = "overview") {
   const url = new URL(currentHref);
-  const currentView = url.searchParams.get("view") ?? "overview";
-  if (nextView === "overview") url.searchParams.delete("view");
+  const currentView = url.searchParams.get("view") ?? landing;
+  if (nextView === "overview" && landing === "overview") url.searchParams.delete("view");
   else url.searchParams.set("view", nextView);
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
   // Within the Inbox, its own filter and search (`filter`, `q`) stay while a conversation opens or closes.
   if (currentView !== nextView) {
-    for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
+    for (const key of VIEW_KEYS) url.searchParams.delete(key);
   } else if (nextView !== "inbox") {
-    if (nextView !== "automation" && nextView !== "settings" && nextView !== "team") url.searchParams.delete("tab");
+    // `tab` names the open bot section, the open rule or the group filter, so a reload or a link keeps it.
+    if (nextView !== "automation" && nextView !== "rules" && nextView !== "groups") url.searchParams.delete("tab");
     if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
       url.searchParams.delete("filter");
     }
     if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
   }
-  if (nextView === "settings" && target.tab) url.searchParams.set("tab", target.tab);
+  if ((nextView === "settings" || nextView === "team" || nextView === "automation" || nextView === "rules") && target.tab) url.searchParams.set("tab", target.tab);
+  if (nextView === "automation" && target.bot) url.searchParams.set("bot", target.bot);
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
   if (nextView === "deliveries" && target.delivery) url.searchParams.set("delivery", target.delivery);
   if (nextView === "deliveries" && target.workspace === "review") url.searchParams.set("workspace", "review");
@@ -251,122 +203,7 @@ function SessionExpired({
   );
 }
 
-function NotificationCenter({
-  data,
-  navigate,
-  canReadReview,
-}: {
-  data: DashboardData;
-  navigate: (view: string, target?: NavigationTarget) => void;
-  canReadReview: boolean;
-}) {
-  const { t, locale } = useI18n();
-  const [open, setOpen] = useState(false);
-  const container = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const close = useCallback((restoreFocus = false) => {
-    setOpen(false);
-    if (restoreFocus) window.requestAnimationFrame(() => trigger.current?.focus());
-  }, []);
-  const items = [
-    ...data.connections
-      .filter((connection) =>
-        ["ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(String(connection.state)) &&
-        !isDuplicateIdentityRejection(connection.action_reason)
-      )
-      .map((connection) => ({
-        id: `connection-${String(connection.id)}`,
-        title: t("tenant.notifications.connectionAttention", { name: String(connection.name) }),
-        body: t("tenant.notifications.connectionAttentionBody"),
-        view: "connections",
-        target: { connection: String(connection.id) },
-        tone: "warning",
-      })),
-    ...issueDeliveries(data)
-      .map((delivery) => ({
-        id: `delivery-${String(delivery.id)}`,
-        title: t("tenant.notifications.deliveryReview", { reference: typeof delivery.ticket_number === "string" ? delivery.ticket_number : t("tenant.deliveries.table.noCase") }),
-        body: t("tenant.notifications.deliveryReviewBody"),
-        view: "deliveries",
-        target: canReadReview && String(delivery.state) === "OUTCOME_UNKNOWN" && safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
-          ? { workspace: "review" as const, review: String(delivery.outcome_review_id) }
-          : { delivery: String(delivery.id) },
-        tone: "danger",
-      })),
-    ...(canReadReview
-      ? [
-          ...unmatchedReviews(data).map((review) => ({
-            id: `review-${String(review.id)}`,
-            title: reviewReason(review, t),
-            body: t("tenant.notifications.reviewQueueBody"),
-            view: "deliveries",
-            target: { workspace: "review" as const, review: String(review.id) },
-            tone: "warning",
-          })),
-        ]
-      : []),
-    ...(canReadReview && data.reviewQueueAvailable === false
-      ? [{
-          id: "review-queue-unavailable",
-          title: t("tenant.notifications.reviewQueueUnavailable"),
-          body: t("tenant.notifications.reviewQueueUnavailableBody"),
-          view: "deliveries",
-          target: { workspace: "review" as const },
-          tone: "danger",
-        }]
-      : []),
-    ...(String((data.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase() &&
-    String((data.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase() !== "WORKING"
-      ? [{
-          id: "case-health",
-          title: t("tenant.health.caseAttention"),
-          body: t("tenant.notifications.caseAttentionBody"),
-          view: "overview",
-          target: {},
-          tone: "danger",
-        }]
-      : []),
-  ];
-  useEffect(() => {
-    if (!open) return;
-    const dismiss = (event: PointerEvent) => {
-      if (!container.current?.contains(event.target as Node)) close();
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close(true);
-      }
-    };
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [close, open]);
-  return (
-    <div className="notification-center" ref={container}>
-      <button
-        ref={trigger}
-        className="icon-button notification"
-        aria-label={t(items.length === 1 ? "tenant.notifications.countOne" : "tenant.notifications.count", { count: formatNumber(items.length, locale) })}
-        aria-expanded={open}
-        aria-controls="operational-notifications"
-        onClick={() => setOpen((value) => !value)}
-      >
-        <MarketingIcon name="bell" />{items.length ? <i /> : null}
-      </button>
-      {open ? (
-        <section id="operational-notifications" className="notification-panel" aria-labelledby="operational-notifications-title">
-          <header><span><h2 id="operational-notifications-title">{t("tenant.notifications.title")}</h2><small>{items.length ? t(items.length === 1 ? "tenant.notifications.needReview.one" : "tenant.notifications.needReview", { count: formatNumber(items.length, locale) }) : t("tenant.notifications.none")}</small></span><button className="text-button" onClick={() => close(true)}>{t("common.actions.close")}</button></header>
-          {items.length ? <div className="notification-list">{items.map((item) => <button key={item.id} onClick={() => { close(true); navigate(item.view, item.target); }}><span className={`notification-mark ${item.tone}`} /><span><b><bdi>{item.title}</bdi></b><small>{item.body}</small></span><span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></button>)}</div> : <Empty title={t("tenant.notifications.allClear")} body={t("tenant.notifications.allClearBody")} />}
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
+/** The language buttons; after the reload that a change needs, focus returns to them once the shell shows. */
 function WorkspaceViewReady({ view }: { view: string }) {
   useLayoutEffect(() => {
     const main = document.getElementById("main-content");
@@ -395,6 +232,7 @@ function WorkspaceView({ view, children }: { view: string; children: ReactNode }
 export function WasalXApp(props: {
   initialData: DashboardData;
   initialView?: string;
+  initialTab?: string;
   user: ChatGPTUser;
 }) {
   const { t, locale, direction } = useI18n();
@@ -420,13 +258,15 @@ export function WasalXApp(props: {
 
 function TenantWasalXApp({
   initialData,
-  initialView = "overview",
+  initialView,
+  initialTab,
   user,
   role,
   inboxScope,
 }: {
   initialData: DashboardData;
   initialView?: string;
+  initialTab?: string;
   user: ChatGPTUser;
   role: TenantRole;
   inboxScope: string;
@@ -460,14 +300,26 @@ function TenantWasalXApp({
   const canReadSupport = !isPrivateDemo && can(role, "support:read");
   const canApproveSupport = can(role, "support:approve");
   const visibleNavigation = NAV.filter(([id]) => canAccessTenantView(id, role, isPrivateDemo));
-  const visibleNavigationSections = groupVisibleNavigation(visibleNavigation);
+  const places = visiblePlaces(role, isPrivateDemo);
+  const landing = landingView(role, isPrivateDemo);
+  const canReadBots = !isPrivateDemo && can(role, "bot:read");
+  const canReadInbox = !isPrivateDemo && can(role, "ticket:read");
+  const canAnswer = !isPrivateDemo && can(role, "ticket:write");
   const [liveData, setLiveData] = useState(initialData);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
-  const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView : "overview");
+  const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView! : landing);
+  const [sectionTab, setSectionTab] = useState<string | null>(() => validSectionTab(view, initialTab, role, isPrivateDemo));
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountHeadingRef = useRef<HTMLHeadingElement>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement>(null);
+  const [waitingCount, setWaitingCount] = useState<number | null>(null);
+  const [available, setAvailable] = useState(false);
   const tenantTheme = String(initialData.tenant.default_theme ?? "SYSTEM").toUpperCase();
   // Start from the theme last resolved for this browser (cookie seed) so light-mode users do not see a dark first paint.
   const seededTheme = useBoundaryPreferences("tenant").theme;
   const [theme, setTheme] = useState<"light" | "dark">(seededTheme);
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice | null>(null);
+  const pickedTheme = useRef<ThemeChoice | null>(null);
   const applicationRootRef = useRef<HTMLDivElement>(null);
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
   const shellRetryRef = useRef<HTMLButtonElement>(null);
@@ -487,6 +339,8 @@ function TenantWasalXApp({
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
   const [deliveryWorkspace,setDeliveryWorkspace]=useState<"deliveries"|"review">("deliveries");
   const [selectedReviewId,setSelectedReviewId]=useState<string|null>(null);
+  // The group or "Add a group" step that Channels or a group chat opened; closing it goes back there.
+  const [groupsStart, setGroupsStart] = useState<(GroupsTarget & { fromChat?: boolean }) | null>(null);
   const [targetTicketNumber, setTargetTicketNumber] = useState<string | null>(null);
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null);
   const [targetGroupMessageId, setTargetGroupMessageId] = useState<string | null>(null);
@@ -497,15 +351,7 @@ function TenantWasalXApp({
   const [shellValidationState,setShellValidationState]=useState<"checking"|"ready"|"failed">(runtime==="CONTROL_PLANE"?"checking":"ready");
   const workspaceLoadFence=useRef(createLatestRequestFence());
   const [workspacePage, setWorkspacePage] = useState<{ request: number; cursor: string | null } | null>(null);
-  const [moreState, setMoreState] = useState<"idle" | "checking" | "loading" | "loaded" | "empty" | "failed">("idle");
-  const moreMessage = ({
-    idle: null,
-    checking: null,
-    loading: "common.status.loading",
-    loaded: "tenant.workspace.moreLoaded",
-    empty: "tenant.workspace.noneAdded",
-    failed: "tenant.workspace.moreFailed",
-  } as const)[moreState];
+  const [moreState, setMoreState] = useState<MoreWorkspacesState>("idle");
   const moreRequest = useRef<AbortController | null>(null);
   const consumedCursors = useRef(new Set<string>());
   const pickerOptions = useRef<HTMLDivElement>(null);
@@ -522,41 +368,6 @@ function TenantWasalXApp({
   const [openReviews, setOpenReviews] = useState<RecordRow[]>([]);
   const [reviewSummary, setReviewSummary] = useState<ReviewSummary | null>(null);
   const [reviewQueueAvailable, setReviewQueueAvailable] = useState<boolean | undefined>();
-  const [sidebarPinned, setSidebarPinned] = useState(false);
-  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
-  const sidebarRef = useRef<HTMLElement>(null);
-  const mobileNavigationToggleRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const desktop = window.matchMedia("(min-width: 761px)");
-    const closeOnDesktop = () => { if (desktop.matches) setMobileNavigationOpen(false); };
-    closeOnDesktop();
-    desktop.addEventListener("change", closeOnDesktop);
-    return () => desktop.removeEventListener("change", closeOnDesktop);
-  }, []);
-  useEffect(() => {
-    if (!mobileNavigationOpen || window.matchMedia("(min-width: 761px)").matches) return;
-    const sidebar = sidebarRef.current;
-    if (!sidebar) return;
-    const selector = "a[href],button:not([disabled]),summary,select:not([disabled]),input:not([disabled])";
-    const focusable = () => [...sidebar.querySelectorAll<HTMLElement>(selector)].filter(element => {
-      const closedDetails=element.closest("details:not([open])");
-      return element.getClientRects().length > 0 && (!closedDetails || element.tagName === "SUMMARY" && element.parentElement === closedDetails);
-    });
-    (sidebar.querySelector<HTMLElement>("nav [aria-current='page']") ?? focusable()[0])?.focus({ preventScroll: true });
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (event.target instanceof Element && event.target.closest(".workspace-select[open]")) return;
-        event.preventDefault(); setMobileNavigationOpen(false); requestAnimationFrame(() => mobileNavigationToggleRef.current?.focus()); return;
-      }
-      if (event.key !== "Tab") return;
-      const items = focusable(); const first = items[0]; const last = items.at(-1);
-      if (!first || !last) return;
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    sidebar.addEventListener("keydown", onKeyDown);
-    return () => sidebar.removeEventListener("keydown", onKeyDown);
-  }, [mobileNavigationOpen]);
   // Declared here so the single fetch install below can gate mutations on them.
   const shellVerified=useRef(shellValidationState==="ready");
   const accessCheck=useRef<Promise<boolean>|null>(null);
@@ -584,23 +395,6 @@ function TenantWasalXApp({
       restoreFetch();
     };
   }, [initialData.tenant.id,role,runtime,cancelWorkspacePage]);
-  useEffect(() => {
-    try {
-      if (window.sessionStorage.getItem(LOCALE_FOCUS_KEY) !== "true") return;
-      window.sessionStorage.removeItem(LOCALE_FOCUS_KEY);
-      window.requestAnimationFrame(() => {
-        applicationRootRef.current
-          ?.querySelector<HTMLElement>(".top-locale-switcher button:not([aria-pressed='true'])")
-          ?.focus({ preventScroll: true });
-      });
-    } catch { /* A blocked session preference leaves normal document focus unchanged. */ }
-  }, []);
-  useEffect(() => {
-    queueMicrotask(() => {
-      try { setSidebarPinned(window.localStorage.getItem(SIDEBAR_PIN_KEY) === "true"); }
-      catch { setSidebarPinned(false); }
-    });
-  }, []);
   const loadWorkspaces = useCallback(async (signal?: AbortSignal) => {
     if (runtime !== "CONTROL_PLANE") return true;
     const request=workspaceLoadFence.current.begin();
@@ -773,8 +567,6 @@ function TenantWasalXApp({
     };
   }, [verifyWorkspaces, maskShell, runtime, signingOut]);
   const userInitials = formatInitials(user.displayName, locale) || "U";
-  const initialsFor=(name:string)=>formatInitials(name, locale)||"W";
-  const workspaceInitials=initialsFor(String(liveData.tenant.name));
   const loadOpenReviews = useCallback(async (signal?: AbortSignal) => {
     if (runtime === "D1" || !canReadReview) return;
     const request=openReviewsLoadFence.current.begin();
@@ -856,20 +648,21 @@ function TenantWasalXApp({
   }, [initialData.tenant.id,role]);
   useVisibleRefresh(async (signal) => {
     if (shouldPauseAutomaticRefresh()) return;
-    if(!await verifyWorkspaces(signal))return;
+    // Coming back to the window already started a check; join it instead of replacing it.
+    if(!await (accessCheck.current??verifyWorkspaces(signal)))return;
     if(await loadDashboard(signal))await loadOpenReviews(signal);
   }, !signingOut && expiredSessionReturnTo === null && !connectionModal);
   const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
   const zammadState = String((liveData.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase();
   const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && zammadState === "WORKING";
-  const healthTone = zammadState && zammadState !== "WORKING" ? "danger" : coreHealthy ? "success" : "warning";
-  const environment = runtime === "FIXTURE"
-    ? { label: t("tenant.environment.previewReadOnly"), tone: "neutral" }
-    : runtime === "CONTROL_PLANE"
-      ? dashboardFreshness === "stale"
-        ? { label: t("tenant.environment.lastConfirmed"), tone: "warning" }
-        : { label: coreHealthy ? t("tenant.environment.live") : t("tenant.environment.liveAttention"), tone: healthTone }
-      : { label: t("tenant.environment.previewOffline"), tone: "neutral" };
+  // Shown beside the title only when this is not a live, healthy workspace with fresh data.
+  const environment = isPrivateDemo
+    ? { label: t("tenant.preview.title"), detail: t("tenant.preview.body"), hue: "gray" as const }
+    : runtime === "FIXTURE"
+      ? { label: t("tenant.environment.previewReadOnly"), hue: "gray" as const }
+      : dashboardFreshness === "stale"
+        ? { label: t("tenant.environment.lastConfirmed"), hue: "amber" as const }
+        : coreHealthy ? null : { label: t("tenant.environment.liveAttention"), hue: zammadState && zammadState !== "WORKING" ? "coral" as const : "amber" as const };
   const visibleViewIds = visibleNavigation.map(([id]) => id).join(",");
   const applyNavigationTarget = useCallback((nextView: string, target: NavigationTarget = {}) => {
     setSelectedConnectionId(nextView === "connections" ? safeNavigationTarget(target.connection ?? null,"connection") : null);
@@ -889,7 +682,7 @@ function TenantWasalXApp({
     window.requestAnimationFrame(() => pageHeadingRef.current?.focus({ preventScroll: true }));
   }, []);
   const navigate = (requestedView: string, target: NavigationTarget = {}, replace = false) => {
-    const nextView = visibleViewIds.split(",").includes(requestedView) ? requestedView : "overview";
+    const nextView = visibleViewIds.split(",").includes(requestedView) ? requestedView : landing;
     const viewChanged = nextView !== view;
     const normalizedTarget: NavigationTarget = {
       connection: safeNavigationTarget(target.connection ?? null,"connection") ?? undefined,
@@ -899,25 +692,42 @@ function TenantWasalXApp({
       message: target.group ? safeNavigationTarget(target.message ?? null, "message") ?? undefined : undefined,
       workspace: target.workspace === "groups" ? "groups" : canReadReview&&target.workspace==="review"?"review":undefined,
       review: canReadReview?safeNavigationTarget(target.review??null,"review")??undefined:undefined,
-      tab: nextView === "settings" && typeof target.tab === "string" && /^[a-zA-Z0-9-]+$/u.test(target.tab) ? target.tab : undefined,
+      bot: typeof target.bot === "string" && /^[\w-]+$/u.test(target.bot) ? target.bot : undefined,
+      tab: (hasSections(nextView) || nextView === "automation" || nextView === "rules") && typeof target.tab === "string" && /^[\w-]+$/u.test(target.tab) ? target.tab : undefined,
     };
     if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
-    if ((viewChanged || normalizedTarget.tab !== undefined) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
+    const nextTab = validSectionTab(nextView, normalizedTarget.tab, role, isPrivateDemo);
+    if (hasSections(nextView)) normalizedTarget.tab = nextTab ?? undefined;
+    const sectionChanged = !viewChanged && nextTab !== sectionTab;
+    if ((viewChanged || sectionChanged || normalizedTarget.tab !== undefined) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     setView(nextView);
-    setMobileNavigationOpen(false);
+    setSectionTab(nextTab);
+    setAccountOpen(false);
     if (viewChanged) setQuery("");
+    setGroupsStart(null);
     applyNavigationTarget(nextView, normalizedTarget);
     if (typeof window !== "undefined") {
-      window.history[replace ? "replaceState" : "pushState"]({ wasalxView: nextView }, "", navigationUrl(window.location.href, nextView, normalizedTarget));
-      if (!viewChanged && normalizedTarget.tab !== undefined) window.dispatchEvent(new Event("wasalx:settings-tab"));
-      if (viewChanged || mobileNavigationOpen) focusPageHeading();
+      window.history[replace ? "replaceState" : "pushState"]({ wasalxView: nextView }, "", navigationUrl(window.location.href, nextView, normalizedTarget, landing));
+      if (!viewChanged && (sectionChanged || normalizedTarget.tab !== undefined)) window.dispatchEvent(new Event("wasalx:settings-tab"));
+      if (viewChanged || sectionChanged || accountOpen) focusPageHeading();
     }
+  };
+  const openGroups = (target: GroupsTarget & { fromChat?: boolean }) => {
+    navigate("groups");
+    if (target.group || target.add) setGroupsStart(target);
+    // The groups screen reads its number filter from the address when it opens.
+    else syncUrlViewParams({ filter: target.connection }, "groups");
   };
   useLayoutEffect(() => {
     const restore = (event?: PopStateEvent) => {
-      const requested = new URL(window.location.href).searchParams.get("view") ?? "overview";
-      const next = visibleViewIds.split(",").includes(requested) ? requested : "overview";
-      if (next !== view && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) {
+      const requested = new URL(window.location.href).searchParams.get("view") ?? landing;
+      const next = visibleViewIds.split(",").includes(requested) ? requested : landing;
+      const tabParameter = new URL(window.location.href).searchParams.get("tab");
+      const requestedTab = validSectionTab(next, tabParameter, role, isPrivateDemo);
+      // The router can re-render during Back and drop this listener before it hears the event, so the address is compared on every run.
+      const sectionChanged = next === view && requestedTab !== sectionTab &&
+        (Boolean(event) || settingsSectionOf(next, requestedTab, role, isPrivateDemo) !== settingsSectionOf(view, sectionTab, role, isPrivateDemo));
+      if ((next !== view || sectionChanged) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) {
         window.history.pushState({ wasalxView: view }, "", navigationUrl(window.location.href, view, {
           connection: selectedConnectionId ?? undefined,
           delivery: selectedDeliveryId ?? undefined,
@@ -926,9 +736,17 @@ function TenantWasalXApp({
           message: targetGroupMessageId ?? undefined,
           workspace: view === "inbox" && inboxMode === "groups" ? "groups" : deliveryWorkspace==="review"?"review":undefined,
           review: selectedReviewId??undefined,
-        }));
+          tab: sectionTab??undefined,
+        }, landing));
         return;
       }
+      if (event) {
+        const account = Boolean((event.state as { wasalxAccount?: boolean } | null)?.wasalxAccount);
+        setAccountOpen(account);
+        if (accountOpen && !account && next === view && !sectionChanged) window.requestAnimationFrame(() => accountTriggerRef.current?.focus({ preventScroll: true }));
+        setGroupsStart(null);
+      }
+      setSectionTab(requestedTab);
       const url = new URL(window.location.href);
       setView(next);
       setQuery(next === "groups" ? readUrlQueryParam(url.searchParams, "q") : "");
@@ -937,16 +755,16 @@ function TenantWasalXApp({
       if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
       applyNavigationTarget(next, normalizedTarget);
       const invalidTarget=Object.entries(rawTarget).some(([key,value])=>value!==null&&!normalizedTarget[key as keyof NavigationTarget]);
-      const nextUrl = navigationUrl(window.location.href, next, normalizedTarget);
+      const nextUrl = navigationUrl(window.location.href, next, { ...normalizedTarget, tab: requestedTab ?? (next === "automation" ? url.searchParams.get("tab") : null) ?? undefined }, landing);
       if (requested !== next || invalidTarget || nextUrl.search !== url.search) {
         window.history.replaceState({ wasalxView: next }, "", nextUrl);
       }
-      if (event && next !== view) focusPageHeading();
+      if (sectionChanged || (event && next !== view)) focusPageHeading();
     };
     restore();
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [applyNavigationTarget, canReadReview, deliveryWorkspace, focusPageHeading, selectedConnectionId, selectedDeliveryId, selectedReviewId, t, targetTicketNumber, targetGroupId, targetGroupMessageId, inboxMode, view, visibleViewIds]);
+  }, [accountOpen, applyNavigationTarget, canReadReview, deliveryWorkspace, focusPageHeading, selectedConnectionId, selectedDeliveryId, selectedReviewId, t, targetTicketNumber, targetGroupId, targetGroupMessageId, inboxMode, isPrivateDemo, landing, role, sectionTab, view, visibleViewIds]);
   const mutationHeaders = useMemo(() => ({
     "content-type": "application/json",
     ...(user.csrfToken ? { "x-wasalx-csrf": user.csrfToken } : {}),
@@ -958,6 +776,64 @@ function TenantWasalXApp({
     if (!response.ok) throw Object.assign(new Error(t("teamsAdmin.failed")), { status: response.status, code: result.code });
     return result as T;
   }, [mutationHeaders, t]);
+  // Any screen that reads the waiting summary also refreshes the number beside Inbox.
+  const executeCounted = useCallback<WorkspaceExecutor>(async <T,>(operation: string, input: Record<string, unknown>, signal?: AbortSignal) => {
+    const counted = operation === "WAITING_SUMMARY";
+    try {
+      const result = await executeWorkspace<T>(operation, input, signal);
+      const waiting = (result as Partial<WaitingSummary> | null)?.totals?.waiting;
+      if (counted && !signal?.aborted) setWaitingCount(typeof waiting === "number" && waiting > 0 ? waiting : null);
+      return result;
+    } catch (problem) {
+      if (counted && !signal?.aborted && !isAbortError(problem)) setWaitingCount(null);
+      throw problem;
+    }
+  }, [executeWorkspace]);
+  // Home polls that summary itself, so the shell asks only while another screen is open.
+  const shellReadsWaiting = canReadInbox && view !== "overview";
+  const loadWaiting = useCallback(async (signal?: AbortSignal) => {
+    if (shellReadsWaiting) await executeCounted("WAITING_SUMMARY", {}, signal).catch(() => undefined);
+  }, [shellReadsWaiting, executeCounted]);
+  // The avatar shows the person's availability; the account page changes it through the same executor.
+  const executeAvailability = useCallback<WorkspaceExecutor>(async <T,>(operation: string, input: Record<string, unknown>, signal?: AbortSignal) => {
+    const result = await executeWorkspace<T & { available?: unknown }>(operation, input, signal);
+    if (typeof result.available === "boolean") setAvailable(result.available);
+    return result;
+  }, [executeWorkspace]);
+  const canPollShell = shellValidationState === "ready" && expiredSessionReturnTo === null && !signingOut;
+  useEffect(() => {
+    if (!canPollShell) return;
+    const controller = new AbortController();
+    queueMicrotask(() => { if (!controller.signal.aborted) void loadWaiting(controller.signal); });
+    return () => controller.abort();
+  }, [canPollShell, loadWaiting]);
+  useEffect(() => {
+    if (!canPollShell || !canAnswer) return;
+    const controller = new AbortController();
+    queueMicrotask(() => { if (!controller.signal.aborted) void executeAvailability("AVAILABILITY_SHOW", {}, controller.signal).catch(() => undefined); });
+    return () => controller.abort();
+  }, [canAnswer, canPollShell, executeAvailability]);
+  useVisibleRefresh((signal) => loadWaiting(signal), shellReadsWaiting && !signingOut && expiredSessionReturnTo === null);
+  useEffect(() => {
+    // The account page is one step of the tab's history, so Back closes it and a language reload keeps it open.
+    queueMicrotask(() => {
+      if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) setAccountOpen(true);
+    });
+  }, []);
+  // A reload, such as a language change, keeps the account page open.
+  useLayoutEffect(() => {
+    if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) queueMicrotask(() => setAccountOpen(true));
+  }, []);
+  const openAccount = () => {
+    if (accountOpen) return;
+    window.history.pushState({ ...window.history.state, wasalxView: view, wasalxAccount: true }, "", window.location.href);
+    setAccountOpen(true);
+    window.requestAnimationFrame(() => accountHeadingRef.current?.focus({ preventScroll: true }));
+  };
+  const closeAccount = () => {
+    if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) window.history.back();
+    else setAccountOpen(false);
+  };
   const [supportTeamCount, setSupportTeamCount] = useState<{ scope: string; count: number; hasMore: boolean } | null>(null);
   const reportSupportTeamCount = useCallback((summary: { count: number; hasMore: boolean } | null) => {
     setSupportTeamCount(summary === null ? null : { scope: inboxScope, ...summary });
@@ -1054,27 +930,29 @@ function TenantWasalXApp({
   useEffect(() => {
     let stored: string | null = null;
     try { stored = window.localStorage.getItem("wasalx.theme"); } catch { stored = null; }
-    const explicit = stored === "light" || stored === "dark" ? stored : null;
+    const choice = pickedTheme.current ?? (stored === "light" || stored === "dark" || stored === "system" ? stored
+      : tenantTheme === "LIGHT" ? "light" : tenantTheme === "DARK" ? "dark" : "system");
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      const next=explicit ?? (tenantTheme === "LIGHT" ? "light" : tenantTheme === "DARK" ? "dark" : media.matches ? "dark" : "light");
+      const next = choice === "system" ? media.matches ? "dark" : "light" : choice;
+      setThemeChoice(choice);
       setTheme(next);
       rememberBoundaryTheme("tenant",next,false);
     };
     apply();
-    if (!explicit && tenantTheme === "SYSTEM") media.addEventListener("change", apply);
+    if (choice === "system") media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [tenantTheme]);
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    rememberBoundaryTheme("tenant",next);
+  }, [tenantTheme, themeChoice]);
+  const chooseTheme = (choice: ThemeChoice) => {
+    pickedTheme.current = choice;
+    if (choice === "system") {
+      try { window.localStorage.setItem("wasalx.theme", choice); } catch { /* Browser storage can be unavailable. */ }
+    } else {
+      setTheme(choice);
+      rememberBoundaryTheme("tenant", choice);
+    }
+    setThemeChoice(choice);
   };
-  const toggleSidebarPin = () => setSidebarPinned((current) => {
-    const next = !current;
-    try { window.localStorage.setItem(SIDEBAR_PIN_KEY, String(next)); } catch { /* A blocked layout preference remains session-local. */ }
-    return next;
-  });
   const switchWorkspace = (tenantId: string) => {
     if (!workspacePage || !workspaceLoadFence.current.isCurrent(workspacePage.request) || !shellVerified.current ||
       accessCheck.current || leavingConfirmed.current || !workspaces.some(workspace => workspace.id === tenantId && !workspace.current)) return;
@@ -1136,7 +1014,6 @@ function TenantWasalXApp({
       if (
         connectionModal ||
         selectedConnectionId !== null ||
-        mobileNavigationOpen ||
         hasOpenModalDialog(document)
       ) {
         return;
@@ -1146,11 +1023,21 @@ function TenantWasalXApp({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [canOpenQuickJump, connectionModal, mobileNavigationOpen, quickJumpOpen, selectedConnectionId]);
+  }, [canOpenQuickJump, connectionModal, quickJumpOpen, selectedConnectionId]);
 
+  const place = placeOf(view);
+  const placeViews = places.find((item) => item.id === place)?.views ?? [];
+  const settingsSection = settingsSectionOf(view, sectionTab, role, isPrivateDemo);
+  // On phones Settings opens as a list; choosing a section adds its tab to the address.
+  const settingsRoot = view === "settings" && sectionTab === null;
+  const settingsTab: SettingsTab = view === "settings" && sectionTab ? sectionTab as SettingsTab : isPrivateDemo ? "privacy" : "general";
   const title = TENANT_VIEW_TITLES[view] ?? TENANT_VIEW_TITLES.overview!;
-  const localizedTitle = [t(title[0]), t(title[1])] as const;
-  const pageTitle = localizedTitle[0];
+  const sectionTitle = place === "settings" ? t(`shell.settings.${settingsSection}`) : t(title[0]);
+  // A view outside the person's places (opened by link) is named by itself, not by a place they do not have.
+  const heading = place === "settings" || !placeViews.includes(view as TenantViewId)
+    ? sectionTitle
+    : t(`shell.place.${place}`);
+  const pageTitle = accountOpen ? t("shell.account") : sectionTitle;
   const documentTitle = expiredSessionReturnTo ? t("tenant.session.expiredTitle") : pageTitle;
   useEffect(() => {
     document.title = `${documentTitle} · WasalX`;
@@ -1158,6 +1045,29 @@ function TenantWasalXApp({
   if (expiredSessionReturnTo) {
     return <SessionExpired returnTo={expiredSessionReturnTo} theme={theme} />;
   }
+  const SetupScreen = isSetupScreen(settingsTab) ? SETUP_SCREENS[settingsTab] : null;
+  const workspaceSwitcher = (
+    <WorkspaceSwitcher
+      tenant={liveData.tenant}
+      loadState={workspaceLoadState}
+      moreState={moreState}
+      workspaces={workspaces}
+      hasMore={Boolean(workspacePage?.cursor)}
+      signingOut={signingOut}
+      optionsRef={pickerOptions}
+      onRetry={() => void verifyWorkspaces()}
+      onSwitch={switchWorkspace}
+      onLoadMore={button => void loadMoreWorkspaces(button)}
+    />
+  );
+  const toastNotice = toast ? (
+          <div className={`toast ${styles.toast} ${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"}>
+            <span aria-hidden="true">{toast.tone === "error" ? "!" : "✓"}</span>
+            <p>{toast.message}</p>
+            {toast.retry ? <button className="toast-action" onClick={toast.retry}>{t("tenant.actions.retrySameRequest")}</button> : null}
+            <button className="toast-dismiss" aria-label={t("tenant.notifications.dismiss")} onClick={() => setToast(null)}>×</button>
+          </div>
+  ) : null;
   return (
     <>
       <div
@@ -1175,203 +1085,89 @@ function TenantWasalXApp({
       {runtime==="CONTROL_PLANE"&&shellValidationState!=="ready"?<div className="shell-validation-mask" role={shellValidationState==="failed"?"alert":"status"} aria-live="polite">
         <div><span aria-hidden="true" className="brand-mark">W</span><b>{t(shellValidationState==="failed"?"tenant.workspace.verificationFailed":"tenant.workspace.verifyingAccess")}</b>{shellValidationState==="failed"?<><button ref={shellRetryRef} type="button" className="button primary" onClick={()=>void verifyWorkspaces()}>{t("common.actions.retry")}</button><a className="button secondary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a></>:null}</div>
       </div>:null}
-      <div className="app-shell" inert={shellValidationState!=="ready"||undefined} aria-hidden={shellValidationState!=="ready"||undefined} data-sidebar-pinned={sidebarPinned} data-mobile-navigation-open={mobileNavigationOpen}>
-        <aside ref={sidebarRef} className="sidebar" role={mobileNavigationOpen?"dialog":undefined} aria-modal={mobileNavigationOpen||undefined} aria-label={mobileNavigationOpen?t("tenant.navigation.primary"):undefined}>
-          <div className="brand">
-            <span className="brand-mark">W</span>
-            <span className="brand-name">WasalX</span>
+      <div className={`app-shell ${styles.shell}`} inert={shellValidationState!=="ready"||undefined} aria-hidden={shellValidationState!=="ready"||undefined} data-place={accountOpen ? "account" : place} data-settings={!accountOpen && place === "settings" ? (settingsRoot ? "list" : "section") : undefined}>
+        <div className={styles.rail}>
+          <span className={styles.logo} role="img" aria-label="WasalX">W</span>
+          <PlacesNavigation places={places} current={places.some(item => item.id === place) ? place : null} navigate={navigate}
+            counts={{ inbox: waitingCount ?? 0, home: role === "agent" ? 0 : attentionCount(dashboardData, canReadReview), channels: connectionActionCount }} />
+          <div className={styles.tools}>
             <button
               type="button"
-              className="sidebar-pin"
-              aria-label={t(sidebarPinned ? "tenant.sidebar.unpin" : "tenant.sidebar.pin")}
-              aria-pressed={sidebarPinned}
-              title={t(sidebarPinned ? "tenant.sidebar.unpin" : "tenant.sidebar.pin")}
-              onClick={toggleSidebarPin}
+              className={quickJumpTriggerStyles.trigger}
+              aria-label={t("shell.search")}
+              title={t("shell.search")}
+              aria-haspopup="dialog"
+              aria-expanded={quickJumpOpen && canOpenQuickJump}
+              aria-keyshortcuts="Control+K Meta+K"
+              disabled={!canOpenQuickJump}
+              onClick={() => {
+                if (!canOpenQuickJump) return;
+                setQuickJumpOpen(true);
+              }}
             >
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6l-1 5 3 3v2H7v-2l3-3-1-5M12 13v8" /></svg>
+              <MarketingIcon name="search" />
+            </button>
+            <NotificationCenter canManageTeam={canReadTeam && canManageTeam} data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
+            <button ref={accountTriggerRef} type="button" className={styles.account} title={t("shell.account")}
+              aria-current={accountOpen ? "page" : undefined} onClick={openAccount}>
+              <Avatar initials={userInitials} name={user.displayName} />
+              <span className="wx-visually-hidden">{t("shell.account")}</span>
+              {available ? <i aria-hidden="true" /> : null}
             </button>
           </div>
-          <div className="workspace-switcher" role="group" tabIndex={-1} aria-label={t("tenant.workspace.currentIsolated")} title={String(liveData.tenant.name)}>
-            <span className="workspace-avatar" aria-hidden="true">{workspaceInitials}</span>
-            <span className="workspace-identity">
-              <b>{String(liveData.tenant.name)}</b>
-              <small>{t("tenant.workspace.plan", { plan: liveData.tenant.plan === "Managed" ? t("tenant.workspace.planManaged") : liveData.tenant.plan === "Standard" ? t("tenant.workspace.planStandard") : String(liveData.tenant.plan) })}</small>
-            </span>
-            {workspaceLoadState==="failed"?(
-              <span className="workspace-load-error" role="alert"><small>{t("tenant.workspace.loadFailed")}</small><button type="button" className="text-button" onClick={()=>void verifyWorkspaces()}>{t("common.actions.retry")}</button></span>
-            ):workspaces.length > 1 || workspacePage?.cursor || moreState === "empty" ? (
-              <details className="workspace-select">
-                <summary aria-label={t("tenant.workspace.switch")} title={t("tenant.workspace.switch")} onKeyDown={closeWorkspacePicker}>
-                  <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 8 4 4 4-4"/></svg>
-                </summary>
-                <div className="workspace-options" ref={pickerOptions}>
-                  {workspaces.map((workspace) => (
-                    <button key={workspace.id} type="button" aria-label={workspace.name} aria-current={workspace.current?"true":undefined}
-                      disabled={workspace.current} aria-disabled={workspace.current || moreState === "checking" || signingOut}
-                      onKeyDown={closeWorkspacePicker} onClick={() => switchWorkspace(workspace.id)}>
-                      <span className="workspace-option-avatar" aria-hidden="true">{initialsFor(workspace.name)}</span>
-                      <b><bdi dir="auto">{workspace.name}</bdi></b>
-                      {workspace.current ? <span className="workspace-option-check" aria-hidden="true">✓</span> : null}
-                    </button>
-                  ))}
-                  {workspacePage?.cursor ? (
-                    <button type="button" aria-disabled={moreState === "loading" || moreState === "checking" || signingOut}
-                      onKeyDown={closeWorkspacePicker} onClick={event => void loadMoreWorkspaces(event.currentTarget)}>
-                      {t("tenant.workspace.loadMore")}
-                    </button>
-                  ) : null}
-                  <small role="status">{moreMessage ? t(moreMessage) : ""}</small>
-                </div>
-              </details>
-            ) : workspaceLoadState==="ready"?<span className="tag">{t("tenant.workspace.isolated")}</span>:null}
-          </div>
-          <button
-            ref={mobileNavigationToggleRef}
-            className="mobile-navigation-toggle"
-            type="button"
-            aria-expanded={mobileNavigationOpen}
-            aria-controls="primary-navigation"
-            onClick={() => setMobileNavigationOpen((current) => !current)}
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-            <span>{t(mobileNavigationOpen ? "tenant.sidebar.closeNavigation" : "tenant.sidebar.openNavigation")}</span>
-          </button>
-          <nav id="primary-navigation" aria-label={t("tenant.navigation.primary")}>
-            {visibleNavigationSections.map((section) => {
-              const headingId = `primary-navigation-section-${section.id}`;
-              return (
-                <div
-                  key={section.id}
-                  className="sidebar-group"
-                  role="group"
-                  aria-labelledby={headingId}
-                >
-                  <span id={headingId} className="sidebar-group-heading">
-                    {t(section.labelKey)}
-                  </span>
-                  <div className="sidebar-group-items">
-                    {section.items.map(([id, key, icon]) => (
-                      <a
-                        key={id}
-                        href={id === "overview" ? "/app" : `/app?view=${encodeURIComponent(id)}`}
-                        onClick={(event) => {
-                          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                          event.preventDefault();
-                          navigate(id);
-                        }}
-                        className={view === id ? "active" : ""}
-                        aria-current={view === id ? "page" : undefined}
-                        aria-label={id === "connections" && connectionActionCount
-                          ? t(`tenant.navigation.connectionsNeedAction.${pluralCategory(locale, connectionActionCount)}`, { count: formatNumber(connectionActionCount, locale) })
-                          : t(key)}
-                        title={t(key)}
-                      >
-                        <span className="nav-icon"><MarketingIcon name={icon} /></span>
-                        <span className="nav-label">{t(key)}</span>
-                        {id === "connections" && connectionActionCount ? (
-                          <>{" "}<em>{formatNumber(connectionActionCount, locale)}</em></>
-                        ) : null}
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </nav>
-          <div className="sidebar-bottom">
-          <div className="system-health">
-            <span className={`pulse ${healthTone}`} />
-            <span>
-              <b>{coreHealthy ? t("tenant.health.coreOperational") : t("tenant.health.coreAttention")}</b>
-              <small>
-                {zammadState !== "WORKING"
-                  ? t("tenant.notifications.caseAttentionBody")
-                  : connectionActionCount
-                    ? t(
-                        connectionActionCount === 1
-                          ? "tenant.overview.requireAction.one"
-                          : "tenant.overview.requireAction",
-                        { count: formatNumber(connectionActionCount, locale) },
-                      )
-                    : coreHealthy
-                      ? t("tenant.health.allServicesReady")
-                      : t("tenant.health.reviewSystemHealth")}
-              </small>
-            </span>
-          </div>
-            <div className="profile" role="group" aria-label={t("tenant.profile.signedIn")}>
-              <span className="avatar">{userInitials}</span>
-              <span>
-                <b dir="auto" title={user.displayName}>{user.displayName}</b>
-                <small>{t(`tenant.role.${role}`)}</small>
-              </span>
-              <button className="profile-logout text-button" type="button" aria-label={t("tenant.profile.signOut")} title={t("tenant.profile.signOut")} disabled={signingOut} onClick={() => void signOut()}><svg className="profile-logout-mark" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9" /></svg><span className="profile-logout-label">{t("tenant.profile.signOut")}</span></button>
-            </div>
-          </div>
-        </aside>
+        </div>
 
-        <main id="main-content" tabIndex={-1} inert={mobileNavigationOpen||undefined}>
-          <header className="topbar">
-            <button className="breadcrumb" onClick={() => navigate("overview")}>
-              <bdi>{String(liveData.tenant.name)}</bdi> <span>/</span> {localizedTitle[0]}
-            </button>
-            <div className="top-actions">
-              <button
-                type="button"
-                className={quickJumpTriggerStyles.trigger}
-                aria-haspopup="dialog"
-                aria-expanded={quickJumpOpen && canOpenQuickJump}
-                aria-keyshortcuts="Control+K Meta+K"
-                disabled={!canOpenQuickJump}
-                onClick={() => {
-                  if (!canOpenQuickJump) return;
-                  setQuickJumpOpen(true);
-                }}
-              >
-                <MarketingIcon name="search" />
-                <span className={quickJumpTriggerStyles.label}>{t("tenant.quickJump.trigger")}</span>
-                <kbd className={quickJumpTriggerStyles.shortcut} data-shortcut={t("common.shortcut.search")} aria-hidden="true" />
-              </button>
-              <div onClickCapture={() => {
-                try { window.sessionStorage.setItem(LOCALE_FOCUS_KEY, "true"); }
-                catch { /* The language change still works when session storage is blocked. */ }
-              }}>
-                <LocaleSwitcher className="top-locale-switcher" locale={locale} label={t("common.locale.label")} errorMessage={t("common.errors.generic")} />
+        <main id="main-content" className={styles.main} tabIndex={-1}>
+          {accountOpen ? (
+            <section className={styles.accountPage} aria-labelledby="account-title">
+              <div className={styles.heading}>
+                <button type="button" className={styles.back} aria-label={t("shell.back")} title={t("shell.back")} onClick={closeAccount}><MarketingIcon name="chevronstart" /></button>
+                <h1 id="account-title" ref={accountHeadingRef} tabIndex={-1}>{t("shell.account")}</h1>
               </div>
-              <button
-                className="icon-button theme-control"
-                aria-label={theme === "dark" ? t("tenant.theme.switchLight") : t("tenant.theme.switchDark")}
-                onClick={toggleTheme}
-              >
-                <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
-              </button>
-              <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
+              <Suspense fallback={<SectionLoading />}>
+                <AccountPanel
+                  person={{ name: user.displayName, email: user.email, role: t(`tenant.role.${role}`), initials: userInitials }}
+                  workspace={workspaceSwitcher}
+                  language={<LanguageControl ready={shellValidationState === "ready"} />}
+                  theme={themeChoice ?? theme}
+                  onThemeChange={chooseTheme}
+                  availability={canAnswer ? executeAvailability : undefined}
+                  signingOut={signingOut}
+                  onSignOut={() => void signOut()}
+                />
+              </Suspense>
+            </section>
+          ) : null}
+          {/* The open screen stays mounted under the account page, so nothing typed in it is lost. */}
+          <div className={styles.page} hidden={accountOpen}>
+            <div className={`page-heading ${styles.heading}`}>
+              {place === "settings" ? (
+                <button type="button" className={styles.back} aria-label={t("shell.back")} title={t("shell.back")} onClick={() => navigate("settings")}><MarketingIcon name="chevronstart" /></button>
+              ) : null}
+              <h1 ref={pageHeadingRef} tabIndex={-1}>
+                {settingsRoot ? <><span className={styles.wideTitle}>{heading}</span><span className={styles.phoneTitle}>{t("shell.place.settings")}</span></> : heading}
+              </h1>
+              <div id={PAGE_RECORD_ID} className={styles.record} />
+              {environment ? (
+                <span className={styles.environment} title={environment.detail}>
+                  <Tag filled hue={environment.hue}>{environment.label}</Tag>
+                  {environment.detail ? <span className="wx-visually-hidden">{environment.detail}</span> : null}
+                </span>
+              ) : null}
+              <div id={PAGE_ACTIONS_ID} className={styles.actions} />
             </div>
-          </header>
-
-          <section className="content">
-            <div className="page-heading">
-              <div>
-                <h1 ref={pageHeadingRef} tabIndex={-1}>{localizedTitle[0]}</h1>
-                <p>{localizedTitle[1]}</p>
-              </div>
-              <span className={`environment ${environment.tone}`}>
-                <i /> {environment.label}
-              </span>
-            </div>
-            {runtime === "CONTROL_PLANE" && dashboardFreshness === "stale" ? <div className="connection-detail-alert connection-detail-alert-warning dashboard-refresh-alert" role="status"><span aria-hidden="true">!</span><p>{t("tenant.data.refreshFailed")}</p><button type="button" className="button small" onClick={() => void loadDashboard()}>{t("common.actions.retry")}</button></div> : null}
-            {isPrivateDemo ? (
-              <div className="demo-boundary" role="status">
-                <span aria-hidden="true">◇</span>
-                <p>
-                  <b>{t("tenant.preview.title")}</b>
-                  <small>{t("tenant.preview.body")}</small>
-                </p>
-              </div>
+            {place === "settings" ? (
+              <SettingsNavigation groups={visibleSettingsGroups(role, isPrivateDemo)} current={settingsSection} navigate={navigate}
+                account={<button type="button" className={styles.person} onClick={openAccount}><Avatar initials={userInitials} name={user.displayName} /><b dir="auto" title={user.displayName}>{user.displayName}</b><span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span></button>} />
+            ) : placeViews.length > 1 && placeViews.includes(view as TenantViewId) ? (
+              <SectionTabs views={placeViews} current={view} navigate={navigate} />
             ) : null}
+          <section className={`content ${styles.content}`} aria-label={place === "home" || place === "channels" || place === "automation" ? t(`shell.view.${view as SectionViewId}`) : undefined}>
+            {runtime === "CONTROL_PLANE" && dashboardFreshness === "stale" ? <div className="connection-detail-alert connection-detail-alert-warning dashboard-refresh-alert" role="status"><span aria-hidden="true">!</span><p>{t("tenant.data.refreshFailed")}</p><button type="button" className="button small" onClick={() => void loadDashboard()}>{t("common.actions.retry")}</button></div> : null}
             {view === "overview" && (
               <WorkspaceView view={view}>
-                <Overview
+                <HomeOverview
+                  execute={isPrivateDemo ? undefined : executeCounted}
                   data={dashboardData}
                   navigate={navigate}
                   onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
@@ -1379,6 +1175,7 @@ function TenantWasalXApp({
                   canReadCases={can(role, "ticket:read")}
                   canReadReview={canReadReview}
                   canManageTeam={canReadTeam && canManageTeam}
+                  availability={canAnswer ? executeAvailability : undefined}
                 />
               </WorkspaceView>
             )}
@@ -1392,6 +1189,10 @@ function TenantWasalXApp({
                   onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
                   canConfigure={canConfigure}
                   mutationHeaders={mutationHeaders}
+                  groups={liveData.groups}
+                  canReadBots={canReadBots}
+                  openBots={canReadBots ? () => navigate("automation") : undefined}
+                  openGroups={openGroups}
                 />
                 {!isPrivateDemo && can(role, "billing:read") && (
                   <MetaCostDisclosure
@@ -1399,6 +1200,17 @@ function TenantWasalXApp({
                     canExport={can(role, "billing:export")}
                   />
                 )}
+              </WorkspaceView>
+            )}
+            {view === "reports" && !isPrivateDemo && (
+              <WorkspaceView view={view}>
+                <Reports key={inboxScope} execute={executeWorkspace} />
+              </WorkspaceView>
+            )}
+            {view === "library" && (
+              <WorkspaceView view={view}>
+                <AutomationLibrary key={String(liveData.tenant.id)} canWrite={canConfigure} connections={assignableConnections} rules={liveData.rules} groups={liveData.groups}
+                  open={(target, { tab, id } = {}) => navigate(target, target === "automation" ? { tab, bot: id } : target === "rules" ? { tab: id ?? tab } : { tab })} />
               </WorkspaceView>
             )}
             {view === "groups" && (
@@ -1427,6 +1239,8 @@ function TenantWasalXApp({
                   void loadDashboard();
                 }}
                 reload={() => void loadDashboard()}
+                start={groupsStart}
+                startClosed={() => groupsStart?.fromChat ? navigate("inbox", { workspace: "groups", group: groupsStart.group }) : navigate("connections")}
               />
               </WorkspaceView>
             )}
@@ -1480,9 +1294,9 @@ function TenantWasalXApp({
                 <InboxWorkspace key={inboxScope} mutationHeaders={mutationHeaders} selectedTicket={targetTicketNumber}
                   mode={inboxMode} selectedGroup={targetGroupId} selectedMessage={targetGroupMessageId}
                   selectGroup={(group, message) => navigate("inbox", { workspace: "groups", ...(group ? { group, message } : {}) })}
-                  selectMode={mode => navigate("inbox", mode === "groups" ? { workspace: "groups", ...(targetGroupId ? { group: targetGroupId, message: targetGroupMessageId ?? undefined } : {}) } : targetTicketNumber ? { ticket: targetTicketNumber } : {})}
                   selectTicket={ticket => navigate("inbox", ticket ? { ticket } : {})}
                   onOpenTeamAccess={canReadTeam && canManageTeam ? () => navigate("team") : undefined}
+                  onSetUpGroup={canConfigure ? group => openGroups({ connection: "", group, fromChat: true }) : undefined}
                   canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />
               </WorkspaceView>
             )}
@@ -1492,6 +1306,10 @@ function TenantWasalXApp({
                   key={targetTicketNumber ?? "all-cases"}
                   openTicket={can(role, "ticket:read") ? ticket => navigate("inbox", { ticket }) : undefined}
                   canDetach={canDetachCases}
+                  canAssign={role !== "agent" && can(role, "ticket:write")}
+                  execute={isPrivateDemo ? undefined : executeWorkspace}
+                  recoveryScope={inboxRecoveryScope}
+                  openGroup={isPrivateDemo ? undefined : group => navigate("inbox", { workspace: "groups", group })}
                   mutationHeaders={mutationHeaders}
                   targetTicketNumber={targetTicketNumber}
                 />
@@ -1508,6 +1326,7 @@ function TenantWasalXApp({
                 canReadContent={canReadDeliveryContent}
                 showDiagnostics={role === "auditor"}
                 openReviewCount={reviewSummary?.open ?? null}
+                connections={connections}
                 reviewsLoaded={handleReviewsLoaded}
                 reviewsDenied={handleReviewsDenied}
                 mutationHeaders={mutationHeaders}
@@ -1533,6 +1352,7 @@ function TenantWasalXApp({
             {view === "team" && canReadTeam && (
               <WorkspaceView view={view}>
               <TeamAccess
+                key={settingsSection}
                 role={role}
                 currentUserId={user.userId}
                 canManage={canManageTeam}
@@ -1561,7 +1381,12 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
-            {view === "settings" && canReadSettings && (
+            {view === "settings" && SetupScreen && (
+              <WorkspaceView view={view}>
+                <SetupScreen key={`${inboxScope}:${settingsTab}`} execute={executeWorkspace} recoveryScope={inboxRecoveryScope} />
+              </WorkspaceView>
+            )}
+            {view === "settings" && canReadSettings && !SetupScreen && (
               <WorkspaceView view={view}>
               <Settings key={inboxScope} recoveryScope={inboxRecoveryScope}
                 editable={canWriteSettings}
@@ -1576,15 +1401,11 @@ function TenantWasalXApp({
               </WorkspaceView>
             )}
           </section>
-        </main>
-        {toast && (
-          <div className={`toast ${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"} aria-live={toast.tone === "error" ? "assertive" : "polite"}>
-            <span aria-hidden="true">{toast.tone === "error" ? "!" : "✓"}</span>
-            <p>{toast.message}</p>
-            {toast.retry ? <button className="toast-action" onClick={toast.retry}>{t("tenant.actions.retrySameRequest")}</button> : null}
-            <button className="toast-dismiss" aria-label={t("tenant.notifications.dismiss")} onClick={() => setToast(null)}>×</button>
           </div>
-        )}
+        </main>
+        {/* Always there, so a result that appears is read out; an error interrupts by itself. */}
+        <div aria-live="polite">{toast?.tone === "error" ? null : toastNotice}</div>
+        {toast?.tone === "error" ? toastNotice : null}
         {/* Overlays load their module on open; an inline fallback would shift the shell layout. */}
         {quickJumpOpen && canOpenQuickJump && (
           <Suspense fallback={null}>
@@ -1599,6 +1420,8 @@ function TenantWasalXApp({
               openReviewCount={reviewSummary?.open ?? openReviews.length}
               onNavigate={(targetView, target) => navigate(targetView, target)}
               onSwitchWorkspace={switchWorkspace}
+              execute={executeWorkspace}
+              onOpenConversation={!isPrivateDemo && can(role, "ticket:read") ? conversation => navigate("inbox", conversation.kind === "group" ? { workspace: "groups", group: conversation.id } : { ticket: conversation.ticket_number ?? undefined }) : undefined}
               close={() => setQuickJumpOpen(false)}
             />
           </Suspense>
@@ -1626,6 +1449,12 @@ function TenantWasalXApp({
             canConfigure={canConfigure}
             canReadSettings={!isPrivateDemo && canReadSettings}
             canWriteSettings={canWriteSettings}
+            canReadAudit={!isPrivateDemo && canAudit}
+            canReadBots={canReadBots}
+            canReadCosts={!isPrivateDemo && can(role, "billing:read")}
+            canExportCosts={can(role, "billing:export")}
+            groups={liveData.groups}
+            openView={target => target === "groups" ? openGroups({ connection: selectedConnectionId }) : navigate(target)}
             mutationHeaders={mutationHeaders}
             updated={reconcileConnection}
             close={() => navigate("connections")}
@@ -1635,399 +1464,5 @@ function TenantWasalXApp({
       </div>
       </div>
     </>
-  );
-}
-
-function Overview({
-  data,
-  navigate,
-  onConnect,
-  canConfigure,
-  canReadCases,
-  canReadReview,
-  canManageTeam,
-}: {
-  data: DashboardData;
-  navigate: (view: string, target?: NavigationTarget) => void;
-  onConnect?: () => void;
-  canConfigure: boolean;
-  canReadCases: boolean;
-  canReadReview: boolean;
-  canManageTeam: boolean;
-}) {
-  const { t, locale } = useI18n();
-  const working = data.connections.filter((connection) => connectionIsReady(connection)).length;
-  const noConnections = data.connections.length === 0;
-  const noneWorking = data.connections.length > 0 && working === 0;
-  const activeGroups = data.groups.filter((g) => Boolean(g.enabled)).length;
-  const health=data.health??{};const deliveryHealth=(health.deliveries as RecordRow|undefined)??{};const inboxHealth=(health.inbox as RecordRow|undefined)??{};const zammadHealth=(health.zammad as RecordRow|undefined)??{};
-  const attentionDeliveries = issueDeliveries(data);
-  const deliveryIssues = Math.max(attentionDeliveries.length, Number(deliveryHealth.terminal ?? 0) + Number(deliveryHealth.outcome_unknown ?? 0));
-  const successful=data.deliveries.filter((d)=>["SENT","DELIVERED","READ"].includes(String(d.state))).length;
-  const inProgressDeliveries = Number(
-    deliveryHealth.pending ??
-      data.deliveries.filter((d) =>
-        ["QUEUED", "HELD", "SENDING", "PENDING", "FAILED_RETRYABLE"].includes(String(d.state)),
-      ).length,
-  );
-  const success=data.deliveries.length?Math.round(successful/data.deliveries.length*1000)/10:null;
-  const openUnmatchedReviews = canReadReview ? unmatchedReviews(data) : [];
-  const reviewIssues = canReadReview
-    ? (data.reviewSummary ? data.reviewSummary.attention : openUnmatchedReviews.length)
-    : 0;
-  const attentionConnections = data.connections.filter((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
-  const connectionIssues = attentionConnections.length;
-  const zammadState=String(zammadHealth.state??"").toUpperCase();
-  const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";
-  const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
-  const attentionItems: Array<{
-    id: string;
-    title: ReactNode;
-    detail: string;
-    tone: "warning" | "danger";
-    actionLabel: string;
-    onOpen: () => void;
-  }> = [
-    ...attentionConnections.map((connection) => {
-      const state = connectionDisplayState(connection);
-      const notReadyWorking = state === "WORKING" && !connectionIsReady(connection);
-      const [statusKey, presentedTone] = statusPresentation(state);
-      return {
-        id: `connection-${String(connection.id)}`,
-        title: <bdi>{String(connection.name)}</bdi>,
-        detail: t(notReadyWorking ? connectionNotReadyReasonKey(connection) : statusKey),
-        tone: notReadyWorking ? ("warning" as const) : presentedTone === "danger" ? ("danger" as const) : ("warning" as const),
-        actionLabel: t("tenant.overview.attention.viewConnection"),
-        onOpen: () => navigate("connections", { connection: String(connection.id) }),
-      };
-    }),
-    ...attentionDeliveries.map((delivery) => {
-      const review = canReadReview
-        ? safeNavigationTarget(
-            typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null,
-            "review",
-          )
-        : null;
-      const [statusKey] = statusPresentation(delivery.state);
-      const reference =
-        typeof delivery.ticket_number === "string" && delivery.ticket_number
-          ? delivery.ticket_number
-          : t("tenant.deliveries.table.noCase");
-      return {
-        id: `delivery-${String(delivery.id)}`,
-        title: t("tenant.notifications.deliveryReview", { reference }),
-        detail: t(statusKey),
-        tone: String(delivery.state) === "OUTCOME_UNKNOWN" ? ("warning" as const) : ("danger" as const),
-        actionLabel: t("tenant.overview.attention.viewDelivery"),
-        onOpen: () =>
-          navigate(
-            "deliveries",
-            canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) },
-          ),
-      };
-    }),
-    ...(canReadReview && openUnmatchedReviews.length > 0
-      ? openUnmatchedReviews.map((review) => ({
-          id: `review-${String(review.id)}`,
-          title: reviewReason(review, t),
-          detail: t("tenant.status.actionRequired"),
-          tone: "warning" as const,
-          actionLabel: t("tenant.overview.attention.openReviews"),
-          onOpen: () => navigate("deliveries", { workspace: "review", review: String(review.id) }),
-        }))
-      : canReadReview && reviewIssues > 0
-        ? [
-            {
-              id: "review-queue-summary",
-              title: t("tenant.notifications.operatorReview"),
-              detail: t("tenant.status.supervisorAction"),
-              tone: "warning" as const,
-              actionLabel: t("tenant.overview.attention.openReviews"),
-              onOpen: () => navigate("deliveries", { workspace: "review" }),
-            },
-          ]
-        : []),
-    ...(zammadIssue
-      ? [
-          {
-            id: "case-workspace-health",
-            title: t("tenant.health.caseAttention"),
-            detail: t("tenant.notifications.caseAttentionBody"),
-            tone: "danger" as const,
-            actionLabel: canManageTeam
-              ? t("tenant.actions.openTeamAccess")
-              : t("tenant.actions.viewDetails"),
-            onOpen: () => {
-              if (canManageTeam) navigate("team");
-              else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
-            },
-          },
-        ]
-      : []),
-  ];
-  const visibleAttentionItems = attentionItems.slice(0, 5);
-  const hiddenAttentionCount = attentionItems.length - visibleAttentionItems.length;
-  const openAttention = () => {
-    const delivery = data.deliveries.find((row) => String(row.state).includes("FAILED") || String(row.state) === "OUTCOME_UNKNOWN");
-    const connection = data.connections.find((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
-    if (delivery) {
-      const review = canReadReview
-        ? safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
-        : null;
-      navigate("deliveries", canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) });
-    }
-    else if (canReadReview && reviewIssues) navigate("deliveries", { workspace: "review" });
-    else if (connection) navigate("connections", { connection: String(connection.id) });
-    else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
-  };
-  return (
-    <>
-      <div className="metrics">
-        <button type="button" onClick={() => navigate("connections")} className="metric">
-          <span>
-            {t("tenant.overview.workingConnections")}
-          </span>
-          <strong>
-            {formatNumber(working, locale)}
-            <small> / {formatNumber(data.connections.length, locale)}</small>
-          </strong>
-          <footer>
-            <b className={noConnections ? "" : connectionIssues || noneWorking ? "warning-text" : "positive"}>
-              {noConnections
-                ? t("tenant.overview.noNumbersConnected")
-                : connectionIssues
-                  ? t(
-                      connectionIssues === 1
-                        ? "tenant.overview.requireAction.one"
-                        : "tenant.overview.requireAction",
-                      { count: formatNumber(connectionIssues, locale) },
-                    )
-                  : noneWorking?t("tenant.health.noWorkingConnections"):t("tenant.overview.healthy")}
-            </b>
-            <span>
-              {t(noConnections && canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
-              <span className="reading-arrow" aria-hidden="true">
-                <MarketingIcon name="arrow" />
-              </span>
-            </span>
-          </footer>
-        </button>
-        <button type="button" onClick={() => navigate("groups")} className="metric">
-          <span>
-            {t("tenant.overview.activeGroups")}
-          </span>
-          <strong>{formatNumber(activeGroups, locale)}</strong>
-          <footer>
-            <b>{t("tenant.overview.bindingsConfigured", { count: formatNumber(data.groups.filter(group=>group.zammad_group&&group.zammad_group!=="Not configured").length, locale) })}</b>
-            <span>{t("tenant.actions.manage")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></span>
-          </footer>
-        </button>
-        <button type="button" onClick={() => navigate("deliveries")} className="metric">
-          <span>
-            {t("tenant.overview.deliverySuccess")}
-          </span>
-          <strong>{success===null?"—":formatNumber(success / 100, locale, { style:"percent", maximumFractionDigits:1 })}</strong>
-          <footer>
-            <b className="positive">{t("tenant.overview.successfulCount", { count: formatNumber(successful, locale) })}</b>
-            <span>{t("tenant.overview.retainedCount", { count: formatNumber(data.deliveries.length, locale) })}</span>
-          </footer>
-        </button>
-        <button
-          type="button"
-          onClick={openAttention}
-          className={`metric ${attention ? "attention" : ""}`}
-        >
-          <span>
-            {t("tenant.overview.needsAttention")}
-          </span>
-          <strong>{formatNumber(attention, locale)}</strong>
-          <footer>
-            <b className={attention?"warning-text":"positive"}>{t(attention?"tenant.status.actionRequired":"tenant.overview.healthy")}</b>
-            <span>{t("tenant.actions.resolve")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></span>
-          </footer>
-        </button>
-      </div>
-      {noConnections && canConfigure && onConnect ? (
-        <section
-          className="panel recent connections-panel overview-setup-panel"
-          aria-labelledby="overview-connect-setup-title"
-        >
-          <div className="panel-heading">
-            <div>
-              <h2 id="overview-connect-setup-title">
-                {t("tenant.overview.noNumbersConnected")}
-              </h2>
-              <p>{t("tenant.connections.messagingHelp")}</p>
-            </div>
-            <button
-              className="button primary icon-action connect-number-action"
-              type="button"
-              aria-label={t("tenant.connections.connect")}
-              title={t("tenant.connections.connect")}
-              onClick={onConnect}
-            >
-              <MarketingIcon name="plus" />
-              <span className="connect-number-action-label">
-                {t("tenant.connections.connect")}
-              </span>
-            </button>
-          </div>
-        </section>
-      ) : null}
-      {visibleAttentionItems.length > 0 ? (
-        <section className="panel recent" aria-labelledby="overview-attention-title">
-          <div className="panel-heading">
-            <div>
-              <h2 id="overview-attention-title">{t("tenant.overview.attention.title")}</h2>
-              <p>{t("tenant.overview.attention.description")}</p>
-            </div>
-            {hiddenAttentionCount > 0 ? (
-              <span className="tag">
-                {t(
-                  hiddenAttentionCount === 1
-                    ? "tenant.overview.attention.more.one"
-                    : "tenant.overview.attention.more",
-                  { count: formatNumber(hiddenAttentionCount, locale) },
-                )}
-              </span>
-            ) : null}
-          </div>
-          <div className="health-list">
-            {visibleAttentionItems.map((item) => (
-              <div className="health-row" key={item.id}>
-                <span className="health-icon warn" aria-hidden="true">!</span>
-                <span>
-                  <b>{item.title}</b>
-                  <small className={item.tone === "danger" ? "danger-text" : "warning-text"}>
-                    {item.detail}
-                  </small>
-                </span>
-                <button type="button" className="text-button" onClick={item.onOpen}>
-                  {item.actionLabel}{" "}
-                  <span className="reading-arrow" aria-hidden="true">
-                    <MarketingIcon name="arrow" />
-                  </span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-      <div className="overview-grid">
-        <section className="panel activity-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>{t("tenant.overview.deliveryWindow")}</h2>
-              <p>{t("tenant.overview.deliveryWindowDescription")}</p>
-            </div>
-          </div>
-          <div className="health-list">
-            <Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/>
-            <Health name={t("tenant.status.needsReview")} value={formatNumber(deliveryIssues+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={deliveryIssues+reviewIssues>0}/>
-            <Health name={t("tenant.overview.inProgressDeliveries")} value={formatNumber(inProgressDeliveries, locale)} detail={t("tenant.status.pendingSendingRetrying")}/>
-            <Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/>
-          </div>
-        </section>
-        <section className="panel" id="system-health">
-          <div className="panel-heading">
-            <div>
-              <h2>{t("tenant.health.title")}</h2>
-              <p>{t("tenant.health.description")}</p>
-            </div>
-          </div>
-          <div className="health-list">
-            <Health name={t("tenant.health.incomingActivity")} value={duration(inboxHealth.queue_age_seconds, locale)} detail={t("tenant.health.oldestAcceptedMessage")} warn={Number(inboxHealth.queue_age_seconds??0)>60}/>
-            <Health name={t("tenant.health.caseWorkspace")} value={zammadIssue?t("tenant.status.needsAttention"):t("tenant.status.working")} detail={zammadHealth.last_healthy_at?<><span>{t("tenant.health.lastHealthy")} </span><RelativeTime value={zammadHealth.last_healthy_at} pastOnly/></>:t("tenant.health.noRecentUpdate")} warn={zammadIssue}/>
-            <Health name={t("tenant.health.pendingDeliveries")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.overview.oldestPendingDelivery")} warn={Number(deliveryHealth.queue_age_seconds??0)>60}/>
-            {noConnections ? (
-              <div className="health-row">
-                <span className="rule-index" aria-hidden="true">—</span>
-                <span>
-                  <b>{t("tenant.health.whatsAppConnections")}</b>
-                  <small>
-                    <span className="status status-neutral">
-                      <i aria-hidden="true" />
-                      {t("tenant.overview.noNumbersConnected")}
-                    </span>
-                  </small>
-                </span>
-                <button type="button" className="text-button" onClick={() => navigate("connections")}>
-                  {t(canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
-                  <span className="reading-arrow" aria-hidden="true">
-                    <MarketingIcon name="arrow" />
-                  </span>
-                </button>
-              </div>
-            ) : (
-              <Health
-                name={t("tenant.health.whatsAppConnections")}
-                value={`${formatNumber(working, locale)} / ${formatNumber(data.connections.length, locale)}`}
-                detail={
-                  connectionIssues
-                    ? t(
-                        connectionIssues === 1
-                          ? "tenant.health.requireRecovery.one"
-                          : "tenant.health.requireRecovery",
-                        { count: formatNumber(connectionIssues, locale) },
-                      )
-                    : noneWorking
-                      ? t("tenant.health.noWorkingConnections")
-                      : t("tenant.health.noConnectionIncidents")
-                }
-                warn={connectionIssues>0||noneWorking}
-              />
-            )}
-          </div>
-        </section>
-      </div>
-      <section className="panel recent">
-        <div className="panel-heading">
-          <div>
-            <h2>{t("tenant.overview.recentDeliveries")}</h2>
-            <p>{t("tenant.overview.recentDeliveriesDescription")}</p>
-          </div>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => navigate("deliveries")}
-          >
-            {t("tenant.overview.viewAllDeliveries")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span>
-          </button>
-        </div>
-        {data.deliveries.length ? (
-          <DeliveryTable rows={data.deliveries.slice(0, 4)} compact openCase={canReadCases ? (ticket) => navigate("inbox", { ticket }) : undefined} />
-        ) : (
-          <Empty
-            title={t("tenant.deliveries.empty.title")}
-            body={t("tenant.deliveries.empty.body")}
-          />
-        )}
-      </section>
-    </>
-  );
-}
-
-function Health({
-  name,
-  value,
-  detail,
-  warn = false,
-}: {
-  name: string;
-  value: string;
-  detail: React.ReactNode;
-  warn?: boolean;
-}) {
-  return (
-    <div className="health-row">
-      <span className={`health-icon ${warn ? "warn" : ""}`} aria-hidden="true">
-        {warn ? "!" : "✓"}
-      </span>
-      <span>
-        <b>{name}</b>
-        <small>{detail}</small>
-      </span>
-      <strong>{value}</strong>
-    </div>
   );
 }

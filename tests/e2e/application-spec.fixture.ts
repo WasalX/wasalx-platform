@@ -1,3 +1,4 @@
+import { viewPath } from "./shell";
 import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { consumeExpectedPrivacyResponse } from "./privacy-settings.fixture";
@@ -21,122 +22,120 @@ import { expect, test, type Page } from "@playwright/test";
 export const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
 
 export const personas: Record<string, { name: string; label: string }> = {
-  tenant_owner: { name: "Maya Al-Salem", label: "Tenant owner" },
-  tenant_admin: { name: "Omar Haddad", label: "Tenant administrator" },
+  tenant_owner: { name: "Maya Al-Salem", label: "Owner" },
+  tenant_admin: { name: "Omar Haddad", label: "Administrator" },
   supervisor: { name: "Sara Khan", label: "Supervisor" },
   agent: { name: "Amal Rahman", label: "Agent" },
   auditor: { name: "Faisal Noor", label: "Auditor" },
 };
 
+/** The page title: the place, or the section inside Settings. */
 export const titles: Record<string, string> = {
-  overview: "Operational overview",
+  overview: "Home",
   inbox: "Inbox",
-  connections: "Connections",
-  groups: "Managed groups",
-  rules: "Identifier rules",
-  automation: "Workflows",
-  plugins: "Plugins",
-  routing: "Client routing",
-  cases: "Cases",
-  deliveries: "Message delivery",
-  team: "Team & access",
+  connections: "Channels",
+  groups: "Channels",
+  rules: "Automation",
+  library: "Automation",
+  automation: "Automation",
+  plugins: "Automation",
+  routing: "Automation",
+  cases: "Home",
+  deliveries: "Home",
+  reports: "Home",
+  team: "People",
   support: "Support access",
-  audit: "Audit trail",
-  settings: "Workspace settings",
+  audit: "Audit log",
+  settings: "General",
 };
 
-export const navigationByRole: Record<string, string[]> = {
-  tenant_owner: [
-    "Overview",
-    "Inbox",
-    "Connections",
-    "Groups",
-    "Rules",
-    "Workflows",
-    "Plugins",
-    "Client routing",
-    "Cases",
-    "Deliveries",
-    "Team & access",
-    "Support access",
-    "Audit",
-    "Settings",
-  ],
-  tenant_admin: [
-    "Overview",
-    "Inbox",
-    "Connections",
-    "Groups",
-    "Rules",
-    "Workflows",
-    "Plugins",
-    "Client routing",
-    "Cases",
-    "Deliveries",
-    "Team & access",
-    "Support access",
-    "Audit",
-    "Settings",
-  ],
-  supervisor: [
-    "Overview",
-    "Inbox",
-    "Connections",
-    "Groups",
-    "Rules",
-    "Workflows",
-    "Plugins",
-    "Client routing",
-    "Cases",
-    "Deliveries",
-    "Team & access",
-    "Audit",
-    "Settings",
-  ],
-  agent: [
-    "Overview",
-    "Inbox",
-    "Connections",
-    "Groups",
-    "Rules",
-    "Workflows",
-    "Plugins",
-    "Client routing",
-    "Deliveries",
-  ],
-  auditor: [
-    "Overview",
-    "Connections",
-    "Groups",
-    "Rules",
-    "Workflows",
-    "Plugins",
-    "Client routing",
-    "Cases",
-    "Deliveries",
-    "Team & access",
-    "Support access",
-    "Audit",
-    "Settings",
-  ],
+/** The browser tab names the view itself. */
+export const documentTitles: Record<string, string> = {
+  ...titles,
+  groups: "Groups",
+  rules: "Case rules",
+  automation: "Bots",
+  plugins: "Actions",
+  routing: "Customers",
+  cases: "Cases",
+  deliveries: "Messages",
+  reports: "Reports",
 };
 
-export const viewForNavigation: Record<string, string> = {
-  Overview: "overview",
-  Inbox: "inbox",
-  Connections: "connections",
-  Groups: "groups",
-  Rules: "rules",
-  Workflows: "automation",
-  Plugins: "plugins",
-  "Client routing": "routing",
-  Cases: "cases",
-  Deliveries: "deliveries",
-  "Team & access": "team",
-  "Support access": "support",
-  Audit: "audit",
-  Settings: "settings",
-};
+type PlaceName = "Inbox" | "Home" | "Channels" | "Automation" | "Settings";
+
+/** Independent oracle: what each role sees in the rail, and the views of each place. */
+export const placesByRole: Record<
+  string,
+  ReadonlyArray<
+    readonly [place: PlaceName, views: Readonly<Record<string, string>>]
+  >
+> = (() => {
+  const channels = { Numbers: "connections", Groups: "groups" };
+  const automation = {
+    All: "library",
+    Bots: "automation",
+    "Case rules": "rules",
+    Customers: "routing",
+    Actions: "plugins",
+  };
+  const home = { Overview: "overview", Messages: "deliveries", Cases: "cases" };
+  const setup = {
+    "Working hours": "settings",
+    "Reply targets": "settings",
+    "Saved replies": "settings",
+    "Tags and fields": "settings",
+    "Customer rating": "settings",
+  };
+  const security = { "Sign-in": "settings", Privacy: "settings" };
+  const all = (settings: Record<string, string>) =>
+    [
+      ["Inbox", { Inbox: "inbox" }],
+      ["Home", { ...home, Reports: "reports" }],
+      ["Channels", channels],
+      ["Automation", automation],
+      ["Settings", settings],
+    ] as const;
+  const admin = {
+    General: "settings",
+    People: "team",
+    Teams: "team",
+    ...setup,
+    ...security,
+    "Support access": "support",
+    "Audit log": "audit",
+  };
+  return {
+    tenant_owner: all({ ...admin, Email: "settings" }),
+    tenant_admin: all(admin),
+    supervisor: all({
+      General: "settings",
+      People: "team",
+      ...setup,
+      "Sign-in": "settings",
+      "Audit log": "audit",
+    }),
+    agent: [
+      ["Inbox", { Inbox: "inbox" }],
+      ["Home", { Overview: "overview" }],
+    ],
+    auditor: [
+      ["Home", home],
+      ["Channels", channels],
+      ["Automation", automation],
+      [
+        "Settings",
+        {
+          General: "settings",
+          People: "team",
+          ...security,
+          "Support access": "support",
+          "Audit log": "audit",
+        },
+      ],
+    ],
+  };
+})();
 
 const pageProblems = new WeakMap<Page, string[]>();
 const expectedNetworkErrors = new WeakMap<Page, RegExp[]>();
@@ -196,41 +195,34 @@ export function installApplicationHooks() {
   });
 }
 
+/** Agents reach most views by link only, and such a view is named by itself. */
 export async function open(page: Page, view = "overview") {
-  await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
+  await page.goto(viewPath(view, role));
   await expect(
-    page.getByRole("heading", { level: 1, name: titles[view] }),
+    page.getByRole("heading", {
+      level: 1,
+      name: (role === "agent" ? documentTitles : titles)[view],
+      exact: true,
+    }),
   ).toBeVisible();
   await waitForTenantView(page, view);
-  await expect(page).toHaveTitle(`${titles[view]} · WasalX`);
+  await expect(page).toHaveTitle(`${documentTitles[view]} · WasalX`);
 }
 
 export function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+/** One place in the rail (or the bar at the bottom of a phone), with or without its count. */
 export function navigationLink(page: Page, name: string) {
   return page
-    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("link", {
       name: new RegExp(
-        `${escapeRegExp(name)}(?:\\s+\\d+|, \\d+ needs? action)?$`,
+        `^${escapeRegExp(name)}(?:, \\d+ (?:waiting|needs? (?:action|attention)))?$`,
         "u",
       ),
     });
-}
-
-export async function navigateFromSidebar(
-  page: Page,
-  name: string,
-  projectName: string,
-) {
-  if (projectName === "mobile-390") {
-    const menu = page.getByRole("button", { name: "Menu" });
-    if ((await menu.getAttribute("aria-expanded")) === "false")
-      await menu.click();
-  }
-  await navigationLink(page, name).click();
 }
 
 export function expectNetworkFailure(page: Page, pattern: RegExp) {

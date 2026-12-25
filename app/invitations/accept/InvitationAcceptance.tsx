@@ -2,26 +2,22 @@
 
 import { useEffect, useState } from "react";
 import type { Locale } from "../../../lib/i18n/locales.ts";
-import { InvitationShell } from "../InvitationShell";
-import type { PublicHeaderCopy } from "../../PublicHeader";
-import styles from "../../public-access.module.css";
+import { InvitationShell, type EntryShellCopy } from "../InvitationShell";
+import styles from "../../EntryPage.module.css";
 import { MarketingIcon } from "../../MarketingIcon";
 
 type State = "preparing" | "invalid" | "unavailable";
 
 export type InvitationAcceptanceCopy = {
-  brand: string;
-  header: PublicHeaderCopy;
+  shell: EntryShellCopy;
   preparingTitle: string;
   preparingDetail: string;
   invalidTitle: string;
   invalidDetail: string;
   unavailableTitle: string;
   unavailableDetail: string;
-  verifying: string;
   retry: string;
   signInInstead: string;
-  securityNote: string;
 };
 
 export function InvitationAcceptance({
@@ -101,19 +97,18 @@ export function InvitationAcceptance({
         };
 
   return (
-    <InvitationShell className={styles.page} locale={locale} header={copy.header}>
+    <InvitationShell locale={locale} copy={copy.shell}>
       <section className={styles.panel} aria-live="polite" aria-busy={state === "preparing"}>
-        <div className={styles.icon} data-state={state} aria-hidden="true">{state === "preparing" ? <span className="wx-spinner"/> : <MarketingIcon name={state === "invalid" ? "link" : "alert"}/>}</div>
+        {state === "preparing" ? null : <div className={styles.icon} aria-hidden="true"><MarketingIcon name={state === "invalid" ? "link" : "alert"}/></div>}
         <h1>{content.title}</h1>
         <p>{content.detail}</p>
         {state === "preparing" ? (
-          <div className={styles.progress}><span className="wx-spinner" aria-hidden="true" /> {copy.verifying}</div>
+          <div className={styles.spinner} aria-hidden="true"><span className="wx-spinner" /></div>
         ) : state === "unavailable" ? (
           <button className="wx-button wx-button-primary" type="button" onClick={() => window.location.reload()}>{copy.retry}</button>
         ) : (
-          <a className="wx-button" href="/auth/login?return_to=/app">{copy.signInInstead}</a>
+          <a className="wx-button wx-button-primary" href="/auth/login?return_to=/app">{copy.signInInstead}</a>
         )}
-        <small>{copy.securityNote}</small>
       </section>
     </InvitationShell>
   );

@@ -70,7 +70,7 @@ export async function assertPlatformLoadingFollowsStoredTheme(
             }
             await expect(
               page.getByRole("heading", {
-                name: messages["platform.hero.title"],
+                name: messages["platform.navigation.tenants"],
                 exact: true,
               }),
             ).toBeVisible();

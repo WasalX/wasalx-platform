@@ -149,13 +149,14 @@ test("every Ruby-signed Zammad service route forwards its exact request to share
     ()=>internal.health("Bearer bound",request),
     ()=>internal.emailRouting("Bearer bound",{},request),
     ()=>internal.ticketContext("Bearer bound","42",request),
+    ()=>internal.ticketDeliveries("Bearer bound","42","9",request),
     ()=>internal.outbound("Bearer bound",{},request),
     ()=>internal.retry("Bearer bound",{},request),
     ()=>ticketState.ticketState("Bearer bound",undefined,undefined,{},request),
   ];
   for(const attempt of attempts)await assert.rejects(attempt,error=>error===stop);
   assert.deepEqual(calls.map(([scope])=>scope),[
-    "zammad:health","zammad:routing","zammad:context","zammad:outbound","zammad:retry","zammad:ticket-state",
+    "zammad:health","zammad:routing","zammad:context","zammad:context","zammad:outbound","zammad:retry","zammad:ticket-state",
   ]);
   assert.ok(calls.every(([,received])=>received===request));
 });
@@ -394,7 +395,7 @@ test("Zammad group workspace derives access only from a bounded signed agent ide
   assert.doesNotMatch(source,/SELECT message\.id,message\.external_message_id,message\.external_participant_id/);
   assert.equal((source.match(/THEN 'Message deleted'/gu)??[]).length,3);
   assert.equal((source.match(/WITH accessible_group AS/gu)??[]).length,7);
-  assert.equal((source.match(/\$\{groupWorkspaceAccessSql\(/gu)??[]).length,14);
+  assert.equal((source.match(/\$\{groupWorkspaceAccessSql\(/gu)??[]).length,15);
   assert.equal((source.match(/\$\{GROUP_MESSAGE_IDENTITY_KEY_SQL\}/gu)??[]).length,3);
   const claims=await serviceAuth().verify(authorization,"zammad:groups");
   assert(Number.isSafeInteger(claims.expiresAt));
@@ -983,6 +984,7 @@ function contextRow(overrides = {}) {
   return {
     ticket_id: "42",
     connection_id: "12000000-0000-4000-8000-000000000001",
+    connection_name: "Main line",
     provider: "WAHA",
     connection_state: "WORKING",
     binding_state: "ACTIVE",
@@ -1025,6 +1027,7 @@ test("Zammad ticket context is service-authenticated, tenant-scoped, minimal, an
   assert.deepEqual(result, {
     ticket_id: "42",
     connection_id: "12000000-0000-4000-8000-000000000001",
+    connection_name: "Main line",
     provider: "META",
     connection_state: "WORKING",
     binding_state: "ACTIVE",
@@ -1050,6 +1053,58 @@ test("Zammad ticket context is service-authenticated, tenant-scoped, minimal, an
   assert.match(query, /latest_delivery\.manual_retry_allowed/);
   assert.doesNotMatch(query, /message_body|payload|secret_reference|phone_e164/i);
   assert.doesNotMatch(JSON.stringify(result), /message_body|payload|secret|phone/i);
+});
+
+test("ticket message states are bounded, tenant-scoped, and show the worst part of each article", async () => {
+  const queries = [];
+  const parts = { 1: ["READ"], 2: ["READ", "SENT"], 3: ["DELIVERED", "FAILED_TERMINAL"], 4: ["BLOCKED"], 5: ["OUTCOME_UNKNOWN", "READ"],
+    6: ["SENDING", "SENT"], 7: ["FAILED_RETRYABLE"], 8: ["PRIVACY_CANCELLED"] };
+  const database = { rows: async (tenantId, sql, values) => {
+    assert.equal(tenantId, tenantA);
+    if (sql.includes("FROM zammad_instances")) return [{ id: instanceA }];
+    queries.push({ sql, values });
+    return Object.entries(parts).map(([article_id, states]) => ({ article_id, states }));
+  } };
+  const controller = new ZammadInternalController(database, serviceAuth(), {});
+  const authorization = `Bearer ${await serviceToken()}`;
+  const page = await controller.ticketDeliveries(authorization, "42", "1,2,3,4,5,6,7,8");
+  assert.deepEqual(Object.fromEntries(page.items.map(item => [item.article_id, item.state])), {
+    1: "READ", 2: "SENT", 3: "FAILED", 4: "FAILED", 5: "UNKNOWN", 6: "QUEUED", 7: "QUEUED", 8: "UNKNOWN",
+  });
+  assert.deepEqual(queries[0].values, [tenantA, "42", ["1", "2", "3", "4", "5", "6", "7", "8"]]);
+  assert.match(queries[0].sql, /tenant_id=\$1 AND zammad_ticket_id=\$2/);
+  assert.match(queries[0].sql, /content_redacted_at IS NULL/);
+  assert.doesNotMatch(queries[0].sql, /message_body/);
+  for (const invalid of [undefined, "", "1,1", "0", "x", Array.from({ length: 21 }, (_, index) => index + 1).join(",")])
+    await assert.rejects(() => controller.ticketDeliveries(authorization, "42", invalid), BadRequestException, String(invalid));
+  assert.equal(queries.length, 1);
+});
+
+test("group conversations bind the signed agent and reject unknown or malformed filters", async () => {
+  const queries = [];
+  const database = { rows: async (tenantId, sql, values) => {
+    assert.equal(tenantId, tenantA);
+    if (sql.includes("SELECT id,tenant_id,service_secret_reference")) return [{ id: instanceA, tenant_id: tenantA, service_secret_reference: referenceA }];
+    queries.push({ sql, values });
+    return [{ items: [], waiting: 1, mine: 0, total: 3, covered: [], connections: [] }];
+  } };
+  const controller = new ZammadGroupWorkspaceController(database, serviceAuth({ database }));
+  const authorization = `Bearer ${await serviceToken({ scope: "zammad:groups", claims: { zammad_user_id: "17", zammad_group_ids: ["4"], zammad_group_admin: false } })}`;
+  const connection = "12000000-0000-4000-8000-000000000001";
+  assert.deepEqual(await controller.conversations(authorization, { limit: 51, view: "MINE", connection_id: connection, team_id: "4", query: " Branch ",
+    before: { at: "2026-12-01T10:00:00.000001Z", id: connection }, owned: [{ connection_id: connection, external_group_id: "1@g.us" }] }),
+  { items: [], counts: { waiting: 1, mine: 0, all: 3 }, covered: [], connections: [] });
+  assert.deepEqual(queries[0].values, [tenantA, "17", ["4"], instanceA, false, JSON.stringify([{ connection_id: connection, external_group_id: "1@g.us" }]),
+    false, "4", connection, "Branch", "MINE", "2026-12-01T10:00:00.000001Z", connection, 51]);
+  assert.match(queries[0].sql, /tenant\.group_workspace_enabled AND workspace\.capture_enabled/);
+  assert.match(queries[0].sql, /group_workspace_grants[\s\S]*subject_type='USER'[\s\S]*subject_type='TEAM'/);
+  for (const invalid of [{}, { limit: 102 }, { limit: 1, user_id: "1" }, { limit: 1, view: "OTHER" }, { limit: 1, unassigned: "true" }, { limit: 1, team_id: "x" },
+    { limit: 1, connection_id: "x" }, { limit: 1, query: "x".repeat(161) }, { limit: 1, before: { at: "2026-12-01" } }, { limit: 1, before: { at: "2026-12-01T10:00:00.000001Z", id: "x" } },
+    { limit: 1, owned: [{ connection_id: connection }] }, { limit: 1, owned: Array(201).fill({ connection_id: connection, external_group_id: "1@g.us" }) }])
+    await assert.rejects(() => controller.conversations(authorization, invalid), BadRequestException, JSON.stringify(invalid));
+  const anonymous = `Bearer ${await serviceToken({ scope: "zammad:groups" })}`;
+  await assert.rejects(() => controller.conversations(anonymous, { limit: 1 }), UnauthorizedException);
+  assert.equal(queries.length, 1);
 });
 
 test("direct ticket context returns the tenant's provider window expiry", async () => {

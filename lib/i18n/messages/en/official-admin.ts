@@ -1,0 +1,21 @@
+export const englishOfficialAdminMessages = {
+  "officialAdmin.more": "More about copying",
+  "officialAdmin.effects": "What changes",
+  "officialAdmin.templates.loading": "Loading templates…",
+  "officialAdmin.templates.unavailable": "Templates cannot be shown right now.",
+  "officialAdmin.templates.empty": "No approved templates yet",
+  "officialAdmin.templates.noMatch": "No template matches",
+  "officialAdmin.templates.search": "Search templates",
+  "officialAdmin.templates.list": "Approved templates",
+  "officialAdmin.templates.approved": "Approved",
+  "officialAdmin.templates.source":
+    "Templates are written and approved in Meta.",
+  "officialAdmin.release.confirm": "Release {name}?",
+  "officialAdmin.costs.month": "Month (UTC)",
+  "officialAdmin.costs.custom": "Choose dates",
+  "officialAdmin.costs.estimate": "Estimate",
+  "officialAdmin.costs.delivered": "Delivered messages",
+  "officialAdmin.costs.priced": "Priced messages",
+  "officialAdmin.costs.free": "Free messages",
+  "officialAdmin.costs.unresolved": "Not priced yet",
+} as const;
