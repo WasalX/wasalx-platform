@@ -1,7 +1,10 @@
 import type { ReactNode, Ref } from "react";
 import type { IconName } from "../MarketingIcon";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
-import type { Conversation, MessageDeliveryState } from "../../lib/conversations-contract";
+import type {
+  Conversation,
+  MessageDeliveryState,
+} from "../../lib/conversations-contract";
 import type { InboxDetail } from "../../lib/inbox-contract";
 
 /** Props shared by the private, email and group conversation screens. */
@@ -116,7 +119,11 @@ export type NewConversationProps = {
   recoveryScope: string;
   onOpened: (ticketNumber: string) => void;
   onClose: () => void;
-  /** Opens the existing form for a case by email or phone. */
+  /** The server decides; false hides every way to write. */
+  canWrite: boolean;
+  /** Sent with the files of a new case, which do not go through `execute`. */
+  mutationHeaders?: Record<string, string>;
+  /** Not used: the dialog holds the case form itself. */
   onNewCase?: () => void;
 };
 
