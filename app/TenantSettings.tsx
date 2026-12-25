@@ -37,7 +37,6 @@ type WorkspaceSettings = {
 };
 
 type SettingsSection = "general" | "identity" | "security" | "groupHistory" | "privacy" | "mailboxes";
-const SETTINGS_SECTION_STORAGE_KEY = "wasalx:settings-section";
 
 type WorkspaceForm = {
   name: string;
@@ -140,7 +139,7 @@ export function Settings({
   const settingsPanelId = "settings-panel";
   useEffect(() => {
     let active = true;
-    const restoreSection = (useStorageFallback: boolean) => {
+    const restoreSection = (initial: boolean) => {
       if (!active) return;
       const search = readWindowSearch();
       if (!isCurrentUrlView(search, "settings")) return;
@@ -154,24 +153,12 @@ export function Settings({
       let next: SettingsSection = "general";
       if (params.has("tab")) {
         next = readUrlEnumParam(params, "tab", settingsSections, "general");
-      } else if (useStorageFallback) {
-        try {
-          const stored = window.sessionStorage.getItem(SETTINGS_SECTION_STORAGE_KEY);
-          const allowed = stored === "general" || stored === "identity" || stored === "security" || stored === "groupHistory" || stored === "privacy" || stored === "mailboxes";
-          next = allowed && (stored !== "privacy" || canReadPrivacy) && (stored !== "mailboxes" || canManageMailboxes) ? stored : "general";
-        } catch { /* Storage is optional; the safe default remains General. */ }
       }
       setSection(next);
-      if (!useStorageFallback && savedFormRef.current) {
+      if (!initial && savedFormRef.current) {
         setForm(savedFormRef.current);
         setError(null);
         setNotice(null);
-      }
-      try {
-        window.sessionStorage.setItem(SETTINGS_SECTION_STORAGE_KEY, next);
-      } catch { /* Navigation still works when storage is unavailable. */ }
-      if ((params.has("tab") && next === "general") || (!params.has("tab") && next !== "general")) {
-        syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
       }
     };
     queueMicrotask(() => restoreSection(true));
@@ -192,7 +179,6 @@ export function Settings({
       setError(null);
       setNotice(null);
     }
-    try { window.sessionStorage.setItem(SETTINGS_SECTION_STORAGE_KEY, next); } catch { /* Navigation still works when storage is unavailable. */ }
     setSection(next);
     syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
     return true;

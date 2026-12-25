@@ -1,3 +1,5 @@
+import type { IconName } from "./MarketingIcon.tsx";
+import { SETTINGS_TABS, canAccessSettingsTab, visibleSettingsGroups, type SettingsTab } from "./places.ts";
 import { can, isTenantRole } from "../lib/tenant-permissions.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { canAccessTenantView, type TenantViewId } from "./quick-jump-access.ts";
@@ -9,22 +11,9 @@ export {
   type TenantViewId,
 } from "./quick-jump-access.ts";
 
-export type QuickJumpIconName =
-  | "group"
-  | "chat"
-  | "link"
-  | "groups"
-  | "filter"
-  | "bot"
-  | "plugin"
-  | "route"
-  | "ticket"
-  | "send"
-  | "person"
-  | "support"
-  | "clock"
-  | "settings"
-  | "alert";
+export { canAccessSettingsTab } from "./places.ts";
+
+export type QuickJumpIconName = IconName;
 
 export type QuickJumpNavigationEntry = readonly [
   id: string,
@@ -45,16 +34,9 @@ export type QuickJumpCommandGroup =
   | "triage"
   | "workspaces";
 
-export const SETTINGS_QUICK_JUMP_TABS = [
-  "general",
-  "identity",
-  "security",
-  "groupHistory",
-  "privacy",
-  "mailboxes",
-] as const;
+export const SETTINGS_QUICK_JUMP_TABS = SETTINGS_TABS;
 
-export type SettingsQuickJumpTab = (typeof SETTINGS_QUICK_JUMP_TABS)[number];
+export type SettingsQuickJumpTab = SettingsTab;
 
 export type QuickJumpCommand =
   | {
@@ -72,8 +54,8 @@ export type QuickJumpCommand =
   | {
       id: string;
       group: "sections";
-      viewId: "settings";
-      tab: SettingsQuickJumpTab;
+      viewId: "settings" | "team";
+      tab: SettingsQuickJumpTab | "teams";
       label: string;
       description: string;
       keywords: readonly string[];
@@ -81,8 +63,8 @@ export type QuickJumpCommand =
       isolatedLabel?: false;
       action: {
         type: "navigate";
-        view: "settings";
-        target: { tab: SettingsQuickJumpTab };
+        view: "settings" | "team";
+        target: { tab: SettingsQuickJumpTab | "teams" };
       };
     }
   | {
@@ -138,62 +120,47 @@ export function canAccessReviewQueue(
   return can(role, "review:read") && can(role, "delivery:read");
 }
 
-export function canAccessSettingsTab(
-  tab: string,
-  role: unknown,
-  isPrivateDemo: boolean,
-): tab is SettingsQuickJumpTab {
-  if (!canAccessTenantView("settings", role, isPrivateDemo)) return false;
-  if (!isTenantRole(role)) return false;
-  switch (tab) {
-    case "general":
-    case "identity":
-    case "security":
-    case "groupHistory":
-      return !isPrivateDemo;
-    case "privacy":
-      return can(role, "privacy:read");
-    case "mailboxes":
-      return !isPrivateDemo && can(role, "settings:write");
-    default:
-      return false;
-  }
-}
-
 const SETTINGS_SECTION_SPECS: ReadonlyArray<
   readonly [
     tab: SettingsQuickJumpTab,
+    icon: QuickJumpIconName,
     labelKey: string,
-    descriptionKey: string,
-    headingKey?: string,
+    ...keywordKeys: string[],
   ]
 > = [
-  [
-    "general",
-    "tenant.settings.sections.general",
-    "tenant.settings.description.general",
-    "tenant.settings.heading.general",
-  ],
+  ["general", "box", "shell.settings.general", "tenant.settings.heading.general"],
   [
     "identity",
+    "key",
     "tenant.settings.sections.identity",
-    "tenant.settings.description.identity",
     "tenant.settings.heading.identity",
+    "shell.settings.signIn",
   ],
   [
     "security",
+    "key",
+    "shell.settings.signIn",
     "tenant.settings.sections.security",
-    "tenant.settings.description.security",
     "tenant.settings.heading.security",
   ],
   [
     "groupHistory",
+    "clock",
     "tenant.settings.sections.groupHistory",
-    "tenant.settings.groupHistory.body",
     "tenant.settings.groupHistory.title",
   ],
-  ["privacy", "tenant.settings.sections.privacy", "tenant.privacy.policy.body"],
-  ["mailboxes", "tenant.settings.sections.mailboxes", "mailboxes.body"],
+  ["privacy", "shield", "shell.settings.privacy"],
+  [
+    "mailboxes",
+    "email",
+    "shell.settings.email",
+    "tenant.settings.sections.mailboxes",
+  ],
+  ["hours", "clock", "shell.settings.hours"],
+  ["targets", "star", "shell.settings.targets"],
+  ["replies", "message", "shell.settings.replies"],
+  ["tags", "tag", "shell.settings.tags"],
+  ["rating", "heart", "shell.settings.rating"],
 ];
 
 export function buildQuickJumpCommands({
@@ -219,7 +186,7 @@ export function buildQuickJumpCommands({
     seenViews.add(id);
     const titlePair = TENANT_VIEW_TITLES[id];
     const label = t(labelKey);
-    const description = titlePair ? t(titlePair[1]) : "";
+    const description = titlePair?.[1] ? t(titlePair[1]) : "";
     const titleText = titlePair ? t(titlePair[0]) : label;
     const keywords =
       titleText !== label
@@ -239,33 +206,45 @@ export function buildQuickJumpCommands({
   }
 
   if (seenViews.has("settings")) {
-    const settingsLabel = t("tenant.navigation.settings");
+    const settingsLabel = t("shell.place.settings");
     for (const [
       tab,
+      icon,
       labelKey,
-      descriptionKey,
-      headingKey,
+      ...keywordKeys
     ] of SETTINGS_SECTION_SPECS) {
       if (!canAccessSettingsTab(tab, role, isPrivateDemo)) continue;
       const label = t(labelKey);
-      const description = t(descriptionKey);
-      const heading = headingKey ? t(headingKey) : "";
-      const keywords =
-        heading && heading !== label
-          ? [settingsLabel, label, heading, description]
-          : [settingsLabel, label, description];
       commands.push({
         id: `settings:${tab}`,
         group: "sections",
         viewId: "settings",
         tab,
         label,
-        description,
-        keywords,
-        icon: "settings",
+        description: "",
+        keywords: [settingsLabel, label, ...keywordKeys.map((key) => t(key))],
+        icon,
         action: { type: "navigate", view: "settings", target: { tab } },
       });
     }
+  }
+
+  const hasTeams = visibleSettingsGroups(role, isPrivateDemo).some((group) =>
+    group.sections.some((section) => section.id === "teams"),
+  );
+  if (seenViews.has("team") && hasTeams) {
+    const label = t("shell.settings.teams");
+    commands.push({
+      id: "team:teams",
+      group: "sections",
+      viewId: "team",
+      tab: "teams",
+      label,
+      description: "",
+      keywords: [t("shell.place.settings"), label],
+      icon: "people",
+      action: { type: "navigate", view: "team", target: { tab: "teams" } },
+    });
   }
 
   if (canAccessTenantView("deliveries", role, isPrivateDemo)) {
@@ -283,7 +262,7 @@ export function buildQuickJumpCommands({
         group: "triage",
         label,
         description,
-        keywords: [label, description, t("tenant.navigation.deliveries")],
+        keywords: [label, description, t("shell.view.deliveries")],
         icon: "alert",
         badgeCount: safeAttention,
         action: { type: "navigate", view: "deliveries", target: {} },
@@ -307,7 +286,7 @@ export function buildQuickJumpCommands({
         label,
         description,
         t("tenant.navigation.reviews"),
-        t("tenant.navigation.deliveries"),
+        t("shell.view.deliveries"),
       ],
       icon: "alert",
       badgeCount: safeReviewCount,

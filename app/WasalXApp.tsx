@@ -18,9 +18,11 @@ import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { HomeOverview } from "./Home";
 import { NotificationCenter } from "./NotificationCenter";
-import { issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
-import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
-import { pluralCategory } from "../lib/i18n/translate.ts";
+import { PAGE_ACTIONS_ID } from "./PageActions";
+import { attentionCount, issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
+import { formatInitials } from "../lib/i18n/format.ts";
+import { Avatar, Tag } from "./design-system/kit.tsx";
+import type { WaitingSummary } from "../lib/reports-contract.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
@@ -33,8 +35,12 @@ import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
 import { BoundaryThemeScope } from "./boundary-router.ts";
-import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-access.ts";
+import { canAccessTenantView, hasOpenModalDialog, type TenantViewId } from "./quick-jump-access.ts";
+import { canAccessSettingsTab, landingView, placeOf, settingsSectionOf, visiblePlaces, visibleSettingsGroups, type SettingsTab } from "./places.ts";
+import { PlacesNavigation, SectionTabs, SettingsNavigation, type SectionViewId } from "./ShellNavigation";
+import styles from "./Shell.module.css";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
+import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
 import { readUrlQueryParam } from "./url-view-state";
 
@@ -63,6 +69,14 @@ const Deliveries = lazy(async () => ({ default: (await import("./Deliveries")).D
 const Audit = lazy(async () => ({ default: (await import("./Audit")).Audit }));
 const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).TeamAccess }));
 const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
+const Reports = lazy(async () => ({ default: (await import("./Reports")).Reports }));
+const AutomationLibrary = lazy(async () => ({ default: (await import("./AutomationLibrary")).AutomationLibrary }));
+const AccountPanel = lazy(async () => ({ default: (await import("./AccountPanel")).AccountPanel }));
+const WorkingHours = lazy(async () => ({ default: (await import("./settings/WorkingHours")).WorkingHours }));
+const ReplyTargets = lazy(async () => ({ default: (await import("./settings/ReplyTargets")).ReplyTargets }));
+const SavedReplies = lazy(async () => ({ default: (await import("./settings/SavedReplies")).SavedReplies }));
+const TagsAndFields = lazy(async () => ({ default: (await import("./settings/TagsAndFields")).TagsAndFields }));
+const CustomerRating = lazy(async () => ({ default: (await import("./settings/CustomerRating")).CustomerRating }));
 const QuickJumpDialog = lazy(async () => ({ default: (await import("./QuickJumpDialog")).QuickJumpDialog }));
 
 type ToastNotice = {
@@ -97,85 +111,69 @@ function closeWorkspacePicker(event: ReactKeyboardEvent<HTMLElement>) {
   details.querySelector("summary")?.focus();
 }
 
+// The search dialog lists every view with its own icon; the five places group them (places.ts).
 const NAV = [
-  ["overview", "tenant.navigation.overview", "group"],
-  ["inbox", "inbox.title", "chat"],
-  ["cases", "tenant.navigation.cases", "ticket"],
-  ["deliveries", "tenant.navigation.deliveries", "send"],
-  ["connections", "tenant.navigation.connections", "link"],
-  ["groups", "tenant.navigation.groups", "groups"],
-  ["routing", "tenant.navigation.routing", "route"],
-  ["automation", "tenant.navigation.automation", "bot"],
-  ["rules", "tenant.navigation.rules", "filter"],
-  ["plugins", "tenant.navigation.plugins", "plugin"],
-  ["team", "tenant.navigation.team", "person"],
-  ["support", "tenant.navigation.support", "support"],
-  ["audit", "tenant.navigation.audit", "clock"],
-  ["settings", "tenant.navigation.settings", "settings"],
+  ["overview", "shell.place.home", "home"],
+  ["inbox", "shell.place.inbox", "inbox"],
+  ["deliveries", "shell.view.deliveries", "send"],
+  ["cases", "shell.view.cases", "cases"],
+  ["reports", "shell.view.reports", "chart"],
+  ["connections", "shell.view.connections", "phone"],
+  ["groups", "shell.view.groups", "people"],
+  ["library", "shell.place.automation", "bolt"],
+  ["automation", "shell.view.automation", "bot"],
+  ["rules", "shell.view.rules", "tag"],
+  ["routing", "shell.view.routing", "route"],
+  ["plugins", "shell.view.plugins", "plugin"],
+  ["team", "shell.settings.people", "user"],
+  ["support", "shell.settings.support", "support"],
+  ["audit", "shell.settings.audit", "list"],
+  ["settings", "shell.place.settings", "sliders"],
 ] as const;
 
-type NavItem = (typeof NAV)[number];
-type NavId = NavItem[0];
+/** Views whose sections the shell itself switches through the `tab` in the address. */
+const hasSections = (view: string) => view === "settings" || view === "team";
 
-const NAV_SECTIONS: readonly {
-  id: "operate" | "channels" | "workspace";
-  labelKey:
-    | "tenant.navigation.sections.operate"
-    | "tenant.navigation.sections.channels"
-    | "tenant.navigation.sections.workspace";
-  items: readonly NavId[];
-}[] = [
-  {
-    id: "operate",
-    labelKey: "tenant.navigation.sections.operate",
-    items: ["overview", "inbox", "cases", "deliveries"],
-  },
-  {
-    id: "channels",
-    labelKey: "tenant.navigation.sections.channels",
-    items: ["connections", "groups", "routing", "automation", "rules", "plugins"],
-  },
-  {
-    id: "workspace",
-    labelKey: "tenant.navigation.sections.workspace",
-    items: ["team", "support", "audit", "settings"],
-  },
-];
-
-function groupVisibleNavigation(items: readonly NavItem[]) {
-  const byId = new Map<NavId, NavItem>(items.map((item) => [item[0], item]));
-  return NAV_SECTIONS.map((section) => ({
-    ...section,
-    items: section.items
-      .map((id) => byId.get(id))
-      .filter((item): item is NavItem => item !== undefined),
-  })).filter((section) => section.items.length > 0);
+function validSectionTab(view: string, tab: string | null | undefined, role: TenantRole, isPrivateDemo: boolean) {
+  if (!tab) return null;
+  if (view === "settings") return canAccessSettingsTab(tab, role, isPrivateDemo) ? tab : null;
+  if (view === "team") return tab === "accounts" || (tab === "teams" && can(role, "team:write")) ? tab : null;
+  return null;
 }
 
+const SETUP_SCREENS = {
+  hours: WorkingHours,
+  targets: ReplyTargets,
+  replies: SavedReplies,
+  tags: TagsAndFields,
+  rating: CustomerRating,
+};
+const isSetupScreen = (tab: string | null): tab is keyof typeof SETUP_SCREENS =>
+  tab !== null && Object.hasOwn(SETUP_SCREENS, tab);
+
 const SESSION_EXPIRED_EVENT = "wasalx:session-expired";
-const SIDEBAR_PIN_KEY = "wasalx.sidebar.pinned";
 const LOCALE_FOCUS_KEY = "wasalx.locale.restore-focus";
 
 
 const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "message", "workspace", "review"] as const;
 
-function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}) {
+function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}, landing: string = "overview") {
   const url = new URL(currentHref);
   const currentView = url.searchParams.get("view") ?? "overview";
-  if (nextView === "overview") url.searchParams.delete("view");
+  if (nextView === "overview" && landing === "overview") url.searchParams.delete("view");
   else url.searchParams.set("view", nextView);
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
   // Within the Inbox, its own filter and search (`filter`, `q`) stay while a conversation opens or closes.
   if (currentView !== nextView) {
     for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
   } else if (nextView !== "inbox") {
-    if (nextView !== "automation" && nextView !== "settings" && nextView !== "team") url.searchParams.delete("tab");
+    if (nextView !== "automation") url.searchParams.delete("tab");
     if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
       url.searchParams.delete("filter");
     }
     if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
   }
-  if (nextView === "settings" && target.tab) url.searchParams.set("tab", target.tab);
+  if ((hasSections(nextView) || nextView === "automation") && target.tab) url.searchParams.set("tab", target.tab);
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
   if (nextView === "deliveries" && target.delivery) url.searchParams.set("delivery", target.delivery);
   if (nextView === "deliveries" && target.workspace === "review") url.searchParams.set("workspace", "review");
@@ -216,6 +214,32 @@ function SessionExpired({
   );
 }
 
+/** The language buttons; after the reload that a change needs, focus returns to them once the shell shows. */
+function LanguageControl({ ready }: { ready: boolean }) {
+  const { t, locale } = useI18n();
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      if (window.sessionStorage.getItem(LOCALE_FOCUS_KEY) !== "true") return;
+      window.sessionStorage.removeItem(LOCALE_FOCUS_KEY);
+      window.requestAnimationFrame(() => {
+        container.current
+          ?.querySelector<HTMLElement>(".top-locale-switcher button:not([aria-pressed='true'])")
+          ?.focus({ preventScroll: true });
+      });
+    } catch { /* A blocked session preference leaves normal document focus unchanged. */ }
+  }, [ready]);
+  return (
+    <div ref={container} onClickCapture={() => {
+      try { window.sessionStorage.setItem(LOCALE_FOCUS_KEY, "true"); }
+      catch { /* The language change still works when session storage is blocked. */ }
+    }}>
+      <LocaleSwitcher className={`top-locale-switcher ${styles.language}`} locale={locale} label={t("common.locale.label")} errorMessage={t("common.errors.generic")} />
+    </div>
+  );
+}
+
 function WorkspaceViewReady({ view }: { view: string }) {
   useLayoutEffect(() => {
     const main = document.getElementById("main-content");
@@ -244,6 +268,7 @@ function WorkspaceView({ view, children }: { view: string; children: ReactNode }
 export function WasalXApp(props: {
   initialData: DashboardData;
   initialView?: string;
+  initialTab?: string;
   user: ChatGPTUser;
 }) {
   const { t, locale, direction } = useI18n();
@@ -269,13 +294,15 @@ export function WasalXApp(props: {
 
 function TenantWasalXApp({
   initialData,
-  initialView = "overview",
+  initialView,
+  initialTab,
   user,
   role,
   inboxScope,
 }: {
   initialData: DashboardData;
   initialView?: string;
+  initialTab?: string;
   user: ChatGPTUser;
   role: TenantRole;
   inboxScope: string;
@@ -309,10 +336,19 @@ function TenantWasalXApp({
   const canReadSupport = !isPrivateDemo && can(role, "support:read");
   const canApproveSupport = can(role, "support:approve");
   const visibleNavigation = NAV.filter(([id]) => canAccessTenantView(id, role, isPrivateDemo));
-  const visibleNavigationSections = groupVisibleNavigation(visibleNavigation);
+  const places = visiblePlaces(role, isPrivateDemo);
+  const landing = landingView(role, isPrivateDemo);
+  const canReadInbox = !isPrivateDemo && can(role, "ticket:read");
+  const canAnswer = !isPrivateDemo && can(role, "ticket:write");
   const [liveData, setLiveData] = useState(initialData);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
-  const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView : "overview");
+  const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView! : landing);
+  const [sectionTab, setSectionTab] = useState<string | null>(() => validSectionTab(view, initialTab, role, isPrivateDemo));
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountHeadingRef = useRef<HTMLHeadingElement>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement>(null);
+  const [waitingCount, setWaitingCount] = useState<number | null>(null);
+  const [available, setAvailable] = useState(false);
   const tenantTheme = String(initialData.tenant.default_theme ?? "SYSTEM").toUpperCase();
   // Start from the theme last resolved for this browser (cookie seed) so light-mode users do not see a dark first paint.
   const seededTheme = useBoundaryPreferences("tenant").theme;
@@ -371,41 +407,6 @@ function TenantWasalXApp({
   const [openReviews, setOpenReviews] = useState<RecordRow[]>([]);
   const [reviewSummary, setReviewSummary] = useState<ReviewSummary | null>(null);
   const [reviewQueueAvailable, setReviewQueueAvailable] = useState<boolean | undefined>();
-  const [sidebarPinned, setSidebarPinned] = useState(false);
-  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
-  const sidebarRef = useRef<HTMLElement>(null);
-  const mobileNavigationToggleRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const desktop = window.matchMedia("(min-width: 761px)");
-    const closeOnDesktop = () => { if (desktop.matches) setMobileNavigationOpen(false); };
-    closeOnDesktop();
-    desktop.addEventListener("change", closeOnDesktop);
-    return () => desktop.removeEventListener("change", closeOnDesktop);
-  }, []);
-  useEffect(() => {
-    if (!mobileNavigationOpen || window.matchMedia("(min-width: 761px)").matches) return;
-    const sidebar = sidebarRef.current;
-    if (!sidebar) return;
-    const selector = "a[href],button:not([disabled]),summary,select:not([disabled]),input:not([disabled])";
-    const focusable = () => [...sidebar.querySelectorAll<HTMLElement>(selector)].filter(element => {
-      const closedDetails=element.closest("details:not([open])");
-      return element.getClientRects().length > 0 && (!closedDetails || element.tagName === "SUMMARY" && element.parentElement === closedDetails);
-    });
-    (sidebar.querySelector<HTMLElement>("nav [aria-current='page']") ?? focusable()[0])?.focus({ preventScroll: true });
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (event.target instanceof Element && event.target.closest(".workspace-select[open]")) return;
-        event.preventDefault(); setMobileNavigationOpen(false); requestAnimationFrame(() => mobileNavigationToggleRef.current?.focus()); return;
-      }
-      if (event.key !== "Tab") return;
-      const items = focusable(); const first = items[0]; const last = items.at(-1);
-      if (!first || !last) return;
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    sidebar.addEventListener("keydown", onKeyDown);
-    return () => sidebar.removeEventListener("keydown", onKeyDown);
-  }, [mobileNavigationOpen]);
   // Declared here so the single fetch install below can gate mutations on them.
   const shellVerified=useRef(shellValidationState==="ready");
   const accessCheck=useRef<Promise<boolean>|null>(null);
@@ -433,23 +434,6 @@ function TenantWasalXApp({
       restoreFetch();
     };
   }, [initialData.tenant.id,role,runtime,cancelWorkspacePage]);
-  useEffect(() => {
-    try {
-      if (window.sessionStorage.getItem(LOCALE_FOCUS_KEY) !== "true") return;
-      window.sessionStorage.removeItem(LOCALE_FOCUS_KEY);
-      window.requestAnimationFrame(() => {
-        applicationRootRef.current
-          ?.querySelector<HTMLElement>(".top-locale-switcher button:not([aria-pressed='true'])")
-          ?.focus({ preventScroll: true });
-      });
-    } catch { /* A blocked session preference leaves normal document focus unchanged. */ }
-  }, []);
-  useEffect(() => {
-    queueMicrotask(() => {
-      try { setSidebarPinned(window.localStorage.getItem(SIDEBAR_PIN_KEY) === "true"); }
-      catch { setSidebarPinned(false); }
-    });
-  }, []);
   const loadWorkspaces = useCallback(async (signal?: AbortSignal) => {
     if (runtime !== "CONTROL_PLANE") return true;
     const request=workspaceLoadFence.current.begin();
@@ -711,14 +695,14 @@ function TenantWasalXApp({
   const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
   const zammadState = String((liveData.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase();
   const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && zammadState === "WORKING";
-  const healthTone = zammadState && zammadState !== "WORKING" ? "danger" : coreHealthy ? "success" : "warning";
-  const environment = runtime === "FIXTURE"
-    ? { label: t("tenant.environment.previewReadOnly"), tone: "neutral" }
-    : runtime === "CONTROL_PLANE"
-      ? dashboardFreshness === "stale"
-        ? { label: t("tenant.environment.lastConfirmed"), tone: "warning" }
-        : { label: coreHealthy ? t("tenant.environment.live") : t("tenant.environment.liveAttention"), tone: healthTone }
-      : { label: t("tenant.environment.previewOffline"), tone: "neutral" };
+  // Shown beside the title only when this is not a live, healthy workspace with fresh data.
+  const environment = isPrivateDemo
+    ? { label: t("tenant.preview.title"), detail: t("tenant.preview.body"), hue: "gray" as const }
+    : runtime === "FIXTURE"
+      ? { label: t("tenant.environment.previewReadOnly"), hue: "gray" as const }
+      : dashboardFreshness === "stale"
+        ? { label: t("tenant.environment.lastConfirmed"), hue: "amber" as const }
+        : coreHealthy ? null : { label: t("tenant.environment.liveAttention"), hue: zammadState && zammadState !== "WORKING" ? "coral" as const : "amber" as const };
   const visibleViewIds = visibleNavigation.map(([id]) => id).join(",");
   const applyNavigationTarget = useCallback((nextView: string, target: NavigationTarget = {}) => {
     setSelectedConnectionId(nextView === "connections" ? safeNavigationTarget(target.connection ?? null,"connection") : null);
@@ -738,7 +722,7 @@ function TenantWasalXApp({
     window.requestAnimationFrame(() => pageHeadingRef.current?.focus({ preventScroll: true }));
   }, []);
   const navigate = (requestedView: string, target: NavigationTarget = {}, replace = false) => {
-    const nextView = visibleViewIds.split(",").includes(requestedView) ? requestedView : "overview";
+    const nextView = visibleViewIds.split(",").includes(requestedView) ? requestedView : landing;
     const viewChanged = nextView !== view;
     const normalizedTarget: NavigationTarget = {
       connection: safeNavigationTarget(target.connection ?? null,"connection") ?? undefined,
@@ -748,25 +732,31 @@ function TenantWasalXApp({
       message: target.group ? safeNavigationTarget(target.message ?? null, "message") ?? undefined : undefined,
       workspace: target.workspace === "groups" ? "groups" : canReadReview&&target.workspace==="review"?"review":undefined,
       review: canReadReview?safeNavigationTarget(target.review??null,"review")??undefined:undefined,
-      tab: nextView === "settings" && typeof target.tab === "string" && /^[a-zA-Z0-9-]+$/u.test(target.tab) ? target.tab : undefined,
+      tab: (hasSections(nextView) || nextView === "automation") && typeof target.tab === "string" && /^[a-zA-Z0-9-]+$/u.test(target.tab) ? target.tab : undefined,
     };
     if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
-    if ((viewChanged || normalizedTarget.tab !== undefined) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
+    const nextTab = validSectionTab(nextView, normalizedTarget.tab, role, isPrivateDemo);
+    if (hasSections(nextView)) normalizedTarget.tab = nextTab ?? undefined;
+    const sectionChanged = !viewChanged && nextTab !== sectionTab;
+    if ((viewChanged || sectionChanged || normalizedTarget.tab !== undefined) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     setView(nextView);
-    setMobileNavigationOpen(false);
+    setSectionTab(nextTab);
+    setAccountOpen(false);
     if (viewChanged) setQuery("");
     applyNavigationTarget(nextView, normalizedTarget);
     if (typeof window !== "undefined") {
-      window.history[replace ? "replaceState" : "pushState"]({ wasalxView: nextView }, "", navigationUrl(window.location.href, nextView, normalizedTarget));
-      if (!viewChanged && normalizedTarget.tab !== undefined) window.dispatchEvent(new Event("wasalx:settings-tab"));
-      if (viewChanged || mobileNavigationOpen) focusPageHeading();
+      window.history[replace ? "replaceState" : "pushState"]({ wasalxView: nextView }, "", navigationUrl(window.location.href, nextView, normalizedTarget, landing));
+      if (!viewChanged && (sectionChanged || normalizedTarget.tab !== undefined)) window.dispatchEvent(new Event("wasalx:settings-tab"));
+      if (viewChanged || sectionChanged || accountOpen) focusPageHeading();
     }
   };
   useLayoutEffect(() => {
     const restore = (event?: PopStateEvent) => {
-      const requested = new URL(window.location.href).searchParams.get("view") ?? "overview";
-      const next = visibleViewIds.split(",").includes(requested) ? requested : "overview";
-      if (next !== view && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) {
+      const requested = new URL(window.location.href).searchParams.get("view") ?? landing;
+      const next = visibleViewIds.split(",").includes(requested) ? requested : landing;
+      const requestedTab = validSectionTab(next, new URL(window.location.href).searchParams.get("tab"), role, isPrivateDemo);
+      const sectionChanged = Boolean(event) && next === view && requestedTab !== sectionTab;
+      if ((next !== view || sectionChanged) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) {
         window.history.pushState({ wasalxView: view }, "", navigationUrl(window.location.href, view, {
           connection: selectedConnectionId ?? undefined,
           delivery: selectedDeliveryId ?? undefined,
@@ -775,8 +765,15 @@ function TenantWasalXApp({
           message: targetGroupMessageId ?? undefined,
           workspace: view === "inbox" && inboxMode === "groups" ? "groups" : deliveryWorkspace==="review"?"review":undefined,
           review: selectedReviewId??undefined,
-        }));
+          tab: sectionTab??undefined,
+        }, landing));
         return;
+      }
+      if (event) {
+        const account = Boolean((event.state as { wasalxAccount?: boolean } | null)?.wasalxAccount);
+        setAccountOpen(account);
+        if (accountOpen && !account && next === view && !sectionChanged) window.requestAnimationFrame(() => accountTriggerRef.current?.focus({ preventScroll: true }));
+        setSectionTab(requestedTab);
       }
       const url = new URL(window.location.href);
       setView(next);
@@ -786,16 +783,16 @@ function TenantWasalXApp({
       if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
       applyNavigationTarget(next, normalizedTarget);
       const invalidTarget=Object.entries(rawTarget).some(([key,value])=>value!==null&&!normalizedTarget[key as keyof NavigationTarget]);
-      const nextUrl = navigationUrl(window.location.href, next, normalizedTarget);
+      const nextUrl = navigationUrl(window.location.href, next, { ...normalizedTarget, tab: requestedTab ?? (next === "automation" ? url.searchParams.get("tab") : null) ?? undefined }, landing);
       if (requested !== next || invalidTarget || nextUrl.search !== url.search) {
         window.history.replaceState({ wasalxView: next }, "", nextUrl);
       }
-      if (event && next !== view) focusPageHeading();
+      if (event && (next !== view || sectionChanged)) focusPageHeading();
     };
     restore();
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [applyNavigationTarget, canReadReview, deliveryWorkspace, focusPageHeading, selectedConnectionId, selectedDeliveryId, selectedReviewId, t, targetTicketNumber, targetGroupId, targetGroupMessageId, inboxMode, view, visibleViewIds]);
+  }, [accountOpen, applyNavigationTarget, canReadReview, deliveryWorkspace, focusPageHeading, selectedConnectionId, selectedDeliveryId, selectedReviewId, t, targetTicketNumber, targetGroupId, targetGroupMessageId, inboxMode, isPrivateDemo, landing, role, sectionTab, view, visibleViewIds]);
   const mutationHeaders = useMemo(() => ({
     "content-type": "application/json",
     ...(user.csrfToken ? { "x-wasalx-csrf": user.csrfToken } : {}),
@@ -807,6 +804,49 @@ function TenantWasalXApp({
     if (!response.ok) throw Object.assign(new Error(t("teamsAdmin.failed")), { status: response.status, code: result.code });
     return result as T;
   }, [mutationHeaders, t]);
+  const loadWaiting = useCallback(async (signal?: AbortSignal) => {
+    if (!canReadInbox) return;
+    try {
+      const summary = await executeWorkspace<Partial<WaitingSummary>>("WAITING_SUMMARY", {}, signal);
+      const waiting = summary.totals?.waiting;
+      if (!signal?.aborted) setWaitingCount(typeof waiting === "number" && waiting > 0 ? waiting : null);
+    } catch (problem) {
+      if (!isAbortError(problem)) setWaitingCount(null);
+    }
+  }, [canReadInbox, executeWorkspace]);
+  // The avatar shows the person's availability; the account page changes it through the same executor.
+  const executeAvailability = useCallback<WorkspaceExecutor>(async <T,>(operation: string, input: Record<string, unknown>, signal?: AbortSignal) => {
+    const result = await executeWorkspace<T & { available?: unknown }>(operation, input, signal);
+    if (typeof result.available === "boolean") setAvailable(result.available);
+    return result;
+  }, [executeWorkspace]);
+  useEffect(() => {
+    if (shellValidationState !== "ready" || expiredSessionReturnTo !== null || signingOut) return;
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void loadWaiting(controller.signal);
+      if (canAnswer) void executeAvailability("AVAILABILITY_SHOW", {}, controller.signal).catch(() => undefined);
+    });
+    return () => controller.abort();
+  }, [canAnswer, executeAvailability, expiredSessionReturnTo, loadWaiting, shellValidationState, signingOut]);
+  useVisibleRefresh((signal) => loadWaiting(signal), canReadInbox && !signingOut && expiredSessionReturnTo === null);
+  useEffect(() => {
+    // The account page is one step of the tab's history, so Back closes it and a language reload keeps it open.
+    queueMicrotask(() => {
+      if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) setAccountOpen(true);
+    });
+  }, []);
+  const openAccount = () => {
+    if (accountOpen) return;
+    window.history.pushState({ ...window.history.state, wasalxView: view, wasalxAccount: true }, "", window.location.href);
+    setAccountOpen(true);
+    window.requestAnimationFrame(() => accountHeadingRef.current?.focus({ preventScroll: true }));
+  };
+  const closeAccount = () => {
+    if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) window.history.back();
+    else setAccountOpen(false);
+  };
   const [supportTeamCount, setSupportTeamCount] = useState<{ scope: string; count: number; hasMore: boolean } | null>(null);
   const reportSupportTeamCount = useCallback((summary: { count: number; hasMore: boolean } | null) => {
     setSupportTeamCount(summary === null ? null : { scope: inboxScope, ...summary });
@@ -919,11 +959,6 @@ function TenantWasalXApp({
     setTheme(next);
     rememberBoundaryTheme("tenant",next);
   };
-  const toggleSidebarPin = () => setSidebarPinned((current) => {
-    const next = !current;
-    try { window.localStorage.setItem(SIDEBAR_PIN_KEY, String(next)); } catch { /* A blocked layout preference remains session-local. */ }
-    return next;
-  });
   const switchWorkspace = (tenantId: string) => {
     if (!workspacePage || !workspaceLoadFence.current.isCurrent(workspacePage.request) || !shellVerified.current ||
       accessCheck.current || leavingConfirmed.current || !workspaces.some(workspace => workspace.id === tenantId && !workspace.current)) return;
@@ -985,7 +1020,6 @@ function TenantWasalXApp({
       if (
         connectionModal ||
         selectedConnectionId !== null ||
-        mobileNavigationOpen ||
         hasOpenModalDialog(document)
       ) {
         return;
@@ -995,11 +1029,21 @@ function TenantWasalXApp({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [canOpenQuickJump, connectionModal, mobileNavigationOpen, quickJumpOpen, selectedConnectionId]);
+  }, [canOpenQuickJump, connectionModal, quickJumpOpen, selectedConnectionId]);
 
+  const place = placeOf(view);
+  const placeViews = places.find((item) => item.id === place)?.views ?? [];
+  const settingsSection = settingsSectionOf(view, sectionTab, role, isPrivateDemo);
+  // On phones Settings opens as a list; choosing a section adds its tab to the address.
+  const settingsRoot = view === "settings" && sectionTab === null;
+  const settingsTab: SettingsTab = view === "settings" && sectionTab ? sectionTab as SettingsTab : isPrivateDemo ? "privacy" : "general";
   const title = TENANT_VIEW_TITLES[view] ?? TENANT_VIEW_TITLES.overview!;
-  const localizedTitle = [t(title[0]), t(title[1])] as const;
-  const pageTitle = localizedTitle[0];
+  const sectionTitle = place === "settings" ? t(`shell.settings.${settingsSection}`) : t(title[0]);
+  // A view outside the person's places (opened by link) is named by itself, not by a place they do not have.
+  const heading = place === "settings" || !placeViews.includes(view as TenantViewId)
+    ? sectionTitle
+    : t(`shell.place.${place}`);
+  const pageTitle = accountOpen ? t("shell.account") : sectionTitle;
   const documentTitle = expiredSessionReturnTo ? t("tenant.session.expiredTitle") : pageTitle;
   useEffect(() => {
     document.title = `${documentTitle} · WasalX`;
@@ -1007,39 +1051,8 @@ function TenantWasalXApp({
   if (expiredSessionReturnTo) {
     return <SessionExpired returnTo={expiredSessionReturnTo} theme={theme} />;
   }
-  return (
-    <>
-      <div
-        ref={applicationRootRef}
-        className={theme === "dark" ? "theme-dark" : "theme-light"}
-        data-application-ready={
-          shellHydrated && shellValidationState === "ready" ? "true" : "false"
-        }
-        data-shell-validation={shellValidationState}
-        data-locale={locale}
-        lang={locale}
-        dir={direction}
-      >
-      <a className="skip-link" href="#main-content">{t("tenant.accessibility.skipToContent")}</a>
-      {runtime==="CONTROL_PLANE"&&shellValidationState!=="ready"?<div className="shell-validation-mask" role={shellValidationState==="failed"?"alert":"status"} aria-live="polite">
-        <div><span aria-hidden="true" className="brand-mark">W</span><b>{t(shellValidationState==="failed"?"tenant.workspace.verificationFailed":"tenant.workspace.verifyingAccess")}</b>{shellValidationState==="failed"?<><button ref={shellRetryRef} type="button" className="button primary" onClick={()=>void verifyWorkspaces()}>{t("common.actions.retry")}</button><a className="button secondary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a></>:null}</div>
-      </div>:null}
-      <div className="app-shell" inert={shellValidationState!=="ready"||undefined} aria-hidden={shellValidationState!=="ready"||undefined} data-sidebar-pinned={sidebarPinned} data-mobile-navigation-open={mobileNavigationOpen}>
-        <aside ref={sidebarRef} className="sidebar" role={mobileNavigationOpen?"dialog":undefined} aria-modal={mobileNavigationOpen||undefined} aria-label={mobileNavigationOpen?t("tenant.navigation.primary"):undefined}>
-          <div className="brand">
-            <span className="brand-mark">W</span>
-            <span className="brand-name">WasalX</span>
-            <button
-              type="button"
-              className="sidebar-pin"
-              aria-label={t(sidebarPinned ? "tenant.sidebar.unpin" : "tenant.sidebar.pin")}
-              aria-pressed={sidebarPinned}
-              title={t(sidebarPinned ? "tenant.sidebar.unpin" : "tenant.sidebar.pin")}
-              onClick={toggleSidebarPin}
-            >
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6l-1 5 3 3v2H7v-2l3-3-1-5M12 13v8" /></svg>
-            </button>
-          </div>
+  const SetupScreen = isSetupScreen(settingsTab) ? SETUP_SCREENS[settingsTab] : null;
+  const workspaceSwitcher = (
           <div className="workspace-switcher" role="group" tabIndex={-1} aria-label={t("tenant.workspace.currentIsolated")} title={String(liveData.tenant.name)}>
             <span className="workspace-avatar" aria-hidden="true">{workspaceInitials}</span>
             <span className="workspace-identity">
@@ -1074,150 +1087,101 @@ function TenantWasalXApp({
               </details>
             ) : workspaceLoadState==="ready"?<span className="tag">{t("tenant.workspace.isolated")}</span>:null}
           </div>
-          <button
-            ref={mobileNavigationToggleRef}
-            className="mobile-navigation-toggle"
-            type="button"
-            aria-expanded={mobileNavigationOpen}
-            aria-controls="primary-navigation"
-            onClick={() => setMobileNavigationOpen((current) => !current)}
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-            <span>{t(mobileNavigationOpen ? "tenant.sidebar.closeNavigation" : "tenant.sidebar.openNavigation")}</span>
-          </button>
-          <nav id="primary-navigation" aria-label={t("tenant.navigation.primary")}>
-            {visibleNavigationSections.map((section) => {
-              const headingId = `primary-navigation-section-${section.id}`;
-              return (
-                <div
-                  key={section.id}
-                  className="sidebar-group"
-                  role="group"
-                  aria-labelledby={headingId}
-                >
-                  <span id={headingId} className="sidebar-group-heading">
-                    {t(section.labelKey)}
-                  </span>
-                  <div className="sidebar-group-items">
-                    {section.items.map(([id, key, icon]) => (
-                      <a
-                        key={id}
-                        href={id === "overview" ? "/app" : `/app?view=${encodeURIComponent(id)}`}
-                        onClick={(event) => {
-                          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                          event.preventDefault();
-                          navigate(id);
-                        }}
-                        className={view === id ? "active" : ""}
-                        aria-current={view === id ? "page" : undefined}
-                        aria-label={id === "connections" && connectionActionCount
-                          ? t(`tenant.navigation.connectionsNeedAction.${pluralCategory(locale, connectionActionCount)}`, { count: formatNumber(connectionActionCount, locale) })
-                          : t(key)}
-                        title={t(key)}
-                      >
-                        <span className="nav-icon"><MarketingIcon name={icon} /></span>
-                        <span className="nav-label">{t(key)}</span>
-                        {id === "connections" && connectionActionCount ? (
-                          <>{" "}<em>{formatNumber(connectionActionCount, locale)}</em></>
-                        ) : null}
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </nav>
-          <div className="sidebar-bottom">
-          <div className="system-health">
-            <span className={`pulse ${healthTone}`} />
-            <span>
-              <b>{coreHealthy ? t("tenant.health.coreOperational") : t("tenant.health.coreAttention")}</b>
-              <small>
-                {zammadState !== "WORKING"
-                  ? t("tenant.notifications.caseAttentionBody")
-                  : connectionActionCount
-                    ? t(
-                        connectionActionCount === 1
-                          ? "tenant.overview.requireAction.one"
-                          : "tenant.overview.requireAction",
-                        { count: formatNumber(connectionActionCount, locale) },
-                      )
-                    : coreHealthy
-                      ? t("tenant.health.allServicesReady")
-                      : t("tenant.health.reviewSystemHealth")}
-              </small>
-            </span>
-          </div>
-            <div className="profile" role="group" aria-label={t("tenant.profile.signedIn")}>
-              <span className="avatar">{userInitials}</span>
-              <span>
-                <b dir="auto" title={user.displayName}>{user.displayName}</b>
-                <small>{t(`tenant.role.${role}`)}</small>
-              </span>
-              <button className="profile-logout text-button" type="button" aria-label={t("tenant.profile.signOut")} title={t("tenant.profile.signOut")} disabled={signingOut} onClick={() => void signOut()}><svg className="profile-logout-mark" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9" /></svg><span className="profile-logout-label">{t("tenant.profile.signOut")}</span></button>
-            </div>
-          </div>
-        </aside>
-
-        <main id="main-content" tabIndex={-1} inert={mobileNavigationOpen||undefined}>
-          <header className="topbar">
-            <button className="breadcrumb" onClick={() => navigate("overview")}>
-              <bdi>{String(liveData.tenant.name)}</bdi> <span>/</span> {localizedTitle[0]}
+  );
+  return (
+    <>
+      <div
+        ref={applicationRootRef}
+        className={theme === "dark" ? "theme-dark" : "theme-light"}
+        data-application-ready={
+          shellHydrated && shellValidationState === "ready" ? "true" : "false"
+        }
+        data-shell-validation={shellValidationState}
+        data-locale={locale}
+        lang={locale}
+        dir={direction}
+      >
+      <a className="skip-link" href="#main-content">{t("tenant.accessibility.skipToContent")}</a>
+      {runtime==="CONTROL_PLANE"&&shellValidationState!=="ready"?<div className="shell-validation-mask" role={shellValidationState==="failed"?"alert":"status"} aria-live="polite">
+        <div><span aria-hidden="true" className="brand-mark">W</span><b>{t(shellValidationState==="failed"?"tenant.workspace.verificationFailed":"tenant.workspace.verifyingAccess")}</b>{shellValidationState==="failed"?<><button ref={shellRetryRef} type="button" className="button primary" onClick={()=>void verifyWorkspaces()}>{t("common.actions.retry")}</button><a className="button secondary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a></>:null}</div>
+      </div>:null}
+      <div className={`app-shell ${styles.shell}`} inert={shellValidationState!=="ready"||undefined} aria-hidden={shellValidationState!=="ready"||undefined} data-place={accountOpen ? "account" : place} data-settings={!accountOpen && place === "settings" ? (settingsRoot ? "list" : "section") : undefined}>
+        <div className={styles.rail}>
+          <span className={styles.logo} role="img" aria-label="WasalX">W</span>
+          <PlacesNavigation places={places} current={places.some(item => item.id === place) ? place : null} navigate={navigate}
+            counts={{ inbox: waitingCount ?? 0, home: role === "agent" ? 0 : attentionCount(dashboardData, canReadReview), channels: connectionActionCount }} />
+          <div className={styles.tools}>
+            <button
+              type="button"
+              className={quickJumpTriggerStyles.trigger}
+              aria-label={t("shell.search")}
+              title={t("shell.search")}
+              aria-haspopup="dialog"
+              aria-expanded={quickJumpOpen && canOpenQuickJump}
+              aria-keyshortcuts="Control+K Meta+K"
+              disabled={!canOpenQuickJump}
+              onClick={() => {
+                if (!canOpenQuickJump) return;
+                setQuickJumpOpen(true);
+              }}
+            >
+              <MarketingIcon name="search" />
             </button>
-            <div className="top-actions">
-              <button
-                type="button"
-                className={quickJumpTriggerStyles.trigger}
-                aria-haspopup="dialog"
-                aria-expanded={quickJumpOpen && canOpenQuickJump}
-                aria-keyshortcuts="Control+K Meta+K"
-                disabled={!canOpenQuickJump}
-                onClick={() => {
-                  if (!canOpenQuickJump) return;
-                  setQuickJumpOpen(true);
-                }}
-              >
-                <MarketingIcon name="search" />
-                <span className={quickJumpTriggerStyles.label}>{t("tenant.quickJump.trigger")}</span>
-                <kbd className={quickJumpTriggerStyles.shortcut} data-shortcut={t("common.shortcut.search")} aria-hidden="true" />
-              </button>
-              <div onClickCapture={() => {
-                try { window.sessionStorage.setItem(LOCALE_FOCUS_KEY, "true"); }
-                catch { /* The language change still works when session storage is blocked. */ }
-              }}>
-                <LocaleSwitcher className="top-locale-switcher" locale={locale} label={t("common.locale.label")} errorMessage={t("common.errors.generic")} />
-              </div>
-              <button
-                className="icon-button theme-control"
-                aria-label={theme === "dark" ? t("tenant.theme.switchLight") : t("tenant.theme.switchDark")}
-                onClick={toggleTheme}
-              >
-                <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
-              </button>
-              <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
-            </div>
-          </header>
+            <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
+            <button ref={accountTriggerRef} type="button" className={styles.account} aria-label={t("shell.account")} title={t("shell.account")}
+              aria-current={accountOpen ? "page" : undefined} onClick={openAccount}>
+              <Avatar initials={userInitials} name={user.displayName} />
+              {available ? <i aria-hidden="true" /> : null}
+            </button>
+          </div>
+        </div>
 
-          <section className="content">
-            <div className="page-heading">
-              <div>
-                <h1 ref={pageHeadingRef} tabIndex={-1}>{localizedTitle[0]}</h1>
-                <p>{localizedTitle[1]}</p>
+        <main id="main-content" className={styles.main} tabIndex={-1}>
+          {accountOpen ? (
+            <section className={styles.accountPage} aria-labelledby="account-title">
+              <div className={styles.heading}>
+                <button type="button" className={styles.back} aria-label={t("shell.back")} title={t("shell.back")} onClick={closeAccount}><MarketingIcon name="chevronstart" /></button>
+                <h1 id="account-title" ref={accountHeadingRef} tabIndex={-1}>{t("shell.account")}</h1>
               </div>
-              <span className={`environment ${environment.tone}`}>
-                <i /> {environment.label}
-              </span>
+              <Suspense fallback={<SectionLoading />}>
+                <AccountPanel
+                  person={{ name: user.displayName, email: user.email, role: t(`tenant.role.${role}`), initials: userInitials }}
+                  workspace={workspaceSwitcher}
+                  language={<LanguageControl ready={shellValidationState === "ready"} />}
+                  theme={theme}
+                  onThemeChange={toggleTheme}
+                  availability={canAnswer ? executeAvailability : undefined}
+                  signingOut={signingOut}
+                  onSignOut={() => void signOut()}
+                />
+              </Suspense>
+            </section>
+          ) : null}
+          {/* The open screen stays mounted under the account page, so nothing typed in it is lost. */}
+          <div className={styles.page} hidden={accountOpen}>
+            <div className={`page-heading ${styles.heading}`}>
+              {place === "settings" ? (
+                <button type="button" className={styles.back} aria-label={t("shell.back")} title={t("shell.back")} onClick={() => navigate("settings")}><MarketingIcon name="chevronstart" /></button>
+              ) : null}
+              <h1 ref={pageHeadingRef} tabIndex={-1}>
+                {settingsRoot ? <><span className={styles.wideTitle}>{heading}</span><span className={styles.phoneTitle}>{t("shell.place.settings")}</span></> : heading}
+              </h1>
+              {environment ? (
+                <span className={styles.environment} title={environment.detail}>
+                  <Tag filled hue={environment.hue}>{environment.label}</Tag>
+                  {environment.detail ? <span className="wx-visually-hidden">{environment.detail}</span> : null}
+                </span>
+              ) : null}
+              <div id={PAGE_ACTIONS_ID} className={styles.actions} />
             </div>
-            {runtime === "CONTROL_PLANE" && dashboardFreshness === "stale" ? <div className="connection-detail-alert connection-detail-alert-warning dashboard-refresh-alert" role="status"><span aria-hidden="true">!</span><p>{t("tenant.data.refreshFailed")}</p><button type="button" className="button small" onClick={() => void loadDashboard()}>{t("common.actions.retry")}</button></div> : null}
-            {isPrivateDemo ? (
-              <div className="demo-boundary" role="status">
-                <span aria-hidden="true">◇</span>
-                <p>
-                  <b>{t("tenant.preview.title")}</b>
-                  <small>{t("tenant.preview.body")}</small>
-                </p>
-              </div>
+            {place === "settings" ? (
+              <SettingsNavigation groups={visibleSettingsGroups(role, isPrivateDemo)} current={settingsSection} navigate={navigate}
+                account={<button type="button" className={styles.person} onClick={openAccount}><Avatar initials={userInitials} name={user.displayName} /><bdi>{user.displayName}</bdi><span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span></button>} />
+            ) : placeViews.length > 1 && placeViews.includes(view as TenantViewId) ? (
+              <SectionTabs views={placeViews} current={view} navigate={navigate} />
             ) : null}
+          <section className={`content ${styles.content}`} aria-label={place === "home" || place === "channels" || place === "automation" ? t(`shell.view.${view as SectionViewId}`) : undefined}>
+            {runtime === "CONTROL_PLANE" && dashboardFreshness === "stale" ? <div className="connection-detail-alert connection-detail-alert-warning dashboard-refresh-alert" role="status"><span aria-hidden="true">!</span><p>{t("tenant.data.refreshFailed")}</p><button type="button" className="button small" onClick={() => void loadDashboard()}>{t("common.actions.retry")}</button></div> : null}
             {view === "overview" && (
               <WorkspaceView view={view}>
                 <HomeOverview
@@ -1248,6 +1212,16 @@ function TenantWasalXApp({
                     canExport={can(role, "billing:export")}
                   />
                 )}
+              </WorkspaceView>
+            )}
+            {view === "reports" && !isPrivateDemo && (
+              <WorkspaceView view={view}>
+                <Reports key={inboxScope} execute={executeWorkspace} />
+              </WorkspaceView>
+            )}
+            {view === "library" && (
+              <WorkspaceView view={view}>
+                <AutomationLibrary key={String(liveData.tenant.id)} canWrite={canConfigure} connections={assignableConnections} rules={liveData.rules} open={navigate} />
               </WorkspaceView>
             )}
             {view === "groups" && (
@@ -1382,6 +1356,7 @@ function TenantWasalXApp({
             {view === "team" && canReadTeam && (
               <WorkspaceView view={view}>
               <TeamAccess
+                key={settingsSection}
                 role={role}
                 currentUserId={user.userId}
                 canManage={canManageTeam}
@@ -1410,7 +1385,12 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
-            {view === "settings" && canReadSettings && (
+            {view === "settings" && SetupScreen && (
+              <WorkspaceView view={view}>
+                <SetupScreen key={`${inboxScope}:${settingsTab}`} execute={executeWorkspace} recoveryScope={inboxRecoveryScope} />
+              </WorkspaceView>
+            )}
+            {view === "settings" && canReadSettings && !SetupScreen && (
               <WorkspaceView view={view}>
               <Settings key={inboxScope} recoveryScope={inboxRecoveryScope}
                 editable={canWriteSettings}
@@ -1425,9 +1405,10 @@ function TenantWasalXApp({
               </WorkspaceView>
             )}
           </section>
+          </div>
         </main>
         {toast && (
-          <div className={`toast ${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"} aria-live={toast.tone === "error" ? "assertive" : "polite"}>
+          <div className={`toast ${styles.toast} ${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"} aria-live={toast.tone === "error" ? "assertive" : "polite"}>
             <span aria-hidden="true">{toast.tone === "error" ? "!" : "✓"}</span>
             <p>{toast.message}</p>
             {toast.retry ? <button className="toast-action" onClick={toast.retry}>{t("tenant.actions.retrySameRequest")}</button> : null}
