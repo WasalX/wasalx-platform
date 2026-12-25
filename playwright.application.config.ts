@@ -61,6 +61,8 @@ const tenantSpecs = [
   // An admin has every right these specs need; the owner jobs already carry the longest list.
   ...(role === "tenant_owner" ? [] : ["workspace-setup.spec.ts", "message-templates.spec.ts"]),
   ...(["tenant_admin", "auditor"].includes(role) ? ["billing.spec.ts"] : []),
+  // Role-independent; the agent job has the spare time that the owner shards lack.
+  ...(role === "agent" ? ["public-pages.spec.ts"] : []),
   ...(["tenant_admin", "agent"].includes(role) ? ["accessibility.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",

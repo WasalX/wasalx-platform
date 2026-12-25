@@ -245,5 +245,6 @@
   {"file": "0244_product_releases.sql", "sha256": "235b307ec9b4ccae95e480450c65732432eebdcbb3209abab100368aca9bc50b", "destructive": false},
   {"file": "0245_api_keys.sql", "sha256": "28e7f49ee8a2393a55cec9afdb18eae1c0fc557f48403b09c4f79b546a91fc83", "destructive": false},
   {"file": "0246_outgoing_webhooks.sql", "sha256": "5a9604e539f214f867433e2210cf787b39f8f06a28c2c7dd6e2ec80cbd3cca36", "destructive": false},
-  {"file": "0247_case_timeline_index.sql", "sha256": "eb0ea725b166a7a0bd59fec2b4f0792c5316447172229c200dc44f12eef766af", "destructive": false}
+  {"file": "0247_case_timeline_index.sql", "sha256": "eb0ea725b166a7a0bd59fec2b4f0792c5316447172229c200dc44f12eef766af", "destructive": false},
+  {"file": "0248_public_pages.sql", "sha256": "0085b2a3e4a2c402ecc53180c9fc0679d33b938bd7b8942b33e279a89a243d6b", "destructive": false}
 ]

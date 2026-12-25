@@ -16,6 +16,14 @@
       "types": "./dist/billing.d.ts",
       "default": "./dist/billing.js"
     },
+    "./access-request": {
+      "types": "./dist/access-request.d.ts",
+      "default": "./dist/access-request.js"
+    },
+    "./public-site": {
+      "types": "./dist/public-site.d.ts",
+      "default": "./dist/public-site.js"
+    },
     "./list-page": {
       "types": "./dist/list-page.d.ts",
       "default": "./dist/list-page.js"

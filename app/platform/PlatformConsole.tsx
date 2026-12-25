@@ -365,6 +365,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               {id === "support" ? <><span className={styles.wideLabel}>{t("operator.support.title")}</span><span className={styles.phoneLabel}>{t(label)}</span></> : t(label)}
             </a>
           ))}
+          {can("workspaces:manage") ? <a href="/platform/access-requests"><MarketingIcon name="email" />{t("operator.navigation.requests")}</a> : null}
+          {can("settings:manage") ? <a href="/platform/public-site"><MarketingIcon name="globe" />{t("operator.navigation.publicSite")}</a> : null}
         </nav>
       </aside>
       <AccountMenu

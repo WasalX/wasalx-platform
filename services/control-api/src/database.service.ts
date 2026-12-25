@@ -1,3 +1,4 @@
+import type { AccessRequestInput } from "@wasalx/core/access-request";
 import { ConflictException, Injectable, NotFoundException, OnModuleDestroy } from "@nestjs/common";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { metaDirectIdentityChangeEvidence,metaDirectTransitionEvidence } from "@wasalx/core/meta-direct-identity";
@@ -36,6 +37,10 @@ export class DatabaseService implements OnModuleDestroy {
     const result=await this.pool.query<{result:{state:string;reason?:string;receivedAt?:string;refusalPolicyUrl?:string|null}}>("SELECT app.meta_deletion_receipt_status($1) AS result",[locator]);
     return result.rows[0]?.result??{state:"UNAVAILABLE"};
   }
+  async submitAccessRequest(input:AccessRequestInput){await this.pool.query("SELECT app.submit_access_request($1,$2,$3,$4,$5,$6)",[input.fullName,input.email,input.organization,input.teamSize,input.message,input.locale])}
+  async purgeAccessRequests(){await this.pool.query("SELECT app.purge_access_requests()")}
+  async publicSite(){return(await this.pool.query<{site:Record<string,unknown>}>("SELECT app.public_site() AS site")).rows[0]!.site}
+  async publicMessagingState(){return(await this.pool.query<{state:string}>("SELECT app.public_messaging_state() AS state")).rows[0]?.state??"unknown"}
   async rows<T extends QueryResultRow>(tenantId:string,sql:string,values:unknown[]=[]){return this.withTenant(tenantId,async(client)=>(await client.query<T>(sql,values)).rows)}
   async resolveApiKey(digest:string){const result=await this.pool.query<{tenant_id:string;api_key_id:string;scopes:string[];touch_due:boolean}>("SELECT * FROM app.resolve_api_key($1)",[digest]);return result.rows[0]??null}
   async acceptTenantInvitation(input:{tokenHash:string;oidcSubject:string;email:string;displayName:string}){

@@ -76,6 +76,7 @@ export const unitFiles = [
   "tests/handoff-articles.test.mjs",
   "tests/meta-cost-dev-driver.test.mjs",
   "tests/meta-deletion-journey.test.mjs",
+  "tests/public-pages.test.ts",
   "tests/meta-open-window.test.mjs",
   "tests/meta-terminal.test.mjs",
   "tests/meta-transition-dev-driver.test.mjs",
