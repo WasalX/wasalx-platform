@@ -120,9 +120,9 @@ export async function verifyPortalForcedColors(
   const primary = page.getByRole("navigation", { name: "Primary navigation" });
   const inbox = primary.getByRole("link", { name: "Inbox", exact: true });
   const home = primary.getByRole("link", { name: /^Home(?:, \d+ needs? attention)?$/u });
-  const tabs = page.getByRole("navigation", { name: "Conversation workspace" });
+  const tabs = page.getByRole("group", { name: "Show", exact: true });
   const selected = tabs.getByRole("button", { pressed: true });
-  const unselected = tabs.getByRole("button", { pressed: false });
+  const unselected = tabs.getByRole("button", { pressed: false }).first();
   await expect(inbox).toHaveAttribute("aria-current", "page");
   for (const [active, inactive] of [
     [inbox, home],

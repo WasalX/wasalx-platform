@@ -320,4 +320,11 @@ button.rowTitle::after {
     background: Highlight;
     color: HighlightText;
   }
+  .segmented button[aria-pressed="true"] span {
+    color: HighlightText;
+  }
+  .segmented button[aria-pressed="true"]:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -4px;
+  }
 }

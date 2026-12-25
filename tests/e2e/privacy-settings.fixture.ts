@@ -115,6 +115,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       await expect(
         panel.getByRole("heading", {
           name: t("tenant.privacy.requests.title"),
+          exact: true,
         }),
       ).toBeVisible();
       await expect(
@@ -243,6 +244,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
               name: t("tenant.privacy.action.close"),
               exact: true,
             })
+            .filter({ hasText: t("tenant.privacy.action.close") })
             .click();
 
           const download = page.waitForResponse(
