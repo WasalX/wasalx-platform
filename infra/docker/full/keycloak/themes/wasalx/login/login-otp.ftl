@@ -34,16 +34,15 @@
         <@buttons.button id="kc-login" name="login" label="doContinue" />
       </@buttons.actionGroup>
     </form>
-<#-- The output format wraps the script, because the formatter indents code directly inside it again on every run. -->
     <#outputformat "JavaScript">
       <script>
         function toggleOTP(index, value) {
-          // select the clicked OTP credential
-          document.getElementById("selectedCredentialId").value = value;
-          // remove selected class from all OTP credentials
-          Array.from(document.getElementsByClassName(${properties.kcLoginOTPListSelectedClass!?c})).map(i => i.classList.remove(${properties.kcLoginOTPListSelectedClass!?c}));
-          // add selected class to the clicked OTP credential
-          document.getElementById("kc-otp-credential-" + index).classList.add(${properties.kcLoginOTPListSelectedClass!?c});
+            // select the clicked OTP credential
+            document.getElementById("selectedCredentialId").value = value;
+            // remove selected class from all OTP credentials
+            Array.from(document.getElementsByClassName(${properties.kcLoginOTPListSelectedClass!?c})).map(i => i.classList.remove(${properties.kcLoginOTPListSelectedClass!?c}));
+            // add selected class to the clicked OTP credential
+            document.getElementById("kc-otp-credential-" + index).classList.add(${properties.kcLoginOTPListSelectedClass!?c});
         }
       </script>
     </#outputformat>
