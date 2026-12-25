@@ -1,7 +1,7 @@
 import type { AuditFilter, AuditPerson } from "./audit-filter.ts";
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
 import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
-import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
+import { LISTED_PROBLEMS, dashboardCovers, scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import type { AlertPreference, StoredAlertPage } from "./notifications.ts";
 import type { ProductRelease } from "../packages/core/src/product-release.ts";
@@ -239,17 +239,19 @@ export async function getDashboardData(scope: DashboardScope = "full") {
     session.role === "tenant_admin" ||
     session.role === "supervisor" ||
     session.role === "auditor";
+  const listsNeeded = dashboardCovers(scope, "lists");
   // Home shows recent activity only to people who cannot read conversations.
-  const auditNeeded = scope === "full" || (scope === "home" && !can(session.role, "ticket:read"));
+  const auditNeeded = listsNeeded || (scope === "home" && !can(session.role, "ticket:read"));
   const [connections, groups, ruleSets, deliveries, audit, health, workspace] = await Promise.all([
     callList<Row>(session, "/v1/connections"),
     scope === "shell"
       ? Promise.resolve([])
       : call<Row[]>(session, "/v1/groups?limit=200"),
-    scope === "full"
+    listsNeeded
       ? callList<Row>(session, "/v1/rule-sets?state=ACTIVE")
       : Promise.resolve([]),
-    call<Row[]>(session, "/v1/deliveries"),
+    // Health counts the problems; only those listed one by one are read.
+    call<Row[]>(session, scope === "full" ? "/v1/deliveries" : `/v1/deliveries?attention=true&limit=${LISTED_PROBLEMS}`),
     auditAllowed && auditNeeded
       ? call<Row[]>(session, "/v1/audit-events?routine=exclude")
       : Promise.resolve([]),

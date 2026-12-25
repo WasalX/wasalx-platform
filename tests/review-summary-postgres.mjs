@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DeliveriesController } from "../services/control-api/dist/deliveries.controller.js";
 import { TenantHealthController } from "../services/control-api/dist/tenant-health.controller.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -64,7 +65,8 @@ export async function verifyReviewSummary(f, review, database) {
       `SELECT count(*)::int AS total,
             count(*) FILTER (WHERE state IN ('SENT','DELIVERED','READ'))::int AS successful,
             count(*) FILTER (WHERE state = 'FAILED_TERMINAL')::int AS terminal,
-            count(*) FILTER (WHERE state = 'OUTCOME_UNKNOWN')::int AS outcome_unknown
+            count(*) FILTER (WHERE state = 'OUTCOME_UNKNOWN')::int AS outcome_unknown,
+            count(*) FILTER (WHERE state IN ('FAILED_RETRYABLE','FAILED_TERMINAL','OUTCOME_UNKNOWN'))::int AS attention
        FROM delivery_outbox WHERE tenant_id = $1`,
       [f.tenantId],
     )
@@ -81,5 +83,23 @@ export async function verifyReviewSummary(f, review, database) {
     [empty.total, empty.success_rate, empty.queue_age_seconds],
     [0, null, 0],
     "a workspace without deliveries has no rate or queue age",
+  );
+
+  // Pages list the newest problems and count the rest from health, so both must mean the same deliveries.
+  const list = new DeliveriesController(database, null, null);
+  const every = await list.list(f.request, undefined, "200");
+  assert.ok(every.length < 200, "the fixture fits on one page");
+  const problems = await list.list(f.request, undefined, "200", "true");
+  assert.equal(problems.length, states.attention);
+  assert.deepEqual(
+    problems,
+    every.filter((row) => /^FAILED_|^OUTCOME_UNKNOWN$/u.test(row.state)),
+  );
+  const newest = await list.list(f.request, undefined, "2", "true");
+  assert.deepEqual(newest, problems.slice(0, 2));
+  assert.deepEqual(await list.list(otherTenant, undefined, "5", "true"), []);
+  assert.throws(
+    () => list.list(f.request, undefined, "5", "no"),
+    /Delivery filter is invalid/u,
   );
 }

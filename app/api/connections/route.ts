@@ -10,7 +10,7 @@ import {
 export async function GET(request: Request) {
   try {
     await authenticatePortalRequest(request, "connection:read");
-    const data = await getDashboardData();
+    const data = await getDashboardData("shell");
     return NextResponse.json({ data: data.connections });
   } catch (error) {
     return authErrorResponse(error);
