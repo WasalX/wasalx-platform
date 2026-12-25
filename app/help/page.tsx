@@ -35,9 +35,7 @@ export default async function HelpPage() {
         <h2 id="help-more">{t("public.help.more")}</h2>
         <p>{t("public.help.moreDetail")}</p>
         <p className={styles.links}>
-          <a href={`mailto:${email}`}>
-            {t("public.help.contact")}
-          </a>
+          <a href={`mailto:${email}`}>{t("public.help.contact")}</a>
           <Link href="/status">{t("public.navigation.status")}</Link>
           <Link href="/request-access">
             {t("public.navigation.requestAccess")}
