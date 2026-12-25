@@ -9,7 +9,7 @@ import { formatNumber } from "../lib/i18n/format.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
-import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
 async function assertMobileAssignment(page, locale) {
@@ -21,7 +21,7 @@ async function assertMobileAssignment(page, locale) {
   for (const name of ["details.owner", "details.team", "details.status"]) {
     const control = details.getByRole("combobox", { name: t(name), exact: true });
     await expect(control).toBeEnabled();
-    const box = await control.boundingBox();
+    const box = await readyBoundingBox(control);
     assert.ok(box.x >= 0 && box.x + box.width <= 391, `${locale}: ${name} must fit the phone`);
     assert.ok(box.y >= bottom - 1, `${locale}: mobile assignment controls must stack`);
     bottom = box.y + box.height;
