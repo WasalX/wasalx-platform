@@ -19,6 +19,7 @@
 .more {
   display: flex;
   flex: none;
+  flex-direction: row;
   align-items: center;
   gap: var(--wx-space-2);
 }

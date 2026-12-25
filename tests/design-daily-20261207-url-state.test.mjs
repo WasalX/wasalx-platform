@@ -580,12 +580,12 @@ test("Portal views wire guarded URL state sync safely for SSR", async () => {
   assert.match(team, /if \(!isCurrentUrlView\(params, "team"\)\) return;/u);
   assert.match(
     team,
-    /readUrlEnumParam\(params, "tab", allowed, "members"\)/u,
+    /readUrlEnumParam\(\s*new URLSearchParams\(requested \? \{ tab: requested \} : \{\}\),\s*"tab",\s*allowed,\s*"members",?\s*\)/u,
   );
   assert.match(team, /readUrlQueryParam\(params, "q"\)/u);
   assert.match(
     team,
-    /syncUrlViewParams\(\{ tab: next === "members" \? null : next \}, "team"\)/u,
+    /syncUrlViewParams\(\s*\{ tab: next === "members" \? null : next \},\s*"team",\s*"push",?\s*\)/u,
   );
   assert.match(
     team,

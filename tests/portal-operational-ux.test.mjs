@@ -88,8 +88,8 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(shell, /authorizationState\(authorizationHealthState, t\)/u);
   assert.doesNotMatch(shell, /setInterval\(\(\) => void refresh\(\), 5_000\)/u);
   assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*loadReviews\(\s*signal\s*,?\s*\)\s*,\s*mode\s*===\s*"review"\s*&&\s*canReadReview\s*&&\s*selectedReviewId\s*===\s*null\s*,?\s*\)/u);
-  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*selected\s*===\s*null\s*,?\s*\)/u);
-  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!inviteOpen\s*&&\s*editing\s*===\s*null\s*&&\s*busyId\s*===\s*null\s*,?\s*\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*deciding\s*===\s*null\s*,?\s*\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!showsTeams\s*&&\s*!inviteOpen\s*&&\s*editing\s*===\s*null\s*&&\s*invitationId\s*===\s*null\s*&&\s*busy\s*===\s*null\s*,?\s*\)/u);
   assert.match(shell, /reviewLoadFence\.current\.isCurrent\(request\)/u);
   assert.match(shell, /!isPrivateDemo && !dirty && !saving/u);
   assert.match(shell, /!isPrivateDemo\s*&&\s*!dirty\s*&&\s*busy\s*===\s*null\s*&&\s*!holdOpen\s*&&\s*!requestType\s*&&\s*!releaseHold\s*&&\s*!retryRequest\s*&&\s*!detailId/u);
@@ -105,8 +105,8 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(shell, /const SETTINGS_SECTION_STORAGE_KEY = "wasalx:settings-section"/u);
   assert.match(shell, /stored === "general" \|\| stored === "identity" \|\| stored === "security" \|\| stored === "groupHistory" \|\| stored === "privacy"/u);
   assert.match(shell, /stored !== "privacy" \|\| canReadPrivacy/u);
-  assert.match(shell, /function\s+InviteMemberDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
-  assert.match(shell, /function\s+MemberAccessDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
+  assert.match(shell, /function\s+InviteDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
+  assert.match(shell, /function\s+MemberPanel[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
   assert.match(shell, /states\.map\(\(value\) => \(?\s*<option key=\{value\} value=\{value\}>\s*\{t\(statusPresentation\(value\)\[0\]\)\}/u);
   assert.match(platform, /useVisibleRefresh\(async \(signal\) =>/u);
   assertLocalizedCopy(platform, english, "platform.feedback.refreshFailed", "Background refresh failed. WasalX will retry automatically.");
@@ -279,7 +279,7 @@ test("stale tenant data is labeled without claiming an empty workspace", async (
   assertLocalizedCopy(source, english, "tenant.data.refreshFailed", "Refresh failed. The last confirmed information remains visible.");
   assertDictionaryCopy(arabic, "tenant.data.refreshFailed", "تعذر التحديث. تظل آخر معلومات مؤكدة ظاهرة.");
   assert.match(source, /items\.length\s*\?\s*\(?\s*<WideTable>[\s\S]{0,2000}:\s*error\s*\?\s*null\s*:\s*\(?\s*<Empty\s+title=\{\s*t\(\s*"tenant\.deliveries\.review\.emptyTitle"\s*,?\s*\)\s*\}/u);
-  assert.match(source, /requests\.length \? <WideTable>[\s\S]{0,3000}: error \? null : <Empty title=\{t\("tenant\.support\.emptyTitle"\)\}/u);
+  assert.match(source, /error && rows === null \? \([\s\S]{0,2600}\{!open\.length && !pages\.cursor \? \([\s\S]{0,160}title=\{t\("people\.support\.none"\)\}/u);
   assert.match(source, /error && versions === null \? null : items\.length/u);
 });
 
@@ -572,18 +572,21 @@ test("rule comparison exposes every material field change and ignores snapshot-o
 });
 
 test("portal UX has no dead operational controls and keeps sensitive content fail-closed", async () => {
-  const [app, css, page, rulesRoute, messages] = await Promise.all([
+  const [app, css, page, rulesRoute, messages, people] = await Promise.all([
     readTenantPortalSource(),
     read("app/globals.css"),
     read("app/app/page.tsx"),
     read("app/api/rules/route.ts"),
     read("lib/i18n/messages/en/tenant.ts"),
+    read("lib/i18n/messages/en/people.ts"),
   ]);
 
   assert.match(app, /fetch\(`\/api\/audit\/export\?\$\{query\}`/u);
   assert.match(app, /response\.blob\(\)/u);
-  assertLocalizedCopy(app, messages, "tenant.support.originNote", "Support requests originate in the separately authenticated WasalX operator console. Tenant sessions cannot create their own support approval.");
-  assertLocalizedCopy(app, messages, "tenant.support.actions.approveEllipsis", "Approve metadata access…");
+  assertLocalizedCopy(app, people, "people.support.neverSeesList", "Messages, files, participants, passwords and keys");
+  assertLocalizedCopy(app, people, "people.support.ownerOnly", "Only an owner can allow, deny or end this.");
+  assertLocalizedCopy(app, messages, "tenant.support.actions.approveEllipsis", "Allow…");
+  assert.match(app, /setAction\("approve"\)/u);
   assert.match(app, /setAction\("deny"\)/u);
   assert.match(app, /setAction\("revoke"\)/u);
   assert.match(app, /fetch\("\/api\/groups\/bulk-toggle"/u);
@@ -744,7 +747,7 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   assert.match(modal, /if \(!busyRef\.current\) cancelRef\.current\(\)/u);
   assert.match(modal, /document\.activeElement instanceof HTMLButtonElement[\s\S]{0,100}document\.activeElement\.disabled/u);
   for (const busyConfirmation of ["operating", "pending", "saving"]) {
-    assert.match(app, new RegExp(`<InlineConfirmation busy=\\{${busyConfirmation}\\}`));
+    assert.match(app, new RegExp(`<InlineConfirmation\\s[^>]*?busy=\\{${busyConfirmation}\\}`));
   }
   assert.match(app, /\bconst\s+loadFence\s*=\s*useRef\(\s*createLatestRequestFence\(\s*\)\s*,?\s*\);[\s\S]{0,600}\/api\/deliveries/u);
   assert.match(app, /\bconst\s+loadFence\s*=\s*useRef\(\s*createLatestRequestFence\(\s*\)\s*,?\s*\);[\s\S]{0,600}\/api\/reviews/u);
@@ -1075,7 +1078,7 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
   const skeletons = [readTenantPortalSource(), ...await Promise.all(["app/BotAutomation.tsx", "app/ClientRouting.tsx", "app/CaseLifecycle.tsx", "app/NativeRoutingSync.tsx"].map(read))].join("\n");
   assert.deepEqual([...skeletons.matchAll(/<\w+ [^>]*role="status"[^>]*>/gu)].map((match) => match[0]).filter((tag) => tag.includes("aria-busy")), [], "a live region is never busy");
-  const statuses = [...skeletons.matchAll(/<\w+ className="[^"]*" aria-busy="true"><p className="sr-only" role="status" aria-label=\{t\("([\w.]+)"\)\}>\{t\("\1"\)\}<\/p>/gu)].map((match) => match[1]);
+  const statuses = [...skeletons.matchAll(/<\w+ className="[^"]*" aria-busy="true">\s*<p\s+className="sr-only"\s+role="status"\s+aria-label=\{t\("([\w.]+)"\)\}\s*>\s*\{t\("\1"\)\}\s*<\/p>/gu)].map((match) => match[1]);
   assert.deepEqual(statuses, ["tenant.settings.loading", "tenant.privacy.loading", "tenant.privacy.detail.loading", "tenant.team.loading", "bot.flows.loadingDetail", "bot.conversations.loadingExecution", "plugins.loading", "bot.canvas.loading", "routing.detail.loading"]);
   assert.match(skeletons, /className="panel bot-loading"\s+aria-busy="true"\s*>\s*<p className="sr-only" role="status" aria-label=\{t\("bot\.loading"\)\}>/u);
   assert.match(skeletons, /className="panel bot-loading" aria-busy="true">\s*<p className="sr-only" role="status" aria-label=\{t\("routing\.loading"\)\}>\{t\("routing\.loading"\)\}<\/p>/u);

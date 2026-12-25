@@ -533,63 +533,47 @@ export function TeamAccess({
                 aria-label={t("people.list")}
               >
                 {shown || !searchNeedle ? (
-                  <WideTable>
-                    <table className="stacked-table team-members-table">
-                      <thead>
-                        <tr>
-                          <th>{t("tenant.team.columns.member")}</th>
-                          <th>{t("tenant.team.columns.role")}</th>
-                          <th>{t("people.columns.status")}</th>
-                          <th>
-                            <span className="sr-only">
-                              {t("tenant.team.columns.actions")}
-                            </span>
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {members.map((member) => (
-                          <PersonRow
-                            action={
-                              data.capabilities.can_manage_members
-                                ? ownerOnly(member.role)
-                                  ? "owner"
-                                  : () => {
-                                      setNotice(null);
-                                      setEditing(member);
-                                    }
-                                : null
-                            }
-                            email={member.email}
-                            id={member.id}
-                            key={member.id}
-                            name={member.display_name}
-                            role={member.role}
-                            you={
-                              member.user_id === currentUserId ||
-                              member.is_current_user
-                            }
-                          >
-                            <MemberStatus
-                              accountState={accountState(member)}
-                              state={member.state}
-                            />
-                          </PersonRow>
-                        ))}
-                        {waiting.map((invitation) => (
-                          <InvitationRow
-                            invitation={invitation}
-                            key={invitation.id}
-                            open={
-                              ownerOnly(invitation.role)
-                                ? "owner"
-                                : () => openInvitation(invitation)
-                            }
-                          />
-                        ))}
-                      </tbody>
-                    </table>
-                  </WideTable>
+                  <PeopleTable>
+                    {members.map((member) => (
+                      <PersonRow
+                        action={
+                          data.capabilities.can_manage_members
+                            ? ownerOnly(member.role)
+                              ? "owner"
+                              : () => {
+                                  setNotice(null);
+                                  setEditing(member);
+                                }
+                            : null
+                        }
+                        email={member.email}
+                        id={member.id}
+                        key={member.id}
+                        name={member.display_name}
+                        role={member.role}
+                        you={
+                          member.user_id === currentUserId ||
+                          member.is_current_user
+                        }
+                      >
+                        <MemberStatus
+                          accountState={accountState(member)}
+                          state={member.state}
+                        />
+                      </PersonRow>
+                    ))}
+                    {waiting.map((invitation) => (
+                      <InvitationRow
+                        invitation={invitation}
+                        key={invitation.id}
+                        open={
+                          ownerOnly(invitation.role)
+                            ? "owner"
+                            : () => openInvitation(invitation)
+                        }
+                      />
+                    ))}
+                  </PeopleTable>
                 ) : (
                   <EmptyNote
                     action={
@@ -613,31 +597,15 @@ export function TeamAccess({
                     })}
                   </summary>
                   <Card as="div" className={styles.people} flush>
-                    <WideTable label={t("people.pastList")}>
-                      <table className="stacked-table team-members-table">
-                        <thead>
-                          <tr>
-                            <th>{t("tenant.team.columns.member")}</th>
-                            <th>{t("tenant.team.columns.role")}</th>
-                            <th>{t("people.columns.status")}</th>
-                            <th>
-                              <span className="sr-only">
-                                {t("tenant.team.columns.actions")}
-                              </span>
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {past.map((invitation) => (
-                            <InvitationRow
-                              invitation={invitation}
-                              key={invitation.id}
-                              open={null}
-                            />
-                          ))}
-                        </tbody>
-                      </table>
-                    </WideTable>
+                    <PeopleTable label={t("people.pastList")}>
+                      {past.map((invitation) => (
+                        <InvitationRow
+                          invitation={invitation}
+                          key={invitation.id}
+                          open={null}
+                        />
+                      ))}
+                    </PeopleTable>
                   </Card>
                 </details>
               ) : null}
@@ -704,6 +672,35 @@ export function TeamAccess({
         />
       ) : null}
     </div>
+  );
+}
+
+function PeopleTable({
+  label,
+  children,
+}: {
+  label?: string;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <WideTable label={label}>
+      <table className="stacked-table team-members-table">
+        <thead>
+          <tr>
+            <th>{t("tenant.team.columns.member")}</th>
+            <th>{t("tenant.team.columns.role")}</th>
+            <th>{t("people.columns.status")}</th>
+            <th>
+              <span className="sr-only">
+                {t("tenant.team.columns.actions")}
+              </span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </WideTable>
   );
 }
 

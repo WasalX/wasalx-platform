@@ -118,7 +118,7 @@ test("BotAutomation formats template parameter numbers by locale", async () => {
   );
 });
 
-test("TeamAccess organizes summary, URL-synced tabs, and lazy panels without layout shifts (#183, #1380)", async () => {
+test("TeamAccess shows Teams alone, People by default, and lazy panels without layout shifts (#183, #1380)", async () => {
   const [app, team, workspaceAccess, css] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TeamAccess.tsx"),
@@ -127,33 +127,28 @@ test("TeamAccess organizes summary, URL-synced tabs, and lazy panels without lay
   ]);
   assert.match(team, /import "\.\/TeamAccess\.css";/u);
   assert.match(app, /supportTeams=\{canManageTeam \? <Suspense fallback=\{<SectionLoading \/>\}>\s*<SupportTeams/u);
-  const summaryIndex = team.indexOf('<section className="team-summary"');
-  const tabsIndex = team.indexOf('className="tabs team-tabs"');
-  const invitationsIndex = team.indexOf('t("tenant.team.invitations.title")');
-  const supportTeamsIndex = team.indexOf("supportTeams", invitationsIndex);
-  const workspaceIndex = team.indexOf("<Suspense fallback={<SectionLoading />}><WorkspaceAccess");
-  assert.ok(summaryIndex > 0 && tabsIndex > summaryIndex, "TeamAccess renders summary before the tabs bar");
-  assert.ok(invitationsIndex > tabsIndex, "Members & invitations panel renders inside the tabbed workspace");
+  const teamsIndex = team.indexOf('if (showsTeams) return <div className="team-layout">{supportTeams}</div>;');
+  const rolesIndex = team.indexOf('activeTab === "roles" ? (');
+  const accountsIndex = team.indexOf('activeTab === "accounts" ? (');
+  const peopleIndex = team.indexOf("<PeopleTable>");
+  assert.ok(teamsIndex > 0, "Teams renders the supportTeams slot alone");
+  assert.ok(rolesIndex > teamsIndex && accountsIndex > rolesIndex && peopleIndex > accountsIndex, "roles and accounts each replace the people list");
+  assert.doesNotMatch(team, /role="tab(?:list|panel)?"/u, "Settings lists People and Teams, so the screen has no second tab strip");
   assert.match(
-    team,
-    /activeTab === "teams" && hasSupportTeams \?\s*\(\s*supportTeams\s*\)/u,
-    "TeamAccess renders supportTeams inside the teams tabpanel branch",
-  );
-  assert.ok(
-    supportTeamsIndex > invitationsIndex && workspaceIndex > supportTeamsIndex,
-    "SupportTeams and WorkspaceAccess render inside their dedicated lazy tabpanels after Invitations",
+    team.slice(accountsIndex, peopleIndex),
+    /<Suspense fallback=\{<SectionLoading \/>\}>\s*<WorkspaceAccess/u,
+    "WorkspaceAccess stays lazy inside the accounts branch",
   );
   assert.match(
     workspaceAccess,
     /<p className="workspace-access-state workspace-access-loading" role="status">\{t\("tenant\.team\.loading"\)\}<\/p>/u,
   );
   assert.match(css, /\.team-layout > \.panel \{\s*margin-block-start: 0;\s*\}/u);
-  assert.match(css, /\.team-tab-panel > \.panel \{\s*margin-block-start: 0;\s*\}/u);
-  assert.match(css, /\.team-skeleton \{\s*min-block-size: 46rem;\s*\}/u);
+  assert.match(css, /\.team-skeleton \{\s*min-block-size: 30rem;\s*\}/u);
   assert.match(css, /\.workspace-access-loading \{\s*min-block-size: 5\.5rem;\s*\}/u);
   assert.match(
     css,
-    /@media \(width <= 760px\) \{\s*\.team-skeleton \{\s*min-block-size: 54rem;\s*\}\s*\.workspace-access-loading \{\s*min-block-size: 7\.5rem;\s*\}/u,
+    /@media \(width <= 760px\) \{[\s\S]*?\.workspace-access-loading \{\s*min-block-size: 7\.5rem;\s*\}/u,
   );
 });
 
