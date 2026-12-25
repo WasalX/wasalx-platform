@@ -32,9 +32,12 @@ import { notifyConversationsChanged } from "./conversation/conversations-changed
 import { ConversationDetails } from "./conversation/ConversationDetails";
 import { ConversationHeader } from "./conversation/ConversationHeader";
 import { EmojiPicker } from "./conversation/EmojiPicker";
-import { QuickReplies } from "./conversation/QuickReplies";
-import { withSavedReply } from "./conversation/reply-text";
-import { SavedReplyPicker } from "./conversation/SavedReplyPicker";
+import {
+  SavedReplyChips,
+  SavedReplyPicker,
+  SavedReplySuggestions,
+  useSavedReplies,
+} from "./conversation/SavedReplyPicker";
 import { TemplateReply } from "./conversation/TemplateReply";
 import { Thread, type PendingMessage } from "./conversation/Thread";
 import {
@@ -43,7 +46,6 @@ import {
   replyStep,
   shortDuration,
 } from "./conversation/thread-model";
-import type { MenuAction } from "./conversation/contracts";
 import { stageFile, type StagedFiles } from "./conversation/uploads";
 import { useInboxDrafts } from "./conversation/use-inbox-drafts";
 import { VoiceNote, voiceNoteType } from "./conversation/VoiceNote";
@@ -378,6 +380,11 @@ export function Inbox({
     [clearPrivate, mutationHeaders, t, isOwner],
   );
   const execute: WorkspaceExecutor = request;
+
+  const saved = useSavedReplies(
+    active && canUpdate ? execute : null,
+    detail?.team_id,
+  );
 
   useEffect(() => {
     selection.current = { id: selectedId, number: selectedNumber };
@@ -1222,7 +1229,7 @@ export function Inbox({
     });
   };
   const putText = (text: string) => {
-    write(withSavedReply(draft, text));
+    write(!draft || /\s$/u.test(draft) ? draft + text : `${draft} ${text}`);
     window.requestAnimationFrame(() => field.current?.focus());
   };
   const changeMode = (next: "reply" | "note") => {
@@ -1340,27 +1347,6 @@ export function Inbox({
         {assignLabel}
       </Button>
     ) : null;
-  const menuItem =
-    !detail || !canUpdate
-      ? null
-      : detail.closed
-        ? ({
-            id: "note",
-            icon: "lock",
-            label: t("conversation.writeNote"),
-            disabled: locked,
-            onSelect: () => changeMode("note"),
-          } satisfies MenuAction)
-        : !mine && closedState
-          ? ({
-              id: "close",
-              icon: "check",
-              label: t("conversation.closeCase"),
-              disabled: locked,
-              onSelect: () => setClosed(true),
-            } satisfies MenuAction)
-          : null;
-
   const tools = detail ? (
     <>
       <TicketAttachButton
@@ -1386,6 +1372,15 @@ export function Inbox({
       : null;
   const above = detail ? (
     <>
+      {!internal && !locked ? (
+        <SavedReplySuggestions
+          inputRef={field}
+          onChange={write}
+          replies={saved.replies}
+          value={draft}
+          values={values}
+        />
+      ) : null}
       {noticeText ? (
         <p className={styles.sendNotice} data-send-notice role="status">
           <MarketingIcon name="alert" />
@@ -1423,11 +1418,10 @@ export function Inbox({
           </Button>
         ) : null}
         {!internal && !hasContent && detail.waiting_since ? (
-          <QuickReplies
+          <SavedReplyChips
             disabled={locked}
-            execute={execute}
             onPick={putText}
-            teamId={detail.team_id}
+            replies={saved.replies}
             values={values}
           />
         ) : null}
@@ -1523,6 +1517,7 @@ export function Inbox({
             disabled={locked}
             execute={execute}
             onPick={putText}
+            source={saved}
             teamId={detail.team_id}
             values={values}
           />
@@ -1573,7 +1568,31 @@ export function Inbox({
             actions={headerActions}
             detailsOpen={detail ? detailsOpen : undefined}
             headingRef={heading}
-            menu={menuItem ? [menuItem] : undefined}
+            menu={
+              !detail || !canUpdate
+                ? undefined
+                : detail.closed
+                  ? [
+                      {
+                        id: "note",
+                        icon: "lock",
+                        label: t("conversation.writeNote"),
+                        disabled: locked,
+                        onSelect: () => changeMode("note"),
+                      },
+                    ]
+                  : !mine && !phone && closedState
+                    ? [
+                        {
+                          id: "close",
+                          icon: "check",
+                          label: t("conversation.closeCase"),
+                          disabled: locked,
+                          onSelect: () => setClosed(true),
+                        },
+                      ]
+                    : undefined
+            }
             name={detail ? name : `#${selectedNumber}`}
             onBack={() => selectTicket(null)}
             onDetails={detail ? toggleDetails : undefined}
@@ -1691,7 +1710,7 @@ export function Inbox({
               readFull={readFull}
               scope={scope}
             />
-            <div className={styles.composer} onPaste={onPaste}>
+            <div className={styles.composer} data-composer="" onPaste={onPaste}>
               {composer}
             </div>
           </>

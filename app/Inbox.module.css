@@ -3,6 +3,8 @@
 .workspace:has(> aside) { grid-template-columns: minmax(0, 1fr) auto; }
 .conversation { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; flex-direction: column; overflow: hidden; border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-panel); background: var(--wx-color-wall); }
 
+/* The heading takes focus when a conversation opens; it is not a control. */
+.conversation h2:focus { outline: none; }
 .waiting { color: var(--wx-hue-amber-text); font-weight: var(--wx-weight-medium); }
 .composer { display: grid; flex: none; gap: var(--wx-space-2); padding: 0 var(--wx-space-3) var(--wx-space-3); }
 .composer:empty { display: none; }

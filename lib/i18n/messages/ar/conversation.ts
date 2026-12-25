@@ -27,7 +27,6 @@ export const arabicConversationMessages = {
   "conversation.notePlaceholder": "اكتب ملاحظة لفريقك",
   "conversation.attach": "إرفاق ملفات",
   "conversation.dropFiles": "أفلت الملفات لإرفاقها",
-  "conversation.savedReplies": "الردود المحفوظة",
   "conversation.waiting": "بانتظار {duration}",
   "conversation.closed": "مغلقة",
   "conversation.mine": "أنت تجيب",
@@ -41,10 +40,8 @@ export const arabicConversationMessages = {
   "conversation.reopen": "إعادة فتح",
   "conversation.caseClosed": "أُغلقت الحالة",
   "conversation.next": "المحادثة التالية",
-  "conversation.details": "التفاصيل",
   "conversation.timeLeft": "بقي {duration} للرد",
   "conversation.writeNote": "كتابة ملاحظة",
-  "conversation.useTemplate": "اختيار قالب",
   "conversation.saved": "تم الحفظ",
   "conversation.sent": "أُرسلت",
   "conversation.changed":
@@ -59,6 +56,4 @@ export const arabicConversationMessages = {
     "سيأخذ هذا الرد المحادثة من البوت. اضغط إرسال مرة أخرى.",
   "conversation.notice.routing":
     "سيُرسل هذا الرد من {team} عبر {channel}. اضغط إرسال مرة أخرى.",
-  "conversation.checkAgain": "التحقق مرة أخرى",
-  "conversation.stopSending": "إيقاف الإرسال إن لم يبدأ",
 } as const;

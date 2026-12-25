@@ -27,7 +27,6 @@ export const englishConversationMessages = {
   "conversation.notePlaceholder": "Write a note for your team",
   "conversation.attach": "Attach files",
   "conversation.dropFiles": "Drop files to attach them",
-  "conversation.savedReplies": "Saved replies",
   "conversation.waiting": "Waiting {duration}",
   "conversation.closed": "Closed",
   "conversation.mine": "You are answering",
@@ -41,10 +40,8 @@ export const englishConversationMessages = {
   "conversation.reopen": "Reopen",
   "conversation.caseClosed": "Case closed",
   "conversation.next": "Next conversation",
-  "conversation.details": "Details",
   "conversation.timeLeft": "{duration} left to reply",
   "conversation.writeNote": "Write a note",
-  "conversation.useTemplate": "Choose a template",
   "conversation.saved": "Saved",
   "conversation.sent": "Sent",
   "conversation.changed":
@@ -61,6 +58,4 @@ export const englishConversationMessages = {
     "This reply takes the chat over from the bot. Press Send again.",
   "conversation.notice.routing":
     "This reply goes out from {team} by {channel}. Press Send again.",
-  "conversation.checkAgain": "Check again",
-  "conversation.stopSending": "Stop if not started",
 } as const;

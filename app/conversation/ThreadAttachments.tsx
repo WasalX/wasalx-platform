@@ -157,6 +157,7 @@ function VoiceMessage({
     return <FileButton file={file} onDownload={onDownload} />;
   if (url)
     return (
+      // eslint-disable-next-line jsx-a11y/media-has-caption -- A customer's voice note has no captions.
       <audio
         aria-label={t("conversation.voiceNote")}
         autoPlay

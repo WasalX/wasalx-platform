@@ -3,11 +3,10 @@
 .thread { display: flex; min-block-size: 0; flex: 1; flex-direction: column; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; }
 .thread:focus-visible { outline: 2px solid var(--wx-color-accent); outline-offset: -2px; }
 .threadContent { display: flex; flex-direction: column; margin-block-start: auto; padding: var(--wx-space-4); }
-.articles { display: flex; min-inline-size: 0; flex-direction: column; gap: var(--wx-space-1); margin: 0; padding: 0; list-style: none; }
+.articles { display: flex; min-inline-size: 0; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .articles > li { min-inline-size: 0; }
-.articles > li[data-starts="true"] { margin-block-start: var(--wx-space-3); }
-.articles > li:not([data-starts]) { margin-block: var(--wx-space-3) var(--wx-space-1); }
-.articles > li:first-child { margin-block-start: 0; }
+/* The bubble brings the space of a new author; the next ones of the same author stand close. */
+.articles > li[data-starts="false"] article { margin-block-start: var(--wx-space-1); }
 .older { align-self: center; min-block-size: var(--wx-control-height); margin-block-end: var(--wx-space-3); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); background: var(--wx-color-surface); color: var(--wx-color-text); padding-inline: var(--wx-space-4); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); cursor: pointer; }
 .older:disabled { opacity: 0.6; cursor: progress; }
 .subject { display: flex; align-items: center; gap: var(--wx-space-2); margin: 0 0 var(--wx-space-3); font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); overflow-wrap: anywhere; }
@@ -30,12 +29,7 @@
 .photo img { display: block; inline-size: 100%; max-block-size: 20rem; object-fit: cover; }
 .audio { inline-size: 17rem; max-inline-size: 100%; }
 
-.quick { display: contents; }
-.quick button { display: inline-flex; max-inline-size: 100%; min-block-size: 2.125rem; align-items: center; gap: var(--wx-space-2); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); background: var(--wx-color-surface); color: var(--wx-color-accent-strong); padding-inline: var(--wx-space-3); font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-medium); cursor: pointer; }
-.quick bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quick svg { inline-size: 0.8125rem; block-size: 0.8125rem; flex: none; }
-.quick button:hover, .file:hover, .older:hover, .jump:hover { background: var(--wx-color-surface-selected); }
-.quick button:disabled { opacity: 0.6; cursor: not-allowed; }
+.file:hover, .older:hover, .jump:hover { background: var(--wx-color-surface-selected); }
 
 .voice { display: flex; align-items: center; gap: var(--wx-space-3); }
 .voice > :last-child { margin-inline-start: auto; }
@@ -47,5 +41,5 @@
 
 @media (max-width: 760px) {
   .threadContent { padding: var(--wx-space-4) var(--wx-space-3); }
-  .older, .jump, .file, .quick button, .failed button { min-block-size: var(--wx-control-height-touch); }
+  .older, .jump, .file, .failed button { min-block-size: var(--wx-control-height-touch); }
 }

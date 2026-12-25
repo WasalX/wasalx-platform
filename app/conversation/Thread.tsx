@@ -21,7 +21,7 @@ import { ScrollRegion } from "../tenant-ui";
 import { FullTicketArticle } from "../TicketInbox";
 import type { MenuAction } from "./contracts";
 import styles from "./Conversation.module.css";
-import { MessageBubble } from "./MessageBubble";
+import { MessageBubble, MessageText } from "./MessageBubble";
 import {
   articleAuthor,
   articleKind,
@@ -44,7 +44,7 @@ export type PendingMessage = {
 const NEAR_END = 48;
 const CASE_NUMBER = /(^|[\s(،,:])(#\d{3,15})(?!\d)/u;
 
-/** Case numbers in the text open that case. Text without one stays a string, so the bubble can link addresses. */
+/** Case numbers in the text open that case. The bubble links the addresses. */
 function withCaseLinks(
   body: string,
   open: (number: string) => void,
@@ -62,7 +62,7 @@ function withCaseLinks(
         <bdi>{part}</bdi>
       </button>
     ) : (
-      part
+      <MessageText key={index} text={part} />
     ),
   );
 }
