@@ -4,34 +4,69 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { isDeveloperRoute } from "../lib/developer-contract.ts";
-import { fixtureDeveloperRequest, resetFixtureDeveloper } from "../lib/fixture-developer.ts";
+import {
+  fixtureDeveloperRequest,
+  resetFixtureDeveloper,
+} from "../lib/fixture-developer.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
-import { API_KEY_SCOPES, API_OPERATIONS, WEBHOOK_EVENT_TYPES } from "../packages/core/src/developer-api.ts";
+import {
+  API_KEY_SCOPES,
+  API_OPERATIONS,
+  WEBHOOK_EVENT_TYPES,
+} from "../packages/core/src/developer-api.ts";
 
-const proxyUrl = new URL("../app/api/v1/%5B...path%5D/route.ts", import.meta.url).href;
+const proxyUrl = new URL(
+  "../app/api/v1/%5B...path%5D/route.ts",
+  import.meta.url,
+).href;
 const id = "85000000-0000-4000-8000-000000000001";
 
 test("the portal passes on only the developer requests it knows", () => {
   for (const [method, path] of [
-    ["GET", "api-keys"], ["POST", "webhooks"], ["DELETE", `api-keys/${id}`], ["PATCH", `webhooks/${id}`],
-    ["GET", `webhooks/${id}/deliveries`], ["POST", `webhooks/${id}/deliveries/${id}/resend`],
-  ]) assert.equal(isDeveloperRoute(method, path), true, `${method} ${path}`);
+    ["GET", "api-keys"],
+    ["POST", "webhooks"],
+    ["DELETE", `api-keys/${id}`],
+    ["PATCH", `webhooks/${id}`],
+    ["GET", `webhooks/${id}/deliveries`],
+    ["POST", `webhooks/${id}/deliveries/${id}/resend`],
+  ])
+    assert.equal(isDeveloperRoute(method, path), true, `${method} ${path}`);
   for (const [method, path] of [
-    ["GET", ""], ["GET", "audit"], ["PATCH", `api-keys/${id}`], ["DELETE", "webhooks"], ["GET", `webhooks/${id}/secret`],
-    ["GET", `webhooks/${id}/deliveries/../../audit`], ["POST", "webhooks/../tenants"], ["PUT", "webhooks"],
-  ]) assert.equal(isDeveloperRoute(method, path), false, `${method} ${path}`);
+    ["GET", ""],
+    ["GET", "audit"],
+    ["PATCH", `api-keys/${id}`],
+    ["DELETE", "webhooks"],
+    ["GET", `webhooks/${id}/secret`],
+    ["GET", `webhooks/${id}/deliveries/../../audit`],
+    ["POST", "webhooks/../tenants"],
+    ["PUT", "webhooks"],
+  ])
+    assert.equal(isDeveloperRoute(method, path), false, `${method} ${path}`);
 });
 
 test("the public address forwards the API key and nothing else of the visitor", async (t) => {
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (specifier === "@wasalx/observability" && context.parentURL === proxyUrl)
-        return { url: "data:text/javascript,export const traceCarrierHeaders=()=>({})", shortCircuit: true };
-      if (specifier.endsWith("/portal-session") && context.parentURL === proxyUrl)
-        return { url: "data:text/javascript,export const portalPublicOrigin=()=>'https://portal.example.com'", shortCircuit: true };
+      if (
+        specifier === "@wasalx/observability" &&
+        context.parentURL === proxyUrl
+      )
+        return {
+          url: "data:text/javascript,export const traceCarrierHeaders=()=>({})",
+          shortCircuit: true,
+        };
+      if (
+        specifier.endsWith("/portal-session") &&
+        context.parentURL === proxyUrl
+      )
+        return {
+          url: "data:text/javascript,export const portalPublicOrigin=()=>'https://portal.example.com'",
+          shortCircuit: true,
+        };
       if (specifier.startsWith(".")) {
         const file = new URL(`${specifier}.ts`, context.parentURL);
-        if (file.protocol === "file:" && existsSync(fileURLToPath(file))) return nextResolve(file.href, context);
+        if (file.protocol === "file:" && existsSync(fileURLToPath(file)))
+          return nextResolve(file.href, context);
       }
       return nextResolve(specifier, context);
     },
@@ -48,7 +83,11 @@ test("the public address forwards the API key and nothing else of the visitor", 
   const calls = [];
   let answer = () => Response.json({ data: [], next_cursor: null });
   globalThis.fetch = async (url, init) => {
-    calls.push({ url: String(url), headers: new Headers(init.headers), redirect: init.redirect });
+    calls.push({
+      url: String(url),
+      headers: new Headers(init.headers),
+      redirect: init.redirect,
+    });
     return answer();
   };
   const { GET } = await import(proxyUrl);
@@ -58,28 +97,41 @@ test("the public address forwards the API key and nothing else of the visitor", 
     });
 
   const listed = await get("cases?limit=5", {
-    authorization: "Bearer synthetic", cookie: "session=synthetic", "x-wasalx-tenant-id": id, "x-forwarded-for": "203.0.113.9",
+    authorization: "Bearer synthetic",
+    cookie: "session=synthetic",
+    "x-wasalx-tenant-id": id,
+    "x-forwarded-for": "203.0.113.9",
   });
   assert.equal(listed.status, 200);
   assert.equal(listed.headers.get("cache-control"), "no-store");
   assert.equal(calls[0].url, "http://control.example/api/v1/cases?limit=5");
   assert.equal(calls[0].redirect, "error");
-  assert.deepEqual([...calls[0].headers.keys()].sort(), ["accept", "authorization"]);
+  assert.deepEqual([...calls[0].headers.keys()].sort(), [
+    "accept",
+    "authorization",
+  ]);
   assert.equal(calls[0].headers.get("authorization"), "Bearer synthetic");
 
-  answer = () => Response.json({ statusCode: 429, message: "Too many" }, { status: 429, headers: { "retry-after": "7", "set-cookie": "a=b" } });
+  answer = () =>
+    Response.json(
+      { statusCode: 429, message: "Too many" },
+      { status: 429, headers: { "retry-after": "7", "set-cookie": "a=b" } },
+    );
   const limited = await get("groups");
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get("retry-after"), "7");
   assert.equal(limited.headers.get("set-cookie"), null);
 
-  answer = () => { throw new Error("connect http://control.example refused"); };
+  answer = () => {
+    throw new Error("connect http://control.example refused");
+  };
   const failed = await get("groups");
   assert.equal(failed.status, 502);
   assert.doesNotMatch(await failed.text(), /control\.example/u);
 
   calls.length = 0;
-  for (const path of ["developer/api-keys", "cases/../../v1/session", "nope"]) assert.equal((await get(path)).status, 404);
+  for (const path of ["developer/api-keys", "cases/../../v1/session", "nope"])
+    assert.equal((await get(path)).status, 404);
   const document = await (await get("openapi.json")).json();
   assert.deepEqual(document.servers, [{ url: "https://portal.example.com" }]);
   assert.equal(calls.length, 0);
@@ -87,14 +139,43 @@ test("the public address forwards the API key and nothing else of the visitor", 
 
 test("the preview shows a key and a signing secret once and keeps neither in its lists", () => {
   resetFixtureDeveloper();
-  const { key } = fixtureDeveloperRequest("POST", "api-keys", {}, { name: "Test", scopes: ["case:read"], expiresInDays: 30 });
-  const hook = fixtureDeveloperRequest("POST", "webhooks", {}, { url: "https://hooks.example.com/a", description: "", eventTypes: ["case.created"] });
+  const { key } = fixtureDeveloperRequest(
+    "POST",
+    "api-keys",
+    {},
+    { name: "Test", scopes: ["case:read"], expiresInDays: 30 },
+  );
+  const hook = fixtureDeveloperRequest(
+    "POST",
+    "webhooks",
+    {},
+    {
+      url: "https://hooks.example.com/a",
+      description: "",
+      eventTypes: ["case.created"],
+    },
+  );
   assert.match(key, /^wsx_/u);
   assert.match(hook.signing_secret, /^whsec_/u);
-  const lists = JSON.stringify(["api-keys", "webhooks"].map((path) => fixtureDeveloperRequest("GET", path, {}, {})));
+  const lists = JSON.stringify(
+    ["api-keys", "webhooks"].map((path) =>
+      fixtureDeveloperRequest("GET", path, {}, {}),
+    ),
+  );
   assert.ok(!lists.includes(key) && !lists.includes(hook.signing_secret));
   assert.throws(
-    () => fixtureDeveloperRequest("PATCH", `webhooks/${hook.id}`, {}, { url: hook.url, eventTypes: ["case.created"], state: "PAUSED", expectedVersion: 9 }),
+    () =>
+      fixtureDeveloperRequest(
+        "PATCH",
+        `webhooks/${hook.id}`,
+        {},
+        {
+          url: hook.url,
+          eventTypes: ["case.created"],
+          state: "PAUSED",
+          expectedVersion: 9,
+        },
+      ),
     { status: 409, code: "VERSION_CONFLICT" },
   );
   resetFixtureDeveloper();
@@ -105,8 +186,17 @@ test("every permission, event, request and delivery error has a name in both lan
     ...API_KEY_SCOPES.map((scope) => `scope.${scope.split(":")[0]}`),
     ...WEBHOOK_EVENT_TYPES.map((type) => `event.${type}`),
     ...API_OPERATIONS.map((operation) => `api.operation.${operation.id}`),
-    ...["SIGNING_UNAVAILABLE", "REDIRECT_NOT_FOLLOWED", "HTTP_ERROR", "RESPONSE_TOO_LARGE", "TIMED_OUT", "ADDRESS_NOT_PUBLIC", "CONNECTION_FAILED"].map((code) => `log.error.${code}`),
+    ...[
+      "SIGNING_UNAVAILABLE",
+      "REDIRECT_NOT_FOLLOWED",
+      "HTTP_ERROR",
+      "RESPONSE_TOO_LARGE",
+      "TIMED_OUT",
+      "ADDRESS_NOT_PUBLIC",
+      "CONNECTION_FAILED",
+    ].map((code) => `log.error.${code}`),
   ];
   for (const locale of ["en", "ar"])
-    for (const key of keys) assert.ok(getMessages(locale)[`developer.${key}`], `${locale} ${key}`);
+    for (const key of keys)
+      assert.ok(getMessages(locale)[`developer.${key}`], `${locale} ${key}`);
 });

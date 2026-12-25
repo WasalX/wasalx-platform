@@ -1,56 +1,127 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { API_KEY_SCOPES, API_OPERATIONS, openApiDocument, parseWebhookUrl, WEBHOOK_EVENT_TYPES } from "../packages/core/dist/developer-api.js";
-import { can, tenantPermissions } from "../packages/core/dist/tenant-permissions.js";
+import {
+  API_KEY_SCOPES,
+  API_OPERATIONS,
+  openApiDocument,
+  parseWebhookUrl,
+  WEBHOOK_EVENT_TYPES,
+} from "../packages/core/dist/developer-api.js";
+import {
+  can,
+  tenantPermissions,
+} from "../packages/core/dist/tenant-permissions.js";
 import { safeHttpsRequest } from "../services/connector-worker/dist/services/connector-worker/src/bot-action.js";
-import { signWebhook, WebhookSender } from "../services/connector-worker/dist/services/connector-worker/src/webhook-sender.js";
+import {
+  signWebhook,
+  WebhookSender,
+} from "../services/connector-worker/dist/services/connector-worker/src/webhook-sender.js";
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const endpointId = "20000000-0000-4000-8000-000000000001";
 
 test("webhook addresses that can never be public are refused when saved", () => {
-  assert.equal(parseWebhookUrl(" https://hooks.example.com/a?b=c "), "https://hooks.example.com/a?b=c");
+  assert.equal(
+    parseWebhookUrl(" https://hooks.example.com/a?b=c "),
+    "https://hooks.example.com/a?b=c",
+  );
   for (const value of [
-    null, "", "nonsense", "http://hooks.example.com", "ftp://hooks.example.com", "https://hooks.example.com:444/",
-    "https://user@hooks.example.com/", "https://hooks.example.com/#x", "https://127.0.0.1/", "https://0x7f.1/", "https://2130706433/",
-    "https://[::ffff:127.0.0.1]/", "https://localhost/", "https://x.localhost/", "https://redis/", "https://db.internal/",
-    "https://db.internal./", "https://api.default.svc/", `https://hooks.example.com/${"a".repeat(2_000)}`,
-  ]) assert.equal(parseWebhookUrl(value), null, String(value));
+    null,
+    "",
+    "nonsense",
+    "http://hooks.example.com",
+    "ftp://hooks.example.com",
+    "https://hooks.example.com:444/",
+    "https://user@hooks.example.com/",
+    "https://hooks.example.com/#x",
+    "https://127.0.0.1/",
+    "https://0x7f.1/",
+    "https://2130706433/",
+    "https://[::ffff:127.0.0.1]/",
+    "https://localhost/",
+    "https://x.localhost/",
+    "https://redis/",
+    "https://db.internal/",
+    "https://db.internal./",
+    "https://api.default.svc/",
+    `https://hooks.example.com/${"a".repeat(2_000)}`,
+  ])
+    assert.equal(parseWebhookUrl(value), null, String(value));
 });
 
 test("signatures match the published Standard Webhooks example", () => {
   assert.equal(
-    signWebhook("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, '{"test": 2432232314}'),
+    signWebhook(
+      "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "msg_p5jXN8AQM9LWM0D4loKWxJek",
+      1614265330,
+      '{"test": 2432232314}',
+    ),
     "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=",
   );
 });
 
-async function deliver(request, resolve = async () => ({ hmacKey: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" })) {
+async function deliver(
+  request,
+  resolve = async () => ({ hmacKey: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" }),
+) {
   const outcomes = [];
   let claimed = false;
   const repository = {
     async claim() {
       if (claimed) return [];
       claimed = true;
-      return [{ id: "d", endpointId, eventId: "e", url: "https://hooks.example.com/", body: "{}", attempts: 1 }];
+      return [
+        {
+          id: "d",
+          endpointId,
+          eventId: "e",
+          url: "https://hooks.example.com/",
+          body: "{}",
+          attempts: 1,
+        },
+      ];
     },
-    async secretReferences() { return ["secret://reference"]; },
-    async finish(_tenant, _lease, _job, outcome) { outcomes.push(outcome); },
+    async secretReferences() {
+      return ["secret://reference"];
+    },
+    async finish(_tenant, _lease, _job, outcome) {
+      outcomes.push(outcome);
+    },
     async purge() {},
   };
-  await new WebhookSender(repository, { resolve }, request).drainTenant(tenantId);
+  await new WebhookSender(repository, { resolve }, request).drainTenant(
+    tenantId,
+  );
   assert.equal(outcomes.length, 1);
   return outcomes[0];
 }
 
 test("a public name that resolves to an internal address is never contacted", async () => {
-  for (const address of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.1", "::1", "fd00::1", "::ffff:10.0.0.1"]) {
+  for (const address of [
+    "127.0.0.1",
+    "10.1.2.3",
+    "169.254.169.254",
+    "192.168.1.1",
+    "::1",
+    "fd00::1",
+    "::ffff:10.0.0.1",
+  ]) {
     let contacted = false;
-    const outcome = await deliver((url, method, headers, body, timeout, limit) => safeHttpsRequest(url, method, headers, body, timeout, limit, {
-      // One public answer beside the internal one must not get it through.
-      lookup: async () => [{ address: "93.184.216.34", family: 4 }, { address, family: address.includes(":") ? 6 : 4 }],
-      call: async () => { contacted = true; return { status: 200, headers: {}, body: "" }; },
-    }));
+    const outcome = await deliver(
+      (url, method, headers, body, timeout, limit) =>
+        safeHttpsRequest(url, method, headers, body, timeout, limit, {
+          // One public answer beside the internal one must not get it through.
+          lookup: async () => [
+            { address: "93.184.216.34", family: 4 },
+            { address, family: address.includes(":") ? 6 : 4 },
+          ],
+          call: async () => {
+            contacted = true;
+            return { status: 200, headers: {}, body: "" };
+          },
+        }),
+    );
     assert.equal(contacted, false, address);
     assert.equal(outcome.errorCode, "ADDRESS_NOT_PUBLIC", address);
   }
@@ -58,21 +129,62 @@ test("a public name that resolves to an internal address is never contacted", as
 
 test("the connection goes to the address that was checked", async () => {
   let used;
-  const outcome = await deliver((url, method, headers, body, timeout, limit) => safeHttpsRequest(url, method, headers, body, timeout, limit, {
-    lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-    call: async (_url, _method, _headers, _body, address) => { used = address.address; return { status: 204, headers: {}, body: "" }; },
-  }));
+  const outcome = await deliver((url, method, headers, body, timeout, limit) =>
+    safeHttpsRequest(url, method, headers, body, timeout, limit, {
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      call: async (_url, _method, _headers, _body, address) => {
+        used = address.address;
+        return { status: 204, headers: {}, body: "" };
+      },
+    }),
+  );
   assert.equal(used, "93.184.216.34");
   assert.equal(outcome.delivered, true);
 });
 
 test("redirects, errors and missing secrets are failures with a safe code", async () => {
-  const status = (value) => async () => ({ status: value, headers: { location: "http://127.0.0.1/" }, body: "secret text" });
-  assert.deepEqual({ ...await deliver(status(302)), durationMs: 0 }, { delivered: false, responseStatus: 302, errorCode: "REDIRECT_NOT_FOLLOWED", durationMs: 0 });
+  const status = (value) => async () => ({
+    status: value,
+    headers: { location: "http://127.0.0.1/" },
+    body: "secret text",
+  });
+  assert.deepEqual(
+    { ...(await deliver(status(302))), durationMs: 0 },
+    {
+      delivered: false,
+      responseStatus: 302,
+      errorCode: "REDIRECT_NOT_FOLLOWED",
+      durationMs: 0,
+    },
+  );
   assert.equal((await deliver(status(500))).errorCode, "HTTP_ERROR");
-  assert.equal((await deliver(async () => { throw Object.assign(new Error("slow"), { name: "AbortError" }); })).errorCode, "TIMED_OUT");
-  assert.equal((await deliver(async () => { throw new Error("getaddrinfo ENOTFOUND"); })).errorCode, "CONNECTION_FAILED");
-  assert.equal((await deliver(async () => assert.fail("must not send unsigned"), async () => { throw new Error("down"); })).errorCode, "SIGNING_UNAVAILABLE");
+  assert.equal(
+    (
+      await deliver(async () => {
+        throw Object.assign(new Error("slow"), { name: "AbortError" });
+      })
+    ).errorCode,
+    "TIMED_OUT",
+  );
+  assert.equal(
+    (
+      await deliver(async () => {
+        throw new Error("getaddrinfo ENOTFOUND");
+      })
+    ).errorCode,
+    "CONNECTION_FAILED",
+  );
+  assert.equal(
+    (
+      await deliver(
+        async () => assert.fail("must not send unsigned"),
+        async () => {
+          throw new Error("down");
+        },
+      )
+    ).errorCode,
+    "SIGNING_UNAVAILABLE",
+  );
 });
 
 test("API permissions are read-only staff permissions and every one opens a route", () => {
@@ -80,7 +192,10 @@ test("API permissions are read-only staff permissions and every one opens a rout
     assert.ok(tenantPermissions.includes(scope));
     assert.match(scope, /:read$/u);
   }
-  assert.deepEqual(new Set(API_OPERATIONS.map((operation) => operation.scope)), new Set(API_KEY_SCOPES));
+  assert.deepEqual(
+    new Set(API_OPERATIONS.map((operation) => operation.scope)),
+    new Set(API_KEY_SCOPES),
+  );
   assert.equal(can("tenant_admin", "developer:write"), true);
   assert.equal(can("auditor", "developer:write"), false);
   assert.equal(can("agent", "developer:read"), false);
@@ -88,7 +203,10 @@ test("API permissions are read-only staff permissions and every one opens a rout
 
 test("the OpenAPI file lists every route and event", () => {
   const document = openApiDocument("https://portal.example.invalid");
-  assert.deepEqual(Object.keys(document.paths), API_OPERATIONS.map((operation) => operation.path));
+  assert.deepEqual(
+    Object.keys(document.paths),
+    API_OPERATIONS.map((operation) => operation.path),
+  );
   assert.deepEqual(Object.keys(document.webhooks), [...WEBHOOK_EVENT_TYPES]);
   assert.doesNotThrow(() => JSON.stringify(document));
 });

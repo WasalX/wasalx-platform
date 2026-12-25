@@ -17,14 +17,21 @@ export const arabicDeveloperMessages = {
   "developer.event.connection.updated": "تغيرت حالة رقم واتساب",
   "developer.event.webhook.test": "حدث تجريبي",
   "developer.problem.failed": "لم ينجح ذلك. حاول مرة أخرى.",
-  "developer.problem.unknown": "لم يصل أي رد، وربما تم التغيير. أغلق هذه النافذة وراجع القائمة قبل أن تحاول مرة أخرى.",
-  "developer.problem.API_KEY_LIMIT": "وصلت مساحة العمل إلى الحد الأقصى من المفاتيح النشطة. ألغِ أحدها أولًا.",
-  "developer.problem.WEBHOOK_LIMIT": "وصلت مساحة العمل إلى الحد الأقصى من الإشعارات الآلية. احذف أحدها أولًا.",
-  "developer.problem.WEBHOOK_URL_INVALID": "استخدم عنوانًا عامًا يبدأ بـ https://‎ من دون منفذ أو بيانات دخول أو جزء يبدأ بـ #.",
-  "developer.problem.VERSION_CONFLICT": "غيّر شخص آخر هذا الإشعار الآلي. أغلق هذه النافذة وافتحها مجددًا لترى آخر نسخة.",
-  "developer.problem.TEST_ALREADY_SENT": "أُرسل حدث تجريبي للتو. انتظر بضع ثوانٍ.",
+  "developer.problem.unknown":
+    "لم يصل أي رد، وربما تم التغيير. أغلق هذه النافذة وراجع القائمة قبل أن تحاول مرة أخرى.",
+  "developer.problem.API_KEY_LIMIT":
+    "وصلت مساحة العمل إلى الحد الأقصى من المفاتيح النشطة. ألغِ أحدها أولًا.",
+  "developer.problem.WEBHOOK_LIMIT":
+    "وصلت مساحة العمل إلى الحد الأقصى من الإشعارات الآلية. احذف أحدها أولًا.",
+  "developer.problem.WEBHOOK_URL_INVALID":
+    "استخدم عنوانًا عامًا يبدأ بـ https://‎ من دون منفذ أو بيانات دخول أو جزء يبدأ بـ #.",
+  "developer.problem.VERSION_CONFLICT":
+    "غيّر شخص آخر هذا الإشعار الآلي. أغلق هذه النافذة وافتحها مجددًا لترى آخر نسخة.",
+  "developer.problem.TEST_ALREADY_SENT":
+    "أُرسل حدث تجريبي للتو. انتظر بضع ثوانٍ.",
   "developer.problem.WEBHOOK_PAUSED": "شغّل هذا الإشعار الآلي أولًا.",
-  "developer.problem.DELIVERY_NOT_FINISHED": "هذا الحدث في انتظار الإرسال، أو لم يعد في السجل.",
+  "developer.problem.DELIVERY_NOT_FINISHED":
+    "هذا الحدث في انتظار الإرسال، أو لم يعد في السجل.",
   "developer.keys.new": "مفتاح API جديد",
   "developer.keys.create": "إنشاء المفتاح",
   "developer.keys.created": "مفتاح API الجديد",
@@ -47,7 +54,8 @@ export const arabicDeveloperMessages = {
   "developer.keys.revoke": "إلغاء المفتاح",
   "developer.keys.revokeNamed": "إلغاء المفتاح {name}",
   "developer.keys.revokeTitle": "إلغاء المفتاح {name}؟",
-  "developer.keys.revokeBody": "سيتوقف فورًا كل ما يستخدم هذا المفتاح. لا يمكن التراجع عن ذلك.",
+  "developer.keys.revokeBody":
+    "سيتوقف فورًا كل ما يستخدم هذا المفتاح. لا يمكن التراجع عن ذلك.",
   "developer.webhooks.new": "إشعار آلي جديد",
   "developer.webhooks.create": "إنشاء الإشعار الآلي",
   "developer.webhooks.created": "الإشعار الآلي الجديد",
@@ -60,12 +68,15 @@ export const arabicDeveloperMessages = {
   "developer.webhooks.events": "الأحداث التي تُرسل",
   "developer.webhooks.eventRequired": "اختر حدثًا واحدًا على الأقل.",
   "developer.webhooks.secret": "سر التوقيع",
-  "developer.webhooks.secretOnce": "انسخ هذا السر الآن، فلن يظهر مرة أخرى. استخدمه للتحقق من أن الأحداث من WasalX.",
+  "developer.webhooks.secretOnce":
+    "انسخ هذا السر الآن، فلن يظهر مرة أخرى. استخدمه للتحقق من أن الأحداث من WasalX.",
   "developer.webhooks.replaceSecret": "استبدال سر التوقيع",
   "developer.webhooks.replaceConfirm": "استبدال السر",
-  "developer.webhooks.replaceBody": "يبقى السر القديم صالحًا إلى جانب الجديد لمدة {time} حتى يتسنى لك التبديل.",
+  "developer.webhooks.replaceBody":
+    "يبقى السر القديم صالحًا إلى جانب الجديد لمدة {time} حتى يتسنى لك التبديل.",
   "developer.webhooks.deleteTitle": "حذف هذا الإشعار الآلي؟",
-  "developer.webhooks.deleteBody": "سيتوقف WasalX عن إرسال الأحداث إلى هذا العنوان وسيُحذف سجله. لا يمكن التراجع عن ذلك.",
+  "developer.webhooks.deleteBody":
+    "سيتوقف WasalX عن إرسال الأحداث إلى هذا العنوان وسيُحذف سجله. لا يمكن التراجع عن ذلك.",
   "developer.webhooks.lastSuccess": "آخر حدث وصل",
   "developer.webhooks.lastFailure": "آخر محاولة فاشلة",
   "developer.webhooks.never": "لا يوجد",
@@ -75,7 +86,8 @@ export const arabicDeveloperMessages = {
   "developer.webhooks.test": "إرسال تجربة",
   "developer.webhooks.testSent": "أُرسلت التجربة، وستظهر نتيجتها في السجل.",
   "developer.log.title": "سجل الأحداث",
-  "developer.log.kept": "تبقى الأحداث هنا لمدة {time}. ويُعاد إرسال الحدث المتعثر لمدة يومين تقريبًا.",
+  "developer.log.kept":
+    "تبقى الأحداث هنا لمدة {time}. ويُعاد إرسال الحدث المتعثر لمدة يومين تقريبًا.",
   "developer.log.empty": "لم يُرسل شيء بعد",
   "developer.log.attempts": "المحاولات: {count}",
   "developer.log.next": "المحاولة التالية {date}",
@@ -89,15 +101,20 @@ export const arabicDeveloperMessages = {
   "developer.log.state.SUCCEEDED": "وصل",
   "developer.log.state.FAILED": "فشل",
   "developer.log.error.HTTP_ERROR": "رد العنوان بالخطأ {status}.",
-  "developer.log.error.REDIRECT_NOT_FOLLOWED": "حوّل العنوان الطلب إلى عنوان آخر ({status}). استخدم العنوان النهائي.",
+  "developer.log.error.REDIRECT_NOT_FOLLOWED":
+    "حوّل العنوان الطلب إلى عنوان آخر ({status}). استخدم العنوان النهائي.",
   "developer.log.error.RESPONSE_TOO_LARGE": "كان الرد طويلًا جدًا. يكفي رد فارغ.",
   "developer.log.error.TIMED_OUT": "استغرق رد العنوان أكثر من 10 ثوانٍ.",
-  "developer.log.error.ADDRESS_NOT_PUBLIC": "يؤدي العنوان إلى شبكة خاصة، لذلك لم يُرسل شيء.",
+  "developer.log.error.ADDRESS_NOT_PUBLIC":
+    "يؤدي العنوان إلى شبكة خاصة، لذلك لم يُرسل شيء.",
   "developer.log.error.CONNECTION_FAILED": "تعذر على WasalX الاتصال بالعنوان.",
-  "developer.log.error.SIGNING_UNAVAILABLE": "تعذر على WasalX توقيع الحدث. سيحاول مرة أخرى.",
+  "developer.log.error.SIGNING_UNAVAILABLE":
+    "تعذر على WasalX توقيع الحدث. سيحاول مرة أخرى.",
   "developer.api.start": "البدء",
-  "developer.api.startBody": "أرسل مفتاح API مع كل طلب. المفتاح هو ما يحدد مساحة العمل التي تقرأ منها. احفظه على خادمك، ولا تضعه أبدًا في صفحة ويب أو تطبيق.",
-  "developer.api.paging": "يحمل كل رد صفحة واحدة في data. أرسل next_cursor في cursor لتحصل على الصفحة التالية. حدد حجم الصفحة في limit: القيمة المعتادة {limit} والحد الأقصى {maximum}.",
+  "developer.api.startBody":
+    "أرسل مفتاح API مع كل طلب. المفتاح هو ما يحدد مساحة العمل التي تقرأ منها. احفظه على خادمك، ولا تضعه أبدًا في صفحة ويب أو تطبيق.",
+  "developer.api.paging":
+    "يحمل كل رد صفحة واحدة في data. أرسل next_cursor في cursor لتحصل على الصفحة التالية. حدد حجم الصفحة في limit: القيمة المعتادة {limit} والحد الأقصى {maximum}.",
   "developer.api.openapi": "تنزيل ملف OpenAPI",
   "developer.api.requests": "الطلبات",
   "developer.api.operation.connections": "عرض أرقام واتساب",
@@ -111,13 +128,16 @@ export const arabicDeveloperMessages = {
   "developer.api.type": "النوع",
   "developer.api.values": "القيم الممكنة",
   "developer.api.webhooks": "أحداث الإشعارات الآلية",
-  "developer.api.webhooksBody": "يرسل WasalX كل حدث كطلب POST بصيغة JSON. أجب بأي حالة 2xx خلال 10 ثوانٍ. قد يصل الحدث مرتين أو بغير ترتيب، فاستخدم id لتجاهل المكرر.",
+  "developer.api.webhooksBody":
+    "يرسل WasalX كل حدث كطلب POST بصيغة JSON. أجب بأي حالة 2xx خلال 10 ثوانٍ. قد يصل الحدث مرتين أو بغير ترتيب، فاستخدم id لتجاهل المكرر.",
   "developer.api.verify": "التحقق من التوقيع",
-  "developer.api.verifyBody": "تتبع الأحداث صيغة Standard Webhooks، لذلك تعمل مكتباتها الجاهزة. أو تحقق من نص الطلب الخام بنفسك:",
+  "developer.api.verifyBody":
+    "تتبع الأحداث صيغة Standard Webhooks، لذلك تعمل مكتباتها الجاهزة. أو تحقق من نص الطلب الخام بنفسك:",
   "developer.api.errors": "عندما يفشل الطلب",
   "developer.api.error.400": "قيمة limit أو cursor غير صحيحة.",
   "developer.api.error.401": "المفتاح غير موجود أو خاطئ أو منتهٍ أو ملغى.",
   "developer.api.error.403": "لا يُسمح للمفتاح بقراءة هذا.",
   "developer.api.error.429": "طلبات كثيرة جدًا. انتظر ثم حاول مرة أخرى.",
-  "developer.api.error.5xx": "حدث خطأ لدينا. حاول مرة أخرى مع انتظار أطول في كل مرة.",
+  "developer.api.error.5xx":
+    "حدث خطأ لدينا. حاول مرة أخرى مع انتظار أطول في كل مرة.",
 } as const;

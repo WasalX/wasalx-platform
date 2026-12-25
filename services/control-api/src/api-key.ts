@@ -5,7 +5,8 @@ import type { FastifyRequest } from "fastify";
 
 export const API_KEY_ROUTE = "wasalx:api-key-scope";
 /** Opens a route to API keys that hold the scope, and closes it to staff sessions. */
-export const ApiKeyRoute = (scope: ApiKeyScope) => SetMetadata(API_KEY_ROUTE, scope);
+export const ApiKeyRoute = (scope: ApiKeyScope) =>
+  SetMetadata(API_KEY_ROUTE, scope);
 
 export type ApiKeyIdentity = { id: string; tenantId: string; scopes: string[] };
 export type ApiKeyRequest = FastifyRequest & { apiKey: ApiKeyIdentity };

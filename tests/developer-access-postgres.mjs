@@ -2,11 +2,22 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { Module } from "../services/control-api/node_modules/@nestjs/common/index.js";
-import { APP_GUARD, NestFactory, Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
+import {
+  APP_GUARD,
+  NestFactory,
+  Reflector,
+} from "../services/control-api/node_modules/@nestjs/core/index.js";
 import { FastifyAdapter } from "../services/control-api/node_modules/@nestjs/platform-fastify/index.js";
-import { API_OPERATIONS, WEBHOOK_EVENT_TYPES, WEBHOOK_RETRY_SECONDS } from "../packages/core/dist/developer-api.js";
+import {
+  API_OPERATIONS,
+  WEBHOOK_EVENT_TYPES,
+  WEBHOOK_RETRY_SECONDS,
+} from "../packages/core/dist/developer-api.js";
 import { DurableSchedulerRepository } from "../services/connector-worker/dist/services/connector-worker/src/durable-scheduler-repository.js";
-import { WebhookDeliveryRepository, WebhookSender } from "../services/connector-worker/dist/services/connector-worker/src/webhook-sender.js";
+import {
+  WebhookDeliveryRepository,
+  WebhookSender,
+} from "../services/connector-worker/dist/services/connector-worker/src/webhook-sender.js";
 import { AuthGuard } from "../services/control-api/dist/auth.guard.js";
 import { AuthService } from "../services/control-api/dist/auth.service.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
@@ -19,9 +30,21 @@ import { SecretProvisioningService } from "../services/control-api/dist/secret-p
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 /** Two workspaces, the real routes and guards, the real worker queries, and a recorded receiver. */
-export async function verifyDeveloperAccess({ adminUrl, appUrl, workerConfig, cleanupUrl }) {
-  const environment = { DATABASE_URL: appUrl, SECRET_CLEANUP_DATABASE_URL: cleanupUrl, OIDC_ISSUER: "https://identity.invalid", OIDC_AUDIENCE: "wasalx" };
-  const before = Object.fromEntries(Object.keys(environment).map((name) => [name, process.env[name]]));
+export async function verifyDeveloperAccess({
+  adminUrl,
+  appUrl,
+  workerConfig,
+  cleanupUrl,
+}) {
+  const environment = {
+    DATABASE_URL: appUrl,
+    SECRET_CLEANUP_DATABASE_URL: cleanupUrl,
+    OIDC_ISSUER: "https://identity.invalid",
+    OIDC_AUDIENCE: "wasalx",
+  };
+  const before = Object.fromEntries(
+    Object.keys(environment).map((name) => [name, process.env[name]]),
+  );
   Object.assign(process.env, environment);
   const admin = new Client({ connectionString: adminUrl });
   await admin.connect();
@@ -31,12 +54,19 @@ export async function verifyDeveloperAccess({ adminUrl, appUrl, workerConfig, cl
   const vault = new Map();
   let vaultDown = false;
   const secrets = {
-    async storeWebhookSigningSecret(reference, hmacKey) { if (vaultDown) throw new Error("down"); vault.set(reference, { hmacKey }); },
-    async deleteSecret(reference) { vault.delete(reference); },
+    async storeWebhookSigningSecret(reference, hmacKey) {
+      if (vaultDown) throw new Error("down");
+      vault.set(reference, { hmacKey });
+    },
+    async deleteSecret(reference) {
+      vault.delete(reference);
+    },
   };
   let staff;
   class FixtureAuth extends AuthService {
-    async authenticate(token, tenantId) { return token === "staff" ? staff : super.authenticate(token, tenantId); }
+    async authenticate(token, tenantId) {
+      return token === "staff" ? staff : super.authenticate(token, tenantId);
+    }
   }
   class DeveloperModule {}
   Module({
@@ -46,51 +76,143 @@ export async function verifyDeveloperAccess({ adminUrl, appUrl, workerConfig, cl
       { provide: DatabaseService, useValue: database },
       { provide: SecretProvisioningService, useValue: secrets },
       { provide: AuthService, useFactory: () => new FixtureAuth(database) },
-      { provide: APP_GUARD, useFactory: (auth, reflector) => new AuthGuard(auth, reflector), inject: [AuthService, Reflector] },
-      { provide: APP_GUARD, useFactory: (reflector) => new PermissionGuard(reflector), inject: [Reflector] },
+      {
+        provide: APP_GUARD,
+        useFactory: (auth, reflector) => new AuthGuard(auth, reflector),
+        inject: [AuthService, Reflector],
+      },
+      {
+        provide: APP_GUARD,
+        useFactory: (reflector) => new PermissionGuard(reflector),
+        inject: [Reflector],
+      },
     ],
   })(DeveloperModule);
-  const app = await NestFactory.create(DeveloperModule, new FastifyAdapter(), { logger: false });
+  const app = await NestFactory.create(DeveloperModule, new FastifyAdapter(), {
+    logger: false,
+  });
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   const call = async (method, url, body, headers = {}) => {
     const response = await app.inject({ method, url, payload: body, headers });
-    return { status: response.statusCode, body: response.json(), headers: response.headers };
+    return {
+      status: response.statusCode,
+      body: response.json(),
+      headers: response.headers,
+    };
   };
-  const asStaff = (method, url, body, role = "tenant_owner", workspace = one, over = {}) => {
-    staff = { subject: "s", userId: workspace.user, tenantId: workspace.tenant, email: "x@example.invalid", displayName: "Owner", role,
-      authenticatedAt: Math.floor(Date.now() / 1_000), authenticationMethods: ["mfa"], ...over };
-    return call(method, `/v1/developer/${url}`, body, { authorization: "Bearer staff", "x-wasalx-tenant-id": workspace.tenant });
+  const asStaff = (
+    method,
+    url,
+    body,
+    role = "tenant_owner",
+    workspace = one,
+    over = {},
+  ) => {
+    staff = {
+      subject: "s",
+      userId: workspace.user,
+      tenantId: workspace.tenant,
+      email: "x@example.invalid",
+      displayName: "Owner",
+      role,
+      authenticatedAt: Math.floor(Date.now() / 1_000),
+      authenticationMethods: ["mfa"],
+      ...over,
+    };
+    return call(method, `/v1/developer/${url}`, body, {
+      authorization: "Bearer staff",
+      "x-wasalx-tenant-id": workspace.tenant,
+    });
   };
-  const asKey = (key, path, headers = {}) => call("GET", path, undefined, { authorization: `Bearer ${key}`, ...headers });
+  const asKey = (key, path, headers = {}) =>
+    call("GET", path, undefined, {
+      authorization: `Bearer ${key}`,
+      ...headers,
+    });
   const workspace = async (name) => {
-    const ids = { tenant: randomUUID(), user: randomUUID(), connection: randomUUID() };
-    await admin.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')", [ids.tenant, name, `${name}-${ids.tenant.slice(0, 8)}`]);
-    await admin.query("INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,$3,'Owner')", [ids.user, ids.user, `${ids.user}@example.invalid`]);
+    const ids = {
+      tenant: randomUUID(),
+      user: randomUUID(),
+      connection: randomUUID(),
+    };
+    await admin.query(
+      "INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
+      [ids.tenant, name, `${name}-${ids.tenant.slice(0, 8)}`],
+    );
+    await admin.query(
+      "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,$3,'Owner')",
+      [ids.user, ids.user, `${ids.user}@example.invalid`],
+    );
     await withFixtureTenant(admin, ids.tenant, async () => {
-      await admin.query("INSERT INTO tenant_memberships (tenant_id,user_id,role,state) VALUES ($1,$2,'tenant_owner','ACTIVE')", [ids.tenant, ids.user]);
-      await admin.query("INSERT INTO tenant_settings (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING", [ids.tenant]);
-      await admin.query("INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference) VALUES ($1,$2,$3,'WAHA','GOWS','WORKING',$4)",
-        [ids.connection, ids.tenant, `${name} number`, `secret://${ids.tenant}/connections/${ids.connection}/webhook`]);
+      await admin.query(
+        "INSERT INTO tenant_memberships (tenant_id,user_id,role,state) VALUES ($1,$2,'tenant_owner','ACTIVE')",
+        [ids.tenant, ids.user],
+      );
+      await admin.query(
+        "INSERT INTO tenant_settings (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
+        [ids.tenant],
+      );
+      await admin.query(
+        "INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference) VALUES ($1,$2,$3,'WAHA','GOWS','WORKING',$4)",
+        [
+          ids.connection,
+          ids.tenant,
+          `${name} number`,
+          `secret://${ids.tenant}/connections/${ids.connection}/webhook`,
+        ],
+      );
     });
     return ids;
   };
-  const setConnection = (target, state) => withFixtureTenant(admin, target.tenant, () =>
-    admin.query("UPDATE connections SET state=$2 WHERE id=$1", [target.connection, state]));
+  const setConnection = (target, state) =>
+    withFixtureTenant(admin, target.tenant, () =>
+      admin.query("UPDATE connections SET state=$2 WHERE id=$1", [
+        target.connection,
+        state,
+      ]),
+    );
   /** One group, case and message. Their setup rows are not under test, so foreign keys are off while they are added. */
   const addRecords = async (target) => {
-    const ids = { group: randomUUID(), binding: randomUUID(), case: randomUUID(), delivery: randomUUID() };
+    const ids = {
+      group: randomUUID(),
+      binding: randomUUID(),
+      case: randomUUID(),
+      delivery: randomUUID(),
+    };
     await admin.query("SET session_replication_role=replica");
     try {
-      await admin.query("INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name) VALUES ($1,$2,$3,$4,'Group')",
-        [ids.group, target.tenant, target.connection, `${ids.group}@g.us`]);
-      await admin.query(`INSERT INTO group_bindings (id,tenant_id,whatsapp_group_id,rule_set_id,zammad_group_id,default_priority,assignment_mode,
+      await admin.query(
+        "INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name) VALUES ($1,$2,$3,$4,'Group')",
+        [ids.group, target.tenant, target.connection, `${ids.group}@g.us`],
+      );
+      await admin.query(
+        `INSERT INTO group_bindings (id,tenant_id,whatsapp_group_id,rule_set_id,zammad_group_id,default_priority,assignment_mode,
         acknowledgement_template,agent_prefix,retention_days,state,routing_provider,routing_group_id) VALUES ($1,$2,$3,$4,'1','2 normal','UNASSIGNED','ok','','30','ACTIVE','WAHA',$5)`,
-        [ids.binding, target.tenant, ids.group, randomUUID(), `${ids.group}@g.us`]);
-      await admin.query(`INSERT INTO case_correlations (id,tenant_id,group_binding_id,normalized_reference,zammad_ticket_id,zammad_ticket_number,state)
-        VALUES ($1,$2,$3,'REF-1','71','10071','OPEN')`, [ids.case, target.tenant, ids.binding]);
-      await admin.query(`INSERT INTO delivery_outbox (id,tenant_id,connection_id,group_binding_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state)
-        VALUES ($1,$2,$3,$4,'71','81','private text','text/plain',$5,'QUEUED')`, [ids.delivery, target.tenant, target.connection, ids.binding, ids.delivery]);
+        [
+          ids.binding,
+          target.tenant,
+          ids.group,
+          randomUUID(),
+          `${ids.group}@g.us`,
+        ],
+      );
+      await admin.query(
+        `INSERT INTO case_correlations (id,tenant_id,group_binding_id,normalized_reference,zammad_ticket_id,zammad_ticket_number,state)
+        VALUES ($1,$2,$3,'REF-1','71','10071','OPEN')`,
+        [ids.case, target.tenant, ids.binding],
+      );
+      await admin.query(
+        `INSERT INTO delivery_outbox (id,tenant_id,connection_id,group_binding_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state)
+        VALUES ($1,$2,$3,$4,'71','81','private text','text/plain',$5,'QUEUED')`,
+        [
+          ids.delivery,
+          target.tenant,
+          target.connection,
+          ids.binding,
+          ids.delivery,
+        ],
+      );
     } finally {
       await admin.query("SET session_replication_role=origin");
     }
@@ -104,170 +226,433 @@ export async function verifyDeveloperAccess({ adminUrl, appUrl, workerConfig, cl
     await addRecords(two);
 
     // Keys: shown once, stored as a digest, limited to their permissions and workspace.
-    const input = { name: "Reporting", scopes: ["connection:read"], expiresInDays: 30 };
-    assert.equal((await asStaff("POST", "api-keys", input, "auditor")).status, 403);
-    assert.equal((await asStaff("POST", "api-keys", input, "tenant_owner", one, { authenticatedAt: 1 })).body.code, "REAUTHENTICATION_REQUIRED");
-    assert.equal((await asStaff("POST", "api-keys", { ...input, scopes: ["ticket:write"] })).status, 400);
-    assert.equal((await asStaff("POST", "api-keys", { ...input, tenantId: two.tenant })).status, 400);
+    const input = {
+      name: "Reporting",
+      scopes: ["connection:read"],
+      expiresInDays: 30,
+    };
+    assert.equal(
+      (await asStaff("POST", "api-keys", input, "auditor")).status,
+      403,
+    );
+    assert.equal(
+      (
+        await asStaff("POST", "api-keys", input, "tenant_owner", one, {
+          authenticatedAt: 1,
+        })
+      ).body.code,
+      "REAUTHENTICATION_REQUIRED",
+    );
+    assert.equal(
+      (
+        await asStaff("POST", "api-keys", {
+          ...input,
+          scopes: ["ticket:write"],
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (await asStaff("POST", "api-keys", { ...input, tenantId: two.tenant }))
+        .status,
+      400,
+    );
     const created = await asStaff("POST", "api-keys", input);
     assert.equal(created.status, 201);
     const { key, id: keyId } = created.body;
     assert.match(key, /^wsx_[A-Za-z0-9_-]{43}$/u);
     const listed = await asStaff("GET", "api-keys");
     assert.equal(listed.body.length, 1);
-    assert.doesNotMatch(JSON.stringify(listed.body), new RegExp(key.slice(8, -4), "u"));
-    assert.equal((await admin.query("SELECT count(*)::integer AS count FROM api_keys WHERE key_sha256=$1 OR key_hint=$1 OR name=$1", [key])).rows[0].count, 0);
-    assert.deepEqual((await asStaff("GET", "api-keys", undefined, "tenant_owner", two)).body, []);
+    assert.doesNotMatch(
+      JSON.stringify(listed.body),
+      new RegExp(key.slice(8, -4), "u"),
+    );
+    assert.equal(
+      (
+        await admin.query(
+          "SELECT count(*)::integer AS count FROM api_keys WHERE key_sha256=$1 OR key_hint=$1 OR name=$1",
+          [key],
+        )
+      ).rows[0].count,
+      0,
+    );
+    assert.deepEqual(
+      (await asStaff("GET", "api-keys", undefined, "tenant_owner", two)).body,
+      [],
+    );
 
     // The key alone picks the workspace: naming another one changes nothing.
-    const mine = await asKey(key, "/api/v1/connections", { "x-wasalx-tenant-id": two.tenant });
+    const mine = await asKey(key, "/api/v1/connections", {
+      "x-wasalx-tenant-id": two.tenant,
+    });
     assert.equal(mine.status, 200);
-    assert.deepEqual(mine.body.data.map((row) => row.id), [one.connection]);
-    assert.deepEqual((await asKey(key, `/api/v1/connections?tenantId=${two.tenant}`)).body.data.map((row) => row.id), [one.connection]);
+    assert.deepEqual(
+      mine.body.data.map((row) => row.id),
+      [one.connection],
+    );
+    assert.deepEqual(
+      (
+        await asKey(key, `/api/v1/connections?tenantId=${two.tenant}`)
+      ).body.data.map((row) => row.id),
+      [one.connection],
+    );
     assert.equal((await asKey(key, "/api/v1/deliveries")).status, 403);
-    assert.equal((await asKey(key, "/v1/developer/api-keys", { "x-wasalx-tenant-id": one.tenant })).status, 401, "A key opens no staff route");
+    assert.equal(
+      (
+        await asKey(key, "/v1/developer/api-keys", {
+          "x-wasalx-tenant-id": one.tenant,
+        })
+      ).status,
+      401,
+      "A key opens no staff route",
+    );
     assert.equal((await asKey("staff", "/api/v1/connections")).status, 401);
-    assert.equal((await asKey(`wsx_${"A".repeat(43)}`, "/api/v1/connections")).status, 401);
-    assert.notEqual((await asStaff("GET", "api-keys")).body[0].last_used_at, null);
+    assert.equal(
+      (await asKey(`wsx_${"A".repeat(43)}`, "/api/v1/connections")).status,
+      401,
+    );
+    assert.notEqual(
+      (await asStaff("GET", "api-keys")).body[0].last_used_at,
+      null,
+    );
 
     // Every published route answers with exactly its published fields.
-    const allScopes = [...new Set(API_OPERATIONS.map((operation) => operation.scope))];
-    const full = (await asStaff("POST", "api-keys", { name: "All", scopes: allScopes, expiresInDays: null })).body.key;
+    const allScopes = [
+      ...new Set(API_OPERATIONS.map((operation) => operation.scope)),
+    ];
+    const full = (
+      await asStaff("POST", "api-keys", {
+        name: "All",
+        scopes: allScopes,
+        expiresInDays: null,
+      })
+    ).body.key;
     for (const operation of API_OPERATIONS) {
       const answer = await asKey(full, operation.path);
       assert.equal(answer.status, 200, operation.path);
       assert.ok(answer.body.data.length > 0, operation.path);
-      if (operation.id !== "auditEvents") assert.equal(answer.body.data.length, 1, `${operation.path} holds only this workspace's row`);
+      if (operation.id !== "auditEvents")
+        assert.equal(
+          answer.body.data.length,
+          1,
+          `${operation.path} holds only this workspace's row`,
+        );
       assert.doesNotMatch(JSON.stringify(answer.body), /private text/u);
       for (const row of answer.body.data)
-        assert.deepEqual(Object.keys(row).sort(), operation.fields.map((field) => field.name).sort(), operation.path);
+        assert.deepEqual(
+          Object.keys(row).sort(),
+          operation.fields.map((field) => field.name).sort(),
+          operation.path,
+        );
     }
     const firstPage = await asKey(full, "/api/v1/audit-events?limit=1");
-    const secondPage = await asKey(full, `/api/v1/audit-events?limit=1&cursor=${firstPage.body.next_cursor}`);
+    const secondPage = await asKey(
+      full,
+      `/api/v1/audit-events?limit=1&cursor=${firstPage.body.next_cursor}`,
+    );
     assert.equal(firstPage.body.data.length, 1);
     assert.notEqual(firstPage.body.data[0].id, secondPage.body.data[0].id);
-    assert.equal((await asKey(full, "/api/v1/audit-events?limit=0")).status, 400);
+    assert.equal(
+      (await asKey(full, "/api/v1/audit-events?limit=0")).status,
+      400,
+    );
 
     // Revoked, expired and suspended all stop at once.
-    assert.equal((await asStaff("DELETE", `api-keys/${keyId}`, undefined, "tenant_owner", two)).status, 404);
+    assert.equal(
+      (
+        await asStaff(
+          "DELETE",
+          `api-keys/${keyId}`,
+          undefined,
+          "tenant_owner",
+          two,
+        )
+      ).status,
+      404,
+    );
     assert.equal((await asStaff("DELETE", `api-keys/${keyId}`)).status, 200);
     assert.equal((await asKey(key, "/api/v1/connections")).status, 401);
-    await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1", [one.tenant]);
+    await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1", [
+      one.tenant,
+    ]);
     assert.equal((await asKey(full, "/api/v1/connections")).status, 401);
-    await admin.query("UPDATE tenants SET state='ACTIVE' WHERE id=$1", [one.tenant]);
-    await admin.query("UPDATE api_keys SET expires_at=now()-interval '1 second' WHERE tenant_id=$1", [one.tenant]);
+    await admin.query("UPDATE tenants SET state='ACTIVE' WHERE id=$1", [
+      one.tenant,
+    ]);
+    await admin.query(
+      "UPDATE api_keys SET expires_at=now()-interval '1 second' WHERE tenant_id=$1",
+      [one.tenant],
+    );
     assert.equal((await asKey(full, "/api/v1/connections")).status, 401);
 
     // Webhooks: only public https addresses, secret shown once, events only for the endpoint's workspace.
-    const hook = { url: "https://hooks.example.com/in?token=t0ken", description: "Main", eventTypes: ["connection.updated"] };
-    for (const url of ["http://hooks.example.com/", "https://10.0.0.1/", "https://2130706433/", "https://[::1]/", "https://localhost/",
-      "https://control-api/", "https://vault.internal/", "https://hooks.example.com:8443/", "https://u:p@hooks.example.com/"])
-      assert.equal((await asStaff("POST", "webhooks", { ...hook, url })).body.code, "WEBHOOK_URL_INVALID", url);
+    const hook = {
+      url: "https://hooks.example.com/in?token=t0ken",
+      description: "Main",
+      eventTypes: ["connection.updated"],
+    };
+    for (const url of [
+      "http://hooks.example.com/",
+      "https://10.0.0.1/",
+      "https://2130706433/",
+      "https://[::1]/",
+      "https://localhost/",
+      "https://control-api/",
+      "https://vault.internal/",
+      "https://hooks.example.com:8443/",
+      "https://u:p@hooks.example.com/",
+    ])
+      assert.equal(
+        (await asStaff("POST", "webhooks", { ...hook, url })).body.code,
+        "WEBHOOK_URL_INVALID",
+        url,
+      );
     vaultDown = true;
     assert.equal((await asStaff("POST", "webhooks", hook)).status, 503);
     vaultDown = false;
     assert.deepEqual((await asStaff("GET", "webhooks")).body, []);
     const endpoint = (await asStaff("POST", "webhooks", hook)).body;
-    const other = (await asStaff("POST", "webhooks", hook, "tenant_owner", two)).body;
+    const other = (await asStaff("POST", "webhooks", hook, "tenant_owner", two))
+      .body;
     assert.match(endpoint.signing_secret, /^whsec_/u);
     const auditorView = await asStaff("GET", "webhooks", undefined, "auditor");
     assert.equal(auditorView.body[0].url, "https://hooks.example.com");
     assert.equal("signing_secret" in auditorView.body[0], false);
-    assert.equal((await asStaff("GET", `webhooks/${other.id}/deliveries`)).body.length, 0);
-    assert.equal((await asStaff("POST", `webhooks/${other.id}/test`)).status, 404);
+    assert.equal(
+      (await asStaff("GET", `webhooks/${other.id}/deliveries`)).body.length,
+      0,
+    );
+    assert.equal(
+      (await asStaff("POST", `webhooks/${other.id}/test`)).status,
+      404,
+    );
 
     const received = [];
     let answer = 200;
-    const resolver = { async resolve(reference, owner) {
-      assert.ok(reference.startsWith(`secret://tenants/${owner.tenantId}/webhook-endpoints/${owner.endpointId}/`));
-      return vault.get(reference);
-    } };
-    const sender = new WebhookSender(new WebhookDeliveryRepository(workerPool), resolver, async (url, method, headers, body) => {
-      received.push({ url: url.href, method, headers, body });
-      return { status: answer, headers: {}, body: "ignored" };
-    });
+    const resolver = {
+      async resolve(reference, owner) {
+        assert.ok(
+          reference.startsWith(
+            `secret://tenants/${owner.tenantId}/webhook-endpoints/${owner.endpointId}/`,
+          ),
+        );
+        return vault.get(reference);
+      },
+    };
+    const sender = new WebhookSender(
+      new WebhookDeliveryRepository(workerPool),
+      resolver,
+      async (url, method, headers, body) => {
+        received.push({ url: url.href, method, headers, body });
+        return { status: answer, headers: {}, body: "ignored" };
+      },
+    );
     const scheduler = new DurableSchedulerRepository(workerPool);
-    const due = async () => (await scheduler.dueWork(1_000)).filter((item) => item.workType === "webhook").map((item) => item.tenantId);
-    const log = async () => (await asStaff("GET", `webhooks/${endpoint.id}/deliveries`)).body;
+    const due = async () =>
+      (await scheduler.dueWork(1_000))
+        .filter((item) => item.workType === "webhook")
+        .map((item) => item.tenantId);
+    const log = async () =>
+      (await asStaff("GET", `webhooks/${endpoint.id}/deliveries`)).body;
 
     await setConnection(one, "WORKING");
     assert.deepEqual(await due(), [], "An unchanged state is not an event");
     await setConnection(one, "DEGRADED");
     assert.deepEqual(await due(), [one.tenant]);
     await sender.drainTenant(two.tenant);
-    assert.equal(received.length, 0, "Another workspace's worker run never sees the event");
+    assert.equal(
+      received.length,
+      0,
+      "Another workspace's worker run never sees the event",
+    );
     await sender.drainTenant(one.tenant);
     assert.equal(received.length, 1);
     const [message] = received;
     assert.equal(message.url, hook.url);
     const payload = JSON.parse(message.body);
-    assert.deepEqual({ type: payload.type, data: payload.data }, { type: "connection.updated", data: { id: one.connection, status: "degraded" } });
+    assert.deepEqual(
+      { type: payload.type, data: payload.data },
+      {
+        type: "connection.updated",
+        data: { id: one.connection, status: "degraded" },
+      },
+    );
     assert.equal(payload.id, message.headers["webhook-id"]);
-    const sign = (secret) => `v1,${createHmac("sha256", Buffer.from(secret.slice(6), "base64"))
-      .update(`${message.headers["webhook-id"]}.${message.headers["webhook-timestamp"]}.${message.body}`).digest("base64")}`;
-    assert.equal(message.headers["webhook-signature"], sign(endpoint.signing_secret));
+    const sign = (secret) =>
+      `v1,${createHmac("sha256", Buffer.from(secret.slice(6), "base64"))
+        .update(
+          `${message.headers["webhook-id"]}.${message.headers["webhook-timestamp"]}.${message.body}`,
+        )
+        .digest("base64")}`;
+    assert.equal(
+      message.headers["webhook-signature"],
+      sign(endpoint.signing_secret),
+    );
     assert.equal((await log())[0].state, "SUCCEEDED");
     assert.deepEqual(await due(), []);
 
     // A replaced secret signs beside the new one, then its stored copy is deleted.
-    const replaced = (await asStaff("POST", `webhooks/${endpoint.id}/secret`)).body;
+    const replaced = (await asStaff("POST", `webhooks/${endpoint.id}/secret`))
+      .body;
     assert.notEqual(replaced.signing_secret, endpoint.signing_secret);
     received.length = 0;
-    assert.equal((await asStaff("POST", `webhooks/${endpoint.id}/test`)).status, 202);
-    assert.equal((await asStaff("POST", `webhooks/${endpoint.id}/test`)).body.code, "TEST_ALREADY_SENT");
+    assert.equal(
+      (await asStaff("POST", `webhooks/${endpoint.id}/test`)).status,
+      202,
+    );
+    assert.equal(
+      (await asStaff("POST", `webhooks/${endpoint.id}/test`)).body.code,
+      "TEST_ALREADY_SENT",
+    );
     await sender.drainTenant(one.tenant);
     assert.equal(received[0].headers["webhook-signature"].split(" ").length, 2);
-    await admin.query("UPDATE webhook_signing_secrets SET expires_at=now()-interval '1 second' WHERE tenant_id=$1 AND expires_at IS NOT NULL", [one.tenant]);
+    await admin.query(
+      "UPDATE webhook_signing_secrets SET expires_at=now()-interval '1 second' WHERE tenant_id=$1 AND expires_at IS NOT NULL",
+      [one.tenant],
+    );
     await deleteUnusedWebhookSecrets(cleanup, secrets);
-    assert.deepEqual([...vault.values()].map((item) => item.hmacKey).sort(), [replaced.signing_secret, other.signing_secret].sort());
+    assert.deepEqual(
+      [...vault.values()].map((item) => item.hmacKey).sort(),
+      [replaced.signing_secret, other.signing_secret].sort(),
+    );
 
     // Failures wait longer each time, then stop; staff can send again.
     answer = 500;
     received.length = 0;
     await setConnection(one, "FAILED");
-    for (let attempt = 0; attempt <= WEBHOOK_RETRY_SECONDS.length; attempt += 1) {
+    for (
+      let attempt = 0;
+      attempt <= WEBHOOK_RETRY_SECONDS.length;
+      attempt += 1
+    ) {
       await sender.drainTenant(one.tenant);
       assert.equal(received.length, attempt + 1);
       const [row] = await log();
-      assert.equal(row.state, attempt < WEBHOOK_RETRY_SECONDS.length ? "PENDING" : "FAILED");
+      assert.equal(
+        row.state,
+        attempt < WEBHOOK_RETRY_SECONDS.length ? "PENDING" : "FAILED",
+      );
       assert.equal(row.response_status, 500);
       if (row.state === "PENDING") {
         const wait = (Date.parse(row.available_at) - Date.now()) / 1_000;
-        assert.ok(Math.abs(wait - WEBHOOK_RETRY_SECONDS[attempt]) < 10, `retry ${attempt} waits ${wait}`);
+        assert.ok(
+          Math.abs(wait - WEBHOOK_RETRY_SECONDS[attempt]) < 10,
+          `retry ${attempt} waits ${wait}`,
+        );
       }
-      await admin.query("UPDATE webhook_deliveries SET available_at=now() WHERE id=$1", [row.id]);
+      await admin.query(
+        "UPDATE webhook_deliveries SET available_at=now() WHERE id=$1",
+        [row.id],
+      );
     }
-    assert.equal(new Set(received.map((item) => item.headers["webhook-id"])).size, 1, "Retries keep the event ID");
-    assert.equal((await asStaff("GET", "webhooks")).body[0].consecutive_failures, WEBHOOK_RETRY_SECONDS.length + 1);
+    assert.equal(
+      new Set(received.map((item) => item.headers["webhook-id"])).size,
+      1,
+      "Retries keep the event ID",
+    );
+    assert.equal(
+      (await asStaff("GET", "webhooks")).body[0].consecutive_failures,
+      WEBHOOK_RETRY_SECONDS.length + 1,
+    );
     answer = 204;
     const [failed] = await log();
-    assert.equal((await asStaff("POST", `webhooks/${endpoint.id}/deliveries/${failed.id}/resend`)).status, 202);
-    assert.equal((await asStaff("POST", `webhooks/${endpoint.id}/deliveries/${failed.id}/resend`)).body.code, "DELIVERY_NOT_FINISHED");
+    assert.equal(
+      (
+        await asStaff(
+          "POST",
+          `webhooks/${endpoint.id}/deliveries/${failed.id}/resend`,
+        )
+      ).status,
+      202,
+    );
+    assert.equal(
+      (
+        await asStaff(
+          "POST",
+          `webhooks/${endpoint.id}/deliveries/${failed.id}/resend`,
+        )
+      ).body.code,
+      "DELIVERY_NOT_FINISHED",
+    );
     await sender.drainTenant(one.tenant);
     assert.equal((await log())[0].state, "SUCCEEDED");
-    assert.equal((await asStaff("GET", "webhooks")).body[0].consecutive_failures, 0);
+    assert.equal(
+      (await asStaff("GET", "webhooks")).body[0].consecutive_failures,
+      0,
+    );
 
     // Cases and messages report IDs and states, never content.
-    const edit = { url: hook.url, description: "", eventTypes: [...WEBHOOK_EVENT_TYPES], state: "ACTIVE", expectedVersion: 1 };
-    assert.equal((await asStaff("PATCH", `webhooks/${endpoint.id}`, edit)).body.version, 2);
-    assert.equal((await asStaff("PATCH", `webhooks/${endpoint.id}`, edit)).body.code, "VERSION_CONFLICT");
+    const edit = {
+      url: hook.url,
+      description: "",
+      eventTypes: [...WEBHOOK_EVENT_TYPES],
+      state: "ACTIVE",
+      expectedVersion: 1,
+    };
+    assert.equal(
+      (await asStaff("PATCH", `webhooks/${endpoint.id}`, edit)).body.version,
+      2,
+    );
+    assert.equal(
+      (await asStaff("PATCH", `webhooks/${endpoint.id}`, edit)).body.code,
+      "VERSION_CONFLICT",
+    );
     received.length = 0;
     await withFixtureTenant(admin, one.tenant, async () => {
-      await admin.query("UPDATE case_correlations SET state='RESOLVED' WHERE id=$1", [records.case]);
-      await admin.query("UPDATE delivery_outbox SET state='SENT' WHERE id=$1", [records.delivery]);
+      await admin.query(
+        "UPDATE case_correlations SET state='RESOLVED' WHERE id=$1",
+        [records.case],
+      );
+      await admin.query("UPDATE delivery_outbox SET state='SENT' WHERE id=$1", [
+        records.delivery,
+      ]);
     });
     await sender.drainTenant(one.tenant);
-    assert.deepEqual(received.map((item) => JSON.parse(item.body)).map(({ type, data }) => ({ type, data })).sort((a, b) => a.type.localeCompare(b.type)), [
-      { type: "case.updated", data: { id: records.case, status: "resolved", ticket_id: "71", ticket_number: "10071" } },
-      { type: "delivery.updated", data: { id: records.delivery, status: "sent", ticket_id: "71", connection_id: one.connection } },
-    ]);
+    assert.deepEqual(
+      received
+        .map((item) => JSON.parse(item.body))
+        .map(({ type, data }) => ({ type, data }))
+        .sort((a, b) => a.type.localeCompare(b.type)),
+      [
+        {
+          type: "case.updated",
+          data: {
+            id: records.case,
+            status: "resolved",
+            ticket_id: "71",
+            ticket_number: "10071",
+          },
+        },
+        {
+          type: "delivery.updated",
+          data: {
+            id: records.delivery,
+            status: "sent",
+            ticket_id: "71",
+            connection_id: one.connection,
+          },
+        },
+      ],
+    );
 
     // A paused endpoint gets no events. Old log entries are removed.
-    assert.equal((await asStaff("PATCH", `webhooks/${endpoint.id}`, { ...edit, state: "PAUSED", expectedVersion: 2 })).body.version, 3);
+    assert.equal(
+      (
+        await asStaff("PATCH", `webhooks/${endpoint.id}`, {
+          ...edit,
+          state: "PAUSED",
+          expectedVersion: 2,
+        })
+      ).body.version,
+      3,
+    );
     const size = (await log()).length;
     await setConnection(one, "WORKING");
     assert.equal((await log()).length, size);
-    await admin.query("UPDATE webhook_deliveries SET completed_at=now()-interval '31 days' WHERE tenant_id=$1", [one.tenant]);
+    await admin.query(
+      "UPDATE webhook_deliveries SET completed_at=now()-interval '31 days' WHERE tenant_id=$1",
+      [one.tenant],
+    );
     assert.deepEqual(await due(), [one.tenant]);
     await sender.drainTenant(one.tenant);
     assert.deepEqual(await log(), []);
@@ -275,27 +660,57 @@ export async function verifyDeveloperAccess({ adminUrl, appUrl, workerConfig, cl
     // The worker role cannot read keys, and no runtime role can read another workspace's rows.
     const worker = await workerPool.connect();
     try {
-      await assert.rejects(worker.query("SELECT 1 FROM api_keys"), { code: "42501" });
-      await worker.query("SELECT set_config('app.tenant_id',$1,false)", [two.tenant]);
-      assert.deepEqual((await worker.query("SELECT id FROM webhook_endpoints")).rows, [{ id: other.id }]);
+      await assert.rejects(worker.query("SELECT 1 FROM api_keys"), {
+        code: "42501",
+      });
+      await worker.query("SELECT set_config('app.tenant_id',$1,false)", [
+        two.tenant,
+      ]);
+      assert.deepEqual(
+        (await worker.query("SELECT id FROM webhook_endpoints")).rows,
+        [{ id: other.id }],
+      );
     } finally {
       worker.release(true);
     }
 
-    assert.equal((await asStaff("DELETE", `webhooks/${endpoint.id}`)).status, 200);
+    assert.equal(
+      (await asStaff("DELETE", `webhooks/${endpoint.id}`)).status,
+      200,
+    );
     await deleteUnusedWebhookSecrets(cleanup, secrets);
-    assert.deepEqual([...vault.values()].map((item) => item.hmacKey), [other.signing_secret]);
-    const audit = (await admin.query("SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND action LIKE 'developer.%' ORDER BY created_at,id", [one.tenant])).rows;
-    assert.deepEqual(audit.map((row) => row.action), [
-      "developer.api_key_created", "developer.api_key_created", "developer.api_key_revoked", "developer.webhook_created",
-      "developer.webhook_secret_replaced", "developer.webhook_event_resent", "developer.webhook_updated", "developer.webhook_updated", "developer.webhook_deleted",
-    ]);
+    assert.deepEqual(
+      [...vault.values()].map((item) => item.hmacKey),
+      [other.signing_secret],
+    );
+    const audit = (
+      await admin.query(
+        "SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND action LIKE 'developer.%' ORDER BY created_at,id",
+        [one.tenant],
+      )
+    ).rows;
+    assert.deepEqual(
+      audit.map((row) => row.action),
+      [
+        "developer.api_key_created",
+        "developer.api_key_created",
+        "developer.api_key_revoked",
+        "developer.webhook_created",
+        "developer.webhook_secret_replaced",
+        "developer.webhook_event_resent",
+        "developer.webhook_updated",
+        "developer.webhook_updated",
+        "developer.webhook_deleted",
+      ],
+    );
     assert.doesNotMatch(JSON.stringify(audit), /wsx_|whsec_|t0ken/u);
   } finally {
     await app.close();
     await cleanup.onModuleDestroy();
     await workerPool.end();
     await admin.end();
-    for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    for (const [name, value] of Object.entries(before))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
   }
 }

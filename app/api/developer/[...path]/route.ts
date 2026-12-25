@@ -1,8 +1,14 @@
 import { readOptionalJsonObject } from "../../../../lib/bounded-json";
 import { developerRequest } from "../../../../lib/data";
-import { isDeveloperRoute, type DeveloperMethod } from "../../../../lib/developer-contract";
+import {
+  isDeveloperRoute,
+  type DeveloperMethod,
+} from "../../../../lib/developer-contract";
 import { listPageResponse, listQuery } from "../../../../lib/list-page";
-import { authenticatePortalRequest, authErrorResponse } from "../../../../lib/request-auth";
+import {
+  authenticatePortalRequest,
+  authErrorResponse,
+} from "../../../../lib/request-auth";
 import type { ListPage } from "../../../../packages/core/src/list-page";
 
 type RouteContext = { params: Promise<{ path: string[] }> };
@@ -11,12 +17,24 @@ const headers = { "cache-control": "private, no-store" };
 async function handle(request: Request, context: RouteContext) {
   try {
     const method = request.method as DeveloperMethod;
-    await authenticatePortalRequest(request, method === "GET" ? "developer:read" : "developer:write");
+    await authenticatePortalRequest(
+      request,
+      method === "GET" ? "developer:read" : "developer:write",
+    );
     const path = (await context.params).path.join("/");
-    if (!isDeveloperRoute(method, path)) return Response.json({ error: "Not found" }, { status: 404, headers });
-    const body = method === "GET" ? undefined : await readOptionalJsonObject(request);
-    const result = await developerRequest(method, path, listQuery(new URL(request.url).searchParams), body);
-    return method === "GET" ? listPageResponse(result as ListPage<unknown>) : Response.json(result, { headers });
+    if (!isDeveloperRoute(method, path))
+      return Response.json({ error: "Not found" }, { status: 404, headers });
+    const body =
+      method === "GET" ? undefined : await readOptionalJsonObject(request);
+    const result = await developerRequest(
+      method,
+      path,
+      listQuery(new URL(request.url).searchParams),
+      body,
+    );
+    return method === "GET"
+      ? listPageResponse(result as ListPage<unknown>)
+      : Response.json(result, { headers });
   } catch (error) {
     return authErrorResponse(error, { request, headers });
   }
