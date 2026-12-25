@@ -116,12 +116,21 @@
   place-items: center;
   border: 1px solid var(--surface);
   border-radius: 50%;
-  background: var(--hue-soft);
-  color: var(--hue-text);
+  background: var(--hue-solid);
+  color: var(--wx-color-on-solid);
 }
 .badge svg {
   inline-size: 0.625rem;
   block-size: 0.625rem;
+}
+.large .badge {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-width: 2px;
+}
+.large .badge svg {
+  inline-size: 1rem;
+  block-size: 1rem;
 }
 
 .tile {

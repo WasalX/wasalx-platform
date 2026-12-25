@@ -49,11 +49,12 @@ const CASE_NUMBER = /(^|[\s(،,:])(#\d{3,15})(?!\d)/u;
 function withCaseLinks(
   body: string,
   open: (number: string) => void,
+  own: string,
 ): ReactNode {
   const parts = body.split(CASE_NUMBER);
   if (parts.length === 1) return body;
   return parts.map((part, index) =>
-    index % 3 === 2 ? (
+    index % 3 === 2 && part !== `#${own}` ? (
       <button
         className={styles.caseLink}
         key={index}
@@ -121,6 +122,9 @@ export const Thread = memo(function Thread({
     null,
   );
   const newest = articles[0]?.id ?? null;
+  const viewer = detail.owners.find(
+    (owner) => owner.id === detail.viewer_id,
+  )?.name;
   const [away, setAway] = useState(false);
   const [seen, setSeen] = useState(newest);
   const ordered = useMemo(() => [...articles].reverse(), [articles]);
@@ -215,6 +219,11 @@ export const Thread = memo(function Thread({
     const side = articleSide(article);
     const automatic = side === "bot" && detail.channel === "whatsapp";
     const failed = article.delivery_state === "FAILED";
+    // Your own replies stand on your side; only other people need a name.
+    const mine =
+      side === "team" &&
+      Boolean(viewer) &&
+      articleAuthor(article, t) === viewer;
     const menu: MenuAction[] = [];
     if (article.body && article.body_complete)
       menu.push({
@@ -246,9 +255,13 @@ export const Thread = memo(function Thread({
           }
           author={automatic ? t("conversation.bot") : articleAuthor(article, t)}
           delivery={
-            article.delivery_state ??
-            (article.delivery?.state === "SENT" ? "SENT" : null)
+            // "Not sent" stands under the message.
+            failed
+              ? null
+              : (article.delivery_state ??
+                (article.delivery?.state === "SENT" ? "SENT" : null))
           }
+          filesLast={detail.channel === "email"}
           footer={
             failed || article.delivery ? (
               <>
@@ -272,14 +285,15 @@ export const Thread = memo(function Thread({
             iso: article.created_at,
             label: formatDateTime(article.created_at, locale),
           }}
-          showAuthor={starts && side !== "customer"}
+          showAuthor={starts && side !== "customer" && !mine}
           side={side}
           time={formatDateTime(article.created_at, locale, {
             timeStyle: "short",
           })}
         >
           {article.body_complete ? (
-            article.body && withCaseLinks(article.body, onOpenCase)
+            article.body &&
+            withCaseLinks(article.body, onOpenCase, detail.number)
           ) : (
             <FullTicketArticle
               articleId={article.id}
@@ -347,7 +361,11 @@ export const Thread = memo(function Thread({
                   <ThreadMarker kind="event">
                     {entry.article.body.trim() ? (
                       <bdi dir="auto">
-                        {withCaseLinks(entry.article.body.trim(), onOpenCase)}
+                        {withCaseLinks(
+                          entry.article.body.trim(),
+                          onOpenCase,
+                          detail.number,
+                        )}
                       </bdi>
                     ) : null}
                     <EmailDelivery article={entry.article} />

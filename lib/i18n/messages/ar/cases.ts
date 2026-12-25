@@ -51,7 +51,7 @@ export const arabicCaseMessages = {
   "inbox.title": "صندوق الوارد",
   "inbox.groupConversations": "محادثات المجموعات",
   "inbox.description": "تابع الطلبات ورد عليها واحتفظ بكل محادثة مع فريقها.",
-  "inbox.failed": "تعذّر تحميل مساحة المحادثات. تحقق من اتصالك وحاول مرة أخرى.",
+  "inbox.failed": "تعذّر تحميل هذه المحادثة. تحقق من اتصالك وحاول مرة أخرى.",
   "inbox.accessDenied":
     "الوصول إلى المحادثة غير متاح. اطلب من مالك مساحة العمل التحقق من صلاحيات فريقك.",
   "inbox.accessDeniedOwner":
@@ -74,9 +74,9 @@ export const arabicCaseMessages = {
   "inbox.choose": "اختر محادثة",
   "inbox.unavailable": "هذه المحادثة غير متاحة أو خارج صلاحيات فريقك الحالية.",
   "inbox.unknown":
-    "لم تتأكد النتيجة بعد. تحقق من الإرسال قبل إرسال رسالة أخرى.",
-  "inbox.checkSubmission": "التحقق من الإرسال",
-  "inbox.reload": "إعادة تحميل المحادثات",
+    "لم يتأكد الأمر بعد. ربما وصلت رسالتك أو حُفظ تغييرك.",
+  "inbox.checkSubmission": "تحقق مجددًا",
+  "inbox.reload": "إعادة المحاولة",
   "inbox.savedRefreshFailed":
     "تم الحفظ. تعذّر تحميل آخر تحديث للمحادثة. أعد التحميل لرؤية التحديث.",
   "inbox.notApplied": "لم يُرسل شيء. مسودتك جاهزة للإرسال.",
@@ -320,7 +320,7 @@ export const arabicCaseMessages = {
     "تعذّر تحميل بقية الرسالة. أعد تحميل المحادثة إذا تغيّرت ثم حاول مرة أخرى.",
   "ticketExtras.storageUnavailable":
     "استعادة حالة الإجراء غير متاحة. أعد تفعيل تخزين المتصفح قبل إجراء تغييرات.",
-  "ticketExtras.cancelUnstarted": "التحقق والإيقاف إن لم يبدأ الإجراء",
+  "ticketExtras.cancelUnstarted": "الإيقاف إن لم يبدأ",
   "ticketExtras.previewFailed":
     "تعذّر تحميل معاينة الرد. تحقق من المحادثة وحاول مرة أخرى.",
   "ticketExtras.channel.internal_note": "ملاحظة داخلية — يراها فريقك فقط",

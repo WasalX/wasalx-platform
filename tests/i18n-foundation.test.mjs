@@ -108,7 +108,9 @@ test("locale request admission cancels a chunked oversized body before reading t
 
 test("avatar initials use only name parts that start with a letter or digit", () => {
   assert.equal(formatInitials("Sam · WasalX Support", "en"), "SW");
-  assert.equal(formatInitials("سارة · دعم واصل", "ar"), "سد");
+  assert.equal(formatInitials("سارة · دعم واصل", "ar"), "س");
+  assert.equal(formatInitials("· الدمام · الشركاء", "en"), "د");
+  assert.equal(formatInitials("هدى ناصر", "ar"), "هـ");
   assert.equal(formatInitials("— 2nd line team", "en"), "2L");
   assert.equal(formatInitials("· ·", "en"), "");
 });

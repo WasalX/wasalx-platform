@@ -14,9 +14,10 @@ import { GroupCaseDialog } from "./conversation/GroupCaseDialog";
 import { GroupDetails } from "./conversation/GroupDetails";
 import { firstUnread, groupMentionAppears, mentionAtCaret, mentionUsable } from "./conversation/group-logic";
 import { GroupThread } from "./conversation/GroupThread";
-import { GroupComposerContext, GroupComposerTools, GroupMentionList, GroupRecording } from "./conversation/GroupComposerParts";
+import { GroupAttachButton, GroupComposerContext, GroupMentionList, GroupRecording } from "./conversation/GroupComposerParts";
 import type { Group, GroupMessage as Message, GroupParticipant as Participant, GroupTicket as Ticket, GroupUpload as Upload, Page } from "./conversation/group-types";
-import { SavedReplyPicker } from "./conversation/SavedReplyPicker";
+import { SavedReplyChips, SavedReplyPicker, useSavedReplies } from "./conversation/SavedReplyPicker";
+import { canRecord } from "./conversation/VoiceNote";
 import { EmptyNote, IconButton } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
@@ -600,6 +601,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     if (!response.ok) throw Object.assign(new Error("Workspace request failed"), { status: response.status, code: (value as { code?: string } | null)?.code });
     return value as T;
   }, [mutationHeaders]);
+  const saved = useSavedReplies(active && canWrite && shownGroup ? execute : null, conversation?.team_id ?? undefined);
   const groupName = group?.name ?? "";
   useEffect(() => {
     if (!active || !shownGroup) return;
@@ -742,6 +744,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     onShowMessage: id => latestHistory.current.onShowMessage(id),
     onShowCase: number => latestHistory.current.onShowCase(number),
   }));
+  const savedValues = { customer: draft?.quote?.participant_name ?? "", agent: "", case: quoteCase ?? "" };
+  const hasDraft = Boolean(draft?.text || draft?.attachments.length || mention);
   return <section ref={root} className="wx-group" dir={direction} aria-label={t("groups.title")} data-phone-immersive={immersive ? "" : undefined}
     data-details={wide && detailsShown ? "" : undefined}>
     <div className="wx-group-conversation" aria-busy={groupLoading}>
@@ -791,12 +795,12 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
               <GroupComposerContext quote={draft?.quote ?? null} quoteCase={quoteCase} mentions={draft?.mentions ?? []} files={draft?.attachments ?? []} disabled={!writable}
                 onDropQuote={() => { updateDraft(group.id, value => ({ ...value, quote: null })); composer.current?.focus(); }}
                 onDropMention={person => updateDraft(group.id, value => ({ ...value, mentions: value.mentions.filter(item => item.id !== person.id) }))}
-                onDropFile={removeFile} /></>}
-            tools={<GroupComposerTools accept={group.media_capabilities.accepted.map(rule => rule.mime_type)} disabled={!writable || recording}
-              onFiles={files => void run(() => upload(files, group.id))} onMention={startMention}><EmojiPicker disabled={fieldDisabled} onPick={emoji => insert(emoji)} /></GroupComposerTools>}
-            quickTool={<SavedReplyPicker execute={execute} teamId={conversation?.team_id ?? undefined} disabled={fieldDisabled}
-              values={{ customer: draft?.quote?.participant_name ?? "", agent: "", case: quoteCase ?? "" }} onPick={text => insert(text)} />}
-            voiceTool={group.media_capabilities.voice_recording ? <IconButton icon="mic" label={t("groups.recordVoice")} disabled={!writable || recording} onClick={() => void startVoice()} /> : undefined}
+                onDropFile={removeFile} />
+              {!hasDraft && !contextMode && messages[0] && !messages[0].from_me ? <SavedReplyChips replies={saved.replies} values={savedValues} disabled={fieldDisabled} onPick={text => insert(text)} /> : null}</>}
+            attachTool={<GroupAttachButton accept={group.media_capabilities.accepted.map(rule => rule.mime_type)} disabled={!writable || recording} onFiles={files => void run(() => upload(files, group.id))} />}
+            tools={<><EmojiPicker disabled={fieldDisabled} onPick={emoji => insert(emoji)} /><IconButton icon="at" label={t("groups.mention")} disabled={!writable || recording} onClick={startMention} /></>}
+            quickTool={<SavedReplyPicker execute={execute} source={saved} disabled={fieldDisabled} values={savedValues} onPick={text => insert(text)} />}
+            voiceTool={group.media_capabilities.voice_recording && canRecord() ? <IconButton icon="mic" label={t("groups.recordVoice")} disabled={!writable || recording} onClick={() => void startVoice()} /> : undefined}
             replacement={recording ? <GroupRecording onDiscard={() => stopRecording(true)} onSend={() => stopRecording(false, true)} /> : undefined} />
             : <p className="wx-group-meta">{t("groups.readOnly")}</p>}
         </div>

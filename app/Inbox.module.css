@@ -28,6 +28,7 @@
 .alert, .notice, .recipientNotice { flex: none; margin: 0; border-block-end: 1px solid var(--wx-color-border); background: var(--wx-color-surface); padding: var(--wx-space-3) var(--wx-space-4); font-size: var(--wx-font-size-2); }
 .alert { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wx-space-2); background: var(--wx-hue-coral-soft); color: var(--wx-hue-coral-text); }
 .alert p { min-inline-size: 12rem; flex: 1; margin: 0; }
+.alert[data-unconfirmed] { background: var(--wx-hue-amber-soft); color: var(--wx-hue-amber-text); }
 .recipientNotice { background: var(--wx-hue-amber-soft); color: var(--wx-hue-amber-text); }
 
 .empty { display: grid; flex: 1; place-content: center; justify-items: center; gap: var(--wx-space-2); margin: 0; padding: var(--wx-space-6); color: var(--wx-color-text-muted); text-align: center; }

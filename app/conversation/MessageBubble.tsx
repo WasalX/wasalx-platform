@@ -16,6 +16,7 @@ import {
   deliveryLabelKey,
   PHONE,
   splitLinks,
+  splitNumbers,
 } from "./piece-logic";
 import styles from "./MessageBubble.module.css";
 
@@ -23,7 +24,7 @@ const LONG_PRESS_MS = 450;
 const LONG_PRESS_SLOP = 10;
 const CONTROLS = "a, button, input, select, textarea, summary, audio, video";
 
-/** Message text with its web links. Strings given to MessageBubble already pass through it. */
+/** Message text with its web links and long numbers. Strings given to MessageBubble already pass through it. */
 export function MessageText({ text }: { text: string }) {
   return splitLinks(text).map((part, index) =>
     part.href ? (
@@ -37,7 +38,15 @@ export function MessageText({ text }: { text: string }) {
         {part.text}
       </a>
     ) : (
-      part.text
+      splitNumbers(part.text).map((piece, at) =>
+        at % 2 ? (
+          <b className={styles.number} dir="ltr" key={`${index}:${at}`}>
+            {piece}
+          </b>
+        ) : (
+          piece
+        ),
+      )
     ),
   );
 }
@@ -48,6 +57,7 @@ export function MessageBubble({
   avatar,
   children,
   delivery,
+  filesLast = false,
   footer,
   highlighted,
   id,
@@ -125,8 +135,7 @@ export function MessageBubble({
       ) : (
         children
       )}
-      {/* Email shows its files after the text; elsewhere the text is the caption. */}
-      {overline && attachments ? null : stamp}
+      {filesLast && attachments ? null : stamp}
     </div>
   ) : null;
   const files = attachments ? (
@@ -215,10 +224,10 @@ export function MessageBubble({
               </details>
             ) : null}
             {quote ? <Quote {...quote} /> : null}
-            {overline ? null : files}
+            {filesLast ? null : files}
             {text}
-            {overline ? files : null}
-            {hasText && !(overline && attachments) ? null : stamp}
+            {filesLast ? files : null}
+            {hasText && !(filesLast && attachments) ? null : stamp}
           </div>
           {hasMenu ? (
             <button

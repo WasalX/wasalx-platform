@@ -15,6 +15,7 @@ import type {
 } from "../../lib/saved-replies-contract";
 import { EmptyNote, IconButton } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
+import { MarketingIcon } from "../MarketingIcon";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import type { SavedReplyPickerProps } from "./contracts";
 import {
@@ -493,6 +494,7 @@ export function SavedReplyChips({
           title={fillSavedReply(reply.body, values)}
           type="button"
         >
+          <MarketingIcon name="bolt" />
           <bdi>{reply.name}</bdi>
         </button>
       ))}

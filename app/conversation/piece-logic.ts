@@ -137,6 +137,10 @@ export function splitLinks(text: string): TextPart[] {
   return parts;
 }
 
+/** Plain text and long numbers in turn; the numbers are the odd entries. */
+export const splitNumbers = (text: string) =>
+  text.split(/(?<![\p{L}\p{N}#+_/-])(\d{6,20})(?![\p{L}\p{N}_/-])/u);
+
 export const EMOJI_GROUPS = [
   {
     id: "faces",

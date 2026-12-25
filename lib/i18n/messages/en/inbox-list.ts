@@ -22,13 +22,13 @@ export const englishInboxListMessages = {
   "inboxList.any": "Any",
   "inboxList.chosen": "Selected",
   "inboxList.clearFilters": "Clear filters",
+  "inboxList.clearSearch": "Clear search",
   "inboxList.loading": "Loading conversations...",
   "inboxList.more": "Load more conversations",
-  "inboxList.retry": "Reload conversations",
-  "inboxList.failed":
-    "The conversations could not be loaded. Check your connection and try again.",
+  "inboxList.retry": "Try again",
+  "inboxList.failed": "Could not load conversations. Your drafts are safe.",
   "inboxList.unavailable":
-    "The conversations are unavailable right now. Try again later.",
+    "Conversations are not available right now. Your drafts are safe.",
   "inboxList.denied":
     "You cannot open these conversations. Ask your workspace owner to check your team access.",
   "inboxList.deniedOwner":
@@ -37,7 +37,7 @@ export const englishInboxListMessages = {
   "inboxList.empty": "No conversations yet",
   "inboxList.emptyWaiting": "All caught up",
   "inboxList.emptyMine": "No conversations are yours",
-  "inboxList.noMatch": "No conversations match",
+  "inboxList.noMatch": "Nothing found",
   "inboxList.waiting": "Waiting {time}",
   "inboxList.notSent": "Not sent",
   "inboxList.bot": "Bot",

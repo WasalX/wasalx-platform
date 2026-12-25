@@ -48,13 +48,9 @@
   white-space: nowrap;
 }
 
+/* The name takes the focus when a conversation opens; it is not a control. */
 .text h2:focus {
   outline: none;
-}
-
-.text h2:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 
 .status {
@@ -84,6 +80,12 @@
   gap: var(--wx-space-2);
 }
 
+/* The open column says it already. */
+.header .details[aria-expanded="true"]:not(:hover) {
+  background: transparent;
+  color: var(--muted);
+}
+
 .menu {
   display: inline-flex;
   flex: none;
@@ -93,13 +95,12 @@
   stroke-width: 3;
 }
 
-@media (max-width: 1199px) {
+/* Wider screens keep the list beside the conversation. */
+@media (max-width: 760px) {
   .header .back {
     display: inline-grid;
   }
-}
 
-@media (max-width: 760px) {
   .header {
     min-block-size: 4rem;
     gap: var(--wx-space-1);
