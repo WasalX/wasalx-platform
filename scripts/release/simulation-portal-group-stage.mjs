@@ -5,7 +5,7 @@ import {runNativeNeutralScenario} from './simulation-native-neutral.mjs';
 import {admitNativeQualityDefinitions} from './simulation-native-quality-admission.mjs';
 import {qualityRequestObservers} from './simulation-quality-request-observers.mjs';
 import {ensurePortalOperator,portalOperatorContexts,capturePortalOperatorEvidence,bindPortalOperatorResult,openPortalGroup,readPortalOperation} from './simulation-portal-operator.mjs';
-import {portalSuccessorId,portalGroupRow,portalGroupUrl,portalGroupCatalogBoundary,groupOperation,groupInput,sha} from './simulation-portal-groups.mjs';
+import {portalSuccessorId,portalGroupRow,portalGroupCatalogBoundary,groupOperation,groupInput,sha} from './simulation-portal-groups.mjs';
 
 export {portalGroupDefinitions} from './simulation-portal-group-definitions.mjs';
 export const portalGroupContexts=()=>portalOperatorContexts('agent','en');
@@ -22,7 +22,7 @@ export async function portalGroupQualityStage(session,args){
 export async function runPortalGroupQuality({operator,groupId,messageId,checkpoint,providerRead,testDefinitions,viewport,contextId}){
  const {page}=operator,origin=operator.session.portalOrigin,results=[],mutationRequests=[],readMarkers=[];
  await page.setViewportSize(viewport);await operator.verify();const prefixes=admitNativeQualityDefinitions(testDefinitions);
- const beforeProvider=await providerRead(),url=portalGroupUrl(origin,groupId),row=()=>portalGroupRow(operator,messageId);
+ const beforeProvider=await providerRead(),row=()=>portalGroupRow(operator,messageId);
  const record=async(suffix,status,proof,startedAt)=>{const binding=await capturePortalOperatorEvidence(operator);
   for(const prefix of prefixes){const oldId=`${prefix}::ui-quality::${suffix}`,value=bindPortalOperatorResult({testId:portalSuccessorId(oldId),supersedesTestId:oldId,result:status,startedAt,finishedAt:new Date().toISOString(),contextId,evidenceMode:'simulated',actualViewport:page.viewportSize(),proof:{...proof,sharedSurface:'portal-groups',viewport:page.viewportSize()}},binding);results.push(value);await checkpoint({phase:'portal-group-quality',...value});}
  };

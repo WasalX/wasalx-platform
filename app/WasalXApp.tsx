@@ -155,6 +155,8 @@ const SESSION_EXPIRED_EVENT = "wasalx:session-expired";
 
 
 const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "message", "workspace", "review"] as const;
+/** What a view keeps in the address for itself; none of it means anything in another view. */
+const VIEW_KEYS = ["tab", "filter", "q", "bot", "period", "from", "to", "team"] as const;
 
 function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}, landing: string = "overview") {
   const url = new URL(currentHref);
@@ -164,7 +166,7 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
   // Within the Inbox, its own filter and search (`filter`, `q`) stay while a conversation opens or closes.
   if (currentView !== nextView) {
-    for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
+    for (const key of VIEW_KEYS) url.searchParams.delete(key);
   } else if (nextView !== "inbox") {
     if (nextView !== "automation") url.searchParams.delete("tab");
     if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
@@ -172,7 +174,8 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
     }
     if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
   }
-  if ((nextView === "settings" || nextView === "team" || nextView === "automation") && target.tab) url.searchParams.set("tab", target.tab);
+  if ((nextView === "settings" || nextView === "team" || nextView === "automation" || nextView === "rules") && target.tab) url.searchParams.set("tab", target.tab);
+  if (nextView === "automation" && target.bot) url.searchParams.set("bot", target.bot);
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
   if (nextView === "deliveries" && target.delivery) url.searchParams.set("delivery", target.delivery);
   if (nextView === "deliveries" && target.workspace === "review") url.searchParams.set("workspace", "review");
@@ -706,7 +709,8 @@ function TenantWasalXApp({
       message: target.group ? safeNavigationTarget(target.message ?? null, "message") ?? undefined : undefined,
       workspace: target.workspace === "groups" ? "groups" : canReadReview&&target.workspace==="review"?"review":undefined,
       review: canReadReview?safeNavigationTarget(target.review??null,"review")??undefined:undefined,
-      tab: (hasSections(nextView) || nextView === "automation") && typeof target.tab === "string" && /^[a-zA-Z0-9-]+$/u.test(target.tab) ? target.tab : undefined,
+      bot: typeof target.bot === "string" && /^[a-zA-Z0-9-]+$/u.test(target.bot) ? target.bot : undefined,
+      tab: (hasSections(nextView) || nextView === "automation" || nextView === "rules") && typeof target.tab === "string" && /^[a-zA-Z0-9-]+$/u.test(target.tab) ? target.tab : undefined,
     };
     if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
     const nextTab = validSectionTab(nextView, normalizedTarget.tab, role, isPrivateDemo);
@@ -1106,7 +1110,7 @@ function TenantWasalXApp({
             >
               <MarketingIcon name="search" />
             </button>
-            <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
+            <NotificationCenter canManageTeam={canReadTeam && canManageTeam} data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
             <button ref={accountTriggerRef} type="button" className={styles.account} title={t("shell.account")}
               aria-current={accountOpen ? "page" : undefined} onClick={openAccount}>
               <Avatar initials={userInitials} name={user.displayName} />
@@ -1202,7 +1206,8 @@ function TenantWasalXApp({
             )}
             {view === "library" && (
               <WorkspaceView view={view}>
-                <AutomationLibrary key={String(liveData.tenant.id)} canWrite={canConfigure} connections={assignableConnections} rules={liveData.rules} open={navigate} />
+                <AutomationLibrary key={String(liveData.tenant.id)} canWrite={canConfigure} connections={assignableConnections} rules={liveData.rules} groups={liveData.groups}
+                  open={(target, { tab, id } = {}) => navigate(target, target === "automation" ? { tab, bot: id } : target === "rules" ? { tab: id ?? tab } : { tab })} />
               </WorkspaceView>
             )}
             {view === "groups" && (
@@ -1296,6 +1301,10 @@ function TenantWasalXApp({
                   key={targetTicketNumber ?? "all-cases"}
                   openTicket={can(role, "ticket:read") ? ticket => navigate("inbox", { ticket }) : undefined}
                   canDetach={canDetachCases}
+                  canAssign={role !== "agent" && can(role, "ticket:write")}
+                  execute={isPrivateDemo ? undefined : executeWorkspace}
+                  recoveryScope={inboxRecoveryScope}
+                  openGroup={isPrivateDemo ? undefined : group => navigate("inbox", { workspace: "groups", group })}
                   mutationHeaders={mutationHeaders}
                   targetTicketNumber={targetTicketNumber}
                 />
@@ -1312,6 +1321,7 @@ function TenantWasalXApp({
                 canReadContent={canReadDeliveryContent}
                 showDiagnostics={role === "auditor"}
                 openReviewCount={reviewSummary?.open ?? null}
+                connections={connections}
                 reviewsLoaded={handleReviewsLoaded}
                 reviewsDenied={handleReviewsDenied}
                 mutationHeaders={mutationHeaders}
@@ -1437,6 +1447,10 @@ function TenantWasalXApp({
             canConfigure={canConfigure}
             canReadSettings={!isPrivateDemo && canReadSettings}
             canWriteSettings={canWriteSettings}
+            canReadAudit={!isPrivateDemo && canAudit}
+            canReadBots={!isPrivateDemo && can(role, "bot:read")}
+            groups={liveData.groups}
+            openView={target => navigate(target)}
             mutationHeaders={mutationHeaders}
             updated={reconcileConnection}
             close={() => navigate("connections")}

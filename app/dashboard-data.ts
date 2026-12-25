@@ -30,6 +30,7 @@ export type NavigationTarget = {
   workspace?: "review" | "groups";
   review?: string;
   tab?: string;
+  bot?: string;
 };
 
 export type DashboardData = {
