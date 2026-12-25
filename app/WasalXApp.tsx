@@ -1125,7 +1125,7 @@ function TenantWasalXApp({
             >
               <MarketingIcon name="search" />
             </button>
-            <NotificationCenter canManageTeam={canReadTeam && canManageTeam} data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
+            <NotificationCenter canManageTeam={canReadTeam && canManageTeam} data={dashboardData} navigate={navigate} canReadReview={canReadReview} mutationHeaders={mutationHeaders} openPreferences={openAccount} />
             <button ref={accountTriggerRef} type="button" className={styles.account} title={t("shell.account")}
               aria-current={accountOpen ? "page" : undefined} onClick={openAccount}>
               <Avatar initials={userInitials} name={user.displayName} />
@@ -1150,6 +1150,7 @@ function TenantWasalXApp({
                   theme={themeChoice ?? theme}
                   onThemeChange={chooseTheme}
                   availability={canAnswer ? executeAvailability : undefined}
+                  mutationHeaders={mutationHeaders}
                   signingOut={signingOut}
                   onSignOut={() => void signOut()}
                 />

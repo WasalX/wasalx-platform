@@ -98,6 +98,7 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.settings.workspace_updated",
     "auditLog.action.settings.conversation_setup_changed",
     "auditLog.action.settings.customer_email_changed",
+    "auditLog.action.notification.preference_updated",
     "auditLog.action.privacy.retention_policy_updated",
     "auditLog.action.privacy.export_requested",
     "auditLog.action.privacy.export_downloaded",

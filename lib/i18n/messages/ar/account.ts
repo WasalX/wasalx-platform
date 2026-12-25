@@ -10,6 +10,12 @@ export const arabicAccountMessages = {
   "account.availabilityUnknown": "تعذر تأكيد هذا التغيير.",
   "account.checkAgain": "تحقق مرة أخرى",
   "account.workspaces": "مساحات العمل",
+  "alerts.title": "التنبيهات",
+  "alerts.hint":
+    "اختر المشكلات التي تصلك وطريقة وصولها. ينطبق هذا عليك في مساحة العمل هذه فقط.",
+  "alerts.inApp": "في WasalX",
+  "alerts.email": "البريد الإلكتروني",
+  "alerts.failed": "لم يُحفظ اختيارك. حاول مرة أخرى.",
   "auditLog.today": "اليوم",
   "auditLog.yesterday": "أمس",
   "auditLog.areaLabel": "القسم",
@@ -50,6 +56,7 @@ export const arabicAccountMessages = {
   "auditLog.action.settings.conversation_setup_changed":
     "غيّر إعدادات المحادثات",
   "auditLog.action.settings.customer_email_changed": "غيّر إعدادات بريد العملاء",
+  "auditLog.action.notification.preference_updated": "غيّر التنبيهات التي تصله",
   "auditLog.action.privacy.retention_policy_updated":
     "غيّر مدة الاحتفاظ بالبيانات",
   "auditLog.action.privacy.export_requested": "طلب تصدير بيانات",
@@ -105,7 +112,8 @@ export const arabicAccountMessages = {
   "auditLog.period.custom": "اختيار التواريخ",
   "auditLog.from": "من",
   "auditLog.through": "حتى",
-  "auditLog.exportFiltered": "يشمل التصدير القسم والشخص المحددين في الصفحة فقط. لا يشمل كلمات المرور والمفاتيح ونصوص الرسائل.",
+  "auditLog.exportFiltered":
+    "يشمل التصدير القسم والشخص المحددين في الصفحة فقط. لا يشمل كلمات المرور والمفاتيح ونصوص الرسائل.",
   "auditLog.area.billing": "الفوترة",
   "auditLog.area.release": "الإصدارات",
   "auditLog.area.account": "الحسابات",
@@ -116,7 +124,8 @@ export const arabicAccountMessages = {
   "auditLog.action.metering.quota_changed": "غيّر حد الاستخدام",
   "auditLog.action.support_access.requested": "طلب وصول الدعم",
   "auditLog.action.support_access.cancelled": "ألغى طلب وصول الدعم",
-  "auditLog.action.support_access.metadata_inspected": "اطّلع على حالة مساحة العمل",
+  "auditLog.action.support_access.metadata_inspected":
+    "اطّلع على حالة مساحة العمل",
   "auditLog.action.support_access.expired": "أغلق وصول دعم انتهت مدته",
   "auditLog.action.tenant.suspension_requested": "بدأ تعليق مساحة العمل",
   "auditLog.action.tenant.resumption_requested": "بدأ استئناف مساحة العمل",

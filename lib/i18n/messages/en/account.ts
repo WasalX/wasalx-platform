@@ -10,6 +10,12 @@ export const englishAccountMessages = {
   "account.availabilityUnknown": "We could not confirm this change.",
   "account.checkAgain": "Check again",
   "account.workspaces": "Workspaces",
+  "alerts.title": "Alerts",
+  "alerts.hint":
+    "Choose which problems reach you, and how. This applies to you in this workspace only.",
+  "alerts.inApp": "In WasalX",
+  "alerts.email": "Email",
+  "alerts.failed": "Your choice was not saved. Try again.",
   "auditLog.today": "Today",
   "auditLog.yesterday": "Yesterday",
   "auditLog.areaLabel": "Area",
@@ -54,6 +60,8 @@ export const englishAccountMessages = {
     "changed the conversation settings",
   "auditLog.action.settings.customer_email_changed":
     "changed the customer email settings",
+  "auditLog.action.notification.preference_updated":
+    "changed which alerts they get",
   "auditLog.action.privacy.retention_policy_updated":
     "changed how long data is kept",
   "auditLog.action.privacy.export_requested": "asked for a data export",
@@ -112,7 +120,8 @@ export const englishAccountMessages = {
   "auditLog.period.custom": "Choose dates",
   "auditLog.from": "From",
   "auditLog.through": "Through",
-  "auditLog.exportFiltered": "The export keeps the area and person chosen on the page. Passwords, keys and message text are left out.",
+  "auditLog.exportFiltered":
+    "The export keeps the area and person chosen on the page. Passwords, keys and message text are left out.",
   "auditLog.area.billing": "Billing",
   "auditLog.area.release": "Releases",
   "auditLog.area.account": "Accounts",
@@ -122,11 +131,15 @@ export const englishAccountMessages = {
   "auditLog.area.template": "Message templates",
   "auditLog.action.metering.quota_changed": "changed a usage limit",
   "auditLog.action.support_access.requested": "asked for support access",
-  "auditLog.action.support_access.cancelled": "cancelled a support access request",
-  "auditLog.action.support_access.metadata_inspected": "looked at the workspace status",
+  "auditLog.action.support_access.cancelled":
+    "cancelled a support access request",
+  "auditLog.action.support_access.metadata_inspected":
+    "looked at the workspace status",
   "auditLog.action.support_access.expired": "closed expired support access",
-  "auditLog.action.tenant.suspension_requested": "started suspending the workspace",
-  "auditLog.action.tenant.resumption_requested": "started resuming the workspace",
+  "auditLog.action.tenant.suspension_requested":
+    "started suspending the workspace",
+  "auditLog.action.tenant.resumption_requested":
+    "started resuming the workspace",
   "auditLog.action.billing.plan_changed": "changed the plan",
   "auditLog.action.billing.subscription_cancelled": "cancelled the plan",
   "auditLog.action.billing.subscription_ended": "ended the plan",
@@ -136,11 +149,15 @@ export const englishAccountMessages = {
   "auditLog.action.billing.invoice_voided": "voided an invoice",
   "auditLog.action.billing.invoice_downloaded": "downloaded an invoice",
   "auditLog.action.billing.invoices_exported": "exported the invoices",
-  "auditLog.action.platform.feature_access_changed": "changed access to a feature",
-  "auditLog.action.workspace.closing_requested": "started closing the workspace",
-  "auditLog.action.workspace.closing_cancelled": "cancelled closing the workspace",
+  "auditLog.action.platform.feature_access_changed":
+    "changed access to a feature",
+  "auditLog.action.workspace.closing_requested":
+    "started closing the workspace",
+  "auditLog.action.workspace.closing_cancelled":
+    "cancelled closing the workspace",
   "auditLog.action.workspace.closing_retried": "retried a closing step",
-  "auditLog.action.workspace.grace_period_started": "started the grace period before deletion",
+  "auditLog.action.workspace.grace_period_started":
+    "started the grace period before deletion",
   "auditLog.action.workspace.deletion_started": "started deleting the data",
   "auditLog.action.workspace.data_deleted": "finished deleting the data",
   "auditLog.action.workspace.closed": "closed the workspace",
