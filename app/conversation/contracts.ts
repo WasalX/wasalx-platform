@@ -1,7 +1,10 @@
 import type { ReactNode, Ref } from "react";
 import type { IconName } from "../MarketingIcon";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
-import type { Conversation, MessageDeliveryState } from "../../lib/conversations-contract";
+import type {
+  Conversation,
+  MessageDeliveryState,
+} from "../../lib/conversations-contract";
 import type { InboxDetail } from "../../lib/inbox-contract";
 
 /** Props shared by the private, email and group conversation screens. */
@@ -11,6 +14,8 @@ export type MenuAction = {
   label: string;
   danger?: boolean;
   disabled?: boolean;
+  /** Shown beside the label. In the composer's send menu Ctrl or Cmd with Enter runs "mod+enter". */
+  shortcut?: "enter" | "mod+enter";
   onSelect: () => void;
 };
 
