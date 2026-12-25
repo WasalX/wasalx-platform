@@ -29,7 +29,7 @@ export type InboxDetail = InboxTicket & Partial<import("./conversations-contract
   recipient_delivery?: InboxRecipientDelivery | null;
   can_update: boolean;
   can_reply: boolean;
-  owners: Array<{ id: string; name: string }>;
+  owners: Array<{ id: string; name: string; available?: boolean }>;
   states: Array<{ id: string; name: string; closed: boolean }>;
 };
 export type InboxArticle = {

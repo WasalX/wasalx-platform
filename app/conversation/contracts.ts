@@ -109,6 +109,10 @@ export type ConversationDetailsProps = {
   /** Reload the conversation after tags or fields were saved. */
   onChanged: () => void;
   onClose: () => void;
+  /** Keeps an unknown save apart per workspace and person across a reload. Without it, only while the panel is open. */
+  recoveryScope?: string;
+  /** The help desk account of the signed-in person, so their own name reads "You". */
+  currentOwnerId?: string | null;
 };
 
 export type NewConversationProps = {
