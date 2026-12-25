@@ -98,7 +98,7 @@
 }
 
 /* Wider screens keep the list beside the conversation. */
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .header .back {
     display: inline-grid;
   }

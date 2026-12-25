@@ -4,32 +4,38 @@
   flex-direction: column;
   gap: var(--wx-space-3);
 }
+
 .person {
   display: flex;
   align-items: center;
   gap: var(--wx-space-3);
 }
+
 .person > [data-hue] {
   inline-size: 3.5rem;
   block-size: 3.5rem;
   font-size: var(--wx-font-size-5);
 }
+
 .identity {
   display: flex;
   min-inline-size: 0;
   flex: 1;
   flex-direction: column;
 }
+
 .identity b {
   font-size: var(--wx-font-size-4);
   font-weight: var(--wx-weight-semibold);
   overflow-wrap: anywhere;
 }
+
 .identity small {
   color: var(--muted);
   font-size: var(--wx-font-size-3);
   overflow-wrap: anywhere;
 }
+
 .role {
   flex: none;
   border: 1px solid var(--border);
@@ -39,9 +45,11 @@
   font-size: var(--wx-font-size-2);
   font-weight: var(--wx-weight-medium);
 }
+
 .settings {
   padding-block: var(--wx-space-2);
 }
+
 .setting {
   display: flex;
   min-block-size: 3.25rem;
@@ -53,6 +61,7 @@
   color: var(--muted);
   font-size: var(--wx-font-size-3);
 }
+
 .setting + .setting {
   border-block-start: 1px solid var(--border);
 }
@@ -68,6 +77,7 @@
   background: var(--wx-hue-gray-soft);
   padding: var(--wx-space-1);
 }
+
 .choice button,
 .language fieldset button {
   min-block-size: var(--wx-control-height);
@@ -80,6 +90,7 @@
   font-size: var(--wx-font-size-3);
   font-weight: var(--wx-weight-medium);
 }
+
 .choice button[aria-pressed="true"],
 .language fieldset button[aria-pressed="true"] {
   background: var(--surface);
@@ -96,6 +107,7 @@
   background: transparent;
   padding: 0;
 }
+
 .switch > span {
   display: flex;
   inline-size: 2.625rem;
@@ -107,6 +119,7 @@
   padding: 0 calc(var(--wx-space-1) / 2);
   transition: background-color var(--wx-duration-fast) var(--wx-ease-enter);
 }
+
 .switch > span::before {
   content: "";
   inline-size: 1.125rem;
@@ -114,14 +127,17 @@
   border-radius: 50%;
   background: var(--wx-color-on-solid);
 }
+
 .switch[aria-checked="true"] > span {
   justify-content: flex-end;
   background: var(--wx-color-accent-solid);
 }
+
 .switch[aria-disabled="true"] {
   cursor: default;
   opacity: 0.6;
 }
+
 .problem {
   display: flex;
   flex: 1 1 100%;
@@ -130,11 +146,13 @@
   justify-content: space-between;
   gap: var(--wx-space-2);
 }
+
 .problem p {
   margin: 0;
   color: var(--danger);
   font-size: var(--wx-font-size-2);
 }
+
 .signOut {
   align-self: flex-start;
 }
@@ -146,14 +164,17 @@
   margin: var(--wx-space-2) 0 0;
   padding: 0;
 }
+
 .workspaces :global(.workspace-avatar) {
   inline-size: var(--wx-control-height);
   block-size: var(--wx-control-height);
 }
+
 .workspaces :global(.workspace-identity > b) {
   font-size: var(--wx-font-size-message);
   font-weight: var(--wx-weight-semibold);
 }
+
 .workspaces :global(.workspace-current) {
   display: inline-flex;
   align-items: center;
@@ -162,12 +183,13 @@
   font-size: var(--wx-font-size-2);
   font-weight: var(--wx-weight-medium);
 }
+
 .workspaces :global(.workspace-current) svg {
   inline-size: 1rem;
   block-size: 1rem;
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .choice button,
   .language fieldset button,
   .problem button,
@@ -175,19 +197,23 @@
     min-block-size: var(--wx-control-height-touch);
   }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .switch > span {
     transition: none;
   }
 }
+
 @media (forced-colors: active) {
   .switch > span {
     border-color: ButtonText;
   }
+
   .switch > span::before {
     forced-color-adjust: none;
     background: ButtonText;
   }
+
   .choice button[aria-pressed="true"],
   .language fieldset button[aria-pressed="true"] {
     forced-color-adjust: none;

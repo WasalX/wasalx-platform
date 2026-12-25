@@ -93,7 +93,8 @@
   max-inline-size: 100%;
   white-space: normal;
 }
-@media (max-width: 520px) {
+
+@media (width <= 520px) {
   .steps li :global(.button) {
     inline-size: 100%;
   }

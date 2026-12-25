@@ -84,8 +84,8 @@ test("delivery rows and details render only projected hold metadata", async () =
   ]);
   assert.match(portal, /row\.hold_reason \? <DeliveryHoldSummary/);
   assert.match(portal, /detail\.hold_reason/);
-  assert.match(portal, /row\.available_at\?\?row\.delivery_next_attempt_at/);
-  assert.match(portal, /row\.hold_expires_at\?\?row\.delivery_hold_expires_at/);
+  assert.match(portal, /row\.available_at\s*\?\?\s*row\.delivery_next_attempt_at/);
+  assert.match(portal, /row\.hold_expires_at\s*\?\?\s*row\.delivery_hold_expires_at/);
   for (const messages of [english, arabic]) {
     assert.match(messages, /tenant\.deliveries\.hold\.reason\.waiting_for_inbound/);
     assert.match(messages, /tenant\.deliveries\.hold\.nextAttempt/);
