@@ -67,6 +67,17 @@ export class MeteringReconcilerService
             ? String(error.code)
             : "METERING_CAPTURE_FAILED",
       });
+    }
+    // Separate from capture, so a metering failure never delays renewals.
+    try {
+      await this.repository.advanceBilling();
+    } catch (error) {
+      recordStructuredLog("error", "billing.advance_failed", {
+        error_code:
+          error && typeof error === "object" && "code" in error
+            ? String(error.code)
+            : "BILLING_ADVANCE_FAILED",
+      });
     } finally {
       this.running = false;
     }

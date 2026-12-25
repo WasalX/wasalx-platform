@@ -42,3 +42,13 @@ existing callback uses the single-app environment configuration.
 The registry configures webhook ingress for existing app-bound connections.
 Embedded Signup, outbound app selection, and the data-deletion callback still
 use the environment's default app.
+
+## Apps saved in the console
+
+An operator can add, change or switch off apps under **Settings** in the operator
+console. A saved app takes effect on the next webhook, without a restart, and
+replaces the file's row for the same app ID. The main app, `META_APP_ID`, always
+comes from the server configuration. The console stores sidecar references only.
+Before it switches an app on, it checks that the sidecar can resolve both
+references. Without a file, `/webhooks/meta` keeps using the single-app
+environment configuration, and saved apps use `/webhooks/meta/apps/<appId>`.

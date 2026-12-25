@@ -46,6 +46,7 @@ import { PostgresProviderStore } from "../services/workspace-provider/dist/repos
 import { verifyGroupQuoteProjection, verifyTicketEventTargets } from "../tests/group-quote-postgres.mjs";
 import { verifyGroupParticipantDedup } from "../tests/group-participant-dedup-postgres.mjs";
 import { verifyDirectKeepOpenConstraints } from "../tests/direct-keep-open-postgres.mjs";
+import { verifyTenantRoleConstraints } from "../tests/tenant-roles-postgres.mjs";
 import { verifyTeamNumberValidation } from "../tests/team-numbers-postgres.mjs";
 import { verifyOwnedWorkRestoration } from "../tests/owned-work-restoration-postgres.mjs";
 import { verifyParticipantIdentityProjection } from "../tests/participant-identity-postgres.mjs";
@@ -62,6 +63,8 @@ import {verifyMetaAccountIdentitySuccessorPostgres} from "../tests/meta-account-
 import {verifyMetaTransitionOperatorReviews} from "../tests/meta-transition-operator-postgres.mjs";
 import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-postgres.mjs";
 import { verifyNotifications } from "../tests/notifications-postgres.mjs";
+import { verifyBilling } from "../tests/billing-postgres.mjs";
+import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
@@ -74,7 +77,9 @@ import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
+import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
+import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
@@ -570,6 +575,7 @@ try{
   assert.deepEqual((await admin.query("SELECT name FROM wasalx_schema_migrations ORDER BY name DESC LIMIT 1")).rows,[
     {name:migrationFiles.at(-1)},
   ]);
+  await verifyTenantRoleConstraints(admin);
   const tenantCreatePrivileges=await admin.query(`SELECT
     has_function_privilege('wasalx_provisioning_client','app.operator_create_tenant(text,text,text,text,integer,jsonb,text,text,text,text,text)','EXECUTE') AS client_wrapper,
     has_function_privilege('wasalx_provisioning_runtime','app.operator_create_tenant(text,text,text,text,integer,jsonb,text,text,text,text,text)','EXECUTE') AS runtime_wrapper,
@@ -6119,6 +6125,17 @@ const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
 if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeMembership",()=>verifyNativeMembership(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native membership PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
+if (shouldRun("platformSettings")) {
+  try {
+    const result = await runRegisteredScenario("platformSettings", () =>
+      verifyPlatformSettings(adminUrl, appUrl, platformOperationsUrl.toString()),
+    );
+    console.log(JSON.stringify({ platformSettings: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Platform settings PostgreSQL failed", error);
+  }
+}
 if (shouldRun("wahaWorkerModeIdempotency")) {
   try {
     const result = await runRegisteredScenario("wahaWorkerModeIdempotency", () =>
@@ -6128,6 +6145,22 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
   } catch (error) {
     metaLifecycleFailures.push(error);
     console.error("WAHA worker mode PostgreSQL failed", error);
+  }
+}
+if (shouldRun("workspaceClosure")) {
+  try {
+    const result = await runRegisteredScenario("workspaceClosure", () =>
+      verifyWorkspaceClosure({
+        adminUrl,
+        platformUrl: platformOperationsUrl.toString(),
+        provisioningUrl: provisioningUrl.toString(),
+        workerUrl: connectorWorkerUrl.toString(),
+      }),
+    );
+    console.log(JSON.stringify({ workspaceClosure: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Workspace closing PostgreSQL failed", error);
   }
 }
   // Lifecycle rotation retains append-only audit fixtures until the owned database is removed.
@@ -6188,9 +6221,12 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
     ["metaTransitionObserverRenewal",()=>verifyMetaTransitionObserverRenewal({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
     ["metaTemplatePreparation",()=>verifyMetaTemplatePreparation({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["notifications", () => verifyNotifications(adminUrl, appUrl, connectorWorkerConfig, invitationMailerUrl.toString())],
+    ["billing",()=>verifyBilling({adminUrl,appUrl,meteringIngestUrl:meteringIngestUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString()})],
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
+    // Last, so it sweeps the rows the other scenarios leave behind.
+    ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
     if(!shouldRun(name))continue;
     try{console.log(JSON.stringify({[name]:await runRegisteredScenario(name,verify)}))}catch(error){metaLifecycleFailures.push(error);console.error(`Meta PostgreSQL ${name} failed`,error)}

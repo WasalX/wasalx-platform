@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { wasalxTimeZone } from "@wasalx/core/display-time-zone";
+import { workspaceSizes, type WorkspaceSize } from "@wasalx/core/workspace-sizes";
 import timeZoneData from "tzdata/timezone-data.json" with { type: "json" };
 import { privateKubernetesUrl } from "../config.js";
 
@@ -35,7 +36,7 @@ export type ControllerConfig = {
   clusterIssuer: string;
   storageClassName: string;
   secureRedis: boolean;
-  profiles: Record<"small" | "medium" | "large", ResourceProfile>;
+  profiles: Record<WorkspaceSize, ResourceProfile>;
   backupSchedule: string;
   zammadDisplayTimeZone: string;
   backupEncryption: { mode: "SSE_KMS" } | { mode: "CLIENT_ENVELOPE"; ageRecipient: string };
@@ -226,8 +227,8 @@ function profileMap(raw = "") {
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new Error("ZAMMAD_RESOURCE_PROFILES_JSON is invalid"); }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("ZAMMAD_RESOURCE_PROFILES_JSON is invalid");
-  const result = {} as Record<"small" | "medium" | "large", ResourceProfile>;
-  for (const name of ["small", "medium", "large"] as const) {
+  const result = {} as Record<WorkspaceSize, ResourceProfile>;
+  for (const name of workspaceSizes) {
     const profile = (value as Record<string, unknown>)[name];
     if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("ZAMMAD_RESOURCE_PROFILES_JSON is invalid");
     const entry = profile as Record<string, unknown>;

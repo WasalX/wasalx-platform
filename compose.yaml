@@ -204,7 +204,7 @@ services:
       timeout: 10s
       start_period: 60s
       retries: 5
-    ports: ["${CONTROL_API_PORT:-3001}:3001"]
+    ports: ["127.0.0.1:${CONTROL_API_PORT:-3001}:3001"]
     tmpfs: [/tmp]
     networks: [edge, core]
 
@@ -343,7 +343,7 @@ services:
       OTEL_SDK_DISABLED: "true"
       OIDC_INVITATION_REDIRECT_URI: ${OIDC_INVITATION_REDIRECT_URI:-http://localhost:3000/invitations/callback}
       WRANGLER_LOG_PATH: /tmp/wrangler.log
-    ports: ["${PORTAL_PORT:-3000}:3000"]
+    ports: ["127.0.0.1:${PORTAL_PORT:-3000}:3000"]
     # Vinext can take several seconds to answer while Docker Desktop is under
     # the documented local full-stack memory load. Keep the probe bounded, but
     # do not mark a responsive portal unhealthy on the image's old 3s budget.

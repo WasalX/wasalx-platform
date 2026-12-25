@@ -181,7 +181,8 @@ test("delivery content retrieval is tenant-scoped, explicitly confirmed, and aud
       return operation(client);
     },
   };
-  const controller = new DeliveriesController(database, { wake: async () => {} });
+  const controller = new DeliveriesController({ ...database, rows: async () => [{ ticket_id: "42", group_id: null }] },
+    { wake: async () => {} }, { canOpenConversation: async () => true });
   const result = await controller.content(request, deliveryId, {
     purpose: "OPERATIONAL_REVIEW",
     confirmation: "REVEAL",
@@ -208,6 +209,54 @@ test("delivery content retrieval is tenant-scoped, explicitly confirmed, and aud
     }),
     /Explicit operational-review confirmation is required/u,
   );
+});
+
+test("agents read a delivery message only when the case workspace lets them open its conversation", async () => {
+  const groupId = "40000000-0000-4000-8000-000000000004";
+  const confirmed = { purpose: "OPERATIONAL_REVIEW", confirmation: "REVEAL" };
+  const setup = ({ target = { ticket_id: "42", group_id: groupId }, allowed }) => {
+    const calls = { targets: [], reads: 0, audits: 0 };
+    const controller = new DeliveriesController({
+      rows: async (tenant, sql, values) => {
+        assert.equal(tenant, tenantId);
+        assert.match(sql, /WHERE d\.tenant_id=\$1 AND d\.id=\$2/u);
+        assert.deepEqual(values, [tenantId, deliveryId]);
+        return target ? [target] : [];
+      },
+      withTenant: async (_tenant, operation) => operation({
+        query: async (sql) => {
+          if (sql.includes("INSERT INTO audit_events")) { calls.audits += 1; return { rows: [] }; }
+          calls.reads += 1;
+          return { rows: [{ message_body: "Synthetic message", zammad_ticket_id: "42", zammad_article_id: "9" }] };
+        },
+      }),
+    }, { wake: async () => {} }, {
+      canOpenConversation: async (_request, value) => { calls.targets.push(value); return allowed(); },
+    });
+    return { controller, calls };
+  };
+
+  const open = setup({ allowed: () => true });
+  assert.equal((await open.controller.content(request, deliveryId, confirmed)).body, "Synthetic message");
+  assert.deepEqual(open.calls.targets, [{ ticketId: "42", groupId }]);
+
+  const denied = setup({ allowed: () => false });
+  await assert.rejects(() => denied.controller.content(request, deliveryId, confirmed),
+    (error) => error.getStatus() === 403 && error.getResponse().code === "DELIVERY_ACCESS_DENIED");
+  assert.deepEqual([denied.calls.reads, denied.calls.audits], [0, 0]);
+
+  const unavailable = setup({ allowed: () => { throw new Error("case workspace unavailable"); } });
+  await assert.rejects(() => unavailable.controller.content(request, deliveryId, confirmed), /unavailable/u);
+  assert.equal(unavailable.calls.reads, 0);
+
+  const missing = setup({ target: null, allowed: () => assert.fail("A missing delivery has no conversation") });
+  await assert.rejects(() => missing.controller.content(request, deliveryId, confirmed), (error) => error.getStatus() === 404);
+
+  for (const role of ["tenant_owner", "tenant_admin", "supervisor"]) {
+    const lead = setup({ allowed: () => assert.fail("Team leads review every delivery") });
+    const result = await lead.controller.content({ ...request, principal: { ...request.principal, role } }, deliveryId, confirmed);
+    assert.equal(result.body, "Synthetic message");
+  }
 });
 
 test("both portal and control API content endpoints require the explicit permission", async () => {

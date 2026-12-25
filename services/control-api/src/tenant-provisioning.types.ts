@@ -1,3 +1,5 @@
+import type { WorkspaceSize } from "@wasalx/core/workspace-sizes";
+import type { PlatformPermission } from "@wasalx/core/platform-permissions";
 import type { FastifyRequest } from "fastify";
 
 export const tenantProvisioningSteps = [
@@ -29,11 +31,17 @@ export type TenantProvisioningRelease = {
   };
 };
 
-export type PlatformOperatorPrincipal = {
+export type PlatformOperatorIdentity = {
   subject: string;
   email: string;
   displayName: string;
   authenticatedAt: number;
+  emailVerified: boolean;
+};
+
+export type PlatformOperatorPrincipal = PlatformOperatorIdentity & {
+  roles: string[];
+  permissions: PlatformPermission[];
 };
 
 export type PlatformOperatorRequest = FastifyRequest & {
@@ -53,9 +61,16 @@ export type TenantProvisioningCreateSpec = {
   };
   deployment: {
     region: string;
-    resourceProfile: "small" | "medium" | "large";
+    resourceProfile: WorkspaceSize;
     zammadVersion: string;
   };
+};
+
+/** The choices this installation accepts when an operator creates a workspace. */
+export type TenantDeploymentOptions = {
+  zammadVersions: string[];
+  resourceProfiles: WorkspaceSize[];
+  regions: string[];
 };
 
 export type TenantProvisioningSpec = Omit<TenantProvisioningCreateSpec, "deployment"> & {
