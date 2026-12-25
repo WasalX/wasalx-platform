@@ -273,7 +273,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   await expect(section!).toHaveCount(0); await callback("late-after-navigation");
   expect(writes.filter(write => write.path.endsWith("/exchange"))).toHaveLength(exchanges);
   await details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true }).click();
-  await expect(details.locator('#meta-signup-heading').locator('..').getByText("Access Beta", { exact: true })).toBeVisible();
+  await expect(details.locator('section[aria-labelledby="meta-signup-heading"]').getByText("Access Beta", { exact: true })).toBeVisible();
 
   // Even an actor-readable view from another target/purpose is never accepted by this surface.
   for (const wrong of [initial(beta), { ...initial(), purpose: "NEW_NUMBER" as const, target: undefined }]) {

@@ -154,12 +154,9 @@ export const arabicTenantMessages = {
   "tenant.metaLegacy.reason.PRIVACY_HELD":
     "تمنع مراجعة الخصوصية الحالية متابعة النقل.",
   "tenant.metaSignup.legacy.title": "تفويض الوصول إلى الوجهة",
-  "tenant.metaSignup.legacy.body":
-    "اختر الوجهة المحددة لهذا الرقم. لا تسجّل هذه الخطوة الرقم ولا تنقله.",
-  "tenant.metaSignup.legacy.billing":
-    "تفويض الوصول لا يغيّر مسؤولية الفوترة ولا يعتمد التمويل.",
-  "tenant.metaSignup.legacy.held":
-    "إجراءات التفويض الجديدة محجوزة. تبقى مراجعة الحالة والإلغاء متاحين.",
+  "tenant.metaSignup.legacy.body": "اختر الوجهة التي راجعتها بالضبط. لا تسجّل هذه الخطوة الرقم ولا تنقله.",
+  "tenant.metaSignup.legacy.billing": "منح الوصول لا يغيّر الجهة الدافعة ولا يعتمد أي تمويل.",
+  "tenant.metaSignup.legacy.held": "الخطوات الجديدة معلّقة. ما زال بإمكانك التحقق من الحالة أو الإلغاء.",
   "tenant.metaSignup.legacy.choose": "اختر الوجهة التي تمت مراجعتها",
   "tenant.metaSignup.legacy.prepare": "تجهيز تفويض الوجهة",
   "tenant.metaSignup.legacy.select": "التحقق من الوصول إلى الوجهة المحددة",
@@ -336,86 +333,59 @@ export const arabicTenantMessages = {
   "tenant.metaSignup.addAccess.purpose.ADD_ACCESS":
     "إضافة وصول إلى رقم مسجل في Cloud API",
   "tenant.metaSignup.addAccess.title": "إضافة وصول إلى رقم موجود",
-  "tenant.metaSignup.addAccess.body":
-    "اختر رقماً مسجلاً في Cloud API ومصرحاً لك بإدارته. يحفظ WasalX الوصول ويبقي الاتصال متوقفاً مؤقتاً. لا تنقل هذه الخطوة الرقم ولا تبدأ المراسلة.",
-  "tenant.metaSignup.addAccess.billing":
-    "الفوترة بإدارة العميل هي الخيار المحدد. ما زالت ملكية الحساب الحالية والجهة الدافعة الفعلية وطريقة الدفع بحاجة إلى تحقق منفصل.",
+  "tenant.metaSignup.addAccess.body": "اختر رقمًا مسجلًا لدى Meta ولديك صلاحية إدارته. يحفظ WasalX الوصول ويبقيه متوقفًا مؤقتًا. لا ينتقل الرقم ولا تبدأ أي رسائل.",
+  "tenant.metaSignup.addAccess.billing": "تدير الدفع مع Meta مباشرة. ما زال مالك الحساب والجهة الدافعة فعليًا ووسيلة الدفع بحاجة إلى تحقق منفصل.",
   "tenant.metaSignup.addAccess.prepare": "تجهيز إعداد الوصول",
-  "tenant.metaSignup.addAccess.choose": "مراجعة الحساب والرقم المسجلين",
+  "tenant.metaSignup.addAccess.choose": "اختر الرقم المسجل",
   "tenant.metaSignup.addAccess.select":
     "حفظ الوصول والإبقاء على الإيقاف المؤقت",
   "tenant.metaSignup.addAccess.reviewExisting":
     "مراجعة الاتصال الموجود: {name}",
-  "tenant.metaSignup.addAccess.next":
-    "راجع الاتصال المحفوظ. يحتاج إعداد التوجيه والدفع إلى مراجعة منفصلة قبل التفعيل. حفظ الوصول لا يفعّل أي سير عمل.",
-  "tenant.metaSignup.addAccess.status.SELECTION_REQUIRED":
-    "تم التحقق من الوصول. اختر الحساب والرقم المسجلين لحفظهما.",
-  "tenant.metaSignup.addAccess.status.PROVISIONING":
-    "جارٍ حفظ الوصول. يبقى الاتصال متوقفاً مؤقتاً…",
-  "tenant.metaSignup.addAccess.status.COMPLETED":
-    "تم حفظ الوصول والاتصال متوقف مؤقتاً. لم يتم التحقق من جاهزية المراسلة أو تحديثات الرسائل أو الدفع.",
-  "tenant.metaSignup.addAccess.status.UNCONFIRMED":
-    "لا توجد نتيجة مؤكدة لحفظ الوصول مع الإيقاف المؤقت. تحقق من الحالة المحفوظة قبل إجراء تغيير آخر.",
+  "tenant.metaSignup.addAccess.next": "افتح الاتصال المحفوظ. يحتاج التوجيه والدفع إلى تحقق منفصل قبل التشغيل. حفظ الوصول لا يشغّل أي بوت.",
+  "tenant.metaSignup.addAccess.status.SELECTION_REQUIRED": "تم تأكيد الوصول. اختر الرقم الذي تريد حفظه.",
+  "tenant.metaSignup.addAccess.status.PROVISIONING": "جارٍ حفظ الوصول. يبقى الاتصال متوقفًا مؤقتًا…",
+  "tenant.metaSignup.addAccess.status.COMPLETED": "تم حفظ الوصول. الاتصال متوقف مؤقتًا. لم يتم التحقق من الإرسال أو الاستقبال أو الدفع.",
+  "tenant.metaSignup.addAccess.status.UNCONFIRMED": "لم يتأكد حفظ الوصول. تحقّق من الحالة المحفوظة قبل أي تغيير آخر.",
   "tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_ACTIVATION_REQUIRED":
     "هذا الاتصال محفوظ ومتوقف مؤقتاً. راجع إعداد التوجيه والدفع بشكل منفصل قبل التفعيل.",
   "tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_STAGE_CHANGED":
     "تغيّر هذا الإعداد المحفوظ. راجع الاتصال الحالي. لا يمكن متابعة الإعداد أو إلغاؤه في هذه الحالة.",
-  "tenant.connection.accountPreview.title": "مراجعة تغييرات الحساب",
-  "tenant.connection.accountPreview.body":
-    "راجع الاتصالات وسير العمل التي قد تتأثر بتغيير مسؤولية الدفع أو عملة الفوترة.",
-  "tenant.connection.accountPreview.boundary":
-    "لا يغيّر إعداد هذه المعاينة أو تحديثها المزوّد الحالي أو الرقم أو إعداد الدفع. تظهر إجراءات تغيير الحساب المتاحة بشكل منفصل أدناه.",
-  "tenant.connection.accountPreview.loading": "جارٍ تحميل معاينة الحساب…",
-  "tenant.connection.accountPreview.empty": "اختر الإعداد الذي تريد مراجعته.",
-  "tenant.connection.accountPreview.enrollFirst":
-    "تحقق من هذا الاتصال وحدد مسؤولية الدفع الحالية قبل طلب معاينة الحساب.",
+  "tenant.connection.accountPreview.title": "تغيير الجهة الدافعة أو العملة",
+  "tenant.connection.accountPreview.boundary": "لا تغيّر المعاينة شيئًا لدى Meta. التغيير نفسه خطوة منفصلة تؤكدها أنت.",
+  "tenant.connection.accountPreview.loading": "جارٍ التحميل…",
+  "tenant.connection.accountPreview.empty": "اختر ما تريد تغييره.",
+  "tenant.connection.accountPreview.enrollFirst": "تحقّق من هذا الاتصال وحدد الجهة الدافعة الحالية قبل طلب معاينة.",
   "tenant.connection.accountPreview.state.PENDING": "جارٍ التحقق من الحساب…",
-  "tenant.connection.accountPreview.state.PREVIEW":
-    "راجع بيانات الحساب المرصودة قبل طلب تغيير الحساب بشكل منفصل.",
-  "tenant.connection.accountPreview.state.BLOCKED":
-    "حُفظت المعاينة. المتطلبات أدناه ما زالت بحاجة إلى التحقق.",
-  "tenant.connection.accountPreview.state.EXPIRED":
-    "انتهت صلاحية المعاينة. تحقق من الحساب مجددًا قبل الاعتماد على بياناتها.",
-  "tenant.connection.accountPreview.state.CANCELLED":
-    "أُغلقت المعاينة. لم تتغير إعداداتك الحالية.",
-  "tenant.connection.accountPreview.current": "الإعداد الحالي المعلن",
-  "tenant.connection.accountPreview.requested": "الإعداد المطلوب",
-  "tenant.connection.accountPreview.actualPayer": "الجهة الدافعة الفعلية",
+  "tenant.connection.accountPreview.state.PREVIEW": "راجع هذه التفاصيل قبل طلب التغيير.",
+  "tenant.connection.accountPreview.state.BLOCKED": "حُفظت المعاينة. ما زالت بعض العناصر بحاجة إلى التحقق.",
+  "tenant.connection.accountPreview.state.EXPIRED": "انتهت صلاحية المعاينة. تحقّق من الحساب مجددًا قبل الاعتماد عليها.",
+  "tenant.connection.accountPreview.state.CANCELLED": "أُغلقت المعاينة. لم يتغير شيء.",
+  "tenant.connection.accountPreview.current": "الآن",
+  "tenant.connection.accountPreview.requested": "بعد التغيير",
+  "tenant.connection.accountPreview.actualPayer": "الجهة الدافعة فعليًا",
   "tenant.connection.accountPreview.unknown": "لم يُتحقق منه",
-  "tenant.connection.accountPreview.mode.CUSTOMER": "يتولى العميل فوترة Meta",
-  "tenant.connection.accountPreview.mode.WASALX_MANAGED":
-    "تتولى WasalX الفوترة",
-  "tenant.connection.accountPreview.mode.UNSELECTED": "لم تُحدد مسؤولية الدفع",
-  "tenant.connection.accountPreview.affected":
-    "الاتصالات المشمولة في هذه المعاينة",
+  "tenant.connection.accountPreview.mode.CUSTOMER": "أنت تدفع لـ Meta",
+  "tenant.connection.accountPreview.mode.WASALX_MANAGED": "يتولى WasalX الفوترة",
+  "tenant.connection.accountPreview.mode.UNSELECTED": "لم تُحدد الجهة الدافعة",
+  "tenant.connection.accountPreview.affected": "الأرقام المشمولة",
   "tenant.connection.accountPreview.unavailableConnection":
     "اتصال لم يعد متاحاً",
-  "tenant.connection.accountPreview.inventory.COMPLETE":
-    "قُرئت قائمة أرقام الحساب.",
-  "tenant.connection.accountPreview.inventory.INCOMPLETE":
-    "تعذر التحقق من قائمة أرقام الحساب كاملة.",
-  "tenant.connection.accountPreview.inventory.UNAVAILABLE":
-    "قائمة أرقام الحساب غير متاحة.",
-  "tenant.connection.accountPreview.externalCount":
-    "الأرقام خارج ارتباطات الحساب المتحقق منها في مساحة العمل: {count}.",
-  "tenant.connection.accountPreview.sourceTemplates":
-    "القوالب المقروءة من هذا الحساب",
-  "tenant.connection.accountPreview.affectedFlows":
-    "إصدارات سير العمل التي تستخدم قوالب أو نماذج",
-  "tenant.connection.accountPreview.compatibilityNotAssessed":
-    "ما زال توافق القوالب وسير العمل بحاجة إلى المراجعة.",
-  "tenant.connection.accountPreview.prerequisites": "ما يزال بحاجة إلى التحقق",
-  "tenant.connection.accountPreview.snapshot":
-    "تعرض هذه البيانات الملاحظة المحفوظة. تغيير الحساب يتطلب تحققاً حديثاً وتأكيداً منفصلاً قبل أي إجراء لدى مزوّد الخدمة.",
+  "tenant.connection.accountPreview.inventory.COMPLETE": "قُرئت كل أرقام الحساب.",
+  "tenant.connection.accountPreview.inventory.INCOMPLETE": "تعذّر التحقق من كل أرقام الحساب.",
+  "tenant.connection.accountPreview.inventory.UNAVAILABLE": "أرقام الحساب غير متاحة.",
+  "tenant.connection.accountPreview.externalCount": "الأرقام خارج مساحة العمل هذه: {count}.",
+  "tenant.connection.accountPreview.sourceTemplates": "القوالب في هذا الحساب",
+  "tenant.connection.accountPreview.affectedFlows": "إصدارات البوت التي تستخدم قوالب أو نماذج",
+  "tenant.connection.accountPreview.compatibilityNotAssessed": "ما زالت القوالب والبوتات بحاجة إلى التحقق مع الحساب الجديد.",
+  "tenant.connection.accountPreview.prerequisites": "ما زال يلزم التحقق منه",
+  "tenant.connection.accountPreview.snapshot": "حُفظت هذه التفاصيل سابقًا. يجري التحقق من Meta مجددًا وتؤكد مرة أخرى قبل أي تغيير هناك.",
   "tenant.connection.accountPreview.refresh": "التحقق من الحساب مجددًا",
   "tenant.connection.accountPreview.cancel": "إغلاق المعاينة",
-  "tenant.connection.accountPreview.payer": "من سيتولى فوترة Meta؟",
-  "tenant.connection.accountPreview.currency": "عملة الفوترة المطلوبة",
-  "tenant.connection.accountPreview.currencyHelp":
-    "أدخل رمز عملة من ثلاثة أحرف، مثل SAR أو USD. ما زال توفرها لهذا الحساب لدى Meta بحاجة إلى التحقق.",
-  "tenant.connection.accountPreview.prepare": "إعداد المعاينة",
-  "tenant.connection.accountPreview.recover":
-    "تحقق من الحالة المحفوظة قبل إرسال طلب آخر.",
+  "tenant.connection.accountPreview.payer": "من يجب أن يدفع لـ Meta؟",
+  "tenant.connection.accountPreview.currency": "عملة الفوترة",
+  "tenant.connection.accountPreview.currencyHelp": "ثلاثة أحرف، مثل SAR أو USD. قد لا توفرها Meta لهذا الحساب.",
+  "tenant.connection.accountPreview.prepare": "معاينة التغيير",
+  "tenant.connection.accountPreview.recover": "تحقّق من الحالة المحفوظة قبل إرسال طلب آخر.",
   "tenant.connection.accountPreview.checkStatus": "التحقق من الحالة المحفوظة",
   "tenant.connection.accountPreview.reason.CURRENCY_UNKNOWN":
     "تعذرت قراءة عملة الحساب الحالية.",
@@ -529,69 +499,52 @@ export const arabicTenantMessages = {
     "هذا لا يثبت هوية الدافع أو بطاقة الدفع أو ملكية العميل. يمكنك إدارة إعدادات الدفع في Meta.",
   "tenant.connection.payment.error":
     "تعذّر تحميل التحقّق أو طلبه. أعد المحاولة لقراءة آخر حالة.",
-  "tenant.metaRouting.title": "توجيه تطبيقات Meta",
-  "tenant.metaRouting.intro":
-    "راجع مشاركة هذا الاتصال مع التطبيقات الأخرى على Meta.",
-  "tenant.metaRouting.loading": "جارٍ تحميل تفاصيل التوجيه…",
-  "tenant.metaRouting.declarationUnknown":
-    "نتيجة الحفظ غير مؤكدة. حدّث حالة المشاركة قبل تغييرها.",
-  "tenant.metaRouting.readiness.OBSERVED_AWAITING_THREAD":
-    "تمت مراجعة إعداد التوجيه؛ ويظل التحكم الحالي بكل محادثة مطلوباً.",
-  "tenant.metaRouting.readiness.PRIMARY_DELIVERY":
-    "تتوفر الردود بعد التحقق من رسالة واردة. لا يُمنح التحكم الخارجي بالمحادثة.",
-  "tenant.metaRouting.readiness.LEGACY_COMPATIBILITY":
-    "تم الإبقاء على سلوك الاتصال الحالي. لم يتم التحقق من تحكم التطبيقات الخارجية.",
-  "tenant.metaRouting.readiness.REVIEW_REQUIRED":
-    "يجب أن يراجع المشغّل إعداد التوجيه قبل إتاحة التحكم الخارجي.",
-  "tenant.metaRouting.declared": "تم طلب المشاركة.",
-  "tenant.metaRouting.notDeclared": "لم تُطلب المشاركة بعد.",
-  "tenant.metaRouting.hold":
-    "عندما يكون التحكم الخارجي غير مؤكد، يعلّق WasalX الإجراءات المتأثرة ولا يستحوذ على التحكم تلقائياً.",
+  "tenant.metaRouting.title": "من يرد في واتساب",
+  "tenant.metaRouting.loading": "جارٍ التحميل…",
+  "tenant.metaRouting.declarationUnknown": "لم يتأكد الطلب. حدّث الحالة قبل المحاولة مجددًا.",
+  "tenant.metaRouting.readiness.OBSERVED_AWAITING_THREAD": "تمت مراجعة الإعداد. ما زال WasalX بحاجة إلى التحكم بكل محادثة قبل الرد.",
+  "tenant.metaRouting.readiness.PRIMARY_DELIVERY": "يرد WasalX بعد رسالة موثقة من العميل. ولا يأخذ التحكم من التطبيقات الأخرى.",
+  "tenant.metaRouting.readiness.LEGACY_COMPATIBILITY": "يعمل الاتصال كما كان. لم يتحقق WasalX مما إذا كان تطبيق آخر يرد أيضًا.",
+  "tenant.metaRouting.readiness.REVIEW_REQUIRED": "يجب أن يراجع فريق WasalX الإعداد قبل نقل التحكم بين التطبيقات.",
+  "tenant.metaRouting.declared": "تم الطلب",
+  "tenant.metaRouting.notDeclared": "لم يُطلب",
+  "tenant.metaRouting.hold": "عندما لا يتضح أي تطبيق يتحكم، يعلّق WasalX الإجراءات المتأثرة. ولا يأخذ التحكم من تلقاء نفسه أبدًا.",
   "tenant.metaRouting.review": "مراجعة الإعداد",
   "tenant.metaRouting.revoked": "تم سحب المراجعة",
-  "tenant.metaRouting.current": "تطابق إعداد الاتصال الحالي",
-  "tenant.metaRouting.superseded": "تغيّر إعداد الاتصال؛ تلزم مراجعته",
-  "tenant.metaRouting.observedAt": "وقت الملاحظة",
-  "tenant.metaRouting.provenance": "مصدر الدليل",
-  "tenant.metaRouting.mode.LIVE": "ملاحظة من مزوّد الخدمة",
-  "tenant.metaRouting.mode.SIMULATED":
-    "ملاحظة من مزوّد محاكى — ليست دليلاً فعلياً",
-  "tenant.metaRouting.roles": "أدوار التطبيق المضبوطة",
+  "tenant.metaRouting.current": "تطابق الإعداد الحالي",
+  "tenant.metaRouting.superseded": "تغيّر الاتصال، لذلك تلزم مراجعة جديدة",
+  "tenant.metaRouting.observedAt": "وقت المراجعة",
+  "tenant.metaRouting.provenance": "المصدر",
+  "tenant.metaRouting.mode.LIVE": "تمت ملاحظته لدى Meta",
+  "tenant.metaRouting.mode.SIMULATED": "محاكاة، وليس دليلًا فعليًا",
+  "tenant.metaRouting.roles": "الأدوار لدى Meta",
   "tenant.metaRouting.none": "غير متاح",
-  "tenant.metaRouting.noReview": "لا تتوفر ملاحظة من المشغّل.",
-  "tenant.metaRouting.proofBoundary":
-    "يسجّل هذا طلب المشاركة وملاحظة المشغّل، ولا يمثّل تحققاً مستمراً من إعداد Meta أو إثباتاً لملكية الحساب أو الدفع.",
-  "tenant.metaRouting.declare": "طلب المشاركة في التوجيه",
-  "tenant.metaRouting.refresh": "تحديث حالة التوجيه",
-  "tenant.metaRouting.inspect": "تحكم تطبيقات Meta",
-  "tenant.metaRouting.threadTitle": "التحكم بمحادثة Meta",
+  "tenant.metaRouting.noReview": "لا توجد مراجعة بعد.",
+  "tenant.metaRouting.proofBoundary": "هذا طلب ومراجعة محفوظان. لا يستمر في التحقق من Meta، ولا يثبت ملكية الحساب أو الدفع.",
+  "tenant.metaRouting.declare": "طلب المشاركة مع التطبيقات الأخرى",
+  "tenant.metaRouting.refresh": "تحديث الحالة",
+  "tenant.metaRouting.inspect": "من يتحكم بها",
+  "tenant.metaRouting.threadTitle": "من يتحكم بهذه المحادثة",
   "tenant.metaRouting.close": "إغلاق",
   "tenant.metaRouting.cancel": "إلغاء",
-  "tenant.metaRouting.noninterference":
-    "تغيّر هذه الإجراءات تحكم التطبيقات الخارجية لدى Meta. ويظل وضع البوت وإسناد الموظف وحالة الإيقاف في WasalX مستقلّة.",
-  "tenant.metaRouting.storageUnavailable":
-    "لا يستطيع هذا المتصفح حفظ سجل الإجراء. تم حظر الإرسال؛ أبقِ هذه النافذة مفتوحة وحدّث الحالة.",
-  "tenant.metaRouting.outcomeHold":
-    "لم تُحسم نتيجة إجراء سابق. عُلّقت الإجراءات الجديدة. يتحقق التحديث من النتيجة الأصلية دون إعادة الإرسال.",
-  "tenant.metaRouting.snapshot":
-    "تعكس الإجراءات المتاحة آخر قراءة. تُراجع الصلاحيات والتحكم وحالة الاتصال مجددًا عند التأكيد.",
-  "tenant.metaRouting.noActions": "لا توجد إجراءات تحكم خارجي مسجّلة.",
+  "tenant.metaRouting.noninterference": "يغيّر هذا التطبيق المتحكم لدى Meta. يبقى البوت والموظف المسند والإيقاف المؤقت في WasalX كما هي.",
+  "tenant.metaRouting.storageUnavailable": "لا يستطيع هذا المتصفح حفظ سجل الإجراء، لذلك حُظر الإرسال. أبقِ هذه النافذة مفتوحة وحدّث الحالة.",
+  "tenant.metaRouting.outcomeHold": "لم يتأكد طلب سابق، لذلك عُلّقت الطلبات الجديدة. يتحقق التحديث من الطلب الأول ولا يرسله مجددًا.",
+  "tenant.metaRouting.snapshot": "تُراجع صلاحيتك والتحكم والاتصال مجددًا عند التأكيد.",
+  "tenant.metaRouting.noActions": "لا توجد طلبات بعد.",
   "tenant.metaRouting.confirm": "تأكيد: {action}",
-  "tenant.metaRouting.effect":
-    "يرسل هذا طلب تحكم إلى Meta للمحادثة المعروضة. تحقّق من الإجراء والوجهة قبل الإرسال.",
-  "tenant.metaRouting.target": "دور التطبيق المستلم",
-  "tenant.metaRouting.defaultTarget": "وجهة Meta الافتراضية",
-  "tenant.metaRouting.chooseTarget": "اختر وجهة",
-  "tenant.metaRouting.confirmAction": "إرسال طلب التحكم",
-  "tenant.metaRouting.claim.OWN": "يتحكم هذا التطبيق حالياً بالمحادثة.",
-  "tenant.metaRouting.claim.PRIMARY_DELIVERY":
-    "تسمح رسالة واردة موثقة بالرد خلال نافذة خدمة العميل. لا يُمنح التحكم الخارجي بالمحادثة.",
-  "tenant.metaRouting.claim.STANDBY": "يتحكم تطبيق آخر بالمحادثة.",
-  "tenant.metaRouting.claim.IDLE": "لا يوجد تحكم نشط مسجّل.",
-  "tenant.metaRouting.claim.UNKNOWN": "التحكم الخارجي غير معروف.",
-  "tenant.metaRouting.claim.HELD": "الإجراءات الخارجية معلّقة.",
-  "tenant.metaRouting.claim.LEGACY_COMPATIBILITY":
-    "تم الإبقاء على السلوك الحالي دون إثبات تحكم موثّق.",
+  "tenant.metaRouting.effect": "يرسل هذا طلبًا إلى Meta لهذه المحادثة. تحقّق أولًا من الإجراء ومن يستلمه.",
+  "tenant.metaRouting.target": "التمرير إلى",
+  "tenant.metaRouting.defaultTarget": "التطبيق الافتراضي لدى Meta",
+  "tenant.metaRouting.chooseTarget": "اختر تطبيقًا",
+  "tenant.metaRouting.confirmAction": "إرسال الطلب",
+  "tenant.metaRouting.claim.OWN": "يتحكم WasalX بهذه المحادثة.",
+  "tenant.metaRouting.claim.PRIMARY_DELIVERY": "يمكن لـ WasalX الرد بعد رسالة موثقة خلال نافذة الرد على العميل. ولا يتحكم بالتطبيقات الأخرى.",
+  "tenant.metaRouting.claim.STANDBY": "يتحكم تطبيق آخر بهذه المحادثة.",
+  "tenant.metaRouting.claim.IDLE": "لا يوجد تطبيق مسجل كمتحكم.",
+  "tenant.metaRouting.claim.UNKNOWN": "لا يُعرف أي تطبيق يتحكم.",
+  "tenant.metaRouting.claim.HELD": "الإجراءات معلّقة.",
+  "tenant.metaRouting.claim.LEGACY_COMPATIBILITY": "تعمل المحادثة كما كانت. لم يتم التحقق من التحكم.",
   "tenant.metaRouting.action.take": "استلام التحكم",
   "tenant.metaRouting.action.pass": "تمرير التحكم",
   "tenant.metaRouting.action.release": "تحرير التحكم",
@@ -3155,84 +3108,60 @@ export const arabicTenantMessages = {
   "tenant.group.viewNamed": "عرض {name}",
   "tenant.group.configuration.messages.workflowManaged":
     "تُدار بواسطة سير عمل التذاكر في الأتمتة.",
-  "tenant.metaSignup.scopeChanged":
-    "لم يعد هذا الإعداد يطابق الاتصال المحدد. أغلقه ثم افتح الاتصال مجددًا قبل المتابعة.",
-  "tenant.metaSignup.reconnect.unavailable":
-    "تجديد الوصول الموجّه غير متاح لمساحة العمل هذه. أغلق هذا النموذج واطلب من المسؤول مراجعة الاتصال الحالي.",
-  "tenant.metaSignup.reconnect.sdkUnavailable":
-    "تعذّر تحميل تفويض Meta. تحقّق من الشبكة وقيود المتصفح، ثم افتح هذا الاتصال مجددًا.",
+  "tenant.metaSignup.scopeChanged": "لم يعد هذا الإعداد يطابق الرقم المحدد. أغلقه ثم افتح الرقم مجددًا.",
+  "tenant.metaSignup.reconnect.unavailable": "تجديد الوصول غير متاح هنا. أغلق هذه الشاشة واطلب من المسؤول مراجعة الاتصال.",
+  "tenant.metaSignup.reconnect.sdkUnavailable": "تعذّر تحميل Meta. تحقّق من الشبكة وإعدادات المتصفح، ثم افتح هذا الرقم مجددًا.",
   "tenant.metaSignup.reconnect.title": "تجديد الوصول إلى Meta",
-  "tenant.metaSignup.reconnect.waiting":
-    "انتظر اكتمال عملية الاتصال الحالية قبل تحضير تفويض آخر. يمكنك مراجعة تجديد موجود.",
-  "tenant.metaSignup.reconnect.finishChanges":
-    "أكمل تغييرات الاتصال الحالية أو تجاهلها قبل فتح تجديد الوصول.",
+  "tenant.metaSignup.reconnect.waiting": "ما زال تغيير آخر على هذا الاتصال قيد التنفيذ. انتظر اكتماله قبل البدء. يمكنك مراجعة تجديد بدأ من قبل.",
+  "tenant.metaSignup.reconnect.finishChanges": "أكمل تغييراتك المفتوحة أو تجاهلها قبل تجديد الوصول.",
   "tenant.metaSignup.reconnect.target": "الاتصال:",
-  "tenant.metaSignup.reconnect.body":
-    "جدّد الوصول إلى حساب Meta والرقم نفسيهما أثناء توقف الاتصال مؤقتًا. لا يبدأ التجديد المراسلة ولا يغيّر مسارات العمل.",
-  "tenant.metaSignup.reconnect.billing":
-    "تبقى ترتيبات الحساب والفوترة الحالية دون تغيير. لا يثبت هذا التجديد هوية الدافع أو طريقة الدفع أو ملكية العميل.",
+  "tenant.metaSignup.reconnect.body": "يبقى حساب Meta والرقم كما هما، ويبقى الاتصال متوقفًا مؤقتًا. لا يبدأ التجديد المراسلة ولا يغيّر البوتات.",
+  "tenant.metaSignup.reconnect.billing": "تبقى الفوترة كما هي. لا يؤكد التجديد الجهة الدافعة أو وسيلة الدفع أو مالك الحساب.",
   "tenant.metaSignup.reconnect.open": "تجديد الوصول عبر Meta",
   "tenant.metaSignup.reconnect.prepare": "تحضير تجديد الوصول",
   "tenant.metaSignup.reconnect.choose": "تأكيد الحساب والرقم الحاليين",
   "tenant.metaSignup.reconnect.select": "تجديد الوصول مع إبقاء الاتصال متوقفًا",
   "tenant.metaSignup.reconnect.back": "العودة إلى الاتصال",
-  "tenant.metaSignup.reconnect.status.SELECTION_REQUIRED":
-    "تم التحقق من الوصول. راجع الحساب والرقم الحاليين وحددهما للتجديد.",
-  "tenant.metaSignup.reconnect.status.PROVISIONING":
-    "جارٍ حفظ الوصول المجدد. يبقى الاتصال متوقفًا مؤقتًا…",
-  "tenant.metaSignup.reconnect.status.COMPLETED":
-    "تم تجديد الوصول مع إبقاء هذا الاتصال متوقفًا مؤقتًا. لم يتم التحقق من جاهزية المراسلة أو تحديثات الرسائل أو الدفع.",
-  "tenant.metaSignup.reconnect.status.UNCONFIRMED":
-    "لم تُؤكّد نتيجة تجديد الوصول مع إبقاء الاتصال متوقفًا. تحقّق من الحالة المحفوظة قبل إجراء تغيير آخر.",
+  "tenant.metaSignup.reconnect.status.SELECTION_REQUIRED": "تم تأكيد الوصول. اختر الحساب والرقم نفسيهما للتجديد.",
+  "tenant.metaSignup.reconnect.status.PROVISIONING": "جارٍ حفظ الوصول الجديد. يبقى الاتصال متوقفًا مؤقتًا…",
+  "tenant.metaSignup.reconnect.status.COMPLETED": "تم تجديد الوصول. ما زال الاتصال متوقفًا مؤقتًا. لم يتم التحقق من الإرسال أو الاستقبال أو الدفع.",
+  "tenant.metaSignup.reconnect.status.UNCONFIRMED": "لم يتأكد التجديد. تحقّق من الحالة المحفوظة قبل أي تغيير آخر.",
   "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_TARGET_CHANGED":
     "تغيّر الاتصال أثناء التجديد. تحقّق من حالته الحالية وعالج التغيير قبل تحضير تفويض جديد.",
   "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_PAUSE_REQUIRED":
     "أوقف اتصال Meta هذا مؤقتًا وانتظر اكتمال العمليات المعلّقة قبل تجديد الوصول.",
   "tenant.metaSignup.title": "الربط مع Meta",
-  "tenant.metaSignup.ownership":
-    "اختر حساب Meta ورقم نشاط تجاري لديك صلاحية إدارتهما.",
-  "tenant.metaSignup.billing":
-    "خيار الفوترة المحدد: يديره العميل. أكمل إعداد الدفع لدى Meta؛ لم يتم التحقق من وسيلة الدفع أو الجهة الدافعة فعليًا.",
-  "tenant.metaSignup.loading": "جارٍ التحقق من خيارات الإعداد…",
-  "tenant.metaSignup.sdkUnavailable":
-    "تعذّر تحميل إعداد Meta. تحقّق من الشبكة وقيود المتصفح، ثم أعد تحميل هذه الصفحة. الإعداد اليدوي المتقدم متاح أيضًا.",
-  "tenant.metaSignup.unavailable":
-    "الإعداد الموجّه عبر Meta غير متاح لهذه المساحة بعد. يمكنك استخدام الإعداد اليدوي المتقدم.",
-  "tenant.metaSignup.configurationChanged":
-    "تغيّر الإعداد أثناء التحضير. ألغِ هذا الإعداد، ثم أعد تحميل الصفحة قبل البدء مجددًا.",
-  "tenant.metaSignup.expired":
-    "انتهت صلاحية هذا التفويض. ألغِه وحضّر إعدادًا جديدًا.",
-  "tenant.metaSignup.checking":
-    "جارٍ التحقق من النتيجة المحفوظة. لا تكرر التفويض أو تسجيل الرقم.",
-  "tenant.metaSignup.resumeAuthorization":
-    "لا توجد نافذة تفويض سارية لهذا الإعداد. ألغِه، ثم حضّر إعدادًا جديدًا للمتابعة.",
-  "tenant.metaSignup.popupIncomplete":
-    "لم يكتمل التفويض لدى Meta. ألغِ هذا الإعداد قبل البدء مجددًا؛ واسمح بالنوافذ المنبثقة إذا لم تظهر نافذة.",
-  "tenant.metaSignup.waiting":
-    "أكمل الخطوات في نافذة Meta. إذا لم تظهر، فاسمح بالنوافذ المنبثقة أو ألغِ هذا الإعداد. إغلاق النافذة وحده لا يؤكد اكتمال العملية.",
-  "tenant.metaSignup.choose": "اختر رقم نشاط تجاري تم التحقق منه",
+  "tenant.metaSignup.ownership": "استخدم حساب Meta ورقمًا لديك صلاحية إدارتهما.",
+  "tenant.metaSignup.billing": "تدير الدفع مع Meta مباشرة. لم يتحقق WasalX من وسيلة الدفع أو الجهة التي تدفع فعليًا.",
+  "tenant.metaSignup.loading": "جارٍ التحقق من الإعداد…",
+  "tenant.metaSignup.sdkUnavailable": "تعذّر تحميل Meta. تحقّق من الشبكة وإعدادات المتصفح، ثم أعد تحميل الصفحة. الإعداد اليدوي المتقدم متاح أيضًا.",
+  "tenant.metaSignup.unavailable": "الإعداد عبر Meta غير متاح هنا بعد. يمكنك استخدام الإعداد اليدوي المتقدم.",
+  "tenant.metaSignup.configurationChanged": "تغيّر الإعداد. ألغِه، وأعد تحميل الصفحة، ثم ابدأ مجددًا.",
+  "tenant.metaSignup.expired": "انتهت صلاحية تسجيل الدخول هذا. ألغِه وابدأ مجددًا.",
+  "tenant.metaSignup.checking": "جارٍ التحقق مما تم حفظه. لا تكرر تسجيل الدخول أو تسجيل الرقم.",
+  "tenant.metaSignup.resumeAuthorization": "لم تعد نافذة Meta لهذا الإعداد متاحة. ألغِ هذا الإعداد، ثم ابدأ إعدادًا جديدًا.",
+  "tenant.metaSignup.popupIncomplete": "لم تكتمل الخطوات لدى Meta. ألغِ هذا الإعداد قبل البدء مجددًا. إذا لم تظهر نافذة، فاسمح بالنوافذ المنبثقة.",
+  "tenant.metaSignup.waiting": "أكمل الخطوات في نافذة Meta. إذا لم تظهر، فاسمح بالنوافذ المنبثقة أو ألغِ هذا الإعداد. إغلاق النافذة لا يُكمل الإعداد.",
+  "tenant.metaSignup.choose": "اختر الرقم الذي تريد ربطه",
   "tenant.metaSignup.pin": "رمز تسجيل من ستة أرقام",
-  "tenant.metaSignup.pinHelp":
-    "اختر رمزًا من ستة أرقام لتسجيل هذا الرقم لدى Meta. يُرسل بأمان ولا يُعرض مرة أخرى.",
-  "tenant.metaSignup.pinResumeHelp":
-    "تابع باستخدام بيانات التسجيل المحفوظة. إذا تعذّر الوصول إلى رمز PIN المحفوظ، فأدخل رمز PIN نفسه المكوّن من ستة أرقام الذي اخترته سابقًا؛ لا تختَر رمزًا جديدًا.",
+  "tenant.metaSignup.pinHelp": "اختر رمزًا من ستة أرقام لتسجيل هذا الرقم لدى Meta. يُرسل بأمان ولا يُعرض مرة أخرى.",
+  "tenant.metaSignup.pinResumeHelp": "يستخدم WasalX البيانات المحفوظة. إذا لم يكن الرمز المحفوظ متاحًا، فأدخل الرمز نفسه المكوّن من ستة أرقام الذي اخترته سابقًا. لا تختر رمزًا جديدًا.",
   "tenant.metaSignup.resumeSelect": "متابعة الإعداد",
-  "tenant.metaSignup.workflow":
-    "افتح الاتصال لمراجعة حالته. ثم اربط سير العمل الحالي من الأتمتة؛ ربط الرقم لا يفعّل سير العمل.",
+  "tenant.metaSignup.workflow": "افتح الاتصال للتحقق منه، ثم اختر البوت من الأتمتة. ربط الرقم لا يشغّل أي بوت.",
   "tenant.metaSignup.prepare": "تحضير إعداد Meta",
   "tenant.metaSignup.preparing": "جارٍ التحضير…",
-  "tenant.metaSignup.connect": "المتابعة في Meta",
+  "tenant.metaSignup.connect": "المتابعة مع Meta",
   "tenant.metaSignup.select": "ربط الرقم المحدد",
   "tenant.metaSignup.view": "عرض الاتصال",
   "tenant.metaSignup.discover": "التحقق من الأرقام المتاحة",
   "tenant.metaSignup.cancel": "إلغاء هذا الإعداد",
   "tenant.metaSignup.refresh": "التحقق من الحالة المحفوظة",
   "tenant.metaSignup.manual": "استخدام الإعداد اليدوي المتقدم",
-  "tenant.metaSignup.readiness.authorization": "التفويض",
+  "tenant.metaSignup.readiness.authorization": "الوصول إلى Meta",
   "tenant.metaSignup.readiness.number": "تسجيل الرقم",
-  "tenant.metaSignup.readiness.subscription": "تحديثات الرسائل",
-  "tenant.metaSignup.readiness.messaging": "إتاحة المراسلة",
-  "tenant.metaSignup.readiness.payment": "فوترة Meta",
+  "tenant.metaSignup.readiness.subscription": "استقبال الرسائل",
+  "tenant.metaSignup.readiness.messaging": "إرسال الرسائل",
+  "tenant.metaSignup.readiness.payment": "الدفع لدى Meta",
   "tenant.metaSignup.value.PENDING": "قيد الانتظار",
   "tenant.metaSignup.value.VERIFIED": "تم التحقق",
   "tenant.metaSignup.value.FAILED": "يتطلب الانتباه",
@@ -3243,28 +3172,19 @@ export const arabicTenantMessages = {
   "tenant.metaSignup.value.AVAILABLE": "متاحة",
   "tenant.metaSignup.value.LIMITED": "محدودة",
   "tenant.metaSignup.value.BLOCKED": "غير متاحة",
-  "tenant.metaSignup.value.MANAGED_IN_META": "إدارة الدفع لدى Meta",
+  "tenant.metaSignup.value.MANAGED_IN_META": "يُدار في Meta",
   "tenant.metaSignup.value.ACTION_REQUIRED": "يلزم إجراء لدى Meta",
-  "tenant.metaSignup.status.AWAITING_AUTHORIZATION":
-    "تم التحضير. تابع في Meta لتفويض الوصول.",
-  "tenant.metaSignup.status.EXCHANGING": "جارٍ التحقق من التفويض لدى Meta…",
-  "tenant.metaSignup.status.OUTCOME_UNKNOWN":
-    "تحتاج النتيجة إلى مراجعة. لن تتكرر هذه العملية تلقائيًا.",
-  "tenant.metaSignup.status.SELECTION_REQUIRED":
-    "تم التحقق من الوصول. اختر الرقم الذي تريد ربطه.",
-  "tenant.metaSignup.status.NUMBER_REQUIRED":
-    "تم حفظ التفويض. لا يزال يلزم رقم نشاط تجاري تم التحقق منه.",
-  "tenant.metaSignup.status.ACTION_REQUIRED":
-    "أكمل الخطوة المطلوبة قبل المتابعة.",
-  "tenant.metaSignup.status.PROVISIONING": "جارٍ إعداد الرقم المحدد…",
-  "tenant.metaSignup.status.COMPLETED":
-    "اكتمل إعداد الاتصال. راجع تفاصيل الجاهزية المتبقية أدناه.",
-  "tenant.metaSignup.status.FAILED":
-    "تعذّر إكمال الإعداد. راجع الإرشادات قبل البدء مجددًا.",
-  "tenant.metaSignup.status.CANCELLED":
-    "أُلغي هذا الإعداد. لم تُحذف الأصول الحالية لدى Meta.",
-  "tenant.metaSignup.status.EXPIRED":
-    "انتهت صلاحية هذا الإعداد. حضّر تفويضًا جديدًا للمتابعة.",
+  "tenant.metaSignup.status.AWAITING_AUTHORIZATION": "الإعداد جاهز. تابع مع Meta لمنح الوصول.",
+  "tenant.metaSignup.status.EXCHANGING": "جارٍ التحقق مع Meta…",
+  "tenant.metaSignup.status.OUTCOME_UNKNOWN": "النتيجة غير مؤكدة. لن يتكرر أي شيء تلقائيًا.",
+  "tenant.metaSignup.status.SELECTION_REQUIRED": "تم تأكيد الوصول إلى Meta. اختر الرقم الذي تريد ربطه.",
+  "tenant.metaSignup.status.NUMBER_REQUIRED": "تم حفظ الوصول. لا يزال يلزم رقم نشاط تجاري تم التحقق منه.",
+  "tenant.metaSignup.status.ACTION_REQUIRED": "تلزم خطوة واحدة أخرى قبل المتابعة.",
+  "tenant.metaSignup.status.PROVISIONING": "جارٍ إعداد الرقم…",
+  "tenant.metaSignup.status.COMPLETED": "اكتمل الإعداد. راجع العناصر أدناه.",
+  "tenant.metaSignup.status.FAILED": "لم يكتمل الإعداد. اقرأ الملاحظة قبل البدء مجددًا.",
+  "tenant.metaSignup.status.CANCELLED": "أُلغي الإعداد. لم يُحذف شيء من Meta.",
+  "tenant.metaSignup.status.EXPIRED": "انتهت صلاحية هذا الإعداد. ابدأ إعدادًا جديدًا للمتابعة.",
   "tenant.metaSignup.reason.META_SIGNUP_NOT_CONFIGURED":
     "يتطلب الإعداد الموجّه تهيئة مساحة العمل. تواصل مع المسؤول أو استخدم الإعداد اليدوي.",
   "tenant.metaSignup.reason.META_SIGNUP_EXPIRED": "حضّر تفويضًا جديدًا للمتابعة.",
@@ -3280,10 +3200,8 @@ export const arabicTenantMessages = {
     "تعذّر تأكيد التفويض. تواصل مع المسؤول قبل البدء مجددًا.",
   "tenant.metaSignup.reason.META_SIGNUP_CREDENTIAL_UNAVAILABLE":
     "الوصول الآمن غير متاح. تواصل مع المسؤول.",
-  "tenant.metaSignup.recovery.checkNumbers":
-    "الوصول الآمن غير متاح. تحقّق من الأرقام المتاحة أولًا. إذا انقطع التحقق، فتحقّق من الحالة المحفوظة قبل المحاولة مجددًا. إذا ظل الوصول غير متاح بعد التحقق من الأرقام، فتواصل مع المسؤول. إذا ظهر خيار إلغاء هذا الإعداد وأردت التوقف، فاستخدمه.",
-  "tenant.metaSignup.recovery.checkStatus":
-    "الوصول الآمن غير متاح. تحقّق من الحالة المحفوظة لمعرفة النتيجة الحالية. إذا ظل الوصول الآمن غير متاح، فتواصل مع المسؤول. إذا ظهر خيار إلغاء هذا الإعداد وأردت التوقف، فاستخدمه.",
+  "tenant.metaSignup.recovery.checkNumbers": "الوصول المحفوظ غير متاح. تحقّق من الأرقام المتاحة أولًا. إذا انقطع ذلك، فتحقّق من الحالة المحفوظة قبل المحاولة مجددًا. إذا ظل الوصول غير متاح، فتواصل مع المسؤول. للتوقف، ألغِ هذا الإعداد عند ظهور الزر.",
+  "tenant.metaSignup.recovery.checkStatus": "الوصول المحفوظ غير متاح. تحقّق من الحالة المحفوظة لمعرفة آخر نتيجة. إذا ظل الوصول غير متاح، فتواصل مع المسؤول. للتوقف، ألغِ هذا الإعداد عند ظهور الزر.",
   "tenant.metaSignup.reason.META_SIGNUP_PERMISSION_REQUIRED":
     "امنح صلاحيات النشاط التجاري المطلوبة لدى Meta قبل التحقق من الأرقام مجددًا.",
   "tenant.metaSignup.reason.META_SIGNUP_DISCOVERY_UNAVAILABLE":
@@ -3312,10 +3230,9 @@ export const arabicTenantMessages = {
     "راجع متطلبات الدفع في حساب نشاطك التجاري لدى Meta.",
   "tenant.metaSignup.reason.META_SIGNUP_CANCELLED":
     "يمكنك تحضير إعداد جديد عندما تكون مستعدًا.",
-  "tenant.metaCoexistence.signup.variant": "كيف ستستخدم هذا الرقم؟",
-  "tenant.metaCoexistence.signup.STANDARD": "ربط رقم جديد بواجهة Cloud API",
-  "tenant.metaCoexistence.signup.BUSINESS_APP":
-    "متابعة استخدام تطبيق واتساب للأعمال",
+  "tenant.metaCoexistence.signup.variant": "كيف تستخدم الرقم اليوم؟",
+  "tenant.metaCoexistence.signup.STANDARD": "إنه رقم جديد",
+  "tenant.metaCoexistence.signup.BUSINESS_APP": "في تطبيق واتساب للأعمال",
   "tenant.metaCoexistence.signup.eligibility":
     "تتحقق Meta من الأهلية أثناء الإعداد. استخدم تطبيق واتساب للأعمال بالإصدار 2.24.17 أو أحدث. يربط هذا الخيار رقم التطبيق الحالي المدعوم دون رمز تسجيل.",
   "tenant.metaCoexistence.signup.devices":
@@ -3331,59 +3248,45 @@ export const arabicTenantMessages = {
     "أوافق على ظهور الرسائل المرسلة من تطبيق الأعمال في WasalX (مطلوب)",
   "tenant.metaCoexistence.signup.allowed": "مسموح لهذا الإعداد",
   "tenant.metaCoexistence.signup.notAllowed": "غير مسموح لهذا الإعداد",
-  "tenant.metaCoexistence.title": "البيانات المستوردة من تطبيق الأعمال",
-  "tenant.metaCoexistence.intro":
-    "راجع جهات الاتصال والرسائل الواردة من تطبيق الأعمال. لا يشغّل المحتوى المستورد مسارات العمل ولا يثبت هوية العميل.",
+  "tenant.metaCoexistence.title": "من تطبيق واتساب للأعمال",
+  "tenant.metaCoexistence.intro": "جهات الاتصال والرسائل من التطبيق للقراءة فقط. لا تشغّل البوتات ولا تثبت هوية العميل.",
   "tenant.metaCoexistence.unknown": "غير معروف",
   "tenant.metaCoexistence.notObserved": "لم تصل بيانات بعد",
-  "tenant.metaCoexistence.checkSaved":
-    "لم تتأكد نتيجة طلب الإيقاف. حدّث الحالة المحفوظة قبل إجراء تغيير آخر.",
+  "tenant.metaCoexistence.checkSaved": "لم يتأكد طلب الإيقاف. حدّث الحالة قبل أي تغيير آخر.",
   "tenant.metaCoexistence.contactsRequest": "طلب جهات الاتصال",
-  "tenant.metaCoexistence.historyRequest": "طلب السجل",
-  "tenant.metaCoexistence.observation": "السجل المستلم",
-  "tenant.metaCoexistence.capture": "الالتقاط المستقبلي",
-  "tenant.metaCoexistence.captureOn": "مفعّل للبيانات الموافق عليها",
+  "tenant.metaCoexistence.historyRequest": "طلب سجل المحادثات",
+  "tenant.metaCoexistence.observation": "سجل المحادثات",
+  "tenant.metaCoexistence.captureOn": "قيد الاستقبال",
   "tenant.metaCoexistence.captureOff": "متوقف",
-  "tenant.metaCoexistence.contactsCount": "جهات الاتصال المستوردة الحالية",
-  "tenant.metaCoexistence.messagesCount": "الرسائل المستوردة المحتفظ بها",
+  "tenant.metaCoexistence.contactsCount": "جهات الاتصال",
+  "tenant.metaCoexistence.messagesCount": "الرسائل",
   "tenant.metaCoexistence.chunksCount": "الدُفعات المعالجة",
-  "tenant.metaCoexistence.lastActivity": "آخر نشاط مستلم",
-  "tenant.metaCoexistence.countsHelp":
-    "هذه أعداد مرصودة محلياً، وليست إجمالياً من Meta. لا توجد علامة اكتمال لجهات الاتصال، وغياب التحديثات لا يعني اكتمال الاستيراد أو خلوّه.",
-  "tenant.metaCoexistence.providerProgress":
-    "التقدم المبلّغ عنه من Meta: {value}٪. حتى 100٪ لا يثبت وصول كل الدُفعات إلى WasalX.",
-  "tenant.metaCoexistence.windowObserved":
-    "رُصد وقت للإعداد. لا يعيد هذا الوقت ضبط طلب سابق ولا يثبت السماح باستيراد جديد.",
-  "tenant.metaCoexistence.windowUnknown":
-    "لم يتم التحقق من وقت بدء مهلة الإعداد لدى Meta. لا يُفترض السماح باستيراد جديد.",
-  "tenant.metaCoexistence.hold.STOPPED":
-    "توقف الالتقاط المستقبلي. تخضع البيانات المحتفظ بها لسياسة الخصوصية في مساحة العمل.",
-  "tenant.metaCoexistence.hold.REVIEW_REQUIRED":
-    "تحتاج بعض البيانات المرصودة إلى مراجعة. لن يُعاد الاستيراد تلقائياً.",
-  "tenant.metaCoexistence.hold.MEDIA_UNAVAILABLE":
-    "بعض الوسائط غير متاحة. يعرض سجل الرسائل عناصر نائبة فقط.",
+  "tenant.metaCoexistence.lastActivity": "آخر استلام",
+  "tenant.metaCoexistence.countsHelp": "هذه الأعداد هي ما وصل إلى WasalX، وليست إجماليًا من Meta. غياب التحديثات لا يعني اكتمال الاستيراد أو خلوّه.",
+  "tenant.metaCoexistence.providerProgress": "تفيد Meta بنسبة {value}٪. حتى 100٪ لا تثبت وصول كل شيء إلى WasalX.",
+  "tenant.metaCoexistence.windowObserved": "أرسلت Meta وقتًا للإعداد. لا يعيد ذلك بدء طلب سابق ولا يسمح باستيراد جديد.",
+  "tenant.metaCoexistence.windowUnknown": "لم تؤكد Meta وقت بدء الإعداد، لذلك لا يُفترض السماح باستيراد جديد.",
+  "tenant.metaCoexistence.hold.STOPPED": "توقف استقبال البيانات الجديدة. تخضع البيانات المحفوظة لإعدادات الخصوصية لديك.",
+  "tenant.metaCoexistence.hold.REVIEW_REQUIRED": "تحتاج بعض البيانات المستلمة إلى مراجعة. لن يُعاد استيراد أي شيء تلقائيًا.",
+  "tenant.metaCoexistence.hold.MEDIA_UNAVAILABLE": "بعض الوسائط غير متاحة. تعرض الرسائل ملاحظة بدلًا منها.",
   "tenant.metaCoexistence.stopConfirm":
     "إيقاف استقبال جميع بيانات السجل وجهات الاتصال ورسائل التطبيق المستقبلية لهذا الاتصال",
-  "tenant.metaCoexistence.stopHelp":
-    "يوقف هذا الإجراء الالتقاط فقط، دون إيقاف المراسلة أو حذف البيانات المحتفظ بها. لا يمكن إعادة تشغيل الالتقاط من هذه الشاشة.",
-  "tenant.metaCoexistence.stop": "إيقاف الالتقاط المستقبلي",
-  "tenant.metaCoexistence.stopping": "جارٍ إيقاف الالتقاط…",
-  "tenant.metaCoexistence.refresh": "تحديث حالة الاستيراد",
+  "tenant.metaCoexistence.stopHelp": "تستمر الرسائل في العمل ولا تُحذف البيانات المحفوظة. لا يمكنك إعادة التشغيل من هذه الشاشة.",
+  "tenant.metaCoexistence.stop": "إيقاف الاستقبال",
+  "tenant.metaCoexistence.stopping": "جارٍ الإيقاف…",
+  "tenant.metaCoexistence.refresh": "تحديث الحالة",
   "tenant.metaCoexistence.view": "عرض المحادثات المستلمة",
-  "tenant.metaCoexistence.loading": "جارٍ تحميل البيانات المستلمة…",
+  "tenant.metaCoexistence.loading": "جارٍ التحميل…",
   "tenant.metaCoexistence.conversations": "المحادثات المستلمة",
-  "tenant.metaCoexistence.removed": "أُزيل من جهات الاتصال المستوردة",
+  "tenant.metaCoexistence.removed": "أُزيل من جهات اتصال التطبيق",
   "tenant.metaCoexistence.emptyContacts":
     "لا توجد جهات اتصال أو محادثات متاحة بعد. لا يؤكد ذلك خلوّ الاستيراد أو اكتماله.",
   "tenant.metaCoexistence.more": "تحميل المزيد",
-  "tenant.metaCoexistence.readOnly":
-    "بيانات للقراءة فقط. لا ترسل الرسائل هنا ردوداً، ولا تشغّل مسارات عمل، ولا تغلق تذاكر، ولا تمنح إذناً للتواصل مع أي شخص.",
+  "tenant.metaCoexistence.readOnly": "للقراءة فقط. لا شيء هنا يرسل ردًا أو يشغّل بوتًا أو يغلق تذكرة أو يمنح إذنًا للتواصل مع أي شخص.",
   "tenant.metaCoexistence.back": "العودة إلى المحادثات المستلمة",
-  "tenant.metaCoexistence.emptyMessages":
-    "لا توجد رسائل محتفظ بها متاحة لهذه المحادثة.",
-  "tenant.metaCoexistence.mediaPlaceholder":
-    "أُشير إلى وسائط. التنزيل والمعاينة غير متاحين هنا.",
-  "tenant.metaCoexistence.noText": "رسالة دون نص قابل للعرض",
+  "tenant.metaCoexistence.emptyMessages": "لا توجد رسائل محفوظة في هذه المحادثة.",
+  "tenant.metaCoexistence.mediaPlaceholder": "أُرسل ملف. لا يمكن فتحه هنا.",
+  "tenant.metaCoexistence.noText": "رسالة دون نص",
   "tenant.metaCoexistence.direction.INBOUND": "رسالة العميل",
   "tenant.metaCoexistence.direction.OUTBOUND": "رسالة النشاط التجاري",
   "tenant.metaCoexistence.source.LIVE": "المحادثة الحية الحالية",
@@ -3400,13 +3303,11 @@ export const arabicTenantMessages = {
   "tenant.metaCoexistence.request.STOPPED": "متوقف",
   "tenant.metaCoexistence.request.HELD_CONTACTS_UNKNOWN":
     "معلّق لأن نتيجة طلب جهات الاتصال غير معروفة",
-  "tenant.metaCoexistence.observation.WAITING": "في انتظار البيانات",
+  "tenant.metaCoexistence.observation.WAITING": "في الانتظار",
   "tenant.metaCoexistence.observation.RECEIVING": "جارٍ استقبال السجل",
-  "tenant.metaCoexistence.observation.PROVIDER_FINISHED":
-    "أبلغت Meta بانتهاء المزامنة",
-  "tenant.metaCoexistence.observation.DECLINED": "رُفضت مشاركة السجل",
-  "tenant.metaCoexistence.observation.PARTIAL":
-    "سجل جزئي أو متعارض يحتاج إلى مراجعة",
+  "tenant.metaCoexistence.observation.PROVIDER_FINISHED": "أفادت Meta بالانتهاء",
+  "tenant.metaCoexistence.observation.DECLINED": "رُفضت المشاركة",
+  "tenant.metaCoexistence.observation.PARTIAL": "غير مكتمل ويحتاج إلى مراجعة",
   "tenant.connection.accountPreview.execution.terms.title":
     "شروط فوترة WasalX للحساب المستهدف",
   "tenant.connection.accountPreview.execution.terms.version": "إصدار الشروط",
@@ -3414,51 +3315,34 @@ export const arabicTenantMessages = {
     "أوافق على هذه الشروط لتغيير الحساب المستهدف الذي راجعته.",
   "tenant.connection.accountPreview.execution.terms.unavailable":
     "شروط الحساب المستهدف غير متاحة. لا يمكن بدء تغيير الفوترة المُدارة حتى تتاح مراجعة الشروط المعتمدة.",
-  "tenant.connection.accountPreview.execution.title":
-    "تطبيق تغيير الحساب الذي تمت مراجعته",
-  "tenant.connection.accountPreview.execution.resolve": "حسم الطلب المعلّق",
-  "tenant.connection.accountPreview.execution.resolveHelp":
-    "استرجع النتيجة الأصلية لهذا الطلب، أو ألغِه إذا لم يُقبل للتنفيذ. هذا الإجراء لا يكرر أي إجراء لدى ميتا ولا يلغي إجراءً قيد التنفيذ.",
-  "tenant.connection.accountPreview.execution.boundary":
-    "تحتاج كل خطوة إلى طلب مستقل. مسؤولية الدفع إعداد مطلوب وليست إثباتاً لهوية الدافع أو حامل البطاقة. يُحفظ السجل السابق وتبقى الاتصالات موقوفة مؤقتاً بعد التغيير المحلي.",
-  "tenant.connection.accountPreview.execution.impact":
-    "اتصالات واتساب المرتبطة التي يشملها التغيير: {count}.",
-  "tenant.connection.accountPreview.execution.providerStatus":
-    "آخر حالة مرصودة لدى Meta",
-  "tenant.connection.accountPreview.execution.observedAt":
-    "وقت التحقق من الحالة",
-  "tenant.connection.accountPreview.execution.history":
-    "سجل الطلبات لدى مزوّد الخدمة",
-  "tenant.connection.accountPreview.execution.heldRequest":
-    "قد يكون الطلب ما زال قيد التنفيذ. تحقق من نتيجته المحفوظة قبل اتخاذ خطوة أخرى. لن يُرسل مجددًا تلقائياً.",
-  "tenant.connection.accountPreview.execution.storageUnavailable":
-    "لا يستطيع هذا المتصفح الاحتفاظ بالطلب المعلّق بأمان، لذلك لا يمكن إرسال طلب جديد. اسمح بتخزين بيانات الجلسة ثم تحقق من الحالة المحفوظة.",
+  "tenant.connection.accountPreview.execution.title": "تنفيذ التغيير",
+  "tenant.connection.accountPreview.execution.resolve": "التحقق من هذا الطلب",
+  "tenant.connection.accountPreview.execution.resolveHelp": "يعثر هذا على النتيجة الأصلية، أو يلغي الطلب إذا لم يبدأ. لا يكرر إجراءً لدى Meta ولا يلغي إجراءً قيد التنفيذ.",
+  "tenant.connection.accountPreview.execution.boundary": "كل خطوة طلب منفصل. الجهة الدافعة المعروضة هي ما طلبته، وليست إثباتًا لمن يدفع. يُحفظ السجل، وتبقى الاتصالات متوقفة مؤقتًا بعد التغيير.",
+  "tenant.connection.accountPreview.execution.impact": "اتصالات واتساب المتأثرة: {count}.",
+  "tenant.connection.accountPreview.execution.providerStatus": "آخر حالة لدى Meta",
+  "tenant.connection.accountPreview.execution.observedAt": "وقت التحقق",
+  "tenant.connection.accountPreview.execution.history": "الطلبات السابقة",
+  "tenant.connection.accountPreview.execution.heldRequest": "قد يكون الطلب ما زال قيد التنفيذ. تحقّق من نتيجته قبل الخطوة التالية. لن يُرسل مجددًا تلقائيًا أبدًا.",
+  "tenant.connection.accountPreview.execution.storageUnavailable": "لا يستطيع هذا المتصفح حفظ الطلب بأمان، لذلك لا يمكن إرسال أي شيء. اسمح بتخزين بيانات الجلسة، ثم تحقّق من الحالة المحفوظة.",
   "tenant.connection.accountPreview.execution.action.initiate":
     "بدء تغيير الحساب",
   "tenant.connection.accountPreview.execution.action.complete":
     "إكمال التغيير لدى Meta",
   "tenant.connection.accountPreview.execution.action.observe":
     "التحقق من حالة Meta",
-  "tenant.connection.accountPreview.execution.action.reconcile":
-    "إتمام التغيير محلياً مع إبقاء الإيقاف المؤقت",
+  "tenant.connection.accountPreview.execution.action.reconcile": "الإتمام في WasalX مع إبقاء الإيقاف المؤقت",
   "tenant.connection.accountPreview.execution.confirm.initiate":
     "هل تريد بدء التغيير الذي تمت مراجعته من {from} إلى {to} ليشمل {count} من اتصالات واتساب المرتبطة؟ المسؤولية المطلوبة: {mode}. قد تنشئ Meta نسخة من الحساب وتنفذ خطوة التمويل المعتمدة بشكل منفصل. يجب إيقاف حركة الرسائل عبر المزوّد السابق مؤقتاً. سيُحفظ السجل السابق.",
   "tenant.connection.accountPreview.execution.confirm.complete":
     "هل تريد إكمال التغيير الذي تمت مراجعته إلى {to} لدى Meta ليشمل {count} من اتصالات واتساب المرتبطة؟ ستُفحص جاهزية الحساب المستهدف مجددًا. هذا إجراء لدى مزوّد الخدمة؛ ويظل إتمام التغيير محلياً خطوة منفصلة تُبقي الاتصالات موقوفة مؤقتاً.",
-  "tenant.connection.accountPreview.execution.state.UNPREPARED":
-    "لم يبدأ تغيير لدى مزوّد الخدمة هنا. راجع المتطلبات قبل المتابعة.",
-  "tenant.connection.accountPreview.execution.state.RESERVED":
-    "حُجز نطاق الحساب الذي تمت مراجعته أثناء التحقق من الطلب.",
-  "tenant.connection.accountPreview.execution.state.INITIATED":
-    "بدأ تغيير الحساب. تحقق من Meta لمعرفة الخطوة التالية بعد التحقق منها.",
-  "tenant.connection.accountPreview.execution.state.READY_TO_COMPLETE":
-    "تسمح نتائج التحقق المحفوظة بطلب منفصل لإكمال التغيير لدى Meta.",
-  "tenant.connection.accountPreview.execution.state.PROVIDER_COMPLETED":
-    "تفيد Meta باكتمال التغيير لديها. ما زال إتمام التغيير محلياً مطلوباً.",
-  "tenant.connection.accountPreview.execution.state.RECONCILED_PAUSED":
-    "اكتمل تغيير الحساب محلياً. تبقى الاتصالات موقوفة مؤقتاً؛ راجعها قبل أي تفعيل لاحق.",
-  "tenant.connection.accountPreview.execution.state.HELD":
-    "الخطوات التالية موقوفة حتى معالجة المتطلبات أدناه.",
+  "tenant.connection.accountPreview.execution.state.UNPREPARED": "لم يبدأ التغيير.",
+  "tenant.connection.accountPreview.execution.state.RESERVED": "حُجز الحساب أثناء التحقق من الطلب.",
+  "tenant.connection.accountPreview.execution.state.INITIATED": "بدأ التغيير. تحقّق من Meta لمعرفة الخطوة التالية.",
+  "tenant.connection.accountPreview.execution.state.READY_TO_COMPLETE": "جاهز. يمكنك الآن أن تطلب من Meta إكمال التغيير.",
+  "tenant.connection.accountPreview.execution.state.PROVIDER_COMPLETED": "تفيد Meta باكتمال التغيير. ما زال عليك إتمامه في WasalX.",
+  "tenant.connection.accountPreview.execution.state.RECONCILED_PAUSED": "اكتمل التغيير في WasalX. تبقى الاتصالات متوقفة مؤقتًا. راجعها قبل تشغيلها.",
+  "tenant.connection.accountPreview.execution.state.HELD": "الخطوات التالية معلّقة حتى تُعالج العناصر أدناه.",
   "tenant.connection.accountPreview.execution.outcome.ATTEMPTED":
     "جرت محاولة إرسال الطلب ولم تتأكد النتيجة بعد",
   "tenant.connection.accountPreview.execution.outcome.SUCCEEDED":
@@ -3506,44 +3390,28 @@ export const arabicTenantMessages = {
     "جرت محاولة هذه الخطوة لدى مزوّد الخدمة سابقاً. راجع نتيجتها الأصلية ولا تكررها.",
   "tenant.connection.accountPreview.execution.reason.UNKNOWN":
     "هناك متطلب آخر يحتاج إلى التحقق. تحقق من الحالة المحفوظة أو تواصل مع المسؤول.",
-  "tenant.metaActivation.title": "تفعيل الوصول المحفوظ إلى الحساب",
-  "tenant.metaActivation.body":
-    "تحقّق من إعداد Meta الحالي قبل أن يبدأ هذا الاتصال باستقبال الرسائل.",
-  "tenant.metaActivation.scope":
-    "لا يسجّل هذا الإجراء الرقم، ولا يغيّر المزوّد أو إعدادات الدفع، ولا يشترك بتطبيق. تبقى الردود مرتبطة بصلاحية كل محادثة.",
-  "tenant.metaActivation.loading": "جارٍ تحميل فحوصات الاتصال…",
+  "tenant.metaActivation.title": "تشغيل الاستقبال",
+  "tenant.metaActivation.scope": "يجري التحقق من Meta أولًا. لا يسجّل هذا الرقم، ولا يغيّر المزوّد أو الدفع، ولا يشترك بتطبيق. ما زالت الردود تحتاج إلى إذن في كل محادثة.",
+  "tenant.metaActivation.loading": "جارٍ التحميل…",
   "tenant.metaActivation.checking": "جارٍ التحقّق من الإعداد المحفوظ…",
-  "tenant.metaActivation.completed":
-    "اكتمل آخر فحص للتفعيل. تبقى صلاحيات المحادثات الحالية مطلوبة.",
-  "tenant.metaActivation.activate": "التحقّق وتفعيل الاستقبال",
-  "tenant.metaActivation.refresh": "تحديث الحالة المحفوظة",
+  "tenant.metaActivation.completed": "اكتمل آخر تحقق. ما زالت كل محادثة تتبع إذنها الخاص.",
+  "tenant.metaActivation.activate": "التحقق والتشغيل",
+  "tenant.metaActivation.refresh": "التحقق من الحالة المحفوظة",
   "tenant.metaActivation.reason.NOT_APPLICABLE":
     "يستخدم هذا الاتصال إعدادًا مختلفًا.",
-  "tenant.metaActivation.reason.PAUSE_REQUIRED":
-    "أوقف هذا الاتصال مؤقتًا قبل طلب فحص تفعيل جديد.",
-  "tenant.metaActivation.reason.SETUP_INCOMPLETE":
-    "راجع إعداد الرقم والحساب المحفوظ أولًا.",
-  "tenant.metaActivation.reason.CONNECTION_BUSY":
-    "يجب إكمال إجراء الاتصال السابق أولًا.",
-  "tenant.metaActivation.reason.PRIVACY_HOLD":
-    "يجب إكمال معالجة الخصوصية قبل التفعيل.",
-  "tenant.metaActivation.reason.LIFECYCLE_HOLD":
-    "عالج متطلبات الوصول إلى حساب Meta قبل التفعيل.",
-  "tenant.metaActivation.reason.ROUTING_REVIEW_REQUIRED":
-    "اطلب من المسؤول مراجعة إعداد توجيه الرسائل الحالي.",
-  "tenant.metaActivation.reason.CONTROL_UNRESOLVED":
-    "يحتاج إجراء التحكّم بالمحادثة إلى مراجعة نتيجته قبل التفعيل.",
-  "tenant.metaActivation.reason.FUNDING_REQUIRED":
-    "اختر إعدادات الدفع الحالية وتحقّق منها قبل التفعيل.",
-  "tenant.metaActivation.reason.CREDENTIAL_REQUIRED":
-    "جدّد الوصول إلى هذا الرقم والحساب قبل التفعيل.",
-  "tenant.metaActivation.reason.READY_TO_CHECK":
-    "الفحوصات المحلية سارية. سيجري التحقّق من Meta قبل تفعيل الاستقبال.",
+  "tenant.metaActivation.reason.PAUSE_REQUIRED": "أوقف هذا الاتصال مؤقتًا قبل التحقق مجددًا.",
+  "tenant.metaActivation.reason.SETUP_INCOMPLETE": "أكمل إعداد الرقم والحساب أولًا.",
+  "tenant.metaActivation.reason.CONNECTION_BUSY": "يجب أن يكتمل تغيير آخر على هذا الاتصال أولًا.",
+  "tenant.metaActivation.reason.PRIVACY_HOLD": "يجب أن يكتمل طلب خصوصية أولًا.",
+  "tenant.metaActivation.reason.LIFECYCLE_HOLD": "عالج الوصول إلى حساب Meta أولًا.",
+  "tenant.metaActivation.reason.ROUTING_REVIEW_REQUIRED": "اطلب من المسؤول مراجعة من يرد في واتساب.",
+  "tenant.metaActivation.reason.CONTROL_UNRESOLVED": "لم يُحسم بعد طلب بشأن من يتحكم بمحادثة.",
+  "tenant.metaActivation.reason.FUNDING_REQUIRED": "اختر إعدادات الدفع وتحقّق منها أولًا.",
+  "tenant.metaActivation.reason.CREDENTIAL_REQUIRED": "جدّد الوصول إلى هذا الرقم والحساب أولًا.",
+  "tenant.metaActivation.reason.READY_TO_CHECK": "جاهز. يجري التحقق من Meta قبل تشغيل الاستقبال.",
   "tenant.metaSignup.readback.title": "تجديد صلاحية القراءة",
-  "tenant.metaSignup.readback.body":
-    "جدّد الإذن للتحقق من تغيير الحساب واستكمال الاستعادة المحلية. يبقى الاتصال المحفوظ متوقفًا مؤقتًا، ولا تُستبدل بيانات اعتماده الحالية.",
-  "tenant.metaSignup.readback.billing":
-    "لا يوافق هذا على إكمال النقل، ولا يغيّر مسؤولية الدفع أو يتيح المراسلة. يتطلب الإكمال موافقة حالية منفصلة.",
+  "tenant.metaSignup.readback.body": "جدّد الإذن للتحقق من تغيير الحساب وإكماله هنا. يبقى الاتصال متوقفًا مؤقتًا ولا يُستبدل وصوله الحالي.",
+  "tenant.metaSignup.readback.billing": "لا يوافق هذا على إكمال التغيير، ولا يغيّر الجهة الدافعة، ولا يشغّل الرسائل. يحتاج الإكمال إلى موافقة خاصة به.",
   "tenant.metaSignup.readback.choose":
     "اختر حساب المصدر المطابق لتجديد صلاحية القراءة",
   "tenant.metaSignup.readback.prepare": "تحضير تجديد صلاحية القراءة",

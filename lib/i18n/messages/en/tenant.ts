@@ -161,12 +161,9 @@ export const englishTenantMessages = {
   "tenant.metaLegacy.reason.PRIVACY_HELD":
     "Privacy review currently holds this move.",
   "tenant.metaSignup.legacy.title": "Authorize destination access",
-  "tenant.metaSignup.legacy.body":
-    "Select the exact reviewed destination for this number. This step does not register or move it.",
-  "tenant.metaSignup.legacy.billing":
-    "Access authorization does not change billing responsibility or approve funding.",
-  "tenant.metaSignup.legacy.held":
-    "New authorization actions are held. Retained status and cancellation remain available.",
+  "tenant.metaSignup.legacy.body": "Choose the exact destination you reviewed. This step does not register or move the number.",
+  "tenant.metaSignup.legacy.billing": "Giving access does not change who pays or approve any funding.",
+  "tenant.metaSignup.legacy.held": "New steps are on hold. You can still check the status or cancel.",
   "tenant.metaSignup.legacy.choose": "Choose the reviewed destination",
   "tenant.metaSignup.legacy.prepare": "Prepare destination authorization",
   "tenant.metaSignup.legacy.select": "Verify selected destination access",
@@ -352,90 +349,58 @@ export const englishTenantMessages = {
   "tenant.metaSignup.addAccess.purpose.ADD_ACCESS":
     "Add access to an existing Cloud API number",
   "tenant.metaSignup.addAccess.title": "Add access to an existing number",
-  "tenant.metaSignup.addAccess.body":
-    "Choose a registered Cloud API number you are authorized to manage. WasalX saves access and keeps the connection paused. This does not transfer the number or start messaging.",
-  "tenant.metaSignup.addAccess.billing":
-    "Customer-managed billing is selected. The existing account ownership, actual payer and payment method still require separate verification.",
+  "tenant.metaSignup.addAccess.body": "Choose a number that is already registered with Meta and that you are allowed to manage. WasalX saves access and keeps it paused. The number does not move and no messages start.",
+  "tenant.metaSignup.addAccess.billing": "You manage payment directly with Meta. The account owner, who actually pays and the payment method still need a separate check.",
   "tenant.metaSignup.addAccess.prepare": "Prepare access setup",
-  "tenant.metaSignup.addAccess.choose":
-    "Review the registered account and number",
+  "tenant.metaSignup.addAccess.choose": "Choose the registered number",
   "tenant.metaSignup.addAccess.select": "Save access and keep paused",
   "tenant.metaSignup.addAccess.reviewExisting":
     "Review existing connection: {name}",
-  "tenant.metaSignup.addAccess.next":
-    "Review the saved connection. Routing and payment setup need separate review before activation. Saving access does not activate a workflow.",
-  "tenant.metaSignup.addAccess.status.SELECTION_REQUIRED":
-    "Access verified. Select the registered account and number to save.",
-  "tenant.metaSignup.addAccess.status.PROVISIONING":
-    "Saving access. The connection remains paused…",
-  "tenant.metaSignup.addAccess.status.COMPLETED":
-    "Access saved with the connection paused. Messaging, message updates and payment readiness have not been verified.",
-  "tenant.metaSignup.addAccess.status.UNCONFIRMED":
-    "Saved access has no confirmed paused outcome. Check the saved status before making another change.",
+  "tenant.metaSignup.addAccess.next": "Open the saved connection. Routing and payment need their own check before it can be turned on. Saving access does not turn on a bot.",
+  "tenant.metaSignup.addAccess.status.SELECTION_REQUIRED": "Access confirmed. Choose the number to save.",
+  "tenant.metaSignup.addAccess.status.PROVISIONING": "Saving access. The connection stays paused…",
+  "tenant.metaSignup.addAccess.status.COMPLETED": "Access saved. The connection is paused. Sending, receiving and payment have not been checked.",
+  "tenant.metaSignup.addAccess.status.UNCONFIRMED": "The saved access is not confirmed. Check the saved status before you change anything else.",
   "tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_ACTIVATION_REQUIRED":
     "This connection is saved and paused. Review routing and payment setup separately before activation.",
   "tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_STAGE_CHANGED":
     "This saved setup has changed. Review the current connection. Setup cannot continue or be cancelled in this state.",
-  "tenant.connection.accountPreview.title": "Review account changes",
-  "tenant.connection.accountPreview.body":
-    "See which connections and workflows could be affected by a change in payment responsibility or billing currency.",
-  "tenant.connection.accountPreview.boundary":
-    "Preparing or refreshing this preview leaves the current provider, number and payment setup unchanged. Any available account-change actions appear separately below.",
-  "tenant.connection.accountPreview.loading": "Loading the account preview…",
-  "tenant.connection.accountPreview.empty":
-    "Choose the setup you want to review.",
-  "tenant.connection.accountPreview.enrollFirst":
-    "Verify this connection and select its current payment responsibility before requesting an account preview.",
+  "tenant.connection.accountPreview.title": "Change who pays or the currency",
+  "tenant.connection.accountPreview.boundary": "A preview changes nothing at Meta. The change itself is a separate step that you confirm.",
+  "tenant.connection.accountPreview.loading": "Loading…",
+  "tenant.connection.accountPreview.empty": "Choose what you want to change.",
+  "tenant.connection.accountPreview.enrollFirst": "Check this connection and choose who pays now before you ask for a preview.",
   "tenant.connection.accountPreview.state.PENDING": "Checking the account…",
-  "tenant.connection.accountPreview.state.PREVIEW":
-    "Review the observed account details before requesting a separate account change.",
-  "tenant.connection.accountPreview.state.BLOCKED":
-    "The preview is saved. The requirements below still need verification.",
-  "tenant.connection.accountPreview.state.EXPIRED":
-    "This preview has expired. Check the account again before relying on its details.",
-  "tenant.connection.accountPreview.state.CANCELLED":
-    "The preview is closed. Your current setup is unchanged.",
-  "tenant.connection.accountPreview.current": "Current declared setup",
-  "tenant.connection.accountPreview.requested": "Requested setup",
-  "tenant.connection.accountPreview.actualPayer": "Actual payer",
+  "tenant.connection.accountPreview.state.PREVIEW": "Check these details before you ask for the change.",
+  "tenant.connection.accountPreview.state.BLOCKED": "Preview saved. Some items still need a check.",
+  "tenant.connection.accountPreview.state.EXPIRED": "This preview expired. Check the account again before you rely on it.",
+  "tenant.connection.accountPreview.state.CANCELLED": "Preview closed. Nothing changed.",
+  "tenant.connection.accountPreview.current": "Now",
+  "tenant.connection.accountPreview.requested": "After the change",
+  "tenant.connection.accountPreview.actualPayer": "Who actually pays",
   "tenant.connection.accountPreview.unknown": "Not verified",
-  "tenant.connection.accountPreview.mode.CUSTOMER":
-    "Customer handles Meta billing",
-  "tenant.connection.accountPreview.mode.WASALX_MANAGED":
-    "WasalX handles billing",
-  "tenant.connection.accountPreview.mode.UNSELECTED":
-    "Payment responsibility not selected",
-  "tenant.connection.accountPreview.affected":
-    "Connections included in this preview",
+  "tenant.connection.accountPreview.mode.CUSTOMER": "You pay Meta",
+  "tenant.connection.accountPreview.mode.WASALX_MANAGED": "WasalX handles billing",
+  "tenant.connection.accountPreview.mode.UNSELECTED": "Payer not chosen",
+  "tenant.connection.accountPreview.affected": "Numbers included",
   "tenant.connection.accountPreview.unavailableConnection":
     "Connection no longer available",
-  "tenant.connection.accountPreview.inventory.COMPLETE":
-    "The account's phone list was read.",
-  "tenant.connection.accountPreview.inventory.INCOMPLETE":
-    "The account's complete phone list could not be verified.",
-  "tenant.connection.accountPreview.inventory.UNAVAILABLE":
-    "The account's phone list is unavailable.",
-  "tenant.connection.accountPreview.externalCount":
-    "Numbers outside this workspace's verified account bindings: {count}.",
-  "tenant.connection.accountPreview.sourceTemplates":
-    "Templates read from this account",
-  "tenant.connection.accountPreview.affectedFlows":
-    "Workflow versions using templates or forms",
-  "tenant.connection.accountPreview.compatibilityNotAssessed":
-    "Template and workflow compatibility still needs review.",
-  "tenant.connection.accountPreview.prerequisites":
-    "What still needs verification",
-  "tenant.connection.accountPreview.snapshot":
-    "These details describe the saved observation. An account change requires fresh checks and a separate confirmation before any provider action.",
+  "tenant.connection.accountPreview.inventory.COMPLETE": "All numbers of the account were read.",
+  "tenant.connection.accountPreview.inventory.INCOMPLETE": "Not every number of the account could be checked.",
+  "tenant.connection.accountPreview.inventory.UNAVAILABLE": "The account's numbers are not available.",
+  "tenant.connection.accountPreview.externalCount": "Numbers outside this workspace: {count}.",
+  "tenant.connection.accountPreview.sourceTemplates": "Templates in this account",
+  "tenant.connection.accountPreview.affectedFlows": "Bot versions using templates or forms",
+  "tenant.connection.accountPreview.compatibilityNotAssessed": "Templates and bots still need a check with the new account.",
+  "tenant.connection.accountPreview.prerequisites": "Still to check",
+  "tenant.connection.accountPreview.snapshot": "These details were saved earlier. Meta is checked again, and you confirm again, before anything changes there.",
   "tenant.connection.accountPreview.refresh": "Check account again",
   "tenant.connection.accountPreview.cancel": "Close preview",
-  "tenant.connection.accountPreview.payer": "Who should handle Meta billing?",
-  "tenant.connection.accountPreview.currency": "Requested billing currency",
-  "tenant.connection.accountPreview.currencyHelp":
-    "Enter a three-letter currency code, such as SAR or USD. Meta's availability for this account still needs verification.",
-  "tenant.connection.accountPreview.prepare": "Prepare preview",
-  "tenant.connection.accountPreview.recover":
-    "Check the saved status before sending another request.",
+  "tenant.connection.accountPreview.payer": "Who should pay Meta?",
+  "tenant.connection.accountPreview.currency": "Billing currency",
+  "tenant.connection.accountPreview.currencyHelp": "Three letters, such as SAR or USD. Meta may not offer it for this account.",
+  "tenant.connection.accountPreview.prepare": "Preview the change",
+  "tenant.connection.accountPreview.recover": "Check the saved status before you send another request.",
   "tenant.connection.accountPreview.checkStatus": "Check saved status",
   "tenant.connection.accountPreview.reason.CURRENCY_UNKNOWN":
     "The account's current currency could not be read.",
@@ -555,70 +520,52 @@ export const englishTenantMessages = {
     "This does not verify who pays, a payment card, or customer ownership. Manage payment settings in Meta.",
   "tenant.connection.payment.error":
     "The check could not be loaded or requested. Retry to read the latest status.",
-  "tenant.metaRouting.title": "Meta app routing",
-  "tenant.metaRouting.intro":
-    "Review how this connection participates with other apps on Meta.",
-  "tenant.metaRouting.loading": "Loading routing details…",
-  "tenant.metaRouting.declarationUnknown":
-    "The save result is unconfirmed. Refresh to check the declaration before changing it.",
-  "tenant.metaRouting.readiness.OBSERVED_AWAITING_THREAD":
-    "Routing setup reviewed; each conversation still needs its own current control.",
-  "tenant.metaRouting.readiness.LEGACY_COMPATIBILITY":
-    "Existing connection behavior is retained. External app control is not verified.",
-  "tenant.metaRouting.readiness.PRIMARY_DELIVERY":
-    "Replies are available after a verified incoming message. External app control is not granted.",
-  "tenant.metaRouting.readiness.REVIEW_REQUIRED":
-    "An operator must review the routing setup before external control is available.",
-  "tenant.metaRouting.declared": "Participation requested.",
-  "tenant.metaRouting.notDeclared": "Participation has not been requested.",
-  "tenant.metaRouting.hold":
-    "When external control is uncertain, WasalX holds affected actions. It does not take control automatically.",
+  "tenant.metaRouting.title": "Who answers in WhatsApp",
+  "tenant.metaRouting.loading": "Loading…",
+  "tenant.metaRouting.declarationUnknown": "The request is not confirmed. Refresh the status before you try again.",
+  "tenant.metaRouting.readiness.OBSERVED_AWAITING_THREAD": "The setup was reviewed. WasalX still needs control of each conversation before it answers.",
+  "tenant.metaRouting.readiness.LEGACY_COMPATIBILITY": "The connection works as before. WasalX has not checked if another app also answers.",
+  "tenant.metaRouting.readiness.PRIMARY_DELIVERY": "WasalX answers after a verified message from the customer. It does not take control from other apps.",
+  "tenant.metaRouting.readiness.REVIEW_REQUIRED": "The WasalX team must review the setup before control can move between apps.",
+  "tenant.metaRouting.declared": "Requested",
+  "tenant.metaRouting.notDeclared": "Not requested",
+  "tenant.metaRouting.hold": "When it is unclear which app is in control, WasalX holds the affected actions. It never takes control on its own.",
   "tenant.metaRouting.review": "Setup review",
   "tenant.metaRouting.revoked": "Review withdrawn",
-  "tenant.metaRouting.current": "Matches the current connection setup",
-  "tenant.metaRouting.superseded": "Connection setup changed; review required",
-  "tenant.metaRouting.observedAt": "Observed at",
-  "tenant.metaRouting.provenance": "Evidence source",
-  "tenant.metaRouting.mode.LIVE": "Provider observation",
-  "tenant.metaRouting.mode.SIMULATED":
-    "Simulated provider observation — not live evidence",
-  "tenant.metaRouting.roles": "Configured app roles",
+  "tenant.metaRouting.current": "Matches the current setup",
+  "tenant.metaRouting.superseded": "The connection changed, so a new review is needed",
+  "tenant.metaRouting.observedAt": "Reviewed",
+  "tenant.metaRouting.provenance": "Source",
+  "tenant.metaRouting.mode.LIVE": "Seen at Meta",
+  "tenant.metaRouting.mode.SIMULATED": "Simulated, not real evidence",
+  "tenant.metaRouting.roles": "Roles at Meta",
   "tenant.metaRouting.none": "Not available",
-  "tenant.metaRouting.noReview": "No operator observation is available.",
-  "tenant.metaRouting.proofBoundary":
-    "This records declared participation and an operator observation. It is not a continuous Meta configuration check or account ownership and payment verification.",
-  "tenant.metaRouting.declare": "Request routing participation",
-  "tenant.metaRouting.refresh": "Refresh routing status",
-  "tenant.metaRouting.inspect": "Meta app control",
-  "tenant.metaRouting.threadTitle": "Meta conversation control",
+  "tenant.metaRouting.noReview": "No review yet.",
+  "tenant.metaRouting.proofBoundary": "This is a saved request and review. It does not keep checking Meta, and it does not prove account ownership or payment.",
+  "tenant.metaRouting.declare": "Ask to share with other apps",
+  "tenant.metaRouting.refresh": "Refresh status",
+  "tenant.metaRouting.inspect": "Who controls it",
+  "tenant.metaRouting.threadTitle": "Who controls this conversation",
   "tenant.metaRouting.close": "Close",
   "tenant.metaRouting.cancel": "Cancel",
-  "tenant.metaRouting.noninterference":
-    "These actions change external app control at Meta. Your WasalX bot mode, agent assignment and paused state stay separate.",
-  "tenant.metaRouting.storageUnavailable":
-    "This browser cannot preserve the action record. Sending is blocked; keep this window open and refresh status.",
-  "tenant.metaRouting.outcomeHold":
-    "An earlier action is unresolved. New actions are held. Refresh checks the original result and never sends it again.",
-  "tenant.metaRouting.snapshot":
-    "Available actions reflect the latest read. Permissions, control and connection status are checked again when you confirm.",
-  "tenant.metaRouting.noActions": "No external control actions recorded.",
+  "tenant.metaRouting.noninterference": "This changes which app is in control at Meta. The bot, the assigned person and pause in WasalX stay as they are.",
+  "tenant.metaRouting.storageUnavailable": "This browser cannot save a record of the action, so sending is blocked. Keep this window open and refresh the status.",
+  "tenant.metaRouting.outcomeHold": "An earlier request is not confirmed, so new ones are on hold. Refresh checks the first one and never sends it again.",
+  "tenant.metaRouting.snapshot": "Your permission, the control and the connection are checked again when you confirm.",
+  "tenant.metaRouting.noActions": "No requests yet.",
   "tenant.metaRouting.confirm": "Confirm: {action}",
-  "tenant.metaRouting.effect":
-    "This sends a control request to Meta for the displayed conversation. Confirm the action and destination before sending.",
-  "tenant.metaRouting.target": "Destination app role",
-  "tenant.metaRouting.defaultTarget": "Meta default destination",
-  "tenant.metaRouting.chooseTarget": "Choose a destination",
-  "tenant.metaRouting.confirmAction": "Send control request",
-  "tenant.metaRouting.claim.OWN":
-    "This app currently controls the conversation.",
-  "tenant.metaRouting.claim.STANDBY": "Another app controls the conversation.",
-  "tenant.metaRouting.claim.IDLE": "No active control claim is recorded.",
-  "tenant.metaRouting.claim.UNKNOWN": "External control is unknown.",
-  "tenant.metaRouting.claim.HELD": "External actions are held.",
-  "tenant.metaRouting.claim.LEGACY_COMPATIBILITY":
-    "Existing behavior is retained without a verified control claim.",
-  "tenant.metaRouting.claim.PRIMARY_DELIVERY":
-    "A verified incoming message permits replies within its customer window. External control is not granted.",
+  "tenant.metaRouting.effect": "This sends a request to Meta for this conversation. Check the action and who receives it first.",
+  "tenant.metaRouting.target": "Pass to",
+  "tenant.metaRouting.defaultTarget": "Meta's default app",
+  "tenant.metaRouting.chooseTarget": "Choose an app",
+  "tenant.metaRouting.confirmAction": "Send request",
+  "tenant.metaRouting.claim.OWN": "WasalX controls this conversation.",
+  "tenant.metaRouting.claim.STANDBY": "Another app controls this conversation.",
+  "tenant.metaRouting.claim.IDLE": "No app is recorded as in control.",
+  "tenant.metaRouting.claim.UNKNOWN": "It is not known which app is in control.",
+  "tenant.metaRouting.claim.HELD": "Actions are on hold.",
+  "tenant.metaRouting.claim.LEGACY_COMPATIBILITY": "The conversation works as before. Control has not been checked.",
+  "tenant.metaRouting.claim.PRIMARY_DELIVERY": "WasalX can reply after a verified message, within the customer's reply window. It has no control over other apps.",
   "tenant.metaRouting.action.take": "Take control",
   "tenant.metaRouting.action.pass": "Pass control",
   "tenant.metaRouting.action.release": "Release control",
@@ -3301,85 +3248,61 @@ export const englishTenantMessages = {
   "tenant.group.viewNamed": "View {name}",
   "tenant.group.configuration.messages.workflowManaged":
     "Managed by ticket workflows in Automation.",
-  "tenant.metaSignup.scopeChanged":
-    "This setup no longer matches the selected connection. Close it and reopen the connection before continuing.",
-  "tenant.metaSignup.reconnect.unavailable":
-    "Guided access renewal is unavailable for this workspace. Close this form and ask your administrator to review the existing connection.",
-  "tenant.metaSignup.reconnect.sdkUnavailable":
-    "Meta authorization could not load. Check your network and browser restrictions, then reopen this connection.",
+  "tenant.metaSignup.scopeChanged": "This setup no longer matches the selected number. Close it and open the number again.",
+  "tenant.metaSignup.reconnect.unavailable": "Renewing access is not available here. Close this and ask your administrator to check the connection.",
+  "tenant.metaSignup.reconnect.sdkUnavailable": "Meta could not load. Check your network and browser settings, then open this number again.",
   "tenant.metaSignup.reconnect.title": "Renew Meta access",
-  "tenant.metaSignup.reconnect.waiting":
-    "Wait for the current connection operation to finish before preparing another authorization. An existing renewal can still be reviewed.",
-  "tenant.metaSignup.reconnect.finishChanges":
-    "Finish or discard your current connection changes before opening access renewal.",
+  "tenant.metaSignup.reconnect.waiting": "Another change to this connection is still running. Wait for it to finish before you start. A renewal already started can still be reviewed.",
+  "tenant.metaSignup.reconnect.finishChanges": "Finish or discard your open changes before you renew access.",
   "tenant.metaSignup.reconnect.target": "Connection:",
-  "tenant.metaSignup.reconnect.body":
-    "Renew access to the same Meta account and number while the connection is paused. Renewal does not start messaging or change your workflows.",
-  "tenant.metaSignup.reconnect.billing":
-    "Existing account and billing arrangements stay unchanged. This renewal does not verify the payer, payment method, or customer ownership.",
+  "tenant.metaSignup.reconnect.body": "The Meta account and number stay the same, and the connection stays paused. Renewing does not start messages or change your bots.",
+  "tenant.metaSignup.reconnect.billing": "Billing stays as it is. Renewing does not confirm who pays, the payment method or who owns the account.",
   "tenant.metaSignup.reconnect.open": "Renew access with Meta",
   "tenant.metaSignup.reconnect.prepare": "Prepare access renewal",
   "tenant.metaSignup.reconnect.choose":
     "Confirm the existing account and number",
   "tenant.metaSignup.reconnect.select": "Renew access and keep paused",
   "tenant.metaSignup.reconnect.back": "Back to connection",
-  "tenant.metaSignup.reconnect.status.SELECTION_REQUIRED":
-    "Access verified. Review and select the existing account and number to renew.",
-  "tenant.metaSignup.reconnect.status.PROVISIONING":
-    "Saving renewed access. The connection remains paused…",
-  "tenant.metaSignup.reconnect.status.COMPLETED":
-    "Access renewed. The renewal left this connection paused. Messaging, message updates, and payment readiness have not been verified.",
-  "tenant.metaSignup.reconnect.status.UNCONFIRMED":
-    "Access renewal has no confirmed paused outcome. Check the saved status before making another change.",
+  "tenant.metaSignup.reconnect.status.SELECTION_REQUIRED": "Access confirmed. Choose the same account and number to renew.",
+  "tenant.metaSignup.reconnect.status.PROVISIONING": "Saving the new access. The connection stays paused…",
+  "tenant.metaSignup.reconnect.status.COMPLETED": "Access renewed. The connection is still paused. Sending, receiving and payment have not been checked.",
+  "tenant.metaSignup.reconnect.status.UNCONFIRMED": "The renewal is not confirmed. Check the saved status before you change anything else.",
   "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_TARGET_CHANGED":
     "The connection changed during renewal. Check its current status and resolve the change before preparing a new authorization.",
   "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_PAUSE_REQUIRED":
     "Pause this Meta connection and wait for pending operations to finish before renewing access.",
   "tenant.metaSignup.title": "Connect with Meta",
-  "tenant.metaSignup.ownership":
-    "Choose a Meta account and business number you are authorized to manage.",
-  "tenant.metaSignup.billing":
-    "Selected billing: customer-managed. Manage payment setup in Meta; the payment method and actual payer have not been verified.",
-  "tenant.metaSignup.loading": "Checking available setup…",
-  "tenant.metaSignup.sdkUnavailable":
-    "Meta setup could not load. Check your network and browser restrictions, then reload this page. Advanced manual setup is also available.",
-  "tenant.metaSignup.unavailable":
-    "Guided Meta setup is not available for this workspace yet. You can use the advanced manual setup.",
-  "tenant.metaSignup.configurationChanged":
-    "Setup changed while you were preparing. Cancel this setup, then reload the page before starting again.",
-  "tenant.metaSignup.expired":
-    "This authorization has expired. Cancel it and prepare a new setup.",
-  "tenant.metaSignup.checking":
-    "Checking the saved outcome. Do not repeat authorization or number registration.",
-  "tenant.metaSignup.resumeAuthorization":
-    "This setup has no current authorization window. Cancel it, then prepare a new setup to continue.",
-  "tenant.metaSignup.popupIncomplete":
-    "Meta did not complete authorization. Cancel this setup before starting again; allow pop-ups if no window appeared.",
-  "tenant.metaSignup.waiting":
-    "Complete the steps in the Meta window. If it did not open, allow pop-ups or cancel this setup. Closing the window alone does not confirm completion.",
-  "tenant.metaSignup.choose": "Choose a verified business number",
+  "tenant.metaSignup.ownership": "Use a Meta account and number you are allowed to manage.",
+  "tenant.metaSignup.billing": "You manage payment directly with Meta. WasalX has not checked the payment method or who actually pays.",
+  "tenant.metaSignup.loading": "Checking setup…",
+  "tenant.metaSignup.sdkUnavailable": "Meta could not load. Check your network and browser settings, then reload this page. Advanced manual setup is also available.",
+  "tenant.metaSignup.unavailable": "Setup with Meta is not available here yet. You can use advanced manual setup.",
+  "tenant.metaSignup.configurationChanged": "The setup changed. Cancel it, reload the page, then start again.",
+  "tenant.metaSignup.expired": "This sign-in expired. Cancel it and start again.",
+  "tenant.metaSignup.checking": "Checking what was saved. Do not repeat the sign-in or the number registration.",
+  "tenant.metaSignup.resumeAuthorization": "The Meta window for this setup is gone. Cancel this setup, then start a new one.",
+  "tenant.metaSignup.popupIncomplete": "Meta did not finish. Cancel this setup before you start again. If no window opened, allow pop-ups.",
+  "tenant.metaSignup.waiting": "Finish the steps in the Meta window. If it did not open, allow pop-ups or cancel this setup. Closing the window does not finish the setup.",
+  "tenant.metaSignup.choose": "Choose the number to connect",
   "tenant.metaSignup.pin": "Six-digit registration PIN",
-  "tenant.metaSignup.pinHelp":
-    "Choose the six-digit PIN required to register this number with Meta. It is sent securely and is never shown again.",
-  "tenant.metaSignup.pinResumeHelp":
-    "Resume with the registration details already saved. If the saved PIN is unavailable, enter the same six-digit PIN you chose earlier; do not choose a new PIN.",
+  "tenant.metaSignup.pinHelp": "Choose a six-digit PIN to register this number with Meta. It is sent securely and never shown again.",
+  "tenant.metaSignup.pinResumeHelp": "WasalX uses the details already saved. If the saved PIN is unavailable, enter the same six-digit PIN you chose earlier. Do not choose a new one.",
   "tenant.metaSignup.resumeSelect": "Resume setup",
-  "tenant.metaSignup.workflow":
-    "Open the connection to review its status. Then attach your existing workflow in Automation; connecting a number does not activate a workflow.",
+  "tenant.metaSignup.workflow": "Open the connection to check it, then choose its bot in Automation. Connecting a number does not turn on a bot.",
   "tenant.metaSignup.prepare": "Prepare Meta setup",
   "tenant.metaSignup.preparing": "Preparing…",
-  "tenant.metaSignup.connect": "Continue in Meta",
+  "tenant.metaSignup.connect": "Continue with Meta",
   "tenant.metaSignup.select": "Connect selected number",
   "tenant.metaSignup.view": "View connection",
   "tenant.metaSignup.discover": "Check available numbers",
   "tenant.metaSignup.cancel": "Cancel this setup",
   "tenant.metaSignup.refresh": "Check saved status",
   "tenant.metaSignup.manual": "Use advanced manual setup",
-  "tenant.metaSignup.readiness.authorization": "Authorization",
+  "tenant.metaSignup.readiness.authorization": "Meta access",
   "tenant.metaSignup.readiness.number": "Number registration",
-  "tenant.metaSignup.readiness.subscription": "Message updates",
-  "tenant.metaSignup.readiness.messaging": "Messaging availability",
-  "tenant.metaSignup.readiness.payment": "Meta billing",
+  "tenant.metaSignup.readiness.subscription": "Receiving messages",
+  "tenant.metaSignup.readiness.messaging": "Sending messages",
+  "tenant.metaSignup.readiness.payment": "Meta payment",
   "tenant.metaSignup.value.PENDING": "Pending",
   "tenant.metaSignup.value.VERIFIED": "Verified",
   "tenant.metaSignup.value.FAILED": "Needs attention",
@@ -3390,28 +3313,19 @@ export const englishTenantMessages = {
   "tenant.metaSignup.value.AVAILABLE": "Available",
   "tenant.metaSignup.value.LIMITED": "Limited",
   "tenant.metaSignup.value.BLOCKED": "Unavailable",
-  "tenant.metaSignup.value.MANAGED_IN_META": "Manage payment in Meta",
+  "tenant.metaSignup.value.MANAGED_IN_META": "Managed in Meta",
   "tenant.metaSignup.value.ACTION_REQUIRED": "Action needed in Meta",
-  "tenant.metaSignup.status.AWAITING_AUTHORIZATION":
-    "Prepared. Continue in Meta to authorize access.",
-  "tenant.metaSignup.status.EXCHANGING": "Checking authorization with Meta…",
-  "tenant.metaSignup.status.OUTCOME_UNKNOWN":
-    "The outcome needs review. This operation will not be repeated automatically.",
-  "tenant.metaSignup.status.SELECTION_REQUIRED":
-    "Access verified. Select the number you want to connect.",
-  "tenant.metaSignup.status.NUMBER_REQUIRED":
-    "Authorization saved. A verified business number is still needed.",
-  "tenant.metaSignup.status.ACTION_REQUIRED":
-    "Complete the required step before continuing.",
-  "tenant.metaSignup.status.PROVISIONING": "Setting up the selected number…",
-  "tenant.metaSignup.status.COMPLETED":
-    "Connection setup completed. Review the remaining readiness details below.",
-  "tenant.metaSignup.status.FAILED":
-    "Setup could not complete. Review the guidance before starting again.",
-  "tenant.metaSignup.status.CANCELLED":
-    "This setup was cancelled. Existing Meta assets were not removed.",
-  "tenant.metaSignup.status.EXPIRED":
-    "This setup expired. Prepare a new authorization to continue.",
+  "tenant.metaSignup.status.AWAITING_AUTHORIZATION": "Ready. Continue with Meta to give access.",
+  "tenant.metaSignup.status.EXCHANGING": "Checking with Meta…",
+  "tenant.metaSignup.status.OUTCOME_UNKNOWN": "The result is not confirmed. Nothing is repeated automatically.",
+  "tenant.metaSignup.status.SELECTION_REQUIRED": "Meta access confirmed. Choose the number to connect.",
+  "tenant.metaSignup.status.NUMBER_REQUIRED": "Access saved. A verified business number is still needed.",
+  "tenant.metaSignup.status.ACTION_REQUIRED": "One more step is needed before you continue.",
+  "tenant.metaSignup.status.PROVISIONING": "Setting up the number…",
+  "tenant.metaSignup.status.COMPLETED": "Setup finished. Check the items below.",
+  "tenant.metaSignup.status.FAILED": "Setup did not finish. Read the note before you start again.",
+  "tenant.metaSignup.status.CANCELLED": "Setup cancelled. Nothing was removed from Meta.",
+  "tenant.metaSignup.status.EXPIRED": "This setup expired. Start a new one to continue.",
   "tenant.metaSignup.reason.META_SIGNUP_NOT_CONFIGURED":
     "Guided setup needs workspace configuration. Contact your administrator or use manual setup.",
   "tenant.metaSignup.reason.META_SIGNUP_EXPIRED":
@@ -3428,10 +3342,8 @@ export const englishTenantMessages = {
     "Authorization could not be confirmed. Contact your administrator before starting again.",
   "tenant.metaSignup.reason.META_SIGNUP_CREDENTIAL_UNAVAILABLE":
     "Secure access is unavailable. Contact your administrator.",
-  "tenant.metaSignup.recovery.checkNumbers":
-    "Secure access is unavailable. Check available numbers first. If the check is interrupted, check saved status before trying again. If access is still unavailable after checking numbers, contact your administrator. Use Cancel this setup if it becomes available and you want to stop.",
-  "tenant.metaSignup.recovery.checkStatus":
-    "Secure access is unavailable. Check saved status for the current outcome. If secure access is still unavailable, contact your administrator. Use Cancel this setup if it becomes available and you want to stop.",
+  "tenant.metaSignup.recovery.checkNumbers": "Saved access is not available. Check available numbers first. If that is interrupted, check the saved status before you try again. If access is still missing, contact your administrator. To stop, cancel this setup when that button appears.",
+  "tenant.metaSignup.recovery.checkStatus": "Saved access is not available. Check the saved status for the latest result. If access is still missing, contact your administrator. To stop, cancel this setup when that button appears.",
   "tenant.metaSignup.reason.META_SIGNUP_PERMISSION_REQUIRED":
     "Grant the required business permissions in Meta before checking the numbers again.",
   "tenant.metaSignup.reason.META_SIGNUP_DISCOVERY_UNAVAILABLE":
@@ -3460,10 +3372,9 @@ export const englishTenantMessages = {
     "Review the payment requirements in your Meta business account.",
   "tenant.metaSignup.reason.META_SIGNUP_CANCELLED":
     "You can prepare a new setup when you are ready.",
-  "tenant.metaCoexistence.signup.variant": "How will you use this number?",
-  "tenant.metaCoexistence.signup.STANDARD": "Connect a new Cloud API number",
-  "tenant.metaCoexistence.signup.BUSINESS_APP":
-    "Keep using WhatsApp Business app",
+  "tenant.metaCoexistence.signup.variant": "How do you use the number today?",
+  "tenant.metaCoexistence.signup.STANDARD": "It is a new number",
+  "tenant.metaCoexistence.signup.BUSINESS_APP": "In the WhatsApp Business app",
   "tenant.metaCoexistence.signup.eligibility":
     "Meta checks eligibility in its setup flow. Use WhatsApp Business app version 2.24.17 or later. This connects a supported existing app number without a registration PIN.",
   "tenant.metaCoexistence.signup.devices":
@@ -3479,59 +3390,45 @@ export const englishTenantMessages = {
     "I agree that messages sent from the Business app may appear in WasalX (required)",
   "tenant.metaCoexistence.signup.allowed": "Allowed for this setup",
   "tenant.metaCoexistence.signup.notAllowed": "Not allowed for this setup",
-  "tenant.metaCoexistence.title": "Business app imports",
-  "tenant.metaCoexistence.intro":
-    "Review contact and message observations received from the Business app. Imported content does not run workflows or establish customer identity.",
+  "tenant.metaCoexistence.title": "From the WhatsApp Business app",
+  "tenant.metaCoexistence.intro": "Contacts and messages from the app are for reading only. They do not start bots or prove who a customer is.",
   "tenant.metaCoexistence.unknown": "Unknown",
   "tenant.metaCoexistence.notObserved": "Nothing received yet",
-  "tenant.metaCoexistence.checkSaved":
-    "The stop request has no confirmed result. Refresh the saved status before making another change.",
-  "tenant.metaCoexistence.contactsRequest": "Contact request",
-  "tenant.metaCoexistence.historyRequest": "History request",
-  "tenant.metaCoexistence.observation": "History received",
-  "tenant.metaCoexistence.capture": "Future capture",
-  "tenant.metaCoexistence.captureOn": "Enabled for the agreed data",
+  "tenant.metaCoexistence.checkSaved": "The stop request is not confirmed. Refresh the status before you change anything else.",
+  "tenant.metaCoexistence.contactsRequest": "Contacts request",
+  "tenant.metaCoexistence.historyRequest": "Chat history request",
+  "tenant.metaCoexistence.observation": "Chat history",
+  "tenant.metaCoexistence.captureOn": "Receiving",
   "tenant.metaCoexistence.captureOff": "Stopped",
-  "tenant.metaCoexistence.contactsCount": "Current imported contacts",
-  "tenant.metaCoexistence.messagesCount": "Retained imported messages",
-  "tenant.metaCoexistence.chunksCount": "Processed batches",
-  "tenant.metaCoexistence.lastActivity": "Last received activity",
-  "tenant.metaCoexistence.countsHelp":
-    "These are local observations, not a total supplied by Meta. Contacts have no completion marker; missing callbacks do not mean the import is complete or empty.",
-  "tenant.metaCoexistence.providerProgress":
-    "Meta-reported progress: {value}%. Even 100% does not prove that every batch reached WasalX.",
-  "tenant.metaCoexistence.windowObserved":
-    "An onboarding timestamp was observed. It does not reset a previous request or prove a new import allowance.",
-  "tenant.metaCoexistence.windowUnknown":
-    "Meta’s onboarding-window timestamp has not been verified. No fresh import allowance is inferred.",
-  "tenant.metaCoexistence.hold.STOPPED":
-    "Future capture is stopped. Existing retained data follows the workspace privacy policy.",
-  "tenant.metaCoexistence.hold.REVIEW_REQUIRED":
-    "Some observations need review. No import will be replayed automatically.",
-  "tenant.metaCoexistence.hold.MEDIA_UNAVAILABLE":
-    "Some media is unavailable. The message view shows placeholders only.",
+  "tenant.metaCoexistence.contactsCount": "Contacts",
+  "tenant.metaCoexistence.messagesCount": "Messages",
+  "tenant.metaCoexistence.chunksCount": "Batches processed",
+  "tenant.metaCoexistence.lastActivity": "Last received",
+  "tenant.metaCoexistence.countsHelp": "These counts are what reached WasalX, not a total from Meta. Missing updates do not mean the import is finished or empty.",
+  "tenant.metaCoexistence.providerProgress": "Meta reports {value}%. Even 100% does not prove that everything reached WasalX.",
+  "tenant.metaCoexistence.windowObserved": "Meta sent a setup time. It does not restart an earlier request or allow a new import.",
+  "tenant.metaCoexistence.windowUnknown": "Meta has not confirmed when setup started, so a new import is not assumed.",
+  "tenant.metaCoexistence.hold.STOPPED": "New data is stopped. Saved data follows your privacy settings.",
+  "tenant.metaCoexistence.hold.REVIEW_REQUIRED": "Some received data needs a check. Nothing is imported again automatically.",
+  "tenant.metaCoexistence.hold.MEDIA_UNAVAILABLE": "Some media is not available. Messages show a note instead.",
   "tenant.metaCoexistence.stopConfirm":
     "Stop receiving all future history, contact and app-message observations for this connection",
-  "tenant.metaCoexistence.stopHelp":
-    "This stops capture only. It does not stop messaging or erase retained data. Capture cannot be restarted from this screen.",
-  "tenant.metaCoexistence.stop": "Stop future capture",
-  "tenant.metaCoexistence.stopping": "Stopping capture…",
-  "tenant.metaCoexistence.refresh": "Refresh import status",
+  "tenant.metaCoexistence.stopHelp": "Messages keep working and saved data is not deleted. You cannot turn this back on from this screen.",
+  "tenant.metaCoexistence.stop": "Stop receiving",
+  "tenant.metaCoexistence.stopping": "Stopping…",
+  "tenant.metaCoexistence.refresh": "Refresh status",
   "tenant.metaCoexistence.view": "View received conversations",
-  "tenant.metaCoexistence.loading": "Loading received data…",
+  "tenant.metaCoexistence.loading": "Loading…",
   "tenant.metaCoexistence.conversations": "Received conversations",
-  "tenant.metaCoexistence.removed": "Removed from imported contacts",
+  "tenant.metaCoexistence.removed": "Removed from the app's contacts",
   "tenant.metaCoexistence.emptyContacts":
     "No contacts or conversation observations are available yet. This does not confirm an empty or completed import.",
   "tenant.metaCoexistence.more": "Load more",
-  "tenant.metaCoexistence.readOnly":
-    "Read-only observations. Messages here do not send replies, trigger workflows, resolve tickets or grant permission to contact someone.",
+  "tenant.metaCoexistence.readOnly": "Read only. Nothing here sends a reply, starts a bot, closes a ticket or gives permission to contact someone.",
   "tenant.metaCoexistence.back": "Back to received conversations",
-  "tenant.metaCoexistence.emptyMessages":
-    "No retained messages are available for this conversation.",
-  "tenant.metaCoexistence.mediaPlaceholder":
-    "Media was referenced. Download and preview are unavailable here.",
-  "tenant.metaCoexistence.noText": "Message without displayable text",
+  "tenant.metaCoexistence.emptyMessages": "No saved messages in this conversation.",
+  "tenant.metaCoexistence.mediaPlaceholder": "A file was sent. It cannot be opened here.",
+  "tenant.metaCoexistence.noText": "Message without text",
   "tenant.metaCoexistence.direction.INBOUND": "Customer message",
   "tenant.metaCoexistence.direction.OUTBOUND": "Business message",
   "tenant.metaCoexistence.source.LIVE": "Existing live conversation",
@@ -3551,13 +3448,11 @@ export const englishTenantMessages = {
   "tenant.metaCoexistence.request.STOPPED": "Stopped",
   "tenant.metaCoexistence.request.HELD_CONTACTS_UNKNOWN":
     "On hold because the contact request result is unknown",
-  "tenant.metaCoexistence.observation.WAITING": "Waiting for observations",
+  "tenant.metaCoexistence.observation.WAITING": "Waiting",
   "tenant.metaCoexistence.observation.RECEIVING": "Receiving history",
-  "tenant.metaCoexistence.observation.PROVIDER_FINISHED":
-    "Meta reported synchronization finished",
-  "tenant.metaCoexistence.observation.DECLINED": "History sharing was declined",
-  "tenant.metaCoexistence.observation.PARTIAL":
-    "Partial or conflicting history needs review",
+  "tenant.metaCoexistence.observation.PROVIDER_FINISHED": "Meta says it is finished",
+  "tenant.metaCoexistence.observation.DECLINED": "Sharing was declined",
+  "tenant.metaCoexistence.observation.PARTIAL": "Incomplete, needs a check",
   "tenant.connection.accountPreview.execution.terms.title":
     "WasalX billing terms for the target account",
   "tenant.connection.accountPreview.execution.terms.version": "Terms version",
@@ -3565,51 +3460,34 @@ export const englishTenantMessages = {
     "I accept these terms for the reviewed target account change.",
   "tenant.connection.accountPreview.execution.terms.unavailable":
     "The target account terms are unavailable. This managed billing change cannot be started until the approved terms can be reviewed.",
-  "tenant.connection.accountPreview.execution.title":
-    "Apply the reviewed account change",
-  "tenant.connection.accountPreview.execution.resolve":
-    "Resolve pending request",
-  "tenant.connection.accountPreview.execution.resolveHelp":
-    "Recover this request's original result, or cancel it if it was never admitted. This does not repeat a Meta action or cancel an action already in progress.",
-  "tenant.connection.accountPreview.execution.boundary":
-    "Each step needs its own request. Payment responsibility is a requested setup, not proof of the payer or cardholder. Existing history is retained; connections stay paused after the local change.",
-  "tenant.connection.accountPreview.execution.impact":
-    "Linked WhatsApp connections affected: {count}.",
-  "tenant.connection.accountPreview.execution.providerStatus":
-    "Last observed Meta status",
-  "tenant.connection.accountPreview.execution.observedAt": "Status checked",
-  "tenant.connection.accountPreview.execution.history":
-    "Provider request history",
-  "tenant.connection.accountPreview.execution.heldRequest":
-    "A request may still be in progress. Check its saved result before taking another step. It will not be sent again automatically.",
-  "tenant.connection.accountPreview.execution.storageUnavailable":
-    "This browser cannot safely retain the pending request. No new request can be sent. Allow session storage, then check the saved status.",
+  "tenant.connection.accountPreview.execution.title": "Make the change",
+  "tenant.connection.accountPreview.execution.resolve": "Check this request",
+  "tenant.connection.accountPreview.execution.resolveHelp": "This finds the original result, or cancels the request if it never started. It does not repeat a Meta action or cancel one already running.",
+  "tenant.connection.accountPreview.execution.boundary": "Each step is a separate request. The payer shown is what you asked for, not proof of who pays. History is kept, and connections stay paused after the change.",
+  "tenant.connection.accountPreview.execution.impact": "WhatsApp connections affected: {count}.",
+  "tenant.connection.accountPreview.execution.providerStatus": "Last status at Meta",
+  "tenant.connection.accountPreview.execution.observedAt": "Checked",
+  "tenant.connection.accountPreview.execution.history": "Earlier requests",
+  "tenant.connection.accountPreview.execution.heldRequest": "A request may still be running. Check its result before the next step. It is never sent again automatically.",
+  "tenant.connection.accountPreview.execution.storageUnavailable": "This browser cannot safely keep the request, so nothing can be sent. Allow session storage, then check the saved status.",
   "tenant.connection.accountPreview.execution.action.initiate":
     "Start account change",
   "tenant.connection.accountPreview.execution.action.complete":
     "Complete change in Meta",
   "tenant.connection.accountPreview.execution.action.observe":
     "Check Meta status",
-  "tenant.connection.accountPreview.execution.action.reconcile":
-    "Finish locally and keep paused",
+  "tenant.connection.accountPreview.execution.action.reconcile": "Finish in WasalX and keep paused",
   "tenant.connection.accountPreview.execution.confirm.initiate":
     "Start the reviewed change from {from} to {to} for {count} linked WhatsApp connections? Requested responsibility: {mode}. Meta may clone the account and perform the separately approved funding step. Traffic through the previous provider must be paused. Existing history will be retained.",
   "tenant.connection.accountPreview.execution.confirm.complete":
     "Complete the reviewed change to {to} in Meta for {count} linked WhatsApp connections? Target readiness will be checked again. This is a provider action; local reconciliation remains a separate step and will keep the connections paused.",
-  "tenant.connection.accountPreview.execution.state.UNPREPARED":
-    "No provider change has been started here. Review the requirements before continuing.",
-  "tenant.connection.accountPreview.execution.state.RESERVED":
-    "The reviewed account scope is reserved while the request is checked.",
-  "tenant.connection.accountPreview.execution.state.INITIATED":
-    "The account change was initiated. Check Meta for the next verified step.",
-  "tenant.connection.accountPreview.execution.state.READY_TO_COMPLETE":
-    "The saved checks allow a separate request to complete the change in Meta.",
-  "tenant.connection.accountPreview.execution.state.PROVIDER_COMPLETED":
-    "Meta reports the provider change complete. Local reconciliation is still required.",
-  "tenant.connection.accountPreview.execution.state.RECONCILED_PAUSED":
-    "The local account change is complete. Connections remain paused; review them before any later activation.",
-  "tenant.connection.accountPreview.execution.state.HELD":
-    "Further steps are held until the requirements below are resolved.",
+  "tenant.connection.accountPreview.execution.state.UNPREPARED": "The change has not started.",
+  "tenant.connection.accountPreview.execution.state.RESERVED": "The account is reserved while the request is checked.",
+  "tenant.connection.accountPreview.execution.state.INITIATED": "The change started. Check Meta for the next step.",
+  "tenant.connection.accountPreview.execution.state.READY_TO_COMPLETE": "Ready. You can now ask Meta to complete the change.",
+  "tenant.connection.accountPreview.execution.state.PROVIDER_COMPLETED": "Meta says the change is complete. You still need to finish it in WasalX.",
+  "tenant.connection.accountPreview.execution.state.RECONCILED_PAUSED": "The change is finished in WasalX. Connections stay paused. Check them before you turn them on.",
+  "tenant.connection.accountPreview.execution.state.HELD": "The next steps are on hold until the items below are fixed.",
   "tenant.connection.accountPreview.execution.outcome.ATTEMPTED":
     "Request attempted; outcome not yet confirmed",
   "tenant.connection.accountPreview.execution.outcome.SUCCEEDED":
@@ -3658,44 +3536,28 @@ export const englishTenantMessages = {
     "This provider step was already attempted. Review its original result; do not repeat it.",
   "tenant.connection.accountPreview.execution.reason.UNKNOWN":
     "Another requirement needs verification. Check the saved status or contact your administrator.",
-  "tenant.metaActivation.title": "Enable saved account access",
-  "tenant.metaActivation.body":
-    "Check the existing Meta setup before this connection starts receiving messages.",
-  "tenant.metaActivation.scope":
-    "This action does not register the number, change its provider, change payment settings, or subscribe an app. Replies still require permission for each conversation.",
-  "tenant.metaActivation.loading": "Loading connection checks…",
+  "tenant.metaActivation.title": "Turn on receiving",
+  "tenant.metaActivation.scope": "Meta is checked first. This does not register the number, change its provider, change payment or subscribe an app. Replies still need permission in each conversation.",
+  "tenant.metaActivation.loading": "Loading…",
   "tenant.metaActivation.checking": "Checking the saved setup…",
-  "tenant.metaActivation.completed":
-    "The last activation check completed. Current conversation permissions still apply.",
-  "tenant.metaActivation.activate": "Check and enable receiving",
-  "tenant.metaActivation.refresh": "Refresh saved status",
+  "tenant.metaActivation.completed": "The last check finished. Each conversation still follows its own permission.",
+  "tenant.metaActivation.activate": "Check and turn on",
+  "tenant.metaActivation.refresh": "Check saved status",
   "tenant.metaActivation.reason.NOT_APPLICABLE":
     "This connection uses a different setup.",
-  "tenant.metaActivation.reason.PAUSE_REQUIRED":
-    "Pause this connection before requesting a new activation check.",
-  "tenant.metaActivation.reason.SETUP_INCOMPLETE":
-    "Review the saved number and account setup first.",
-  "tenant.metaActivation.reason.CONNECTION_BUSY":
-    "A previous connection action must finish first.",
-  "tenant.metaActivation.reason.PRIVACY_HOLD":
-    "Privacy processing must finish before activation.",
-  "tenant.metaActivation.reason.LIFECYCLE_HOLD":
-    "Resolve the Meta account access requirement before activating.",
-  "tenant.metaActivation.reason.ROUTING_REVIEW_REQUIRED":
-    "Ask your administrator to review the current message-routing setup.",
-  "tenant.metaActivation.reason.CONTROL_UNRESOLVED":
-    "A conversation-control action needs reconciliation before activation.",
-  "tenant.metaActivation.reason.FUNDING_REQUIRED":
-    "Select and verify current payment settings before activating.",
-  "tenant.metaActivation.reason.CREDENTIAL_REQUIRED":
-    "Renew access for this exact number and account before activating.",
-  "tenant.metaActivation.reason.READY_TO_CHECK":
-    "Local checks are current. Meta will be checked before receiving is enabled.",
+  "tenant.metaActivation.reason.PAUSE_REQUIRED": "Pause this connection before you check again.",
+  "tenant.metaActivation.reason.SETUP_INCOMPLETE": "Finish the number and account setup first.",
+  "tenant.metaActivation.reason.CONNECTION_BUSY": "Another change to this connection must finish first.",
+  "tenant.metaActivation.reason.PRIVACY_HOLD": "A privacy request must finish first.",
+  "tenant.metaActivation.reason.LIFECYCLE_HOLD": "Fix the Meta account access first.",
+  "tenant.metaActivation.reason.ROUTING_REVIEW_REQUIRED": "Ask your administrator to review who answers in WhatsApp.",
+  "tenant.metaActivation.reason.CONTROL_UNRESOLVED": "A request about who controls a conversation is not settled yet.",
+  "tenant.metaActivation.reason.FUNDING_REQUIRED": "Choose and check the payment settings first.",
+  "tenant.metaActivation.reason.CREDENTIAL_REQUIRED": "Renew access to this number and account first.",
+  "tenant.metaActivation.reason.READY_TO_CHECK": "Ready. Meta is checked before receiving turns on.",
   "tenant.metaSignup.readback.title": "Renew read access",
-  "tenant.metaSignup.readback.body":
-    "Renew permission to check this account change and finish local recovery. The saved connection stays paused; its current credential is not replaced.",
-  "tenant.metaSignup.readback.billing":
-    "This does not approve migration completion, change payment responsibility or enable messaging. Completion needs its separate current approval.",
+  "tenant.metaSignup.readback.body": "Renew permission to check this account change and finish it here. The connection stays paused and its current access is not replaced.",
+  "tenant.metaSignup.readback.billing": "This does not approve completing the change, change who pays or turn on messages. Completing it needs its own approval.",
   "tenant.metaSignup.readback.choose":
     "Choose the exact source account to renew read access",
   "tenant.metaSignup.readback.prepare": "Prepare read access renewal",

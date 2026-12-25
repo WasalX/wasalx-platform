@@ -4,6 +4,8 @@ import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import type { MetaCoexistenceSummary } from "../../lib/meta-coexistence-contract";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { englishOfficialNumberMessages } from "../../lib/i18n/messages/en/official-number";
+import { arabicOfficialNumberMessages } from "../../lib/i18n/messages/ar/official-number";
 import { installRequestDeadlineClock } from "./request-deadline-clock.fixture";
 import { captureViewport } from "./viewport-capture";
 
@@ -22,6 +24,7 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   const advancePastRequestDeadline = await installRequestDeadlineClock(page);
   const copy: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => copy[key]!;
+  const official = locale === "ar" ? arabicOfficialNumberMessages : englishOfficialNumberMessages;
   // Pin the operator intent independently of the dictionary: reverting to a
   // new-number-only registration label must make this composed journey fail.
   const setupIntentLabel = locale === "ar"
@@ -169,6 +172,13 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   const businessAppChoice = dialog.getByRole("radio", { name: t("tenant.metaCoexistence.signup.BUSINESS_APP"), exact: true });
   await expect(businessAppChoice).toBeVisible(); await pressWhenReady(businessAppChoice, "Space");
   await expect(businessAppChoice).toBeChecked(); expect(writes).toEqual([]);
+  await expect(businessAppChoice).toHaveAccessibleDescription(official["officialNumber.variant.BUSINESS_APP"]);
+  // The one-time import rule stays in view beside the consent choices; phone requirements open on demand.
+  await expect(dialog.getByText(t("tenant.metaCoexistence.signup.oneShot"), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(t("tenant.metaCoexistence.signup.eligibility"), { exact: true })).toBeHidden();
+  await dialog.getByText(official["officialNumber.phoneNeeds"], { exact: true }).click();
+  await expect(dialog.getByText(t("tenant.metaCoexistence.signup.eligibility"), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(t("tenant.metaCoexistence.signup.devices"), { exact: true })).toBeVisible();
   const prepare = dialog.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true });
   await expect(prepare).toBeDisabled();
   await dialog.getByLabel(t("tenant.metaCoexistence.signup.history"), { exact: true }).check();
@@ -288,6 +298,11 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   await expect(region().getByRole("button", { name: t("tenant.metaCoexistence.view"), exact: true })).toBeEnabled();
   expect(writes).toHaveLength(writesBeforeExpiry);
   loseStop = true; delayStop = true;
+  // Stopping is folded away: nothing asks for it until the operator opens it.
+  await expect(region().getByLabel(t("tenant.metaCoexistence.stopConfirm"), { exact: true })).toBeHidden();
+  await region().getByText(official["officialNumber.stopImport"], { exact: true }).click();
+  await expect(region().getByText(t("tenant.metaCoexistence.stopHelp"), { exact: true })).toBeVisible();
+  await expect(region().getByRole("button", { name: t("tenant.metaCoexistence.stop"), exact: true })).toBeDisabled();
   await region().getByLabel(t("tenant.metaCoexistence.stopConfirm"), { exact: true }).check();
   await region().getByRole("button", { name: t("tenant.metaCoexistence.stop"), exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
   await expect.poll(() => Boolean(pendingStop.release)).toBe(true);

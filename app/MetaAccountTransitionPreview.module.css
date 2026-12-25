@@ -1,0 +1,100 @@
+.block,
+.change,
+.form,
+.held {
+  display: grid;
+  gap: var(--wx-space-3);
+  min-width: 0;
+}
+
+.change {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: var(--wx-space-4);
+}
+
+.form {
+  justify-items: start;
+}
+
+.form > :global(.field) {
+  inline-size: min(100%, 26rem);
+}
+
+.held {
+  justify-items: start;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-amber-soft);
+  padding: var(--wx-space-3);
+}
+
+.held p {
+  color: var(--wx-hue-amber-text);
+}
+
+.names,
+.renewals {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.renewals li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-2);
+  padding-block: var(--wx-space-2);
+  border-block-end: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.renewals small {
+  display: block;
+  color: var(--muted);
+}
+
+.terms {
+  white-space: pre-wrap;
+}
+
+/* The numbered steps of one change; only the next one can be pressed. */
+.steps {
+  display: grid;
+  gap: var(--wx-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--wx-space-2);
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-semibold);
+  text-align: center;
+}
+
+:lang(ar) .steps li::before {
+  content: counter(step, arabic-indic);
+}
+
+.steps li :global(.button) {
+  justify-self: start;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+@media (max-width: 520px) {
+  .steps li :global(.button) {
+    inline-size: 100%;
+  }
+}

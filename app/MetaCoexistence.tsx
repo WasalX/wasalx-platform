@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type {
   MetaCoexistenceContactView,
   MetaCoexistenceMessageView,
@@ -10,6 +16,8 @@ import type {
 import { formatDateTime, formatNumber } from "../lib/i18n/format";
 import { localizedUiError } from "../lib/ui-error";
 import { createLatestRequestFence } from "../lib/operator-ui";
+import { MetaFacts, MetaFold, MetaPanel } from "./MetaPanel";
+import { Tag } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import styles from "./MetaCoexistence.module.css";
@@ -325,126 +333,73 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
     (summary.consent.history ||
       summary.consent.contacts ||
       summary.consent.echoes);
+  const fact = (key: string, value: ReactNode) => ({
+    label: t(`tenant.metaCoexistence.${key}`),
+    value,
+  });
   return (
-    <section
-      className={`connection-detail-section ${styles.section}`}
-      aria-labelledby="meta-coexistence-title"
+    <MetaPanel
+      className={styles.section}
+      id="meta-coexistence-title"
+      title={t("tenant.metaCoexistence.title")}
+      tag={
+        summary ? (
+          <Tag
+            filled
+            hue={captureActive ? "teal" : "gray"}
+            icon={captureActive ? "check" : "pause"}
+          >
+            {t(
+              captureActive
+                ? "tenant.metaCoexistence.captureOn"
+                : "tenant.metaCoexistence.captureOff",
+            )}
+          </Tag>
+        ) : null
+      }
     >
-      <div className="connection-detail-section-head">
-        <div>
-          <h3 id="meta-coexistence-title">
-            {t("tenant.metaCoexistence.title")}
-          </h3>
-          <p>{t("tenant.metaCoexistence.intro")}</p>
-        </div>
-      </div>
       {error ? <p role="alert">{error}</p> : null}
       {uncertain ? (
         <p role="status">{t("tenant.metaCoexistence.checkSaved")}</p>
       ) : null}
+      {summary?.holdReason ? (
+        <p role="status">
+          {t(`tenant.metaCoexistence.hold.${summary.holdReason}`)}
+        </p>
+      ) : null}
       {summary ? (
-        <>
-          <dl className={styles.facts}>
-            <div>
-              <dt>{t("tenant.metaCoexistence.contactsRequest")}</dt>
-              <dd>
-                {t(`tenant.metaCoexistence.request.${summary.contactsRequest}`)}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("tenant.metaCoexistence.historyRequest")}</dt>
-              <dd>
-                {t(`tenant.metaCoexistence.request.${summary.historyRequest}`)}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("tenant.metaCoexistence.observation")}</dt>
-              <dd>
-                {t(
-                  `tenant.metaCoexistence.observation.${summary.historyObservation}`,
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("tenant.metaCoexistence.capture")}</dt>
-              <dd>
-                {t(
-                  captureActive
-                    ? "tenant.metaCoexistence.captureOn"
-                    : "tenant.metaCoexistence.captureOff",
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("tenant.metaCoexistence.contactsCount")}</dt>
-              <dd>{number(summary.contactCount)}</dd>
-            </div>
-            <div>
-              <dt>{t("tenant.metaCoexistence.messagesCount")}</dt>
-              <dd>{number(summary.messageCount)}</dd>
-            </div>
-            <div>
-              <dt>{t("tenant.metaCoexistence.chunksCount")}</dt>
-              <dd>{number(summary.processedChunks)}</dd>
-            </div>
-            <div>
-              <dt>{t("tenant.metaCoexistence.lastActivity")}</dt>
-              <dd>
-                {summary.lastActivityAt
-                  ? stamp(summary.lastActivityAt)
-                  : t("tenant.metaCoexistence.notObserved")}
-              </dd>
-            </div>
-          </dl>
-          <p>{t("tenant.metaCoexistence.countsHelp")}</p>
-          {summary.providerProgress !== null ? (
-            <p>
-              {t("tenant.metaCoexistence.providerProgress", {
-                value: number(summary.providerProgress),
-              })}
-            </p>
-          ) : null}
-          <p>
-            {t(
-              summary.windowEvidence === "TIMESTAMP_OBSERVED"
-                ? "tenant.metaCoexistence.windowObserved"
-                : "tenant.metaCoexistence.windowUnknown",
-            )}
-          </p>
-          {summary.holdReason ? (
-            <p role="status">
-              {t(`tenant.metaCoexistence.hold.${summary.holdReason}`)}
-            </p>
-          ) : null}
-          {captureActive ? (
-            <div className={styles.stop}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={confirmStop}
-                  disabled={loading || stopping || uncertain}
-                  onChange={(event) => setConfirmStop(event.target.checked)}
-                />{" "}
-                <span>{t("tenant.metaCoexistence.stopConfirm")}</span>
-              </label>
-              <p>{t("tenant.metaCoexistence.stopHelp")}</p>
-              <button
-                className="button secondary"
-                type="button"
-                disabled={!confirmStop || loading || stopping || uncertain}
-                onClick={() => void stop()}
-              >
-                {t(
-                  stopping
-                    ? "tenant.metaCoexistence.stopping"
-                    : "tenant.metaCoexistence.stop",
-                )}
-              </button>
-            </div>
-          ) : null}
-        </>
+        <MetaFacts
+          items={[
+            fact("contactsCount", number(summary.contactCount)),
+            fact("messagesCount", number(summary.messageCount)),
+            fact(
+              "contactsRequest",
+              t(`tenant.metaCoexistence.request.${summary.contactsRequest}`),
+            ),
+            fact(
+              "historyRequest",
+              t(`tenant.metaCoexistence.request.${summary.historyRequest}`),
+            ),
+            fact(
+              "observation",
+              t(
+                `tenant.metaCoexistence.observation.${summary.historyObservation}`,
+              ),
+            ),
+          ]}
+        />
       ) : null}
       <div className={styles.actions}>
+        {summary && !contacts ? (
+          <button
+            type="button"
+            className="button primary"
+            disabled={contentLoading || loading || stopping}
+            onClick={() => void loadContacts()}
+          >
+            {t("tenant.metaCoexistence.view")}
+          </button>
+        ) : null}
         <button
           type="button"
           className="button secondary"
@@ -453,16 +408,6 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
         >
           {t("tenant.metaCoexistence.refresh")}
         </button>
-        {summary && !contacts ? (
-          <button
-            type="button"
-            className="button secondary"
-            disabled={contentLoading || loading || stopping}
-            onClick={() => void loadContacts()}
-          >
-            {t("tenant.metaCoexistence.view")}
-          </button>
-        ) : null}
       </div>
       {contentLoading ? (
         <p role="status">{t("tenant.metaCoexistence.loading")}</p>
@@ -573,6 +518,65 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
           ) : null}
         </div>
       ) : null}
-    </section>
+      {summary ? (
+        <MetaFold summary={t("officialNumber.importDetails")}>
+          <MetaFacts
+            items={[
+              fact("chunksCount", number(summary.processedChunks)),
+              fact(
+                "lastActivity",
+                summary.lastActivityAt
+                  ? stamp(summary.lastActivityAt)
+                  : t("tenant.metaCoexistence.notObserved"),
+              ),
+            ]}
+          />
+          <p>{t("tenant.metaCoexistence.intro")}</p>
+          <p>{t("tenant.metaCoexistence.countsHelp")}</p>
+          {summary.providerProgress !== null ? (
+            <p>
+              {t("tenant.metaCoexistence.providerProgress", {
+                value: number(summary.providerProgress),
+              })}
+            </p>
+          ) : null}
+          <p>
+            {t(
+              summary.windowEvidence === "TIMESTAMP_OBSERVED"
+                ? "tenant.metaCoexistence.windowObserved"
+                : "tenant.metaCoexistence.windowUnknown",
+            )}
+          </p>
+        </MetaFold>
+      ) : null}
+      {captureActive ? (
+        <MetaFold summary={t("officialNumber.stopImport")}>
+          <div className={styles.stop}>
+            <p>{t("tenant.metaCoexistence.stopHelp")}</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={confirmStop}
+                disabled={loading || stopping || uncertain}
+                onChange={(event) => setConfirmStop(event.target.checked)}
+              />{" "}
+              <span>{t("tenant.metaCoexistence.stopConfirm")}</span>
+            </label>
+            <button
+              className="button connection-detail-danger-button"
+              type="button"
+              disabled={!confirmStop || loading || stopping || uncertain}
+              onClick={() => void stop()}
+            >
+              {t(
+                stopping
+                  ? "tenant.metaCoexistence.stopping"
+                  : "tenant.metaCoexistence.stop",
+              )}
+            </button>
+          </div>
+        </MetaFold>
+      ) : null}
+    </MetaPanel>
   );
 }
