@@ -1,4 +1,5 @@
 import type { WorkspaceSize } from "../../packages/core/src/workspace-sizes.ts";
+import type { PlatformPermission, PlatformRole } from "../../packages/core/src/platform-permissions.ts";
 
 export type PlatformOverview = {
   generated_at: string;
@@ -156,3 +157,34 @@ export type TenantDeploymentOptions = {
   resourceProfiles: WorkspaceSize[];
   regions: string[];
 };
+
+export type PlatformOperatorAccess = { subject: string; roles: PlatformRole[]; permissions: PlatformPermission[] };
+
+export type PlatformOperatorAccount = {
+  subject: string;
+  /** Missing until the operator signs in for the first time since roles were added. */
+  email: string | null;
+  display_name: string | null;
+  roles: PlatformRole[];
+  version: number | string;
+  last_seen_at: string;
+};
+
+export type PlatformOperatorsPage = { items: PlatformOperatorAccount[]; next_cursor?: string | null };
+
+export type WorkspaceClosure = {
+  id: string;
+  state: "EXPORTING" | "GRACE" | "DELETING" | "STOPPING" | "CLOSED" | "CANCELLED";
+  grace_days: number;
+  reason: string;
+  delete_after?: string | null;
+  version: number | string;
+  created_at: string;
+  closed_at?: string | null;
+  export_downloaded_at?: string | null;
+  attention?: "EXPORT_TOO_LARGE" | "EXPORT_FAILED" | "LEGAL_HOLD" | "DELETION_FAILED" | "STOP_FAILED" | "WORKSPACE_PAUSED" | null;
+  can_cancel: boolean;
+  can_retry: boolean;
+};
+
+export type SendingControl = { enabled: boolean; version: number | string; reason: string; updatedAt: string };

@@ -1,3 +1,4 @@
+import { productFeatureEnabled } from "../../../packages/core/src/product-features.js";
 import { Pool, type PoolClient } from "pg";
 import type { ClientRoutingDefinition, ClientRoutingSourceSnapshot } from "../../../packages/core/src/client-routing.js";
 
@@ -10,7 +11,7 @@ export class RoutingSyncRepository{
   constructor(private readonly pool:Pool){}
   async ready(){const client=await this.pool.connect();try{await client.query("SELECT 1");return true}catch{return false}finally{client.release()}}
   async close(){await this.pool.end()}
-  claim(tenantId:string,leaseId:string,limit=5){return this.tenant(tenantId,async client=>(await client.query<ClaimRow>("SELECT * FROM app.claim_client_routing_sync_jobs($1,$2)",[leaseId,limit])).rows.map(row=>({id:row.job_id,tenantId,sourceStateId:row.source_state_id,sourceId:row.source_id,kind:row.kind,syncMode:row.sync_mode,secretReference:row.secret_reference,endpointUrl:row.endpoint_url??undefined,scheduleMinutes:row.schedule_minutes??undefined,fieldMapping:row.field_mapping,configSha256:row.config_sha256,snapshot:row.snapshot,snapshotRevision:Number(row.snapshot_revision),cursorValue:row.cursor_value??undefined,attempts:row.attempts,fencingToken:Number(row.fencing_token)})))}
+  claim(tenantId:string,leaseId:string,limit=5){return this.tenant(tenantId,async client=>!await productFeatureEnabled(client,"routing.external-connectors")?[]:(await client.query<ClaimRow>("SELECT * FROM app.claim_client_routing_sync_jobs($1,$2)",[leaseId,limit])).rows.map(row=>({id:row.job_id,tenantId,sourceStateId:row.source_state_id,sourceId:row.source_id,kind:row.kind,syncMode:row.sync_mode,secretReference:row.secret_reference,endpointUrl:row.endpoint_url??undefined,scheduleMinutes:row.schedule_minutes??undefined,fieldMapping:row.field_mapping,configSha256:row.config_sha256,snapshot:row.snapshot,snapshotRevision:Number(row.snapshot_revision),cursorValue:row.cursor_value??undefined,attempts:row.attempts,fencingToken:Number(row.fencing_token)})))}
   bindingActive(job:RoutingSyncJob){return this.tenant(job.tenantId,async client=>(await client.query<{active:boolean}>(`SELECT EXISTS(
       SELECT 1 FROM client_routing_integrations integration
        WHERE integration.tenant_id=$1 AND integration.secret_reference=$2

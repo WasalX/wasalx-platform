@@ -220,5 +220,16 @@
   {"file": "0219_audit_target_lookup_index.sql", "sha256": "7f1e0a4f1cedc163e68801edb265e822c22aba468df366f17bf52c09550d54e1", "destructive": false},
   {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
-  {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false}
+  {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
+  {"file": "0223_audit_actor_lookup_index.sql", "sha256": "1fed93f300d73ace901bf5f6759767ca95c420237ea1dc57f438a20845551ed4", "destructive": false},
+  {"file": "0224_directory_tenant_isolation.sql", "sha256": "1245a6aa238ffa9a531950f6032dba62fc1122cbd81d7343131c0e18ff7c2b37", "destructive": false},
+  {"file": "0225_operator_transition_read_audit.sql", "sha256": "96ae8e722ed7f4cb3c0db4c3059e976d38412abd43e152b82430c97d5da4c598", "destructive": false},
+  {"file": "0226_read_path_indexes.sql", "sha256": "c24d15e86a370faa2fb9987826c5451fa5d38de0e34d81d22b3d1bf5f034e26e", "destructive": false},
+  {"file": "0227_platform_operator_roles.sql", "sha256": "540947e595a55c71d7e88433bd1dc3160c21f51a0566ac54447ebdf3651bc270", "destructive": false},
+  {"file": "0228_workspace_closures.sql", "sha256": "12d9857a5138f914c253a894bc50eb5e9b7e8eb31632a2d18acc166ed6990be5", "destructive": false},
+  {"file": "0229_platform_sending_stop.sql", "sha256": "99894a2c80d61009fc252682006a661196d835e4f69c9d8bd64f3c88f7f90a4c", "destructive": false},
+  {"file": "0230_platform_feature_rollouts.sql", "sha256": "52e514696df3ae6028987e225a767b93328ebfa5d3ba0e7cc32dcfc73bcc132f", "destructive": false},
+  {"file": "0231_platform_settings_history_index.sql", "sha256": "eb0a42b16db41bee42ca6845fd9e00293de2efd9ebd451c5f49b647ae7ac3841", "destructive": false},
+  {"file": "0232_platform_meta_webhook_apps.sql", "sha256": "5fd044a491176036fd7e7e569ed1573bb8d47d5cc10aeac34915631c79841527", "destructive": false},
+  {"file": "0233_billing.sql", "sha256": "01a34c8f382b12ba184fbb58f2b7c6aa5b58a376a86667db8cbf27936b0f0d51", "destructive": false}
 ]

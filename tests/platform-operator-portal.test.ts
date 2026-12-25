@@ -48,6 +48,10 @@ const componentSource = await readFile(
   new URL("../app/platform/PlatformConsole.tsx", import.meta.url),
   "utf8",
 );
+const dialogSource = await readFile(
+  new URL("../app/platform/PlatformDialog.tsx", import.meta.url),
+  "utf8",
+);
 const platformClientSource = await readFile(
   new URL("../lib/platform-client.ts", import.meta.url),
   "utf8",
@@ -345,11 +349,34 @@ test("platform BFF exposes only reviewed paths and never constructs tenant conte
     ),
     false,
   );
+  const closure = "tenants/10000000-0000-4000-8000-000000000001/closure";
+  for (const [method, path] of [
+    ["GET", closure], ["POST", closure], ["POST", `${closure}/cancel`], ["POST", `${closure}/retry`],
+    ["GET", "operators"], ["GET", "operators/me"], ["PUT", "operators/f:realm:lina@example.test/roles"],
+    ["GET", "waha-outbound-safety"], ["PATCH", "waha-outbound-safety"],
+  ]) assert.equal(allowedPlatformProxyRoute(method, path), true, `${method} ${path}`);
+  for (const [method, path] of [
+    ["DELETE", closure], ["POST", `${closure}/advance`], ["PUT", "operators/../roles"],
+    ["PUT", "operators/a?b/roles"], ["PUT", "operators/a/b/roles"],
+  ]) assert.equal(allowedPlatformProxyRoute(method, path), false, `${method} ${path}`);
   assert.equal(allowedPlatformProxyRoute("GET", "../v1/audit-events"), false);
   assert.equal(allowedPlatformProxyRoute("POST", "support-access/x/overview"), false);
   assert.doesNotMatch(proxySource, /x-wasalx-tenant-id/);
   assert.match(proxySource, /authorization: `Bearer \$\{session\.accessToken\}`/);
   assert.match(proxySource, /readBoundedBody\(request, isStatement \? 524_288 : 65_536, 30_000\)/);
+});
+
+test("platform settings routes accept only their own methods and identifiers", () => {
+  const tenant = "10000000-0000-4000-8000-000000000001";
+  for (const [method, path] of [
+    ["GET", "settings/features"], ["GET", "settings/meta-apps"],
+    ["GET", "settings/features/meta.guided-signup/workspaces"], ["GET", "settings/features/reports/history"],
+    ["PUT", "settings/features/reports"], ["PUT", `settings/features/reports/workspaces/${tenant}`], ["PUT", "settings/meta-apps/2000000002"],
+  ] as const) assert.equal(allowedPlatformProxyRoute(method, path), true, `${method} ${path}`);
+  for (const [method, path] of [
+    ["POST", "settings/features/reports"], ["PATCH", "settings/meta-apps/2000000002"], ["PUT", "settings/features"],
+    ["PUT", "settings/meta-apps/../features"], ["PUT", "settings/features/reports/workspaces/other"], ["GET", "settings/features/reports/history/1"],
+  ] as const) assert.equal(allowedPlatformProxyRoute(method, path), false, `${method} ${path}`);
 });
 
 test("platform page is managed-control-plane only and supports real operator workflows without synthetic success", () => {
@@ -500,10 +527,10 @@ test("operator shell remains operable on mobile and protects in-progress work", 
   assert.match(componentSource, /<ScrollRegion\s+className=\{styles\.tableScroll\}\s+aria-label=\{t\("platform\.tenants\.tableLabel"\)\}/u);
   assert.match(cssSource, /\.tableScroll:focus-visible/u);
   assert.match(cssSource, /@media\(any-pointer:coarse\)/u);
-  assert.match(componentSource, /data-unsaved=\{dirty \|\| undefined\}/u);
-  assert.match(componentSource, /<InlineConfirmation[\s\S]{0,500}platform\.dialog\.discard\.keepEditing/u);
+  assert.match(dialogSource, /data-unsaved=\{dirty \|\| undefined\}/u);
+  assert.match(dialogSource, /<InlineConfirmation[\s\S]{0,900}platform\.dialog\.discard\.keepEditing/u);
   assert.match(componentSource, /<InlineConfirmation busy=\{busy\}[\s\S]{0,500}platform\.support\.endConfirmTitle/u);
-  assert.match(componentSource, /<ModalDialog close=\{requestClose\}/u);
+  assert.match(dialogSource, /<ModalDialog\s+close=\{requestClose\}/u);
   assert.match(cssSource, /height:100dvh/u);
   assert.match(cssSource, /env\(safe-area-inset-top\)/u);
   assert.match(cssSource, /place-items:safe center/u);

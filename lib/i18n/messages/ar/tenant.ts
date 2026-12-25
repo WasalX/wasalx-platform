@@ -783,6 +783,7 @@ export const arabicTenantMessages = {
     "اعرض الروابط الحالية والسابقة بين مراجع المجموعات والحالات.",
   "tenant.description.deliveries": "فحص كل رد عام ومعالجة تعذر الإرسال بأمان.",
   "tenant.description.team": "إدارة أدوار مساحة العمل والدعوات وحالة الوصول.",
+  "tenant.description.billing": "الباقة والاستخدام وبيانات الفوترة والفواتير.",
   "tenant.description.support":
     "السماح بجلسات دعم قصيرة ومدققة دون كشف محتوى الرسائل.",
   "tenant.description.audit": "سجل دائم لإجراءات المستخدم والنظام المهمة.",

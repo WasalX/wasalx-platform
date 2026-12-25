@@ -1,4 +1,5 @@
 import type { WorkspaceSize } from "@wasalx/core/workspace-sizes";
+import type { PlatformPermission } from "@wasalx/core/platform-permissions";
 import type { FastifyRequest } from "fastify";
 
 export const tenantProvisioningSteps = [
@@ -30,11 +31,17 @@ export type TenantProvisioningRelease = {
   };
 };
 
-export type PlatformOperatorPrincipal = {
+export type PlatformOperatorIdentity = {
   subject: string;
   email: string;
   displayName: string;
   authenticatedAt: number;
+  emailVerified: boolean;
+};
+
+export type PlatformOperatorPrincipal = PlatformOperatorIdentity & {
+  roles: string[];
+  permissions: PlatformPermission[];
 };
 
 export type PlatformOperatorRequest = FastifyRequest & {

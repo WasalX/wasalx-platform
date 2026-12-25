@@ -44,6 +44,7 @@ export const arabicPeopleMessages = {
   "people.roles.can.privacy": "ضبط قواعد البيانات وتصديرها وحذفها",
   "people.roles.can.support": "السماح لدعم WasalX بالاطلاع",
   "people.roles.can.costs": "تصدير التكاليف",
+  "people.roles.can.billing": "تغيير الباقة وبيانات الفوترة",
   "people.roles.can.audit": "تصدير سجل التدقيق",
   "people.support.none": "لا أحد من WasalX يمكنه الاطلاع",
   "people.support.earlier": "سابقًا",

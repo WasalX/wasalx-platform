@@ -14,6 +14,10 @@ export async function platformRequest<T>(operator: PlatformOperator, path: strin
     ...(options.body===undefined?{}:{"content-type":"application/json","x-wasalx-platform-csrf":operator.csrfToken}),
     ...(options.idempotencyKey?{"idempotency-key":options.idempotencyKey}:{})},
     body:options.body===undefined?undefined:JSON.stringify(options.body),cache:"no-store",signal:options.signal});
+  if (!response.ok && response.status !== 401) {
+    const detail = await response.json().catch(() => null) as { code?: unknown } | null;
+    throw Object.assign(new Error("platform_request_failed"), { status: response.status, code: typeof detail?.code === "string" ? detail.code : undefined });
+  }
   assertPlatformResponse(response);
   if (options.response === "empty") {
     if (response.status !== 204) throw new Error("platform_invalid_response");
@@ -34,4 +38,10 @@ export async function platformBinaryRequest(operator:{csrfToken:string},path:str
 function assertPlatformResponse(response:Response){
   if(response.status===401){const returnTo=`${window.location.pathname}${window.location.search}${window.location.hash}`;window.location.assign(`/platform/auth/login?return_to=${encodeURIComponent(returnTo)}`);}
   if(!response.ok)throw Object.assign(new Error("platform_request_failed"),{status:response.status});
+}
+
+/** The HTTP status of a refused platform request; undefined when no answer arrived. */
+export function platformFailureStatus(failure:unknown){
+  const status=failure&&typeof failure==="object"&&"status" in failure?failure.status:undefined;
+  return typeof status==="number"?status:undefined;
 }
