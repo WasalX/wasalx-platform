@@ -126,10 +126,6 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
     defaultTheme: "DARK",
     groupDisclosureEnabled: true,
     groupDisclosureMessage: "Matched operational references are tracked as cases.",
-    ssoEnforcementRequested: true,
-    ssoProviderName: "Example Identity",
-    ssoIssuer: "https://identity.example.test",
-    ssoEmailDomains: ["example.test"],
     mfaRequiredRoles: ["tenant_owner", "tenant_admin"],
     sessionTimeoutMinutes: 480,
     privilegedReauthMinutes: 15,
@@ -142,15 +138,13 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
 test("security policy changes need a fresh sign-in but branding does not", async () => {
   const stored = {
     name: "Workspace", slug: "workspace", accent_color: "#5B5BD6", default_theme: "DARK",
-    group_disclosure_enabled: true, group_disclosure_message: "Disclosure", sso_enforcement_state: "ACTIVE",
-    sso_provider_name: "Identity", sso_issuer: "https://identity.example.test", sso_email_domains: ["a.example.test", "b.example.test"],
+    group_disclosure_enabled: true, group_disclosure_message: "Disclosure",
     mfa_required_roles: ["tenant_owner", "tenant_admin"], session_timeout_minutes: "480", privileged_reauth_minutes: 15,
     support_access_requires_approval: true, version: 1,
   };
   const body = {
     expectedVersion: 1, name: "Renamed", slug: "workspace", accentColor: "#112233", defaultTheme: "LIGHT",
-    groupDisclosureEnabled: true, groupDisclosureMessage: "Disclosure", ssoEnforcementRequested: true,
-    ssoProviderName: "Identity", ssoIssuer: "https://identity.example.test", ssoEmailDomains: ["b.example.test", "a.example.test"],
+    groupDisclosureEnabled: true, groupDisclosureMessage: "Disclosure",
     mfaRequiredRoles: ["tenant_admin", "tenant_owner"], sessionTimeoutMinutes: 480, privilegedReauthMinutes: 15,
     supportAccessRequiresApproval: true,
   };
@@ -166,8 +160,6 @@ test("security policy changes need a fresh sign-in but branding does not", async
   assert.equal(writes, 1);
   for (const change of [
     { privilegedReauthMinutes: 120 }, { sessionTimeoutMinutes: 1440 }, { mfaRequiredRoles: ["tenant_owner"] },
-    { ssoEnforcementRequested: false }, { ssoIssuer: "https://other.example.test" }, { ssoProviderName: "Other" },
-    { ssoEmailDomains: ["a.example.test"] },
   ]) await assert.rejects(() => controller.updateWorkspace(staleOwnerRequest, { ...body, ...change }), needsReauthentication, JSON.stringify(change));
   assert.equal(writes, 1);
   await controller.updateWorkspace(ownerRequest, { ...body, privilegedReauthMinutes: 120 });
@@ -198,20 +190,6 @@ test("giving, changing and removing workspace access needs a fresh sign-in", asy
   // Saving phone numbers alone does not change access.
   await controller.updateMember(staleOwnerRequest, member.id, { role: "agent", state: "ACTIVE", expectedVersion: 1, whatsappNumbers: [] });
   assert.equal(writes, 1);
-});
-
-test("workspace policy validation rejects secret-bearing issuer URLs and unsafe activation metadata", async () => {
-  const controller = new TenantAdministrationController({ withTenant: async () => assert.fail("database must not be called") }, {}, {});
-  const base = {
-    expectedVersion: 1,name: "Workspace",slug: "workspace",accentColor: "#5B5BD6",defaultTheme: "DARK",
-    groupDisclosureEnabled: true,groupDisclosureMessage: "Disclosure",ssoEnforcementRequested: true,
-    ssoProviderName: "Identity",ssoEmailDomains: ["example.test"],mfaRequiredRoles: ["tenant_owner"],
-    sessionTimeoutMinutes: 480,privilegedReauthMinutes: 15,supportAccessRequiresApproval: true,
-  };
-  await assert.rejects(
-    () => controller.updateWorkspace(ownerRequest, { ...base, ssoIssuer: "https://fixture:placeholder@api.example.test/path" }),
-    (error) => error instanceof BadRequestException && /without credentials, query, or fragment/.test(error.message),
-  );
 });
 
 test("tenant administrators cannot invite or mutate owner access", async () => {
@@ -534,14 +512,14 @@ test("member mutations prevent self-lockout and removal of the last active owner
 test("portal tenant administration has full states, recovery, accessibility, and no-store BFFs", async () => {
   for (const key of [
     "shell.settings.people", "tenant.settings.errors.unavailable", "tenant.settings.actions.reload",
-    "tenant.settings.actions.discard", "tenant.settings.identity.enforceTitle", "tenant.settings.security.pendingTitle",
+    "tenant.settings.actions.discard", "companySignIn.require",
     "tenant.team.invite.title", "tenant.team.member.removeTitle", "people.member.self", "tenant.settings.readOnly.title",
     "tenant.settings.general.disclosureHelp",
   ]) assert.match(app, new RegExp(key.replaceAll(".", "\\.")));
-  for (const evidence of ["workspace-disclosure", "sso-provider", "session-timeout", "beforeunload"])
+  for (const evidence of ["workspace-disclosure", "company-domain", "session-timeout", "beforeunload"])
     assert.match(app, new RegExp(evidence));
   for (const copy of [
-    "Settings unavailable", "Everyone must use it",
+    "Settings unavailable", "Require it for company addresses",
     "Invite someone", "If you change the text, each group gets the new one once",
     "Turning a group on does not send it",
   ]) assert.match(tenantMessages, new RegExp(copy));

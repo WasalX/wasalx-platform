@@ -52,6 +52,8 @@ const NAMED_ACTIONS = new Set([
   "tenant.provisioning_created",
   "tenant.provisioning_retry_requested",
   "tenant.provisioning_inspected",
+  "tenant.owner_invitation_viewed",
+  "tenant.owner_invitation_resent",
   "tenant.suspension_requested",
   "tenant.resumption_requested",
   "waha.outbound.platform_control_changed",

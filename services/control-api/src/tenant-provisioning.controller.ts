@@ -78,6 +78,33 @@ export class TenantProvisioningController {
     });
   }
 
+  @Get(":tenantId/owner-invitation")
+  ownerInvitation(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+  ) {
+    return this.provisioning.ownerInvitation(
+      requireUuid(tenantId),
+      request.platformOperator,
+      String(request.id),
+    );
+  }
+
+  @Post(":tenantId/owner-invitation/resend")
+  @RequiresPlatform("workspaces:manage")
+  @HttpCode(HttpStatus.ACCEPTED)
+  resendOwnerInvitation(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
+  ) {
+    return this.provisioning.resendOwnerInvitation(requireUuid(tenantId), {
+      idempotencyKey: requireIdempotencyKey(idempotencyKey),
+      operator: request.platformOperator,
+      requestId: String(request.id),
+    });
+  }
+
   @Post(":tenantId/suspend")
   @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
@@ -127,7 +154,9 @@ export function parseSpec(body: unknown): TenantProvisioningCreateSpec {
   if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3_650) {
     throw new BadRequestException("Retention days must be between 1 and 3650");
   }
-  const oidcSubject = requiredString(body.owner.oidcSubject, "Owner OIDC subject", 255);
+  const oidcSubject = body.owner.oidcSubject === undefined
+    ? undefined
+    : requiredString(body.owner.oidcSubject, "Owner OIDC subject", 255);
   const email = requiredString(body.owner.email, "Owner email", 320).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
     throw new BadRequestException("Owner email is invalid");
@@ -151,7 +180,7 @@ export function parseSpec(body: unknown): TenantProvisioningCreateSpec {
   }
   return {
     tenant: { name, slug, retentionDays },
-    owner: { oidcSubject, email, displayName },
+    owner: { ...(oidcSubject ? { oidcSubject } : {}), email, displayName },
     deployment: {
       region,
       resourceProfile,

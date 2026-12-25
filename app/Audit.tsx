@@ -84,6 +84,7 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
   } as Record<string, string>)[action];
   if (knownAction) return t(knownAction);
   const messageKey = [
+    "auditLog.action.account.sign_in_created",
     "auditLog.action.team.membership_updated",
     "auditLog.action.team.membership_removed",
     "auditLog.action.team.invitation_created",
@@ -96,6 +97,13 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.support_access.denied",
     "auditLog.action.support_access.revoked",
     "auditLog.action.settings.workspace_updated",
+    "auditLog.action.settings.company_sign_in_saved",
+    "auditLog.action.settings.company_sign_in_removed",
+    "auditLog.action.settings.company_sign_in_required",
+    "auditLog.action.settings.company_sign_in_made_optional",
+    "auditLog.action.settings.sign_in_domain_added",
+    "auditLog.action.settings.sign_in_domain_verified",
+    "auditLog.action.settings.sign_in_domain_removed",
     "auditLog.action.settings.conversation_setup_changed",
     "auditLog.action.settings.customer_email_changed",
     "auditLog.action.notification.preference_updated",

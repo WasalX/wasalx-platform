@@ -41,6 +41,7 @@ export const arabicAccountMessages = {
   "auditLog.area.integration": "نظام الدعم",
   "auditLog.area.audit": "سجل التدقيق",
   "auditLog.area.workspace": "مساحة العمل",
+  "auditLog.action.account.sign_in_created": "أنشأ حساب دخول",
   "auditLog.action.team.membership_updated": "غيّر صلاحيات شخص",
   "auditLog.action.team.membership_removed": "أزال شخصًا من مساحة العمل",
   "auditLog.action.team.invitation_created": "دعا شخصًا",
@@ -52,6 +53,17 @@ export const arabicAccountMessages = {
   "auditLog.action.support_access.approved": "وافق على وصول الدعم",
   "auditLog.action.support_access.denied": "رفض وصول الدعم",
   "auditLog.action.support_access.revoked": "أنهى وصول الدعم",
+  "auditLog.action.settings.company_sign_in_saved":
+    "حفظ تسجيل الدخول عبر الشركة",
+  "auditLog.action.settings.company_sign_in_removed":
+    "أزال تسجيل الدخول عبر الشركة",
+  "auditLog.action.settings.company_sign_in_required":
+    "جعل تسجيل الدخول عبر الشركة إلزاميًا",
+  "auditLog.action.settings.company_sign_in_made_optional":
+    "جعل تسجيل الدخول عبر الشركة اختياريًا",
+  "auditLog.action.settings.sign_in_domain_added": "أضاف نطاقًا لتسجيل الدخول",
+  "auditLog.action.settings.sign_in_domain_verified": "وثّق نطاقًا لتسجيل الدخول",
+  "auditLog.action.settings.sign_in_domain_removed": "أزال نطاقًا لتسجيل الدخول",
   "auditLog.action.settings.workspace_updated": "غيّر إعدادات مساحة العمل",
   "auditLog.action.settings.conversation_setup_changed":
     "غيّر إعدادات المحادثات",

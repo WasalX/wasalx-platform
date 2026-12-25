@@ -1,3 +1,7 @@
+import type {
+  CompanySignInChange,
+  CompanySignInSettings,
+} from "./company-sign-in.ts";
 import type { TriggerRule } from "./domain";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
@@ -37,10 +41,6 @@ const workspaceSettings = {
   group_disclosure_enabled: true,
   group_disclosure_message:
     "Messages containing an operational reference may be copied to our support case system.",
-  sso_enforcement_state: "REQUESTED",
-  sso_provider_name: "Northstar Identity",
-  sso_issuer: "https://identity.northstar.example",
-  sso_email_domains: ["northstar.example"],
   mfa_required_roles: ["tenant_owner", "tenant_admin"],
   session_timeout_minutes: 480,
   privileged_reauth_minutes: 15,
@@ -2282,6 +2282,67 @@ export async function reviewAction(
         : "REPROCESS_QUEUED";
   return { id, state: item.state, version: item.version, duplicate: false };
 }
+const companySignInSettings: CompanySignInSettings = {
+  available: true,
+  callback_url: "https://identity.wasalx.example/broker/northstar/endpoint",
+  signed_in_with_it: false,
+  provider: {
+    name: "Northstar Identity",
+    issuer: "https://identity.northstar.example",
+    client_id: "wasalx",
+    required: false,
+    version: 1,
+  },
+  domains: [
+    fixtureDomain("northstar.example", true),
+    fixtureDomain("northstar-support.example", false),
+  ],
+};
+function fixtureDomain(domain: string, verified: boolean) {
+  return {
+    domain,
+    verified,
+    record_name: `_wasalx.${domain}`,
+    record_value: `wasalx-verification=${"0123456789abcdef".repeat(2)}`,
+  };
+}
+export async function companySignIn(change: CompanySignInChange) {
+  const state = companySignInSettings;
+  switch (change.action) {
+    case "save":
+      state.provider = {
+        name: String(change.body.name),
+        issuer: String(change.body.issuer),
+        client_id: String(change.body.clientId),
+        required: state.provider?.required ?? false,
+        version: (state.provider?.version ?? 0) + 1,
+      };
+      break;
+    case "remove":
+      state.provider = null;
+      break;
+    case "require":
+      throw Object.assign(new Error("Sign in with it once first"), {
+        status: 409,
+        code: "COMPANY_SIGN_IN_NOT_TESTED",
+      });
+    case "addDomain":
+      state.domains.push(fixtureDomain(String(change.body.domain), false));
+      break;
+    case "checkDomain":
+      throw Object.assign(new Error("The DNS record was not found yet"), {
+        status: 422,
+        code: "SIGN_IN_DOMAIN_NOT_PROVED",
+      });
+    case "removeDomain":
+      state.domains = state.domains.filter(
+        (entry) => entry.domain !== change.domain,
+      );
+      break;
+  }
+  return structuredClone(state);
+}
+
 export async function getWorkspaceSettings() {
   return structuredClone(workspaceSettings);
 }
@@ -2306,16 +2367,6 @@ export async function updateWorkspaceSettings(
       input.groupDisclosureMessage ??
         workspaceSettings.group_disclosure_message,
     ),
-    sso_enforcement_state: input.ssoEnforcementRequested
-      ? "REQUESTED"
-      : "DISABLED",
-    sso_provider_name: input.ssoProviderName
-      ? String(input.ssoProviderName)
-      : null,
-    sso_issuer: input.ssoIssuer ? String(input.ssoIssuer) : null,
-    sso_email_domains: Array.isArray(input.ssoEmailDomains)
-      ? input.ssoEmailDomains.map(String)
-      : [],
     mfa_required_roles: Array.isArray(input.mfaRequiredRoles)
       ? input.mfaRequiredRoles.map(String)
       : ["tenant_owner"],

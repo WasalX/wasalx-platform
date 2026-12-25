@@ -288,7 +288,7 @@ export async function withSignedPlatformFixture(run) {
       executablePath: browserExecutable,
       headless: true,
     });
-    const nativeTenantRuntime = async (issuer, port) => {
+    const nativeTenantRuntime = async (issuer, port, extraControlEnv) => {
       const apiPort = await freePort();
       const api = "http://127.0.0.1:" + apiPort;
       const origin = "http://127.0.0.1:" + port;
@@ -305,6 +305,7 @@ export async function withSignedPlatformFixture(run) {
         {
           ...controlEnv,
           ...identityEnv,
+          ...extraControlEnv,
           PORT: String(apiPort),
         },
       );
@@ -320,6 +321,7 @@ export async function withSignedPlatformFixture(run) {
           OIDC_TOKEN_ENDPOINT: protocol + "/token",
           OIDC_END_SESSION_ENDPOINT: protocol + "/logout",
           OIDC_REDIRECT_URI: origin + "/auth/callback",
+          OIDC_INVITATION_REDIRECT_URI: origin + "/invitations/callback",
           MINIFLARE_REGISTRY_PATH: "/tmp/wasalx-keycloak-portal-" + suffix,
           WRANGLER_LOG_PATH: "/tmp/wasalx-keycloak-portal-" + suffix + ".log",
         });

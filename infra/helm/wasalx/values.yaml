@@ -287,6 +287,10 @@ api:
   # PLATFORM_OPERATIONS_DATABASE_URL must use distinct logins with only their
   # intended database role. METERING_SERVICE_JWT_SECRET must also be distinct.
   # REDIS_URL must be an authenticated rediss:// URL using an API-only ACL user.
+  # IDENTITY_PROVISIONER_CLIENT_SECRET is the secret of the staff realm's
+  # wasalx-account-provisioner client, which holds manage-users and
+  # manage-identity-providers. Without it, an invitee needs an existing sign-in
+  # account and workspaces cannot set up company sign-in.
   # The cleanup login stays in cleanupSecretName.
   secretName: wasalx-api-secrets
   cleanupSecretName: wasalx-secret-cleanup-secrets

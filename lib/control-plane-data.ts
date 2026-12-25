@@ -10,6 +10,7 @@ import { cookies } from "next/headers";
 import type { NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../packages/core/src/native-routing-contract";
 export async function getNativeRoutingSync(){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync");}
 export async function requestNativeRoutingSync(command:NativeRoutingSyncCommand,key:string){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync",{method:"POST",headers:{"idempotency-key":key},body:JSON.stringify(command)});}
+import { companySignInRequest, type CompanySignInChange, type CompanySignInSettings } from "./company-sign-in.ts";
 import { traceCarrierHeaders, withSpan } from "@wasalx/observability";
 import { readBoundedBody, readBoundedJson } from "./bounded-json.ts";
 import type { BillingAccount, BillingInvoice, BillingInvoicePage, BillingOverview } from "../packages/core/src/billing.ts";
@@ -842,6 +843,14 @@ export async function updateWorkspaceSettings(input: Record<string, unknown>) {
   return call<WorkspaceSettings>(await currentPortalSession(), "/v1/settings/workspace", {
     method: "PUT",
     body: JSON.stringify(input),
+  });
+}
+
+export async function companySignIn(change: CompanySignInChange) {
+  const { path, method, body } = companySignInRequest(change);
+  return call<CompanySignInSettings>(await currentPortalSession(), path, {
+    method,
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
 }
 

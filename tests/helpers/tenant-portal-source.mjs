@@ -15,6 +15,7 @@ export const tenantPortalFiles = [
   "app/Reports.tsx",
   "app/AutomationLibrary.tsx",
   "app/AccountPanel.tsx",
+  "app/settings/CompanySignIn.tsx",
   "app/settings/WorkingHours.tsx",
   "app/settings/ReplyTargets.tsx",
   "app/settings/SavedReplies.tsx",

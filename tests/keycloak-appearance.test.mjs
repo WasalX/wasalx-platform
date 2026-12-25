@@ -101,6 +101,8 @@ test('the footer offers recovery only where the password field does, and the two
   const [fields, footer, otp] = await Promise.all(['field.ftl', 'footer.ftl', 'login-otp.ftl'].map(path => readFile(new URL(path, root), 'utf8')));
   assert.match(fields, /<#if forgotPassword><#global wasalxForgotPassword = true><\/#if>/u);
   assert.match(footer, /<#if \.globals\.wasalxForgotPassword\?\?><a href="\$\{url\.loginResetCredentialsUrl\}">/u);
+  // Operators sign in on another realm and have no company sign-in.
+  assert.match(footer, /"login" && realm\.name == "wasalx"><a href="\$\{properties\.wasalxHomeUrl\}\/auth\/company">/u);
   assert.match(otp, /action="\$\{url\.loginAction\}" method="post"/u);
   assert.match(otp, /name="selectedCredentialId"/u);
   assert.match(otp, /@field\.input name="otp"[^\n]*autocomplete="one-time-code" fieldName="totp"/u);

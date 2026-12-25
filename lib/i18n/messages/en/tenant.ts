@@ -981,26 +981,71 @@ export const englishTenantMessages = {
   "tenant.settings.general.disclosureMessage": "Message",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · If you change the text, each group gets the new one once, with its next case confirmation. Turning a group on does not send it.",
-  "tenant.settings.identity.enforceTitle": "Everyone must use it",
-  "tenant.settings.identity.enforceActive":
-    "In use for everyone",
-  "tenant.settings.identity.enforcePending":
-    "Starts after the company sign-in is checked",
+  "companySignIn.intro":
+    "Let people sign in with your company account, such as Microsoft Entra ID or Google Workspace.",
+  "companySignIn.unavailable":
+    "Company sign-in is not set up on this installation yet. Ask WasalX support to turn it on.",
+  "companySignIn.ready": "Ready",
+  "companySignIn.needsDomain": "Needs a domain",
+  "companySignIn.clientId": "Client ID",
+  "companySignIn.clientSecret": "Client secret",
+  "companySignIn.secretSaved": "Saved. Enter a new one to replace it.",
+  "companySignIn.callback": "Callback address for your provider",
+  "companySignIn.copy": "Copy",
+  "companySignIn.copied": "Copied.",
+  "companySignIn.copyFailed": "Copying failed. Select the text instead.",
+  "companySignIn.saved": "Company sign-in saved.",
+  "companySignIn.remove": "Remove company sign-in",
+  "companySignIn.removeConfirm": "Remove it",
+  "companySignIn.keep": "Keep it",
+  "companySignIn.removeDetail":
+    "People go back to their WasalX sign-in. Anyone who joined with a company account needs to reset their password first.",
+  "companySignIn.domainsHelp":
+    "Only people with an address at a verified domain can use company sign-in. Add the DNS record to prove the domain is yours.",
+  "companySignIn.verified": "Verified",
+  "companySignIn.waiting": "Waiting for DNS",
+  "companySignIn.check": "Check",
+  "companySignIn.checkDomain": "Check {domain}",
+  "companySignIn.removeShort": "Remove",
+  "companySignIn.removeDomain": "Remove {domain}",
+  "companySignIn.domainVerified": "Domain verified.",
+  "companySignIn.recordName": "TXT record name",
+  "companySignIn.recordValue": "TXT record value",
+  "companySignIn.addDomain": "Add a domain",
+  "companySignIn.domainPlaceholder": "example.com",
+  "companySignIn.add": "Add",
+  "companySignIn.test": "Try it yourself",
+  "companySignIn.testHelp":
+    "You sign in through your company, enter your authenticator code, and come back here.",
+  "companySignIn.testNeedsDomain": "Verify a domain first.",
+  "companySignIn.testPassed": "You are signed in through your company now.",
+  "companySignIn.testAction": "Try company sign-in",
+  "companySignIn.works": "It works",
+  "companySignIn.require": "Require it for company addresses",
+  "companySignIn.requireHelp":
+    "People at your verified domains can no longer use a WasalX password here. Owners still can, in case your provider stops working.",
+  "companySignIn.requireNeedsTest":
+    "Try company sign-in yourself first, so nobody is locked out.",
+  "companySignIn.error.address":
+    "We could not read the sign-in settings at this address. Use the HTTPS address your provider calls the issuer. It must belong to your company alone.",
+  "companySignIn.error.secret": "Enter the client secret.",
+  "companySignIn.error.fields":
+    "Enter a name, a client ID and a client secret.",
+  "companySignIn.error.notTested":
+    "Sign in through your company once before you require it.",
+  "companySignIn.error.domain": "Enter a domain such as example.com.",
+  "companySignIn.error.domainLimit": "You can add up to 20 domains.",
+  "companySignIn.error.notProved":
+    "The DNS record is not visible yet. New records can take up to an hour.",
+  "companySignIn.error.domainTaken":
+    "Another workspace already uses this domain.",
+  "companySignIn.error.reauthenticate":
+    "Confirm it is you, then make the change again.",
   "tenant.settings.identity.provider": "Provider",
   "tenant.settings.identity.providerPlaceholder": "e.g. Microsoft Entra ID",
   "tenant.settings.identity.issuer": "Address",
   "tenant.settings.identity.issuerPlaceholder": "https://identity.example.com",
   "tenant.settings.identity.domains": "Email domains",
-  "tenant.settings.identity.domainsPlaceholder":
-    "example.com, operations.example.com",
-  "tenant.settings.identity.domainsHelp":
-    "Separate with commas. Never enter passwords or keys here.",
-  "tenant.settings.security.activeTitle": "In use",
-  "tenant.settings.security.pendingTitle":
-    "Not in use yet",
-  "tenant.settings.security.verified": "Last checked",
-  "tenant.settings.security.pendingBody":
-    "These rules start after they are checked.",
   "tenant.settings.security.mfaRoles": "Required for",
   "tenant.settings.security.sessionTimeout":
     "Sign out after",
@@ -1015,8 +1060,6 @@ export const englishTenantMessages = {
   "tenant.settings.validation.accent": "Choose a color.",
   "tenant.settings.validation.disclosure":
     "Write the group notice.",
-  "tenant.settings.validation.sso":
-    "Add the provider, address and email domains before everyone must use it.",
   "tenant.settings.validation.ownerMfa":
     "Two-step sign-in stays on for owners.",
   "tenant.settings.validation.session":

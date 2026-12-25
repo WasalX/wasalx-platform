@@ -738,6 +738,9 @@ test("operator service fails closed without the real driver and parses pinned de
     }),
     spec,
   );
+  const invitedOwner = { email: spec.owner.email, displayName: spec.owner.displayName };
+  assert.deepEqual(parseSpec({ ...spec.tenant, owner: invitedOwner, deployment: spec.deployment }).owner, invitedOwner);
+  assert.throws(() => parseSpec({ ...spec.tenant, owner: { ...spec.owner, oidcSubject: "" }, deployment: spec.deployment }), /Owner OIDC subject/);
   assert.throws(
     () => parseSpec({ ...spec.tenant, owner: spec.owner, deployment: { ...spec.deployment, zammadVersion: "latest" } }),
     /pinned semantic Zammad version/,
@@ -781,6 +784,31 @@ test("create snapshots the server release once and replays without consulting a 
     assert.equal(created.requestSha256, requestHash({ action: "CREATE", spec }));
     assert.equal("release" in spec.deployment, false);
     assert.equal(kicks, 1);
+    const invitedSpec = { ...spec, owner: { email: spec.owner.email, displayName: spec.owner.displayName } };
+    const envelope = { tokenHash: "a".repeat(64), ciphertext: Buffer.alloc(128), keyVersion: "v1" };
+    const inviting = (accounts) => new TenantProvisioningService(
+      store({
+        replayCreate: async () => null,
+        create: async (input) => { created = input; return { tenant_id: tenantId, duplicate: false }; },
+      }),
+      { isConfigured: () => true },
+      { isOperational: () => true, kick: () => {} },
+      accounts,
+      { issue: () => envelope },
+    );
+    await inviting({ enabled: true, reserve: async (...owner) => {
+      assert.deepEqual(owner, [spec.owner.email, spec.owner.displayName]);
+      return "reserved-subject";
+    } }).create(invitedSpec, { ...operator, idempotencyKey: "create-invited-owner" });
+    assert.equal(created.ownerInvitation, envelope);
+    assert.equal(created.spec.owner.oidcSubject, "reserved-subject");
+    assert.equal(created.requestSha256, requestHash({ action: "CREATE", spec: invitedSpec }));
+    created = undefined;
+    await assert.rejects(
+      () => inviting({ enabled: false }).create(invitedSpec, operator),
+      (error) => error?.getStatus?.() === 422 && error.getResponse().code === "OWNER_ID_REQUIRED",
+    );
+    assert.equal(created, undefined);
     await assert.rejects(
       () => service.create(
         { ...spec, deployment: { ...spec.deployment, zammadVersion: "7.0.2" } },

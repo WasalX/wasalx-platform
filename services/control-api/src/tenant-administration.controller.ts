@@ -53,10 +53,6 @@ type WorkspaceInput = {
   defaultTheme?: string;
   groupDisclosureEnabled?: boolean;
   groupDisclosureMessage?: string;
-  ssoEnforcementRequested?: boolean;
-  ssoProviderName?: string | null;
-  ssoIssuer?: string | null;
-  ssoEmailDomains?: string[];
   mfaRequiredRoles?: string[];
   sessionTimeoutMinutes?: number;
   privilegedReauthMinutes?: number;
@@ -109,7 +105,6 @@ export class TenantAdministrationController {
       request.principal.tenantId,
       `SELECT t.id,t.name,t.slug,t.state,s.accent_color,s.default_theme,
               s.group_disclosure_enabled,s.group_disclosure_message,
-              s.sso_enforcement_state,s.sso_provider_name,s.sso_issuer,s.sso_email_domains,
               s.mfa_required_roles,s.session_timeout_minutes,
               s.privileged_reauth_minutes,s.support_access_requires_approval,
               s.security_policy_state,s.policy_verified_at,
@@ -135,7 +130,6 @@ export class TenantAdministrationController {
         const previous = (await client.query<Record<string, unknown>>(
           `SELECT t.name,t.slug,s.accent_color,s.default_theme,
                   s.group_disclosure_enabled,s.group_disclosure_message,
-                  s.sso_enforcement_state,s.sso_provider_name,s.sso_issuer,s.sso_email_domains,
                   s.mfa_required_roles,s.session_timeout_minutes,
                   s.privileged_reauth_minutes,s.support_access_requires_approval,
                   s.security_policy_state,s.policy_verified_at,
@@ -160,10 +154,11 @@ export class TenantAdministrationController {
             input.defaultTheme,
             input.groupDisclosureEnabled,
             input.groupDisclosureMessage,
-            input.ssoEnforcementRequested,
-            input.ssoProviderName,
-            input.ssoIssuer,
-            input.ssoEmailDomains,
+            // Company sign-in has its own tables and endpoints now.
+            false,
+            null,
+            null,
+            [],
             input.mfaRequiredRoles,
             input.sessionTimeoutMinutes,
             input.privilegedReauthMinutes,
@@ -670,11 +665,7 @@ export class TenantAdministrationController {
 /** Branding saves stay a single step; anything that changes how people sign in or re-verify does not. */
 function changesSecurityPolicy(previous: Record<string, unknown>, input: ReturnType<typeof validateWorkspace>) {
   const roles = (value: unknown) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
-  return input.ssoEnforcementRequested !== (previous.sso_enforcement_state !== "DISABLED")
-    || input.ssoProviderName !== previous.sso_provider_name
-    || input.ssoIssuer !== previous.sso_issuer
-    || roles(input.ssoEmailDomains) !== roles(previous.sso_email_domains)
-    || roles(input.mfaRequiredRoles) !== roles(previous.mfa_required_roles)
+  return roles(input.mfaRequiredRoles) !== roles(previous.mfa_required_roles)
     || input.sessionTimeoutMinutes !== Number(previous.session_timeout_minutes)
     || input.privilegedReauthMinutes !== Number(previous.privileged_reauth_minutes)
     || input.supportAccessRequiresApproval !== previous.support_access_requires_approval;
@@ -693,19 +684,12 @@ function validateWorkspace(body: WorkspaceInput) {
   if (!THEMES.has(defaultTheme)) throw new BadRequestException("Default theme is invalid");
   if (typeof body.groupDisclosureEnabled !== "boolean") throw new BadRequestException("Group disclosure setting is required");
   const groupDisclosureMessage = cleanRequired(body.groupDisclosureMessage, 1, 500, "Group disclosure message", true);
-  if (typeof body.ssoEnforcementRequested !== "boolean") throw new BadRequestException("SSO enforcement request setting is required");
-  const ssoProviderName = cleanOptional(body.ssoProviderName, 100, "Identity provider name");
-  const ssoIssuer = validateIssuer(body.ssoIssuer);
-  const ssoEmailDomains = validateDomains(body.ssoEmailDomains);
-  if (body.ssoEnforcementRequested && (!ssoProviderName || !ssoIssuer || !ssoEmailDomains.length)) {
-    throw new BadRequestException("An SSO enforcement request requires a provider name, HTTPS issuer, and verified email domain");
-  }
   const mfaRequiredRoles = validateMfaRoles(body.mfaRequiredRoles);
   if(body.supportAccessRequiresApproval!==true)throw new BadRequestException("Support access always requires workspace approval");
   return {
     expectedVersion,name,slug,accentColor,defaultTheme,
     groupDisclosureEnabled: body.groupDisclosureEnabled,groupDisclosureMessage,
-    ssoEnforcementRequested: body.ssoEnforcementRequested,ssoProviderName,ssoIssuer,ssoEmailDomains,mfaRequiredRoles,
+    mfaRequiredRoles,
     sessionTimeoutMinutes: integerRange(body.sessionTimeoutMinutes, 15, 1440, "Session timeout"),
     privilegedReauthMinutes: integerRange(body.privilegedReauthMinutes, 5, 120, "Privileged reauthentication window"),
     supportAccessRequiresApproval: true,
@@ -847,39 +831,12 @@ function validateMfaRoles(value: string[] | undefined) {
   return roles;
 }
 
-function validateDomains(value: string[] | undefined) {
-  if (!Array.isArray(value) || value.length > 20) throw new BadRequestException("SSO email domains are invalid");
-  return [...new Set(value.map((domain) => {
-    const normalized = String(domain).trim().toLowerCase();
-    if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u.test(normalized)) {
-      throw new BadRequestException(`Invalid SSO email domain: ${normalized || "empty value"}`);
-    }
-    return normalized;
-  }))];
-}
-
-function validateIssuer(value: string | null | undefined) {
-  const normalized = cleanOptional(value, 500, "SSO issuer");
-  if (!normalized) return null;
-  let url: URL;
-  try { url = new URL(normalized); } catch { throw new BadRequestException("SSO issuer must be a valid HTTPS URL"); }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-    throw new BadRequestException("SSO issuer must be an HTTPS URL without credentials, query, or fragment");
-  }
-  return url.toString().replace(/\/$/u, "");
-}
-
 function cleanRequired(value: unknown, minimum: number, maximum: number, label: string, allowNewline = false) {
   const normalized = String(value ?? "").trim();
   if (normalized.length < minimum || normalized.length > maximum || hasControlCharacters(normalized, allowNewline)) {
     throw new BadRequestException(`${label} must be between ${minimum} and ${maximum} characters`);
   }
   return normalized;
-}
-
-function cleanOptional(value: unknown, maximum: number, label: string) {
-  if (value === undefined || value === null || String(value).trim() === "") return null;
-  return cleanRequired(value, 1, maximum, label);
 }
 
 function positiveInteger(value: unknown, label: string) { return integerRange(value, 1, Number.MAX_SAFE_INTEGER, label); }

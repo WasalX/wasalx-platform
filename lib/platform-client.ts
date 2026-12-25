@@ -14,11 +14,7 @@ export async function platformRequest<T>(operator: PlatformOperator, path: strin
     ...(options.body===undefined?{}:{"content-type":"application/json","x-wasalx-platform-csrf":operator.csrfToken}),
     ...(options.idempotencyKey?{"idempotency-key":options.idempotencyKey}:{})},
     body:options.body===undefined?undefined:JSON.stringify(options.body),cache:"no-store",signal:options.signal});
-  if (!response.ok && response.status !== 401) {
-    const detail = await response.json().catch(() => null) as { code?: unknown } | null;
-    throw Object.assign(new Error("platform_request_failed"), { status: response.status, code: typeof detail?.code === "string" ? detail.code : undefined });
-  }
-  assertPlatformResponse(response);
+  await assertPlatformResponse(response);
   if (options.response === "empty") {
     if (response.status !== 204) throw new Error("platform_invalid_response");
     return;
@@ -31,20 +27,25 @@ export async function platformBinaryRequest(operator:{csrfToken:string},path:str
   const response=await fetch(`/api/platform-console/${path}`,{method:options.method??"GET",headers:{
     ...(options.body===undefined?{}:{"content-type":options.mimeType??"application/octet-stream","x-wasalx-platform-csrf":operator.csrfToken})},
     body:options.body,cache:"no-store",redirect:"error",signal:options.signal});
-  assertPlatformResponse(response);
+  await assertPlatformResponse(response);
   return response;
 }
 
 export async function platformDownload(path: string) {
   const response = await fetch(`/api/platform-console/${path}`, { cache: "no-store", redirect: "error" });
-  assertPlatformResponse(response);
+  await assertPlatformResponse(response);
   return response.blob();
 }
 
-function assertPlatformResponse(response:Response){
+async function assertPlatformResponse(response:Response){
   if(response.status===401){const returnTo=`${window.location.pathname}${window.location.search}${window.location.hash}`;window.location.assign(`/platform/auth/login?return_to=${encodeURIComponent(returnTo)}`);}
-  if(!response.ok)throw Object.assign(new Error("platform_request_failed"),{status:response.status});
+  if(!response.ok){
+    const body=await response.json().catch(()=>null) as {code?:unknown}|null;
+    throw Object.assign(new Error("platform_request_failed"),{status:response.status,code:typeof body?.code==="string"?body.code:undefined});
+  }
 }
+
+export function platformFailureCode(failure:unknown){return failure&&typeof failure==="object"&&"code" in failure?failure.code:undefined;}
 
 /** The HTTP status of a refused platform request; undefined when no answer arrived. */
 export function platformFailureStatus(failure:unknown){

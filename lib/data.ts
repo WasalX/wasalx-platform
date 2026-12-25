@@ -544,6 +544,12 @@ export async function updateWorkspaceSettings(input:Record<string,unknown>,actor
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
 }
 
+export async function companySignIn(change:import("./company-sign-in").CompanySignInChange){
+  if(fixtureMode)return(await fixture()).companySignIn(change);
+  if(controlPlaneMode)return(await controlPlane()).companySignIn(change);
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
 /** Null where alerts are not stored: the preview workspace and the private demo. */
 export async function getNotifications(cursor:string|null){
   return controlPlaneMode?(await controlPlane()).getNotifications(cursor):null;

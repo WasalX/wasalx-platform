@@ -234,5 +234,8 @@
   {"file": "0233_billing.sql", "sha256": "01a34c8f382b12ba184fbb58f2b7c6aa5b58a376a86667db8cbf27936b0f0d51", "destructive": false},
   {"file": "0234_audit_filters_and_platform_log.sql", "sha256": "a4ec245e4c2fc8abbdf8ff879f0180f0d7ed4cff6f214317d9f4c4b18c37c271", "destructive": false},
   {"file": "0235_audit_filter_indexes.sql", "sha256": "198f29eb657d5e6807ea9780c58f6130a244d71ff2ab269e556c24fd842ffaac", "destructive": false},
-  {"file": "0236_notifications.sql", "sha256": "f203128831e41898ac43cbc1d7315a033bafda9e84c8ab9f8043be645223a44c", "destructive": false}
+  {"file": "0236_notifications.sql", "sha256": "f203128831e41898ac43cbc1d7315a033bafda9e84c8ab9f8043be645223a44c", "destructive": false},
+  {"file": "0237_invitation_account_setup.sql", "sha256": "3296bd19d3351de5de6c5d0040a0a4198ba70c581eb988e0670e090f77cce268", "destructive": false},
+  {"file": "0238_owner_invitation.sql", "sha256": "517e7fe176f7f5b2d32c82526a28318d6f69cf6283989d09998eca2035dfec75", "destructive": false},
+  {"file": "0239_company_sign_in.sql", "sha256": "119904bb64c295b4b092e13d2eaeb3a31e350c0c6b1d7ef840e6515cee212eef", "destructive": false}
 ]
