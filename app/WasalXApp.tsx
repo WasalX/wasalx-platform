@@ -69,6 +69,7 @@ const Rules = lazy(async () => ({ default: (await import("./Rules")).Rules }));
 const Deliveries = lazy(async () => ({ default: (await import("./Deliveries")).Deliveries }));
 const Audit = lazy(async () => ({ default: (await import("./Audit")).Audit }));
 const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).TeamAccess }));
+const Billing = lazy(async () => ({ default: (await import("./Billing")).Billing }));
 const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
 const Reports = lazy(async () => ({ default: (await import("./Reports")).Reports }));
 const AutomationLibrary = lazy(async () => ({ default: (await import("./AutomationLibrary")).AutomationLibrary }));
@@ -112,6 +113,7 @@ const NAV = [
   ["routing", "shell.view.routing", "route"],
   ["plugins", "shell.view.plugins", "plugin"],
   ["team", "shell.settings.people", "user"],
+  ["billing", "shell.settings.billing", "money"],
   ["support", "shell.settings.support", "support"],
   ["audit", "shell.settings.audit", "list"],
   ["settings", "shell.place.settings", "sliders"],
@@ -297,6 +299,7 @@ function TenantWasalXApp({
   const canWriteSettings = !isPrivateDemo && can(role, "settings:write");
   const canReadTeam = !isPrivateDemo && can(role, "team:read");
   const canManageTeam = can(role, "team:write");
+  const canReadBilling = !isPrivateDemo && can(role, "billing:read");
   const canReadSupport = !isPrivateDemo && can(role, "support:read");
   const canApproveSupport = can(role, "support:approve");
   const visibleNavigation = NAV.filter(([id]) => canAccessTenantView(id, role, isPrivateDemo));
@@ -1362,6 +1365,15 @@ function TenantWasalXApp({
                   <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} onCountChange={reportSupportTeamCount} />
                 </Suspense> : null}
               />
+              </WorkspaceView>
+            )}
+            {view === "billing" && canReadBilling && (
+              <WorkspaceView view={view}>
+                <Billing
+                  canExport={can(role, "billing:export")}
+                  canManage={can(role, "billing:write")}
+                  mutationHeaders={mutationHeaders}
+                />
               </WorkspaceView>
             )}
             {view === "support" && canReadSupport && (

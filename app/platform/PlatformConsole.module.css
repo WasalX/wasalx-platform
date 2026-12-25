@@ -49,7 +49,7 @@
 .secondaryButton.dangerAction { color: var(--wx-color-danger); }
 .feedback { margin-bottom: var(--wx-space-4); border-radius: var(--wx-radius-panel); background: var(--wx-hue-violet-soft); padding: var(--wx-space-3) var(--wx-space-4); color: var(--wx-hue-violet-text); font-size: var(--wx-font-size-3); }
 .metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-block-end: var(--wx-space-4); border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-panel); background: var(--wx-color-surface); }
-.stack .metrics { margin-block-end: 0; }
+.stack :is(.metrics,.feedback) { margin-block-end: 0; }
 .metrics article { display: flex; min-width: 0; flex-direction: column; gap: var(--wx-space-2); padding: var(--wx-space-4); }
 .metrics article>span { color: var(--wx-color-text-muted); font-size: var(--wx-font-size-3); }
 .metrics article>strong { font-size: var(--wx-font-size-6); font-weight: var(--wx-weight-semibold); line-height: var(--wx-line-height-compact); overflow-wrap: anywhere; }

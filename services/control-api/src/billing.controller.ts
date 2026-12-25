@@ -1,0 +1,448 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  Headers,
+  HttpException,
+  NotFoundException,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+  ServiceUnavailableException,
+  UseGuards,
+} from "@nestjs/common";
+import type { FastifyReply } from "fastify";
+import type { PoolClient } from "pg";
+import {
+  BILLING_INVOICE_STATES,
+  billingId,
+  parseBillingCancellation,
+  parseBillingOperatorCancellation,
+  parseBillingPayment,
+  parseBillingPlan,
+  parseBillingPlanChoice,
+  parseBillingProfile,
+  parseBillingSettings,
+  parseBillingSubscription,
+  type BillingAccount,
+  type BillingInvoice,
+  type BillingInvoicePage,
+  type BillingOverview,
+} from "@wasalx/core/billing";
+import { csvCell } from "./audit.controller.js";
+import { appendAudit } from "./audit.js";
+import {
+  BillingRepository,
+  type BillingCommand,
+} from "./billing.repository.js";
+import { DatabaseService } from "./database.service.js";
+import { listLimit } from "./list-pagination.js";
+import { Requires } from "./permission.guard.js";
+import {
+  PlatformOperatorGuard,
+  PlatformOperatorOnly,
+  SkipTenantAuthentication,
+} from "./platform-operator-auth.js";
+import { requirePrivilegedAuthentication } from "./privileged-auth.js";
+import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
+import type { AuthenticatedRequest } from "./types.js";
+
+const EXPORT_LIMIT = 1000;
+
+@Controller("v1/billing")
+export class BillingController {
+  constructor(private readonly database: DatabaseService) {}
+
+  @Get()
+  @Requires("billing:read")
+  overview(@Req() request: AuthenticatedRequest) {
+    return this.run(request, (client) =>
+      one<BillingOverview>(client, "SELECT app.billing_overview() AS result"),
+    );
+  }
+
+  @Get("invoices")
+  @Requires("billing:read")
+  invoices(
+    @Req() request: AuthenticatedRequest,
+    @Query("cursor") cursor?: string,
+    @Query("limit") limit?: string,
+  ) {
+    const page = [
+      cursor === undefined ? null : parsed(() => billingId(cursor)),
+      listLimit(limit),
+    ];
+    return this.run(request, (client) =>
+      one<BillingInvoicePage>(
+        client,
+        "SELECT app.tenant_billing_invoices($1,$2) AS result",
+        page,
+      ),
+    );
+  }
+
+  @Get("invoices/export")
+  @Requires("billing:export")
+  async export(
+    @Req() request: AuthenticatedRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const csv = await this.run(request, async (client) => {
+      const page = await one<BillingInvoicePage>(
+        client,
+        "SELECT app.tenant_billing_invoices(NULL,$1) AS result",
+        [EXPORT_LIMIT],
+      );
+      await appendAudit(client, request.principal, {
+        action: "billing.invoices_exported",
+        targetType: "billing_invoice",
+        targetId: "all",
+        requestId: String(request.id),
+        newValue: { count: page.invoices.length },
+      });
+      return billingInvoiceCsv(page.invoices);
+    });
+    reply
+      .header("cache-control", "private, no-store")
+      .header("content-type", "text/csv; charset=utf-8")
+      .header("x-content-type-options", "nosniff")
+      .header(
+        "content-disposition",
+        'attachment; filename="wasalx-invoices.csv"',
+      )
+      .send(csv);
+  }
+
+  @Post("plan")
+  @Requires("billing:write")
+  choosePlan(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    const input = parsed(() => parseBillingPlanChoice(body));
+    return this.change(
+      request,
+      "changing the plan",
+      "billing.plan_changed",
+      { plan_version_id: input.planVersionId },
+      (client) =>
+        one<BillingAccount>(
+          client,
+          "SELECT app.choose_billing_plan($1,$2) AS result",
+          [input.planVersionId, input.expectedRevision],
+        ),
+    );
+  }
+
+  @Post("cancellation")
+  @Requires("billing:write")
+  cancel(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    const input = parsed(() => parseBillingCancellation(body));
+    return this.change(
+      request,
+      "cancelling the plan",
+      "billing.subscription_cancelled",
+      { when: "RENEWAL" },
+      (client) =>
+        one<BillingAccount>(
+          client,
+          "SELECT app.cancel_billing_plan($1) AS result",
+          [input.expectedRevision],
+        ),
+    );
+  }
+
+  @Put("profile")
+  @Requires("billing:write")
+  saveProfile(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    const input = parsed(() => parseBillingProfile(body));
+    // The details are personal data, so the audit says only that they changed.
+    return this.change(
+      request,
+      "changing billing details",
+      "billing.details_updated",
+      {},
+      (client) =>
+        one<BillingAccount>(
+          client,
+          "SELECT app.save_billing_profile($1::jsonb) AS result",
+          [JSON.stringify(input)],
+        ),
+    );
+  }
+
+  private change(
+    request: AuthenticatedRequest,
+    label: string,
+    action: string,
+    newValue: Record<string, unknown>,
+    write: (client: PoolClient) => Promise<BillingAccount>,
+  ) {
+    return this.run(request, async (client) => {
+      await requirePrivilegedAuthentication(client, request.principal, label);
+      const result = await write(client);
+      await appendAudit(client, request.principal, {
+        action,
+        targetType: "tenant_subscription",
+        targetId: request.principal.tenantId,
+        requestId: String(request.id),
+        newValue,
+      });
+      return result;
+    });
+  }
+
+  private async run<T>(
+    request: AuthenticatedRequest,
+    operation: (client: PoolClient) => Promise<T>,
+  ) {
+    try {
+      return await this.database.withTenant(
+        request.principal.tenantId,
+        operation,
+      );
+    } catch (error) {
+      throw billingError(error);
+    }
+  }
+}
+
+@Controller("platform/v1/billing")
+@SkipTenantAuthentication()
+@PlatformOperatorOnly()
+@UseGuards(PlatformOperatorGuard)
+export class PlatformBillingController {
+  constructor(private readonly billing: BillingRepository) {}
+
+  @Get("catalog")
+  catalog() {
+    return this.run(() => this.billing.catalog());
+  }
+
+  @Get("invoices")
+  invoices(
+    @Req() request: PlatformOperatorRequest,
+    @Query("tenantId") tenant?: string,
+    @Query("state") state?: string,
+    @Query("cursor") cursor?: string,
+    @Query("limit") limit?: string,
+  ) {
+    if (
+      state !== undefined &&
+      !BILLING_INVOICE_STATES.some((known) => known === state)
+    )
+      throw new BadRequestException("The invoice state is invalid");
+    const id = (value?: string) =>
+      value === undefined ? null : parsed(() => billingId(value));
+    const filter = {
+      tenantId: id(tenant),
+      state: state ?? null,
+      cursor: id(cursor),
+      limit: listLimit(limit),
+    };
+    return this.run(() => this.billing.invoices(filter, actor(request)));
+  }
+
+  @Get("tenants/:tenantId")
+  tenant(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+  ) {
+    const id = parsed(() => billingId(tenantId));
+    return this.run(() => this.billing.tenant(id, actor(request)));
+  }
+
+  @Post("plans")
+  savePlan(
+    @Req() request: PlatformOperatorRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Body() body: unknown,
+  ) {
+    return this.command(request, key, "SAVE_PLAN", null, () =>
+      parseBillingPlan(body),
+    );
+  }
+
+  @Post("settings")
+  saveSettings(
+    @Req() request: PlatformOperatorRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Body() body: unknown,
+  ) {
+    return this.command(request, key, "SAVE_SETTINGS", null, () =>
+      parseBillingSettings(body),
+    );
+  }
+
+  @Post("tenants/:tenantId/subscription")
+  setSubscription(
+    @Req() request: PlatformOperatorRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Param("tenantId") tenantId: string,
+    @Body() body: unknown,
+  ) {
+    return this.command(request, key, "SET_SUBSCRIPTION", tenantId, () =>
+      parseBillingSubscription(body),
+    );
+  }
+
+  @Post("tenants/:tenantId/cancellation")
+  cancel(
+    @Req() request: PlatformOperatorRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Param("tenantId") tenantId: string,
+    @Body() body: unknown,
+  ) {
+    return this.command(request, key, "CANCEL_SUBSCRIPTION", tenantId, () =>
+      parseBillingOperatorCancellation(body),
+    );
+  }
+
+  @Post("tenants/:tenantId/invoices/:invoiceId/payments")
+  recordPayment(
+    @Req() request: PlatformOperatorRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Param("tenantId") tenantId: string,
+    @Param("invoiceId") invoiceId: string,
+    @Body() body: unknown,
+  ) {
+    return this.command(request, key, "RECORD_PAYMENT", tenantId, () => ({
+      invoiceId: billingId(invoiceId),
+      ...parseBillingPayment(body),
+    }));
+  }
+
+  @Post("tenants/:tenantId/invoices/:invoiceId/void")
+  voidInvoice(
+    @Req() request: PlatformOperatorRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Param("tenantId") tenantId: string,
+    @Param("invoiceId") invoiceId: string,
+    @Body() body: unknown,
+  ) {
+    return this.command(request, key, "VOID_INVOICE", tenantId, () => ({
+      invoiceId: billingId(invoiceId),
+      ...parseBillingCancellation(body),
+    }));
+  }
+
+  private command(
+    request: PlatformOperatorRequest,
+    key: string | undefined,
+    action: BillingCommand["action"],
+    tenantId: string | null,
+    parse: () => Record<string, unknown>,
+  ) {
+    if (
+      !key ||
+      key.length > 255 ||
+      key.trim() !== key ||
+      /[\p{Cc}\p{Cf}]/u.test(key)
+    )
+      throw new BadRequestException("A valid idempotency key is required");
+    const command = parsed(() => ({
+      action,
+      tenantId: tenantId === null ? null : billingId(tenantId),
+      input: parse(),
+      idempotencyKey: key,
+    }));
+    return this.run(() => this.billing.command(command, actor(request)));
+  }
+
+  private async run<T>(operation: () => Promise<T>) {
+    if (!this.billing.isConfigured())
+      throw new ServiceUnavailableException(
+        "Platform operations are unavailable",
+      );
+    try {
+      return await operation();
+    } catch (error) {
+      throw billingError(error);
+    }
+  }
+}
+
+export function billingInvoiceCsv(invoices: BillingInvoice[]) {
+  const money = (minor: number) =>
+    `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;
+  const rows = [
+    [
+      "number",
+      "state",
+      "plan",
+      "currency",
+      "subtotal",
+      "tax",
+      "total",
+      "paid",
+      "period_start",
+      "period_end",
+      "issued_at",
+      "due_at",
+    ],
+    ...invoices.map((invoice) => [
+      invoice.number,
+      invoice.state,
+      invoice.planNameEn,
+      invoice.currency,
+      money(invoice.subtotalMinor),
+      money(invoice.taxMinor),
+      money(invoice.totalMinor),
+      money(invoice.paidMinor),
+      invoice.periodStart,
+      invoice.periodEnd,
+      invoice.issuedAt,
+      invoice.dueAt,
+    ]),
+  ];
+  return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+}
+
+const actor = (request: PlatformOperatorRequest) => ({
+  subject: request.platformOperator.subject,
+  requestId: String(request.id),
+});
+
+async function one<T>(client: PoolClient, sql: string, values: unknown[] = []) {
+  const value = (await client.query<{ result: T }>(sql, values)).rows[0]
+    ?.result;
+  if (!value)
+    throw new ServiceUnavailableException("Billing is temporarily unavailable");
+  return value;
+}
+
+function parsed<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch {
+    throw new BadRequestException("The billing request is invalid");
+  }
+}
+
+function billingError(error: unknown) {
+  if (error instanceof HttpException) return error;
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String(error.code)
+      : "";
+  if (["40001", "23505"].includes(code))
+    return new ConflictException("Billing changed; reload before continuing");
+  if (
+    [
+      "22023",
+      "22P02",
+      "22003",
+      "22007",
+      "22008",
+      "23502",
+      "23503",
+      "23514",
+    ].includes(code)
+  )
+    return new BadRequestException("The billing request is invalid");
+  if (code === "P0002")
+    return new NotFoundException("The billing record was not found");
+  return new ServiceUnavailableException("Billing is temporarily unavailable");
+}

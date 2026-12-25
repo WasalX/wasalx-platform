@@ -45,6 +45,7 @@ export const englishPeopleMessages = {
   "people.roles.can.privacy": "Set data rules, export and delete data",
   "people.roles.can.support": "Allow WasalX support to look in",
   "people.roles.can.costs": "Export costs",
+  "people.roles.can.billing": "Change plan and billing details",
   "people.roles.can.audit": "Export the audit log",
   "people.support.none": "No one from WasalX can look in",
   "people.support.earlier": "Earlier",

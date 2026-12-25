@@ -820,6 +820,7 @@ export const englishTenantMessages = {
     "Inspect every public reply and recover failed sends safely.",
   "tenant.description.team":
     "Manage workspace roles, invitations, and access state.",
+  "tenant.description.billing": "The plan, usage, billing details and invoices.",
   "tenant.description.support":
     "Authorize short, audited platform-support sessions without exposing message content.",
   "tenant.description.audit":

@@ -38,6 +38,8 @@ import { englishOperatorMessages } from "./operator.ts";
 import { englishOperatorToolsMessages } from "./operator-tools.ts";
 import { englishQuickRepliesMessages } from "./quick-replies.ts";
 import { englishAccountMessages } from "./account.ts";
+import { englishBillingMessages } from "./billing.ts";
+import { englishOperatorBillingMessages } from "./operator-billing.ts";
 
 export const englishMessages = {
   ...englishCommonMessages,
@@ -80,4 +82,6 @@ export const englishMessages = {
   ...englishOperatorToolsMessages,
   ...englishQuickRepliesMessages,
   ...englishAccountMessages,
+  ...englishBillingMessages,
+  ...englishOperatorBillingMessages,
 } as const;
