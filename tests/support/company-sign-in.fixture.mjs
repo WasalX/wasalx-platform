@@ -194,7 +194,17 @@ export async function assertCompanySignInJourneys(
           // The invitation goes to the company, which vouches for the address, and then to a second step.
           await page.goto(`${origin}/invitations/accept#token=${token}`);
           await companyPassword(page);
-          await page.locator("#mode-manual").click();
+          await page
+            .locator("#mode-manual")
+            .click()
+            .catch(async (error) => {
+              // Name the page without its query, which can carry sign-in codes.
+              const { origin: site, pathname } = new URL(page.url());
+              throw new Error(
+                `No authenticator setup on ${site}${pathname} (${await page.title()})`,
+                { cause: error },
+              );
+            });
           authenticator = await page.locator("#kc-totp-secret-key").innerText();
           await page.locator("#totp").fill(totp(authenticator));
           await page.locator("#saveTOTPBtn").click();
