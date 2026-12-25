@@ -317,8 +317,8 @@ export function registerConnectionListJourneys(
       ).toBeLessThanOrEqual(1);
       await capture(
         "connection-detail",
-        health,
         dialog.locator('[data-number-section="details"] dl'),
+        health,
       );
 
       // QR and pairing are one method choice: the chosen one shows the selected state.
@@ -548,6 +548,11 @@ export function registerConnectionListJourneys(
     for (const theme of ["dark", "light"] as const) {
       if (theme === "light") {
         await setTheme(page, "light");
+        // A phone reloads the list on its way back, so it needs the fixture's refresh again.
+        await page.evaluate(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await expect(heldState).toBeVisible();
       }
       await expect(application).toHaveCSS("color-scheme", theme);
       await expect
@@ -625,6 +630,79 @@ export function registerConnectionListJourneys(
         );
       }
     });
+  });
+
+  test("A group on a number opens its setup, and closing it returns to Channels", async ({
+    page,
+  }) => {
+    const { rows } = await openList(page);
+    await rows
+      .filter({ hasText: returns })
+      .getByRole("button", { name: "Returns approvals", exact: true })
+      .click();
+    const setup = page.getByRole("dialog", {
+      name: "Returns approvals",
+      exact: true,
+    });
+    await expect(setup.getByRole("tab").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(setup).toHaveCount(0);
+    await expect(page).toHaveURL(/view=connections$/u);
+    await expect(rows).toHaveCount(2);
+  });
+
+  test("An official number shows its sections as tabs that follow the arrow keys", async ({
+    page,
+  }) => {
+    const id = "12000000-0000-4000-8000-000000000002";
+    await page.route(`**/api/connections/${id}`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), provider: "META", state: "PAUSED" },
+      });
+    });
+    await page.route(`**/api/connections/${id}/meta/**`, (route) =>
+      route.fulfill({ json: null }),
+    );
+    const { rows } = await openList(page);
+    await rows
+      .getByRole("button", {
+        name: interpolateMessage(messages["tenant.connections.viewNamed"], {
+          name: returns,
+        }),
+        exact: true,
+      })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: messages["tenant.connection.detailsLabel"],
+    });
+    const tab = (name: "overview" | "templates" | "account") =>
+      dialog.getByRole("tab", {
+        name: messages[`number.tab.${name}`],
+        exact: true,
+      });
+    const used = dialog.getByRole("region", {
+      name: messages["number.usedIn"],
+      exact: true,
+    });
+    await expect(tab("overview")).toHaveAttribute("aria-selected", "true");
+    await expect(used).toBeVisible();
+    await tab("overview").focus();
+    await page.keyboard.press(locale === "ar" ? "ArrowLeft" : "ArrowRight");
+    await expect(tab("templates")).toBeFocused();
+    await expect(used).toBeHidden();
+    await page.keyboard.press("End");
+    await expect(tab("account")).toBeFocused();
+    await expect(
+      dialog.locator('[data-number-section="access"] > summary'),
+    ).toBeVisible();
+    // Opening the number again starts from its overview.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("wasalx:number-tab")),
+    ).toBeNull();
   });
 
   test("Channels says so when there are no numbers", async ({ page }) => {

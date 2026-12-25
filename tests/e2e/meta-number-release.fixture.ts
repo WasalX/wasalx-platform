@@ -89,7 +89,9 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
       paddingEnd:Number.parseFloat(style.paddingInlineEnd),
     };
   });
-  expect(Math.min(inlineStart,inlineEnd,blockStart,blockEnd)).toBeGreaterThan(0);
+  // A phone dialog rises from the bottom edge and fills the width; elsewhere it floats inside the window.
+  if(info.project.name==='mobile-390'){expect(blockStart).toBeGreaterThan(0);for(const edge of [inlineStart,inlineEnd,blockEnd])expect(Math.abs(edge)).toBeLessThanOrEqual(1);}
+  else expect(Math.min(inlineStart,inlineEnd,blockStart,blockEnd)).toBeGreaterThan(0);
   expect(inlineStart).toBeGreaterThanOrEqual(paddingStart);
   expect(inlineEnd).toBeGreaterThanOrEqual(paddingEnd);
   expect((await (await axeOnReady(page, 'dialog')).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);

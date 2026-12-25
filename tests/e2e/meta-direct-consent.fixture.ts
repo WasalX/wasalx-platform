@@ -202,15 +202,18 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   await expect(optIn).not.toBeChecked();
   await expect(sync).toBeDisabled();
   expect(syncs).toHaveLength(1);
+  const numberMessages = locale === "ar" ? arabicNumberMessages : englishNumberMessages;
   const latestOperation = details.locator('[aria-labelledby="latest-operation-title"]');
+  await details.getByRole("tab", { name: numberMessages["number.tab.overview"], exact: true }).click();
   await expect(latestOperation.locator(".connection-detail-operation")).toBeVisible();
-  await expect(latestOperation.getByText((locale === "ar" ? arabicNumberMessages : englishNumberMessages)["number.noChanges"], { exact: true })).toHaveCount(0);
+  await expect(latestOperation.getByText(numberMessages["number.noChanges"], { exact: true })).toHaveCount(0);
 
   // Include disabled actions: coarse-pointer minimum sizing must not shrink
   // their actual text outside the button, card or viewport in either locale.
-  const headerButtons = details.locator(".connection-detail-section-head > .button").filter({ visible: true });
-  expect(await headerButtons.count()).toBeGreaterThanOrEqual(2);
-  for (const button of await headerButtons.all()) {
+  const actionButtons = details.getByRole("region", { name: numberMessages["number.connection"], exact: true })
+    .locator(".button").filter({ visible: true });
+  expect(await actionButtons.count()).toBeGreaterThanOrEqual(2);
+  for (const button of await actionButtons.all()) {
     await button.scrollIntoViewIfNeeded();
     const layout = await button.evaluate(element => {
       const range = document.createRange();
@@ -225,8 +228,8 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
         coarse: matchMedia("(any-pointer: coarse)").matches,
       };
     });
-    expect(layout.text.length, layout.label ?? "header action text").toBeGreaterThan(0);
-    expect(layout.overflow, layout.label ?? "header action overflow").toBeLessThanOrEqual(1);
+    expect(layout.text.length, layout.label ?? "action text").toBeGreaterThan(0);
+    expect(layout.overflow, layout.label ?? "action overflow").toBeLessThanOrEqual(1);
     for (const text of layout.text) {
       expect(text.left).toBeGreaterThanOrEqual(layout.button.left - 1);
       expect(text.right).toBeLessThanOrEqual(layout.button.right + 1);
