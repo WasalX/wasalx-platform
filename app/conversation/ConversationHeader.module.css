@@ -2,6 +2,7 @@
   display: flex;
   min-block-size: 4.5rem;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--wx-space-2);
   border-block-end: 1px solid var(--border);
@@ -19,10 +20,11 @@
   scale: -1 1;
 }
 
+/* With large text the buttons move under the name instead of covering it. */
 .identity {
   position: relative;
   display: flex;
-  min-inline-size: 0;
+  min-inline-size: 6rem;
   flex: 1;
   align-items: center;
   gap: var(--wx-space-3);
@@ -102,16 +104,13 @@
 @media (max-width: 760px) {
   .header {
     min-block-size: 4rem;
-    flex-wrap: wrap;
     gap: var(--wx-space-1);
     padding: var(--wx-space-2);
     padding-inline-end: var(--wx-space-3);
   }
 
-  /* With large text the buttons move under the name instead of covering it. */
   .identity {
     min-block-size: 2.75rem;
-    min-inline-size: 6rem;
     gap: var(--wx-space-2);
   }
 

@@ -366,7 +366,8 @@ export function ConversationList({
     if (document.activeElement === document.body)
       list.current
         ?.querySelectorAll<HTMLElement>("[data-conversation]")
-        [from]?.focus();
+        .item(from)
+        ?.focus();
   }, [loadingMore]);
 
   // Back on a phone: the conversation is gone, so focus returns to the row it came from.

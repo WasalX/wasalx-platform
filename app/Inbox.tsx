@@ -895,11 +895,29 @@ export function Inbox({
     }
   };
 
+  // Controls are off while a change saves, which drops the keyboard focus on the page.
+  const focusHeld = useRef<HTMLElement | null>(null);
+  const holdFocus = () => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused !== document.body)
+      focusHeld.current = focused;
+  };
+  useEffect(() => {
+    const control = focusHeld.current;
+    if (busy || !control) return;
+    focusHeld.current = null;
+    if (document.activeElement !== document.body) return;
+    (control.isConnected && !control.matches(":disabled")
+      ? control
+      : heading.current
+    )?.focus({ preventScroll: true });
+  }, [busy]);
   const update = (
     ticket: InboxDetail,
     change: { owner_id?: string; state_id?: string; group_id?: string },
-  ) =>
-    mutate({
+  ) => {
+    holdFocus();
+    return mutate({
       operation: "UPDATE",
       input: {
         ticket_id: ticket.id,
@@ -908,10 +926,12 @@ export function Inbox({
         ...change,
       },
     });
+  };
   const changeTeam = async (teamId: string) => {
     if (!detail || locked || teamId === detail.team_id) return;
     const ticket = detail;
     const generation = access.current.generation;
+    holdFocus();
     setBusy(true);
     setNotice(null);
     let accepted = false;

@@ -135,6 +135,7 @@ if (role === "agent") {
 
   const openConversation = async (page: Page) => {
     const articles = [article("2", "Synthetic question", "Customer")];
+    let current = { ...ticket };
     let olderLeft = true;
     await page.route("**/api/inbox", (route) => {
       const { operation, input } = route.request().postDataJSON();
@@ -154,7 +155,7 @@ if (role === "agent") {
         case "SHOW":
           return route.fulfill({
             json: {
-              ...ticket,
+              ...current,
               can_update: true,
               can_reply: true,
               viewer_id: "12",
@@ -171,6 +172,21 @@ if (role === "agent") {
                 maximum_files: 2,
                 maximum_total_bytes: 2_048,
               },
+            },
+          });
+        case "UPDATE":
+          current = {
+            ...current,
+            ...(input.owner_id
+              ? { owner_id: input.owner_id, owner: "Synthetic agent" }
+              : { closed: true, state: "closed" }),
+            updated_at: "2026-11-25T09:02:00.000Z",
+          };
+          return route.fulfill({
+            json: {
+              state: "APPLIED",
+              ticket_id: ticket.id,
+              operation_id: input.operation_id,
             },
           });
         case "ARTICLES":
@@ -229,6 +245,27 @@ if (role === "agent") {
     await expect(
       page.getByRole("region", { name: t("inbox.history"), exact: true }),
     ).toBeFocused();
+  });
+
+  test("saving an owner or closing a case keeps the keyboard focus", async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "Phones show details apart");
+    await openConversation(page);
+    const owner = page.getByLabel(t("details.owner"), { exact: true });
+    await owner.focus();
+    await owner.selectOption("12");
+    await expect(owner).toHaveValue("12");
+    await expect(owner).toBeEnabled();
+    await expect(owner).toBeFocused();
+    await page
+      .getByRole("complementary", { name: t("details.title"), exact: true })
+      .getByRole("button", { name: t("details.closeCase"), exact: true })
+      .press("Enter");
+    await expect(
+      page.getByText(t("conversation.caseClosed"), { exact: true }),
+    ).toBeVisible();
+    await expect(page.locator(":focus")).toHaveCount(1);
   });
 
   test("the one-key search shortcut can be turned off", async ({ page }) => {
