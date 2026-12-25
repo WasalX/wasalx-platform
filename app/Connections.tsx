@@ -2,28 +2,37 @@
 import { lazy, Suspense, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
+import { PageActions } from "./PageActions";
+import { Card, EmptyNote, IconTile, Tag, type Hue } from "./design-system/kit";
 import { formatNumber } from "../lib/i18n/format.ts";
-import {
-  connectionDisplayState,
-  connectionIsReady,
-} from "../lib/connection-readiness.ts";
+import { pluralCategory } from "../lib/i18n/translate.ts";
+import { channelState, type ChannelTone } from "../lib/channel-state.ts";
 import {
   type RecordRow,
   connectionNotReadyReasonKey,
   isDuplicateIdentityRejection,
   RelativeTime,
-  connectionMethod,
-  statusPresentation,
-  Status,
-  Empty,
   SectionLoading,
-  WideTable,
   Toolbar,
 } from "./tenant-ui";
+import styles from "./Connections.module.css";
 
 const ConnectedDataServices = lazy(async () => ({
   default: (await import("./ClientRouting")).ConnectedDataServices,
 }));
+
+/** Search and the state filter appear only when the numbers no longer fit at a glance. */
+const FILTERS_FROM = 6;
+const HUES: Record<ChannelTone, Hue> = {
+  success: "teal",
+  warning: "amber",
+  danger: "coral",
+  neutral: "gray",
+};
+const isOfficial = (row: RecordRow) =>
+  String(row.provider).toLowerCase() === "meta";
+const stateOf = (row: RecordRow) =>
+  channelState(row, isDuplicateIdentityRejection(row.action_reason));
 
 export function Connections({
   rows,
@@ -42,82 +51,55 @@ export function Connections({
   canConfigure: boolean;
   mutationHeaders: Record<string, string>;
 }) {
-  const { t, locale } = useI18n();
-  const [provider, setProvider] = useState("ALL");
+  const { t } = useI18n();
   const [state, setState] = useState("ALL");
-  const providers = [
-    ...new Set(rows.map((row) => String(row.provider))),
-  ].sort();
-  const states = [...new Set(rows.map(connectionDisplayState))].sort();
+  const filterable = rows.length >= FILTERS_FROM;
+  const states = [...new Set(rows.map((row) => stateOf(row).id))].sort();
   // A filter whose option disappeared after a state change falls back to "All" instead of hiding every row.
-  const activeProvider = providers.includes(provider) ? provider : "ALL";
-  const activeState = states.includes(state) ? state : "ALL";
-  const filtered = rows.filter((row) => {
-    if (activeProvider !== "ALL" && String(row.provider) !== activeProvider)
-      return false;
-    if (activeState !== "ALL" && connectionDisplayState(row) !== activeState)
-      return false;
-    return `${row.name} ${row.phone ?? ""} ${row.provider} ${connectionMethod(row.provider, t)}`
-      .toLowerCase()
-      .includes(query.toLowerCase());
-  });
+  const activeState = filterable && states.includes(state) ? state : "ALL";
+  const search = filterable ? query.trim().toLowerCase() : "";
+  const kind = (row: RecordRow) =>
+    t(isOfficial(row) ? "channels.kind.official" : "channels.kind.phone");
+  const filtered = rows.filter(
+    (row) =>
+      (activeState === "ALL" || stateOf(row).id === activeState) &&
+      `${row.name} ${row.phone ?? ""} ${kind(row)}`
+        .toLowerCase()
+        .includes(search),
+  );
   return (
-    <div className="connections-workspace">
+    <div className={styles.page}>
+      {canConfigure && onConnect ? (
+        <PageActions>
+          <button
+            className="button primary icon-action connect-number-action"
+            type="button"
+            aria-label={t("tenant.connections.connect")}
+            title={t("tenant.connections.connect")}
+            onClick={onConnect}
+          >
+            <MarketingIcon name="plus" />
+            <span className="connect-number-action-label">
+              {t("tenant.connections.connect")}
+            </span>
+          </button>
+        </PageActions>
+      ) : null}
       <section
-        className="panel table-panel connections-panel"
+        className={styles.numbers}
         aria-labelledby="messaging-connections-title"
       >
-        <div className="panel-heading">
-          <div>
-            <h2 id="messaging-connections-title">
-              {t("tenant.connections.messagingTitle")}
-            </h2>
-            <p>{t("tenant.connections.messagingHelp")}</p>
-          </div>
-          {canConfigure && onConnect ? (
-            <button
-              className="button primary icon-action connect-number-action"
-              type="button"
-              aria-label={t("tenant.connections.connect")}
-              title={t("tenant.connections.connect")}
-              onClick={onConnect}
-            >
-              <MarketingIcon name="plus" />
-              <span className="connect-number-action-label">
-                {t("tenant.connections.connect")}
-              </span>
-            </button>
-          ) : null}
-        </div>
-        <Toolbar
-          query={query}
-          setQuery={setQuery}
-          placeholder={t("tenant.connections.search")}
-        >
-          <label className="filter-control">
-            <span className="sr-only">
-              {t("tenant.connections.filterMethod")}
-            </span>
+        <h2 id="messaging-connections-title" className="sr-only">
+          {t("tenant.connections.messagingTitle")}
+        </h2>
+        {filterable ? (
+          <Toolbar
+            query={query}
+            setQuery={setQuery}
+            placeholder={t("tenant.connections.search")}
+          >
             <select
-              className="filter-button"
-              value={activeProvider}
-              onChange={(event) => setProvider(event.target.value)}
-            >
-              <option value="ALL">{t("tenant.connections.allMethods")}</option>
-              {providers.map((value) => (
-                <option key={value} value={value}>
-                  {String(value).toLowerCase() === "meta"
-                    ? t("tenant.connections.officialWhatsApp")
-                    : t("tenant.connections.linkedDevice")}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="filter-control">
-            <span className="sr-only">
-              {t("tenant.connections.filterState")}
-            </span>
-            <select
+              aria-label={t("tenant.connections.filterState")}
               className="filter-button"
               value={activeState}
               onChange={(event) => setState(event.target.value)}
@@ -125,121 +107,31 @@ export function Connections({
               <option value="ALL">{t("tenant.connections.allStates")}</option>
               {states.map((value) => (
                 <option key={value} value={value}>
-                  {t(statusPresentation(value)[0])}
+                  {t(`channels.state.${value}`)}
                 </option>
               ))}
             </select>
-          </label>
-        </Toolbar>
+          </Toolbar>
+        ) : null}
         {filtered.length ? (
-          <WideTable>
-            <table className="stacked-table connection-table">
-              <thead>
-                <tr>
-                  <th>{t("tenant.connections.connection")}</th>
-                  <th>{t("tenant.connections.method")}</th>
-                  <th>{t("tenant.connections.state")}</th>
-                  <th>{t("tenant.connections.groups")}</th>
-                  <th>{t("tenant.connections.lastEvent")}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((row) => (
-                  <tr key={String(row.id)}>
-                    <td>
-                      <div className="cell-main">
-                        <span className="provider-logo" aria-hidden="true">
-                          {Array.from(String(row.name))[0]?.toLocaleUpperCase(
-                            locale,
-                          )}
-                        </span>
-                        <span>
-                          <b>
-                            <bdi>{String(row.name)}</bdi>
-                          </b>
-                          <small
-                            className={row.phone ? "mono" : undefined}
-                            dir={row.phone ? "ltr" : undefined}
-                          >
-                            <bdi>
-                              {row.phone
-                                ? String(row.phone)
-                                : t("tenant.connection.numberPending")}
-                            </bdi>
-                          </small>
-                        </span>
-                      </div>
-                    </td>
-                    <td>
-                      <b>
-                        {String(row.provider).toLowerCase() === "meta"
-                          ? t("tenant.connections.officialWhatsApp")
-                          : t("tenant.connections.linkedDevice")}
-                      </b>
-                      <small>
-                        {String(row.provider).toLowerCase() === "meta"
-                          ? t("tenant.connections.officialConnection")
-                          : t("tenant.connections.linkedAccount")}
-                      </small>
-                    </td>
-                    <td>
-                      {/* A working number that is not ready yet shows its badge and reason in one warning tone. */}
-                      <Status
-                        value={connectionDisplayState(row)}
-                        tone={
-                          connectionDisplayState(row) === "WORKING" &&
-                          !connectionIsReady(row)
-                            ? "warning"
-                            : undefined
-                        }
-                      />
-                      {connectionDisplayState(row) === "WORKING" &&
-                      !connectionIsReady(row) ? (
-                        <small className="warning-text">
-                          {t(connectionNotReadyReasonKey(row))}
-                        </small>
-                      ) : null}
-                      {row.action_reason &&
-                      (row.state !== "PAUSED" ||
-                        isDuplicateIdentityRejection(row.action_reason)) ? (
-                        <small className="danger-text">
-                          {t(
-                            isDuplicateIdentityRejection(row.action_reason)
-                              ? "tenant.connection.guidance.duplicateRemoved.body"
-                              : "tenant.connections.actionRequiredBody",
-                          )}
-                        </small>
-                      ) : null}
-                    </td>
-                    <td data-label={t("tenant.connections.groups")}>
-                      {formatNumber(Number(row.group_count ?? 0), locale)}
-                    </td>
-                    <td data-label={t("tenant.connections.lastEvent")}>
-                      <RelativeTime value={row.last_event_at} pastOnly />
-                    </td>
-                    <td>
-                      <button
-                        className="button small"
-                        data-connection-action={String(row.id)}
-                        onClick={() => open(String(row.id))}
-                        aria-label={t("tenant.connections.viewNamed", {
-                          name: String(row.name),
-                        })}
-                      >
-                        {t("tenant.actions.viewDetails")}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </WideTable>
+          <ul className={styles.list}>
+            {filtered.map((row) => (
+              <NumberCard
+                key={String(row.id)}
+                row={row}
+                kind={kind(row)}
+                canConfigure={canConfigure}
+                open={() => open(String(row.id))}
+              />
+            ))}
+          </ul>
         ) : (
-          <Empty
-            title={t("tenant.connections.emptyTitle")}
-            body={t("tenant.connections.emptyBody")}
-          />
+          <Card as="div">
+            <EmptyNote
+              icon={rows.length ? "search" : "phone"}
+              title={t(rows.length ? "channels.noMatch" : "channels.empty")}
+            />
+          </Card>
         )}
       </section>
       <Suspense fallback={<SectionLoading />}>
@@ -249,5 +141,105 @@ export function Connections({
         />
       </Suspense>
     </div>
+  );
+}
+
+function NumberCard({
+  row,
+  kind,
+  canConfigure,
+  open,
+}: {
+  row: RecordRow;
+  kind: string;
+  canConfigure: boolean;
+  open: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const id = String(row.id);
+  const name = String(row.name);
+  const state = stateOf(row);
+  const action = canConfigure ? state.action : null;
+  const groups = Number(row.group_count ?? 0);
+  const duplicate = isDuplicateIdentityRejection(row.action_reason);
+  const note = duplicate
+    ? t("tenant.connection.guidance.duplicateRemoved.body")
+    : state.id === "notReady"
+      ? t(connectionNotReadyReasonKey(row))
+      : state.action === "reconnect" && !canConfigure
+        ? t("tenant.connections.actionRequiredBody")
+        : null;
+  return (
+    <Card as="li" className={styles.card}>
+      <IconTile filled hue={HUES[state.tone]} icon="phone" />
+      <div className={styles.text}>
+        <button
+          className={styles.name}
+          type="button"
+          data-connection-action={id}
+          aria-label={t("tenant.connections.viewNamed", { name })}
+          onClick={open}
+        >
+          <bdi>{name}</bdi>
+        </button>
+        <p className={styles.meta}>
+          <bdi dir={row.phone ? "ltr" : undefined}>
+            {row.phone
+              ? String(row.phone)
+              : t("tenant.connection.numberPending")}
+          </bdi>
+          {groups > 0 || !isOfficial(row) ? (
+            <span>
+              {t(`channels.groups.${pluralCategory(locale, groups)}`, {
+                count: formatNumber(groups, locale),
+              })}
+            </span>
+          ) : null}
+          <span>
+            {row.last_event_at ? (
+              <>
+                {t("channels.lastActivity")}{" "}
+                <RelativeTime value={row.last_event_at} pastOnly />
+              </>
+            ) : (
+              t("channels.noActivity")
+            )}
+          </span>
+        </p>
+        {note ? (
+          <p className={styles.note} data-tone={state.tone}>
+            {note}
+          </p>
+        ) : null}
+      </div>
+      <div className={styles.end}>
+        <Tag
+          filled
+          hue={HUES[state.tone]}
+          icon={
+            state.tone === "success"
+              ? "check"
+              : state.tone === "neutral"
+                ? undefined
+                : "info"
+          }
+        >
+          {t(`channels.state.${state.id}`)}
+        </Tag>
+        <Tag className={styles.kind} hue={isOfficial(row) ? "sky" : "teal"}>
+          {kind}
+        </Tag>
+        {action ? (
+          <button
+            className="button primary"
+            type="button"
+            aria-label={t(`channels.action.${action}Named`, { name })}
+            onClick={open}
+          >
+            {t(`channels.action.${action}`)}
+          </button>
+        ) : null}
+      </div>
+    </Card>
   );
 }

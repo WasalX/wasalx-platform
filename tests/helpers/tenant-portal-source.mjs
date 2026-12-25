@@ -22,6 +22,8 @@ export const tenantPortalFiles = [
   "app/MessageStatus.tsx",
   "app/dialog-close-guard.tsx",
   "app/Connections.tsx",
+  "app/ConnectNumber.tsx",
+  "app/ConnectPhone.tsx",
   "app/ConnectionDetail.tsx",
   "app/Groups.tsx",
   "app/groups/model.ts",

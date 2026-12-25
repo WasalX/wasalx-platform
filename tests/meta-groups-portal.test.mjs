@@ -132,11 +132,13 @@ test("invite routes return a redacted no-store JSON 500 when the transport throw
 test("connection wizard permits direct Meta with credentials and optional Groups consent", async () => {
   const source = await readTenantPortalSource();
   for (const key of [
-    "tenant.setup.providers.metaMeta",
+    "tenant.setup.providers.metaTitle",
+    "tenant.setup.providers.metaBody",
     "tenant.setup.review.metaTitle",
     "tenant.setup.review.metaBody",
   ]) assert.match(source, new RegExp(key.replaceAll(".", "\\.")));
-  assert.match(englishTenantMessages["tenant.setup.providers.metaMeta"], /Official one-to-one messaging/u);
+  assert.equal(englishTenantMessages["tenant.setup.providers.metaTitle"], "One-to-one with customers");
+  assert.equal(englishTenantMessages["tenant.setup.providers.metaBody"], "Official WhatsApp");
   assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /verifies the number and webhook/u);
   assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /one-to-one messaging/u);
   assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /Official groups remain unavailable unless this number later passes a separate live eligibility check/u);
@@ -150,7 +152,7 @@ test("connection wizard permits direct Meta with credentials and optional Groups
   assert.match(createRoute, /Official Meta connections require the managed service/);
   assert.doesNotMatch(createRoute, /!body\.eligibilityAccepted/);
   assert.match(source, /provider === "waha" && !accepted/);
-  assert.match(source, /eligibilityVersion: provider === "meta" && accepted/);
+  assert.match(source, /eligibilityVersion:\s*provider === "meta" && accepted/);
   assert.match(englishTenantMessages["tenant.setup.review.metaGroupsAccept"], /Optional: enable official Groups/);
   assert.match(createRoute, /eligibilityAccepted/);
   assert.match(createRoute, /phoneNumberId/);

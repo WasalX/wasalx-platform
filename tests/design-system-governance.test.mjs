@@ -1144,11 +1144,11 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   assert.doesNotMatch(metaRoutingCss, /\.section button\s*\{/u, "MetaRouting.module.css excludes .modal-head > button by scoping action buttons to :global(.button)");
 
   // M4: Localized Arabic digits via formatNumber.
-  assert.match(enTenant, /"tenant\.setup\.eyebrow": "CONNECTION SETUP · \{step\}\/\{total\}"/u);
-  assert.match(arTenant, /"tenant\.setup\.eyebrow": "إعداد الاتصال · \{step\}\/\{total\}"/u);
+  assert.match(enTenant, /"tenant\.setup\.eyebrow": "Step \{step\} of \{total\}"/u);
+  assert.match(arTenant, /"tenant\.setup\.eyebrow": "الخطوة \{step\} من \{total\}"/u);
   assert.match(
-    connectionDetail,
-    /t\("tenant\.setup\.eyebrow",\s*\{\s*step:\s*formatNumber\(Math\.min\(step,\s*3\),\s*locale\),\s*total:\s*formatNumber\(3,\s*locale\)\s*\}\)/u,
+    await read("app/ConnectNumber.tsx"),
+    /t\("tenant\.setup\.eyebrow",\s*\{\s*step:\s*formatNumber\(step,\s*locale\),\s*total:\s*formatNumber\(3,\s*locale\),?\s*\}\)/u,
   );
   assert.match(metaPayment, /formatNumber\(index\s*\+\s*1,\s*locale\)/u);
   assert.match(metaPayment, /formatNumber\(tariff\.minorUnits,\s*locale\)/u);
@@ -1181,7 +1181,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   // L1: Disclosure aria-expanded, decorative glyphs aria-hidden, PIN aria-invalid, and explicit button types.
   assert.match(connectionDetail, /<button[^>]*type="button"[^>]*className="text-button connection-detail-advanced-toggle"[^>]*aria-expanded=\{advancedPasskeyOpen\}/su);
   assert.doesNotMatch(connectionDetail, /<span(?![^>]*aria-hidden="true")[^>]*>\s*[!✓]\s*<\/span>/u, "ConnectionDetail decorative alert/status glyphs must set aria-hidden=\"true\"");
-  assert.match(connectionsView, /<span\s+className="provider-logo"\s+aria-hidden="true"\s*>/u);
+  assert.match(connectionsView, /<IconTile\s+filled\s+hue=\{HUES\[state\.tone\]\}\s+icon="phone"\s*\/>/u, "the number tile is the shared decorative tile, hidden from assistive technology");
   assert.match(metaSignup, /id="meta-signup-registration-pin"[^>]*aria-invalid=\{\(Boolean\(pin\) && !pinValid\) \|\| undefined\}/su);
   const readTagEnd = (source, start) => {
     let depth = 0, quote = "";
@@ -1194,6 +1194,9 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   };
   for (const [name, source] of [
     ["app/ConnectionDetail.tsx", connectionDetail],
+    ["app/ConnectNumber.tsx", await read("app/ConnectNumber.tsx")],
+    ["app/ConnectPhone.tsx", await read("app/ConnectPhone.tsx")],
+    ["app/Connections.tsx", connectionsView],
     ["app/MetaLegacyMigration.tsx", metaLegacy],
     ["app/MetaTemplatePreparation.tsx", metaTemplate],
     ["app/MetaSignup.tsx", metaSignup],
@@ -1262,7 +1265,6 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   for (const [file, name, sheet] of [
     ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
     ["app/Groups.tsx", "group-table", "app/globals.css"],
-    ["app/Connections.tsx", "connection-table", "app/globals.css"],
     ["app/TeamAccess.tsx", "team-members-table", "app/TeamAccess.css"],
     ["app/customers/CustomerList.tsx", "routing-table", "app/globals.css"],
     ["app/MetaCostUsage.tsx", "usageTable", "app/MetaCostUsage.module.css"],

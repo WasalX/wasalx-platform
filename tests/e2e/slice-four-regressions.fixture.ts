@@ -53,7 +53,7 @@ export function registerSliceFourRegressionJourneys(
   const canConnect = role === "tenant_admin";
   const connectName = t("tenant.connections.connect");
 
-  // #1341: one contextual Connect number action on Connections, never in the rail.
+  // #1341: one contextual Connect number action beside the Channels title, never in the rail.
   test(`${locale} Connect number lives on Connections for ${role}, not in the rail`, async ({
     page,
   }) => {
@@ -75,7 +75,7 @@ export function registerSliceFourRegressionJourneys(
         includeHidden: true,
       }),
     ).toHaveCount(0);
-    const action = page.locator(".connections-panel").getByRole("button", {
+    const action = page.locator("#page-actions").getByRole("button", {
       name: connectName,
       exact: true,
       includeHidden: true,

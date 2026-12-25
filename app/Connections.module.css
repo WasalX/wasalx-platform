@@ -1,0 +1,115 @@
+.page {
+  display: grid;
+  gap: var(--wx-space-4);
+}
+.numbers {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--wx-space-3);
+}
+.numbers > :global(.toolbar) {
+  flex-wrap: wrap;
+  border: 0;
+  padding: 0;
+}
+.list {
+  display: grid;
+  gap: var(--wx-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+.card:hover {
+  border-color: var(--border-strong);
+}
+.text {
+  display: grid;
+  min-inline-size: 0;
+  flex: 1;
+  justify-items: start;
+  gap: var(--wx-space-1);
+}
+.name {
+  max-inline-size: 100%;
+  min-block-size: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-default);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+/* The name opens the number from anywhere on its card; the action button stays above it. */
+.name::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--wx-radius-panel);
+  content: "";
+}
+.name:focus-visible {
+  outline: none;
+}
+.name:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.meta,
+.note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  line-height: var(--wx-line-height-default);
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--wx-space-4);
+}
+.note[data-tone="warning"] {
+  color: var(--wx-hue-amber-text);
+}
+.note[data-tone="danger"] {
+  color: var(--wx-hue-coral-text);
+}
+.end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+}
+.end > button {
+  position: relative;
+}
+
+@media (max-width: 760px) {
+  .card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .text {
+    flex: 1 1 60%;
+  }
+  .end {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+  .end > button {
+    flex-basis: 100%;
+    min-block-size: var(--wx-control-height-touch);
+  }
+}
+@media (forced-colors: active) {
+  .name:focus-visible::after {
+    outline-color: Highlight;
+  }
+}

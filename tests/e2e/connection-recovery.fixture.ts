@@ -54,15 +54,17 @@ export function registerConnectionRecoveryJourneys(
       document.dispatchEvent(new Event("visibilitychange")),
     );
     await refresh;
-    const row = page.getByRole("row", { name: /Operations line/u });
-    await expect(row).toContainText(t("tenant.status.connecting"));
-    await page
-      .getByRole("combobox", {
+    const row = page
+      .getByRole("listitem")
+      .filter({ hasText: "Operations line" });
+    await expect(row).toContainText(t("channels.state.connecting"));
+    // A handful of numbers needs no filter, so nothing can hide this one.
+    await expect(
+      page.getByRole("combobox", {
         name: t("tenant.connections.filterState"),
         exact: true,
-      })
-      .selectOption("CONNECTING");
-    await expect(row).toBeVisible();
+      }),
+    ).toHaveCount(0);
     if (admin) {
       const { data } = await (await refresh).json();
       const saved = data.connections.find((entry: { name: string }) => entry.name === "Operations line");
@@ -210,15 +212,6 @@ export function registerConnectionRecoveryJourneys(
       .click();
     await dialog.getByLabel(t("tenant.setup.review.accept")).check();
     await dialog
-      .getByRole("button", {
-        name: t("tenant.setup.actions.continue"),
-        exact: true,
-      })
-      .click();
-    await expect(
-      dialog.getByRole("heading", { name: t("tenant.setup.steps.readyTitle") }),
-    ).toBeVisible();
-    await dialog
       .getByRole("button", { name: t("tenant.setup.actions.start") })
       .click();
     await expect(dialog.getByRole("alert")).toContainText(
@@ -229,7 +222,7 @@ export function registerConnectionRecoveryJourneys(
       .getByRole("button", { name: t("tenant.setup.actions.start") })
       .click();
     await expect(
-      dialog.getByRole("heading", { name: t("tenant.setup.steps.startedTitle") }),
+      dialog.getByRole("heading", { name: t("channels.link.title") }),
     ).toBeVisible();
     expect(keys).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/u), keys[0]]);
     await dashboardPending;

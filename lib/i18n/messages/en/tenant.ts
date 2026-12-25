@@ -926,29 +926,17 @@ export const englishTenantMessages = {
   "tenant.preview.body":
     "Live WhatsApp connections, support-case processing, and administrative changes are unavailable here. Sample information does not reflect live operations.",
   "tenant.connections.connect": "Connect number",
-  "tenant.connections.messagingTitle": "Messaging connections",
+  "tenant.connections.messagingTitle": "WhatsApp numbers",
   "tenant.connections.messagingHelp":
     "Manage the numbers that send and receive customer conversations.",
-  "tenant.connections.search": "Search numbers or connection methods",
-  "tenant.connections.filterMethod": "Filter connections by method",
-  "tenant.connections.filterState": "Filter connections by state",
-  "tenant.connections.allMethods": "All methods",
+  "tenant.connections.search": "Search numbers",
+  "tenant.connections.filterState": "Filter by state",
   "tenant.connections.allStates": "All states",
-  "tenant.connections.connection": "Connection",
-  "tenant.connections.method": "Method",
-  "tenant.connections.state": "State",
-  "tenant.connections.groups": "Groups",
-  "tenant.connections.lastEvent": "Last event",
   "tenant.connections.officialWhatsApp": "Official WhatsApp",
   "tenant.connections.linkedDevice": "Linked device",
-  "tenant.connections.officialConnection": "Official connection",
-  "tenant.connections.linkedAccount": "Linked account",
   "tenant.connections.actionRequiredBody":
-    "Administrator review is required before this connection can continue.",
-  "tenant.connections.viewNamed": "View details: {name} connection",
-  "tenant.connections.emptyTitle": "No connections found",
-  "tenant.connections.emptyBody":
-    "Try a different search or connect a new WhatsApp number.",
+    "Ask an administrator to reconnect this number.",
+  "tenant.connections.viewNamed": "{name}, open details",
   "tenant.actions.viewDetails": "View details",
   "tenant.actions.openTeamAccess": "Open Team & access",
   "tenant.actions.retrySameRequest": "Retry same request",
@@ -1213,48 +1201,20 @@ export const englishTenantMessages = {
   "tenant.team.member.stateSuspended": "Suspended",
   "tenant.team.member.remove": "Remove from workspace",
   "tenant.team.member.save": "Save",
-  "tenant.setup.defaultName": "Operations line",
+  "tenant.setup.defaultName": "Main line",
   "tenant.setup.ariaLabel": "Connect a WhatsApp number",
-  "tenant.setup.eyebrow": "CONNECTION SETUP · {step}/{total}",
+  "tenant.setup.eyebrow": "Step {step} of {total}",
   "tenant.setup.steps.chooseTitle": "Connect a WhatsApp number",
-  "tenant.setup.steps.reviewTitle": "Review the connection method",
-  "tenant.setup.steps.readyTitle": "Review and start setup",
-  "tenant.setup.steps.startedTitle": "Connection setup started",
-  "tenant.setup.steps.chooseBody":
-    "Choose the route that fits your operational groups.",
-  "tenant.setup.steps.reviewBody":
-    "Confirm the operational and account-risk boundaries.",
-  "tenant.setup.steps.readyBody":
-    "WasalX will record this connection and begin provider provisioning.",
-  "tenant.setup.steps.startedBody":
-    "The connection request is recorded and waiting for provisioning.",
-  "tenant.setup.providers.linkedTitle": "Existing WhatsApp groups",
-  "tenant.setup.providers.linkedBody":
-    "Connect an existing WhatsApp account as a linked device.",
-  "tenant.setup.providers.linkedMeta":
-    "Available now · best for existing operations",
-  "tenant.setup.providers.metaTitle": "Official WhatsApp API",
-  "tenant.setup.providers.metaBody":
-    "Connect a WhatsApp Business Platform number for one-to-one automation.",
-  "tenant.setup.providers.metaMeta": "Official one-to-one messaging",
-  "tenant.setup.mode.legend": "Connection mode",
-  "tenant.setup.mode.recommendedSelect":
-    "Select the recommended connection mode",
-  "tenant.setup.mode.recommended": "Recommended",
-  "tenant.setup.mode.default": "Default",
-  "tenant.setup.mode.recommendedBody":
-    "Best for new linked-device connections. Choose this unless WasalX support recommends compatibility mode.",
-  "tenant.setup.mode.compatibilitySelect": "Select compatibility mode",
-  "tenant.setup.mode.compatibility": "Compatibility",
-  "tenant.setup.mode.compatibilityMeta": "Compatibility fallback",
-  "tenant.setup.mode.compatibilityBody":
-    "Use only when the recommended mode cannot support this number. WasalX will not switch modes automatically.",
-  "tenant.setup.mode.fixed":
-    "The selected mode is fixed for this connection. WasalX reserves compatible capacity and never changes a live connection automatically. Changing modes requires a new connection.",
-  "tenant.setup.name.label": "Connection name",
-  "tenant.setup.name.placeholder": "e.g. Riyadh operations line",
+  "tenant.setup.steps.reviewTitle": "Check before you start",
+  "tenant.setup.steps.startedTitle": "Setup started",
+  "tenant.setup.providers.linkedTitle": "In WhatsApp groups",
+  "tenant.setup.providers.linkedBody": "Link your phone",
+  "tenant.setup.providers.metaTitle": "One-to-one with customers",
+  "tenant.setup.providers.metaBody": "Official WhatsApp",
+  "tenant.setup.name.label": "Name",
+  "tenant.setup.name.placeholder": "e.g. Main line",
   "tenant.setup.name.help":
-    "Use a name administrators will recognize, up to {max} characters without tabs or line breaks.",
+    "Up to {max} characters, without tabs or line breaks.",
   "tenant.setup.review.linkedTitle": "Linked-device connection",
   "tenant.setup.review.metaTitle": "Official Business Platform connection",
   "tenant.setup.review.linkedBody":
@@ -1276,30 +1236,15 @@ export const englishTenantMessages = {
     "Token is stored directly in the private secret manager",
   "tenant.setup.meta.tokenHelp":
     "WasalX clears this field after each attempt and never writes the token to the application database or browser storage.",
-  "tenant.setup.ready.requestedTitle": "Provisioning requested",
-  "tenant.setup.ready.planTitle": "Review setup",
-  "tenant.setup.ready.metaAccepted":
-    "WasalX accepted the official one-to-one messaging request. Number and webhook verification is in progress. Official groups remain unavailable until this number passes a separate live eligibility check.",
-  "tenant.setup.ready.linkedAccepted":
-    "WasalX accepted the linked-device request. Setup continues securely, and the latest state is available in connection details.",
-  "tenant.setup.ready.next":
-    "Nothing has been submitted yet. Start setup when these details are correct.",
-  "tenant.setup.ready.mode": "Connection mode",
-  "tenant.setup.ready.official": "Official WhatsApp",
-  "tenant.setup.ready.capacity": "Connection capacity",
-  "tenant.setup.ready.capacityValue":
-    "Compatible capacity reserved · no automatic fallback",
-  "tenant.setup.ready.protection": "Request protection",
-  "tenant.setup.ready.protectionValue": "Signed and replay protected",
-  "tenant.setup.ready.status": "Setup status",
+  "tenant.setup.ready.metaAccepted": "WasalX is checking the number with Meta.",
   "tenant.setup.errors.request":
     "The connection request could not be confirmed.",
-  "tenant.setup.errors.title": "Setup request not confirmed",
+  "tenant.setup.errors.title": "Setup is not confirmed",
   "tenant.setup.errors.retry":
-    "Retrying is safe: WasalX will not create the same connection twice.",
+    "You can try again safely. The number will not be added twice.",
   "tenant.setup.errors.reenterToken":
-    "Go back and re-enter the token; WasalX cleared it after the attempt.",
-  "tenant.setup.fieldErrors.nameRequired": "Enter a connection name.",
+    "Enter the token again. It was cleared after the attempt.",
+  "tenant.setup.fieldErrors.nameRequired": "Enter a name.",
   "tenant.setup.fieldErrors.nameInvalid":
     "Enter a name of up to {max} characters without control characters.",
   "tenant.setup.fieldErrors.nameTooLong":
@@ -1324,7 +1269,7 @@ export const englishTenantMessages = {
   "tenant.setup.actions.continue": "Continue",
   "tenant.setup.actions.creating": "Creating…",
   "tenant.setup.actions.start": "Start setup",
-  "tenant.setup.actions.view": "View connection",
+  "tenant.setup.actions.view": "Open number",
   "tenant.privacy.action.cancel": "Cancel",
   "tenant.privacy.action.close": "Close",
   "tenant.privacy.action.createHold": "Add",

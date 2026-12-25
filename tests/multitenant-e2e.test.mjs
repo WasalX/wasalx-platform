@@ -4137,15 +4137,13 @@ async function readPagedConnection(context, origin, locale) {
   try {
     await page.goto(`${origin}/app?view=connections`);
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
-    const catalog = page
-      .getByRole("region", {
-        name: copy["tenant.connections.messagingTitle"],
-        exact: true,
-      })
-      .getByRole("table");
+    const catalog = page.getByRole("region", {
+      name: copy["tenant.connections.messagingTitle"],
+      exact: true,
+    });
     await catalog.getByText(finalConnectionName, { exact: true }).waitFor();
     const names = await catalog
-      .locator("tbody td:first-child b > bdi")
+      .locator("[data-connection-action] > bdi")
       .allTextContents();
     assert.deepEqual(names, [
       "BETA-ONLY-CONNECTION",
@@ -4156,7 +4154,7 @@ async function readPagedConnection(context, origin, locale) {
     ]);
 
     const row = catalog
-      .getByRole("row")
+      .getByRole("listitem")
       .filter({ has: page.getByText(finalConnectionName, { exact: true }) });
     await row
       .getByRole("button", {

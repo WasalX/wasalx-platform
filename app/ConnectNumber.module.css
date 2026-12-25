@@ -1,0 +1,184 @@
+.steps {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-1);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+.steps i {
+  inline-size: var(--wx-space-2);
+  block-size: var(--wx-space-2);
+  border-radius: var(--wx-radius-control);
+  background: var(--border-strong);
+}
+.steps i[data-current] {
+  inline-size: var(--wx-space-6);
+  background: var(--accent);
+}
+.steps span {
+  margin-inline-start: var(--wx-space-1);
+}
+.kinds legend {
+  margin-block-end: var(--wx-space-1);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+.kinds label b {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+.kinds label small {
+  font-size: var(--wx-font-size-2);
+}
+.kindIcon {
+  background: var(--wx-hue-violet-soft);
+  color: var(--wx-hue-violet-text);
+}
+.kindIcon svg,
+.kinds label > i svg {
+  inline-size: 1.1875rem;
+  block-size: 1.1875rem;
+}
+.link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--wx-space-4);
+  padding: var(--wx-space-6) var(--wx-space-4);
+  text-align: center;
+}
+.outcome {
+  display: flex;
+  min-block-size: 10rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wx-space-3);
+}
+.outcome h3 {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-default);
+}
+.outcome p,
+.path {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+.problem {
+  display: flex;
+  inline-size: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-2);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-coral-soft);
+  color: var(--wx-hue-coral-text);
+  padding: var(--wx-space-3);
+  text-align: start;
+}
+.problem p {
+  margin: 0;
+}
+/* The code needs a light field to scan, also in the dark theme. */
+.qr {
+  display: grid;
+  inline-size: min(15rem, 100%);
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  padding: var(--wx-space-4);
+}
+.qr:has(img) {
+  background: var(--wx-color-qr-surface);
+}
+.qr img {
+  inline-size: 100%;
+  block-size: 100%;
+  image-rendering: pixelated;
+}
+.qr span {
+  color: var(--muted);
+}
+.timer {
+  min-block-size: 1lh;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  font-variant-numeric: tabular-nums;
+}
+.switch {
+  min-block-size: var(--wx-control-height);
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--accent);
+  padding-inline: var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+}
+.switch:hover {
+  text-decoration: underline;
+}
+.code {
+  display: flex;
+  inline-size: min(22rem, 100%);
+  flex-direction: column;
+  gap: var(--wx-space-3);
+}
+.code:focus {
+  outline: none;
+}
+.code label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-2);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  text-align: start;
+}
+.code > :global(.button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wx-space-2);
+}
+.code > :global(.button) svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+}
+.tiles {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wx-space-1);
+  font-family: var(--font-mono);
+}
+.tiles > [aria-hidden] {
+  display: grid;
+  min-inline-size: 0;
+  max-inline-size: 2.375rem;
+  flex: 1;
+  block-size: 3.25rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-control);
+  color: var(--accent);
+  font-size: var(--wx-font-size-5);
+  font-weight: var(--wx-weight-semibold);
+}
+.tiles > [data-dash] {
+  max-inline-size: var(--wx-space-3);
+  border: 0;
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  .switch {
+    min-block-size: var(--wx-control-height-touch);
+  }
+}
