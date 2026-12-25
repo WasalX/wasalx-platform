@@ -2,6 +2,7 @@ import { englishAuthMessages } from "./auth.ts";
 import { englishAutomationMessages } from "./automation.ts";
 import { englishCommonMessages } from "./common.ts";
 import { englishCaseMessages } from "./cases.ts";
+import { englishCaseListMessages } from "./case-list.ts";
 import { englishInvitationMessages } from "./invitation.ts";
 import { englishMarketingMessages } from "./marketing.ts";
 import { englishPlatformMessages } from "./platform.ts";
@@ -26,6 +27,7 @@ export const englishMessages = {
   ...englishCommonMessages,
   ...englishAutomationMessages,
   ...englishCaseMessages,
+  ...englishCaseListMessages,
   ...englishAuthMessages,
   ...englishInvitationMessages,
   ...englishMarketingMessages,

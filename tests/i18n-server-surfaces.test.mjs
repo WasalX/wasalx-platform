@@ -205,8 +205,8 @@ test("public marketing and case copy uses customer language in English and Arabi
     copy(arabic, ["marketing.", "cases."]),
     /الحتمي|المستأجر|نسخة ثابتة|سجل التدقيق|النتائج غير المؤكدة|ارتباطات الحالات|أجيال المعرّفات|دورة حياة/u,
   );
-  assert.equal(english["cases.title"], "Linked support cases");
-  assert.equal(arabic["cases.title"], "حالات الدعم المرتبطة");
+  assert.equal(english["cases.dialog.title"], "Start the next case?");
+  assert.equal(arabic["cases.dialog.title"], "بدء الحالة التالية؟");
   assert.equal(english["cases.dialog.confirm"], "End current link");
   assert.equal(arabic["cases.dialog.confirm"], "إنهاء الرابط الحالي");
 });

@@ -599,8 +599,8 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   const arabic = tokens.match(/\[lang="ar"\] \{([^}]+)/u)[1];
   assert.match(arabic, /--wx-font-sans:\s+"Noto Sans Arabic",\s+var\(--font-geist-sans, "Geist Sans"\),\s+ui-sans-serif,\s+system-ui,\s+sans-serif;/u, "Latin text in Arabic pages uses Geist, not the system font");
   const resolved = cases.match(/\.resolved \{([^}]+)\}/u)[1];
-  assert.match(resolved, /color: var\(--success\);/u, "Resolved uses the success tone, as tenant-ui maps it; violet is for interaction only");
-  assert.doesNotMatch(resolved, /accent/u);
+  assert.match(resolved, /background: var\(--wx-hue-gray-soft\);\s*color: var\(--wx-hue-gray-text\);/u, "Closed uses the quiet gray status tag; violet is for interaction only");
+  assert.doesNotMatch(resolved, /accent|violet/u);
   const phone = [...globals.matchAll(/@media\(max-width:760px\)\{(.*)\}/gu)].map((match) => match[1]).join("");
   assert.match(phone, /\.breadcrumb\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}\.breadcrumb>:is\(bdi,span\)\{position:absolute!important;width:1px!important;height:1px!important;[^}]*clip:rect\(0,0,0,0\)!important;/u, "the phone breadcrumb shows only the current page on one line");
   assert.doesNotMatch(phone, /\.breadcrumb>[^{]*\{[^}]*display:none/u, "the workspace name stays in the button's accessible name (WCAG 2.5.3)");
@@ -737,7 +737,7 @@ test("List-pane filter fields keep the control height in Arabic (issue 1133)", a
   // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
   const rules = [
     ["app/Inbox.module.css", ".filters :is(input,select)"],
-    ["app/CaseLifecycle.module.css", ".toolbar input,.toolbar select"],
+    ["app/cases/cases.module.css", ".search"],
     ["app/globals.css", ".search"],
     ["app/globals.css", ".filter-select select"],
     ["app/platform/PlatformConsole.module.css", ".toolbar input,.toolbar select"],
@@ -748,7 +748,7 @@ test("List-pane filter fields keep the control height in Arabic (issue 1133)", a
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     const bodies = [...css.matchAll(new RegExp(`(?:^|\\})${escaped}\\{([^}]*)\\}`, "gu"))].map((match) => match[1]);
     assert.ok(bodies.length, `${path} has a ${selector} rule`);
-    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height\)/u.test(body)), `${path} ${selector} has a fixed block size equal to the control height, so Arabic line height cannot grow it`);
+    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height(?:-touch)?\)/u.test(body)), `${path} ${selector} has a fixed block size equal to the control height, so Arabic line height cannot grow it`);
   }
 });
 
@@ -849,7 +849,6 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     ["app/platform/PlatformConsole.module.css", ".scopeDot"],
     ["app/platform/PlatformConsole.module.css", ".liveDot"],
     ["app/platform/PlatformConsole.module.css", ".status i"],
-    ["app/CaseLifecycle.module.css", ".state i"],
     ["app/design-system/primitives.css", ".wx-spinner"],
     ["app/design-system/primitives.css", ".wx-status::before"],
     ["app/design-system/primitives.css", ".wx-state-icon"],

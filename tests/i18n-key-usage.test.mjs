@@ -14,6 +14,9 @@ const clientSurfaces = [
   "../app/BotAutomation.tsx",
   "../app/ClientRouting.tsx",
   "../app/CaseLifecycle.tsx",
+  "../app/cases/AssignDialog.tsx",
+  "../app/cases/AssignList.tsx",
+  "../app/cases/CaseDetails.tsx",
   "../app/platform/PlatformConsole.tsx",
 ];
 

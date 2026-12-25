@@ -470,9 +470,9 @@ export function registerSliceThreeUiRegressions(
 
     // CaseLifecycle loads on demand; its CSS module must style the server HTML (#1464).
     await gotoWithClientChunksHeld(page, "/app?view=cases&ticket=10382", async () => {
-      const summary = page.locator("#main-content").getByRole("region", { name: t("cases.summary.label"), exact: true });
-      await expect(summary).toBeVisible();
-      const style = await summary.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
+      const search = page.locator("#main-content").locator("label").filter({ has: page.getByLabel(t("cases.search.label"), { exact: true }) });
+      await expect(search).toBeVisible();
+      const style = await search.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
       expect(style.border).toBe("solid 1px");
       expect(style.radius).not.toBe("0px");
     });
@@ -480,10 +480,9 @@ export function registerSliceThreeUiRegressions(
     const caseSearch = page.getByLabel(t("cases.search.label"), {
       exact: true,
     });
-    const caseFilter = page.getByRole("combobox", {
-      name: t("cases.filter.label"),
-      exact: true,
-    });
+    const caseFilter = page
+      .getByRole("group", { name: t("cases.filter.label"), exact: true })
+      .getByRole("button", { name: t("cases.filter.open"), exact: true });
     await expect(caseSearch).toHaveValue("10382");
     await expect(page).toHaveURL(/[?&]ticket=10382(?:&|$)/u);
     await expect(page.getByRole("row", { name: /10382/u })).toHaveAttribute(
@@ -491,7 +490,7 @@ export function registerSliceThreeUiRegressions(
       "true",
     );
 
-    await caseFilter.selectOption("OPEN");
+    await caseFilter.click();
     await caseSearch.fill("1234567890");
     await expect(page).toHaveURL(/[?&]ticket=10382(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]filter=open(?:&|$)/u);
@@ -502,7 +501,7 @@ export function registerSliceThreeUiRegressions(
     await expect(page).toHaveURL(/[?&]ticket=10382(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]filter=open(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]q=1234567890(?:&|$)/u);
-    await expect(caseFilter).toHaveValue("OPEN");
+    await expect(caseFilter).toHaveAttribute("aria-pressed", "true");
     await expect(caseSearch).toHaveValue("1234567890");
 
     await navigateFromSidebar(page, "overview", testInfo);
@@ -515,7 +514,7 @@ export function registerSliceThreeUiRegressions(
     await expect(page).toHaveURL(/[?&]ticket=10382(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]filter=open(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]q=1234567890(?:&|$)/u);
-    await expect(caseFilter).toHaveValue("OPEN");
+    await expect(caseFilter).toHaveAttribute("aria-pressed", "true");
     await expect(caseSearch).toHaveValue("1234567890");
   }
 
