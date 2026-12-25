@@ -29,7 +29,7 @@ type Session = {
   valuesError: string | null;
 };
 
-const EXAMPLE_VALUES = '{"message.text":"ORD-42","action.status":"shipped"}';
+const EXAMPLE_VALUES = '{"message.text":"Hello","action.status":"done"}';
 
 function exampleValues(definition: BotFlowDefinition, text: string) {
   const value = JSON.parse(text) as unknown;

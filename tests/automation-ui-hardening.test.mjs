@@ -13,29 +13,31 @@ test("workflow editing protects recovery drafts and manages operator focus", asy
   ]);
 
   assert.match(bot, /initialSnapshot: serializeWorkflowDraftRecovery|const initialSnapshot = serializeWorkflowDraftRecovery/u);
-  assert.match(bot, /serializedValue === initialSnapshot \? cancel\(\) : setConfirmDiscard\(true\)/u);
+  assert.match(bot, /const dirty = serializedValue !== initialSnapshot;[\s\S]*dirty \? setConfirmDiscard\(true\) : cancel\(\)/u);
   assert.match(bot, /aria-labelledby="bot-discard-draft-title"/u);
   assert.match(bot, /id="bot-flow-editor-title" tabIndex=\{-1\}/u);
   assert.match(bot, /editorReturnFocus\.current\?\.focus\(\{ preventScroll: true \}\)/u);
   assert.match(bot, /<small aria-hidden="true">/u);
-  assert.match(bot, /className="sr-only" role="status" aria-live="polite">\{savedSnapshot === serializedValue \? t\("bot\.editor\.draftSaved"\) : ""\}/u);
-  assert.match(canvas, /className="workflow-palette" role="group"/u);
+  assert.match(bot, /className="sr-only" role="status" aria-live="polite">\s*\{savedSnapshot === serializedValue\s*\? t\("bot\.editor\.draftSaved"\)\s*: ""\}/u);
+  // New steps come from one labelled dialog, opened above the canvas or on a path.
+  assert.match(bot, /<ModalDialog\s+aria-labelledby="bot-step-picker-title"/u);
+  assert.match(canvas, /<button\s+aria-label=\{data\.addLabel\}/u);
   assert.match(canvas, /change\.dragging !== true/u);
   assert.match(canvas, /onNodeDragStop=\{finishNodeDrag\}/u);
   assert.match(bot, /setPresentation\(\(current\) => \{[\s\S]*\.\.\.current\.nodePositions, \[nodeId\]: position/u);
-  assert.match(bot, /scrollIntoView\(\{ behavior: "auto", block: "center" \}\)/u);
+  assert.match(bot, /scrollIntoView\(\{ behavior: "auto", block: "nearest" \}\)/u);
   assert.match(bot, /<FlowSimulator key=\{String\(row\.flow_version_id\)\}/u);
   assert.match(bot, /<textarea\s+id="bot-simulator-variables"\s+dir="ltr"/u, "simulator JSON keeps left-to-right order on RTL pages");
   assert.match(bot, /<pre dir="ltr" aria-label=\{t\("bot\.flow\.schema\.label"\)\}>/u, "flow schema JSON keeps left-to-right order on RTL pages");
   assert.doesNotMatch(bot, /<code>\{node\.id\}<\/code>/u);
   assert.doesNotMatch(bot, /\{nodeTitle\(node\.type, t\)\} · \{node\.id\}/u);
-  assert.match(canvas, /ariaLabel: t\("bot\.canvas\.edge", \{ from: stepLabel\(node\.id\), to: stepLabel\(transition\.target\)/u);
+  assert.match(canvas, /ariaLabel: t\("bot\.canvas\.edge", \{\s*from: stepLabel\(node\.id\),\s*to: stepLabel\(transition\.target\)/u);
 });
 
 test("automation validation and assignment blockers stay actionable and field-associated", async () => {
   const bot = await readBotsSource();
 
-  assert.match(bot, /aria-errormessage=\{variablesError \? "bot-simulator-variables-error" : undefined\}/u);
+  assert.match(bot, /aria-errormessage=\{\s*valuesError \? "bot-simulator-variables-error" : undefined\s*\}/u);
   assert.match(bot, /id="bot-simulator-variables-error"[\s\S]*role="alert"/u);
   assert.match(bot, /t\("bot\.simulator\.valuesInvalid"\)/u);
   assert.doesNotMatch(bot, /problem instanceof Error \? problem\.message : t\("bot\.errors\.simulation"\)/u);
@@ -138,25 +140,27 @@ test("plugin retries preserve the logical operation key", async () => {
 });
 
 test("workflow editor isolates tenant text and formats hint numbers for the locale (#821)", async () => {
-  const [bot, canvas, styles, { arabicMessages, englishMessages }] = await Promise.all([
+  const [bot, canvas, styles, editorStyles, { arabicMessages, englishMessages }] = await Promise.all([
     readBotsSource(),
     read("app/WorkflowCanvas.tsx"),
     read("app/globals.css"),
+    read("app/bots/editor/editor.module.css"),
     import("../lib/i18n/messages/index.ts"),
   ]);
   // Tenant-written prompts, captions and labels keep their own direction inside step summaries.
   assert.match(bot, /if \(node\.type === "send_text"\) return isolate\(node\.text\);/u);
-  assert.match(bot, /\{ prompt: isolate\(node\.prompt\), count:/u);
+  assert.match(bot, /\{\s*prompt: isolate\(node\.prompt\),\s*count:/u);
   assert.match(bot, /if \(node\.type === "request_location"\) return isolate\(node\.prompt\);/u);
   assert.match(bot, /\$\{isolate\(node\.mainMenuReturn\.label\)\}/u);
-  assert.match(bot, /key=\{option\.id\}\s+dir="auto"/u, "simulator option labels resolve their own direction");
-  assert.match(canvas, /<small dir="auto">\{output\.label\}<\/small>/u, "canvas option labels resolve their own direction");
-  assert.match(canvas, /label: transition\.label \? `\\u2068\$\{transition\.label\}\\u2069`/u, "edge labels isolate tenant text");
-  // The canvas mirrors in right-to-left: inputs on the right, outputs on the left.
-  assert.match(canvas, /type="target" position=\{data\.rtl \? Position\.Right : Position\.Left\}/u);
-  assert.match(canvas, /position=\{data\.rtl \? Position\.Left : Position\.Right\}/u);
-  assert.match(canvas, /workflowCanvasPosition\(positions\[node\.id\] \?\? workflowDefaultPosition\(index\), direction\)/u);
-  assert.match(canvas, /fitViewOptions=\{phone \? \{ nodes: \[\{ id: definition\.start \}\], minZoom: 0\.75, maxZoom: 1 \} : undefined\}/u);
+  assert.match(bot, /key=\{option\.id\}>\s*<button\s+dir="auto"/u, "simulator option labels resolve their own direction");
+  assert.match(canvas, /<bdi title=\{data\.label\}>\{data\.label\}<\/bdi>/u, "canvas option labels resolve their own direction");
+  // The canvas mirrors in right-to-left: the first branch leaves on the right, and cards read from the right.
+  assert.match(canvas, /left: `\$\{data\.rtl \? 100 - share : share\}%`/u);
+  assert.match(canvas, /workflowCanvasPosition\(positions\[nodeId\] \?\? layout\[nodeId\]!, direction\)/u);
+  assert.match(editorStyles, /\[dir="rtl"\] \.canvas :is\(\.card, \.path\) \{ direction: rtl; \}/u);
+  // Phones get the readable list of steps; the canvas never zooms past its real size.
+  assert.match(bot, /\{phone \? \(\s*<FlowOutline /u);
+  assert.match(canvas, /fitViewOptions=\{\{ maxZoom: 1, padding: 0\.12 \}\}/u);
   // The minimap takes its colours from tokens in both themes.
   for (const name of ["mask-background", "mask-stroke", "node-background", "node-stroke"])
     assert.match(styles, new RegExp(`--xy-minimap-${name}-color:(?:var|color-mix)\\(`, "u"), name);
@@ -165,7 +169,7 @@ test("workflow editor isolates tenant text and formats hint numbers for the loca
   for (const key of hints) {
     assert.doesNotMatch(arabicMessages[key], /[0-9٠-٩]/u, `${key} takes its numbers from formatNumber`);
     assert.deepEqual(arabicMessages[key].match(/\{\w+\}/gu)?.sort(), englishMessages[key].match(/\{\w+\}/gu)?.sort(), key);
-    assert.match(bot, new RegExp(`t\\("${key.replaceAll(".", "\\.")}", \\{ (?:min|max): formatNumber\\(`, "u"), `${key} passes formatted numbers`);
+    assert.match(bot, new RegExp(`t\\("${key.replaceAll(".", "\\.")}", \\{\\s*(?:min|max): formatNumber\\(`, "u"), `${key} passes formatted numbers`);
   }
   // The entry commands help uses the shared hint style.
   assert.match(bot, /<small id="bot-entry-help">\{t\("bot\.entry\.help"\)\}<\/small>/u);

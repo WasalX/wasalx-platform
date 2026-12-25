@@ -964,8 +964,8 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
   assert.match(bots,/href="\/app\?view=connections"/u);
   assert.match(bots,/type="password"/u);
   assert.doesNotMatch(bots,/placeholder="secret:\/\//u);
-  assert.match(bots,/<WorkflowCanvas[\s\S]*definition=\{value\}[\s\S]*setDefinition=\{setValue\}/u);
-  assert.match(bots, /scrollIntoView\(\s*\{\s*behavior:\s*"auto"\s*,\s*block:\s*"center"\s*,?\s*\}\s*,?\s*\)/u);
+  assert.match(bots,/definition: value,[\s\S]*<WorkflowCanvas\s+\{\.\.\.shared\}[\s\S]*setDefinition=\{setValue\}/u);
+  assert.match(bots, /scrollIntoView\(\s*\{\s*behavior:\s*"auto"\s*,\s*block:\s*"nearest"\s*,?\s*\}\s*,?\s*\)/u);
   assert.match(bots,/id="bot-flow-error"[\s\S]*role="alert"/u);
   assert.match(canvas,/change\.dragging !== true/u);
   assert.match(canvas,/onNodeDragStop=\{finishNodeDrag\}/u);
@@ -976,7 +976,7 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
   assert.match(canvas,/reconnectWorkflowNode/u);
   assert.match(styles,/\.plugin-group/u);
   assert.match(styles,/\.workflow-canvas/u);
-  for(const key of ["plugins.catalog.title","plugins.form.pluginKey","bot.canvas.title"]){assert.match(en,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));assert.match(ar,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"))}
+  for(const key of ["plugins.catalog.title","plugins.form.pluginKey","bot.canvas.region"]){assert.match(en,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));assert.match(ar,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"))}
 });
 
 test("Connections manages shared OAuth data-service bindings",async()=>{

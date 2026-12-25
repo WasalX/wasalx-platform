@@ -54,7 +54,7 @@ test("qualification uses the durable server contract and renders every safe outc
   assert.match(source, /setQualificationError\(await operatorResponseFailure\(response,t\("plugins\.qualification\.failed"\)\)\)/u);
   assert.match(source, /qualificationError\.code==="REAUTHENTICATION_REQUIRED"[\s\S]*plugins\.form\.reauthenticate/u);
   assert.match(source, /<fieldset className="bot-form-wide">[\s\S]*bot\.actionForm\.headers[\s\S]*<fieldset className="bot-form-wide">[\s\S]*bot\.actionForm\.mapping/u);
-  assert.match(source, /node\.priority==="1 low"\?"bot\.node\.low"[\s\S]*"bot\.node\.normal"/u);
+  assert.match(source, /node\.priority === "1 low" \? "bot\.node\.low"[\s\S]*"bot\.node\.normal"/u);
 });
 
 test("qualification proxies preserve authorization, tenant session, and idempotency boundaries", () => {

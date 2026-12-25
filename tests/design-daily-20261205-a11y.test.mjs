@@ -115,7 +115,7 @@ test("BotAutomation formats template parameter numbers by locale", async () => {
   assert.doesNotMatch(bot, /String\(index \+ 1\)/u);
   assert.match(
     bot,
-    /t\("bot\.node\.templateParameter", \{ number: formatNumber\(index \+ 1, locale\) \}\)/u,
+    /t\("bot\.node\.templateParameter", \{\s*number: formatNumber\(index \+ 1, locale\),?\s*\}\)/u,
   );
 });
 

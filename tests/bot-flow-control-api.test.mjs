@@ -990,8 +990,8 @@ test("direct media is tenant pinned, projected to Zammad, and claimed as provide
   assert.match(uploadRoute,/new MediaUploadAdmission\(2,1\)[\s\S]*readUploadBody[\s\S]*uploadReadTimeoutMs[\s\S]*tryAcquire\(principal\.tenantId\)/);
   assert.match(portal,/response\.status!==408&&response\.status!==429/);
   assert.match(portal,/editorMediaQuery\?editorMediaQuery\.split\(","\):\[\],result\.id,replacedAssetId/);
-  assert.match(portal,/className="bot-node-card" disabled=\{uploading\} aria-busy=\{uploading\}/);
-  assert.match(portal,/if\(type==="send_media"\)return\{id,type,assetId:"",next\}/);
+  assert.match(portal,/className=\{`bot-node-card \$\{styles\.step\}`\}\s+disabled=\{uploading\}\s+aria-busy=\{uploading\}/);
+  assert.match(portal,/if \(type === "send_media"\) return \{ id, type, assetId: "", next \}/);
   assert.ok([
     "application/zip",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

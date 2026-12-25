@@ -216,6 +216,7 @@ export const unitFiles = [
   "tests/ticket-event-flow.test.ts",
   "tests/ticket-event-hooks.test.mjs",
   "tests/workflow-graph.test.ts",
+  "tests/bots-flow-editor.test.ts",
   "tests/bot-flow-control-api.test.mjs",
   "tests/client-routing.test.ts",
   "tests/client-routing-control-api.test.mjs",

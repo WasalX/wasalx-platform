@@ -37,7 +37,7 @@
 .card { position: relative; display: flex; box-sizing: border-box; inline-size: 100%; block-size: 100%; flex-direction: row; align-items: center; gap: var(--wx-space-3); min-block-size: 0; border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--surface); box-shadow: none; padding: var(--wx-space-3); text-align: start; }
 .card[data-open="true"], :global(.react-flow__node.selected) .card, :global(.react-flow__node):focus-visible .card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .card[data-problem="true"], .outlineCard[data-problem="true"] { border-color: var(--wx-hue-amber-solid); }
-.cardText { display: flex; min-inline-size: 0; flex: 1; flex-direction: column; gap: 0.125rem; }
+.cardText { display: flex; min-inline-size: 0; flex: 1; flex-direction: column; gap: 0; }
 .cardText b { overflow: hidden; color: var(--text); font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
 .cardText > small:not([class]) { overflow: hidden; color: var(--muted); font-size: var(--wx-font-size-2); text-overflow: ellipsis; white-space: nowrap; }
 [data-problem="true"] .cardText > small:not([class]) { color: var(--wx-hue-amber-text); }
@@ -52,6 +52,9 @@
 .path button { display: grid; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 1.5rem; min-block-size: 1.5rem; flex: none; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); padding: 0; }
 .path button:hover { background: var(--wx-hue-violet-soft); color: var(--wx-hue-violet-text); }
 .path svg { inline-size: 0.875rem; block-size: 0.875rem; }
+
+/* The canvas library fixes its own direction, so its contents take the page's again. */
+[dir="rtl"] .canvas :is(.card, .path) { direction: rtl; }
 
 /* Steps as a list, on phones */
 .outline { display: flex; flex-direction: column; margin: 0; padding: 0 0 var(--wx-space-4); list-style: none; }
@@ -89,6 +92,7 @@
 .settings { display: flex; flex-direction: column; gap: var(--wx-space-4); margin-block-start: var(--wx-space-4); }
 .settings :global(.bot-form-grid) { grid-template-columns: minmax(0, 1fr); padding-inline: var(--wx-space-3); }
 .settings :global(.bot-form-grid) > * { grid-column: auto; }
+.settings fieldset > :global(.button) { margin: var(--wx-space-3); }
 
 /* The preview, as a chat */
 .try { display: flex; flex-direction: column; gap: var(--wx-space-3); }
@@ -115,7 +119,7 @@
 [dir="rtl"] .reply svg { transform: scaleX(-1); }
 
 /* A new step */
-.picker { inline-size: min(34rem, 100%); padding: var(--wx-space-4); }
+.picker { inline-size: min(32rem, 100%); padding: var(--wx-space-4); }
 .picker ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--wx-space-2); margin: var(--wx-space-3) 0 0; padding: 0; list-style: none; }
 .picker li button { display: flex; inline-size: 100%; min-block-size: 3.5rem; align-items: center; gap: var(--wx-space-3); border: 1px solid var(--border); border-radius: var(--wx-radius-panel); background: var(--surface); color: var(--text); padding: var(--wx-space-2); font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-medium); text-align: start; }
 .picker li button:hover { background: var(--wx-color-surface-selected); }
