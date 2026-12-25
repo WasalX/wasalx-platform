@@ -50,7 +50,7 @@ test("Arabic operator copy interpolates identifiers without losing the localized
     automation("routing.detail.title", { name: "ACME", version: "٣" }),
     "ACME · الإصدار ٣",
   );
-  assert.equal(cases("cases.count", { visible: "٢", total: "٥" }), "٢ من ٥");
+  assert.equal(cases("cases.updated.detached", { time: "قبل ٥ دقائق" }), "انتهى الرابط قبل ٥ دقائق");
   assert.match(automation("bot.command.handoffHelp"), /من دون إعادة إرسال/u);
   assert.match(automation("bot.flow.engineNotice"), /يدير WasalX تدفق البوت هذا بالكامل/u);
   assert.match(cases("cases.dialog.reauthenticate"), /المصادقة/u);

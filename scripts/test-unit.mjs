@@ -322,6 +322,7 @@ export const unitFiles = [
   "tests/group-configuration-portal.test.mjs",
   "tests/zammad-routing-catalog.test.mjs",
   "tests/case-lifecycle.test.mjs",
+  "tests/case-assignment.test.mjs",
   "tests/zammad-participant-identity.test.mjs",
   "tests/direct-return-repair.test.mjs",
   "tests/delivery-review-repair.test.ts",

@@ -476,11 +476,11 @@ test("portal BFF and premium case UI expose complete loading, error, empty, and 
   assert.match(migration,/BEFORE INSERT OR UPDATE OF base_url ON zammad_instances/u);
   assert.doesNotMatch(migration,/SET agent_base_url\s*=\s*(?:instance\.)?base_url|NEW\.agent_base_url\s*:=\s*NEW\.base_url/u);
   for(const key of ["cases.loading","cases.unavailable","cases.empty.title","cases.dialog.title","cases.dialog.reauthenticate","cases.tryAgain"])assert.match(component,new RegExp(key.replaceAll(".","\\.")));
-  for(const contract of ["Loading case links","Case links unavailable","No support cases are linked yet","Prepare the next case","Reauthenticate","Try again"])assert.match(messages,new RegExp(contract));
+  for(const contract of ["Loading case links","Case links unavailable","No support cases are linked yet","Start the next case","Reauthenticate","Try again"])assert.match(messages,new RegExp(contract));
   assert.match(component,/ModalDialog/);assert.match(component,/data-modal-initial-focus/);
   assert.match(component,/role="status"[\s\S]{0,120}cases\.loading/u);
   assert.match(component,/visible\.length \? <WideTable>[\s\S]*<\/table><\/WideTable>/u);
-  assert.match(style,/\.table \{[\s\S]{0,80}min-width: 980px/u);
+  assert.match(component,/className=\{`stacked-table \$\{styles\.table\}`\}/u);assert.match(style,/@media \(max-width: 760px\) \{[\s\S]*\.table tbody tr \{\s*display: flex;\s*flex-wrap: wrap;/u);
   assert.match(component,/mutationError\.code === "REAUTHENTICATION_REQUIRED"/u);
   assert.match(component,/return_to=%2Fapp%3Fview%3Dcases/u);
   assert.doesNotMatch(component,/reauthenticate\|authentication\|sign in again|إعادة المصادقة\|المصادقة/u);

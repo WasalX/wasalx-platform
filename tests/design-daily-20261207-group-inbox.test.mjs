@@ -199,9 +199,11 @@ test("Groups filter select stacks full-width on mobile and keeps logical RTL che
     globals,
     /\.tester select\{block-size:var\(--wx-control-height\);padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-6\)\}/u,
   );
+  // The Cases filter is a row of buttons: it wraps under the search on a phone and has no select left to inset.
+  assert.doesNotMatch(casesCss, /\bselect\b/u);
   assert.match(
     casesCss,
-    /\.toolbar select \{\s*padding-block: 0;\s*padding-inline: var\(--wx-space-3\) var\(--wx-space-6\);\s*\}/u,
+    /@media \(max-width: 760px\) \{\s*\.toolbar \{\s*align-items: stretch;\s*flex-direction: column;/u,
   );
 
   const mobileShellBlock =

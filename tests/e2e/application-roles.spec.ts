@@ -126,11 +126,11 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "cases");
     const detach = page
-      .getByRole("button", { name: /^Prepare next case for /u })
+      .getByRole("button", { name: /^Start next case for /u })
       .first();
     await detach.click();
     const detachDialog = page.getByRole("alertdialog", {
-      name: "Prepare the next case?",
+      name: "Start the next case?",
     });
     await expect(detachDialog).toBeVisible();
     await expect(

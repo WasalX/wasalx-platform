@@ -4,6 +4,7 @@ import { arabicAuthMessages } from "./auth.ts";
 import { arabicAutomationMessages } from "./automation.ts";
 import { arabicCommonMessages } from "./common.ts";
 import { arabicCaseMessages } from "./cases.ts";
+import { arabicCaseListMessages } from "./case-list.ts";
 import { arabicInvitationMessages } from "./invitation.ts";
 import { arabicMarketingMessages } from "./marketing.ts";
 import { arabicPlatformMessages } from "./platform.ts";
@@ -29,6 +30,7 @@ export const arabicMessages = {
   ...arabicCommonMessages,
   ...arabicAutomationMessages,
   ...arabicCaseMessages,
+  ...arabicCaseListMessages,
   ...arabicAuthMessages,
   ...arabicInvitationMessages,
   ...arabicMarketingMessages,

@@ -419,8 +419,8 @@ export async function captureTenantDesign(
           view === "overview"
             ? [page.locator(".health-row > strong")]
             : [
-                page.getByRole("region", { name: messages["cases.summary.label"], exact: true }).locator("strong"),
-                page.getByRole("textbox", { name: messages["cases.search.label"], exact: true }).locator("xpath=../../span"),
+                ready.cases.locator("time"),
+                page.getByRole("group", { name: messages["cases.filter.label"], exact: true }).getByRole("button"),
               ];
         for (const target of counts) {
           const mono = await usesMono(target);

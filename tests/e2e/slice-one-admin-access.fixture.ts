@@ -64,12 +64,20 @@ export function registerSliceOneAdminAndAccessJourneys(
           await expect(
             table.getByText("#10382", { exact: true }),
           ).toBeVisible();
-          await expect(table.getByRole("button")).toHaveCount(0);
+          // Read-only: the references open details; nothing opens the Inbox or starts a case.
+          const references = table.locator('button[aria-haspopup="dialog"]');
+          await expect(table.getByRole("button")).toHaveCount(
+            await references.count(),
+          );
+          await references.first().click();
+          const details = page.getByRole("dialog");
           await expect(
-            table
-              .getByText(t("cases.action.readOnly"), { exact: true })
-              .first(),
+            details.getByRole("heading", { name: t("caseList.history") }),
           ).toBeVisible();
+          await expect(details.getByRole("button")).toHaveCount(1);
+          await details
+            .getByRole("button", { name: t("caseList.close") })
+            .click();
         }
         expectFailure(page, path + "/open", 403);
         const opened = await page.goto(path + "/open");
