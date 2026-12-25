@@ -143,6 +143,16 @@ platformOperatorOidc:
 metering:
   catchupPeriodsPerTick: "4"
   reconcileIntervalMs: "60000"
+# Request limits for the control API, counted in Redis across replicas.
+# trustedProxyHops is the number of proxies between the internet and the API
+# (for example 2 for cloudflared plus an ingress that appends to
+# X-Forwarded-For). If it is too low, the public limit sees only a private
+# proxy address and does not apply.
+apiRateLimits:
+  trustedProxyHops: "1"
+  memberPerMinute: "1200"
+  invitationsPerHour: "200"
+  publicFailuresPerMinute: "120"
 
 # Independent daily logical recovery artifact. Production must replace the
 # image with its published digest, provide a backup-only database login and
