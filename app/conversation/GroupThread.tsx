@@ -527,17 +527,24 @@ function GroupMedia({
   useEffect(() => {
     const box = loaded.current;
     if (!image || !visible || !box) return;
-    // Photos load only when they come near the screen; the button stays for a failed one.
+    // Photos load only when they stay near the screen; the button remains for a failed one.
+    let timer = 0;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        void autoload.current();
+        window.clearTimeout(timer);
+        if (!entries.at(-1)?.isIntersecting) return;
+        timer = window.setTimeout(() => {
+          observer.disconnect();
+          void autoload.current();
+        }, 150);
       },
       { rootMargin: "400px" },
     );
     observer.observe(box);
-    return () => observer.disconnect();
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
   }, [image, visible]);
   const filename = message.media_filename || t("groups.attachment");
   return (
