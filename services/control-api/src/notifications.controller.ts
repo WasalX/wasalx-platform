@@ -12,7 +12,9 @@ import {
 import {
   isNotificationKind,
   notificationKinds,
+  notificationText,
   type NotificationKind,
+  type NotificationKindDefinition,
   type NotificationParams,
 } from "@wasalx/core/notifications";
 import { isUUID } from "class-validator";
@@ -26,7 +28,7 @@ import type { AuthenticatedRequest } from "./types.js";
 
 type NotificationRow = {
   id: string;
-  kind: string;
+  kind: NotificationKind;
   dedupe_key: string;
   params: NotificationParams;
   occurrences: number;
@@ -69,8 +71,10 @@ export class NotificationsController {
             AND read_at IS NULL AND resolved_at IS NULL`,
         [principal.tenantId, principal.userId, kinds],
       );
+      const page = takeListPage(rows, limit, (row) => row.id);
       return {
-        ...takeListPage(rows, limit, (row) => row.id),
+        ...page,
+        items: page.items.map(presentNotification),
         unread: unread.rows[0]!.count,
       };
     });
@@ -78,7 +82,7 @@ export class NotificationsController {
 
   /** Marks the given alerts read, or every alert up to and including one that the person saw. */
   @Post("read")
-  @HttpCode(204)
+  @HttpCode(200)
   async read(
     @Req() { principal }: AuthenticatedRequest,
     @Body() body: { ids?: unknown; throughId?: unknown },
@@ -90,16 +94,17 @@ export class NotificationsController {
         : !isIdList(ids)
     )
       throw new BadRequestException("Give either ids or throughId");
-    await this.database.rows(
+    const updated = await this.database.rows(
       principal.tenantId,
       throughId === undefined
         ? `UPDATE notifications SET read_at=now()
-            WHERE tenant_id=$1 AND user_id=$2 AND read_at IS NULL AND id=ANY($3::uuid[])`
+            WHERE tenant_id=$1 AND user_id=$2 AND read_at IS NULL AND id=ANY($3::uuid[]) RETURNING id`
         : `UPDATE notifications SET read_at=now()
             WHERE tenant_id=$1 AND user_id=$2 AND read_at IS NULL AND (raised_at,id)<=(
-              SELECT raised_at,id FROM notifications WHERE tenant_id=$1 AND user_id=$2 AND id=$3::uuid)`,
+              SELECT raised_at,id FROM notifications WHERE tenant_id=$1 AND user_id=$2 AND id=$3::uuid) RETURNING id`,
       [principal.tenantId, principal.userId, throughId ?? ids],
     );
+    return { updated: updated.length };
   }
 
   @Get("preferences")
@@ -115,6 +120,8 @@ export class NotificationsController {
     );
     return this.allowedKinds(principal.role).map((kind) => ({
       kind,
+      category: notificationKinds[kind].category,
+      label: notificationKinds[kind].label,
       ...(saved.get(kind) ?? defaultChannels(kind, principal.role)),
     }));
   }
@@ -168,6 +175,28 @@ export class NotificationsController {
       (kind) => can(role, notificationKinds[kind].permission),
     );
   }
+}
+
+/** The text comes ready in both languages, so a new kind needs no portal change. */
+function presentNotification({
+  kind,
+  dedupe_key,
+  params,
+  ...row
+}: NotificationRow) {
+  const { category, view, target }: NotificationKindDefinition =
+    notificationKinds[kind];
+  return {
+    ...row,
+    kind,
+    category,
+    view,
+    target: target ? { [target]: dedupe_key } : null,
+    text: {
+      en: notificationText(kind, "en", params, row.occurrences),
+      ar: notificationText(kind, "ar", params, row.occurrences),
+    },
+  };
 }
 
 function isIdList(value: unknown) {

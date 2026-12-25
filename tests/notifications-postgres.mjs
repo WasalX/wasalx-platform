@@ -104,22 +104,24 @@ export async function verifyNotifications(
     await dispatcher.dispatchTenant(tenant);
     const first = await list(owner);
     assert.equal(first.unread, 1);
+    const [failing] = first.items;
     assert.deepEqual(
-      first.items.map(({ kind, dedupe_key, params, occurrences }) => ({
-        kind,
-        dedupe_key,
-        params,
-        occurrences,
-      })),
       [
-        {
-          kind: "connection.attention",
-          dedupe_key: connection,
-          params: { name: "Support line" },
-          occurrences: 1,
-        },
+        failing.kind,
+        failing.view,
+        failing.target,
+        failing.occurrences,
+        failing.text.en.title,
+      ],
+      [
+        "connection.attention",
+        "connections",
+        { connection },
+        1,
+        "\u2068Support line\u2069 needs attention",
       ],
     );
+    assert.match(failing.text.ar.title, /يحتاج إلى متابعة/u);
     assert.equal((await list(agent)).unread, 1);
     assert.equal((await list(suspended)).items.length, 0);
     assert.equal((await list(outsider)).items.length, 0);
@@ -236,12 +238,15 @@ export async function verifyNotifications(
     const choice = { kind: "message.not_sent", inApp: false, email: true };
     await controller.updatePreference(request(agent), choice);
     await controller.updatePreference(request(agent), choice);
-    assert.deepEqual(
-      (await controller.preferences(request(agent))).find(
-        ({ kind }) => kind === choice.kind,
-      ),
-      choice,
+    const {
+      inApp,
+      email: byEmail,
+      label,
+    } = (await controller.preferences(request(agent))).find(
+      ({ kind }) => kind === choice.kind,
     );
+    assert.deepEqual({ inApp, email: byEmail }, { inApp: false, email: true });
+    assert.ok(label.en && label.ar);
     assert.equal(
       (await controller.preferences(request(agent))).some(
         ({ kind }) => kind === "support.access_requested",

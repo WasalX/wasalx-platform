@@ -18,6 +18,8 @@ export type NotificationKindDefinition = {
   emailPermission: Permission | null;
   /** The workspace screen that helps, as in /app?view=connections. */
   view: string;
+  /** Set when the alert key is the ID of a record that the screen can open. */
+  target?: "connection";
   /** The preference label, then the alert itself. {count} is how often it was raised since it was last read. */
   label: Record<NotificationLocale, string>;
   text: Record<NotificationLocale, NotificationText>;
@@ -34,6 +36,7 @@ export const notificationKinds = {
     permission: "connection:read",
     emailPermission: "connection:write",
     view: "connections",
+    target: "connection",
     label: {
       en: "A WhatsApp number stops working",
       ar: "توقف رقم واتساب عن العمل",
