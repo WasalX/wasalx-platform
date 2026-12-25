@@ -32,6 +32,8 @@ export const WEBHOOK_LOG_DAYS = 30;
 export const WEBHOOK_RETRY_SECONDS = [
   60, 300, 1_800, 7_200, 21_600, 43_200, 86_400,
 ] as const;
+/** Failed tries in a row, over all events, before staff are alerted. */
+export const WEBHOOK_ALERT_FAILURES = 3;
 
 export function isApiKeyScope(value: unknown): value is ApiKeyScope {
   return (API_KEY_SCOPES as readonly unknown[]).includes(value);

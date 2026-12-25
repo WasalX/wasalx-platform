@@ -18,6 +18,8 @@ export type NotificationKindDefinition = {
   emailPermission: Permission | null;
   /** The workspace screen that helps, as in /app?view=connections. */
   view: string;
+  /** The section of that screen, as in /app?view=settings&tab=developer. */
+  tab?: string;
   /** Set when the alert key is the ID of a record that the screen can open. */
   target?: "connection";
   /** The preference label, then the alert itself. {count} is how often it was raised since it was last read. */
@@ -83,6 +85,27 @@ export const notificationKinds = {
       ar: {
         title: "رسائل بانتظار المراجعة: {count}",
         body: "لم يتمكن WasalX من إكمال معالجتها تلقائيًا.",
+      },
+    },
+  },
+  "webhook.failing": {
+    category: "integrations",
+    permission: "developer:write",
+    emailPermission: "developer:write",
+    view: "settings",
+    tab: "developer",
+    label: {
+      en: "A webhook keeps failing",
+      ar: "استمرار فشل إشعار آلي",
+    },
+    text: {
+      en: {
+        title: "Events are not reaching {host}",
+        body: "The last tries failed. WasalX keeps trying for about two days. Open the webhook to see why in its log.",
+      },
+      ar: {
+        title: "الأحداث لا تصل إلى {host}",
+        body: "فشلت المحاولات الأخيرة. يستمر WasalX في المحاولة لنحو يومين. افتح الإشعار الآلي لمعرفة السبب من سجل الأحداث.",
       },
     },
   },

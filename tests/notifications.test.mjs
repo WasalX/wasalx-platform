@@ -43,11 +43,11 @@ test("every alert has text in both languages that uses only declared values", ()
       const { title, body } = notificationText(
         kind,
         locale,
-        { name: "Line" },
+        { name: "Line", host: "hooks.example.com" },
         3,
       );
       assert.ok(title && body);
-      assert.doesNotMatch(title + body, /[{}]/u);
+      assert.doesNotMatch(title + body, /[{}]|\u2068\u2069/u);
     }
     if (definition.emailPermission)
       for (const role of tenantRoles)
@@ -69,6 +69,17 @@ test("an alert email carries both languages and escapes names", () => {
   assert.equal(
     email.actionUrl,
     "https://portal.example.com/app?view=connections",
+  );
+  assert.equal(
+    notificationEmail(
+      {
+        ...job,
+        kind: "webhook.failing",
+        params: { host: "hooks.example.com" },
+      },
+      config.portalOrigin,
+    ).actionUrl,
+    "https://portal.example.com/app?view=settings&tab=developer",
   );
   assert.throws(
     () =>

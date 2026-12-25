@@ -1,10 +1,12 @@
 import { createHmac, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import {
+  WEBHOOK_ALERT_FAILURES,
   WEBHOOK_LOG_DAYS,
   WEBHOOK_RETRY_SECONDS,
   WEBHOOK_SECRET_PREFIX,
 } from "../../../packages/core/src/developer-api.js";
+import type { NotificationKind } from "../../../packages/core/src/notifications.js";
 import { ResponseLimitError, safeHttpsRequest } from "./bot-action.js";
 import type { SecretResolver } from "./secrets.js";
 
@@ -111,12 +113,34 @@ export class WebhookDeliveryRepository {
         ],
       );
       if (saved.rowCount !== 1) return;
+      const endpoint = (
+        await client.query<{ failures: number; url: string }>(
+          "SELECT consecutive_failures AS failures,url FROM webhook_endpoints WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+          [tenantId, job.endpointId],
+        )
+      ).rows[0];
+      if (!endpoint) return;
       await client.query(
         outcome.delivered
           ? "UPDATE webhook_endpoints SET consecutive_failures=0,last_success_at=now() WHERE tenant_id=$1 AND id=$2"
           : "UPDATE webhook_endpoints SET consecutive_failures=consecutive_failures+1,last_failure_at=now() WHERE tenant_id=$1 AND id=$2",
         [tenantId, job.endpointId],
       );
+      // Only the try that reaches the limit alerts staff, so a long outage is one alert.
+      if (
+        !outcome.delivered &&
+        endpoint.failures + 1 === WEBHOOK_ALERT_FAILURES
+      )
+        await client.query("SELECT app.raise_notification($1,$2,$3::jsonb)", [
+          "webhook.failing" satisfies NotificationKind,
+          job.endpointId,
+          JSON.stringify({ host: new URL(endpoint.url).hostname }),
+        ]);
+      else if (outcome.delivered && endpoint.failures >= WEBHOOK_ALERT_FAILURES)
+        await client.query("SELECT app.resolve_notification($1,$2)", [
+          "webhook.failing" satisfies NotificationKind,
+          job.endpointId,
+        ]);
     });
   }
 

@@ -1,5 +1,6 @@
 import {
   isNotificationKind,
+  type NotificationKindDefinition,
   notificationKinds,
   notificationText,
   type NotificationLocale,
@@ -65,7 +66,9 @@ export function notificationEmail(
     );
   }
   const url = new URL("/app", portalOrigin);
-  url.searchParams.set("view", notificationKinds[job.kind].view);
+  const { view, tab }: NotificationKindDefinition = notificationKinds[job.kind];
+  url.searchParams.set("view", view);
+  if (tab) url.searchParams.set("tab", tab);
   const actionUrl = url.toString();
   const workspace = `\u2068${job.workspace_name}\u2069`;
   const parts = (["en", "ar"] as const).map((locale) => ({

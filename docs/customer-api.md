@@ -18,6 +18,7 @@ The list of requests, fields, permissions, events and retry times is [packages/c
 - Database triggers queue an event in the same transaction as the change, so an event is neither lost nor sent for a change that was rolled back. Payloads hold IDs, ticket numbers and states, never message text or phone numbers.
 - Requests follow [Standard Webhooks](https://www.standardwebhooks.com/) (`webhook-id`, `webhook-timestamp`, `webhook-signature`). Signing secrets are kept in the secret store. A replaced secret keeps signing beside the new one for 24 hours.
 - An event can arrive more than once or out of order. A failed event is tried 8 times over about two days, then marked failed. Anyone who manages webhooks can send it again while it is in the log.
+- After 3 failed tries in a row, owners and admins get a [staff alert](notifications.md). It closes when a try succeeds, or when the webhook is turned off, deleted or given a new address.
 - An address must be `https` on port 443. Before each request the worker resolves the name, refuses it if any answer is a private, loopback, link-local or shared address, connects to the address it checked, and does not follow redirects.
 
 ## Operations

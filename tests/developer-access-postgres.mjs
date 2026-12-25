@@ -10,6 +10,7 @@ import {
 import { FastifyAdapter } from "../services/control-api/node_modules/@nestjs/platform-fastify/index.js";
 import {
   API_OPERATIONS,
+  WEBHOOK_ALERT_FAILURES,
   WEBHOOK_EVENT_TYPES,
   WEBHOOK_RETRY_SECONDS,
 } from "../packages/core/dist/developer-api.js";
@@ -477,6 +478,13 @@ export async function verifyDeveloperAccess({
       (await scheduler.dueWork(1_000))
         .filter((item) => item.workType === "webhook")
         .map((item) => item.tenantId);
+    const alerts = async () =>
+      (
+        await admin.query(
+          "SELECT action,dedupe_key AS key,params FROM notification_events WHERE tenant_id=ANY($1::uuid[]) AND kind='webhook.failing' ORDER BY id",
+          [[one.tenant, two.tenant]],
+        )
+      ).rows;
     const log = async () =>
       (await asStaff("GET", `webhooks/${endpoint.id}/deliveries`)).body;
 
@@ -544,6 +552,12 @@ export async function verifyDeveloperAccess({
     // Failures wait longer each time, then stop; staff can send again.
     answer = 500;
     received.length = 0;
+    const raised = {
+      action: "RAISE",
+      key: endpoint.id,
+      params: { host: "hooks.example.com" },
+    };
+    const resolved = { action: "RESOLVE", key: endpoint.id, params: {} };
     await setConnection(one, "FAILED");
     for (
       let attempt = 0;
@@ -558,6 +572,11 @@ export async function verifyDeveloperAccess({
         attempt < WEBHOOK_RETRY_SECONDS.length ? "PENDING" : "FAILED",
       );
       assert.equal(row.response_status, 500);
+      assert.deepEqual(
+        await alerts(),
+        attempt + 1 < WEBHOOK_ALERT_FAILURES ? [] : [raised],
+        "A long outage raises one alert",
+      );
       if (row.state === "PENDING") {
         const wait = (Date.parse(row.available_at) - Date.now()) / 1_000;
         assert.ok(
@@ -605,6 +624,7 @@ export async function verifyDeveloperAccess({
       (await asStaff("GET", "webhooks")).body[0].consecutive_failures,
       0,
     );
+    assert.deepEqual(await alerts(), [raised, resolved]);
 
     // Cases and messages report IDs and states, never content.
     const edit = {
@@ -660,6 +680,12 @@ export async function verifyDeveloperAccess({
       ],
     );
 
+    // Turning a webhook off closes its alert.
+    await admin.query(
+      "UPDATE webhook_endpoints SET consecutive_failures=$2 WHERE id=$1",
+      [endpoint.id, WEBHOOK_ALERT_FAILURES],
+    );
+
     // A paused endpoint gets no events. Old log entries are removed.
     assert.equal(
       (
@@ -671,6 +697,7 @@ export async function verifyDeveloperAccess({
       ).body.version,
       3,
     );
+    assert.deepEqual(await alerts(), [raised, resolved, resolved]);
     const size = (await log()).length;
     await setConnection(one, "WORKING");
     assert.equal((await log()).length, size);
