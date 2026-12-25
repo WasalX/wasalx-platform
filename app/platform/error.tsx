@@ -29,7 +29,7 @@ export default function PlatformError({
     >
       <section role="alert">
         <span className={styles.operatorMark} aria-hidden="true">
-          WX
+          W
         </span>
         <p className={styles.eyebrow}>{t("platform.error.eyebrow")}</p>
         <h1>{t("platform.error.heading")}</h1>

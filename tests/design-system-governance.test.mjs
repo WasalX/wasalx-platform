@@ -783,16 +783,10 @@ test("the platform console keeps the primary, full-value, heading and Arabic tra
   assert.match(rule(".primaryButton:hover"), /border-color:var\(--wx-color-accent-solid-hover\);background:var\(--wx-color-accent-solid-hover\)(?:;|$)/u, "primary actions use the violet hover");
   assert.doesNotMatch(css, /background:var\(--wx-color-text\)/u, "no action uses the old text-colour fill");
   assert.doesNotMatch(css, /text-overflow:ellipsis/u, "no value is clipped; long values wrap");
-  for (const selector of [".workerKey", ".scopeCard b", ".workerList small"]) assert.match(rule(selector), /overflow-wrap:anywhere/u, `${selector} wraps so the whole value shows`);
-  assert.match(rule(".hero h1"), /font-size:var\(--wx-font-size-6\)/u, "the hero heading uses the page-heading size");
+  for (const selector of [".workerKey", ".operatorCard b", ".workerList small", ".pageHeader h1"]) assert.match(rule(selector), /overflow-wrap:anywhere/u, `${selector} wraps so the whole value shows`);
+  assert.match(rule(".pageHeader h1"), /font-size:var\(--wx-font-size-6\)/u, "the page heading uses the page-heading size");
   assert.ok(rules.filter((entry) => entry.selectors.some((selector) => /\bh[1-3]$/u.test(selector))).every((entry) => !/font-size:var\(--wx-font-size-[7-9]\)/u.test(entry.body)), "no heading exceeds the page-heading size");
-  const reset = css.match(/\[lang="ar"\] :is\(([^)]*)\)\{letter-spacing:normal\}/u);
-  assert.ok(reset, "Arabic has one letter-spacing reset");
-  const resetSelectors = reset[1].split(",");
-  for (const { selectors, body } of rules) {
-    if (!/letter-spacing:(?!normal)/u.test(body)) continue;
-    for (const selector of selectors) assert.ok(resetSelectors.includes(selector), `${selector} is tracked, so Arabic resets it`);
-  }
+  assert.doesNotMatch(css, /letter-spacing:(?!normal)/u, "nothing is tracked, so Arabic needs no reset");
 });
 
 test("fixed-height selects zero block padding, circular marks stay non-shrinking, GroupInvite keeps desktop sizing and aria-disabled styling, and radius tokens stay defined (issue 214)", async () => {
@@ -852,9 +846,7 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     ["app/globals.css", ".rule-readiness>span"],
     ["app/globals.css", ".dot-violet"],
     ["app/globals.css", ".status i"],
-    ["app/platform/PlatformConsole.module.css", ".scopeDot"],
-    ["app/platform/PlatformConsole.module.css", ".liveDot"],
-    ["app/platform/PlatformConsole.module.css", ".status i"],
+    ["app/platform/PlatformConsole.module.css", ".steps li>i"],
     ["app/design-system/primitives.css", ".wx-spinner"],
     ["app/design-system/primitives.css", ".wx-status::before"],
     ["app/design-system/primitives.css", ".wx-state-icon"],

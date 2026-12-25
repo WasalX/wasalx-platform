@@ -220,7 +220,7 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   ]) {
     assert.doesNotMatch(source, /\baria-busy\b/u, `${name} must not set aria-busy on live regions or their ancestors`);
   }
-  assert.match(platformConsole, /<section className=\{styles\.panel\} id="tenants">/u);
+  assert.match(platformConsole, /<section className=\{styles\.stack\} id="tenants" aria-label=/u);
 
   // DESIGN.md #779: SupportDialog never displays tenant slugs alongside workspace names.
   assert.doesNotMatch(platformConsole, /\{tenant\.name\} · \{tenant\.slug\}/u);
@@ -250,12 +250,11 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   );
 
   // Decorative glyphs and marks carry aria-hidden="true".
-  assert.match(platformConsole, /<span className=\{styles\.operatorMark\} aria-hidden="true">WX<\/span>/u);
-  assert.match(platformConsole, /<span className=\{styles\.scopeDot\} aria-hidden="true" \/>/u);
+  assert.match(platformConsole, /<span className=\{styles\.operatorMark\} aria-hidden="true">W<\/span>/u);
   assert.match(platformConsole, /<span className=\{styles\.avatar\} aria-hidden="true">/u);
-  assert.match(platformConsole, /<span className=\{styles\.liveDot\} aria-hidden="true" \/>/u);
-  assert.match(platformConsole, /<span className=\{styles\.workerEngine\} aria-hidden="true">/u);
-  assert.match(platformConsole, /<section className=\{styles\.boundaryNote\}><span aria-hidden="true">i<\/span>/u);
+  assert.match(platformConsole, /<li key=\{step\} data-progress=\{progress\}><i aria-hidden="true" \/>/u);
+  assert.match(platformConsole, /<span aria-hidden="true"><i style=\{\{ inlineSize: `\$\{workerUtilization \* 100\}%` \}\} \/><\/span>/u);
+  assert.equal(platformConsole.match(/<span aria-hidden="true">×<\/span>/gu)?.length, 3);
   assert.match(platformConsole, /<div className=\{styles\.consentNote\}><span aria-hidden="true">✓<\/span>/u);
   assert.match(platformConsole, /<div className=\{styles\.warningBox\}><span aria-hidden="true">!<\/span>/u);
   assert.equal(
@@ -263,8 +262,8 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
     2,
   );
   assert.match(platformConsole, /<span aria-hidden="true"><i style=\{\{ inlineSize: `\$\{progress\}%` \}\} \/><\/span>/u);
-  assert.match(platformConsole, /<i aria-hidden="true" \/>\{label \?\? stateLabel\(value, t\)\}/u);
-  assert.match(platformLoading, /<span className=\{styles\.operatorMark\} aria-hidden="true">WX<\/span>/u);
+  assert.match(platformConsole, /const text = label \?\? stateLabel\(value, t\);/u);
+  assert.match(platformLoading, /<span className=\{styles\.operatorMark\} aria-hidden="true">W<\/span>/u);
 
   // Every <button> across Platform Console and boundary TSX declares an explicit type attribute.
   const openingTagEnd = (source, start) => {
@@ -316,13 +315,10 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   // WCAG 2.5.8 desktop target floor (>= 24x24 px) and coarse-pointer 44 px floor via any-pointer: coarse.
   assert.match(
     css,
-    /\.operatorCard button,\.textButton\{[^}]*min-inline-size:24px;[^}]*min-block-size:24px[;}]/u,
+    /\.dialog header>button,\.drawer header>button\{[^}]*min-inline-size:24px;[^}]*min-block-size:24px[;}]/u,
   );
-  assert.match(css, /\.operatorCard button\{display:inline-grid;place-items:center\}/u);
-  assert.match(
-    css,
-    /\.textButton\{display:inline-flex;align-items:center;justify-content:center;padding-inline:var\(--wx-space-1\)\}/u,
-  );
+  assert.match(css, /\.accountButton\{[^}]*min-inline-size:44px;[^}]*min-block-size:44px[;}]/u);
+  assert.match(css, /\.accountAction\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u);
   assert.doesNotMatch(css, /@media\(pointer:coarse\)/u);
   const coarseMatches = [...css.matchAll(/^@media\(any-pointer:coarse\)\{(.*)\}$/gmu)];
   const mainCoarseMatch = coarseMatches.find((match) => /min-block-size:44px[;}]/u.test(match[1]));
@@ -330,7 +326,7 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   const coarseBlock = mainCoarseMatch[1];
   assert.match(
     coarseBlock,
-    /\.operatorCard button,\.rowActions button,\.textButton,\.themeButton,\.localeSwitcher button,\.dialog header>button,\.drawer header>button\{min-inline-size:44px;min-block-size:44px\}/u,
+    /\.accountAction,\.back,\.localeSwitcher button,\.dialog header>button,\.drawer header>button\{min-inline-size:44px;min-block-size:44px\}/u,
   );
   for (const selector of [
     ".primaryButton",
@@ -386,10 +382,10 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   );
   assert.match(
     css,
-    /@media\(max-width:48rem\)\{[\s\S]*\.deletionActions\{flex-direction:column;align-items:stretch\}[\s\S]*\}/u,
+    /@media\(max-width:760px\)\{[\s\S]*\.deletionActions\{flex-direction:column;align-items:stretch\}[\s\S]*\}/u,
   );
 
-  // WCAG 1.4.11 forced-colors visibility for progress bars, status/live/scope dots, and dialogs/drawers.
+  // WCAG 1.4.11 forced-colors visibility for progress bars, setup steps, worker capacity, and dialogs/drawers.
   const forcedBlocks = [...css.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)]
     .map((match) => match[1])
     .join("\n");
@@ -403,7 +399,11 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   );
   assert.match(
     forcedBlocks,
-    /\.scopeDot,\.liveDot,\.status i\{forced-color-adjust:none;border:1px solid CanvasText;background:CanvasText;box-shadow:none\}/u,
+    /\.steps li>i\{forced-color-adjust:none;border:1px solid CanvasText;background:Canvas\}\.steps li\[data-progress="done"\]>i\{background:CanvasText\}/u,
+  );
+  assert.match(
+    forcedBlocks,
+    /\.workerCapacity>span\{border:1px solid CanvasText\}\.workerCapacity i\{forced-color-adjust:none;background:Highlight\}/u,
   );
   assert.match(forcedBlocks, /\.dialog,\.drawer\{border-color:CanvasText;box-shadow:none\}/u);
 

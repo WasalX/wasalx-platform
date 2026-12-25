@@ -1,3 +1,4 @@
+import {openPlatformWorkspace} from "../support/platform-console.mjs";
 import { axeOnReady, pressWhenReady, readStableLayout } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Page,type Route,type Locator} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
@@ -54,9 +55,10 @@ async function setup(page:Page){
  const origin=new URL(platformUrl!).origin;
  await page.context().addCookies([{name:'wasalx_locale',value:locale,url:origin}]);
  await page.goto(platformUrl!);
- const tenantRow=page.getByRole('row').filter({has:page.getByText(tenantName,{exact:true})});await expect(tenantRow).toHaveCount(1);
- await tenantRow.getByRole('button',{name:t('platform.navigation.usage'),exact:true}).click();
- const dialog=page.getByRole('dialog').filter({has:page.getByRole('heading',{name:tenantName,exact:true})});await expect(dialog).toBeVisible();
+ await openPlatformWorkspace(page,tenantName);
+ await page.getByRole('main').getByRole('link',{name:t('operator.navigation.costs'),exact:true}).click();
+ const dialog=page.getByRole('main').locator('#costs');await expect(dialog).toBeVisible();
+ await expect(dialog.getByRole('combobox',{name:t('platform.form.workspace'),exact:true}).locator('option:checked')).toHaveText(tenantName);
  await dialog.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(account);
  await dialog.getByLabel(t('cost.from'),{exact:true}).fill(from.slice(0,16));await dialog.getByLabel(t('cost.to'),{exact:true}).fill(to.slice(0,16));
  const management=dialog.getByRole('region',{name:t('cost.manage.title'),exact:true});await expect(management).toBeVisible();
@@ -123,7 +125,7 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
   await info.attach(`cost-preview-keyboard-${locale}-${info.project.name}`,{body:await captureViewport(page,tableScroll),contentType:"image/png"});
  });
  await test.step("Audit cost preview",async()=>{
-  expect((await (await axeOnReady(page, "dialog[open]")).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "#costs")).analyze()).violations).toEqual([]);
  });
  await test.step("Save and activate cost tariff",async()=>{
   expect(h.writes).toHaveLength(0);await pressWhenReady(h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}),'Enter');
@@ -192,7 +194,7 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
  });
  await test.step("Audit final cost reassessment",async()=>{
   expect(h.writes.filter(x=>x.path.endsWith('/reassess')).every(x=>(x.body.items as unknown[]).length<=100)).toBe(true);
-  expect((await (await axeOnReady(page, "dialog[open]")).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "#costs")).analyze()).violations).toEqual([]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
   await info.attach(`cost-operator-${locale}-${info.project.name}`,{body:await captureViewport(page,h.management),contentType:'image/png'});expect(h.expected).toEqual([]);expect(h.errors).toEqual([]);
  });

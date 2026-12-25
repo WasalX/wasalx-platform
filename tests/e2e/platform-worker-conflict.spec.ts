@@ -3,6 +3,7 @@ import type { PlatformOverview } from "../../app/platform/platform-types";
 import { formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { openPlatformPlace } from "../support/platform-console.mjs";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
@@ -79,6 +80,7 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
   const accepted = page.getByText(t("platform.feedback.accepted"), {
     exact: true,
   });
+  await openPlatformPlace(page, "capacity");
   await drain.click();
   for (const status of [503, 409, 200]) {
     await dialog
@@ -116,7 +118,10 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
           message: "A stale worker write refreshes the overview",
         })
         .toBeGreaterThan(0);
-      const capacity = `${formatNumber(0, locale)}/${formatNumber(12, locale)}`;
+      const capacity = t("operator.workers.inUse", {
+        used: formatNumber(0, locale),
+        capacity: formatNumber(12, locale),
+      });
       await expect(
         page
           .getByRole("main")

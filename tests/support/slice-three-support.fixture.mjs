@@ -1,3 +1,4 @@
+import { openPlatformPlace } from "./platform-console.mjs";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
@@ -58,7 +59,9 @@ export async function assertSignedSupportJourneys(
             const page = await context.newPage();
             await page.goto(origin + "/platform");
             await expect(
-              page.getByRole("heading", { name: copy("platform.hero.title") }),
+              page.getByRole("heading", {
+                name: copy("platform.navigation.tenants"),
+              }),
             ).toBeVisible();
             const { value: operator } = await storedSession(
               context,
@@ -69,6 +72,7 @@ export async function assertSignedSupportJourneys(
             );
             assert.equal(operator.subject, "platform-operator-subject");
 
+            await openPlatformPlace(page, "support");
             await page
               .getByRole("button", {
                 name: copy("platform.support.newRequest"),
