@@ -778,10 +778,17 @@ export function createWahaSimulation({
         if (
           Object.keys(body).some(
             (k) =>
-              !["session", "chatId", "text", "reply_to", "mentions"].includes(
-                k,
-              ),
-          )
+              ![
+                "session",
+                "chatId",
+                "text",
+                "reply_to",
+                "mentions",
+                "linkPreview",
+              ].includes(k),
+          ) ||
+          // WAHA would fetch the message's own links from the private network.
+          ![undefined, false].includes(body.linkPreview)
         )
           return json(400, { error: "unsupported-send-option" });
         if (body.mentions !== undefined)

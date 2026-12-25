@@ -80,6 +80,19 @@
   font-size: var(--wx-font-size-4);
 }
 
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+  margin-block-end: var(--wx-space-3);
+}
+
+.problem {
+  margin-block: 0 var(--wx-space-3);
+  color: var(--danger);
+  font-size: var(--wx-font-size-3);
+}
+
 .group {
   overflow: hidden;
   border: 1px solid var(--border);

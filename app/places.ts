@@ -19,7 +19,7 @@ export const PLACES = [
   {
     id: "settings",
     icon: "sliders",
-    views: ["settings", "team", "support", "audit"],
+    views: ["settings", "team", "billing", "support", "audit"],
   },
 ] as const satisfies readonly {
   id: string;
@@ -32,7 +32,9 @@ export type PlaceId = (typeof PLACES)[number]["id"];
 export type SettingsSectionId =
   | "general"
   | "people"
+  | "roles"
   | "teams"
+  | "billing"
   | "email"
   | "hours"
   | "targets"
@@ -58,7 +60,9 @@ export const SETTINGS_GROUPS = [
     sections: [
       { id: "general", icon: "box", view: "settings" },
       { id: "people", icon: "user", view: "team" },
+      { id: "roles", icon: "lock", view: "team", tab: "roles" },
       { id: "teams", icon: "people", view: "team", tab: "teams" },
+      { id: "billing", icon: "money", view: "billing" },
     ],
   },
   {
@@ -187,11 +191,12 @@ export function settingsSectionOf(
   role: unknown,
   isPrivateDemo: boolean,
 ): SettingsSectionId {
+  if (view === "team" && tab === "roles") return "roles";
   if (view === "team")
     return tab === "teams" && isTenantRole(role) && can(role, "team:write")
       ? "teams"
       : "people";
-  if (view === "support" || view === "audit") return view;
+  if (view === "billing" || view === "support" || view === "audit") return view;
   if (isPrivateDemo) return "privacy";
   if (!tab || !canAccessSettingsTab(tab, role, isPrivateDemo)) return "general";
   if (tab === "identity") return "signIn";

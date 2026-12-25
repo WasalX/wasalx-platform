@@ -14,6 +14,24 @@ export const arabicInvitationMessages = {
     "لم تُستخدم دعوتك. انتظر قليلًا، ثم افتح الرابط من بريدك الإلكتروني مجددًا.",
   "invitation.accept.retry": "حاول مرة أخرى",
   "invitation.accept.signInInstead": "تسجيل الدخول بدلًا من ذلك",
+  "invitation.account.title": "انضم إلى {workspace}",
+  "invitation.account.detail": "أنشئ حساب الدخول إلى WasalX لقبول الدعوة.",
+  "invitation.account.email": "البريد الإلكتروني",
+  "invitation.account.firstName": "الاسم الأول",
+  "invitation.account.lastName": "اسم العائلة",
+  "invitation.account.nameError": "أدخل اسمًا لا يزيد على 60 حرفًا ومن دون رموز.",
+  "invitation.account.password": "كلمة المرور",
+  "invitation.account.passwordHelp":
+    "12 حرفًا على الأقل، تشمل حروفًا إنجليزية كبيرة وصغيرة ورقمًا ورمزًا.",
+  "invitation.account.passwordError":
+    "استخدم 12 حرفًا على الأقل، تشمل حروفًا إنجليزية كبيرة وصغيرة ورقمًا ورمزًا. لا يمكن أن تكون بريدك الإلكتروني.",
+  "invitation.account.showPassword": "إظهار كلمة المرور",
+  "invitation.account.next":
+    "بعد ذلك، سجّل الدخول بكلمة المرور هذه وفعّل التحقق بخطوتين. جهّز تطبيق المصادقة.",
+  "invitation.account.submit": "إنشاء الحساب",
+  "invitation.account.submitting": "جارٍ إنشاء الحساب…",
+  "invitation.account.failed":
+    "تعذّر إنشاء حسابك. ما زالت دعوتك صالحة. حاول مرة أخرى بعد قليل.",
   "invitation.result.metadataTitle": "حالة الدعوة",
   "invitation.result.expired.title": "انتهت صلاحية الدعوة أو سبق استخدامها",
   "invitation.result.expired.detail":

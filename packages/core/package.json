@@ -8,6 +8,14 @@
       "types": "./dist/message-template-contract.d.ts",
       "default": "./dist/message-template-contract.js"
     },
+    "./notifications": {
+      "types": "./dist/notifications.d.ts",
+      "default": "./dist/notifications.js"
+    },
+    "./billing": {
+      "types": "./dist/billing.d.ts",
+      "default": "./dist/billing.js"
+    },
     "./list-page": {
       "types": "./dist/list-page.d.ts",
       "default": "./dist/list-page.js"
@@ -15,6 +23,14 @@
     "./business-hours": {
       "types": "./dist/business-hours.d.ts",
       "default": "./dist/business-hours.js"
+    },
+    "./workspace-logo": {
+      "types": "./dist/workspace-logo.d.ts",
+      "default": "./dist/workspace-logo.js"
+    },
+    "./workspace-profile": {
+      "types": "./dist/workspace-profile.d.ts",
+      "default": "./dist/workspace-profile.js"
     },
     "./display-time-zone": {
       "types": "./dist/display-time-zone.d.ts",
@@ -120,6 +136,14 @@
       "types": "./dist/group-invite.d.ts",
       "default": "./dist/group-invite.js"
     },
+    "./audit-areas": {
+      "types": "./dist/audit-areas.d.ts",
+      "default": "./dist/audit-areas.js"
+    },
+    "./platform-permissions": {
+      "types": "./dist/platform-permissions.d.ts",
+      "default": "./dist/platform-permissions.js"
+    },
     "./tenant-permissions": {
       "types": "./dist/tenant-permissions.d.ts",
       "default": "./dist/tenant-permissions.js"
@@ -215,6 +239,22 @@
     "./operator-field-rules": {
       "types": "./dist/operator-field-rules.d.ts",
       "default": "./dist/operator-field-rules.js"
+    },
+    "./public-address": {
+      "types": "./dist/public-address.d.ts",
+      "default": "./dist/public-address.js"
+    },
+    "./company-sign-in": {
+      "types": "./dist/company-sign-in.d.ts",
+      "default": "./dist/company-sign-in.js"
+    },
+    "./workspace-sizes": {
+      "types": "./dist/workspace-sizes.d.ts",
+      "default": "./dist/workspace-sizes.js"
+    },
+    "./product-features": {
+      "types": "./dist/product-features.d.ts",
+      "default": "./dist/product-features.js"
     },
     "./feature-flags": {
       "types": "./dist/feature-flags.d.ts",

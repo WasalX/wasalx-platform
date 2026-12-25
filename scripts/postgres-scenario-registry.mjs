@@ -9,17 +9,18 @@ export const postgresScenarioGroups = [
     "migrations", "sharedCore", "metaDirectIdentity", "metaTemplatePreparation", "messageTemplates", "listPaging",
     "metaAccountIdentitySuccessor", "metaCostHistoricalRepair", "metaLegacyNullBilling",
     "metaCostFactInterleavings", "metaAccountPolicy", "metaCostProducer", "metaCostTariffAdmissions",
-    "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting",
+    "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting", "tenantIsolation",
   ],
   [ // 88.3 s
     "metaLegacyMigration", "metaManagedSoftware", "metaTransitionOperatorReviews",
     "metaPublicTariffAcceptance", "postgresLoadRecovery", "metaCostRetention", "metaCostCustomerHistory",
-    "metaLifecycle/worker", "qualificationFixtures",
+    "metaLifecycle/worker", "qualificationFixtures", "notifications",
   ],
   [ // 88.2 s
     "metaCostStatements", "metaSignup", "metaDeletion", "metaCostAgedExpiry", "metaCostMoney",
     "metaTransitionSuccessors", "metaCostSelectorSemantics", "metaCostPrivacyFences",
-    "currentOperatorLocks", "nativeMembership", "wahaWorkerModeIdempotency",
+    "currentOperatorLocks", "billing", "nativeMembership", "wahaWorkerModeIdempotency",
+    "workspaceClosure", "platformSettings",
   ],
   [ // 88.2 s
     "metaCostFactAndBatchBounds", "metaNumberRelease", "metaCostSnapshotBound",

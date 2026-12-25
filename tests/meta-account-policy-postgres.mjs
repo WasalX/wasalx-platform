@@ -533,7 +533,12 @@ export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,r
   // Preserve an actual old admission (no phone field) as an immutable historical
   // control. It is not backfilled by the migration or replayed by the new worker.
   const historical=await insert(),oldOutbox=new OutboxRepository(pool);historical.job.metaBillingSnapshot=(await inspector.query('SELECT meta_billing_snapshot FROM delivery_outbox WHERE id=$1',[historical.job.id])).rows[0].meta_billing_snapshot;
-  await oldOutbox.beginSend(historical.job,historical.lease);
+  // The current beginSend reads the platform sending stop, which 0170 predates.
+  // Run the original worker-role claim transition at its actual schema phase.
+  await tx(pool,tenant,async c=>{
+   assert.equal((await c.query("UPDATE delivery_outbox SET state='SENDING',lease_expires_at=now()+interval '60 seconds',updated_at=now() WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND state='CLAIMED' AND lease_expires_at>=now() AND content_redacted_at IS NULL AND NOT app.delivery_has_active_privacy_target(id)",[tenant,historical.job.id,historical.lease])).rowCount,1);
+   assert.equal((await c.query("UPDATE delivery_attempts SET state='SENDING' WHERE tenant_id=$1 AND delivery_id=$2 AND attempt_number=$3 AND state='CLAIMED'",[tenant,historical.job.id,historical.job.attempts])).rowCount,1);
+  });
   const oldAttempt=(await inspector.query('SELECT id FROM delivery_attempts WHERE delivery_id=$1',[historical.job.id])).rows[0].id;
   const oldAdmission={schemaVersion:1,claim:'MESSAGES_REQUEST_ADMITTED',attemptId:oldAttempt,attemptNumber:1,deliveryId:historical.job.id,admittedAt:new Date().toISOString(),requestSha256:'a'.repeat(64),snapshot:historical.job.metaBillingSnapshot,funding:{responseSha256:null,observedAt:null,expiresAt:null}};
   await tx(pool,tenant,c=>c.query('UPDATE delivery_attempts SET meta_billing_admission=$1 WHERE id=$2',[oldAdmission,oldAttempt]));

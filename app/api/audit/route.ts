@@ -1,4 +1,5 @@
 import { getAuditEvents } from "../../../lib/data";
+import { parseAuditFilter } from "../../../lib/audit-filter";
 import {
   authenticatePortalRequest,
   authErrorResponse,
@@ -15,7 +16,7 @@ export async function GET(request: Request) {
       throw new Error("Audit cursor timestamp and ID must be provided together");
     }
     const cursor = createdAt && id ? auditCursor(createdAt, id) : undefined;
-    return Response.json(await getAuditEvents(cursor, routine, query.get("targetId") ?? undefined), {
+    return Response.json(await getAuditEvents(cursor, routine, query.get("targetId") ?? undefined, parseAuditFilter(query)), {
       headers: { "cache-control": "private, no-store" },
     });
   } catch (error) {

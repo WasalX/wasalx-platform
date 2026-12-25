@@ -40,7 +40,7 @@ const rating = {
 };
 const period = { from: "2026-12-01", to: "2026-12-07" };
 
-function controller(t) {
+function controller(t, enabled = true) {
   const previous = {
     issuer: process.env.OIDC_ISSUER,
     audience: process.env.OIDC_AUDIENCE,
@@ -60,7 +60,9 @@ function controller(t) {
       rows: async () => [actor],
       withTenant: async (_tenant, block) =>
         block({
-          query: async () => ({ rows: [{ privileged_reauth_minutes: 15 }] }),
+          query: async () => ({
+            rows: [{ privileged_reauth_minutes: 15, enabled }],
+          }),
         }),
     },
     {
@@ -108,6 +110,22 @@ test("reports reach the help desk only for supervisors, administrators and owner
     { operation: "WAITING_SUMMARY", input: {} },
   );
   assert.equal(sent.at(-1).operation, "WAITING_SUMMARY");
+});
+
+test("a workspace without the reports feature never reaches the help desk", async (t) => {
+  const instance = controller(t, false);
+  t.mock.method(globalThis, "fetch", async () =>
+    assert.fail("no request is sent"),
+  );
+  await assert.rejects(
+    instance.execute(
+      { principal: { ...principal, role: "tenant_owner" } },
+      { operation: "REPORT_SUMMARY", input: period },
+    ),
+    (error) =>
+      error.getStatus() === 403 &&
+      error.getResponse().code === "FEATURE_DISABLED",
+  );
 });
 
 test("rating settings need the settings permission, and saving needs recent privileged sign-in", async (t) => {

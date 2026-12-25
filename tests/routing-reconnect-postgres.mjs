@@ -128,7 +128,7 @@ export async function verifyNotionOAuthRecovery({app, admin, cleanupUrl}) {
     },
   };
   const service = new BotFlowsService(database, null, null, {resolveHmac: async () => "fixture-client-secret"}, {
-    notionOAuthEnabled: true, notionOAuthClientId: "fixture-client", notionOAuthRedirectUri: redirectUri,
+    notionOAuthEnabled: async()=>true, notionOAuthClientId: "fixture-client", notionOAuthRedirectUri: redirectUri,
   }, secrets);
   const previousFetch = globalThis.fetch;
   const cleanupDatabase = process.env.SECRET_CLEANUP_DATABASE_URL;

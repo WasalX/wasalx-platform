@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RoutingSyncProcessor } from "../services/connector-worker/dist/services/connector-worker/src/routing-sync-processor.js";
-import type { RoutingSyncContext, RoutingSyncJob, RoutingSyncRepository } from "../services/connector-worker/src/routing-sync-repository.ts";
+import { RoutingSyncRepository } from "../services/connector-worker/dist/services/connector-worker/src/routing-sync-repository.js";
+import type { RoutingSyncContext, RoutingSyncJob } from "../services/connector-worker/src/routing-sync-repository.ts";
 
 const tenantId="10000000-0000-4000-8000-000000000001";
 const manual={id:"manual",name:"Manual",kind:"MANUAL",syncMode:"MANUAL",fieldMapping:{}} as const;
@@ -11,14 +12,18 @@ function harness(source:Record<string,unknown>,request:ConstructorParameters<typ
   const definition={schemaVersion:1,name:"Routing",supportGroupIds:["2"],fallback:{zammadGroupId:"2"},sources:[manual,source],clients:[]};const context={definition,states:[{sourceId:"crm",snapshot:{sourceId:"crm",revision:0,rows:[]}}],zammadBaseUrl:"https://zammad.example",zammadSecretReference:"secret://zammad"} as RoutingSyncContext;
   let completed:unknown;let failed:unknown;let resolved=false;let renewals=0;let qualificationCompleted=false;let revoked=false;const recoveryOrder:string[]=[];
   const repository={claim:async()=>[job(source.kind as RoutingSyncJob["kind"],String(source.endpointUrl))],bindingActive:async()=>true,context:async()=>context,renew:async()=>{renewals++;return true},complete:async(_job:unknown,_lease:unknown,_context:unknown,snapshot:unknown,_cursor:unknown,candidate:unknown)=>{completed={snapshot,candidate}},completeQualification:async()=>{qualificationCompleted=true;return true},revokeBinding:async()=>{revoked=true;recoveryOrder.push("revoke");return"integration-1"},fail:async(_job:unknown,_lease:unknown,retryable:unknown,safeError:unknown)=>{recoveryOrder.push("fail");failed={retryable,safeError}}} as unknown as RoutingSyncRepository;
-  const processor=new RoutingSyncProcessor(repository,{resolve:async()=>{resolved=true;return secret}},request,async()=>targets,true);
+  const processor=new RoutingSyncProcessor(repository,{resolve:async()=>{resolved=true;return secret}},request,async()=>targets);
   return{processor,result:()=>({completed,failed,resolved,renewals,qualificationCompleted,revoked,recoveryOrder})};
 }
 
 test("external routing worker is default-off before claims, secrets, or network",async()=>{
-  const repository={claim:async()=>assert.fail("jobs must not be claimed while disabled")} as unknown as RoutingSyncRepository;
-  const processor=new RoutingSyncProcessor(repository,{resolve:async()=>assert.fail("secrets must not be resolved while disabled")},async()=>assert.fail("network must not be reached"),undefined,false);
+  const sql:string[]=[];
+  const client={query:async(text:string,values?:unknown[])=>{sql.push(text);return{rows:text.includes("app.feature_enabled")?[{enabled:values?.[1]}]:[]}},release:()=>undefined};
+  const repository=new RoutingSyncRepository({connect:async()=>client} as never);
+  const processor=new RoutingSyncProcessor(repository,{resolve:async()=>assert.fail("secrets must not be resolved while disabled")},async()=>assert.fail("network must not be reached"));
   assert.deepEqual(await processor.drainTenant(tenantId),{claimed:0,succeeded:0,failed:0});
+  assert.ok(sql.some(text=>text.includes("app.feature_enabled")));
+  assert.equal(sql.some(text=>text.includes("claim_client_routing_sync_jobs")),false);
 });
 
 test("generic HTTPS routing commits one complete provider-neutral snapshot",async()=>{

@@ -55,7 +55,8 @@ const poolOptions = {
   connectionString: databaseUrl,
   max: Number(process.env.DATABASE_POOL_SIZE ?? 10),
   statement_timeout: 15_000,
-  options: "-c role=wasalx_connector_worker",
+  // Compiling plans costs more than these short claims take.
+  options: "-c role=wasalx_connector_worker -c jit=off",
 };
 const redis = new Redis(redisUrl, { maxRetriesPerRequest: null, enableReadyCheck: true });
 const repository = new OutboxRepository(
