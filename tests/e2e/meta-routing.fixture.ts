@@ -59,11 +59,12 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
     return route.continue();
   });
   await page.route("**/api/bot-flows/conversations?*", route => route.fulfill({ json: { items: [
-    { id: conversationId, connection_id: connectionId, connection_provider: "META", connection_name: "Routing account", flow_name: "Service", version: 1,
+    { id: conversationId, connection_id: connectionId, connection_provider: "META", connection_name: "Routing account", flow_name: "Service", flow_version_id: "82000000-0000-4000-8000-000000000001", version: 1,
       state: "HUMAN", zammad_ticket_number: "10471", last_activity_at: new Date().toISOString(), step_count: 1 },
     { id: "22000000-0000-4000-8000-000000000072", connection_id: "12000000-0000-4000-8000-000000000072", connection_provider: "WAHA", connection_name: "Other transport",
-      flow_name: "Service", version: 1, state: "HUMAN", last_activity_at: new Date().toISOString(), step_count: 1 },
+      flow_name: "Service", flow_version_id: "82000000-0000-4000-8000-000000000001", version: 1, state: "HUMAN", last_activity_at: new Date().toISOString(), step_count: 1 },
   ], next_cursor: null } }));
+  await page.route("**/api/bot-flows/conversations/*/events?*", route => route.fulfill({ json: { items: [], next_cursor: null } }));
   await page.route(`**/api/bot-flows/conversations/${conversationId}/meta-thread-control`, async route => {
     const key = route.request().headers()["idempotency-key"];
     if (route.request().method() === "GET") { readKeys.push(key); return route.fulfill({ json: view }); }
@@ -97,6 +98,15 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
     await page.goto("/app?view=automation");
     await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
     await page.getByRole("tab", { name: locale === "ar" ? "المحادثات" : "Conversations", exact: true }).click();
+    // Only a conversation on an official number offers the control.
+    const openConversation = { name: locale === "ar" ? "فتح المحادثة" : "Open conversation", exact: true };
+    const chat = (row: string) => page.getByRole("article").filter({ hasText: row }).getByRole("button", openConversation);
+    await pressWhenReady(chat("Other transport"), "Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("button", { name: t("inspect"), exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await pressWhenReady(chat("Routing account"), "Enter");
     await expect(page.getByRole("button", { name: t("inspect"), exact: true })).toHaveCount(1);
     await pressWhenReady(page.getByRole("button", { name: t("inspect"), exact: true }), "Enter");
     const dialog = page.getByRole("dialog", { name: t("threadTitle"), exact: true });
