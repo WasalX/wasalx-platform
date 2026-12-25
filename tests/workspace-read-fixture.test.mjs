@@ -55,3 +55,10 @@ test("the shell's count and availability reads are empty, exact and closed to ro
  for(const operation of ["WAITING_SUMMARY","AVAILABILITY_SHOW"])assert.equal(workspaceReadFixture(role,"POST",request(operation,{unexpected:true})),null);assert.equal(workspaceReadFixture(role,"POST",request("AVAILABILITY_SAVE",{available:true})),null);}
  for(const role of ["auditor","unknown"])for(const operation of ["WAITING_SUMMARY","AVAILABILITY_SHOW"])assert.equal(workspaceReadFixture(role,"POST",request(operation)),null);
 });
+
+test("Home's report numbers are empty, exact and closed to roles without reports",()=>{
+ const days={from:"2026-11-19",to:"2026-11-25"};
+ for(const role of ["tenant_owner","tenant_admin","supervisor"]){const report=workspaceReadFixture(role,"POST",request("REPORT_SUMMARY",days));assert.equal(report.totals.conversations,0);assert.deepEqual([report.by_day,report.by_team,report.by_agent],[[],[],[]]);
+ for(const input of [{},{from:days.from},{...days,team_id:"2"},{...days,to:"today"},{...days,to:1}])assert.equal(workspaceReadFixture(role,"POST",request("REPORT_SUMMARY",input)),null);}
+ for(const role of ["agent","auditor","unknown"])assert.equal(workspaceReadFixture(role,"POST",request("REPORT_SUMMARY",days)),null);
+});

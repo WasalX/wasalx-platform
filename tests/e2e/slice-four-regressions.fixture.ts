@@ -317,23 +317,28 @@ export function registerSliceFourRegressionJourneys(
         return {
           overflowX: style.overflowX,
           overscroll: style.overscrollBehaviorX,
-          paddingLeft: parseFloat(style.paddingLeft),
-          paddingRight: parseFloat(style.paddingRight),
-          buttonWidths: [...node.querySelectorAll("button")].map(
-            (button) => button.getBoundingClientRect().width,
+          edges: node.getBoundingClientRect().toJSON() as DOMRect,
+          buttons: [...node.querySelectorAll("button")].map(
+            (button) => button.getBoundingClientRect().toJSON() as DOMRect,
           ),
           pageOverflow: document.documentElement.scrollWidth - innerWidth,
         };
       }),
     );
     expect(strip).toMatchObject({ overflowX: "auto", overscroll: "contain" });
-    const [tabEnd, tabStart] =
+    // The strip starts at the inline start and runs to the inline end: right in English, left in Arabic.
+    const starts = strip.buttons.map((button) =>
       direction === "rtl"
-        ? [strip.paddingLeft, strip.paddingRight]
-        : [strip.paddingRight, strip.paddingLeft];
-    expect(tabEnd).toBeGreaterThan(tabStart);
-    for (const width of strip.buttonWidths)
+        ? strip.edges.right - button.right
+        : button.left - strip.edges.left,
+    );
+    expect(Math.abs(starts[0]!)).toBeLessThanOrEqual(1);
+    expect(starts).toEqual([...starts].sort((left, right) => left - right));
+    expect(new Set(starts).size).toBe(strip.buttons.length);
+    for (const { width, height } of strip.buttons) {
       expect(width).toBeGreaterThanOrEqual(minimum);
+      expect(height).toBeGreaterThanOrEqual(minimum);
+    }
     expect(strip.pageOverflow).toBeLessThanOrEqual(1);
   });
 

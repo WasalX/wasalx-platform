@@ -254,6 +254,7 @@ button.rowTitle::after {
   min-inline-size: 0;
   gap: var(--wx-space-1);
   overflow-x: auto;
+  overscroll-behavior-inline: contain;
   scrollbar-width: none;
 }
 .segmented button {
