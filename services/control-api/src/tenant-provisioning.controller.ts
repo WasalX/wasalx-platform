@@ -14,6 +14,7 @@ import {
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import { TenantProvisioningService } from "./tenant-provisioning.service.js";
@@ -30,6 +31,7 @@ export class TenantProvisioningController {
   constructor(private readonly provisioning: TenantProvisioningService) {}
 
   @Post()
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   create(
     @Req() request: PlatformOperatorRequest,
@@ -56,6 +58,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/provisioning/retry")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   retry(
     @Req() request: PlatformOperatorRequest,
@@ -70,6 +73,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/suspend")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   suspend(
     @Req() request: PlatformOperatorRequest,
@@ -86,6 +90,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/resume")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   resume(
     @Req() request: PlatformOperatorRequest,
