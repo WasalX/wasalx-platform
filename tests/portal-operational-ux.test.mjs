@@ -600,8 +600,8 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assertDictionaryCopy(messages, "tenant.notifications.countOne", "{count} operational notification");
 
   assert.doesNotMatch(app, /row\.excerpt/u);
-  assertLocalizedCopy(app, messages, "tenant.deliveries.contentRedacted", "Message content redacted");
-  assertDictionaryCopy(messages, "tenant.deliveries.automaticRetry", "WasalX will retry automatically when it is safe to send.");
+  assertLocalizedCopy(app, messages, "tenant.deliveries.contentRedacted", "Message hidden");
+  assertDictionaryCopy(messages, "tenant.deliveries.automaticRetry", "WasalX will try again by itself when it is safe to send.");
   assert.match(app, /deliveryRetriesAutomatically\(\s*row\.state\s*,?\s*\)\s*\?\s*"tenant\.deliveries\.automaticRetry"\s*:\s*"tenant\.errors\.deliveryReview"/u);
   assert.match(app, /deliveryRetriesAutomatically\(\s*detail\.state\s*,?\s*\)\s*\?\s*"tenant\.deliveries\.automaticRetry"\s*:\s*"tenant\.errors\.deliveryReview"/u);
   assert.match(app, /\[\s*\[\s*"disconnected"\s*,\s*"stopped"\s*,\s*"logged_out"\s*,?\s*\]\s*,\s*"common\.status\.disconnected"/u);
@@ -610,7 +610,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /\[\s*\[\s*"degraded"\s*,?\s*\]\s*,\s*"tenant\.status\.degraded"/u);
   assert.match(app, /\bpurpose:\s*"OPERATIONAL_REVIEW"\s*,\s*confirmation:\s*"REVEAL"/u);
   assert.match(app, /String\(row\.state\) === "FAILED_TERMINAL" && row\.manual_retry_allowed === true/u);
-  assert.match(app, /inspect \? <button className="button small secondary"/u);
+  assert.match(app, /inspect \? <IconButton className=\{deliveryStyles\.open\}/u);
   assert.match(app, /inspect\(String\(row\.id\)\)/u);
 
   assert.match(app, /safeTestCurrent/u);
@@ -716,7 +716,7 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
     assert.ok(app.includes(accessibleName), `${accessibleName} must remain exposed by a managed dialog`);
   }
   assert.match(app, /aria-label=\{t\("tenant\.deliveries\.review\.deliveryOutcome\.retryLabel"\)\}/u);
-  assertDictionaryCopy(messages, "tenant.deliveries.review.deliveryOutcome.retryLabel", "Confirm delivery retry");
+  assertDictionaryCopy(messages, "tenant.deliveries.review.deliveryOutcome.retryLabel", "Confirm sending again");
   assert.match(modal, /export function ModalDialog/u);
   assert.match(app, /data-modal-initial-focus/u);
   assert.match(modal, /modal\.showModal\(\)/u);
@@ -884,8 +884,8 @@ test("shared shell stays truthful, bounded, and operable on mobile", async () =>
 test("deliveries distinguish first use from an empty filter",async()=>{
   const [source,messages]=await Promise.all([readTenantPortalSource(),read("lib/i18n/messages/en/tenant.ts")]);
   assert.match(source,/filtered\.length \? <DeliveryTable[\s\S]*title=\{t\(rows\.length \? "tenant\.deliveries\.empty\.filteredTitle" : "tenant\.deliveries\.empty\.title"\)/u);
-  assertDictionaryCopy(messages,"tenant.deliveries.empty.title","No message deliveries yet");
-  assertDictionaryCopy(messages,"tenant.deliveries.empty.filteredTitle","No deliveries match this filter");
+  assertDictionaryCopy(messages,"tenant.deliveries.empty.title","No messages sent yet");
+  assertDictionaryCopy(messages,"tenant.deliveries.empty.filteredTitle","No messages match");
 });
 
 test("workflow assignment health includes every operational state",async()=>{

@@ -133,11 +133,11 @@ test('current GOWS receipt join selects the explicit portal UI source and never 
  const id=groupTextReceiptTestId+'::portal',finishedAt='2026-10-18T00:00:01Z',inputs={group:{namespace:'n',tenantId:'t',connectionId:'c'},nativeBusiness:{namespace:'n',surface:'portal',results:[{testId:id,result:'failed',finishedAt}]},directFlow:{fixtures:{tenantId:'t',connectionId:'c'},finishedAt,outputProofs:[{outbox:[{state:'SENT',external_message_id:'true_123@c.us_direct',external_chat_id:'123@c.us'}],added:[{id:'true_123@c.us_direct',textSha256:'hash'}],expectedHash:'hash'}]}};
  // Passed direct rows are re-observed read-only in the owner portal; the blocked group row is never visited.
  const visits=[],stableReads=[],ownerChecks=[];let url='https://portal.test/app',viewport={width:1024,height:768},listener;
- const waitFor=async()=>{},heading={waitFor},current={getByRole:()=>heading,locator:selector=>{assert.equal(selector,'.status');return{innerText:async()=>'Sent'};}};
- const dialog={waitFor,locator:selector=>{assert.equal(selector,'.connection-detail-section');return{filter:({has})=>{assert.equal(has,heading);return current;}};}};
+ const waitFor=async()=>{},heading={waitFor},current={getByRole:()=>heading,locator:selector=>{assert.equal(selector,'.message-status');return{innerText:async()=>'Sent'};}};
+ const dialog={waitFor,locator:selector=>{assert.equal(selector,'section');return{filter:({has})=>{assert.equal(has,heading);return current;}};}};
  const ownerPage={on:(event,f)=>{assert.equal(event,'response');listener=f;},off:(event,f)=>{assert.equal(f,listener);listener=undefined;},setViewportSize:async value=>{viewport=value;},viewportSize:()=>viewport,evaluate:async()=>'en',url:()=>url,
   goto:async value=>{url=value;visits.push(value);listener?.({url:()=>url.replace('/app?view=deliveries&delivery=','/api/deliveries/'),request:()=>({method:()=>'GET'}),status:()=>200});},
-  getByRole:(role,options)=>{if(role==='heading'){assert.deepEqual(options,{name:'Current delivery state',exact:true});return heading;}assert.deepEqual([role,options],['dialog',{name:'Delivery timeline',exact:true}]);return dialog;}};
+  getByRole:(role,options)=>{if(role==='heading'){assert.deepEqual(options,{name:'Details',exact:true});return heading;}assert.deepEqual([role,options],['dialog',{name:'Message details',exact:true}]);return dialog;}};
  const session={tenantId:'t',ownerId:'owner',portalOrigin:'https://portal.test',ownerPage,actorBinding:{userMatched:true,workspaceMatched:true},checkpoint:async()=>{},
   verifyOwner:async(page,actorId,role,tenantId)=>{assert.equal(page,ownerPage);ownerChecks.push([actorId,role,tenantId]);return{userMatched:true,workspaceMatched:true};},
   scoped:async(sql,args)=>{assert.match(sql,/FROM delivery_outbox WHERE tenant_id=\$1 AND id=ANY/);stableReads.push(args);return[{id:args[1][0],state:'SENT'}];},

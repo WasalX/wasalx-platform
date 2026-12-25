@@ -155,12 +155,12 @@ export async function assertSignedReviewSummary(
             document.body.appendChild(template);
           });
           await expect(rows).toHaveCount(100);
-          const groupOpts = { name: copy["tenant.deliveries.workspaceLabel"] };
+          const groupOpts = { name: copy["tenant.deliveries.filterLabel"] };
           const reviewLabel = copy["tenant.deliveries.operatorReview"];
           const reviewPattern = new RegExp(reviewLabel, "u");
           const group = deliveries.getByRole("group", groupOpts);
           const button = group.getByRole("button", { name: reviewPattern });
-          const badge = button.locator("em");
+          const badge = button.locator("span");
           await expect(badge).toHaveText(formatNumber(summary.open, locale));
         } finally {
           await localized.close();

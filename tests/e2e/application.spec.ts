@@ -324,16 +324,16 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
 
   await page.goto("/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003");
   await waitForTenantView(page, "deliveries");
-  const deliveryDialog = page.getByRole("dialog", { name: "Delivery timeline" });
-  await expect(deliveryDialog.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
-  await deliveryDialog.getByRole("button", { name: "Close delivery details" }).click();
+  const deliveryDialog = page.getByRole("dialog", { name: "Message details" });
+  await expect(deliveryDialog.getByRole("heading", { name: "Message details" })).toBeVisible();
+  await deliveryDialog.getByRole("button", { name: "Close message details" }).click();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
   await expect(page).not.toHaveURL(/[?&]delivery=/u);
 
   await open(page);
   await page.getByRole("button", { name: /Needs attention/u }).click();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$).*delivery=16000000-0000-4000-8000-000000000002/u);
-  await expect(deliveryDialog.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
+  await expect(deliveryDialog.getByRole("heading", { name: "Message details" })).toBeVisible();
   await expectAxeClean(page);
 });
 

@@ -609,7 +609,7 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
     arTenant("tenant.notifications.deliveryReview", {
       reference: arTenant("tenant.deliveries.table.noCase"),
     }),
-    "يحتاج التسليم \u2068لا توجد حالة دعم\u2069 إلى الانتباه",
+    "يحتاج التسليم \u2068لا توجد حالة\u2069 إلى الانتباه",
   );
   assert.equal(
     app.match(/t\("tenant\.notifications\.deliveryReview"/gu)?.length,
@@ -624,11 +624,6 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
   assert.doesNotMatch(
     arabicTenantMessages["tenant.notifications.needReview.one"],
     /عناصر/u,
-  );
-  assert.equal(arTenant("tenant.deliveries.detail.receipts.one"), "تأكيد");
-  assert.notEqual(
-    arabicTenantMessages["tenant.deliveries.detail.receipts.one"],
-    arabicTenantMessages["tenant.deliveries.detail.receipts"],
   );
 
   assert.match(

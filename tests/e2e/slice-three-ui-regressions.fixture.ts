@@ -99,7 +99,7 @@ export function registerSliceThreeUiRegressions(
     await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]workspace=review(?:&|$)/u);
     const workspaceSwitch = page.getByRole("group", {
-      name: t("tenant.deliveries.workspaceLabel"),
+      name: t("tenant.deliveries.filterLabel"),
       exact: true,
     });
     await expect(

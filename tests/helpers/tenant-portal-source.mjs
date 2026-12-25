@@ -18,6 +18,7 @@ export const tenantPortalFiles = [
   "app/settings/CustomerRating.tsx",
   "app/settings/conversation-setup-ui.tsx",
   "app/tenant-ui.tsx",
+  "app/MessageStatus.tsx",
   "app/dialog-close-guard.tsx",
   "app/Connections.tsx",
   "app/ConnectionDetail.tsx",

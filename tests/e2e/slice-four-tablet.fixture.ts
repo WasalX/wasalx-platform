@@ -407,7 +407,7 @@ export function registerSliceFourTabletJourneys(
         });
         await expectAudit(page, "delivery.retry_requested", deliveryId);
         await open(page, "deliveries");
-        await expect(delivery).toContainText(t("tenant.status.inProgress"));
+        await expect(delivery).toContainText(t("activity.status.waiting"));
 
         const review = await read<{ state: string; version: number }>(
           page,
