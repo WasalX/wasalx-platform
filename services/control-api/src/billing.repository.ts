@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import type {
   BillingAccount,
   BillingCatalog,
+  BillingInvoice,
   BillingInvoicePage,
 } from "@wasalx/core/billing";
 import { PlatformOperationsRepository } from "./platform-operations.repository.js";
@@ -61,6 +62,12 @@ export class BillingRepository {
         actor.requestId,
       ],
     )) as unknown as BillingInvoicePage;
+  }
+  async invoice(tenantId: string, invoiceId: string, actor: Actor) {
+    return (await this.operations.jsonFunction(
+      "SELECT app.operator_billing_invoice($1,$2,$3,$4) AS result",
+      [tenantId, invoiceId, actor.subject, actor.requestId],
+    )) as unknown as BillingInvoice;
   }
   command(command: BillingCommand, actor: Actor) {
     return this.operations.jsonFunction(

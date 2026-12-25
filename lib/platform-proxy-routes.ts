@@ -9,6 +9,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^metering\/tenants\/[0-9a-f-]{36}$/iu,
       /^metering\/rates$/u,
       /^billing\/(?:catalog|invoices|tenants\/[0-9a-f-]{36})$/iu,
+      /^billing\/tenants\/[0-9a-f-]{36}\/invoices\/[0-9a-f-]{36}\/(?:pdf|xml)$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/export$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/[0-9a-f-]{36})?$/iu,

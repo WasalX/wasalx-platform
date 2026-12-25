@@ -19,7 +19,9 @@ import {
 import type { FastifyReply } from "fastify";
 import type { PoolClient } from "pg";
 import {
+  BILLING_DOCUMENTS,
   BILLING_INVOICE_STATES,
+  billingEInvoiceProblems,
   billingId,
   parseBillingCancellation,
   parseBillingOperatorCancellation,
@@ -29,6 +31,7 @@ import {
   parseBillingProfile,
   parseBillingSettings,
   parseBillingSubscription,
+  parseBillingVoid,
   type BillingAccount,
   type BillingInvoice,
   type BillingInvoicePage,
@@ -40,6 +43,9 @@ import {
   BillingRepository,
   type BillingCommand,
 } from "./billing.repository.js";
+import { decimal, issuedDocument } from "./billing-document.js";
+import { eInvoiceXml } from "./billing-einvoice.js";
+import { billingPdf } from "./billing-pdf.js";
 import { DatabaseService } from "./database.service.js";
 import { listLimit } from "./list-pagination.js";
 import { Requires } from "./permission.guard.js";
@@ -116,6 +122,36 @@ export class BillingController {
         'attachment; filename="wasalx-invoices.csv"',
       )
       .send(csv);
+  }
+
+  @Get("invoices/:invoiceId/pdf")
+  @Requires("billing:export")
+  async pdf(
+    @Req() request: AuthenticatedRequest,
+    @Res() reply: FastifyReply,
+    @Param("invoiceId") invoiceId: string,
+    @Query("document") kind?: string,
+  ) {
+    const id = parsed(() => billingId(invoiceId));
+    const invoice = await this.run(request, async (client) => {
+      const result = (
+        await client.query<{ result: BillingInvoice | null }>(
+          "SELECT app.tenant_billing_invoice($1) AS result",
+          [id],
+        )
+      ).rows[0]?.result;
+      if (!result)
+        throw new NotFoundException("The billing record was not found");
+      await appendAudit(client, request.principal, {
+        action: "billing.invoice_downloaded",
+        targetType: "billing_invoice",
+        targetId: id,
+        requestId: String(request.id),
+        newValue: { document: documentKind(kind) },
+      });
+      return result;
+    });
+    await sendPdf(reply, invoice, kind);
   }
 
   @Post("plan")
@@ -254,6 +290,44 @@ export class PlatformBillingController {
     return this.run(() => this.billing.tenant(id, actor(request)));
   }
 
+  @Get("tenants/:tenantId/invoices/:invoiceId/pdf")
+  async pdf(
+    @Req() request: PlatformOperatorRequest,
+    @Res() reply: FastifyReply,
+    @Param("tenantId") tenantId: string,
+    @Param("invoiceId") invoiceId: string,
+    @Query("document") kind?: string,
+  ) {
+    await sendPdf(
+      reply,
+      await this.invoice(request, tenantId, invoiceId),
+      kind,
+    );
+  }
+
+  /** The unsigned file, to check with ZATCA's validator before the platform is registered there. */
+  @Get("tenants/:tenantId/invoices/:invoiceId/xml")
+  async xml(
+    @Req() request: PlatformOperatorRequest,
+    @Res() reply: FastifyReply,
+    @Param("tenantId") tenantId: string,
+    @Param("invoiceId") invoiceId: string,
+    @Query("document") kind?: string,
+  ) {
+    const invoice = await this.invoice(request, tenantId, invoiceId);
+    if (billingEInvoiceProblems(invoice).length)
+      throw new ConflictException(
+        "The invoice lacks details that an e-invoice needs",
+      );
+    const document = issued(invoice, kind);
+    sendFile(
+      reply,
+      `${document.number}.xml`,
+      "application/xml; charset=utf-8",
+      eInvoiceXml(document),
+    );
+  }
+
   @Post("plans")
   savePlan(
     @Req() request: PlatformOperatorRequest,
@@ -324,8 +398,22 @@ export class PlatformBillingController {
   ) {
     return this.command(request, key, "VOID_INVOICE", tenantId, () => ({
       invoiceId: billingId(invoiceId),
-      ...parseBillingCancellation(body),
+      ...parseBillingVoid(body),
     }));
+  }
+
+  private invoice(
+    request: PlatformOperatorRequest,
+    tenantId: string,
+    invoiceId: string,
+  ) {
+    const [tenant, invoice] = parsed(() => [
+      billingId(tenantId),
+      billingId(invoiceId),
+    ]) as [string, string];
+    return this.run(() =>
+      this.billing.invoice(tenant, invoice, actor(request)),
+    );
   }
 
   private command(
@@ -365,8 +453,6 @@ export class PlatformBillingController {
 }
 
 export function billingInvoiceCsv(invoices: BillingInvoice[]) {
-  const money = (minor: number) =>
-    `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;
   const rows = [
     [
       "number",
@@ -387,10 +473,10 @@ export function billingInvoiceCsv(invoices: BillingInvoice[]) {
       invoice.state,
       invoice.planNameEn,
       invoice.currency,
-      money(invoice.subtotalMinor),
-      money(invoice.taxMinor),
-      money(invoice.totalMinor),
-      money(invoice.paidMinor),
+      decimal(invoice.subtotalMinor),
+      decimal(invoice.taxMinor),
+      decimal(invoice.totalMinor),
+      decimal(invoice.paidMinor),
       invoice.periodStart,
       invoice.periodEnd,
       invoice.issuedAt,
@@ -398,6 +484,45 @@ export function billingInvoiceCsv(invoices: BillingInvoice[]) {
     ]),
   ];
   return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+}
+
+function documentKind(value = "invoice") {
+  const kind = BILLING_DOCUMENTS.find((known) => known === value);
+  if (!kind) throw new BadRequestException("The billing document is invalid");
+  return kind;
+}
+function issued(invoice: BillingInvoice, kind: string | undefined) {
+  const document = issuedDocument(invoice, documentKind(kind));
+  if (!document)
+    throw new NotFoundException("The billing record was not found");
+  return document;
+}
+function sendFile(
+  reply: FastifyReply,
+  filename: string,
+  type: string,
+  content: string | Buffer,
+) {
+  // Invoice numbers hold only letters, digits and hyphens, so the name is safe in the header.
+  reply
+    .header("cache-control", "private, no-store")
+    .header("content-type", type)
+    .header("x-content-type-options", "nosniff")
+    .header("content-disposition", `attachment; filename="${filename}"`)
+    .send(content);
+}
+async function sendPdf(
+  reply: FastifyReply,
+  invoice: BillingInvoice,
+  kind: string | undefined,
+) {
+  const document = issued(invoice, kind);
+  sendFile(
+    reply,
+    `${document.number}.pdf`,
+    "application/pdf",
+    await billingPdf(document),
+  );
 }
 
 const actor = (request: PlatformOperatorRequest) => ({
@@ -442,6 +567,10 @@ function billingError(error: unknown) {
     ].includes(code)
   )
     return new BadRequestException("The billing request is invalid");
+  if (code === "WX428")
+    return new ConflictException(
+      "Add the billing details before choosing a paid plan",
+    );
   if (code === "P0002")
     return new NotFoundException("The billing record was not found");
   return new ServiceUnavailableException("Billing is temporarily unavailable");

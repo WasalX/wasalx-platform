@@ -33,7 +33,12 @@ export const arabicOperatorBillingMessages = {
   "operatorBilling.pay.date": "تاريخ الاستلام",
   "operatorBilling.pay.reference": "المرجع",
   "operatorBilling.void": "إلغاء الفاتورة",
-  "operatorBilling.void.confirm": "إلغاء {number}؟ لا يمكن إعادة فتحها.",
+  "operatorBilling.void.confirm":
+    "سيُلغى {number} بإشعار دائن بكامل المبلغ. لا يمكن التراجع عن ذلك.",
+  "operatorBilling.void.reason": "السبب، ويظهر في الإشعار الدائن",
+  "operatorBilling.eInvoice": "تنزيل ملف الفاتورة الإلكترونية (XML)",
+  "operatorBilling.eInvoice.incomplete":
+    "لا يمكن إنشاء ملف الفاتورة الإلكترونية: صدرت هذه الفاتورة دون البيانات الضريبية الكاملة للبائع أو للمؤسسة.",
   "operatorBilling.plan.new": "باقة جديدة",
   "operatorBilling.plan.edit": "تعديل {plan}",
   "operatorBilling.plan.none": "لا توجد باقات بعد. أضف الأولى.",
@@ -64,14 +69,14 @@ export const arabicOperatorBillingMessages = {
   "operatorBilling.plan.note":
     "تحتفظ المؤسسات المشتركة في هذه الباقة بسعرها وحدودها حتى تحدد الباقة لها من جديد.",
   "operatorBilling.settings.seller": "اسم البائع",
-  "operatorBilling.settings.taxNumber": "الرقم الضريبي للبائع",
-  "operatorBilling.settings.address": "عنوان البائع",
   "operatorBilling.settings.instructionsEn": "طريقة الدفع بالإنجليزية",
   "operatorBilling.settings.instructionsAr": "طريقة الدفع بالعربية",
   "operatorBilling.settings.tax": "نسبة الضريبة (%)",
+  "operatorBilling.settings.sarPerUsd": "الريالات لكل دولار أمريكي",
   "operatorBilling.settings.dueDays": "أيام السداد",
   "operatorBilling.settings.prefix": "بادئة رقم الفاتورة",
   "operatorBilling.settings.provider": "المدفوعات",
   "operatorBilling.settings.provider.MANUAL": "تُسجّل يدويًا",
-  "operatorBilling.settings.note": "تستخدم الفواتير الجديدة هذه الإعدادات.",
+  "operatorBilling.settings.note":
+    "تستخدم الفواتير الجديدة هذه الإعدادات. لتحصيل الضريبة، أدخل الرقم الضريبي للبائع وسجله وعنوانه الكامل.",
 } as const satisfies MessageDictionary;

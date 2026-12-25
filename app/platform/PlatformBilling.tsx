@@ -13,6 +13,7 @@ import {
   BILLING_INVOICE_STATES,
   BILLING_PAYMENT_METHODS,
   BILLING_PAYMENT_PROVIDERS,
+  billingEInvoiceProblems,
   type BillingAccount,
   type BillingCatalog,
   type BillingCatalogPlan,
@@ -24,8 +25,11 @@ import { isAbortError } from "../../lib/bot-conversations";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { platformRequest } from "../../lib/platform-client";
 import {
+  DocumentLinks,
   InvoiceBody,
   InvoiceState,
+  partyDetails,
+  PartyFields,
   PlanLimits,
   PlanSummary,
   TrialNote,
@@ -984,6 +988,8 @@ function InvoiceDialog({
   const [today] = useState(() => new Date().toISOString().slice(0, 10));
   const root = `tenants/${invoice.tenantId}/invoices/${invoice.id}`;
   const open = invoice.state === "OPEN" || invoice.state === "OVERDUE";
+  const eInvoice = billingEInvoiceProblems(invoice).length === 0;
+  const latest = invoice.creditNote ?? invoice;
   if (mode === "pay")
     return (
       <FormDialog
@@ -1050,14 +1056,29 @@ function InvoiceDialog({
         close={() => setMode("view")}
         danger
         error={error}
-        submit={() =>
-          void submit(`${root}/void`, { expectedRevision: invoice.revision })
+        submit={(form) =>
+          void submit(`${root}/void`, {
+            reason: text(form, "reason"),
+            expectedRevision: invoice.revision,
+          })
         }
         title={t("operatorBilling.void")}
       >
         <p className={billingStyles.dialogNote}>
           {t("operatorBilling.void.confirm", { number: invoice.number })}
         </p>
+        <div className={styles.formGrid}>
+          <label className={styles.wide}>
+            {t("operatorBilling.void.reason")}
+            <input
+              data-modal-initial-focus
+              dir="auto"
+              maxLength={200}
+              name="reason"
+              required
+            />
+          </label>
+        </div>
       </FormDialog>
     );
   return (
@@ -1080,26 +1101,49 @@ function InvoiceDialog({
           </button>
         </header>
         <InvoiceBody invoice={invoice} />
-        {open ? (
-          <footer className={styles.dialogActions}>
-            {invoice.paidMinor === 0 ? (
+        {invoice.seller.taxNumber && !eInvoice ? (
+          <p className={billingStyles.dialogNote}>
+            {t("operatorBilling.eInvoice.incomplete")}
+          </p>
+        ) : null}
+        <footer className={`${styles.dialogActions} ${billingStyles.wrapping}`}>
+          <DocumentLinks
+            className={styles.secondaryButton}
+            href={(document) =>
+              `/api/platform-console/billing/${root}/pdf?document=${document}`
+            }
+            invoice={invoice}
+          />
+          {eInvoice ? (
+            <a
+              className={styles.secondaryButton}
+              download={`${latest.number}.xml`}
+              href={`/api/platform-console/billing/${root}/xml?document=${invoice.creditNote ? "credit-note" : "invoice"}`}
+            >
+              {t("operatorBilling.eInvoice")}
+            </a>
+          ) : null}
+          {open ? (
+            <>
+              {invoice.paidMinor === 0 ? (
+                <button
+                  className={`${styles.secondaryButton} ${styles.dangerAction}`}
+                  onClick={() => setMode("void")}
+                  type="button"
+                >
+                  {t("operatorBilling.void")}
+                </button>
+              ) : null}
               <button
-                className={`${styles.secondaryButton} ${styles.dangerAction}`}
-                onClick={() => setMode("void")}
+                className={styles.primaryButton}
+                onClick={() => setMode("pay")}
                 type="button"
               >
-                {t("operatorBilling.void")}
+                {t("operatorBilling.pay")}
               </button>
-            ) : null}
-            <button
-              className={styles.primaryButton}
-              onClick={() => setMode("pay")}
-              type="button"
-            >
-              {t("operatorBilling.pay")}
-            </button>
-          </footer>
-        ) : null}
+            </>
+          ) : null}
+        </footer>
       </section>
     </ModalDialog>
   );
@@ -1121,13 +1165,16 @@ function SettingsForm({
       onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
+        const seller = partyDetails(form);
         void submit("settings", {
           sellerName: text(form, "sellerName"),
-          sellerTaxNumber: text(form, "sellerTaxNumber"),
-          sellerAddress: text(form, "sellerAddress"),
+          sellerTaxNumber: seller.taxNumber,
+          sellerRegistrationNumber: seller.registrationNumber,
+          sellerAddress: seller.address,
           paymentInstructionsEn: text(form, "paymentInstructionsEn"),
           paymentInstructionsAr: text(form, "paymentInstructionsAr"),
           taxBasisPoints: hundredths(form, "tax"),
+          sarPerUsd: Number(form.get("sarPerUsd")),
           paymentDueDays: whole(form, "dueDays"),
           invoicePrefix: text(form, "invoicePrefix").toUpperCase(),
           paymentProvider: text(form, "paymentProvider"),
@@ -1153,25 +1200,14 @@ function SettingsForm({
             name="sellerName"
           />
         </label>
-        <label>
-          {t("operatorBilling.settings.taxNumber")}
-          <input
-            defaultValue={settings.sellerTaxNumber}
-            dir="ltr"
-            maxLength={50}
-            name="sellerTaxNumber"
-          />
-        </label>
-        <label className={styles.wide}>
-          {t("operatorBilling.settings.address")}
-          <textarea
-            defaultValue={settings.sellerAddress}
-            dir="auto"
-            maxLength={500}
-            name="sellerAddress"
-            rows={2}
-          />
-        </label>
+        <PartyFields
+          details={{
+            taxNumber: settings.sellerTaxNumber,
+            registrationNumber: settings.sellerRegistrationNumber,
+            address: settings.sellerAddress,
+          }}
+          party="seller"
+        />
         <label>
           {t("operatorBilling.settings.tax")}
           <input
@@ -1182,6 +1218,19 @@ function SettingsForm({
             name="tax"
             required
             step="0.01"
+            type="number"
+          />
+        </label>
+        <label>
+          {t("operatorBilling.settings.sarPerUsd")}
+          <input
+            defaultValue={settings.sarPerUsd}
+            dir="ltr"
+            max={99}
+            min={0.0001}
+            name="sarPerUsd"
+            required
+            step="0.0001"
             type="number"
           />
         </label>

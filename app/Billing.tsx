@@ -1,10 +1,11 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  BillingAccount,
-  BillingInvoice,
-  BillingOverview,
-  BillingPlan,
+import {
+  billingAddressLines,
+  type BillingAccount,
+  type BillingInvoice,
+  type BillingOverview,
+  type BillingPlan,
 } from "../packages/core/src/billing.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { listAccessDenied } from "../lib/list-page.ts";
@@ -14,8 +15,11 @@ import {
   operatorLocalFailure,
 } from "../lib/operator-ui.ts";
 import {
+  DocumentLinks,
   InvoiceBody,
   InvoiceState,
+  partyDetails,
+  PartyFields,
   PlanLimits,
   PlanSummary,
   TrialNote,
@@ -303,9 +307,14 @@ export function Billing({
             <Fact label={t("billing.details.taxNumber")}>
               <bdi>{profile.taxNumber || t("billing.invoice.notSet")}</bdi>
             </Fact>
+            <Fact label={t("billing.details.registrationNumber")}>
+              <bdi>
+                {profile.registrationNumber || t("billing.invoice.notSet")}
+              </bdi>
+            </Fact>
             <Fact label={t("billing.details.address")}>
               <span className={styles.multiline} dir="auto">
-                {profile.address || t("billing.invoice.notSet")}
+                {billingAddressLines(profile.address, locale).join("\n")}
               </span>
             </Fact>
           </dl>
@@ -391,6 +400,17 @@ export function Billing({
               })}
             />
             <InvoiceBody invoice={dialog.invoice} />
+            {canExport ? (
+              <div className="modal-actions">
+                <DocumentLinks
+                  className={`button secondary ${styles.download}`}
+                  href={(document) =>
+                    `/api/billing/pdf?${new URLSearchParams({ invoice: dialog.invoice.id, document })}`
+                  }
+                  invoice={dialog.invoice}
+                />
+              </div>
+            ) : null}
           </section>
         </ModalDialog>
       ) : null}
@@ -501,15 +521,19 @@ function PlansDialog({
     subscription && subscription.state !== "CANCELLED" ? subscription : null;
   const [chosen, setChosen] = useState<string | null>(null);
   const plan = plans.find((item) => item.id === chosen);
+  const incomplete =
+    plan !== undefined && plan.priceMinor > 0 && !overview.profile;
   const effect = !plan
     ? null
-    : live
-      ? t("billing.plans.atRenewal", { date: day(live.periodEnd, locale) })
-      : plan.trialDays > 0 && !subscription
-        ? t("billing.plans.trialNow")
-        : plan.priceMinor > 0
-          ? t("billing.plans.invoiceNow")
-          : t("billing.plans.startsNow");
+    : incomplete
+      ? t("billing.plans.detailsFirst")
+      : live
+        ? t("billing.plans.atRenewal", { date: day(live.periodEnd, locale) })
+        : plan.trialDays > 0 && !subscription
+          ? t("billing.plans.trialNow")
+          : plan.priceMinor > 0
+            ? t("billing.plans.invoiceNow")
+            : t("billing.plans.startsNow");
   return (
     <ModalDialog
       aria-labelledby="billing-plans-title"
@@ -586,7 +610,10 @@ function PlansDialog({
           >
             {t("billing.close")}
           </button>
-          <button className="button primary" disabled={!plan || saving}>
+          <button
+            className="button primary"
+            disabled={!plan || incomplete || saving}
+          >
             {t(
               live
                 ? "billing.plans.confirmChange"
@@ -685,8 +712,7 @@ function DetailsDialog({
           void submit("profile", {
             legalName: value("legalName"),
             billingEmail: value("billingEmail"),
-            taxNumber: value("taxNumber"),
-            address: value("address"),
+            ...partyDetails(form),
             expectedRevision: profile?.revision ?? 0,
           });
         }}
@@ -720,25 +746,7 @@ function DetailsDialog({
             type="email"
           />
         </label>
-        <label>
-          {t("billing.details.taxNumber")}
-          <input
-            defaultValue={profile?.taxNumber}
-            dir="ltr"
-            maxLength={50}
-            name="taxNumber"
-          />
-        </label>
-        <label>
-          {t("billing.details.address")}
-          <textarea
-            defaultValue={profile?.address}
-            dir="auto"
-            maxLength={500}
-            name="address"
-            rows={3}
-          />
-        </label>
+        <PartyFields details={profile} party="buyer" />
         <p className={styles.dialogText}>{t("billing.details.note")}</p>
         <div className="modal-actions">
           <button

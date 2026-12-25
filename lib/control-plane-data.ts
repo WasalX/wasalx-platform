@@ -955,6 +955,16 @@ export async function getBillingInvoices(query: ListQuery): Promise<ListPage<Bil
 export function exportBillingInvoices() {
   return exportCsv("/v1/billing/invoices/export", "The invoices could not be exported");
 }
+export async function getBillingInvoicePdf(id: string, document: string) {
+  const session=await currentPortalSession(),base=process.env.CONTROL_API_URL?.replace(/\/$/u, "");
+  if(!base)throw new Error("CONTROL_API_URL is required");
+  const response=await fetch(`${base}/v1/billing/invoices/${encodeURIComponent(id)}/pdf?${new URLSearchParams({document})}`,{
+    headers:{authorization:`Bearer ${session.accessToken}`,"x-wasalx-tenant-id":session.tenantId,accept:"application/pdf",...traceCarrierHeaders()},
+    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15_000),
+  });
+  if(!response.ok)throw new ControlPlaneError("The invoice could not be downloaded",response.status);
+  return Uint8Array.from(await readBoundedBody(response,5*1024*1024,15_000));
+}
 export async function changeBilling(action: "plan" | "cancellation" | "profile", input: unknown) {
   return call<BillingAccount>(await currentPortalSession(), `/v1/billing/${action}`, {
     method: action === "profile" ? "PUT" : "POST",

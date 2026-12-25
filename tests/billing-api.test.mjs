@@ -13,6 +13,13 @@ import {
   parseBillingProfile,
   parseBillingSettings,
 } from "../packages/core/src/billing.ts";
+import {
+  issuedDocument,
+  taxQrContent,
+} from "../services/control-api/dist/billing-document.js";
+import { eInvoiceXml } from "../services/control-api/dist/billing-einvoice.js";
+import { billingPdf } from "../services/control-api/dist/billing-pdf.js";
+import { fixtureBillingInvoices } from "../lib/fixture-billing.ts";
 import { allowedPlatformProxyRoute } from "../lib/platform-proxy-routes.ts";
 
 const tenant = "41000000-0000-4000-8000-000000000001",
@@ -47,20 +54,38 @@ const payment = {
   receivedOn: "2026-10-05",
   expectedRevision: 1,
 };
+const address = {
+  street: "Example Street",
+  buildingNumber: "1234",
+  district: "Al Olaya",
+  city: "Riyadh",
+  postalCode: "12345",
+  country: "SA",
+};
 const profile = {
   legalName: "Example",
   taxNumber: "",
-  address: "Line 1\r\nLine 2",
+  registrationNumber: "1010000000",
+  address,
   billingEmail: "accounts@example.test",
   expectedRevision: 0,
 };
 const settings = {
   sellerName: "",
   sellerTaxNumber: "",
-  sellerAddress: "",
+  sellerRegistrationNumber: "",
+  sellerAddress: {
+    street: "",
+    buildingNumber: "",
+    district: "",
+    city: "",
+    postalCode: "",
+    country: "SA",
+  },
   paymentInstructionsEn: "",
   paymentInstructionsAr: "",
-  taxBasisPoints: 1_500,
+  taxBasisPoints: 0,
+  sarPerUsd: 3.75,
   paymentDueDays: 14,
   invoicePrefix: "INV-",
   paymentProvider: "MANUAL",
@@ -73,6 +98,7 @@ test("only an owner changes billing, and support roles never read it", () => {
     overview: ["tenant_owner", "tenant_admin", "auditor"],
     invoices: ["tenant_owner", "tenant_admin", "auditor"],
     export: ["tenant_owner", "tenant_admin", "auditor"],
+    pdf: ["tenant_owner", "tenant_admin", "auditor"],
     choosePlan: ["tenant_owner"],
     cancel: ["tenant_owner"],
     saveProfile: ["tenant_owner"],
@@ -132,9 +158,28 @@ test("billing input takes exactly the known fields and safe amounts", () => {
       () => parseBillingPayment({ ...payment, ...change }),
       JSON.stringify(change),
     );
-  assert.equal(parseBillingProfile(profile).address, "Line 1\nLine 2");
+  assert.deepEqual(parseBillingProfile(profile).address, address);
+  // Outside Saudi Arabia the parts of a national address are not asked for.
+  assert.ok(
+    parseBillingProfile({
+      ...profile,
+      registrationNumber: "",
+      address: {
+        ...address,
+        buildingNumber: "",
+        district: "",
+        postalCode: "",
+        country: "AE",
+      },
+    }),
+  );
   for (const change of [
     { billingEmail: "nobody" },
+    { registrationNumber: "" },
+    { taxNumber: "123" },
+    { address: { ...address, buildingNumber: "12" } },
+    { address: { ...address, district: "" } },
+    { address: { ...address, country: "XX" } },
     { legalName: "" },
     { legalName: "a\u0000b" },
   ])
@@ -142,9 +187,24 @@ test("billing input takes exactly the known fields and safe amounts", () => {
       () => parseBillingProfile({ ...profile, ...change }),
       JSON.stringify(change),
     );
-  assert.equal(parseBillingSettings(settings).taxBasisPoints, 1_500);
+  assert.equal(parseBillingSettings(settings).sarPerUsd, 3.75);
+  const seller = {
+    sellerName: "Example Seller",
+    sellerTaxNumber: "310000000000003",
+    sellerRegistrationNumber: "7010000000",
+    sellerAddress: address,
+  };
+  assert.equal(
+    parseBillingSettings({ ...settings, ...seller, taxBasisPoints: 1_500 })
+      .taxBasisPoints,
+    1_500,
+  );
   for (const change of [
     { taxBasisPoints: 10_001 },
+    // Tax needs a seller that is registered for it.
+    { taxBasisPoints: 1_500 },
+    { ...seller, sellerAddress: { ...address, country: "AE" } },
+    { sarPerUsd: 0 },
     { paymentProvider: "UNKNOWN" },
     { invoicePrefix: "inv/" },
   ])
@@ -305,6 +365,8 @@ test("the console proxy passes only the known billing routes", () => {
     ["POST", `billing/tenants/${tenant}/cancellation`],
     ["POST", `billing/tenants/${tenant}/invoices/${invoice}/payments`],
     ["POST", `billing/tenants/${tenant}/invoices/${invoice}/void`],
+    ["GET", `billing/tenants/${tenant}/invoices/${invoice}/pdf`],
+    ["GET", `billing/tenants/${tenant}/invoices/${invoice}/xml`],
   ])
     assert.ok(allowedPlatformProxyRoute(method, path), `${method} ${path}`);
   for (const [method, path] of [
@@ -315,4 +377,83 @@ test("the console proxy passes only the known billing routes", () => {
     ["POST", `billing/tenants/${tenant}`],
   ])
     assert.ok(!allowedPlatformProxyRoute(method, path), `${method} ${path}`);
+});
+
+const voided = {
+  ...fixtureBillingInvoices()[0],
+  state: "VOID",
+  currency: "USD",
+  sarRate: 3.75,
+  // 21:30 UTC is after midnight in Saudi Arabia, so the document is dated the next day.
+  issuedAt: "2026-07-01T21:30:05.000Z",
+  creditNote: {
+    id: "46000000-0000-4000-8000-000000000001",
+    number: "CN-INV-000004",
+    reason: "Wrong plan <1 & 2>",
+    issuedAt: "2026-07-03T09:00:00.000Z",
+  },
+};
+
+test("the tax QR code states the seller, time and amounts in riyals", () => {
+  const bytes = Buffer.from(
+    taxQrContent(issuedDocument(voided, "invoice")),
+    "base64",
+  );
+  const values = [];
+  for (let at = 0; at < bytes.length; at += 2 + bytes[at + 1]) {
+    assert.equal(bytes[at], values.length + 1);
+    values.push(bytes.subarray(at + 2, at + 2 + bytes[at + 1]).toString());
+  }
+  assert.deepEqual(values, [
+    "Example Seller",
+    "310000000000003",
+    "2026-07-02T00:30:05",
+    "858.19",
+    "111.94",
+  ]);
+});
+
+test("the e-invoice file states both currencies, and a credit note names its invoice and reason", () => {
+  const xml = eInvoiceXml(issuedDocument(voided, "invoice"));
+  for (const part of [
+    '<cbc:InvoiceTypeCode name="0100000">388<',
+    "<cbc:IssueDate>2026-07-02</cbc:IssueDate><cbc:IssueTime>00:30:05<",
+    '<cac:TaxTotal><cbc:TaxAmount currencyID="SAR">111.94</cbc:TaxAmount></cac:TaxTotal>',
+    '<cbc:PayableAmount currencyID="USD">228.85<',
+    '<cbc:ID schemeID="CRN">1010000000<',
+    "<cbc:ActualDeliveryDate>2026-07-01</cbc:ActualDeliveryDate><cbc:LatestDeliveryDate>2026-07-31<",
+  ])
+    assert.ok(xml.includes(part), part);
+  assert.ok(!xml.includes("BillingReference"));
+  const credit = eInvoiceXml(issuedDocument(voided, "credit-note"));
+  for (const part of [
+    '<cbc:InvoiceTypeCode name="0100000">381<',
+    "<cbc:ID>CN-INV-000004</cbc:ID>",
+    "<cac:InvoiceDocumentReference><cbc:ID>INV-000003</cbc:ID>",
+    "<cbc:InstructionNote>Wrong plan &lt;1 &amp; 2&gt;</cbc:InstructionNote>",
+  ])
+    assert.ok(credit.includes(part), part);
+});
+
+test("PDFs are made for invoices and credit notes, and a missing document is refused", async () => {
+  for (const kind of ["invoice", "credit-note"]) {
+    const pdf = await billingPdf(issuedDocument(voided, kind));
+    assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+    // Only the used letters are embedded; a whole font would make each file far larger.
+    assert.ok(pdf.length < 100_000, String(pdf.length));
+  }
+  const controller = new PlatformBillingController({
+    isConfigured: () => true,
+    invoice: async () => ({ ...voided, creditNote: null, taxBasisPoints: 0 }),
+  });
+  for (const [method, kind, status] of [
+    ["pdf", "credit-note", 404],
+    ["pdf", "receipt", 400],
+    ["xml", "invoice", 409],
+  ])
+    await assert.rejects(
+      () => controller[method](request, {}, tenant, invoice, kind),
+      (error) => error.getStatus() === status,
+      `${method} ${kind}`,
+    );
 });

@@ -108,8 +108,7 @@ export function fixtureBillingOverview(): BillingOverview {
     ],
     profile: {
       legalName: "Northstar Trading",
-      taxNumber: "300000000000003",
-      address: "1 Example Street\nRiyadh",
+      ...buyer,
       billingEmail: "accounts@northstar.example",
       revision: 1,
     },
@@ -121,6 +120,19 @@ export function fixtureBillingOverview(): BillingOverview {
     plans: [starter, growth],
   };
 }
+
+const buyer = {
+  taxNumber: "300000000000003",
+  registrationNumber: "1010000000",
+  address: {
+    street: "Example Street",
+    buildingNumber: "1234",
+    district: "Al Olaya",
+    city: "Riyadh",
+    postalCode: "12345",
+    country: "SA",
+  },
+};
 
 const invoice = (
   number: number,
@@ -140,22 +152,23 @@ const invoice = (
   taxMinor: 2_985,
   totalMinor: 22_885,
   paidMinor: state === "PAID" ? 22_885 : 0,
+  sarRate: 1,
   periodStart: new Date(Date.UTC(2026, month, 1)).toISOString(),
   periodEnd: new Date(Date.UTC(2026, month + 1, 1)).toISOString(),
   issuedAt: new Date(Date.UTC(2026, month, 1)).toISOString(),
   dueAt: new Date(Date.UTC(2026, month, 15)).toISOString(),
   seller: {
     name: "Example Seller",
+    ...buyer,
     taxNumber: "310000000000003",
-    address: "Riyadh",
   },
   buyer: {
     name: "Northstar Trading",
-    taxNumber: "300000000000003",
-    address: "1 Example Street\nRiyadh",
+    ...buyer,
     email: "accounts@northstar.example",
   },
   revision: 1,
+  creditNote: null,
   payments:
     state === "PAID"
       ? [

@@ -44,6 +44,8 @@ export const englishBillingMessages = {
     "The trial starts now. The first invoice comes when it ends.",
   "billing.plans.invoiceNow":
     "The plan starts now and creates its first invoice.",
+  "billing.plans.detailsFirst":
+    "Add your billing details first. The invoice needs them.",
   "billing.plans.startsNow": "The plan starts now.",
   "billing.plans.confirmChange": "Change plan",
   "billing.plans.confirmStart": "Start plan",
@@ -64,6 +66,16 @@ export const englishBillingMessages = {
   "billing.details.legalName": "Legal name",
   "billing.details.email": "Billing email",
   "billing.details.taxNumber": "Tax number",
+  "billing.details.registrationNumber": "Commercial registration number",
+  "billing.details.country": "Country",
+  "billing.details.street": "Street",
+  "billing.details.buildingNumber": "Building number",
+  "billing.details.district": "District",
+  "billing.details.city": "City",
+  "billing.details.postalCode": "Postal code",
+  "billing.details.taxFormat": "15 digits that start and end with 3",
+  "billing.details.fourDigits": "4 digits",
+  "billing.details.fiveDigits": "5 digits",
   "billing.details.address": "Address",
   "billing.details.note":
     "New invoices use these details. Issued invoices stay as they are.",
@@ -84,6 +96,10 @@ export const englishBillingMessages = {
   "billing.invoice.total": "Total",
   "billing.invoice.due": "Left to pay",
   "billing.invoice.paidBy": "{method}, {date}",
+  "billing.invoice.pdf": "Download PDF",
+  "billing.creditNote.pdf": "Download credit note",
+  "billing.creditNote.cancelled":
+    "Cancelled by credit note {number} on {date}: {reason}",
   "billing.method.BANK_TRANSFER": "Bank transfer",
   "billing.method.CASH": "Cash",
   "billing.method.CARD": "Card",

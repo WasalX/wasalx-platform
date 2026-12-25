@@ -278,6 +278,14 @@
   margin: 0;
 }
 
+.download {
+  text-decoration: none;
+}
+
+.wrapping {
+  flex-wrap: wrap;
+}
+
 .total {
   font-weight: var(--wx-weight-semibold);
 }

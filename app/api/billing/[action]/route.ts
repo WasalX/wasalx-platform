@@ -1,6 +1,7 @@
 import {
   changeBilling,
   exportBillingInvoices,
+  getBillingInvoicePdf,
   getBillingInvoices,
   getBillingOverview,
 } from "../../../../lib/data";
@@ -30,6 +31,23 @@ export async function GET(request: Request, context: Context) {
           "content-disposition": 'attachment; filename="wasalx-invoices.csv"',
         },
       });
+    }
+    if (action === "pdf") {
+      await authenticatePortalRequest(request, "billing:export");
+      const query = new URL(request.url).searchParams;
+      return new Response(
+        await getBillingInvoicePdf(
+          query.get("invoice") ?? "",
+          query.get("document") ?? "invoice",
+        ),
+        {
+          headers: {
+            ...HEADERS,
+            "content-type": "application/pdf",
+            "content-disposition": "attachment",
+          },
+        },
+      );
     }
     await authenticatePortalRequest(request, "billing:read");
     if (action === "overview")

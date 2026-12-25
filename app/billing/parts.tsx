@@ -1,7 +1,13 @@
 "use client";
-import type {
-  BillingAccount,
-  BillingInvoice,
+import { useMemo, useState } from "react";
+import {
+  BILLING_COUNTRIES,
+  billingAddressLines,
+  billingCountryName,
+  type BillingAccount,
+  type BillingDocument,
+  type BillingInvoice,
+  type BillingParty,
 } from "../../packages/core/src/billing.ts";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { Tag } from "../design-system/kit";
@@ -125,7 +131,7 @@ function Party({
   label: string;
   party: BillingInvoice["seller"];
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   return (
     <section>
       <h3>{label}</h3>
@@ -133,14 +139,20 @@ function Party({
         <b>
           <bdi>{party.name || t("billing.invoice.notSet")}</bdi>
         </b>
-        {party.address ? (
-          <span>
-            <bdi>{party.address}</bdi>
+        {billingAddressLines(party.address, locale).map((line) => (
+          <span key={line}>
+            <bdi>{line}</bdi>
           </span>
-        ) : null}
+        ))}
         {party.taxNumber ? (
           <span>
             {t("billing.details.taxNumber")} <bdi>{party.taxNumber}</bdi>
+          </span>
+        ) : null}
+        {party.registrationNumber ? (
+          <span>
+            {t("billing.details.registrationNumber")}{" "}
+            <bdi>{party.registrationNumber}</bdi>
           </span>
         ) : null}
         {party.email ? (
@@ -150,6 +162,156 @@ function Party({
         ) : null}
       </address>
     </section>
+  );
+}
+
+type PartyDetails = Pick<
+  BillingParty,
+  "taxNumber" | "registrationNumber" | "address"
+>;
+export const partyDetails = (form: FormData): PartyDetails => {
+  const value = (name: string) => String(form.get(name) ?? "").trim();
+  return {
+    taxNumber: value("taxNumber"),
+    registrationNumber: value("registrationNumber"),
+    address: {
+      street: value("street"),
+      buildingNumber: value("buildingNumber"),
+      district: value("district"),
+      city: value("city"),
+      postalCode: value("postalCode"),
+      country: value("country"),
+    },
+  };
+};
+
+/**
+ * Tax number, registration and address of whoever an invoice is from or to. In Saudi Arabia a tax
+ * invoice needs the full national address, so its parts become required there.
+ */
+export function PartyFields({
+  details,
+  party,
+}: {
+  details: PartyDetails | null;
+  party: "seller" | "buyer";
+}) {
+  const { locale, t } = useI18n();
+  const [country, setCountry] = useState(details?.address.country || "SA");
+  const [taxNumber, setTaxNumber] = useState(details?.taxNumber ?? "");
+  const countries = useMemo(
+    () =>
+      BILLING_COUNTRIES.map((code) => ({
+        code,
+        name: billingCountryName(code, locale),
+      })).sort((a, b) => a.name.localeCompare(b.name, locale)),
+    [locale],
+  );
+  const needed = party === "buyer" || taxNumber !== "";
+  const saudi = needed && country === "SA";
+  const field = (
+    name: keyof BillingParty["address"],
+    maxLength: number,
+    required: boolean,
+    format?: { pattern: string; title: string },
+  ) => (
+    <label key={name}>
+      {t(`billing.details.${name}`)}
+      <input
+        defaultValue={details?.address[name]}
+        dir={format ? "ltr" : "auto"}
+        maxLength={maxLength}
+        name={name}
+        required={required}
+        {...(saudi ? format : undefined)}
+      />
+    </label>
+  );
+  return (
+    <>
+      <label>
+        {t("billing.details.taxNumber")}
+        <input
+          defaultValue={details?.taxNumber}
+          dir="ltr"
+          maxLength={50}
+          name="taxNumber"
+          onChange={(event) => setTaxNumber(event.target.value.trim())}
+          {...(country === "SA"
+            ? { pattern: "3[0-9]{13}3", title: t("billing.details.taxFormat") }
+            : undefined)}
+        />
+      </label>
+      <label>
+        {t("billing.details.registrationNumber")}
+        <input
+          defaultValue={details?.registrationNumber}
+          dir="ltr"
+          maxLength={30}
+          name="registrationNumber"
+          pattern="[A-Za-z0-9]+"
+          required={party === "seller" ? needed : saudi && taxNumber === ""}
+        />
+      </label>
+      <label>
+        {t("billing.details.country")}
+        <select
+          name="country"
+          onChange={(event) => setCountry(event.target.value)}
+          value={country}
+        >
+          {countries.map(({ code, name }) => (
+            <option key={code} value={code}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {field("street", 200, needed)}
+      {field("buildingNumber", 20, saudi, {
+        pattern: "[0-9]{4}",
+        title: t("billing.details.fourDigits"),
+      })}
+      {field("district", 100, saudi)}
+      {field("city", 100, needed)}
+      {field("postalCode", 20, saudi, {
+        pattern: "[0-9]{5}",
+        title: t("billing.details.fiveDigits"),
+      })}
+    </>
+  );
+}
+
+/** Links to an issued invoice and, once it is voided, to the credit note that cancelled it. */
+export function DocumentLinks({
+  className,
+  href,
+  invoice,
+}: {
+  className: string;
+  href: (document: BillingDocument) => string;
+  invoice: BillingInvoice;
+}) {
+  const { t } = useI18n();
+  return (
+    <>
+      <a
+        className={className}
+        download={`${invoice.number}.pdf`}
+        href={href("invoice")}
+      >
+        {t("billing.invoice.pdf")}
+      </a>
+      {invoice.creditNote ? (
+        <a
+          className={className}
+          download={`${invoice.creditNote.number}.pdf`}
+          href={href("credit-note")}
+        >
+          {t("billing.creditNote.pdf")}
+        </a>
+      ) : null}
+    </>
   );
 }
 
@@ -168,6 +330,15 @@ export function InvoiceBody({ invoice }: { invoice: BillingInvoice }) {
           })}
         </span>
       </div>
+      {invoice.creditNote ? (
+        <p className={styles.muted}>
+          {t("billing.creditNote.cancelled", {
+            number: `\u2068${invoice.creditNote.number}\u2069`,
+            date: day(invoice.creditNote.issuedAt, locale),
+            reason: `\u2068${invoice.creditNote.reason}\u2069`,
+          })}
+        </p>
+      ) : null}
       <div className={styles.parties}>
         <Party label={t("billing.invoice.from")} party={invoice.seller} />
         <Party label={t("billing.invoice.to")} party={invoice.buyer} />

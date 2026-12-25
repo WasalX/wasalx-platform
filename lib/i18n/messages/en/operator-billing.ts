@@ -35,7 +35,12 @@ export const englishOperatorBillingMessages = {
   "operatorBilling.pay.date": "Received on",
   "operatorBilling.pay.reference": "Reference",
   "operatorBilling.void": "Void invoice",
-  "operatorBilling.void.confirm": "Void {number}? It cannot be reopened.",
+  "operatorBilling.void.confirm":
+    "This cancels {number} with a credit note for the full amount. It cannot be undone.",
+  "operatorBilling.void.reason": "Reason, shown on the credit note",
+  "operatorBilling.eInvoice": "Download e-invoice file (XML)",
+  "operatorBilling.eInvoice.incomplete":
+    "No e-invoice file can be made: this invoice was issued without the full tax details of the seller or the organization.",
   "operatorBilling.plan.new": "New plan",
   "operatorBilling.plan.edit": "Edit {plan}",
   "operatorBilling.plan.none": "No plans yet. Add the first one.",
@@ -66,14 +71,14 @@ export const englishOperatorBillingMessages = {
   "operatorBilling.plan.note":
     "Organizations already on this plan keep their price and limits until you set the plan for them again.",
   "operatorBilling.settings.seller": "Seller name",
-  "operatorBilling.settings.taxNumber": "Seller tax number",
-  "operatorBilling.settings.address": "Seller address",
   "operatorBilling.settings.instructionsEn": "How to pay, English",
   "operatorBilling.settings.instructionsAr": "How to pay, Arabic",
   "operatorBilling.settings.tax": "Tax rate (%)",
+  "operatorBilling.settings.sarPerUsd": "Riyals per US dollar",
   "operatorBilling.settings.dueDays": "Days to pay",
   "operatorBilling.settings.prefix": "Invoice number prefix",
   "operatorBilling.settings.provider": "Payments",
   "operatorBilling.settings.provider.MANUAL": "Recorded by hand",
-  "operatorBilling.settings.note": "New invoices use these settings.",
+  "operatorBilling.settings.note":
+    "New invoices use these settings. To charge tax, enter the seller's tax number, registration and full address.",
 } as const satisfies MessageDictionary;

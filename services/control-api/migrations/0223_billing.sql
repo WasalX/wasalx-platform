@@ -24,10 +24,14 @@ CREATE TABLE public.billing_settings (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   seller_name text NOT NULL DEFAULT '' CHECK (length(seller_name)<=200 AND seller_name !~ '[[:cntrl:]]'),
   seller_tax_number text NOT NULL DEFAULT '' CHECK (length(seller_tax_number)<=50 AND seller_tax_number !~ '[[:cntrl:]]'),
-  seller_address text NOT NULL DEFAULT '' CHECK (length(seller_address)<=500),
+  seller_registration_number text NOT NULL DEFAULT '' CHECK (seller_registration_number ~ '^[A-Za-z0-9]{0,30}$'),
+  seller_address jsonb NOT NULL DEFAULT '{"street":"","buildingNumber":"","district":"","city":"","postalCode":"","country":""}'::jsonb
+    CHECK (jsonb_typeof(seller_address)='object' AND length(seller_address::text)<=2000),
   payment_instructions_en text NOT NULL DEFAULT '' CHECK (length(payment_instructions_en)<=2000),
   payment_instructions_ar text NOT NULL DEFAULT '' CHECK (length(payment_instructions_ar)<=2000),
   tax_basis_points integer NOT NULL DEFAULT 0 CHECK (tax_basis_points BETWEEN 0 AND 10000),
+  -- Saudi tax invoices state their VAT in riyals whatever currency they are in.
+  sar_per_usd numeric(8,4) NOT NULL DEFAULT 3.75 CHECK (sar_per_usd>0),
   payment_due_days integer NOT NULL DEFAULT 14 CHECK (payment_due_days BETWEEN 0 AND 180),
   invoice_prefix text NOT NULL DEFAULT 'INV-' CHECK (invoice_prefix ~ '^[A-Z0-9-]{1,12}$'),
   -- MANUAL means payments are recorded by an operator. A payment service adds
@@ -100,7 +104,8 @@ CREATE TABLE public.tenant_billing_profiles (
   tenant_id uuid PRIMARY KEY REFERENCES public.tenants(id) ON DELETE CASCADE,
   legal_name text NOT NULL CHECK (length(legal_name) BETWEEN 1 AND 200 AND legal_name !~ '[[:cntrl:]]'),
   tax_number text NOT NULL DEFAULT '' CHECK (length(tax_number)<=50 AND tax_number !~ '[[:cntrl:]]'),
-  address text NOT NULL DEFAULT '' CHECK (length(address)<=500),
+  registration_number text NOT NULL DEFAULT '' CHECK (registration_number ~ '^[A-Za-z0-9]{0,30}$'),
+  address jsonb NOT NULL CHECK (jsonb_typeof(address)='object' AND length(address::text)<=2000),
   billing_email text NOT NULL CHECK (length(billing_email) BETWEEN 3 AND 320 AND billing_email ~ '^[^[:space:][:cntrl:]@]+@[^[:space:][:cntrl:]@]+$'),
   revision bigint NOT NULL DEFAULT 1 CHECK (revision>0),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -118,6 +123,7 @@ CREATE TABLE public.billing_invoices (
   tax_minor bigint NOT NULL CHECK (tax_minor>=0),
   total_minor bigint NOT NULL CHECK (total_minor=subtotal_minor+tax_minor),
   paid_minor bigint NOT NULL DEFAULT 0 CHECK (paid_minor BETWEEN 0 AND total_minor),
+  sar_rate numeric(8,4) NOT NULL CHECK (sar_rate>0),
   period_start timestamptz NOT NULL,
   period_end timestamptz NOT NULL,
   issued_at timestamptz NOT NULL DEFAULT now(),
@@ -135,6 +141,19 @@ CREATE TABLE public.billing_invoices (
 CREATE INDEX billing_invoices_tenant_page_idx ON public.billing_invoices (tenant_id,issued_at DESC,id DESC);
 CREATE INDEX billing_invoices_page_idx ON public.billing_invoices (issued_at DESC,id DESC);
 CREATE INDEX billing_invoices_open_idx ON public.billing_invoices (tenant_id,due_at) WHERE state='OPEN';
+
+-- An issued tax invoice may not be deleted or changed. Voiding one issues a credit
+-- note for the full amount, numbered in the same sequence as the invoices.
+CREATE TABLE public.billing_credit_notes (
+  tenant_id uuid NOT NULL,
+  id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+  invoice_id uuid PRIMARY KEY,
+  credit_note_number text NOT NULL UNIQUE,
+  reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 200 AND reason !~ '[[:cntrl:]]'),
+  issued_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (tenant_id,invoice_id) REFERENCES public.billing_invoices(tenant_id,id) ON DELETE CASCADE
+);
+CREATE INDEX billing_credit_notes_tenant_idx ON public.billing_credit_notes (tenant_id,invoice_id);
 
 CREATE TABLE public.billing_payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -167,7 +186,7 @@ CREATE TABLE public.billing_operator_requests (
 DO $$
 DECLARE table_name text;
 BEGIN
-  FOREACH table_name IN ARRAY ARRAY['tenant_subscriptions','tenant_billing_profiles','billing_invoices','billing_payments'] LOOP
+  FOREACH table_name IN ARRAY ARRAY['tenant_subscriptions','tenant_billing_profiles','billing_invoices','billing_payments','billing_credit_notes'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',table_name);
     EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY',table_name);
     EXECUTE format('CREATE POLICY tenant_isolation ON public.%I USING (tenant_id=app.current_tenant_id()) WITH CHECK (tenant_id=app.current_tenant_id())',table_name);
@@ -249,8 +268,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_te
     'state',CASE WHEN invoice.state='OPEN' AND invoice.due_at<=now() THEN 'OVERDUE' ELSE invoice.state END,
     'planNameEn',v.name_en,'planNameAr',v.name_ar,'currency',invoice.currency,
     'subtotalMinor',invoice.subtotal_minor,'taxBasisPoints',invoice.tax_basis_points,'taxMinor',invoice.tax_minor,
-    'totalMinor',invoice.total_minor,'paidMinor',invoice.paid_minor,'periodStart',invoice.period_start,'periodEnd',invoice.period_end,
+    'totalMinor',invoice.total_minor,'paidMinor',invoice.paid_minor,'sarRate',invoice.sar_rate,'periodStart',invoice.period_start,'periodEnd',invoice.period_end,
     'issuedAt',invoice.issued_at,'dueAt',invoice.due_at,'seller',invoice.seller,'buyer',invoice.buyer,'revision',invoice.revision,
+    'creditNote',(SELECT jsonb_build_object('id',n.id,'number',n.credit_note_number,'reason',n.reason,'issuedAt',n.issued_at)
+      FROM public.billing_credit_notes n WHERE n.tenant_id=invoice.tenant_id AND n.invoice_id=invoice.id),
     'payments',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'amountMinor',p.amount_minor,'method',p.method,
       'reference',p.reference,'receivedOn',p.received_on) ORDER BY p.created_at,p.id)
       FROM public.billing_payments p WHERE p.tenant_id=invoice.tenant_id AND p.invoice_id=invoice.id),'[]'::jsonb))
@@ -270,11 +291,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_te
       FROM public.billing_limit_definitions d
       LEFT JOIN public.tenant_subscriptions s ON s.tenant_id=tenant_value
       LEFT JOIN public.billing_plan_limits l ON l.plan_version_id=s.plan_version_id AND l.limit_key=d.limit_key),
-    'profile',(SELECT jsonb_build_object('legalName',p.legal_name,'taxNumber',p.tax_number,'address',p.address,
+    'profile',(SELECT jsonb_build_object('legalName',p.legal_name,'taxNumber',p.tax_number,'registrationNumber',p.registration_number,'address',p.address,
         'billingEmail',p.billing_email,'revision',p.revision) FROM public.tenant_billing_profiles p WHERE p.tenant_id=tenant_value),
     'balances',COALESCE((SELECT jsonb_agg(jsonb_build_object('currency',currency,'dueMinor',due) ORDER BY currency)
       FROM (SELECT currency,sum(total_minor-paid_minor) AS due FROM public.billing_invoices
         WHERE tenant_id=tenant_value AND state='OPEN' GROUP BY currency) open_balance),'[]'::jsonb))
+$$;
+
+-- The settings row lock keeps invoices and credit notes in one gapless sequence.
+CREATE FUNCTION app.take_billing_number() RETURNS public.billing_settings
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
+  UPDATE public.billing_settings SET next_invoice_number=next_invoice_number+1 WHERE singleton RETURNING *
 $$;
 
 -- One invoice per organization, plan version and period; a free plan has none.
@@ -287,17 +314,19 @@ BEGIN
   SELECT id INTO result FROM public.billing_invoices
    WHERE tenant_id=tenant_value AND period_start=start_value AND plan_version_id=version_value;
   IF result IS NOT NULL THEN RETURN result; END IF;
-  -- The settings row lock also keeps invoice numbers in one gapless sequence.
-  UPDATE public.billing_settings SET next_invoice_number=next_invoice_number+1 WHERE singleton RETURNING * INTO settings;
+  settings:=app.take_billing_number();
   tax:=round(plan.price_minor::numeric*settings.tax_basis_points/10000);
   INSERT INTO public.billing_invoices (tenant_id,invoice_number,plan_version_id,currency,subtotal_minor,tax_basis_points,tax_minor,total_minor,
-    period_start,period_end,due_at,seller,buyer)
+    sar_rate,period_start,period_end,due_at,seller,buyer)
   VALUES (tenant_value,settings.invoice_prefix||lpad((settings.next_invoice_number-1)::text,6,'0'),version_value,plan.currency,plan.price_minor,
-    settings.tax_basis_points,tax,plan.price_minor+tax,start_value,end_value,now()+make_interval(days=>settings.payment_due_days),
-    jsonb_build_object('name',settings.seller_name,'taxNumber',settings.seller_tax_number,'address',settings.seller_address),
-    COALESCE((SELECT jsonb_build_object('name',legal_name,'taxNumber',tax_number,'address',address,'email',billing_email)
+    settings.tax_basis_points,tax,plan.price_minor+tax,
+    CASE plan.currency WHEN 'SAR' THEN 1 ELSE settings.sar_per_usd END,start_value,end_value,now()+make_interval(days=>settings.payment_due_days),
+    jsonb_build_object('name',settings.seller_name,'taxNumber',settings.seller_tax_number,
+      'registrationNumber',settings.seller_registration_number,'address',settings.seller_address),
+    COALESCE((SELECT jsonb_build_object('name',legal_name,'taxNumber',tax_number,'registrationNumber',registration_number,'address',address,'email',billing_email)
         FROM public.tenant_billing_profiles WHERE tenant_id=tenant_value),
-      (SELECT jsonb_build_object('name',name,'taxNumber','','address','','email','') FROM public.tenants WHERE id=tenant_value)))
+      (SELECT jsonb_build_object('name',name,'taxNumber','','registrationNumber','','email','','address',
+        '{"street":"","buildingNumber":"","district":"","city":"","postalCode":"","country":""}'::jsonb) FROM public.tenants WHERE id=tenant_value)))
   RETURNING id INTO result;
   RETURN result;
 END $$;
@@ -438,6 +467,11 @@ BEGIN
    WHERE v.id=version_value AND p.state='ACTIVE' AND p.self_service
      AND v.version=(SELECT max(version) FROM public.billing_plan_versions WHERE plan_id=p.id);
   IF trial IS NULL THEN RAISE EXCEPTION 'plan is not available' USING ERRCODE='P0002'; END IF;
+  -- An issued invoice cannot be corrected, so whom it is for must be known first.
+  IF NOT EXISTS (SELECT 1 FROM public.tenant_billing_profiles WHERE tenant_id=tenant_value)
+     AND (SELECT price_minor FROM public.billing_plan_versions WHERE id=version_value)>0 THEN
+    RAISE EXCEPTION 'billing details are missing' USING ERRCODE='WX428';
+  END IF;
   IF s.tenant_id IS NULL OR s.state='CANCELLED' THEN
     -- One trial per organization.
     PERFORM app.start_subscription(tenant_value,version_value,CASE WHEN s.tenant_id IS NULL THEN trial ELSE 0 END);
@@ -461,21 +495,28 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp 
 DECLARE tenant_value uuid:=app.current_tenant_id();expected bigint:=(input->>'expectedRevision')::bigint;
 BEGIN
   IF expected=0 THEN
-    INSERT INTO public.tenant_billing_profiles (tenant_id,legal_name,tax_number,address,billing_email)
-    VALUES (tenant_value,input->>'legalName',input->>'taxNumber',input->>'address',input->>'billingEmail') ON CONFLICT DO NOTHING;
+    INSERT INTO public.tenant_billing_profiles (tenant_id,legal_name,tax_number,registration_number,address,billing_email)
+    VALUES (tenant_value,input->>'legalName',input->>'taxNumber',input->>'registrationNumber',input->'address',input->>'billingEmail') ON CONFLICT DO NOTHING;
   ELSE
-    UPDATE public.tenant_billing_profiles SET legal_name=input->>'legalName',tax_number=input->>'taxNumber',address=input->>'address',
+    UPDATE public.tenant_billing_profiles SET legal_name=input->>'legalName',tax_number=input->>'taxNumber',
+      registration_number=input->>'registrationNumber',address=input->'address',
       billing_email=input->>'billingEmail',revision=revision+1,updated_at=now() WHERE tenant_id=tenant_value AND revision=expected;
   END IF;
   IF NOT FOUND THEN RAISE EXCEPTION 'billing details changed' USING ERRCODE='40001'; END IF;
   RETURN app.billing_tenant_json(tenant_value);
 END $$;
 
+CREATE FUNCTION app.tenant_billing_invoice(invoice_value uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+  SELECT app.billing_invoice_json(i) FROM public.billing_invoices i WHERE i.tenant_id=app.current_tenant_id() AND i.id=invoice_value
+$$;
+
 -- Operator side.
 CREATE FUNCTION app.operator_billing_catalog() RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
   SELECT jsonb_build_object(
-    'settings',jsonb_build_object('sellerName',b.seller_name,'sellerTaxNumber',b.seller_tax_number,'sellerAddress',b.seller_address,
+    'settings',jsonb_build_object('sellerName',b.seller_name,'sellerTaxNumber',b.seller_tax_number,
+      'sellerRegistrationNumber',b.seller_registration_number,'sarPerUsd',b.sar_per_usd,'sellerAddress',b.seller_address,
       'paymentInstructionsEn',b.payment_instructions_en,'paymentInstructionsAr',b.payment_instructions_ar,'taxBasisPoints',b.tax_basis_points,
       'paymentDueDays',b.payment_due_days,'invoicePrefix',b.invoice_prefix,'paymentProvider',b.payment_provider,'version',b.version),
     'limitDefinitions',(SELECT jsonb_agg(jsonb_build_object('key',limit_key,'kind',kind) ORDER BY position) FROM public.billing_limit_definitions),
@@ -508,11 +549,22 @@ BEGIN
   RETURN app.billing_invoice_page(tenant_value,state_value,cursor_value,limit_value);
 END $$;
 
+CREATE FUNCTION app.operator_billing_invoice(tenant_value uuid,invoice_value uuid,actor_subject text,audit_request_id text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+DECLARE result jsonb;
+BEGIN
+  SELECT app.billing_invoice_json(i) INTO result FROM public.billing_invoices i WHERE i.tenant_id=tenant_value AND i.id=invoice_value;
+  IF result IS NULL THEN RAISE EXCEPTION 'invoice not found' USING ERRCODE='P0002'; END IF;
+  INSERT INTO public.platform_operations_audit_events (operator_subject,action,target_type,target_id,safe_metadata,request_id)
+  VALUES (actor_subject,'billing.invoice_downloaded','billing_invoice',invoice_value::text,jsonb_build_object('tenant_id',tenant_value),audit_request_id);
+  RETURN result;
+END $$;
+
 CREATE FUNCTION app.operator_billing_command(action_value text,tenant_value uuid,input jsonb,request_key text,request_hash text,
   actor_subject text,audit_request_id text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
 DECLARE existing public.billing_operator_requests;s public.tenant_subscriptions;plan public.billing_plans;latest jsonb;content jsonb;
-  version_value uuid;invoice public.billing_invoices;response_value jsonb;event_action text;target_type_value text;target_value text;change jsonb;
+  version_value uuid;invoice public.billing_invoices;settings public.billing_settings;response_value jsonb;event_action text;target_type_value text;target_value text;change jsonb;
 BEGIN
   INSERT INTO public.billing_operator_requests (idempotency_key,request_sha256,operator_subject,tenant_id)
   VALUES (request_key,request_hash,actor_subject,tenant_value) ON CONFLICT (idempotency_key) DO NOTHING;
@@ -534,7 +586,8 @@ BEGIN
 
   CASE action_value
   WHEN 'SAVE_SETTINGS' THEN
-    UPDATE public.billing_settings SET seller_name=input->>'sellerName',seller_tax_number=input->>'sellerTaxNumber',seller_address=input->>'sellerAddress',
+    UPDATE public.billing_settings SET seller_name=input->>'sellerName',seller_tax_number=input->>'sellerTaxNumber',seller_address=input->'sellerAddress',
+      seller_registration_number=input->>'sellerRegistrationNumber',sar_per_usd=(input->>'sarPerUsd')::numeric,
       payment_instructions_en=input->>'paymentInstructionsEn',payment_instructions_ar=input->>'paymentInstructionsAr',
       tax_basis_points=(input->>'taxBasisPoints')::integer,payment_due_days=(input->>'paymentDueDays')::integer,
       invoice_prefix=input->>'invoicePrefix',payment_provider=input->>'paymentProvider',version=version+1,updated_at=now()
@@ -610,6 +663,9 @@ BEGIN
     ELSE
       IF invoice.paid_minor>0 THEN RAISE EXCEPTION 'invoice has payments' USING ERRCODE='22023'; END IF;
       UPDATE public.billing_invoices SET state='VOID',revision=revision+1,updated_at=now() WHERE id=invoice.id;
+      settings:=app.take_billing_number();
+      INSERT INTO public.billing_credit_notes (tenant_id,invoice_id,credit_note_number,reason)
+      VALUES (tenant_value,invoice.id,'CN-'||settings.invoice_prefix||lpad((settings.next_invoice_number-1)::text,6,'0'),input->>'reason');
       PERFORM app.refresh_subscription_standing(tenant_value);
       event_action:='billing.invoice_voided';change:=jsonb_build_object('invoice_number',invoice.invoice_number);
     END IF;
@@ -630,18 +686,18 @@ BEGIN
 END $$;
 
 REVOKE ALL ON public.billing_limit_definitions,public.billing_settings,public.billing_plans,public.billing_plan_versions,public.billing_plan_limits,
-  public.tenant_subscriptions,public.tenant_billing_profiles,public.billing_invoices,public.billing_payments,public.billing_operator_requests
+  public.tenant_subscriptions,public.tenant_billing_profiles,public.billing_invoices,public.billing_payments,public.billing_credit_notes,public.billing_operator_requests
   FROM PUBLIC,wasalx_app,wasalx_provisioner,wasalx_connector_worker;
-REVOKE ALL ON FUNCTION app.reject_billing_plan_mutation(),app.billing_period_length(text),app.billing_usage(uuid,text,timestamptz),
+REVOKE ALL ON FUNCTION app.take_billing_number(),app.tenant_billing_invoice(uuid),app.operator_billing_invoice(uuid,uuid,text,text),app.reject_billing_plan_mutation(),app.billing_period_length(text),app.billing_usage(uuid,text,timestamptz),
   app.enforce_billing_limit(),app.billing_version_json(uuid),app.billing_invoice_json(public.billing_invoices),app.billing_tenant_json(uuid),
   app.issue_billing_invoice(uuid,uuid,timestamptz,timestamptz),app.start_subscription(uuid,uuid,integer),app.refresh_subscription_standing(uuid),
   app.settle_billing_payment(uuid,uuid,bigint,text,text,date,text,text,text),app.advance_billing_periods(integer),app.billing_overview(),app.billing_invoice_page(uuid,text,uuid,integer),app.tenant_billing_invoices(uuid,integer),
   app.choose_billing_plan(uuid,bigint),app.cancel_billing_plan(bigint),app.save_billing_profile(jsonb),app.operator_billing_catalog(),
   app.operator_billing_tenant(uuid,text,text),app.operator_billing_invoices(uuid,text,uuid,integer,text,text),
   app.operator_billing_command(text,uuid,jsonb,text,text,text,text) FROM PUBLIC,wasalx_app,wasalx_provisioner,wasalx_connector_worker;
-GRANT EXECUTE ON FUNCTION app.billing_overview(),app.tenant_billing_invoices(uuid,integer),app.choose_billing_plan(uuid,bigint),
+GRANT EXECUTE ON FUNCTION app.billing_overview(),app.tenant_billing_invoices(uuid,integer),app.tenant_billing_invoice(uuid),app.choose_billing_plan(uuid,bigint),
   app.cancel_billing_plan(bigint),app.save_billing_profile(jsonb) TO wasalx_app;
 GRANT EXECUTE ON FUNCTION app.advance_billing_periods(integer) TO wasalx_metering_ingest_client;
 GRANT EXECUTE ON FUNCTION app.operator_billing_catalog(),app.operator_billing_tenant(uuid,text,text),
-  app.operator_billing_invoices(uuid,text,uuid,integer,text,text),app.operator_billing_command(text,uuid,jsonb,text,text,text,text)
-  TO wasalx_platform_operations_client;
+  app.operator_billing_invoices(uuid,text,uuid,integer,text,text),app.operator_billing_invoice(uuid,uuid,text,text),
+  app.operator_billing_command(text,uuid,jsonb,text,text,text,text) TO wasalx_platform_operations_client;

@@ -555,6 +555,11 @@ export async function exportBillingInvoices(){
   throw sitesPrivateDemoError("Billing");
 }
 
+export async function getBillingInvoicePdf(id:string,document:string){
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoicePdf(id,document);
+  throw sitesPrivateDemoError("Billing");
+}
+
 export async function changeBilling(action:"plan"|"cancellation"|"profile",input:unknown){
   if(controlPlaneMode)return(await controlPlane()).changeBilling(action,input);
   throw sitesPrivateDemoError("Billing");

@@ -44,10 +44,21 @@ export type BillingPlan = {
   trialDays: number;
   limits: BillingLimit[];
 };
+/** The parts of a Saudi national address, which other countries fit too. */
+export type BillingAddress = {
+  street: string;
+  buildingNumber: string;
+  district: string;
+  city: string;
+  postalCode: string;
+  /** Two-letter ISO country code. */
+  country: string;
+};
 export type BillingProfile = {
   legalName: string;
   taxNumber: string;
-  address: string;
+  registrationNumber: string;
+  address: BillingAddress;
   billingEmail: string;
   revision: number;
 };
@@ -79,7 +90,8 @@ export type BillingOverview = BillingAccount & {
 export type BillingParty = {
   name: string;
   taxNumber: string;
-  address: string;
+  registrationNumber: string;
+  address: BillingAddress;
   email?: string;
 };
 export type BillingInvoice = {
@@ -96,6 +108,8 @@ export type BillingInvoice = {
   taxMinor: number;
   totalMinor: number;
   paidMinor: number;
+  /** Riyals for one unit of the invoice currency on the day it was issued. */
+  sarRate: number;
   periodStart: string;
   periodEnd: string;
   issuedAt: string;
@@ -103,6 +117,13 @@ export type BillingInvoice = {
   seller: BillingParty;
   buyer: BillingParty;
   revision: number;
+  /** An issued invoice is never deleted: a voided one is cancelled by this credit note. */
+  creditNote: {
+    id: string;
+    number: string;
+    reason: string;
+    issuedAt: string;
+  } | null;
   payments: {
     id: string;
     amountMinor: number;
@@ -111,6 +132,8 @@ export type BillingInvoice = {
     receivedOn: string;
   }[];
 };
+export const BILLING_DOCUMENTS = ["invoice", "credit-note"] as const;
+export type BillingDocument = (typeof BILLING_DOCUMENTS)[number];
 export type BillingInvoicePage = {
   invoices: BillingInvoice[];
   nextCursor: string | null;
@@ -118,10 +141,12 @@ export type BillingInvoicePage = {
 export type BillingSettings = {
   sellerName: string;
   sellerTaxNumber: string;
-  sellerAddress: string;
+  sellerRegistrationNumber: string;
+  sellerAddress: BillingAddress;
   paymentInstructionsEn: string;
   paymentInstructionsAr: string;
   taxBasisPoints: number;
+  sarPerUsd: number;
   paymentDueDays: number;
   invoicePrefix: string;
   paymentProvider: string;
@@ -142,6 +167,97 @@ export type BillingCatalog = {
   limitDefinitions: { key: string; kind: "COUNT" | "PERIOD" }[];
   plans: BillingCatalogPlan[];
 };
+
+/** ISO 3166-1 country codes. Names come from the reader's language. */
+export const BILLING_COUNTRIES: readonly string[] =
+  "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(
+    " ",
+  );
+export const EMPTY_BILLING_ADDRESS: BillingAddress = {
+  street: "",
+  buildingNumber: "",
+  district: "",
+  city: "",
+  postalCode: "",
+  country: "",
+};
+
+export function billingCountryName(country: string, locale: "en" | "ar") {
+  return (
+    new Intl.DisplayNames([locale], { type: "region" }).of(country) ?? country
+  );
+}
+export function billingAddressLines(
+  address: BillingAddress,
+  locale: "en" | "ar",
+) {
+  const join = (...parts: string[]) => parts.filter(Boolean).join(" ");
+  return [
+    join(address.buildingNumber, address.street),
+    address.district,
+    join(address.city, address.postalCode),
+    address.country && billingCountryName(address.country, locale),
+  ].filter(Boolean);
+}
+
+/**
+ * What a party still needs before it can appear on a Saudi tax invoice. The codes in the comments are
+ * the business rules of ZATCA's XML implementation standard.
+ */
+export function billingPartyProblems(
+  party: Pick<
+    BillingParty,
+    "name" | "taxNumber" | "registrationNumber" | "address"
+  >,
+  role: "seller" | "buyer",
+) {
+  const { address } = party;
+  const saudi = role === "seller" || address.country === "SA";
+  const needed: [field: string, valid: boolean][] = [
+    ["name", party.name !== ""],
+    ["street", address.street !== ""],
+    ["city", address.city !== ""],
+    [
+      "country",
+      role === "seller" ? address.country === "SA" : address.country !== "",
+    ],
+  ];
+  if (saudi)
+    needed.push(
+      // BR-KSA-09, 37 and 66 for the seller; BR-KSA-63 and 67 for the buyer.
+      ["buildingNumber", /^\d{4}$/u.test(address.buildingNumber)],
+      ["district", address.district !== ""],
+      ["postalCode", /^\d{5}$/u.test(address.postalCode)],
+      // BR-KSA-39, 40 and 44. A buyer that is not registered for VAT is named by its registration (BR-KSA-81).
+      [
+        "taxNumber",
+        /^3\d{13}3$/u.test(party.taxNumber) ||
+          (role === "buyer" &&
+            party.taxNumber === "" &&
+            party.registrationNumber !== ""),
+      ],
+    );
+  // BR-KSA-08 for the seller.
+  if (role === "seller")
+    needed.push(["registrationNumber", party.registrationNumber !== ""]);
+  return needed.filter(([, valid]) => !valid).map(([field]) => field);
+}
+
+/** Why no Saudi e-invoice can be made for an issued invoice; empty when one can. */
+export function billingEInvoiceProblems(
+  invoice: Pick<BillingInvoice, "seller" | "buyer" | "taxBasisPoints">,
+) {
+  return [
+    ...billingPartyProblems(invoice.seller, "seller").map(
+      (field) => `seller.${field}`,
+    ),
+    ...billingPartyProblems(invoice.buyer, "buyer").map(
+      (field) => `buyer.${field}`,
+    ),
+    // A zero rate needs an exemption reason, which nobody has stated.
+    ...(invoice.taxBasisPoints > 0 ? [] : ["taxRate"]),
+  ];
+}
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -199,6 +315,24 @@ export function billingId(value: unknown) {
 const revision = (value: unknown, minimum = 0) =>
   whole(value, minimum, Number.MAX_SAFE_INTEGER);
 
+function address(value: unknown): BillingAddress {
+  const input = fields(value, Object.keys(EMPTY_BILLING_ADDRESS));
+  return {
+    street: text(input.street, 200),
+    buildingNumber: text(input.buildingNumber, 20),
+    district: text(input.district, 100),
+    city: text(input.city, 100),
+    postalCode: text(input.postalCode, 20),
+    country: choice(input.country, ["", ...BILLING_COUNTRIES]),
+  };
+}
+function registration(value: unknown) {
+  const result = text(value, 30);
+  if (!/^[A-Za-z0-9]*$/u.test(result))
+    throw new Error("Registration number is invalid");
+  return result;
+}
+
 export function parseBillingPlanChoice(value: unknown) {
   const input = fields(value, ["planVersionId", "expectedRevision"]);
   return {
@@ -214,10 +348,18 @@ export function parseBillingCancellation(value: unknown) {
     ),
   };
 }
+export function parseBillingVoid(value: unknown) {
+  const input = fields(value, ["reason", "expectedRevision"]);
+  return {
+    reason: text(input.reason, 200, { minimum: 1 }),
+    expectedRevision: revision(input.expectedRevision, 1),
+  };
+}
 export function parseBillingProfile(value: unknown) {
   const input = fields(value, [
     "legalName",
     "taxNumber",
+    "registrationNumber",
     "address",
     "billingEmail",
     "expectedRevision",
@@ -225,23 +367,33 @@ export function parseBillingProfile(value: unknown) {
   const billingEmail = text(input.billingEmail, 320, { minimum: 3 });
   if (!/^[^\s@]+@[^\s@]+$/u.test(billingEmail))
     throw new Error("Billing email is invalid");
-  return {
+  const profile = {
     legalName: text(input.legalName, 200, { minimum: 1 }),
     taxNumber: text(input.taxNumber, 50),
-    address: text(input.address, 500, { lines: true }),
+    registrationNumber: registration(input.registrationNumber),
+    address: address(input.address),
     billingEmail,
     expectedRevision: revision(input.expectedRevision),
   };
+  // Invoices are issued without asking again, so the details must be complete when they are saved.
+  if (
+    billingPartyProblems({ ...profile, name: profile.legalName }, "buyer")
+      .length
+  )
+    throw new Error("Billing details are incomplete");
+  return profile;
 }
 
 export function parseBillingSettings(value: unknown) {
   const input = fields(value, [
     "sellerName",
     "sellerTaxNumber",
+    "sellerRegistrationNumber",
     "sellerAddress",
     "paymentInstructionsEn",
     "paymentInstructionsAr",
     "taxBasisPoints",
+    "sarPerUsd",
     "paymentDueDays",
     "invoicePrefix",
     "paymentProvider",
@@ -250,10 +402,14 @@ export function parseBillingSettings(value: unknown) {
   const invoicePrefix = text(input.invoicePrefix, 12, { minimum: 1 });
   if (!/^[A-Z0-9-]+$/u.test(invoicePrefix))
     throw new Error("Invoice prefix is invalid");
-  return {
+  const sarPerUsd = input.sarPerUsd;
+  if (typeof sarPerUsd !== "number" || !(sarPerUsd > 0 && sarPerUsd < 100))
+    throw new Error("Exchange rate is invalid");
+  const settings = {
     sellerName: text(input.sellerName, 200),
     sellerTaxNumber: text(input.sellerTaxNumber, 50),
-    sellerAddress: text(input.sellerAddress, 500, { lines: true }),
+    sellerRegistrationNumber: registration(input.sellerRegistrationNumber),
+    sellerAddress: address(input.sellerAddress),
     paymentInstructionsEn: text(input.paymentInstructionsEn, 2000, {
       lines: true,
     }),
@@ -261,11 +417,27 @@ export function parseBillingSettings(value: unknown) {
       lines: true,
     }),
     taxBasisPoints: whole(input.taxBasisPoints, 0, 10_000),
+    sarPerUsd: Math.round(sarPerUsd * 10_000) / 10_000,
     paymentDueDays: whole(input.paymentDueDays, 0, 180),
     invoicePrefix,
     paymentProvider: choice(input.paymentProvider, BILLING_PAYMENT_PROVIDERS),
     expectedVersion: revision(input.expectedVersion, 1),
   };
+  // Only a business registered for VAT may charge it, and its invoices must name it in full.
+  if (
+    (settings.taxBasisPoints > 0 || settings.sellerTaxNumber) &&
+    billingPartyProblems(
+      {
+        name: settings.sellerName,
+        taxNumber: settings.sellerTaxNumber,
+        registrationNumber: settings.sellerRegistrationNumber,
+        address: settings.sellerAddress,
+      },
+      "seller",
+    ).length
+  )
+    throw new Error("Seller details are incomplete");
+  return settings;
 }
 
 export function parseBillingPlan(value: unknown) {

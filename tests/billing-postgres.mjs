@@ -101,6 +101,7 @@ export async function verifyBilling({
     const settingsInput = {
       ...settings,
       sellerName: "Synthetic Seller",
+      sellerTaxNumber: "310000000000003",
       taxBasisPoints: 1500,
       expectedVersion: settings.version,
     };
@@ -186,6 +187,31 @@ export async function verifyBilling({
       code("P0002"),
       "a plan that is not self-service cannot be chosen",
     );
+    const saveProfile = (tenantId) =>
+      asTenant(
+        tenantId,
+        "SELECT app.save_billing_profile($1::jsonb) AS result",
+        [
+          JSON.stringify({
+            legalName: "Synthetic Co",
+            taxNumber: "",
+            registrationNumber: "1010000000",
+            address: { city: "Riyadh", country: "SA" },
+            billingEmail: "billing@example.invalid",
+            expectedRevision: 0,
+          }),
+        ],
+      );
+    await assert.rejects(
+      choose(starterV1.id, 0),
+      code("WX428"),
+      "a paid plan needs to know whom to invoice",
+    );
+    assert.equal((await saveProfile(tenant)).profile.revision, 1);
+    await saveProfile(newcomer);
+    await assert.rejects(saveProfile(tenant), code("40001"));
+    assert.equal((await overview(foreign)).profile, null);
+
     let account = await choose(starterV1.id, 0);
     assert.equal(account.subscription.state, "ACTIVE");
     let [invoice] = await invoices();
@@ -195,9 +221,21 @@ export async function verifyBilling({
         invoice.taxMinor,
         invoice.totalMinor,
         invoice.state,
-        invoice.seller.name,
+        invoice.seller.taxNumber,
+        invoice.buyer.name,
+        invoice.buyer.address.city,
+        invoice.sarRate,
       ],
-      [10001, 1500, 11501, "OPEN", "Synthetic Seller"],
+      [
+        10001,
+        1500,
+        11501,
+        "OPEN",
+        "310000000000003",
+        "Synthetic Co",
+        "Riyadh",
+        1,
+      ],
     );
     await assert.rejects(
       choose(starterV1.id, 0),
@@ -322,6 +360,7 @@ export async function verifyBilling({
     await assert.rejects(
       command("VOID_INVOICE", tenant, {
         invoiceId: invoice.id,
+        reason: "Paid in part",
         expectedRevision: 2,
       }),
       code("22023"),
@@ -361,6 +400,39 @@ export async function verifyBilling({
     assert.equal(account.subscription.state, "TRIALING");
     assert.deepEqual(await invoices(newcomer), [], "a trial has no invoice");
 
+    // Voiding keeps the invoice and cancels it with a credit note, numbered in the same sequence.
+    const [latest] = await invoices();
+    await command("VOID_INVOICE", tenant, {
+      invoiceId: latest.id,
+      reason: "Synthetic mistake",
+      expectedRevision: latest.revision,
+    });
+    const single = (id, tenantId = tenant) =>
+      asTenant(tenantId, "SELECT app.tenant_billing_invoice($1) AS result", [
+        id,
+      ]);
+    const cancelled = await single(latest.id);
+    const sequence = (number) => Number(number.slice(-6));
+    assert.equal(cancelled.state, "VOID");
+    assert.equal(cancelled.totalMinor, latest.totalMinor);
+    assert.equal(cancelled.creditNote.reason, "Synthetic mistake");
+    assert.equal(
+      sequence(cancelled.creditNote.number),
+      sequence(latest.number) + 1,
+    );
+    assert.equal(
+      await single(latest.id, foreign),
+      null,
+      "another organization cannot open the invoice",
+    );
+    await assert.rejects(
+      platform.query(
+        "SELECT app.operator_billing_invoice($1,$2,$3,'billing-test')",
+        [foreign, latest.id, actor],
+      ),
+      code("P0002"),
+    );
+
     // The end of a month does not drift.
     await command("SET_SUBSCRIPTION", foreign, {
       planVersionId: (await version(internal)).id,
@@ -380,21 +452,6 @@ export async function verifyBilling({
       "2026-03-31T00:00:00.000Z",
     );
 
-    const profile = {
-      legalName: "Synthetic Co",
-      taxNumber: "",
-      address: "",
-      billingEmail: "billing@example.invalid",
-      expectedRevision: 0,
-    };
-    const saveProfile = () =>
-      asTenant(tenant, "SELECT app.save_billing_profile($1::jsonb) AS result", [
-        JSON.stringify(profile),
-      ]);
-    assert.equal((await saveProfile()).profile.revision, 1);
-    await assert.rejects(saveProfile(), code("40001"));
-    assert.equal((await overview(foreign)).profile, null);
-
     // No runtime role touches the tables, and each function answers one role.
     for (const client of [app, clock, platform])
       for (const table of [
@@ -402,6 +459,7 @@ export async function verifyBilling({
         "tenant_subscriptions",
         "billing_invoices",
         "billing_payments",
+        "billing_credit_notes",
         "tenant_billing_profiles",
       ])
         await assert.rejects(
@@ -441,6 +499,7 @@ export async function verifyBilling({
       "billing.plan_updated",
       "billing.plan_changed",
       "billing.payment_recorded",
+      "billing.invoice_voided",
     ])
       assert.ok(audit.includes(action), action);
     return {
