@@ -58,6 +58,7 @@ import {
   operatorFailureMessage,
   operatorLocalFailure,
 } from "../lib/operator-ui";
+import { automationDraftKey } from "../lib/automation-drafts";
 import { useI18n } from "./I18nProvider";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import {
@@ -80,6 +81,8 @@ type Props = {
   mutationHeaders: Record<string, string>;
   connections: Row[];
   workspaceId: string;
+  /** The workspace and the signed-in person; unsaved drafts belong to both. */
+  recoveryScope: string;
   openTicket?: (ticket: string) => void;
 };
 const BOT_TABS = [
@@ -205,6 +208,7 @@ export function BotAutomation({
   mutationHeaders,
   connections,
   workspaceId,
+  recoveryScope,
   openTicket,
 }: Props) {
   const { direction, locale, t } = useI18n();
@@ -629,7 +633,7 @@ export function BotAutomation({
       sourceId?: string,
       recoveryKey = sourceId ?? "new",
     ) => {
-      const storageKey = `wasalx:workflow-draft:${workspaceId}:${recoveryKey}`;
+      const storageKey = automationDraftKey("flow", recoveryScope, recoveryKey);
       const initialSnapshot = serializeWorkflowDraftRecovery(
         definition,
         emptyWorkflowPresentation(),
@@ -659,7 +663,7 @@ export function BotAutomation({
         initialSnapshot,
       });
     },
-    [t, workspaceId],
+    [t, recoveryScope],
   );
   const closeEditor = useCallback(() => {
     if (editor) forgetDraftRecovery(editor.storageKey);
@@ -1248,7 +1252,7 @@ export function BotAutomation({
             active={shownTab === "ticket-events"}
             flows={flows}
             canWrite={canWrite}
-            workspaceId={workspaceId}
+            recoveryScope={recoveryScope}
             mutationHeaders={mutationHeaders}
             onFlow={rememberEventFlow}
             nextCursor={flowCursor}

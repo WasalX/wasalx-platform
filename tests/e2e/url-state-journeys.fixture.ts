@@ -334,6 +334,7 @@ export function registerUrlStateJourneys(
           "tags",
           "rating",
           "developer",
+          "roles",
           "teams",
         ].map(sectionLabel),
       );

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   parseProductRelease,
@@ -9,6 +10,7 @@ import {
   tenantRoles,
   can,
 } from "../lib/tenant-permissions.ts";
+import { getMessages } from "../lib/i18n/messages/index.ts";
 import { allowedPlatformProxyRoute } from "../lib/platform-proxy-routes.ts";
 import { PlatformReleasesController } from "../services/control-api/dist/releases.controller.js";
 
@@ -124,4 +126,20 @@ test("the console proxy passes only the release routes that exist", () => {
     ["PUT", "releases/other"],
   ])
     assert.ok(!allowedPlatformProxyRoute(method, path), `${method} ${path}`);
+});
+
+test("the operator audit log names every release event", async () => {
+  const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+  const [migration, page] = await Promise.all([
+    read("../services/control-api/migrations/0244_product_releases.sql"),
+    read("../app/platform/PlatformAudit.tsx"),
+  ]);
+  const recorded = new Set(migration.match(/(?<=')release\.[a-z_]+(?=')/gu));
+  assert.equal(recorded.size, 5);
+  const named = page.match(/NAMED_ACTIONS = new Set\(\[(.*?)\]\)/su)[1];
+  for (const action of recorded) {
+    assert.ok(named.includes(`"${action}"`), action);
+    for (const locale of ["en", "ar"])
+      assert.ok(getMessages(locale)[`operatorAudit.action.${action}`], action);
+  }
 });

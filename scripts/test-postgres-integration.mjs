@@ -3558,10 +3558,12 @@ try{
       let activationSettled=false;
       const racedActivation=mediaBotControl.activate(botPrincipal,raceMediaFlow.version.id,"postgres-raced-media-activate","postgres-raced-media-activate",{expectedRevision:raceMediaFlow.version.revision,expectedActiveFlowVersionId:null})
         .finally(()=>{activationSettled=true});
+      // Checked from the start: the activation can fail before COMMIT returns, and an unhandled rejection ends the run.
+      const activationRejected=assert.rejects(racedActivation,error=>/selected media file is unavailable/i.test(error?.message));
       await new Promise(resolve=>setTimeout(resolve,40));
       assert.equal(activationSettled,false);
       await privacyLock.query("COMMIT");
-      await assert.rejects(()=>racedActivation,error=>/selected media file is unavailable/i.test(error?.message));
+      await activationRejected;
       assert.equal((await tenant(botPrincipal.tenantId,()=>app.query("SELECT state FROM bot_media_assets WHERE id=$1",[raceBotMediaAssetId]))).rows[0].state,"PURGE_PENDING");
     }finally{await privacyLock.query("ROLLBACK").catch(()=>{});await privacyLock.end()}
   }finally{await mediaDatabase.onModuleDestroy();if(mediaDatabaseUrl===undefined)delete process.env.DATABASE_URL;else process.env.DATABASE_URL=mediaDatabaseUrl}

@@ -52,6 +52,7 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 
 - Unattended DEV promotion ([scripts/dev-install/README.md](scripts/dev-install/README.md)) selects a `main` SHA with published images and a passing full `ci-gate` + `code-scanning-gate`, verifying image provenance and [migration-reviewed.json](scripts/release/migration-reviewed.json).
 - [deploy.yml](.github/workflows/deploy.yml) records commit, image digests, and deploy outcomes. Production deploys require owner approval, a verified restorable backup, and post-deploy health checks.
+- If Keycloak reaches the help desk over HTTPS at a private address, set `WASALX_KEYCLOAK_PRIVATE_HTTPS_HOSTS` on Keycloak before the upgrade, or its sign-out calls are refused. See [Keycloak prerequisites](docs/runbooks/held-oneshot-prereqs.md).
 
 ### First platform owner
 
