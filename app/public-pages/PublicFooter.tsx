@@ -15,9 +15,14 @@ const links = [
 export function PublicFooterLinks({ locale }: { locale: Locale }) {
   const t = createTranslator(getPublicMessages(locale));
   return (
-    <nav className={styles.footerLinks} aria-label={t("public.navigation.footer")}>
+    <nav
+      className={styles["footer-links"]}
+      aria-label={t("public.navigation.footer")}
+    >
       {links.map(([href, label]) => (
-        <Link key={href} href={href}>{t(label)}</Link>
+        <Link key={href} href={href}>
+          {t(label)}
+        </Link>
       ))}
     </nav>
   );

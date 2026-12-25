@@ -6,4 +6,6 @@ export type ContentSection = {
   /** A string is a paragraph; an array is a bulleted list. */
   body: readonly (string | readonly string[])[];
 };
-export type LocalizedSections = Readonly<Record<Locale, readonly ContentSection[]>>;
+export type LocalizedSections = Readonly<
+  Record<Locale, readonly ContentSection[]>
+>;

@@ -1,13 +1,31 @@
 import { parseAccessRequest } from "@wasalx/core/access-request";
 import { recordStructuredLog } from "@wasalx/observability";
 import {
-  BadRequestException, Body, Controller, Get, Header, HttpCode, HttpException, OnModuleDestroy, OnModuleInit, Param, Post, Query, Req,
-  ServiceUnavailableException, SetMetadata, UseGuards,
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  HttpException,
+  OnModuleDestroy,
+  OnModuleInit,
+  Param,
+  Post,
+  Query,
+  Req,
+  ServiceUnavailableException,
+  SetMetadata,
+  UseGuards,
 } from "@nestjs/common";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { PlatformOperationsService } from "./platform-operations.service.js";
-import { PlatformOperatorGuard, PlatformOperatorOnly, SkipTenantAuthentication } from "./platform-operator-auth.js";
+import {
+  PlatformOperatorGuard,
+  PlatformOperatorOnly,
+  SkipTenantAuthentication,
+} from "./platform-operator-auth.js";
 import { SecretProvisioningService } from "./secret-provisioning.service.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
@@ -27,7 +45,11 @@ export class PublicSiteController implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     this.timer = setInterval(() => {
-      this.database.purgeAccessRequests().catch(() => recordStructuredLog("warn", "access_request.purge_failed"));
+      this.database
+        .purgeAccessRequests()
+        .catch(() =>
+          recordStructuredLog("warn", "access_request.purge_failed"),
+        );
     }, PURGE_INTERVAL_MS);
     this.timer.unref();
   }
@@ -56,12 +78,19 @@ export class PublicSiteController implements OnModuleInit, OnModuleDestroy {
   @Header("Cache-Control", "no-store")
   async requestAccess(@Body() body: unknown) {
     const parsed = parseAccessRequest(body);
-    if (!parsed.ok) throw new BadRequestException({ code: "ACCESS_REQUEST_INVALID", fields: parsed.invalid });
+    if (!parsed.ok)
+      throw new BadRequestException({
+        code: "ACCESS_REQUEST_INVALID",
+        fields: parsed.invalid,
+      });
     try {
       await this.database.submitAccessRequest(parsed.request);
     } catch (error) {
-      if (errorCode(error) === "54000") throw new HttpException({ code: "ACCESS_REQUEST_LIMIT" }, 429);
-      throw new ServiceUnavailableException({ code: "ACCESS_REQUEST_UNAVAILABLE" });
+      if (errorCode(error) === "54000")
+        throw new HttpException({ code: "ACCESS_REQUEST_LIMIT" }, 429);
+      throw new ServiceUnavailableException({
+        code: "ACCESS_REQUEST_UNAVAILABLE",
+      });
     }
     return { accepted: true };
   }
@@ -75,38 +104,81 @@ export class AccessRequestReviewController {
   constructor(private readonly operations: PlatformOperationsService) {}
 
   @Get()
-  list(@Req() request: PlatformOperatorRequest, @Query("view") view = "open", @Query("cursor") cursor?: string) {
-    if (view !== "open" && view !== "closed") throw new BadRequestException("Access request view is invalid");
-    const position = cursor === undefined ? null
-      : /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)_([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/u.exec(cursor);
-    if (cursor !== undefined && (!position || Number.isNaN(Date.parse(position[1]!)))) throw new BadRequestException("Access request cursor is invalid");
+  list(
+    @Req() request: PlatformOperatorRequest,
+    @Query("view") view = "open",
+    @Query("cursor") cursor?: string,
+  ) {
+    if (view !== "open" && view !== "closed")
+      throw new BadRequestException("Access request view is invalid");
+    const position =
+      cursor === undefined
+        ? null
+        : /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)_([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/u.exec(
+            cursor,
+          );
+    if (
+      cursor !== undefined &&
+      (!position || Number.isNaN(Date.parse(position[1]!)))
+    )
+      throw new BadRequestException("Access request cursor is invalid");
     return this.operations.accessRequests(
-      { open: view === "open", cursorTime: position?.[1] ?? null, cursorId: position?.[2] ?? null },
-      request.platformOperator, String(request.id),
+      {
+        open: view === "open",
+        cursorTime: position?.[1] ?? null,
+        cursorId: position?.[2] ?? null,
+      },
+      request.platformOperator,
+      String(request.id),
     );
   }
 
   @Post(":id/state")
   @HttpCode(200)
-  setState(@Req() request: PlatformOperatorRequest, @Param("id") id: string, @Body() body: unknown) {
-    const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
-    if (Object.keys(input).length !== 2 || !Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < 1
-      || typeof input.state !== "string" || !["CONTACTED", "ACCEPTED", "DECLINED"].includes(input.state))
+  setState(
+    @Req() request: PlatformOperatorRequest,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    const input =
+      body && typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    if (
+      Object.keys(input).length !== 2 ||
+      !Number.isSafeInteger(input.expectedVersion) ||
+      Number(input.expectedVersion) < 1 ||
+      typeof input.state !== "string" ||
+      !["CONTACTED", "ACCEPTED", "DECLINED"].includes(input.state)
+    )
       throw new BadRequestException("Access request change is invalid");
-    return this.operations.setAccessRequestState(requireId(id), Number(input.expectedVersion), input.state, request.platformOperator, String(request.id));
+    return this.operations.setAccessRequestState(
+      requireId(id),
+      Number(input.expectedVersion),
+      input.state,
+      request.platformOperator,
+      String(request.id),
+    );
   }
 
   @Post(":id/delete")
   @HttpCode(200)
   remove(@Req() request: PlatformOperatorRequest, @Param("id") id: string) {
-    return this.operations.deleteAccessRequest(requireId(id), request.platformOperator, String(request.id));
+    return this.operations.deleteAccessRequest(
+      requireId(id),
+      request.platformOperator,
+      String(request.id),
+    );
   }
 }
 
 function requireId(value: string) {
-  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(value)) throw new BadRequestException("Access request is invalid");
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(value))
+    throw new BadRequestException("Access request is invalid");
   return value;
 }
 function errorCode(error: unknown) {
-  return error && typeof error === "object" && "code" in error ? String(error.code) : "";
+  return error && typeof error === "object" && "code" in error
+    ? String(error.code)
+    : "";
 }

@@ -63,10 +63,12 @@ export const arabicPublicMessages = {
   "public.request.invalid.organization": "أدخل اسم المنشأة، بحد أقصى 160 حرفًا.",
   "public.request.invalid.teamSize": "اختر عدد أفراد الفريق.",
   "public.request.invalid.message": "الحد الأقصى 2,000 حرف.",
-  "public.request.limit": "تصلنا طلبات كثيرة الآن. انتظر دقيقة ثم أرسل طلبك من جديد.",
+  "public.request.limit":
+    "تصلنا طلبات كثيرة الآن. انتظر دقيقة ثم أرسل طلبك من جديد.",
   "public.request.failed": "لم يُرسل طلبك. حاول من جديد، أو راسلنا على {email}.",
   "public.request.done": "وصلنا طلبك",
-  "public.request.doneDetail": "سنرد عليك بالبريد الإلكتروني. لا حاجة إلى إرساله مرة أخرى.",
+  "public.request.doneDetail":
+    "سنرد عليك بالبريد الإلكتروني. لا حاجة إلى إرساله مرة أخرى.",
   "public.request.home": "العودة إلى الصفحة الرئيسية",
   "public.queue.title": "طلبات الوصول",
   "public.queue.description": "أشخاص طلبوا مساحة عمل من الموقع العام.",
@@ -80,7 +82,8 @@ export const arabicPublicMessages = {
   "public.queue.failed": "تعذر تحميل الطلبات.",
   "public.queue.retry": "حاول من جديد",
   "public.queue.changeFailed": "لم يُحفظ التغيير. راجع الطلب ثم حاول من جديد.",
-  "public.queue.conflict": "غيّر شخص آخر هذا الطلب. تعرض القائمة الآن أحدث نسخة.",
+  "public.queue.conflict":
+    "غيّر شخص آخر هذا الطلب. تعرض القائمة الآن أحدث نسخة.",
   "public.queue.more": "تحميل المزيد",
   "public.queue.teamSize": "عدد الفريق: {size}",
   "public.queue.language.en": "يفضّل الإنجليزية",
@@ -94,7 +97,8 @@ export const arabicPublicMessages = {
   "public.queue.action.DECLINED": "رفض",
   "public.queue.action.delete": "حذف",
   "public.queue.actionFor": "{action}: {organization}",
-  "public.queue.deleteConfirm": "هل تريد حذف هذا الطلب وبيانات صاحبه؟ لا يمكن التراجع عن ذلك.",
+  "public.queue.deleteConfirm":
+    "هل تريد حذف هذا الطلب وبيانات صاحبه؟ لا يمكن التراجع عن ذلك.",
   "public.queue.deleteCancel": "الإبقاء عليه",
   "public.queue.acceptNote":
     "القبول يغلق الطلب، ولا ينشئ مساحة عمل ولا يراسل صاحب الطلب. أنشئ مساحة العمل من لوحة التشغيل.",

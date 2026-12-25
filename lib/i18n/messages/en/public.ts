@@ -59,17 +59,23 @@ export const englishPublicMessages = {
   "public.request.submit": "Send request",
   "public.request.submitting": "Sending…",
   "public.request.invalid.fullName": "Enter your name, up to 120 characters.",
-  "public.request.invalid.email": "Enter an email address, such as name@company.com.",
-  "public.request.invalid.organization": "Enter your organization’s name, up to 160 characters.",
+  "public.request.invalid.email":
+    "Enter an email address, such as name@company.com.",
+  "public.request.invalid.organization":
+    "Enter your organization’s name, up to 160 characters.",
   "public.request.invalid.teamSize": "Choose a team size.",
   "public.request.invalid.message": "Use up to 2,000 characters.",
-  "public.request.limit": "We’re getting a lot of requests. Wait a minute, then send yours again.",
-  "public.request.failed": "Your request wasn’t sent. Try again, or email us at {email}.",
+  "public.request.limit":
+    "We’re getting a lot of requests. Wait a minute, then send yours again.",
+  "public.request.failed":
+    "Your request wasn’t sent. Try again, or email us at {email}.",
   "public.request.done": "We have your request",
-  "public.request.doneDetail": "We’ll reply by email. You don’t need to send it again.",
+  "public.request.doneDetail":
+    "We’ll reply by email. You don’t need to send it again.",
   "public.request.home": "Back to the home page",
   "public.queue.title": "Access requests",
-  "public.queue.description": "People who asked for a workspace on the public site.",
+  "public.queue.description":
+    "People who asked for a workspace on the public site.",
   "public.queue.back": "Back to the console",
   "public.queue.view": "Requests to show",
   "public.queue.open": "Open",
@@ -79,8 +85,10 @@ export const englishPublicMessages = {
   "public.queue.empty.closed": "No closed requests in the last 90 days.",
   "public.queue.failed": "Requests couldn’t be loaded.",
   "public.queue.retry": "Try again",
-  "public.queue.changeFailed": "The change wasn’t saved. Check the request, then try again.",
-  "public.queue.conflict": "Someone else changed this request. The list now shows the latest version.",
+  "public.queue.changeFailed":
+    "The change wasn’t saved. Check the request, then try again.",
+  "public.queue.conflict":
+    "Someone else changed this request. The list now shows the latest version.",
   "public.queue.more": "Load more",
   "public.queue.teamSize": "Team of {size}",
   "public.queue.language.en": "Prefers English",
@@ -94,7 +102,8 @@ export const englishPublicMessages = {
   "public.queue.action.DECLINED": "Decline",
   "public.queue.action.delete": "Delete",
   "public.queue.actionFor": "{action}: {organization}",
-  "public.queue.deleteConfirm": "Delete this request and the person’s details? This can’t be undone.",
+  "public.queue.deleteConfirm":
+    "Delete this request and the person’s details? This can’t be undone.",
   "public.queue.deleteCancel": "Keep it",
   "public.queue.acceptNote":
     "Accepting closes the request. It doesn’t create a workspace or email the person. Create the workspace from the console.",

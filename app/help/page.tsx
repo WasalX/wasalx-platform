@@ -10,22 +10,36 @@ import styles from "../public-pages/public-pages.module.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const copy = getPublicMessages(await getRequestLocale());
-  return { title: copy["public.help.title"], description: copy["public.help.description"] };
+  return {
+    title: copy["public.help.title"],
+    description: copy["public.help.description"],
+  };
 }
 
 export default async function HelpPage() {
   const locale = await getRequestLocale();
   const t = createTranslator(getPublicMessages(locale));
   return (
-    <PublicPage locale={locale} title={t("public.help.title")} description={t("public.help.description")}>
-      <ContentSections sections={helpTopics[locale]} contents={t("public.legal.contents")} />
+    <PublicPage
+      locale={locale}
+      title={t("public.help.title")}
+      description={t("public.help.description")}
+    >
+      <ContentSections
+        sections={helpTopics[locale]}
+        contents={t("public.legal.contents")}
+      />
       <section className={styles.section} aria-labelledby="help-more">
         <h2 id="help-more">{t("public.help.more")}</h2>
         <p>{t("public.help.moreDetail")}</p>
         <p className={styles.links}>
-          <a href={`mailto:${publicContactEmail()}`}>{t("public.help.contact")}</a>
+          <a href={`mailto:${publicContactEmail()}`}>
+            {t("public.help.contact")}
+          </a>
           <Link href="/status">{t("public.navigation.status")}</Link>
-          <Link href="/request-access">{t("public.navigation.requestAccess")}</Link>
+          <Link href="/request-access">
+            {t("public.navigation.requestAccess")}
+          </Link>
         </p>
       </section>
     </PublicPage>

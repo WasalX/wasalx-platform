@@ -15,7 +15,12 @@ export function publicContactEmail() {
 }
 
 /** The public site's header, theme and footer around one text page. */
-export async function PublicPage({ locale, title, description, children }: {
+export async function PublicPage({
+  locale,
+  title,
+  description,
+  children,
+}: {
   locale: Locale;
   title: string;
   description?: string;
@@ -23,17 +28,36 @@ export async function PublicPage({ locale, title, description, children }: {
 }) {
   const t = createTranslator(getMessages(locale));
   const cookieStore = await cookies();
-  const theme = [cookieStore.get("__Host-wasalx_theme")?.value, cookieStore.get("wasalx_theme")?.value]
-    .find((value) => value === "dark" || value === "light") ?? "light";
+  const theme =
+    [
+      cookieStore.get("__Host-wasalx_theme")?.value,
+      cookieStore.get("wasalx_theme")?.value,
+    ].find((value) => value === "dark" || value === "light") ?? "light";
   return (
     <MarketingMotion initialTheme={theme}>
-      <a className="marketing-skip" href="#main">{t("marketing.navigation.skip")}</a>
+      <a className="marketing-skip" href="#main">
+        {t("marketing.navigation.skip")}
+      </a>
       <header className="marketing-header">
-        <Link className="marketing-brand" href="/" aria-label={t("marketing.navigation.homeAria")} dir="ltr">Wasal<span>X</span></Link>
-        <div className={`marketing-header-actions ${styles.headerActions}`}>
+        <Link
+          className="marketing-brand"
+          href="/"
+          aria-label={t("marketing.navigation.homeAria")}
+          dir="ltr"
+        >
+          Wasal<span>X</span>
+        </Link>
+        <div className={`marketing-header-actions ${styles["header-actions"]}`}>
           <a href="/auth/login?return_to=/app">{t("common.actions.signIn")}</a>
-          <LocaleSwitcher locale={locale} label={t("common.locale.label")} errorMessage={t("common.errors.generic")} />
-          <MarketingThemeToggle light={t("tenant.theme.switchLight")} dark={t("tenant.theme.switchDark")} />
+          <LocaleSwitcher
+            locale={locale}
+            label={t("common.locale.label")}
+            errorMessage={t("common.errors.generic")}
+          />
+          <MarketingThemeToggle
+            light={t("tenant.theme.switchLight")}
+            dark={t("tenant.theme.switchDark")}
+          />
         </div>
       </header>
       <main id="main" className={styles.main} tabIndex={-1}>
