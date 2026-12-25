@@ -430,10 +430,13 @@ test("new outbound attachments cross authenticated Zammad, malware scan, private
 
 test("an active-flow bot asset stays sendable after its upload-time object expiry",async()=>{
   const digest=createHash("sha256").update(png).digest("hex");let reads=0;const pipeline=new DefaultOutboundMediaPipeline({scan:async()=>{throw new Error("durable media must not be rescanned")}},{put:async()=>{},get:async()=>{reads+=1;return png},signedUrl:async()=>""},mediaRepository());
-  const media={id:"dm-pinned",mediaObjectId:"mo-pinned",objectKey:"tenant/object",sha256:digest,storedMimeType:"image/png",storedByteSize:png.length,expiresAt:"2020-01-01T00:00:00.000Z",filename:"proof.png",mimeType:"image/png",byteSize:png.length,state:"READY"};
+  const media={id:"dm-pinned",mediaObjectId:"mo-pinned",objectKey:`${tenantId}/sha256/${digest.slice(0,2)}/${digest}`,sha256:digest,storedMimeType:"image/png",storedByteSize:png.length,expiresAt:"2020-01-01T00:00:00.000Z",filename:"proof.png",mimeType:"image/png",byteSize:png.length,state:"READY"};
   const delivery={id:"d-pinned",tenantId,connectionId:"c1",botConversationId:"conversation-1",groupId:"12025550102@c.us",text:"Proof",contentType:"image/png",idempotencyKey:"pinned",attempts:1,provider:"waha",...wahaAssignment,sessionId:"s1",connectionSecretReference:"secret://connection",zammadBaseUrl:"https://zammad.example",zammadSecretReference:"secret://zammad",mediaEnabled:true,retentionDays:30,media};
   await assert.rejects(()=>pipeline.prepare(delivery,""),error=>error instanceof MediaRuntimeError&&error.code==="MEDIA_EXPIRED");
   const prepared=await pipeline.prepare({...delivery,media:{...media,botMediaAssetId:"asset-1"}},"");assert.deepEqual(prepared.bytes,png);assert.equal(reads,1);
+  const foreignKey=media.objectKey.replace(tenantId,"20000000-0000-4000-8000-000000000002");
+  await assert.rejects(()=>pipeline.prepare({...delivery,media:{...media,objectKey:foreignKey,botMediaAssetId:"asset-1"}},""),error=>error instanceof MediaRuntimeError&&error.code==="MEDIA_RECORD_MISMATCH");
+  assert.equal(reads,1,"another workspace's object is never read");
 });
 
 test("group workspace uploads are deleted only after durable private-media staging",async()=>{

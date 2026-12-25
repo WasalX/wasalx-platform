@@ -36,6 +36,14 @@ export async function verifyMetaTransitionOperatorReviews(options){
    assert.ok(!JSON.stringify(initial).includes('secret://'));assert.ok(!JSON.stringify(initial).includes('credentialFingerprint'));
    const list=await f.sqlValue(f.platform,'SELECT app.operator_meta_transition_list($1) AS value',[f.tenantId]);assert.equal(list.plans.some(p=>p.id===id),true);
    await assert.rejects(()=>f.sqlValue(f.platform,'SELECT app.operator_meta_transition_review($1,$2,$3,NULL) AS value',[f.foreignTenantId,id,operator]),e=>e.code==='P0002');
+   const readRequest=randomUUID();
+   assert.deepEqual(await f.sqlValue(f.platform,'SELECT app.operator_meta_transition_list($1,NULL,$2,$3) AS value',[f.tenantId,operator,readRequest]),
+    await f.sqlValue(f.platform,'SELECT app.operator_meta_transition_list($1,NULL) AS value',[f.tenantId]));
+   assert.equal((await f.sqlValue(f.platform,'SELECT app.operator_meta_transition_review($1,$2,$3,NULL,$4) AS value',[f.tenantId,id,operator,readRequest])).tenantId,f.tenantId);
+   assert.deepEqual((await f.admin.query("SELECT operator_subject,action,target_id,safe_metadata->>'tenantId' AS tenant FROM platform_operations_audit_events WHERE request_id=$1 ORDER BY action",[readRequest])).rows,[
+    {operator_subject:operator,action:'platform.meta_transition.inspected',target_id:id,tenant:f.tenantId},
+    {operator_subject:operator,action:'platform.meta_transitions.listed',target_id:f.tenantId,tenant:f.tenantId}]);
+   for(const role of [f.app,f.worker])await assert.rejects(()=>f.sqlValue(role,'SELECT app.operator_meta_transition_review($1,$2,$3,NULL,$4) AS value',[f.tenantId,id,operator,readRequest]),e=>e.code==='42501');
    for(const role of [f.app,f.worker])await assert.rejects(()=>f.sqlValue(role,'SELECT app.operator_meta_transition_review($1,$2,$3,NULL) AS value',[f.tenantId,id,operator]),e=>e.code==='42501');
    const fields={sourcePayment:requestedMode==='CUSTOMER'?'CARD':'LINE',...(f.sourceArrangement?{managed:{arrangementVersionId:f.sourceArrangement.id.toUpperCase(),
     targetReceivingBusinessId:f.sourceArrangement.receiving_business_id,targetTermsDocumentText:'Explicit synthetic target terms',targetTermsVersion:'target-v1'}}:{})};

@@ -61,6 +61,7 @@ import {verifyMetaTransitionSuccessors} from "../tests/meta-account-transition-s
 import {verifyMetaAccountIdentitySuccessorPostgres} from "../tests/meta-account-identity-successor-postgres.mjs";
 import {verifyMetaTransitionOperatorReviews} from "../tests/meta-transition-operator-postgres.mjs";
 import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-postgres.mjs";
+import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
@@ -6189,6 +6190,8 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
+    // Last, so it sweeps the rows the other scenarios leave behind.
+    ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
     if(!shouldRun(name))continue;
     try{console.log(JSON.stringify({[name]:await runRegisteredScenario(name,verify)}))}catch(error){metaLifecycleFailures.push(error);console.error(`Meta PostgreSQL ${name} failed`,error)}
