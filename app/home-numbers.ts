@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatDateTime } from "../lib/i18n/format.ts";
 import type { ReportSummary, WaitingSummary } from "../lib/reports-contract";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { useVisibleRefresh } from "./use-visible-refresh";
@@ -18,16 +19,13 @@ export type HomeNumbers = {
 
 /** The calendar day (YYYY-MM-DD) in a time zone, some days ago. */
 export function calendarDay(now: number, timeZone?: string, daysAgo = 0) {
-  const [year, month, day] = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  })
-    .format(now)
-    .split("-")
-    .map(Number);
-  return new Date(Date.UTC(year!, month! - 1, day! - daysAgo))
+  const local = new Date(now);
+  const part = (name: "year" | "month" | "day") =>
+    Number(formatDateTime(now, "en", { timeZone, [name]: "numeric" }));
+  const [year, month, day] = timeZone
+    ? [part("year"), part("month"), part("day")]
+    : [local.getFullYear(), local.getMonth() + 1, local.getDate()];
+  return new Date(Date.UTC(year, month - 1, day - daysAgo))
     .toISOString()
     .slice(0, 10);
 }
