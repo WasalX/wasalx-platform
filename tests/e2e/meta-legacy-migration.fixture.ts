@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from '@playwright/test';
 import type { MetaLegacyMigrationView } from '../../packages/core/src/meta-legacy-migration-contract';
@@ -14,6 +15,7 @@ export function consumeExpectedLegacyDenial(page: Page, message: ConsoleMessage)
 }
 /** Mock HTTP/SDK browser proof only. Never installed, live, financial or cutover proof. */
 export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar', role: string, info: TestInfo) {
+  await openNumberSections(page);
   const messages: Readonly<Record<string, string>> = locale === 'ar' ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => messages[`tenant.metaLegacy.${key}`]!, signup = (key: string) => messages[`tenant.metaSignup.${key}`]!;
   const id = (n: number) => `66000000-0000-4000-8000-${String(n).padStart(12, '0')}`;

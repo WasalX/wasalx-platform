@@ -1,3 +1,4 @@
+import { openNumberSection } from "../helpers/number-sections";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format";
@@ -213,16 +214,21 @@ export function registerConnectionListJourneys(
       const dialog = page.getByRole("dialog", {
         name: messages["tenant.connection.detailsLabel"],
       });
-      await expect(
-        dialog.getByRole("heading", {
-          name: messages["tenant.connection.health.title"],
-          exact: true,
-        }),
-      ).toBeVisible();
-      // DESIGN.md caps dialogs at 520 px.
-      expect(
-        (await readyBoundingBox(dialog.locator(".connection-detail-shell")))!.width,
-      ).toBeLessThanOrEqual(520);
+      const health = dialog.getByRole("heading", {
+        name: messages["tenant.connection.health.title"],
+        exact: true,
+      });
+      const authorizationTitle = dialog.locator("#authorization-title");
+      await expect(authorizationTitle).toBeVisible();
+      // Technical details stay folded until the operator asks for them.
+      await expect(health).toBeHidden();
+      await openNumberSection(dialog, "details");
+      await expect(health).toBeVisible();
+      // DESIGN.md: the number page fills the window, up to 80rem, and runs edge to edge on a phone.
+      const phone = testInfo.project.name === "mobile-390";
+      const shell = (await readyBoundingBox(dialog.locator(".connection-detail-shell")))!;
+      expect(Math.round(shell.width)).toBe(phone ? 390 : 1_280);
+      expect(shell.height).toBeGreaterThanOrEqual(page.viewportSize()!.height - 40);
       // The authorization state is a status badge whose label stays on one line.
       const authorization = dialog.locator(".connection-detail-authorization");
       const badge = authorization.locator(
@@ -240,32 +246,17 @@ export function registerConnectionListJourneys(
           return range.getClientRects().length;
         }),
       ).toBe(1);
-      // Facts use at most two columns and the latest operation stacks on phones, so no value is cut.
-      const columns = (target: Locator) =>
-        target.evaluate(
-          (element) =>
-            getComputedStyle(element).gridTemplateColumns.split(" ").length,
-        );
-      expect(
-        await columns(dialog.locator(".connection-detail-facts")),
-      ).toBeLessThanOrEqual(2);
-      const operation = dialog.locator(".connection-detail-operation");
-      if (testInfo.project.name === "mobile-390") {
-        expect(await columns(operation)).toBe(1);
-      }
-      for (const value of await dialog
-        .locator(
-          ".connection-detail-facts dd, .connection-detail-operation > span",
-        )
-        .all()) {
+      // Facts and the latest operation wrap, so no value is cut.
+      const facts = dialog.locator("dl dd, .connection-detail-operation > *");
+      expect(await facts.count()).toBeGreaterThan(4);
+      for (const value of await facts.all()) {
         expect(
           await value.evaluate(
             (element) => element.scrollWidth <= element.clientWidth,
           ),
         ).toBe(true);
       }
-      const eyebrow = dialog.getByText(messages["tenant.connection.control"], { exact: true });
-      await expectInterfaceFont(locale, { eyebrow });
+      await expectInterfaceFont(locale, { title: authorizationTitle });
       // WCAG 1.4.11: the off switch track reaches 3:1 on its surface, and its thumb 3:1 on the track.
       const initiation = dialog.getByRole("button", {
         name: messages["tenant.connection.sendPolicy.initiationToggle"],
@@ -295,11 +286,8 @@ export function registerConnectionListJourneys(
       expect(Math.abs(startEdges[0]! - startEdges[1]!), "switch row inset").toBeLessThanOrEqual(1);
       await capture(
         "connection-detail",
-        dialog.getByRole("heading", {
-          name: messages["tenant.connection.health.title"],
-          exact: true,
-        }),
-        dialog.locator(".connection-detail-facts"),
+        health,
+        dialog.locator('[data-number-section="details"] dl'),
       );
 
       // QR and pairing are one method choice: the chosen one shows the selected state.
@@ -588,6 +576,7 @@ export function registerConnectionListJourneys(
       const dialog = page.getByRole("dialog", {
         name: messages["tenant.connection.detailsLabel"],
       });
+      await openNumberSection(dialog, "details");
       for (const instant of [heartbeat, lastEvent, requested]) {
         const timestamp = dialog.locator(`time[datetime="${instant}"]`);
         await expect(timestamp).toBeVisible();

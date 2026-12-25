@@ -691,6 +691,9 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   }
   // The named wide exceptions in DESIGN.md (Dialog): the two-pane rule history editor and the privacy record-detail reader.
   for (const name of ["rule-governance-dialog", "privacy-detail-dialog"]) assert.ok(dialogs.delete(`global:${name}`), `.${name} is no longer a dialog; update DESIGN.md and this list together`);
+  // The number page is a page: it fills the window, up to 80rem, and is a dialog only for its address, focus and Escape (DESIGN.md, Number page).
+  assert.ok(dialogs.delete("app/number/number.module.css:numberPage"), "the number page is no longer a dialog; update DESIGN.md and this list together");
+  assert.match(await read("app/number/number.module.css"), /\.numberPage\.numberPage \{[^}]*inline-size: min\(80rem, 100%\);/u, "the number page never passes 80rem or the window");
   // Backdrops are full-screen layers, and drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
   for (const [key, { name }] of dialogs) if (/(?:drawer|backdrop)$/iu.test(name)) dialogs.delete(key);
   for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "global:wx-ticket-create", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);

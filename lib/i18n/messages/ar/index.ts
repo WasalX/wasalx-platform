@@ -15,6 +15,7 @@ import { arabicGroupChatMessages } from "./group-chat.ts";
 import { arabicDetailsMessages } from "./details.ts";
 import { arabicHomeMessages } from "./home.ts";
 import { arabicChannelsMessages } from "./channels.ts";
+import { arabicNumberMessages } from "./number.ts";
 import { arabicGroupSetupMessages } from "./group-setup.ts";
 import { arabicOfficialNumberMessages } from "./official-number.ts";
 import { arabicBotsMessages } from "./bots.ts";
@@ -40,6 +41,7 @@ export const arabicMessages = {
   ...arabicDetailsMessages,
   ...arabicHomeMessages,
   ...arabicChannelsMessages,
+  ...arabicNumberMessages,
   ...arabicGroupSetupMessages,
   ...arabicOfficialNumberMessages,
   ...arabicBotsMessages,

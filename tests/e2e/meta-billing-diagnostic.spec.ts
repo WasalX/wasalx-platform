@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import {
   axeOnReady,
   pressWhenReady,
@@ -175,6 +176,7 @@ test(
       else await route.continue();
     });
     await installMetaRoutingReadFixture(page);
+    await openNumberSections(page);
     await page.goto(`/app?view=connections&connection=${alpha}`);
     await waitForTenantView(page, "connections");
     const details = page.getByRole("dialog", {
@@ -429,6 +431,7 @@ test.describe("in the user's time zone", () => {
       else await route.continue();
     });
     await installMetaRoutingReadFixture(page);
+    await openNumberSections(page);
     await page.goto(`/app?view=connections&connection=${id}`);
     await waitForTenantView(page, "connections");
     const details = page.getByRole("dialog", {

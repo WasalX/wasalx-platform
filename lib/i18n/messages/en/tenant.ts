@@ -2565,8 +2565,6 @@ export const englishTenantMessages = {
   "tenant.privacy.value.active": "Active",
   "tenant.privacy.value.paused": "Paused",
   "tenant.connection.actionReason": "Attention needed",
-  "tenant.connection.authorization.body":
-    "Complete the current WhatsApp authorization step for this connection.",
   "tenant.connection.authorization.completing":
     "Completing the secure authorization request…",
   "tenant.connection.authorization.failedTitle":
@@ -2684,22 +2682,17 @@ export const englishTenantMessages = {
   "tenant.connection.authorization.waitForLifecycle":
     "Wait for the current connection update to finish before authorizing.",
   "tenant.connection.closeDetails": "Close connection details",
-  "tenant.connection.control": "Connection control",
   "tenant.connection.detailsLabel": "Connection details",
   "tenant.dialog.discard.title": "Discard unsaved changes?",
   "tenant.dialog.discard.body": "Your changes have not been saved.",
   "tenant.dialog.discard.keepEditing": "Keep editing",
   "tenant.dialog.discard.confirm": "Discard changes",
-  "tenant.connection.disconnect.body":
-    "Disconnecting stops message handling for this number and removes its active authorization.",
   "tenant.connection.disconnect.confirm": "Disconnect WhatsApp",
   "tenant.connection.disconnect.open": "Disconnect",
   "tenant.connection.disconnect.phrase": "DISCONNECT",
-  "tenant.connection.disconnect.title": "Disconnect connection",
   "tenant.connection.disconnect.typePrefix": "Type",
   "tenant.connection.disconnect.typeSuffix": "to confirm.",
   "tenant.connection.dismiss": "Dismiss",
-  "tenant.connection.duplicateDetails": "Duplicate connection details",
   "tenant.connection.errors.assertionInvalid":
     "The pasted assertion is invalid.",
   "tenant.connection.errors.challengeCopy":
@@ -2783,46 +2776,30 @@ export const englishTenantMessages = {
   "tenant.connection.health.lastVerification": "Last provider verification",
   "tenant.connection.health.lastVerificationPassed":
     "Last check passed; current access not verified",
-  "tenant.connection.health.body":
-    "Current connection health and recent activity for this workspace.",
   "tenant.connection.health.connectionTime": "Connection time",
   "tenant.connection.health.lastConnection": "Last WhatsApp update",
   "tenant.connection.health.lastHealth": "Last health check",
-  "tenant.connection.health.managedGroups": "Managed groups",
   "tenant.connection.health.mode": "Connection mode",
   "tenant.connection.health.secureRoute": "Secure delivery",
   "tenant.connection.health.title": "Connection health",
   "tenant.connection.latestOperation.attempts": "Attempts",
-  "tenant.connection.latestOperation.body":
-    "The latest accepted connection update and its progress.",
-  "tenant.connection.latestOperation.emptyBody":
-    "A setup or recovery update will appear here after it is accepted.",
-  "tenant.connection.latestOperation.emptyTitle":
-    "No connection update recorded",
-  "tenant.connection.latestOperation.operation": "Operation",
-  "tenant.connection.latestOperation.requested": "Requested",
-  "tenant.connection.latestOperation.title": "Latest operation",
   "tenant.connection.lifecycle.accepted": "{action} request accepted.",
   "tenant.connection.lifecycle.action.disconnect": "Disconnect",
   "tenant.connection.lifecycle.action.operation": "Connection update",
   "tenant.connection.lifecycle.action.pause": "Pause",
-  "tenant.connection.lifecycle.action.restart": "Restart",
+  "tenant.connection.lifecycle.action.restart": "Reconnect",
   "tenant.connection.lifecycle.action.start": "Start",
   "tenant.connection.lifecycle.action.sync": "Refresh groups",
   "tenant.connection.lifecycle.alreadyAccepted":
     "{action} request was already accepted.",
   "tenant.connection.lifecycle.automaticGroups":
     "Groups update automatically in the background. Manual refresh appears only after an automatic refresh fails.",
-  "tenant.connection.lifecycle.body":
-    "Start, pause, or restart this connection.",
   "tenant.connection.lifecycle.duplicateDisabled":
     "Recovery controls are disabled for this rejected duplicate. Use the existing working connection.",
   "tenant.connection.lifecycle.pending": "{action} is {state}.",
   "tenant.connection.lifecycle.readOnly":
     "Your workspace role can view connection state but cannot change it.",
   "tenant.connection.sendPolicy.title": "Group messaging",
-  "tenant.connection.sendPolicy.body":
-    "Control whether agents may start a group message when no customer has written recently.",
   "tenant.connection.sendPolicy.initiationTitle":
     "Allow agents to start group messages",
   "tenant.connection.sendPolicy.initiationBody":
@@ -2859,9 +2836,6 @@ export const englishTenantMessages = {
   "tenant.connection.lifecycle.state.working": "connected",
   "tenant.connection.lifecycle.syncUnavailable":
     "Retry is available after an automatic group refresh fails.",
-  "tenant.connection.lifecycle.title": "Lifecycle controls",
-  "tenant.connection.lifecycle.unavailable":
-    "{action} is unavailable while the connection is {state}.",
   "tenant.connection.loadingLatestState": "Loading latest state…",
   "tenant.connection.loadingState": "Loading connection state",
   "tenant.connection.loadingStateBody":

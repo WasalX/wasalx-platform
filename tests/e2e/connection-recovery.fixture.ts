@@ -894,7 +894,7 @@ export function registerConnectionRecoveryJourneys(
     await input.fill("DISCONNECT");
     await expect(confirm).toBeEnabled();
     await panel
-      .getByRole("button", { name: t("common.actions.cancel"), exact: true })
+      .getByRole("button", { name: t("number.disconnect.keep"), exact: true })
       .click();
     await expect(panel).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -903,7 +903,7 @@ export function registerConnectionRecoveryJourneys(
     await expect(input).toHaveValue("");
     await expect(confirm).toBeDisabled();
     await panel
-      .getByRole("button", { name: t("common.actions.cancel"), exact: true })
+      .getByRole("button", { name: t("number.disconnect.keep"), exact: true })
       .click();
     await expect(trigger).toBeFocused();
     expect(writes).toEqual([]);

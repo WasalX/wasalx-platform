@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { expect, test, type Page } from "@playwright/test";
 import type { MetaGroupsCapability } from "../../lib/control-plane-data";
 import type { Locale } from "../../lib/i18n/locales";
@@ -29,6 +30,88 @@ export function registerConnectionAccessJourneys(
       name: t("tenant.connection.officialGroups.title"),
       exact: true,
     });
+
+  if (role === "tenant_admin") {
+    test("the number page folds Meta setup, marks a hidden problem, and keeps an open section across a reload", async ({
+      page,
+    }) => {
+      await simulateMetaGroups(page, false);
+      await page.route(`**${metaPath}/meta/capabilities`, (route) => {
+        expectFailure(page, `${metaPath}/meta/capabilities`, 503);
+        return route.fulfill({ status: 503, json: {} });
+      });
+      await page.goto(`/app?view=connections&connection=${metaId}`);
+      const fold = dialog(page).locator('[data-number-section="groups"]');
+      const summary = fold.locator("> summary");
+      await expect(fold).not.toHaveAttribute("open");
+      await expect(metaGroups(page)).toBeHidden();
+      // The check already ran inside the closed section, and its failure shows on the title.
+      await expect(summary).toContainText(t("number.official.groups"));
+      await expect(
+        summary.getByText(t("number.needsAttention"), { exact: true }),
+      ).toBeVisible();
+      await summary.focus();
+      await page.keyboard.press("Enter");
+      await expect(metaGroups(page).getByRole("alert")).toBeVisible();
+      await expect(
+        summary.getByText(t("number.needsAttention"), { exact: true }),
+      ).toBeHidden();
+      await page.reload();
+      await expect(metaGroups(page).getByRole("alert")).toBeVisible();
+    });
+
+    test("a refused disconnect explains itself inside the question and keeps the typed word", async ({
+      page,
+    }) => {
+      const path = `/api/connections/${returnsId}/disconnect`;
+      const keys: string[] = [];
+      await page.route(`**${path}`, (route) => {
+        keys.push(route.request().headers()["idempotency-key"]!);
+        expectFailure(page, path, 503);
+        return route.fulfill({ status: 503, json: {} });
+      });
+      await page.goto(`/app?view=connections&connection=${returnsId}`);
+      await dialog(page)
+        .getByRole("button", {
+          name: t("tenant.connection.disconnect.open"),
+          exact: true,
+        })
+        .click();
+      const question = page.getByRole("dialog", {
+        name: t("number.disconnect.title", { name: "Returns desk" }),
+        exact: true,
+      });
+      await question.getByRole("textbox").fill("DISCONNECT");
+      await question
+        .getByRole("button", {
+          name: t("tenant.connection.disconnect.confirm"),
+          exact: true,
+        })
+        .click();
+      const alert = question.getByRole("alert");
+      await expect(alert).toBeVisible();
+      await expect(question.getByRole("textbox")).toHaveValue("DISCONNECT");
+      await alert
+        .getByRole("button", {
+          name: t("tenant.actions.retrySameRequest"),
+          exact: true,
+        })
+        .click();
+      await expect.poll(() => keys.length).toBe(2);
+      expect(keys[1]).toBe(keys[0]);
+      await expect(alert).toBeVisible();
+      // Escape leaves only the question, and nothing asks to discard it.
+      await page.keyboard.press("Escape");
+      await expect(question).toHaveCount(0);
+      await expect(dialog(page)).toBeVisible();
+      await expect(
+        dialog(page).getByRole("button", {
+          name: t("tenant.connection.disconnect.open"),
+          exact: true,
+        }),
+      ).toBeFocused();
+    });
+  }
 
   if (role === "tenant_admin") {
     test("Meta Groups create recovers from a conflict and saves one corrected request", async ({
@@ -162,7 +245,7 @@ export function registerConnectionAccessJourneys(
     for (const key of [
       "tenant.connection.lifecycle.action.start",
       "tenant.connection.lifecycle.action.restart",
-      "tenant.connection.lifecycle.action.pause",
+      "number.pauseSending",
       "tenant.connection.disconnect.open",
       "tenant.connection.authorization.qr.show",
       "tenant.connection.authorization.pairing.useInstead",
@@ -270,7 +353,8 @@ export function registerConnectionAccessJourneys(
   });
 }
 
-async function simulateMetaGroups(page: Page) {
+async function simulateMetaGroups(page: Page, open = true) {
+  if (open) await openNumberSections(page);
   const capability: MetaGroupsCapability = {
     eligible: true,
     state: "AVAILABLE",

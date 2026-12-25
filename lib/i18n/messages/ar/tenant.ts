@@ -2472,8 +2472,6 @@ export const arabicTenantMessages = {
   "tenant.privacy.value.active": "نشطة",
   "tenant.privacy.value.paused": "معلّقة",
   "tenant.connection.actionReason": "يتطلب الانتباه",
-  "tenant.connection.authorization.body":
-    "أكمل خطوة تفويض واتساب الحالية لهذا الاتصال.",
   "tenant.connection.authorization.completing": "جارٍ إكمال طلب التفويض الآمن…",
   "tenant.connection.authorization.failedTitle": "تعذر إكمال التفويض",
   "tenant.connection.authorization.ownerRequired":
@@ -2582,22 +2580,17 @@ export const arabicTenantMessages = {
   "tenant.connection.authorization.waitForLifecycle":
     "انتظر انتهاء تحديث الاتصال الحالي قبل التفويض.",
   "tenant.connection.closeDetails": "إغلاق تفاصيل الاتصال",
-  "tenant.connection.control": "التحكم في الاتصال",
   "tenant.connection.detailsLabel": "تفاصيل الاتصال",
   "tenant.dialog.discard.title": "هل تريد تجاهل التغييرات غير المحفوظة؟",
   "tenant.dialog.discard.body": "لم تُحفظ تغييراتك بعد.",
   "tenant.dialog.discard.keepEditing": "متابعة التعديل",
   "tenant.dialog.discard.confirm": "تجاهل التغييرات",
-  "tenant.connection.disconnect.body":
-    "يؤدي قطع الاتصال إلى إيقاف معالجة الرسائل لهذا الرقم وإزالة تفويضه النشط.",
   "tenant.connection.disconnect.confirm": "قطع اتصال واتساب",
   "tenant.connection.disconnect.open": "قطع الاتصال",
   "tenant.connection.disconnect.phrase": "DISCONNECT",
-  "tenant.connection.disconnect.title": "قطع الاتصال",
   "tenant.connection.disconnect.typePrefix": "اكتب",
   "tenant.connection.disconnect.typeSuffix": "للتأكيد.",
   "tenant.connection.dismiss": "تجاهل",
-  "tenant.connection.duplicateDetails": "تفاصيل الاتصال المكرر",
   "tenant.connection.errors.assertionInvalid": "الاستجابة الملصقة غير صالحة.",
   "tenant.connection.errors.challengeCopy":
     "تعذر على المتصفح نسخ التحدي. حدده من الحقل المتقدم بدلًا من ذلك.",
@@ -2670,43 +2663,29 @@ export const arabicTenantMessages = {
   "tenant.connection.health.lastVerification": "آخر تحقق من المزوّد",
   "tenant.connection.health.lastVerificationPassed":
     "نجح آخر تحقق؛ لم يتم التحقق من الوصول الحالي",
-  "tenant.connection.health.body":
-    "حالة الاتصال الحالية والنشاط الأخير في مساحة العمل هذه.",
   "tenant.connection.health.connectionTime": "مدة الاتصال",
   "tenant.connection.health.lastConnection": "آخر تحديث من واتساب",
   "tenant.connection.health.lastHealth": "آخر فحص للحالة",
-  "tenant.connection.health.managedGroups": "المجموعات المُدارة",
   "tenant.connection.health.mode": "وضع الاتصال",
   "tenant.connection.health.secureRoute": "التسليم الآمن",
   "tenant.connection.health.title": "حالة الاتصال",
   "tenant.connection.latestOperation.attempts": "المحاولات",
-  "tenant.connection.latestOperation.body": "آخر تحديث اتصال مقبول ومدى تقدمه.",
-  "tenant.connection.latestOperation.emptyBody":
-    "سيظهر تحديث الإعداد أو الاستعادة هنا بعد قبوله.",
-  "tenant.connection.latestOperation.emptyTitle": "لم يُسجل تحديث اتصال",
-  "tenant.connection.latestOperation.operation": "العملية",
-  "tenant.connection.latestOperation.requested": "وقت الطلب",
-  "tenant.connection.latestOperation.title": "أحدث عملية",
   "tenant.connection.lifecycle.accepted": "تم قبول طلب {action}.",
   "tenant.connection.lifecycle.action.disconnect": "قطع الاتصال",
   "tenant.connection.lifecycle.action.operation": "تحديث الاتصال",
   "tenant.connection.lifecycle.action.pause": "إيقاف مؤقت",
-  "tenant.connection.lifecycle.action.restart": "إعادة تشغيل",
+  "tenant.connection.lifecycle.action.restart": "إعادة الاتصال",
   "tenant.connection.lifecycle.action.start": "بدء",
   "tenant.connection.lifecycle.action.sync": "مزامنة المجموعات",
   "tenant.connection.lifecycle.alreadyAccepted": "سبق قبول طلب {action}.",
   "tenant.connection.lifecycle.automaticGroups":
     "تتحدث المجموعات تلقائيًا في الخلفية. يظهر التحديث اليدوي فقط بعد فشل التحديث التلقائي.",
-  "tenant.connection.lifecycle.body":
-    "ابدأ هذا الاتصال أو أوقفه مؤقتًا أو أعد تشغيله.",
   "tenant.connection.lifecycle.duplicateDisabled":
     "عُطلت عناصر الاستعادة لهذا الاتصال المكرر المرفوض. استخدم الاتصال الحالي العامل.",
   "tenant.connection.lifecycle.pending": "إجراء {action} {state}.",
   "tenant.connection.lifecycle.readOnly":
     "يستطيع دورك في مساحة العمل عرض حالة الاتصال، لكنه لا يستطيع تغييرها.",
   "tenant.connection.sendPolicy.title": "مراسلة المجموعات",
-  "tenant.connection.sendPolicy.body":
-    "حدد ما إذا كان بإمكان الوكلاء بدء رسالة في المجموعة عند عدم وجود رسالة حديثة من العميل.",
   "tenant.connection.sendPolicy.initiationTitle":
     "السماح للوكلاء ببدء رسائل المجموعات",
   "tenant.connection.sendPolicy.initiationBody":
@@ -2744,9 +2723,6 @@ export const arabicTenantMessages = {
   "tenant.connection.lifecycle.state.working": "متصل",
   "tenant.connection.lifecycle.syncUnavailable":
     "تتوفر إعادة المحاولة بعد فشل التحديث التلقائي للمجموعات.",
-  "tenant.connection.lifecycle.title": "عناصر التحكم في دورة الاتصال",
-  "tenant.connection.lifecycle.unavailable":
-    "الإجراء {action} غير متاح عندما تكون حالة الاتصال {state}.",
   "tenant.connection.loadingLatestState": "جارٍ تحميل أحدث حالة…",
   "tenant.connection.loadingState": "جارٍ تحميل حالة الاتصال",
   "tenant.connection.loadingStateBody":

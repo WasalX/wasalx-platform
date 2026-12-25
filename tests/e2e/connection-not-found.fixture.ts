@@ -318,14 +318,14 @@ export function registerConnectionNotFoundJourneys(
     );
     const { dialog, rowAction } = await openLoadedConnection(page);
 
-    // An unfinished disconnect confirmation is an unsaved draft.
+    // An unfinished group messaging change is an unsaved draft.
     await dialog
       .getByRole("button", {
-        name: t("tenant.connection.disconnect.open"),
+        name: t("tenant.connection.sendPolicy.initiationToggle"),
         exact: true,
       })
       .click();
-    await dialog.locator(".connection-detail-disconnect input").fill("DISC");
+    await dialog.locator("#waha-send-policy-reason").fill("Unfinished");
     await expect(dialog.locator(".connection-detail-shell")).toHaveAttribute(
       "data-unsaved",
       "true",

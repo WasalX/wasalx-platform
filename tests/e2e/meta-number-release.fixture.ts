@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
 import {installMetaRoutingReadFixture} from './meta-routing.fixture';
@@ -15,6 +16,7 @@ export function consumeExpectedNumberReleaseDenial(page:Page,message:ConsoleMess
 }
 /** Local HTTP fixtures only: no number reservation, provider account or live release is modified. */
 export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:string,info:TestInfo){
+  await openNumberSections(page);
   const copy:Readonly<Record<string,string>>=locale==='ar'?arabicTenantMessages:englishTenantMessages,t=(key:string)=>copy[`tenant.metaNumberRelease.${key}`]!;
   const id='12000000-0000-4000-8000-000000000071',routeId='79000000-0000-4000-8000-000000000004',operationId='79000000-0000-4000-8000-000000000005',releaseId='79000000-0000-4000-8000-000000000007';
   const binding={routeId,phoneNumberId:'1234567890',disconnectOperationId:operationId};
@@ -108,8 +110,8 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   await expect(section.getByRole('status').filter({hasText:t('released')})).toBeVisible();
   await expect(act()).toHaveCount(0);
   await expect(section.getByRole('button')).toHaveText([t('refresh')]);
-  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.start'],exact:true})).toBeDisabled();
-  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.restart'],exact:true})).toBeDisabled();
+  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.start'],exact:true})).toHaveCount(0);
+  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.restart'],exact:true})).toHaveCount(0);
   expect(view).toMatchObject({state:'REVOKED',releaseId,reconnectRequiresNewConnection:true});
   expect(writes).toHaveLength(6);
   await retiredAccess();

@@ -1,9 +1,12 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type Request, type TestInfo } from "@playwright/test";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { englishCommonMessages } from "../../lib/i18n/messages/en/common.ts";
 import { arabicCommonMessages } from "../../lib/i18n/messages/ar/common.ts";
+import { englishNumberMessages } from "../../lib/i18n/messages/en/number.ts";
+import { arabicNumberMessages } from "../../lib/i18n/messages/ar/number.ts";
 import { captureViewport } from "./viewport-capture";
 
 const expectedDirectSetupFailures = new WeakMap<Page, { url: string; status: number }[]>();
@@ -18,6 +21,7 @@ export function consumeExpectedDirectSetupDenial(page: Page, message: ConsoleMes
 
 /** Portal fixture responses only: this is browser behavior, never live Meta proof. */
 export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", role: string, testInfo: TestInfo) {
+  await openNumberSections(page);
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => messages[key]!;
   const common = locale === "ar" ? arabicCommonMessages : englishCommonMessages;
@@ -207,7 +211,7 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   expect(syncs).toHaveLength(1);
   const latestOperation = details.locator('[aria-labelledby="latest-operation-title"]');
   await expect(latestOperation.locator(".connection-detail-operation")).toBeVisible();
-  await expect(latestOperation.getByText(t("tenant.connection.latestOperation.emptyTitle"), { exact: true })).toHaveCount(0);
+  await expect(latestOperation.getByText((locale === "ar" ? arabicNumberMessages : englishNumberMessages)["number.noChanges"], { exact: true })).toHaveCount(0);
 
   // Include disabled actions: coarse-pointer minimum sizing must not shrink
   // their actual text outside the button, card or viewport in either locale.
