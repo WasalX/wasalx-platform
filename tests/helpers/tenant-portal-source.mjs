@@ -20,6 +20,8 @@ export const tenantPortalFiles = [
   "app/ConnectionDetail.tsx",
   "app/Groups.tsx",
   "app/TenantSettings.tsx",
+  "app/settings/Privacy.tsx",
+  "app/settings/parts.tsx",
   "app/Rules.tsx",
   "app/Deliveries.tsx",
   "app/Audit.tsx",
