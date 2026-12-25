@@ -5,6 +5,7 @@ import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import * as contract from "../lib/reports-contract.ts";
 import * as model from "../app/reports-model.ts";
 import * as format from "../lib/i18n/format.ts";
 import { textDirection } from "../lib/i18n/locales.ts";
@@ -61,6 +62,7 @@ async function load(name, provided) {
     react: React,
     "react/jsx-runtime": jsxRuntime,
     "../lib/i18n/format": format,
+    "../lib/reports-contract": contract,
     "./reports-model": model,
     "./Reports.module.css": new Proxy({}, { get: (_, key) => String(key) }),
     ...provided,
@@ -207,3 +209,67 @@ for (const locale of ["en", "ar"])
     assert.equal(html.includes("matrix(-1 0 0 1 100 0)"), locale === "ar");
     assert.doesNotMatch(html, /NaN|undefined|Infinity/u);
   });
+
+const targets = (all, met) => ({
+  ...report.totals,
+  first_replies_with_target: all,
+  first_replies_within_target: met,
+});
+
+test("the share within the target is absent without a target and never rounds up", () => {
+  assert.equal(contract.withinTarget(report.totals), null);
+  assert.equal(contract.withinTarget(targets(0, 0)), null);
+  assert.equal(contract.withinTarget(targets(1000, 999)), 99);
+  assert.equal(contract.withinTarget(targets(100, 29)), 29);
+  assert.equal(contract.withinTarget(targets(4, 0)), 0);
+  assert.equal(contract.withinTarget(targets(4, 4)), 100);
+});
+
+for (const locale of ["en", "ar"])
+  test(`target share and tags appear only when the server sends them (${locale})`, async () => {
+    const text = dictionaries[locale];
+    const older = await render(locale, report);
+    for (const key of ["withinTarget", "topTags", "noTags"])
+      assert.ok(!older.includes(text[`reports.${key}`]), key);
+    const html = await render(locale, {
+      ...report,
+      totals: targets(25, 23),
+      top_tags: [
+        { name: "Prices", conversations: 8 },
+        { name: "الفواتير", conversations: 2 },
+      ],
+    });
+    const percent = format.formatNumber(0.92, locale, { style: "percent" });
+    assert.ok(
+      html.includes(
+        `<dt>${text["reports.withinTarget"]}</dt><dd>${percent}<small>`,
+      ),
+    );
+    assert.ok(html.includes(format.formatNumber(25, locale)));
+    assert.ok(html.includes(text["reports.topTags"]));
+    assert.match(html, /<bdi>Prices<\/bdi>.*100%.*<bdi>الفواتير<\/bdi>.*25%/u);
+    const untagged = await render(locale, { ...report, top_tags: [] });
+    assert.ok(untagged.includes(text["reports.noTags"]));
+  });
+
+test("the file carries the target share and the tags when they are known", () => {
+  const labels = new Proxy({}, { get: (_, key) => String(key) });
+  const range = { from: "2026-12-23", to: "2026-12-24" };
+  assert.doesNotMatch(
+    model.reportCsv(report, range, labels),
+    /withinTarget|topTags/u,
+  );
+  const csv = model.reportCsv(
+    {
+      ...report,
+      totals: targets(25, 23),
+      top_tags: [{ name: "=Prices", conversations: 8 }],
+    },
+    range,
+    labels,
+  );
+  assert.ok(csv.includes('"withinTarget",92\r\n"withTarget",25\r\n'));
+  assert.ok(
+    csv.endsWith('"topTags"\r\n"tag","conversations"\r\n"\'=Prices",8\r\n'),
+  );
+});

@@ -26,5 +26,7 @@ The signed-in portal reads and changes conversations through `POST /api/inbox` w
 
 - Changes that need `settings:write` also need a recent strong sign-in. `SETUP_RECEIPT` returns the result of any of them; with `cancel_if_missing` it stops a change that never arrived.
 - `HOURS_LIST`, `TARGET_LIST` and `RATING_SHOW` need `settings:read`. `REPORT_SUMMARY` is for owners, administrators and supervisors and covers at most 92 days.
+- "Within target" in `REPORT_SUMMARY` is the share of first replies sent in the period that met their reply target. Zammad measures it in working hours, from the start of the conversation, and records it with the ticket, so the target that applied then counts. A conversation without a target is left out, and so is one that still waits for a first reply. A WhatsApp chat keeps one ticket through many cases, and Zammad measures only the first of them: replies in its later cases are not counted. The figure is absent when no first reply had a target.
+- "What people ask about" lists the five most used tags of the conversations with a customer message in the period, as they are tagged now. The tags of a WhatsApp chat stay with it through its cases. Both figures follow the team filter and the teams that the person may read, and need an add-on that returns them.
 - The counts in `CONVERSATION_LIST` stop at 1,000.
 - `CONVERSATION_START` works only from an official number, with an approved template. The [release guide](release.md) describes its limits.

@@ -460,6 +460,12 @@ div.narrow {
     padding: var(--wx-space-3);
   }
 
+  /* Four figures stand two by two. */
+  .tiles > :nth-last-child(4):first-child,
+  .tiles > :nth-last-child(4):first-child ~ div {
+    flex-basis: 40%;
+  }
+
   .tiles dt {
     font-size: var(--wx-font-size-2);
   }

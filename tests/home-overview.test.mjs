@@ -238,6 +238,33 @@ test("each role sees the live numbers it may read", () => {
   assert.doesNotMatch(auditor, /Waiting now|Teams now|Open Inbox/u);
 });
 
+test("a supervisor sees today's share within the reply target when a target applied", () => {
+  const today = {
+    ...totals,
+    first_replies_with_target: 25,
+    first_replies_within_target: 23,
+  };
+  const numbers = { ...live, today };
+  assert.match(
+    text(home("supervisor", { numbers })),
+    /Longest wait 22 min Within target 92%/u,
+  );
+  assert.doesNotMatch(
+    text(home("supervisor", { numbers })),
+    /Usual first reply/u,
+  );
+  assert.match(text(home("supervisor", { numbers }, "ar")), /ضمن الهدف ٩٢٪/u);
+  assert.doesNotMatch(
+    text(home("tenant_owner", { numbers })),
+    /Within target/u,
+  );
+  const untargeted = { ...today, first_replies_with_target: 0 };
+  assert.match(
+    text(home("supervisor", { numbers: { ...live, today: untargeted } })),
+    /Usual first reply 4 min/u,
+  );
+});
+
 test("missing live numbers are never shown as zeros, as in the private demo", () => {
   for (const role of tenantRoles) {
     const page = text(home(role));

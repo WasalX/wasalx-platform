@@ -1,5 +1,6 @@
 import {
   REPORT_MAXIMUM_DAYS,
+  withinTarget,
   type ReportInput,
   type ReportSummary,
 } from "../lib/reports-contract.ts";
@@ -205,6 +206,10 @@ export type ReportCsvLabels = Record<
   | "replies"
   | "closed"
   | "firstReply"
+  | "withinTarget"
+  | "withTarget"
+  | "topTags"
+  | "tag"
   | "closeTime"
   | "rating"
   | "ratings",
@@ -218,6 +223,7 @@ export function reportCsv(
   label: ReportCsvLabels,
 ) {
   const { totals } = report;
+  const within = withinTarget(totals);
   const rows: CsvValue[][] = [
     [label.totals],
     [label.from, range.from],
@@ -227,6 +233,12 @@ export function reportCsv(
     [label.answered, totals.answered],
     [label.closed, totals.closed],
     [label.firstReply, totals.first_reply_median_seconds],
+    ...(within === null
+      ? []
+      : [
+          [label.withinTarget, within],
+          [label.withTarget, totals.first_replies_with_target!],
+        ]),
     [label.closeTime, totals.close_median_seconds],
     [label.rating, totals.rating_average],
     [label.ratings, totals.rating_count],
@@ -257,6 +269,14 @@ export function reportCsv(
       row.closed,
       row.rating_average,
     ]),
+    ...(report.top_tags?.length
+      ? [
+          [],
+          [label.topTags],
+          [label.tag, label.conversations],
+          ...report.top_tags.map((row) => [row.name, row.conversations]),
+        ]
+      : []),
   ];
   return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }
