@@ -1,6 +1,7 @@
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
 import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
+import type { AlertPreference, StoredAlertPage } from "./notifications.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
 import { cookies } from "next/headers";
@@ -825,6 +826,38 @@ export async function updateWorkspaceSettings(input: Record<string, unknown>) {
     method: "PUT",
     body: JSON.stringify(input),
   });
+}
+
+export async function getNotifications(cursor: string | null) {
+  return storedAlerts<StoredAlertPage>(`/v1/notifications${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+}
+
+export async function markNotificationsRead(input: Record<string, unknown>) {
+  return call<{ updated: number }>(await currentPortalSession(), "/v1/notifications/read", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getNotificationPreferences() {
+  return storedAlerts<AlertPreference[]>("/v1/notifications/preferences");
+}
+
+export async function updateNotificationPreference(input: Record<string, unknown>) {
+  return call<Pick<AlertPreference, "kind" | "inApp" | "email">>(await currentPortalSession(), "/v1/notifications/preferences", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+/** During an upgrade the portal can run beside an API that does not store alerts yet. */
+async function storedAlerts<T>(path: string): Promise<T | null> {
+  try {
+    return await call<T>(await currentPortalSession(), path);
+  } catch (error) {
+    if (error instanceof ControlPlaneError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 export async function getTeamAccess(): Promise<TeamAccessData> {

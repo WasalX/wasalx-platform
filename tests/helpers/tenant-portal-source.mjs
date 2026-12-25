@@ -9,6 +9,7 @@ export const tenantPortalFiles = [
   "app/home-numbers.ts",
   "app/NotificationCenter.tsx",
   "app/NotificationPanel.tsx",
+  "app/AlertPreferences.tsx",
   "app/WorkspaceSwitcher.tsx",
   "app/Home.tsx",
   "app/Reports.tsx",

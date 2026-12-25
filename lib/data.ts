@@ -538,6 +538,25 @@ export async function updateWorkspaceSettings(input:Record<string,unknown>,actor
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
 }
 
+/** Null where alerts are not stored: the preview workspace and the private demo. */
+export async function getNotifications(cursor:string|null){
+  return controlPlaneMode?(await controlPlane()).getNotifications(cursor):null;
+}
+
+export async function markNotificationsRead(input:Record<string,unknown>){
+  if(controlPlaneMode)return(await controlPlane()).markNotificationsRead(input);
+  throw Object.assign(new Error("Stored alerts require the managed service"),{status:503});
+}
+
+export async function getNotificationPreferences(){
+  return controlPlaneMode?(await controlPlane()).getNotificationPreferences():null;
+}
+
+export async function updateNotificationPreference(input:Record<string,unknown>){
+  if(controlPlaneMode)return(await controlPlane()).updateNotificationPreference(input);
+  throw Object.assign(new Error("Stored alerts require the managed service"),{status:503});
+}
+
 export async function getTeamAccess(){
   if(fixtureMode)return(await fixture()).getTeamAccess();
   if(controlPlaneMode)return(await controlPlane()).getTeamAccess();

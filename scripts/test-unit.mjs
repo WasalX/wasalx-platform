@@ -418,6 +418,7 @@ export const unitFiles = [
   "tests/pr-size.test.mjs",
   "tests/source-endpoint-literals.test.mjs",
   "tests/home-overview.test.mjs",
+  "tests/stored-alerts.test.mjs",
   "tests/i18n-foundation.test.mjs",
   "tests/i18n-key-usage.test.mjs",
   "tests/i18n-server-surfaces.test.mjs",
