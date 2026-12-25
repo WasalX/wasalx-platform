@@ -22,6 +22,7 @@ const clientSurfaces = [
   "../app/cases/AssignList.tsx",
   "../app/cases/CaseDetails.tsx",
   "../app/platform/PlatformConsole.tsx",
+  "../app/platform/ReleaseManagement.tsx",
 ];
 
 const placeholders = (message) =>

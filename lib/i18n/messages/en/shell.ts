@@ -21,6 +21,7 @@ export const englishShellMessages = {
   "shell.settings.general": "General",
   "shell.settings.people": "People",
   "shell.settings.teams": "Teams",
+  "shell.settings.releases": "What's new",
   "shell.settings.email": "Email",
   "shell.settings.hours": "Working hours",
   "shell.settings.targets": "Reply targets",

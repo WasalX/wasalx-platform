@@ -330,7 +330,7 @@ test("tenant shell fails closed on expiry and keeps every place reachable at eac
   assert.match(frame, /@media \(width <= 900px\) \{[\s\S]*?\.places \{\s*position: fixed;[^}]*inset-block-end: 0;[^}]*grid-auto-flow: column;/u);
   // The bar leaves only where the screen has its own way back.
   assert.match(frame, /\.shell:has\(:global\(\[data-phone-immersive\]\)\) \.places,\s*\.shell\[data-settings="section"\] \.places,\s*\.shell\[data-place="account"\] \.places,\s*\.shell\[data-settings="section"\] \.tools \{\s*display: none;/u);
-  assert.match(source, /className=\{styles\.back\} aria-label=\{t\("shell\.back"\)\}[^>]*onClick=\{\(\) => navigate\("settings"\)\}/u);
+  assert.match(source, /className=\{styles\.back\} aria-label=\{t\("shell\.back"\)\}[^>]*onClick=\{\(\) => navigate\(settingsPlace \? "settings" : landing\)\}/u);
   assert.match(source, /className=\{styles\.back\} aria-label=\{t\("shell\.back"\)\}[^>]*onClick=\{closeAccount\}/u);
   for (const dictionary of [english, arabic]) {
     assert.match(dictionary, /"tenant\.session\.expiredTitle":/u);
@@ -1064,6 +1064,7 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
     "TeamAccess",
     "SupportAccess",
     "Audit",
+    "Releases",
     "SetupScreen",
     "Settings",
   ]);

@@ -4,6 +4,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^operations\/tenants\/[0-9a-f-]{36}\/connections\/[0-9a-f-]{36}\/meta-routing-review$/iu,
       /^operations\/tenants\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/meta\/account-transitions(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/review)?$/iu,
       /^meta-deletion$/u,
+      /^releases(?:\/workspaces)?$/u,
       /^operations\/overview$/u,
       /^operations\/tenants$/u,
       /^metering\/tenants\/[0-9a-f-]{36}$/iu,
@@ -26,6 +27,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^tenants\/[0-9a-f-]{36}\/suspend$/iu,
       /^tenants\/[0-9a-f-]{36}\/resume$/iu,
       /^support-access$/u,
+      /^releases\/[0-9a-f-]{36}\/(?:publish|withdraw|delete)$/iu,
       /^support-access\/[0-9a-f-]{36}\/cancel$/iu,
       /^metering\/rates$/u,
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/tariffs$/iu,
@@ -36,6 +38,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/finance-retention$/iu,
     ],
     PUT: [
+      /^releases\/[0-9a-f-]{36}$/iu,
       /^metering\/tenants\/[0-9a-f-]{36}\/quotas\/[A-Z_]+$/u,
     ],
     PATCH: [/^waha-workers\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/mode$/u],

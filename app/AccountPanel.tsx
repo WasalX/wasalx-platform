@@ -24,6 +24,8 @@ export function AccountPanel(props: {
   onThemeChange: (choice: ThemeChoice) => void;
   /** Absent for people who cannot answer conversations. Must keep its identity between renders. */
   availability?: WorkspaceExecutor;
+  /** Absent where there are no release notes to read. */
+  onOpenReleases?: () => void;
   signingOut: boolean;
   onSignOut: () => void;
 }) {
@@ -84,6 +86,12 @@ export function AccountPanel(props: {
             <span aria-hidden="true" />
           </button>
         </div>
+        {props.onOpenReleases ? (
+          <div className={styles.setting}>
+            <span>{t("shell.settings.releases")}</span>
+            <Button onClick={props.onOpenReleases}>{t("releases.open")}</Button>
+          </div>
+        ) : null}
       </Card>
       <Card aria-labelledby="account-workspaces" className={styles.workspaces}>
         <SectionHead id="account-workspaces" title={t("account.workspaces")} />

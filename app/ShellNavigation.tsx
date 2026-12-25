@@ -152,7 +152,7 @@ export function SectionTabs({
 
 export type SectionViewId = Exclude<
   TenantViewId,
-  "inbox" | "team" | "support" | "audit" | "settings"
+  "inbox" | "team" | "support" | "audit" | "settings" | "releases"
 >;
 
 /** Beside the section on wide screens; on phones a list that opens the section. */

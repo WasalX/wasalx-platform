@@ -1,6 +1,7 @@
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
 import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
+import type { ProductRelease } from "../packages/core/src/product-release.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
 import { cookies } from "next/headers";
@@ -864,6 +865,10 @@ export async function workspaceAccess(input: Record<string, unknown>) {
 
 export async function getSupportAccessRequests(query: ListQuery) {
   return callListPage<Row>(await currentPortalSession(), "/v1/support-access", query);
+}
+
+export async function getReleases(query: ListQuery) {
+  return callListPage<ProductRelease>(await currentPortalSession(), "/v1/releases", query);
 }
 
 export async function decideSupportAccess(

@@ -13,6 +13,7 @@ import { useVisibleRefresh } from "../use-visible-refresh";
 import { rememberBoundaryTheme } from "../boundary-preferences.ts";
 import { MetaTransitionOperator } from "./MetaTransitionOperator";
 import { platformRequest } from "../../lib/platform-client";
+import { ReleaseManagement } from "./ReleaseManagement";
 import { PlatformMetaCosts } from "./MetaCostManagement";
 import styles from "./PlatformConsole.module.css";
 import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
@@ -38,6 +39,7 @@ const PLATFORM_PLACES = [
   { id: "support", icon: "support", label: "platform.navigation.support" },
   { id: "costs", icon: "money", label: "operator.navigation.costs" },
   { id: "reviews", icon: "list", label: "operator.navigation.reviews" },
+  { id: "releases", icon: "bell", label: "operator.navigation.releases" },
 ] as const satisfies readonly { id: string; icon: IconName; label: string }[];
 type PlatformPlace = typeof PLATFORM_PLACES[number]["id"];
 /** The address names the place and, for workspaces and costs, one workspace: `#tenants/<id>`. */
@@ -461,6 +463,10 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
           ) : null}
 
+          <section className={styles.stack} id="releases" hidden={view.place !== "releases"} aria-label={t("operator.navigation.releases")}>
+            <ReleaseManagement operator={operator} active={view.place === "releases"} />
+          </section>
+
           {/* Costs and reviews stay mounted once opened: they hold requests whose result is not confirmed yet. */}
           <section className={styles.stack} id="costs" hidden={view.place !== "costs"} aria-label={t("operator.navigation.costs")}>
             <div className={`${styles.metrics} ${styles.longMetrics}`}>
@@ -621,6 +627,7 @@ const PLACE_TITLES = {
   support: "operator.support.title",
   costs: "operator.navigation.costs",
   reviews: "operator.navigation.reviews",
+  releases: "operator.navigation.releases",
 } as const satisfies Record<PlatformPlace, string>;
 
 function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { operator: Operator; signingOut: boolean; signOut: () => Promise<void>; theme: "dark" | "light"; toggleTheme: () => void }) {

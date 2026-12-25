@@ -57,6 +57,7 @@ const ALL_NAV = [
   ["team", "shell.settings.people", "user"],
   ["support", "shell.settings.support", "support"],
   ["audit", "shell.settings.audit", "list"],
+  ["releases", "shell.settings.releases", "bell"],
   ["settings", "shell.place.settings", "sliders"],
 ];
 
@@ -88,6 +89,7 @@ const EXPECTED_LIVE_VIEWS = {
     "team",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
   tenant_admin: [
@@ -106,6 +108,7 @@ const EXPECTED_LIVE_VIEWS = {
     "team",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
   supervisor: [
@@ -123,6 +126,7 @@ const EXPECTED_LIVE_VIEWS = {
     "plugins",
     "team",
     "audit",
+    "releases",
     "settings",
   ],
   agent: [
@@ -136,6 +140,7 @@ const EXPECTED_LIVE_VIEWS = {
     "rules",
     "routing",
     "plugins",
+    "releases",
   ],
   auditor: [
     "overview",
@@ -151,6 +156,7 @@ const EXPECTED_LIVE_VIEWS = {
     "team",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
 };

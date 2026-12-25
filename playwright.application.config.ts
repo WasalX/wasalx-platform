@@ -82,6 +82,7 @@ const operatorSpecs = [
   "meta-transition-operator.spec.ts",
   "meta-deletion-operator.spec.ts",
   "platform-operations.spec.ts",
+  "platform-releases.spec.ts",
   "platform-worker-conflict.spec.ts",
 ];
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;

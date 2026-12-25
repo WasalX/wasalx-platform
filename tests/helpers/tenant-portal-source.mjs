@@ -45,6 +45,7 @@ export const tenantPortalFiles = [
   "app/Deliveries.tsx",
   "app/DeliveryTable.tsx",
   "app/Audit.tsx",
+  "app/Releases.tsx",
   "app/TeamAccess.tsx",
   "app/people/InvitationPanel.tsx",
   "app/people/InviteDialog.tsx",

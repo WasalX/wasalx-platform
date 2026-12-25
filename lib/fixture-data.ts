@@ -1,3 +1,4 @@
+import type { ProductRelease } from "../packages/core/src/product-release.ts";
 import type { TriggerRule } from "./domain";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
@@ -3202,6 +3203,56 @@ export async function downloadPrivacyExport(id: string, actor: string) {
     url: `https://downloads.wasalx.example.invalid/privacy/${encodeURIComponent(id)}?fixture-signature=redacted`,
     expiresIn: 300,
   };
+}
+const fixtureReleases: ProductRelease[] = [
+  {
+    id: "7a000000-0000-4000-8000-000000000002",
+    number: "0.2.0",
+    releasedOn: "2026-12-01",
+    title: { en: "A simpler workspace", ar: "مساحة عمل أبسط" },
+    notes: [
+      {
+        kind: "ACTION",
+        en: "Check your working hours. Reply targets now follow them.",
+        ar: "راجع ساعات العمل. أهداف الرد تتبعها الآن.",
+      },
+      {
+        kind: "NEW",
+        en: "Search every page from one place.",
+        ar: "ابحث في كل الصفحات من مكان واحد.",
+      },
+      {
+        kind: "IMPROVED",
+        en: "Settings are grouped by what they change.",
+        ar: "الإعدادات مجمّعة حسب ما تغيّره.",
+      },
+    ],
+  },
+  {
+    id: "7a000000-0000-4000-8000-000000000001",
+    number: "0.1.0",
+    releasedOn: "2026-10-01",
+    title: { en: "First version", ar: "الإصدار الأول" },
+    notes: [
+      {
+        kind: "FIXED",
+        en: "Long group names no longer overlap the status.",
+        ar: "لم تعد أسماء المجموعات الطويلة تتداخل مع الحالة.",
+      },
+      {
+        kind: "SECURITY",
+        en: "Sign-in sessions end sooner when they are not used.",
+        ar: "تنتهي جلسات الدخول غير المستخدمة أسرع.",
+      },
+    ],
+  },
+];
+export async function getReleases() {
+  // `created_at` only orders the sample list; a stored release is ordered by its number.
+  return fixtureReleases.map((release) => ({
+    ...release,
+    created_at: release.releasedOn,
+  }));
 }
 export async function getSupportAccessRequests() {
   const timestamp = Date.now();

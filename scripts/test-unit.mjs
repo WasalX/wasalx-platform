@@ -51,6 +51,7 @@ export function unitConcurrency(env = process.env) {
 // Keep test inventory out of package.json so new tests preserve Docker dependency caches.
 export const unitFiles = [
   "tests/channel-state.test.mjs",
+  "tests/product-releases.test.mjs",
   "tests/conversation-setup.test.ts",
   "tests/customers.test.ts",
   "tests/event-rules.test.mjs",
