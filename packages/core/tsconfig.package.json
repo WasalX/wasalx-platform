@@ -56,6 +56,7 @@
     "src/meta-account-transition-context.ts",
     "src/meta-account-transition-preview.ts",
     "src/meta-account-transition-contract.ts",
+    "src/message-template-contract.ts",
     "src/meta-template-inventory.ts",
     "src/meta-add-access-activation-contract.ts",
     "src/meta-account-transition-execution.ts",

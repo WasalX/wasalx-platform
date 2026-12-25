@@ -220,5 +220,6 @@
   {"file": "0219_audit_target_lookup_index.sql", "sha256": "7f1e0a4f1cedc163e68801edb265e822c22aba468df366f17bf52c09550d54e1", "destructive": false},
   {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
-  {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false}
+  {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
+  {"file": "0223_message_templates.sql", "sha256": "782cc2acdd9afafbae52bd3eeb4b3036f1d848dfc62b7fb93c1677ca1bb4778c", "destructive": false}
 ]
