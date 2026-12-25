@@ -172,26 +172,18 @@
   color: var(--wx-color-text);
   padding-inline: var(--wx-space-3);
   font: inherit;
-  font-size: 1rem;
+  /* Below 1rem, iOS zooms the page when a field takes focus. */
+  font-size: var(--wx-font-size-4);
 }
 
 /* An address or password keeps its own direction but lines up with the page. */
 [dir="rtl"] .field > input[dir="ltr"] {
-  text-align: right;
+  text-align: end;
 }
 
 .field > input:read-only {
   background: var(--wx-color-page);
   color: var(--wx-color-text-muted);
-}
-
-.field > input[aria-invalid="true"] {
-  border-color: var(--wx-color-danger);
-}
-
-.field > input:focus-visible {
-  outline: 2px solid var(--wx-color-accent);
-  outline-offset: 1px;
 }
 
 .check {

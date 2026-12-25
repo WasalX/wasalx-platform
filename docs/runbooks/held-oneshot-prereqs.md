@@ -107,6 +107,8 @@ command requires the fenced providers, so an older image fails startup.
 
 Invitees create their own account from the invitation once `WASALX_FULL_IDENTITY_PROVISIONER_SECRET` is set in the private Compose environment. Use 32 to 256 random printable characters, for example from `openssl rand -hex 32`, then run the approved Keycloak bootstrap and restart the control API. The bootstrap adds the `wasalx-account-provisioner` client, whose only role is `manage-users` in the `wasalx` realm. To rotate the secret, change the value and repeat both steps.
 
+The same secret lets operators create a workspace with only the owner's name and email. The owner's invitation is sent when setup completes, and an operator can send it again from the workspace page. Without the secret, the console asks for the owner's sign-in ID. The invited address cannot be changed later, because the workspace's case service is already tied to that account.
+
 Without that secret, the invitee needs an email-verified account in the `wasalx` realm before accepting an invitation. Confirm control of the invitation address before provisioning.
 On the full-stack host, set `private_dir` to a directory outside the checkout owned by UID 1000 with mode `0700`. Set `email_file` to a private file containing the address on one line.
 Set `project` and `full_env` to the running stack's Compose project and private environment. The output filename must be new.
