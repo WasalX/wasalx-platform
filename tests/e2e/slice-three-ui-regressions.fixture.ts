@@ -136,7 +136,7 @@ export function registerSliceThreeUiRegressions(
     ).toHaveAttribute("aria-pressed", "true");
   }
 
-  // #1321 + #1348: Inbox denied-access recovery gates Open Team & access and annotates disabled New ticket.
+  // #1321 + #1348: Inbox denied-access recovery gates Open Team & access and annotates the disabled New conversation button.
   async function verifyInboxDeniedRecovery(page: Page) {
     const canOpenTeamAccess =
       role === "tenant_owner" || role === "tenant_admin";
@@ -145,7 +145,9 @@ export function registerSliceThreeUiRegressions(
       const body = route.request().postDataJSON() as {
         operation?: string;
       } | null;
-      if (body?.operation !== "LIST" && body?.operation !== "CHECK") {
+      if (
+        !["CONVERSATION_LIST", "LIST", "CHECK"].includes(body?.operation ?? "")
+      ) {
         return route.fallback();
       }
       expectFailure(page, "/api/inbox", 403);
@@ -160,27 +162,31 @@ export function registerSliceThreeUiRegressions(
 
     try {
       await open(page, "inbox");
-      const main = page.locator("#main-content");
-      const alert = main.getByRole("alert");
+      const list = page
+        .locator("#main-content")
+        .getByRole("complementary", { name: t("inboxList.list"), exact: true });
+      const alert = list.getByRole("alert");
       await expect(alert).toBeVisible();
 
-      const newTicket = main.getByRole("button", {
-        name: t("ticketExtras.newTicket"),
+      const newConversation = list.getByRole("button", {
+        name: t("inboxList.new"),
         exact: true,
       });
-      await expect(newTicket).toBeDisabled();
-      await expect(newTicket).toHaveAttribute(
+      await expect(newConversation).toBeDisabled();
+      await expect(newConversation).toHaveAttribute(
         "aria-describedby",
-        "inbox-new-ticket-unavailable",
+        "inbox-list-problem",
       );
-      const accessNote = main.locator("#inbox-new-ticket-unavailable");
+      const accessNote = list.locator("#inbox-list-problem");
       await expect(accessNote).toBeVisible();
       await expect(accessNote).toHaveText(
-        t("tenant.inbox.newTicketAccessRequired"),
+        t(
+          role === "tenant_owner" ? "inboxList.deniedOwner" : "inboxList.denied",
+        ),
       );
 
       const openTeam = alert.getByRole("button", {
-        name: t("tenant.actions.openTeamAccess"),
+        name: t("inboxList.openAccess"),
         exact: true,
       });
       if (canOpenTeamAccess) {
@@ -657,7 +663,7 @@ export function registerSliceThreeUiRegressions(
       async ({ page }, testInfo) => {
         await test.step("Overview attention links open target connection, delivery, and review queue", () =>
           verifyOverviewAttention(page));
-        await test.step("Inbox denied-access recovery gates Team & access CTA and describes disabled New ticket", () =>
+        await test.step("Inbox denied-access recovery gates Team & access CTA and describes disabled New conversation", () =>
           verifyInboxDeniedRecovery(page));
         await test.step("Sidebar groups expose localized names and collapse cleanly on tablet", () =>
           verifySidebarGroupsAndTabletRail(page, testInfo));
@@ -681,7 +687,7 @@ export function registerSliceThreeUiRegressions(
   }
 
   if (role === "tenant_admin" || role === "supervisor" || role === "agent") {
-    test("Inbox denied-access recovery gates Team & access CTA and describes disabled New ticket", async ({
+    test("Inbox denied-access recovery gates Team & access CTA and describes disabled New conversation", async ({
       page,
     }) => {
       await verifyInboxDeniedRecovery(page);

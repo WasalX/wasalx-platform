@@ -205,13 +205,13 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     } else {
       await page.route("**/api/inbox", async (route) => {
         expect(route.request().method()).toBe("POST");
-        expect(route.request().postDataJSON()).toEqual({ operation: "LIST", input: { limit: 50, state: "open" } });
-        await route.fulfill({ json: { items: [], next_cursor: null } });
+        expect(route.request().postDataJSON()).toEqual({ operation: "CONVERSATION_LIST", input: { view: "all", limit: 50 } });
+        await route.fulfill({ json: { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } } });
       });
       await inbox.click();
       await expect(page.getByRole("heading", { level: 1, name: titles.inbox })).toBeVisible();
-      await expect(page.getByRole("navigation", { name: "Conversation workspace" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "No conversations here" })).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Conversations" })).toBeVisible();
+      await expect(page.getByText("No conversations yet", { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport);
     }
   } else {
@@ -244,7 +244,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     const exact = (value: Record<string, unknown>) => JSON.stringify(Object.entries(input).sort()) === JSON.stringify(Object.entries(value).sort());
     let result: unknown;
     if (operation === "CHECK" && exact({})) result = { allowed: true };
-    else if (operation === "LIST" && exact({ limit: 50, state: "open" })) result = { items: [], next_cursor: null };
+    else if (operation === "CONVERSATION_LIST" && exact({ view: "all", limit: 50 })) result = { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } };
     else if (operation === "LIST" && exact({ ticket_number: selectedTicket.number, limit: 1 })) result = { items: [selectedTicket], next_cursor: null };
     else if (operation === "SHOW" && exact({ ticket_id: selectedTicket.id })) result = { ...selectedTicket, teams: [{ id: selectedTicket.team_id, name: selectedTicket.team }], owner_team_id: selectedTicket.team_id,
       can_update: false, can_reply: false, owners: [], states: [{ id: "2", name: "open", closed: false }],

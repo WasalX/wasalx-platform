@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
+import { conversationFromTicket } from "../lib/conversation-list.ts";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
 import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
@@ -84,15 +85,16 @@ try {
       const reply = data => route.fulfill({ status: 200, json: data });
       if (revoked) return route.fulfill({ status: 403, json: { code: "FORBIDDEN" } });
       if (operation === "CHECK") return checkUnavailable ? route.fulfill({ status: 503, json: {} }) : reply({ allowed: true });
-      if (operation === "LIST" && input.before) {
+      const conversations = (rows, next_cursor = null) => reply({ items: rows.map(conversationFromTicket), next_cursor,
+        counts: { all: rows.length, waiting: 0, mine: 0 } });
+      if (operation === "CONVERSATION_LIST" && input.cursor) {
         enteredPage?.(); await new Promise(resolve => { releasePage = resolve; });
-        return reply({ items: [{ ...tickets[0], id: "40", number: "1040", title: "Old filter result" }], next_cursor: null });
+        return conversations([{ ...tickets[0], id: "40", number: "1040", title: "Old filter result" }]);
       }
-      if (operation === "LIST" && listGate) await listGate;
-      if (operation === "LIST") return reply({ items: tickets.filter(ticket =>
-        (!input.ticket_number || ticket.number === input.ticket_number) &&
-        (!input.state || (ticket.closed ? "closed" : "open") === input.state) &&
-        (!input.query || ticket.title.toLowerCase().includes(input.query.toLowerCase()))), next_cursor: paginate ? "41" : null });
+      if (operation === "CONVERSATION_LIST" && listGate) await listGate;
+      if (operation === "CONVERSATION_LIST") return conversations(tickets.filter(ticket => Boolean(input.closed) === ticket.closed &&
+        (!input.query || ticket.title.toLowerCase().includes(input.query.toLowerCase()))), paginate ? "41" : null);
+      if (operation === "LIST") return reply({ items: tickets.filter(ticket => ticket.number === input.ticket_number), next_cursor: null });
       if (operation === "CREATE_OPTIONS") return reply({ can_create: true, groups: [{ id: "2", name: "Customer support" }, { id: "3", name: "Accounts" }],
         owners: [{ id: "12", name: "Maya" }, { id: "13", name: "Omar" }], states: [{ id: "2", name: "open", closed: false }],
         customers: input.query?.length >= 2 ? [{ id: "20", name: "Synthetic customer", email: "customer@example.invalid" }] : [],
@@ -216,8 +218,8 @@ try {
     await expect(reload).toBeVisible();
     let releaseList;
     listGate = new Promise(resolve => { releaseList = resolve; });
-    const listStarted = page.waitForRequest(request => request.url().endsWith("/api/inbox") && request.postDataJSON().operation === "LIST");
-    const listFinished = page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON().operation === "LIST");
+    const listStarted = page.waitForRequest(request => request.url().endsWith("/api/inbox") && request.postDataJSON().operation === "CONVERSATION_LIST");
+    const listFinished = page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON().operation === "CONVERSATION_LIST");
     await page.clock.runFor(300);
     await listStarted;
     await expect(reload).toBeVisible();
@@ -265,7 +267,11 @@ try {
     const accessibility = await (await axeOnReady(page, "section")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
     assert.deepEqual(accessibility.violations.map(item => item.id), [], `${locale}: automated accessibility violations`);
     await page.getByRole("button", { name: locale === "ar" ? "العودة إلى المحادثات" : "Back to conversations" }).click();
-    await expect(page.locator("#inbox-search")).toBeFocused();
+    await expect(ticket42, "Back returns focus to the row that was open").toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(ticket43).toBeFocused();
+    await page.keyboard.press("k");
+    await expect(ticket42).toBeFocused();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     assert.equal(overflow, false, `${locale}: horizontal overflow`);
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
@@ -440,6 +446,7 @@ try {
     await ticket42.click();
     await draftArticles.promise;
     const search = page.locator("#inbox-search");
+    await page.locator('[aria-controls="inbox-search-field"]').click();
     await search.focus();
     // Keep animation frames paused until the held detail has committed.
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
@@ -472,10 +479,11 @@ try {
     await expect(more).toBeVisible();
     const pendingPage = new Promise(resolve => { enteredPage = resolve; });
     await more.click(); await pendingPage;
+    if (!await page.locator("#inbox-search").isVisible()) await page.locator('[aria-controls="inbox-search-field"]').click();
     await page.locator("#inbox-search").fill("Invoice");
     await expect(page.getByRole("button").filter({ hasText: "#1043" })).toBeVisible();
     await expect(page.getByRole("button").filter({ hasText: "#1042" })).toHaveCount(0);
-    const oldPage = page.waitForResponse(response => response.request().postDataJSON()?.input?.before === "41");
+    const oldPage = page.waitForResponse(response => response.request().postDataJSON()?.input?.cursor === "41");
     releasePage(); await oldPage;
     await page.evaluate(() => new Promise(requestAnimationFrame));
     await expect(page.getByRole("button").filter({ hasText: "#1040" })).toHaveCount(0);

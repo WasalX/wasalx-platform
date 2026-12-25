@@ -54,17 +54,18 @@ async function waitIsolationListRender(page){
  await page.locator('aside').filter({has:page.locator('#inbox-search')}).locator('p[aria-busy="true"]').waitFor({state:'hidden'});
 }
 export async function ensurePortalIsolationListVisible(page){
- const input=page.locator('#inbox-search');await input.waitFor({state:'attached'});
- if(!await input.isVisible())await page.getByRole('button',{name:'Back to conversations',exact:true}).click();
+ const input=page.locator('#inbox-search'),toggle=page.locator('[aria-controls="inbox-search-field"]');await input.waitFor({state:'attached'});
+ if(!await toggle.isVisible())await page.getByRole('button',{name:'Back to conversations',exact:true}).click();
+ if(!await input.isVisible())await toggle.click();
  await input.waitFor({state:'visible'});await waitIsolationListRender(page);return input;
 }
 export function assertIsolationSearchPositive(page,own){
  assert(Array.isArray(page?.items)&&page.items.length===1,'Actual query search must return exactly the known own case; universal empty search is not isolation proof');
- const [ticket]=page.items;assert.equal(String(ticket.id),own.ticketId);assert.equal(String(ticket.number),own.ticketNumber);assert(typeof ticket.title==='string'&&ticket.title.includes(own.marker));
+ const [ticket]=page.items;assert.equal(String(ticket.id),own.ticketId);assert.equal(String(ticket.ticket_number),own.ticketNumber);assert(typeof ticket.title==='string'&&ticket.title.includes(own.marker));
 }
 export async function searchPortalIsolationPositive(operator,own){
  const input=await ensurePortalIsolationListVisible(operator.page);
- const response=await actionResponse(operator.page,r=>{try{const b=r.request().postDataJSON();return new URL(r.url()).pathname==='/api/inbox'&&b.operation==='LIST'&&b.input.query===own.marker&&!b.input.ticket_number;}catch{return false;}},()=>input.fill(own.marker));
+ const response=await actionResponse(operator.page,r=>{try{const b=r.request().postDataJSON();return new URL(r.url()).pathname==='/api/inbox'&&b.operation==='CONVERSATION_LIST'&&b.input.query===own.marker;}catch{return false;}},()=>input.fill(own.marker));
  assert.equal(response.status(),200);assertIsolationSearchPositive(await response.json(),own);await waitIsolationListRender(operator.page);
  // This response belongs to the query input, not the selected-number fallback lookup.
  return{actualSearchInput:true,ownQueryMatched:true};

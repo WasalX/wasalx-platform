@@ -69,7 +69,7 @@ export async function openPortalTicket(operator,{ticketNumber,articleId,marker,r
  const {page,session:s}=operator;await operator.verify();
  // The responsive conversation hides its list at the existing <=760px breakpoint.
  const listState=page.viewportSize().width<=760?'attached':'visible';
- await page.goto(`${s.portalOrigin}/app?view=inbox&ticket=${encodeURIComponent(ticketNumber)}`);await page.locator('#inbox-search').waitFor({state:listState});
+ await page.goto(`${s.portalOrigin}/app?view=inbox&ticket=${encodeURIComponent(ticketNumber)}`);await page.locator('[aria-controls="inbox-search-field"]').waitFor({state:listState});
  const current=page.locator('button[aria-current="true"]').filter({hasText:'#'+ticketNumber});await current.waitFor({state:listState});assert.equal(await current.count(),1);
  const list=await readPortalOperation(operator,'LIST',{ticket_number:String(ticketNumber),limit:1});assert.equal(list.items?.length,1);assert.equal(list.items[0].number,String(ticketNumber));
  const ticket=list.items[0];await page.getByRole('heading',{level:2,name:ticket.title,exact:true}).waitFor({state:'visible'});
