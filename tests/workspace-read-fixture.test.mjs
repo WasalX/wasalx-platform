@@ -54,6 +54,7 @@ test("Settings sibling reads are inert and limited to the current owner-only pay
 test("the shell's count and availability reads are empty, exact and closed to roles without conversations",()=>{
  for(const role of ["tenant_owner","tenant_admin","supervisor","agent"]){assert.deepEqual(workspaceReadFixture(role,"POST",request("WAITING_SUMMARY")).totals,{waiting:0,open:0,unassigned:0,answered_today:0});assert.deepEqual(workspaceReadFixture(role,"POST",request("AVAILABILITY_SHOW")),{available:false,since:null});
  for(const operation of ["WAITING_SUMMARY","AVAILABILITY_SHOW"])assert.equal(workspaceReadFixture(role,"POST",request(operation,{unexpected:true})),null);assert.equal(workspaceReadFixture(role,"POST",request("AVAILABILITY_SAVE",{available:true})),null);}
+ for(const role of ["tenant_owner","tenant_admin","supervisor","agent","auditor","unknown"])assert.equal(workspaceReadFixture(role,"POST",request("CONVERSATION_LIST",{view:"mine",limit:5}))!==null,role==="agent");
  for(const role of ["auditor","unknown"])for(const operation of ["WAITING_SUMMARY","AVAILABILITY_SHOW"])assert.equal(workspaceReadFixture(role,"POST",request(operation)),null);
 });
 
@@ -65,11 +66,11 @@ test("Home's report numbers are empty, exact and closed to roles without reports
 });
 
 test("the help desk settings reads are empty, exact and closed to roles that cannot open them",()=>{
- const reads=[["TAG_LIST",{limit:500}],["FIELD_LIST",{}],["SAVED_REPLY_LIST",{limit:100}],["HOURS_LIST",{limit:100}],["TARGET_LIST",{limit:100}],["TARGET_LIST",{}],["RATING_SHOW",{}]];
+ const reads=[["TAG_LIST",{limit:500}],["FIELD_LIST",{}],["SAVED_REPLY_LIST",{limit:100}],["HOURS_LIST",{limit:100}],["TARGET_LIST",{limit:100}],["TARGET_LIST",{}],["TARGET_ALERTS_SHOW",{}],["RATING_SHOW",{}]];
  for(const [operation,input] of reads){
   for(const role of ["tenant_owner","tenant_admin","supervisor"]){const result=workspaceReadFixture(role,"POST",request(operation,input));assert.equal(result.can_manage,role!=="supervisor");assert.deepEqual(result.items??[],[]);
   assert.equal(workspaceReadFixture(role,"POST",request(operation,{...input,unexpected:true})),null);}
   for(const role of ["agent","auditor","unknown"])assert.equal(workspaceReadFixture(role,"POST",request(operation,input)),null);
  }
- for(const operation of ["TAG_SAVE","FIELD_SAVE","SAVED_REPLY_SAVE","HOURS_SAVE","TARGET_SAVE","RATING_SAVE","SETUP_RECEIPT"])assert.equal(workspaceReadFixture("tenant_owner","POST",request(operation)),null);
+ for(const operation of ["TAG_SAVE","FIELD_SAVE","SAVED_REPLY_SAVE","HOURS_SAVE","TARGET_SAVE","TARGET_ALERTS_SAVE","RATING_SAVE","SETUP_RECEIPT"])assert.equal(workspaceReadFixture("tenant_owner","POST",request(operation)),null);
 });

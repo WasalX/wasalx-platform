@@ -20,8 +20,8 @@ export type NotificationKindDefinition = {
   view: string;
   /** The section of that screen, as in /app?view=settings&tab=developer. */
   tab?: string;
-  /** Set when the alert key is the ID of a record that the screen can open. */
-  target?: "connection";
+  /** The record that the screen can open: the connection whose ID is the alert key, or the ticket number in params.ticket. */
+  target?: "connection" | "ticket";
   /** The preference label, then the alert itself. {count} is how often it was raised since it was last read. */
   label: Record<NotificationLocale, string>;
   text: Record<NotificationLocale, NotificationText>;
@@ -85,6 +85,49 @@ export const notificationKinds = {
       ar: {
         title: "رسائل بانتظار المراجعة: {count}",
         body: "لم يتمكن WasalX من إكمال معالجتها تلقائيًا.",
+      },
+    },
+  },
+  // People who can open the conversation are named with raiseNotificationOnce.
+  "reply_target.due_soon": {
+    category: "messages",
+    permission: "ticket:read",
+    emailPermission: null,
+    view: "inbox",
+    target: "ticket",
+    label: {
+      en: "Your conversation is close to its reply target",
+      ar: "اقتراب محادثتك من هدف الرد",
+    },
+    text: {
+      en: {
+        title: "Reply soon: conversation {ticket}",
+        body: "The customer is waiting, and the reply target is about to run out.",
+      },
+      ar: {
+        title: "الرد مطلوب قريبًا: المحادثة {ticket}",
+        body: "العميل في الانتظار، ووقت هدف الرد على وشك الانتهاء.",
+      },
+    },
+  },
+  "reply_target.missed": {
+    category: "messages",
+    permission: "ticket:read",
+    emailPermission: "ticket:read",
+    view: "inbox",
+    target: "ticket",
+    label: {
+      en: "A conversation misses its reply target",
+      ar: "تجاوز محادثة هدف الرد",
+    },
+    text: {
+      en: {
+        title: "Reply target missed: conversation {ticket}",
+        body: "The customer is still waiting for a reply.",
+      },
+      ar: {
+        title: "تجاوزت هدف الرد: المحادثة {ticket}",
+        body: "ما زال العميل ينتظر الرد.",
       },
     },
   },
@@ -178,8 +221,10 @@ export function notificationText(
         ? new Intl.NumberFormat(
             locale === "ar" ? "ar-SA-u-nu-arab" : "en",
           ).format(value)
-        : // Isolation marks keep a name in its own direction inside the sentence.
-          `\u2068${value}\u2069`;
+        : name === "ticket"
+          ? `\u2068#${value}\u2069`
+          : // Isolation marks keep a name in its own direction inside the sentence.
+            `\u2068${value}\u2069`;
     });
   const text: NotificationText = notificationKinds[kind].text[locale];
   return { title: fill(text.title), body: fill(text.body) };

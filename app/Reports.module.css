@@ -138,6 +138,10 @@
   border-block-end: 0;
 }
 
+.tags th:first-child {
+  inline-size: 100%;
+}
+
 .table + button {
   margin-block-start: var(--wx-space-3);
 }
@@ -326,6 +330,25 @@
 
   .columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The seventh figure exists only where a reply target applies. */
+@media (760px < width <= 1360px) {
+  .kpis:has(> :nth-child(7)) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (width > 1360px) {
+  .kpis:has(> :nth-child(7)) {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+
+@media (width > 1100px) {
+  .columns > :nth-child(3) {
+    grid-column: 1 / -1;
   }
 }
 

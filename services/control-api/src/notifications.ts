@@ -36,6 +36,25 @@ export async function raiseNotification(
   ]);
 }
 
+/**
+ * Queues an alert for the named members only, and only once for a key, even after it was read or closed.
+ * Give a key that names one moment, so the next one is a new alert. Their role must still allow the kind.
+ */
+export async function raiseNotificationOnce(
+  client: PoolClient,
+  input: {
+    kind: NotificationKind;
+    key: string;
+    userIds: string[];
+    params?: NotificationParams;
+  },
+) {
+  await client.query(
+    "SELECT app.raise_notification_once($1,$2,$3::uuid[],$4::jsonb)",
+    [input.kind, input.key, input.userIds, JSON.stringify(input.params ?? {})],
+  );
+}
+
 /** Closes an alert because the problem behind it is over. */
 export async function resolveNotification(
   client: PoolClient,
@@ -66,6 +85,8 @@ type NotificationEvent = {
   kind: string;
   dedupe_key: string;
   params: NotificationParams;
+  /** Set when only these members may get the alert. */
+  user_ids: string[] | null;
 };
 type Recipient = { userId: string } & NotificationChannels;
 
@@ -125,7 +146,7 @@ export class NotificationDispatchService
       );
       const events = (
         await client.query<NotificationEvent>(
-          "SELECT id,action,kind,dedupe_key,params FROM notification_events WHERE tenant_id=$1 ORDER BY id LIMIT $2",
+          "SELECT id,action,kind,dedupe_key,params,user_ids FROM notification_events WHERE tenant_id=$1 ORDER BY id LIMIT $2",
           [tenantId, EVENT_BATCH],
         )
       ).rows;
@@ -143,7 +164,15 @@ export class NotificationDispatchService
             [tenantId, event.kind, event.dedupe_key],
           );
         } else {
-          await this.deliver(client, tenantId, event, recipients(event.kind));
+          const named = event.user_ids && new Set(event.user_ids);
+          await this.deliver(
+            client,
+            tenantId,
+            event,
+            recipients(event.kind).filter(
+              ({ userId }) => !named || named.has(userId),
+            ),
+          );
         }
       }
       await client.query(

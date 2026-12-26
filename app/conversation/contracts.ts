@@ -70,6 +70,8 @@ export type ComposerProps = {
   /** Leave out where notes do not exist. */
   onModeChange?: (mode: "reply" | "note") => void;
   replyDisabled?: boolean;
+  /** The note can be opened although the reply is `disabled`. */
+  noteOpen?: boolean;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;

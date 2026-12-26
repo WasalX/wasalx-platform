@@ -57,6 +57,11 @@ const ADDON_0_5_101 = [
     /\s+/u,
   ),
 ];
+const ADDON_0_5_105 = [
+  ...ADDON_0_5_101,
+  "TARGET_ALERTS_SHOW",
+  "TARGET_ALERTS_SAVE",
+];
 const IDENTITY = "STATUS INITIALIZE PREPARE GRANT BIND COMPLETE RECEIPT"
   .split(" ")
   .map((name) => `IDENTITY_${name}`);
@@ -151,7 +156,7 @@ const answer = (t, body, init) =>
   t.mock.method(globalThis, "fetch", async () => Response.json(body, init));
 
 test("every operation a screen names is admitted by the control service and the add-on", () => {
-  const known = new Set([...ADDON_0_5_101, ...IDENTITY]);
+  const known = new Set([...ADDON_0_5_105, ...IDENTITY]);
   const named = new Set(
     ["app", "lib"]
       .flatMap(files)
@@ -185,7 +190,7 @@ test("every operation a screen names is admitted by the control service and the 
 });
 
 test("the previous add-on refuses each new operation without an unknown outcome or an audit entry", async (t) => {
-  for (const operation of ADDON_0_5_101.filter(
+  for (const operation of ADDON_0_5_105.filter(
     (name) =>
       !ADDON_0_5_100.includes(name) && !/^(?:HOURS|TARGET)_DELETE$/u.test(name),
   )) {

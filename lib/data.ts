@@ -316,6 +316,11 @@ export async function updateGroupWorkspaceGroup(id:string,input:Record<string,un
   if(controlPlaneMode)return(await controlPlane()).updateGroupWorkspaceGroup(id,input,idempotencyKey);
   throw sitesPrivateDemoError("Group history settings");
 }
+export async function updateGroupDetails(id:string,input:Record<string,unknown>,actor:string){
+  if(fixtureMode)return(await fixture()).updateGroupDetails(id,input,actor);
+  if(controlPlaneMode)return(await controlPlane()).updateGroupDetails(id,input);
+  throw sitesPrivateDemoError("Group details");
+}
 export async function grantGroupWorkspaceAccess(id:string,input:Record<string,unknown>,actor:string,idempotencyKey:string){
   if(fixtureMode)return(await fixture()).grantGroupWorkspaceAccess(id,input,actor);
   if(controlPlaneMode)return(await controlPlane()).grantGroupWorkspaceAccess(id,input,idempotencyKey);

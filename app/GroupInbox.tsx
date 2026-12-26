@@ -13,10 +13,10 @@ import { notifyConversationsChanged } from "./conversation/conversations-changed
 import { EmojiPicker } from "./conversation/EmojiPicker";
 import { GroupCaseDialog } from "./conversation/GroupCaseDialog";
 import { GroupDetails } from "./conversation/GroupDetails";
-import { firstUnread, groupMentionAppears, mentionAtCaret, mentionUsable } from "./conversation/group-logic";
+import { firstUnread, groupMentionAppears, joinNotes, mentionAtCaret, mentionUsable } from "./conversation/group-logic";
 import { GroupThread } from "./conversation/GroupThread";
 import { GroupAttachButton, GroupComposerContext, GroupMentionList, GroupRecording } from "./conversation/GroupComposerParts";
-import type { Group, GroupMessage as Message, GroupParticipant as Participant, GroupTicket as Ticket, GroupUpload as Upload, Page } from "./conversation/group-types";
+import type { Group, GroupMessage as Message, GroupMessagePage as MessagePage, GroupNote as Note, GroupParticipant as Participant, GroupTicket as Ticket, GroupUpload as Upload, Page } from "./conversation/group-types";
 import { SavedReplyChips, SavedReplyPicker, useSavedReplies } from "./conversation/SavedReplyPicker";
 import { canRecord } from "./conversation/VoiceNote";
 import { EmptyNote, IconButton } from "./design-system/kit";
@@ -40,8 +40,9 @@ type Writes = {
 type Contract = {
   GROUP_CHECK: { input: { group_id?: string }; output: { allowed: true } };
   GROUP_SHOW: { input: { group_id: string }; output: Group };
-  GROUP_MESSAGES: { input: { group_id: string; before?: string }; output: Page<Message> };
-  GROUP_CONTEXT: { input: { group_id: string; message_id: string }; output: Page<Message> };
+  GROUP_MESSAGES: { input: { group_id: string; before?: string }; output: MessagePage };
+  GROUP_CONTEXT: { input: { group_id: string; message_id: string }; output: MessagePage };
+  GROUP_NOTE: { input: { group_id: string; request_token: string; text: string }; output: { note: Note } };
   GROUP_TICKETS: { input: { group_id: string; state: "OPEN" | "CLOSED" | "ALL"; before?: string }; output: Page<Ticket> };
   GROUP_TEAMS: { input: Record<string, never>; output: { id: string; name: string }[] };
   GROUP_PARTICIPANTS: { input: { group_id: string; query: string }; output: Participant[] };
@@ -59,7 +60,10 @@ type SagaRecovery = { group_id: string; message_id: string; operation_id: string
 type Recovery = NetworkRecovery | SagaRecovery;
 type Draft = { text: string; quote: Message | null; mentions: Participant[]; attachments: Upload[]; cache: string };
 type Recording = { instance: MediaRecorder; stream: MediaStream; discard: boolean; send: boolean; group: string; scope: string; timer?: ReturnType<typeof setTimeout> };
-const NO_PEOPLE: Participant[] = [];
+// A note has its own text, its own request and its own button handler, so no path leads from it to a send.
+// The token belongs to the text: trying the same text again never adds a second note.
+type NoteDraft = { text: string; token: string };
+const NO_PEOPLE: Participant[] = [], NO_NOTES: Note[] = [];
 const emptyDraft = (): Draft => ({ text: "", quote: null, mentions: [], attachments: [], cache: crypto.randomUUID() });
 const mergeById = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter(item => !a.some(old => old.id === item.id))];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -110,6 +114,9 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const deniedKey = groupFailureKey(403, isOwner);
   const [group, setGroup] = useState<Group | null>(null);
   const [messages, setMessages] = useState<Message[]>([]), [older, setOlder] = useState<string | null>(null);
+  // Null until the server says that this chat has notes.
+  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, NoteDraft>>({}), [noteModes, setNoteModes] = useState<Record<string, boolean>>({}), [savingNote, setSavingNote] = useState(false);
   const [tickets, setTickets] = useState<Ticket[]>([]), [ticketCursor, setTicketCursor] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [recovery, setRecovery] = useState<Recovery[]>([]), [recoveryReady, setRecoveryReady] = useState(false);
@@ -147,6 +154,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   // The ref is written first, so work that follows an upload reads the draft with its files.
   const draftsRef = useRef(drafts);
   const changeDrafts = useCallback((change: (values: Record<string, Draft>) => Record<string, Draft>) => { draftsRef.current = change(draftsRef.current); setDrafts(draftsRef.current); }, []);
+  const noteDraftsRef = useRef(noteDrafts);
+  const changeNoteDrafts = useCallback((change: (values: Record<string, NoteDraft>) => Record<string, NoteDraft>) => { noteDraftsRef.current = change(noteDraftsRef.current); setNoteDrafts(noteDraftsRef.current); }, []);
   // How the history keeps its place once the changed messages are on the page.
   const pendingScroll = useRef<{ height: number; top: number } | "latest" | null>(null);
   const recoveryRef = useRef(recovery);
@@ -173,25 +182,26 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   };
   const clearAccess = useCallback(() => {
     authorization.current++; messageSequence.current++; ticketSequence.current++; participantSequence.current++;
-    setDenied(true); setGroup(null); setMessages([]); setTickets([]); changeDrafts(() => ({})); setConversation(null); setPeople(null); setDetailsOverlay(false);
+    setDenied(true); setGroup(null); setMessages([]); setNotes(null); setTickets([]); changeDrafts(() => ({})); changeNoteDrafts(() => ({})); setNoteModes({}); setConversation(null); setPeople(null); setDetailsOverlay(false);
     submittedSends.current.clear(); setParticipants([]); setMention(null); setAction(null); setNotice(null);
     const active = recorder.current;
     if (active) { active.discard = true; clearTimeout(active.timer); if (active.instance.state !== "inactive") active.instance.stop(); active.stream.getTracks().forEach(track => track.stop()); }
     setRecording(false); setError(t(deniedKey));
-  }, [t, deniedKey, changeDrafts]);
+  }, [t, deniedKey, changeDrafts, changeNoteDrafts]);
   const clearGroupAccess = useCallback((groupId: string) => {
     groupEpoch.current.set(groupId, (groupEpoch.current.get(groupId) ?? 0) + 1);
     deniedGroups.current.add(groupId);
-    changeDrafts(values => { const next = { ...values }; delete next[groupId]; return next; });
+    const without = <T,>(values: Record<string, T>) => { const next = { ...values }; delete next[groupId]; return next; };
+    changeDrafts(without); changeNoteDrafts(without); setNoteModes(without);
     for (const [token, value] of submittedSends.current) if (value.group_id === groupId) submittedSends.current.delete(token);
     if (current.current.group !== groupId) return;
     messageSequence.current++; ticketSequence.current++; participantSequence.current++;
-    setDenied(true); setGroup(null); setMessages([]); setTickets([]); setParticipants([]); setAction(null);
+    setDenied(true); setGroup(null); setMessages([]); setNotes(null); setTickets([]); setParticipants([]); setAction(null);
     setMention(null); setConversation(null); setPeople(null); setDetailsOverlay(false); setNotice(null);
     const active = recorder.current;
     if (active?.group === groupId) { active.discard = true; clearTimeout(active.timer); active.stream.getTracks().forEach(track => track.stop()); if (active.instance.state !== "inactive") active.instance.stop(); }
     setRecording(false); setError(t(deniedKey));
-  }, [t, deniedKey, changeDrafts]);
+  }, [t, deniedKey, changeDrafts, changeNoteDrafts]);
   const request = useCallback(async <K extends keyof Contract>(operation: K, input: Contract[K]["input"], signal?: AbortSignal): Promise<Contract[K]["output"]> => {
     const boundary = scope, generation = authorization.current;
     const groupId = "group_id" in input && typeof input.group_id === "string" ? input.group_id : null;
@@ -242,7 +252,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   }, [storageKey, t]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (Object.values(draftsRef.current).some(value => value.text || value.quote || value.attachments.length || value.mentions.length) || recoveryRef.current.length) event.preventDefault();
+      if (Object.values(draftsRef.current).some(value => value.text || value.quote || value.attachments.length || value.mentions.length) || Object.values(noteDraftsRef.current).some(value => value.text) || recoveryRef.current.length) event.preventDefault();
     };
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
   }, []);
@@ -294,6 +304,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       setIncoming(unreadSnapshot.current.size);
       setMessages(values.map(old => page.items.find(item => item.id === old.id) ?? old));
     } else setMessages(page.items);
+    // Behind new messages, a new note waits with them for the jump to the latest.
+    if (page.notes) { const read = page.notes; setNotes(shown => before ? joinNotes(shown ?? [], read) : !shown || contextId || followingRef.current ? read : shown); }
     setOlder(page.next_cursor);
     if (!before) { setContextMode(Boolean(contextId)); setContextTarget(contextId ? { id: contextId, sequence } : null); }
     if (!contextId) setReadView(previous => !before || (previous?.groupId === groupId && previous.sequence === previousSequence)
@@ -340,7 +352,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     const groupId = selectedGroup, boundary = scope, generation = authorization.current, groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
     const sequenceFence = messageSequence;
     const timer = window.setTimeout(() => {
-      setGroup(null); setMessages([]); setAction(null); setParticipants([]); setMention(null); setNotice(null); setNewFrom(null); setConversation(null); setPeople(null); setDetailsOverlay(false); setIncoming(0); setFollowing(true); followingRef.current = true; setContextMode(false); setContextTarget(null); unreadSnapshot.current.clear(); lastRead.current = "";
+      setGroup(null); setMessages([]); setNotes(null); setAction(null); setParticipants([]); setMention(null); setNotice(null); setNewFrom(null); setConversation(null); setPeople(null); setDetailsOverlay(false); setIncoming(0); setFollowing(true); followingRef.current = true; setContextMode(false); setContextTarget(null); unreadSnapshot.current.clear(); lastRead.current = "";
       if (!groupId) { setSettledGroupId(null); setLoading(false); return; }
       setLoading(true);
       void Promise.all([request("GROUP_SHOW", { group_id: groupId }, controller.signal), loadMessages(controller.signal, undefined, current.current.context ?? undefined)]).then(([value, page]) => {
@@ -571,8 +583,31 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const sendInput = (groupId: string, value: Draft): SendInput => ({ group_id: groupId, request_token: crypto.randomUUID(), message: value.text,
     mentions: value.mentions.map(item => item.id), upload_cache_id: value.cache, upload_store_ids: value.attachments.map(item => item.id),
     ...(value.quote ? { reply_to_message_id: value.quote.id } : {}) });
+  // Only the person changes the mode. A lost connection or an older server never turns a note into a reply.
+  const noteMode = Boolean(selectedGroup && noteModes[selectedGroup]), noteText = (selectedGroup && noteDrafts[selectedGroup]?.text) || "";
+  const noteReady = canWrite && !busy && !denied;
+  const changeMode = (mode: "reply" | "note") => { if (!group) return; setMention(null); setError(null); setNoteModes(values => ({ ...values, [group.id]: mode === "note" })); };
+  const editNote = (text: string) => { if (group) changeNoteDrafts(values => ({ ...values, [group.id]: { text, token: crypto.randomUUID() } })); };
+  const submitNote = () => {
+    const groupId = group?.id, value = groupId ? noteDraftsRef.current[groupId] : undefined;
+    if (!groupId || !noteMode || !noteReady || !value?.text.trim()) return;
+    const boundary = scope, generation = authorization.current, groupGeneration = groupEpoch.current.get(groupId) ?? 0;
+    setNotice(null); setSavingNote(true);
+    void run(async () => {
+      const { note } = await request("GROUP_NOTE", { group_id: groupId, request_token: value.token, text: value.text }).catch(failure => {
+        const status = (failure as { status?: number }).status;
+        throw isAbortError(failure) || (status && status < 500) ? failure : operatorLocalFailure(t("groupChat.noteUnconfirmed"));
+      });
+      changeNoteDrafts(values => values[groupId]?.token === value.token ? { ...values, [groupId]: { text: "", token: crypto.randomUUID() } } : values);
+      if (!relevant(groupId, boundary, generation, groupGeneration)) return;
+      setNotes(shown => joinNotes(shown ?? [], [note])); setNotice(t("groupChat.noteAdded"));
+      setFollowing(true); followingRef.current = true; setIncoming(0); unreadSnapshot.current.clear();
+      // The note is saved, so a failed refresh must not say otherwise.
+      await loadMessages().catch(failure => { if (!isAbortError(failure)) throw operatorLocalFailure(t("groups.stale")); });
+    }).finally(() => { if (mounted.current) setSavingNote(false); });
+  };
   const submit = () => {
-    if (!group || !writable || !draft || recording || (!draft.text.trim() && !draft.attachments.length)) return;
+    if (noteMode || !group || !writable || !draft || recording || (!draft.text.trim() && !draft.attachments.length)) return;
     setMention(null);
     void run(() => mutate({ operation: "GROUP_SEND", input: sendInput(group.id, draft) }));
   };
@@ -631,11 +666,11 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     setMention(value => at ? { ...at, index: value?.query === at.query ? value.index : 0 } : null);
   };
   const insert = (text: string, from?: number) => {
-    const value = draftsRef.current[group!.id]?.text ?? "", field = composer.current;
+    const value = (noteMode ? noteDraftsRef.current[group!.id]?.text : draftsRef.current[group!.id]?.text) ?? "", field = composer.current;
     const start = from ?? field?.selectionStart ?? value.length, end = field?.selectionEnd ?? value.length;
     const next = value.slice(0, start) + text + value.slice(Math.max(start, end));
     if (next.length > 4096) return null;
-    editText(next);
+    (noteMode ? editNote : editText)(next);
     requestAnimationFrame(() => { composer.current?.focus(); composer.current?.setSelectionRange(start + text.length, start + text.length); });
     return next;
   };
@@ -721,13 +756,13 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   // The history keeps the same handlers, so writing a message does not draw every message again.
   const history = {
     accessDenied: (groupId?: string) => groupId ? clearGroupAccess(groupId) : clearAccess(),
-    onQuote: (message: Message) => { if (!group) return; updateDraft(group.id, value => ({ ...value, quote: message })); requestAnimationFrame(() => composer.current?.focus()); },
+    onQuote: (message: Message) => { if (!group) return; changeMode("reply"); updateDraft(group.id, value => ({ ...value, quote: message })); requestAnimationFrame(() => composer.current?.focus()); },
     onReact: (message: Message, emoji: string | null) => { if (group) void run(() => mutate({ operation: "GROUP_REACTION", input: { group_id: group.id, message_id: message.id,
       request_token: crypto.randomUUID(), ...(emoji ? { emoji } : { removed: true as const }) } })); },
     onOpenCase: openCase,
     onAddToCase: (message: Message) => { setError(null); setAction({ message, mode: "link" }); },
     onRetry: retryFailed,
-    onCopy: (message: Message) => { void navigator.clipboard?.writeText(message.message_text ?? "").then(() => setNotice(t("groupChat.copied"))).catch(() => undefined); },
+    onCopy: (text: string) => { void navigator.clipboard?.writeText(text).then(() => setNotice(t("groupChat.copied"))).catch(() => undefined); },
     onShowMessage: showMessage,
     onShowCase: selectTicket,
   };
@@ -740,7 +775,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     onOpenCase: message => latestHistory.current.onOpenCase(message),
     onAddToCase: message => latestHistory.current.onAddToCase(message),
     onRetry: message => latestHistory.current.onRetry(message),
-    onCopy: message => latestHistory.current.onCopy(message),
+    onCopy: text => latestHistory.current.onCopy(text),
     onShowMessage: id => latestHistory.current.onShowMessage(id),
     onShowCase: number => latestHistory.current.onShowCase(number),
   }));
@@ -769,7 +804,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
           }}>
             <div className="wx-group-scroll">
               {older ? <button type="button" className={`${button} wx-group-older`} disabled={busy} onClick={() => void run(() => loadMessages(undefined, older))}>{t("groups.older")}</button> : null}
-              {messages.length ? <GroupThread groupId={group.id} messages={messages} tickets={tickets} people={Array.isArray(people) ? people : NO_PEOPLE} newFrom={newFrom}
+              {messages.length || notes?.length ? <GroupThread groupId={group.id} messages={messages} notes={notes ?? NO_NOTES} tickets={tickets} people={Array.isArray(people) ? people : NO_PEOPLE} newFrom={newFrom}
                 highlighted={contextTarget?.id ?? null} latestRef={latest} canWrite={canWrite} ready={ready} writable={writable} reactions={group.reactions_available}
                 active={active} headers={mutationHeaders} {...onHistory} /> : <EmptyNote icon="chat" title={t("groups.noMessages")} />}
             </div>
@@ -788,8 +823,11 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
               : <button type="button" className={button} disabled={busy || !canWrite || denied}
                 onClick={() => void run(() => reconcile(item, "cancel"))}>{t(item.kind === "SEND" || item.kind === "REACTION" ? "groups.cancelIfUnadmitted" : "groups.cancelTicketIfUnadmitted")}</button>}</div>
           </div>)}
-          <p role="status" className={notice === t("groups.accepted") ? "wx-visually-hidden" : "wx-group-notice"}>{notice}</p>
-          {canWrite ? <Composer id="wx-group-message" mode="reply" inputRef={composer} label={t("groups.message")} placeholder={t("groupChat.placeholder")}
+          <p role="status" className={notice === t("groups.accepted") || notice === t("groupChat.noteAdded") ? "wx-visually-hidden" : "wx-group-notice"}>{notice}</p>
+          {canWrite && noteMode ? <Composer id="wx-group-message" mode="note" onModeChange={changeMode} inputRef={composer} label={t("inbox.note")} placeholder={t("conversation.notePlaceholder")}
+            value={noteText} onChange={editNote} onSubmit={submitNote} maxLength={4096} busy={savingNote} disabled={denied} canSend={noteReady && Boolean(noteText.trim())}
+            tools={<EmojiPicker disabled={denied} onPick={emoji => insert(emoji)} />} />
+            : canWrite ? <Composer id="wx-group-message" mode="reply" onModeChange={notes ? changeMode : undefined} noteOpen={Boolean(notes) && !denied} inputRef={composer} label={t("groups.message")} placeholder={t("groupChat.placeholder")}
             value={draft?.text ?? ""} onChange={typed} onSubmit={submit} maxLength={4096} busy={sending} disabled={fieldDisabled}
             canSend={writable && !recording && Boolean(draft?.text.trim() || draft?.attachments.length)}
             blockedReason={group.send_available ? undefined : t("groups.sendUnavailable")}
@@ -809,7 +847,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
         </div>
       </>}
     </div>
-    {group && detailsShown ? <GroupDetails name={group.name} number={conversation?.connection_name ?? null} team={conversation?.team ?? null} people={people}
+    {group && detailsShown ? <GroupDetails name={group.name} number={conversation?.connection_name ?? null} team={conversation?.team ?? null} about={group.details} people={people}
       peopleCount={group.participant_count ?? null} cases={tickets} moreCases={Boolean(ticketCursor)} busy={busy} overlay={!wide}
       onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))} onOpenCase={selectTicket} onOpenMessage={showMessage}
       canWrite={canWrite} execute={execute} recoveryScope={recoveryScope}

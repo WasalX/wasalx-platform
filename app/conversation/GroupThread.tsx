@@ -16,6 +16,7 @@ import { MarketingIcon, type IconName } from "../MarketingIcon";
 import type { MenuAction } from "./contracts";
 import type {
   GroupMessage,
+  GroupNote,
   GroupParticipant,
   GroupTicket,
 } from "./group-types";
@@ -37,6 +38,7 @@ export const GROUP_REACTIONS = [
 type GroupThreadProps = {
   groupId: string;
   messages: readonly GroupMessage[];
+  notes: readonly GroupNote[];
   tickets: readonly GroupTicket[];
   people: readonly GroupParticipant[];
   newFrom: string | null;
@@ -56,7 +58,7 @@ type GroupThreadProps = {
   onOpenCase: (message: GroupMessage) => void;
   onAddToCase: (message: GroupMessage) => void;
   onRetry: (message: GroupMessage) => void;
-  onCopy: (message: GroupMessage) => void;
+  onCopy: (text: string) => void;
   onShowMessage: (messageId: string) => void;
   onShowCase: (number: string) => void;
 };
@@ -64,7 +66,7 @@ type GroupThreadProps = {
 export const GroupThread = memo(function GroupThread(props: GroupThreadProps) {
   const { t, locale } = useI18n();
   const clock = useRelativeClock();
-  const { messages, tickets, newFrom } = props;
+  const { messages, notes, tickets, newFrom } = props;
   const casesByMessage = useMemo(() => {
     const result = new Map<string, GroupTicket[]>();
     for (const ticket of tickets)
@@ -95,9 +97,9 @@ export const GroupThread = memo(function GroupThread(props: GroupThreadProps) {
   )?.id;
   return (
     <ol className="wx-group-messages">
-      {threadItems(messages, newFrom, dayOf).map(
-        ({ message, day, isNew, showAuthor }) => (
-          <Fragment key={message.id}>
+      {threadItems(messages, newFrom, dayOf, notes).map(
+        ({ message, note, day, isNew, showAuthor }) => (
+          <Fragment key={message ? message.id : `note:${note.id}`}>
             {day ? (
               <li className="wx-group-marker">
                 <ThreadMarker kind="day">
@@ -114,20 +116,67 @@ export const GroupThread = memo(function GroupThread(props: GroupThreadProps) {
                 <ThreadMarker kind="new">{t("groupChat.new")}</ThreadMarker>
               </li>
             ) : null}
-            <GroupRow
-              {...props}
-              message={message}
-              showAuthor={showAuthor}
-              cases={casesByMessage.get(message.id) ?? []}
-              rowRef={message.id === latest ? props.latestRef : undefined}
-              suggestCase={message.id === suggested}
-            />
+            {message ? (
+              <GroupRow
+                {...props}
+                message={message}
+                showAuthor={showAuthor}
+                cases={casesByMessage.get(message.id) ?? []}
+                rowRef={message.id === latest ? props.latestRef : undefined}
+                suggestCase={message.id === suggested}
+              />
+            ) : (
+              <NoteRow
+                note={note}
+                showAuthor={showAuthor}
+                onCopy={props.onCopy}
+              />
+            )}
           </Fragment>
         ),
       )}
     </ol>
   );
 });
+
+function NoteRow({
+  note,
+  showAuthor,
+  onCopy,
+}: {
+  note: GroupNote;
+  showAuthor: boolean;
+  onCopy: (text: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  return (
+    <li data-note-id={note.id} data-run={showAuthor ? "start" : undefined}>
+      <MessageBubble
+        side="note"
+        author={note.author}
+        showAuthor={showAuthor}
+        time={formatDateTime(note.created_at, locale, { timeStyle: "short" })}
+        moment={{
+          iso: note.created_at,
+          label: formatDateTime(note.created_at, locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+        }}
+        menu={[
+          {
+            id: "copy",
+            label: t("groupChat.copy"),
+            icon: "copy",
+            onSelect: () => onCopy(note.text),
+          },
+        ]}
+      >
+        {note.text}
+      </MessageBubble>
+    </li>
+  );
+}
 
 function GroupRow({
   message,
@@ -212,7 +261,7 @@ function GroupRow({
   }
   if (!removed && message.message_text)
     action("copy", "groupChat.copy", "copy", false, () =>
-      props.onCopy(message),
+      props.onCopy(message.message_text ?? ""),
     );
   const deliveryNote =
     message.delivery_state === "FAILED_RETRYABLE" ||

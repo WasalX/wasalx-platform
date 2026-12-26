@@ -53,8 +53,15 @@ const samples = {
   },
 };
 
-/** @param {{ canManage?: boolean, locale?: "en" | "ar" }} [options] */
-export function setupWorkspace({ canManage = true, locale = "en" } = {}) {
+/**
+ * `targetAlerts: false` answers like an add-on that cannot send them yet.
+ * @param {{ canManage?: boolean, locale?: "en" | "ar", targetAlerts?: boolean }} [options]
+ */
+export function setupWorkspace({
+  canManage = true,
+  locale = "en",
+  targetAlerts: withTargetAlerts = true,
+} = {}) {
   const text = samples[locale];
   /** @type {Record<string, any[]>} */
   const rows = {
@@ -146,6 +153,12 @@ export function setupWorkspace({ canManage = true, locale = "en" } = {}) {
     team_ids: [],
     version: "1",
   };
+  /** @type {any} */
+  let targetAlerts = {
+    warn_minutes: null,
+    missed_team_id: null,
+    version: "0",
+  };
   /** @type {Map<string, any>} */
   const receipts = new Map();
   /** @type {{ operation: string, input: any }[]} */
@@ -167,6 +180,10 @@ export function setupWorkspace({ canManage = true, locale = "en" } = {}) {
       if (expected_version !== rating.version) return conflict;
       rating = { ...values, version: next(rating.version) };
       result = { state: "APPLIED", version: rating.version };
+    } else if (operation === "TARGET_ALERTS_SAVE") {
+      if (expected_version !== targetAlerts.version) return conflict;
+      targetAlerts = { ...values, version: next(targetAlerts.version) };
+      result = { state: "APPLIED", version: targetAlerts.version };
     } else {
       const [, kind, verb] = /** @type {any} */ (
         /^(.+)_(CREATE|SAVE|DELETE)$/u.exec(operation)
@@ -231,6 +248,19 @@ export function setupWorkspace({ canManage = true, locale = "en" } = {}) {
       return { status: 200, json: { items: teams, next_cursor: null } };
     if (operation === "RATING_SHOW")
       return { status: 200, json: { ...rating, can_manage: canManage } };
+    if (operation === "TARGET_ALERTS_SHOW")
+      return withTargetAlerts
+        ? {
+            status: 200,
+            json: {
+              ...targetAlerts,
+              missed_team_name:
+                teams.find((team) => team.id === targetAlerts.missed_team_id)
+                  ?.name ?? null,
+              can_manage: canManage,
+            },
+          }
+        : { status: 400, json: { code: "INVALID_WORKSPACE_REQUEST" } };
     const list = rows[operation.replace(/_LIST$/u, "")];
     if (!list) return { status: 404, json: { code: "OPERATION_NOT_FOUND" } };
     const query = (input.query ?? "").toLowerCase();
@@ -260,6 +290,12 @@ export function setupWorkspace({ canManage = true, locale = "en" } = {}) {
     ) {
       if (kind === "RATING")
         rating = { ...rating, ...values, version: next(rating.version) };
+      else if (kind === "TARGET_ALERTS")
+        targetAlerts = {
+          ...targetAlerts,
+          ...values,
+          version: next(targetAlerts.version),
+        };
       else {
         const row = rows[kind].find((item) => item.id === id);
         Object.assign(row, values, { version: next(row.version) });

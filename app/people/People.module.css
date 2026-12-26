@@ -52,6 +52,21 @@
   transform: scaleX(-1);
 }
 
+/* The column keeps its width and the row its height while the teams are read. */
+.people table[data-teams] th:nth-child(3) {
+  inline-size: 22%;
+}
+
+.teams > :is(bdi, span) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+}
+
 /* Three columns fit beside the settings menu on a tablet. */
 .people table {
   min-inline-size: 0;
@@ -306,6 +321,11 @@
   text-align: end;
 }
 
+.reservedTeams {
+  block-size: 9rem;
+  overflow-y: auto;
+}
+
 .recordBody {
   display: flex;
   min-block-size: 0;
@@ -384,6 +404,20 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--wx-space-3);
+}
+
+.sectionActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+}
+
+.sectionActions svg,
+.addTeam svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+  flex: none;
 }
 
 .section label,
@@ -469,6 +503,65 @@
   margin: var(--wx-space-3) var(--wx-space-4) 0;
   color: var(--muted);
   font-size: var(--wx-font-size-2);
+}
+
+.inviteTeams {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-2);
+  margin: var(--wx-space-4) var(--wx-space-4) 0;
+  border: 0;
+  padding: 0;
+}
+
+.inviteTeams legend {
+  margin-block-end: var(--wx-space-2);
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.inviteTeams .inviteTeam {
+  padding: 0;
+}
+
+.inviteTeam:not([data-chosen]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.addTeam {
+  align-self: flex-start;
+}
+
+.invitedTeams {
+  display: grid;
+  gap: var(--wx-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.invitedTeams li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--wx-space-2);
+}
+
+.invitedTeams small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.addTeamBody {
+  display: grid;
+  gap: var(--wx-space-3);
+  padding: var(--wx-space-4) var(--wx-space-4) 0;
+}
+
+.addTeamBody:empty {
+  display: none;
 }
 
 .layout > * {
@@ -563,6 +656,11 @@
     padding-block: 0;
   }
 
+  .teams > :is(bdi, span) {
+    -webkit-line-clamp: 1;
+    line-height: 1.5rem;
+  }
+
   .status {
     align-items: center;
     flex-flow: row wrap;
@@ -601,6 +699,20 @@
 
   .search > :first-child {
     flex-basis: 100%;
+  }
+
+  /* With teams there are four columns; tighter cells leave the name its room. */
+  .people table[data-teams] :is(th, td) {
+    padding-inline: var(--wx-space-2);
+  }
+
+  .people table[data-teams] :is(th, td):first-child {
+    min-inline-size: 11.5rem;
+    padding-inline-start: var(--wx-space-3);
+  }
+
+  .people table[data-teams] th:nth-child(3) {
+    inline-size: 17%;
   }
 }
 

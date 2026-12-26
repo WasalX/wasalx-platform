@@ -12,6 +12,8 @@ export const arabicOperatorMessages = {
   "operator.account.signOut": "تسجيل الخروج",
   "operator.summary.attention": "تحتاج إلى متابعة",
   "operator.columns.status": "الحالة",
+  "operator.columns.plan": "الباقة",
+  "operator.columns.connectedNumbers": "الأرقام",
   "operator.columns.numbers": "الأرقام المستخدمة",
   "operator.workspace.back": "كل مساحات العمل",
   "operator.workspace.missing": "مساحة العمل هذه ليست في القائمة.",

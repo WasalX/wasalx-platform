@@ -7,6 +7,8 @@ export const englishGroupChatMessages = {
   "groupChat.details": "Details",
   "groupChat.detailsBack": "Back to the conversation",
   "groupChat.detailsClose": "Close details",
+  "groupChat.owner": "Owner",
+  "groupChat.note": "Note",
   "groupChat.team": "Team",
   "groupChat.number": "Through",
   "groupChat.cases": "Cases in this group",
@@ -15,6 +17,9 @@ export const englishGroupChatMessages = {
   "groupChat.allPeople": "Show everyone",
   "groupChat.setUp": "Set up group",
   "groupChat.showMessage": "Show the message",
+  "groupChat.noteAdded": "Note added",
+  "groupChat.noteUnconfirmed":
+    "We could not confirm that the note was added. Add it again; it will not appear twice.",
   "groupChat.retry": "Try again",
   "groupChat.copy": "Copy",
   "groupChat.copied": "Copied",

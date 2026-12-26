@@ -17,6 +17,7 @@ function worker(row,reply,{instance=instanceId,failResultCommit=false,tenantActi
   const client={query:async(sql,values)=>{
     queries.push({sql,values});
     if(sql.includes("lock_current_active_tenant_for_event_admission"))return{rows:[{active:tenantActive}]};
+    if(sql.includes("waiting_invitation_teams"))return{rows:[]};
     if(sql.includes("FOR UPDATE SKIP LOCKED"))return{rows:row.sync_state==="PENDING"?[{...row}]:[]};
     if(sql.includes("FOR UPDATE"))return{rows:[{...row}]};
     if(sql.includes("FROM zammad_instances"))return{rows:instance?[{id:instance,base_url:"https://native.example.test",service_secret_reference:"synthetic"}]:[]};
@@ -59,6 +60,10 @@ test("membership discovery, scheduled tenant and immediate wake failures are red
     if (!discover) throw failure;
     return [first.tenant_id, second.tenant_id];
   };
+  a.database.pendingInvitationTeamTenants = async () => {
+    if (!discover) throw failure;
+    return [];
+  };
   const withFirst = a.database.withTenant;
   t.mock.method(a.database, "withTenant", (id, operation) => {
     visited.push(id);
@@ -86,7 +91,7 @@ test("membership discovery, scheduled tenant and immediate wake failures are red
   assert.equal(first.sync_state, "READY");
   assert.equal(a.calls(), 1);
   assert.equal(b.calls(), 1);
-  assert.deepEqual(logs, ["discovery", "tenant", "wake"].map((phase) => ({
+  assert.deepEqual(logs, ["discovery", "teams_discovery", "tenant", "wake"].map((phase) => ({
     timestamp: new Date().toISOString(), level: "error", event: "native_projection.failed", projection: "membership", phase,
   })));
 });

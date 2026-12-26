@@ -60,7 +60,7 @@ async function verifyGroupConversations(client, tenantId) {
     assert(!JSON.stringify(all.covered).includes(external(disabled)),"a chat without capture keeps its cases in the list");
     assert.deepEqual(all.items[1],{id:first,connection_id:connectionId,connection_name:"Inbox line",name:"Inbox chat 0",team_id:null,mine:false,
       preview:"Second question",author:"Synthetic sender",last_sender:"customer",last_at:"2026-12-02T10:05:00.000002Z",
-      waiting_since:"2026-12-02T10:00:00.000001Z",unread_count:2,delivery_failed:false});
+      waiting_since:"2026-12-02T10:00:00.000001Z",unread_count:2,delivery_failed:false,tags:[]});
     assert.deepEqual([all.items[0].preview,all.items[0].last_sender,all.items[0].author,all.items[0].team_id,all.items[0].delivery_failed],["Staff answer","agent",null,"5",true]);
     const page=await list({limit:1});
     assert.deepEqual(page.items.map(item=>item.id),[second]);
@@ -73,6 +73,21 @@ async function verifyGroupConversations(client, tenantId) {
     assert.deepEqual((await list({unassigned:true})).items.map(item=>item.id),[first]);
     assert.deepEqual((await list({query:"CHAT 1"})).items.map(item=>item.id),[second]);
     assert.deepEqual((await list({query:"%"})).items,[]);
+    // The first chat has the newest customer message and also the longest wait.
+    const waits=filter=>list({view:"WAITING",order:"LONGEST_WAIT",...filter}).then(result=>result.items.map(item=>item.id));
+    assert.deepEqual((await list({view:"WAITING"})).items.map(item=>item.id),[second,first],"without an order the last message decides");
+    assert.deepEqual(await waits({}),[first,second],"the longest wait comes first");
+    assert.deepEqual(await waits({limit:1}),[first]);
+    assert.deepEqual(await waits({limit:1,before:{at:"2026-12-02T10:00:00.000001Z",id:first}}),[second]);
+    assert.deepEqual(await waits({before:{at:"2026-12-02T10:01:00.000000Z",id:second}}),[]);
+    assert.deepEqual(await waits({before:{at:"2026-12-02T10:01:00.000000Z",id:null}}),[second],"cases at the same instant come first");
+    await client.query("SAVEPOINT equal_waits");
+    await message(second,"2026-12-02T10:00:00.000001Z","At the same instant");
+    assert.deepEqual(await waits({}),[first,second],"equal waits fall back to the identifier");
+    assert.deepEqual(await waits({limit:1,before:{at:"2026-12-02T10:00:00.000001Z",id:first}}),[second]);
+    await client.query("ROLLBACK TO SAVEPOINT equal_waits");
+    for(const refused of [{order:"LONGEST_WAIT"},{view:"MINE",order:"LONGEST_WAIT"},{view:"WAITING",order:"longest"}])
+      await assert.rejects(list(refused),error=>error.getStatus()===400);
     const last=(await client.query("SELECT id FROM normalized_messages WHERE tenant_id=$1 AND external_group_id=$2 ORDER BY provider_timestamp DESC LIMIT 1",[tenantId,external(first)])).rows[0].id;
     await client.query("INSERT INTO group_workspace_read_cursors(tenant_id,zammad_instance_id,zammad_user_id,whatsapp_group_id,last_message_id,read_at) VALUES($1,$2,'77',$3,$4,now())",[tenantId,instanceId,first,last]);
     const read=await list({view:"WAITING"});

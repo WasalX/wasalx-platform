@@ -13,6 +13,7 @@ import {
   useDialogCloseGuard,
 } from "../dialog-close-guard";
 import { useI18n } from "../I18nProvider";
+import { MarketingIcon } from "../MarketingIcon";
 import { InlineConfirmation } from "../ModalDialog";
 import { RecordHead, RecordPage, RecordSheet } from "../RecordPage";
 import {
@@ -21,6 +22,7 @@ import {
 } from "../NativeAccountStatus";
 import { apiError, RelativeTime, ScrollRegion, Status } from "../tenant-ui";
 import { ActiveMark } from "./ActiveMark";
+import { accessLabel, type MemberTeams } from "./member-teams.ts";
 import { PanelFeedback } from "./PanelFeedback";
 import { RoleOptions } from "./RoleOptions";
 import type { TeamMember } from "./types";
@@ -42,6 +44,8 @@ export function MemberPanel({
   close,
   complete,
   openTeams,
+  addTeam,
+  teams,
 }: {
   member: TeamMember;
   role: string;
@@ -52,6 +56,10 @@ export function MemberPanel({
   complete: (message: string) => Promise<void>;
   /** Null when this account cannot manage support teams. */
   openTeams: (() => void) | null;
+  /** Null when this person cannot be given a team. */
+  addTeam: (() => void) | null;
+  /** Undefined while reading, null when they cannot be shown. */
+  teams: MemberTeams | null | undefined;
 }) {
   const { t, locale } = useI18n();
   const savedNumbers = (member.whatsapp_numbers ?? []).join("\n");
@@ -203,16 +211,29 @@ export function MemberPanel({
               <h3 id="member-access-heading">
                 {t("tenant.team.columns.access")}
               </h3>
-              {openTeams ? (
-                <Button
-                  disabled={saving}
-                  onClick={() =>
-                    closeGuard.dirty ? closeGuard.requestClose() : openTeams()
-                  }
-                >
-                  {t("people.member.teams")}
-                </Button>
-              ) : null}
+              <div className={styles.sectionActions}>
+                {openTeams ? (
+                  <Button
+                    disabled={saving}
+                    onClick={() =>
+                      closeGuard.dirty ? closeGuard.requestClose() : openTeams()
+                    }
+                  >
+                    {t("people.member.teams")}
+                  </Button>
+                ) : null}
+                {addTeam ? (
+                  <button
+                    className="wx-button"
+                    disabled={saving}
+                    onClick={addTeam}
+                    type="button"
+                  >
+                    <MarketingIcon name="plus" />
+                    <span>{t("people.member.addTeam")}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
             <label htmlFor="member-role">
               <span>{t("tenant.team.invite.role")}</span>
@@ -233,6 +254,7 @@ export function MemberPanel({
                 <small id="member-self-note">{t("people.member.self")}</small>
               ) : null}
             </label>
+            <PersonTeams people={teams} personId={member.user_id} />
             <label htmlFor="member-whatsapp">
               <span>{t("tenant.team.member.whatsapp")}</span>
               <textarea
@@ -357,5 +379,47 @@ export function MemberPanel({
         </ScrollRegion>
       </RecordSheet>
     </RecordPage>
+  );
+}
+
+/** The person's teams and what they may do in each. Opened before the teams are read, it keeps its height. */
+function PersonTeams({
+  people,
+  personId,
+}: {
+  people: MemberTeams | null | undefined;
+  personId: string;
+}) {
+  const { t } = useI18n();
+  const [reserved] = useState(people === undefined);
+  const own = people?.people.get(personId);
+  const content =
+    people === undefined ? (
+      <p className={styles.note} role="status">
+        {t("teamsAdmin.loading")}
+      </p>
+    ) : !own ? null : own.length ? (
+      <dl className={styles.facts}>
+        {own.map((team) => (
+          <div key={team.id}>
+            <dt>
+              <bdi>{team.name}</bdi>
+            </dt>
+            <dd>{t(accessLabel(team.access))}</dd>
+          </div>
+        ))}
+      </dl>
+    ) : (
+      <p className={styles.note}>{t("people.member.noTeams")}</p>
+    );
+  return reserved ? (
+    <ScrollRegion
+      aria-label={t("teamsAdmin.title")}
+      className={styles.reservedTeams}
+    >
+      {content}
+    </ScrollRegion>
+  ) : (
+    content
   );
 }

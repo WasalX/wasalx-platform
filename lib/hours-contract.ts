@@ -75,6 +75,17 @@ export type TargetInput = Pick<
   | "team_ids"
 >;
 
+/** Who hears about a target before and after it is missed, for the whole workspace. Both are off at first. */
+export type TargetAlerts = {
+  // Minutes before the native escalation time, 1 to 1440. Null is off.
+  warn_minutes: number | null;
+  // Null is off, also when the team was deleted.
+  missed_team_id: string | null;
+  missed_team_name: string | null;
+  version: string;
+  can_manage: boolean;
+};
+
 export type Availability = { available: boolean; since: string | null };
 
 type PageInput = { cursor?: string; limit?: number };
@@ -102,6 +113,11 @@ export type HoursOperations = {
   TARGET_DELETE: {
     input: Existing & { target_id: string };
     output: TargetApplied;
+  };
+  TARGET_ALERTS_SHOW: { input: Record<string, never>; output: TargetAlerts };
+  TARGET_ALERTS_SAVE: {
+    input: Existing & Pick<TargetAlerts, "warn_minutes" | "missed_team_id">;
+    output: { state: "APPLIED"; version: string };
   };
   AVAILABILITY_SHOW: { input: Record<string, never>; output: Availability };
   // A lost answer is settled by sending the same operation again.

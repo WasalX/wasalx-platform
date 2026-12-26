@@ -45,6 +45,38 @@
     justify-self: end;
   }
 
+  /* Teams fill the free space between role and status, so they move nothing when they arrive. */
+  .team-members-table[data-teams] tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) fit-content(50%) auto;
+    grid-template-areas: "member member member actions" "role teams access access";
+  }
+
+  /* A note about the case account takes a line of its own. */
+  .team-members-table[data-teams]
+    tbody
+    tr:has([data-native-observation] small) {
+    grid-template-areas: "member member member actions" "role teams teams teams" "access access access access";
+  }
+
+  /* An invitation has no teams yet. */
+  .team-members-table[data-teams] tr[data-invited] {
+    grid-template-areas: "member member member actions" "role access access access";
+  }
+
+  .team-members-table[data-teams] td:nth-child(3) {
+    grid-area: teams;
+  }
+
+  .team-members-table[data-teams] td:nth-child(4) {
+    grid-area: access;
+    justify-self: auto;
+  }
+
+  .team-members-table[data-teams] td:nth-child(5) {
+    grid-area: actions;
+    justify-self: end;
+  }
+
   .workspace-access-loading {
     min-block-size: 7.5rem;
   }

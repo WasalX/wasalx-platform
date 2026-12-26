@@ -162,6 +162,28 @@
   font-size: var(--wx-font-size-2);
 }
 
+.aboutTags {
+  display: grid;
+  gap: var(--wx-space-1);
+  margin-block: var(--wx-space-4);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.aboutTags > section {
+  align-items: flex-start;
+}
+
+.aboutTags > section > div:first-child {
+  justify-content: flex-start;
+}
+
+.aboutError {
+  margin: var(--wx-space-3) 0 0;
+  color: var(--wx-hue-coral-text);
+  font-size: var(--wx-font-size-3);
+}
+
 .more > summary {
   align-content: center;
   min-block-size: 1.5rem;

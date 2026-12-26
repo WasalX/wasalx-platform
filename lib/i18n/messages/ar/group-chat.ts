@@ -7,6 +7,8 @@ export const arabicGroupChatMessages = {
   "groupChat.details": "التفاصيل",
   "groupChat.detailsBack": "العودة إلى المحادثة",
   "groupChat.detailsClose": "إغلاق التفاصيل",
+  "groupChat.owner": "المسؤول",
+  "groupChat.note": "ملاحظة",
   "groupChat.team": "الفريق",
   "groupChat.number": "عبر",
   "groupChat.cases": "حالات هذه المجموعة",
@@ -15,6 +17,9 @@ export const arabicGroupChatMessages = {
   "groupChat.allPeople": "عرض الجميع",
   "groupChat.setUp": "إعداد المجموعة",
   "groupChat.showMessage": "عرض الرسالة",
+  "groupChat.noteAdded": "أُضيفت الملاحظة",
+  "groupChat.noteUnconfirmed":
+    "لم نتمكن من التأكد من إضافة الملاحظة. أضفها مرة أخرى؛ لن تظهر مرتين.",
   "groupChat.retry": "أعد المحاولة",
   "groupChat.copy": "نسخ",
   "groupChat.copied": "تم النسخ",

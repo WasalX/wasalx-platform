@@ -72,7 +72,7 @@ test("mailbox writes deny each non-owner role before native delegation", async (
 
 const setupWrites = ["TAG_CREATE", "TAG_SAVE", "TAG_DELETE", "FIELD_CREATE", "FIELD_SAVE", "FIELD_DELETE",
   "SAVED_REPLY_CREATE", "SAVED_REPLY_SAVE", "SAVED_REPLY_DELETE", "HOURS_CREATE", "HOURS_SAVE", "HOURS_DELETE",
-  "TARGET_CREATE", "TARGET_SAVE", "TARGET_DELETE", "RATING_SAVE"].map(operation => ({ operation, input: { operation_id: tenantId } }))
+  "TARGET_CREATE", "TARGET_SAVE", "TARGET_DELETE", "TARGET_ALERTS_SAVE", "RATING_SAVE"].map(operation => ({ operation, input: { operation_id: tenantId } }))
   .concat({ operation: "SETUP_RECEIPT", input: { operation_id: tenantId, kind: "TAG_CREATE", cancel_if_missing: true } });
 
 test("workspace setup writes deny each non-owner role and stale authentication before native delegation", async t => {

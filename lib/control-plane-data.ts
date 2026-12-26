@@ -195,6 +195,7 @@ export type TeamAccessData = {
   invitations: Row[];
   capabilities: {
     can_invite: boolean;
+    can_invite_to_teams?: boolean;
     can_manage_members: boolean;
     can_manage_owners: boolean;
   };
@@ -512,6 +513,9 @@ export async function getGroupWorkspaceGroup(id: string) {
 }
 export async function updateGroupWorkspaceGroup(id: string, input: Record<string, unknown>,idempotencyKey:string) {
   return call<Row>(await currentPortalSession(), `/v1/group-workspace/groups/${encodeURIComponent(id)}`, { method: "PUT",headers:{"idempotency-key":idempotencyKey}, body: JSON.stringify(input) });
+}
+export async function updateGroupDetails(id: string, input: Record<string, unknown>) {
+  return call<Row>(await currentPortalSession(), `/v1/group-workspace/groups/${encodeURIComponent(id)}/details`, { method: "PUT", body: JSON.stringify(input) });
 }
 export async function grantGroupWorkspaceAccess(id: string, input: Record<string, unknown>,idempotencyKey:string) {
   return call<Row>(await currentPortalSession(), `/v1/group-workspace/groups/${encodeURIComponent(id)}/grants`, { method: "POST",headers:{"idempotency-key":idempotencyKey}, body: JSON.stringify(input) });

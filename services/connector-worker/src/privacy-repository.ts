@@ -50,6 +50,7 @@ const PRIVACY_WORK_COUNTERS = [
   "metaRoutingActions",
   "metaSignupAttempts",
   "groupWorkspaceParticipants",
+  "groupNotes",
   "mediaObjects",
   "exportArtifacts",
   "exportObjects",
@@ -574,6 +575,21 @@ export class PrivacyRepository {
               ORDER BY synchronized_at,whatsapp_group_id,external_participant_id`,
             identityParameters, tooLarge("many group participants"))
         : [];
+      const groupDetails = job.scopeType === "TENANT"
+        ? await rows("groupDetails", ["whatsapp_group_id"],
+            `SELECT detail.whatsapp_group_id,COALESCE(whatsapp_group.wasalx_name,whatsapp_group.display_name) AS group_name,
+                    detail.owner_user_id,detail.tags,detail.note,detail.updated_at
+               FROM group_details detail JOIN whatsapp_groups whatsapp_group
+                 ON whatsapp_group.tenant_id=detail.tenant_id AND whatsapp_group.id=detail.whatsapp_group_id
+              WHERE detail.tenant_id=$1 ORDER BY detail.whatsapp_group_id`,
+            [job.tenantId], tooLarge("many groups"))
+        : [];
+      const groupNotes = job.scopeType === "TENANT"
+        ? await rows("groupNotes", ["id"],
+            `SELECT id,whatsapp_group_id,author_user_id,author_name,body,created_at
+               FROM group_notes WHERE tenant_id=$1 ORDER BY id`,
+            [job.tenantId], tooLarge("many group notes"))
+        : [];
       const metaDirectAliases=await rows("metaDirectAliases",["id"],`
         SELECT alias.id,alias.connection_id,alias.participant_identity_id,alias.provider_session_id,alias.phone_number_id,
           alias.waba_id,alias.kind,alias.value,alias.state,alias.revision,alias.source_event_id,alias.source_payload_sha256,alias.created_at,alias.account_transition_id,alias.predecessor_alias_id,
@@ -659,7 +675,7 @@ export class PrivacyRepository {
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
-      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
@@ -986,6 +1002,21 @@ export class PrivacyRepository {
               WHERE target.tenant_id=$1 AND target.job_id=$4
             ) END))`,[job.tenantId,job.scopeType,job.scopeValue,job.id]);
       }
+      if (job.jobType === "DELETE" && job.scopeType === "TENANT")
+        await client.query("DELETE FROM group_details WHERE tenant_id=$1", [job.tenantId]);
+      // Notes leave with the group's messages. A legal hold on the workspace or the group keeps them.
+      const groupNotes = job.scopeType !== "TENANT" || !["DELETE", "RETENTION_SWEEP"].includes(job.jobType) ? 0 : (await client.query(
+        `DELETE FROM group_notes note WHERE note.tenant_id=$1
+          AND ($2='DELETE' OR EXISTS (SELECT 1 FROM group_workspace_settings workspace
+            WHERE workspace.tenant_id=note.tenant_id AND workspace.whatsapp_group_id=note.whatsapp_group_id
+              AND note.created_at<=$3::timestamptz-make_interval(days=>workspace.retention_days)))
+          AND NOT EXISTS (SELECT 1 FROM privacy_legal_holds hold
+            LEFT JOIN group_bindings binding ON binding.tenant_id=note.tenant_id AND binding.whatsapp_group_id=note.whatsapp_group_id
+            WHERE hold.tenant_id=note.tenant_id AND hold.state='ACTIVE' AND (hold.expires_at IS NULL OR hold.expires_at>now())
+              AND (hold.scope_type='TENANT'
+                OR (hold.scope_type='GROUP_BINDING' AND lower(hold.scope_value)=binding.id::text)
+                OR (hold.scope_type='WHATSAPP_GROUP' AND lower(hold.scope_value)=note.whatsapp_group_id::text)))`,
+        [job.tenantId, job.jobType, job.createdAt])).rowCount ?? 0;
       let participantIdentities = 0;
       let metaDirectAliases = 0;
       let metaDirectIdentityEvents = 0;
@@ -1181,6 +1212,7 @@ export class PrivacyRepository {
         metaRoutingActions: targetCounts.META_ROUTING_ACTION ?? 0,
         metaSignupAttempts,
         groupWorkspaceParticipants,
+        groupNotes,
         mediaObjects: targetCounts.MEDIA_OBJECT ?? 0,
         exportArtifacts: targetCounts.EXPORT_ARTIFACT ?? 0,
         exportObjects: targetCounts.EXPORT_OBJECT ?? 0,

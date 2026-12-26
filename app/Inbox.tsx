@@ -1248,7 +1248,7 @@ export function Inbox({
             item.ticket_number &&
             item.ticket_number !== selectedNumber,
         )
-        // Of the page we read, the customer who has waited longest goes first.
+        // The list starts with the longest wait; an older add-on starts with the last message.
         .sort((a, b) =>
           (a.waiting_since ?? a.last_at).localeCompare(
             b.waiting_since ?? b.last_at,

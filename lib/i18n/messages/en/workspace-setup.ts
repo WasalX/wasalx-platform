@@ -143,6 +143,14 @@ export const englishWorkspaceSetupMessages = {
     "{count} automations or WhatsApp groups",
   "workspaceSetup.hours.usedElsewhere.other":
     "{count} automations or WhatsApp groups",
+  "workspaceSetup.targets.alerts.title": "Before time runs out",
+  "workspaceSetup.targets.alerts.warn": "Warn the owner",
+  "workspaceSetup.targets.alerts.before": "{time} before",
+  "workspaceSetup.targets.alerts.never": "Never",
+  "workspaceSetup.targets.alerts.tell": "If missed, tell",
+  "workspaceSetup.targets.alerts.nobody": "Nobody",
+  "workspaceSetup.targets.alerts.readers":
+    "Only members who can open the conversation are told.",
   "workspaceSetup.targets.teams.zero": "{count} teams",
   "workspaceSetup.targets.teams.one": "{count} team",
   "workspaceSetup.targets.teams.two": "{count} teams",

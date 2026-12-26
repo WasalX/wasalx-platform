@@ -1,3 +1,4 @@
+import type { GroupAboutDetails } from "./group-about";
 import {
   type RecordRow,
   type TenantTranslator,
@@ -129,6 +130,8 @@ export type GroupHistoryDetail = {
     subject_type: "USER" | "TEAM";
     subject_external_id: string;
   }>;
+  /** Only for people who may change groups, and only from servers that keep it. */
+  details?: GroupAboutDetails;
 };
 export type GroupHistoryForm = {
   captureEnabled: boolean;

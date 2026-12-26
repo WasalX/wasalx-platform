@@ -26,6 +26,13 @@ export const englishGroupSetupMessages = {
   "groupSetup.when.openRules": "Open rules",
   "groupSetup.case.title": "Open a case for",
   "groupSetup.tell.title": "Tell the group",
+  "groupSetup.about.title": "About this group",
+  "groupSetup.about.owner": "Group owner",
+  "groupSetup.about.noOwner": "No owner",
+  "groupSetup.about.note": "Note for the team",
+  "groupSetup.about.failed": "The owner, tags and note were not saved.",
+  "groupSetup.about.changed":
+    "Someone else changed these details too. Check them and save again.",
   "groupSetup.more": "More settings",
   "groupSetup.sync": "Team sync",
   "groupSetup.hours.title": "When the team is off",

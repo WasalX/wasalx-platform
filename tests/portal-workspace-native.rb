@@ -242,6 +242,39 @@ begin
       status, page = call.call('CONVERSATION_LIST', { view: view })
       assert.call(status == 200 && (page['items'].map { |row| row['id'] } - ids).empty?, "Conversation view #{view} widened the scope")
     end
+    # Three waits run against the last messages; an answered case leaves the view, an internal note does not end a wait.
+    agent_sender = Ticket::Article::Sender.find_by!(name: 'Agent')
+    wait_start = Time.utc(2026, 1, 1, 8)
+    run = "wait-#{SecureRandom.hex(6)}"
+    waits = Array.new(5) { make_ticket.call(group, run) }
+    add_message = lambda do |target, sender, minute, internal = false|
+      author = sender == customer_sender ? customer.id : members['agent'].user_id
+      article = UserInfo.with_user_id(author) do
+        Ticket::Article.create!(ticket: target, sender: sender, type: note_type, internal: internal, content_type: 'text/plain',
+          body: 'Synthetic wait', created_by_id: author, updated_by_id: author)
+      end
+      article.update_columns(created_at: wait_start + minute.minutes)
+    end
+    [[0, customer_sender, 1], [0, agent_sender, 2], [0, customer_sender, 30], [0, customer_sender, 31], [1, customer_sender, 10],
+     [1, customer_sender, 50], [2, customer_sender, 20], [2, agent_sender, 40, true], [3, customer_sender, 5], [3, agent_sender, 6],
+     [4, customer_sender, 20]].each { |index, *message| add_message.call(waits[index], *message) }
+    expected = [1, 2, 4, 0].map { |index| waits[index].id.to_s }
+    waiting_pages = []
+    cursor = nil
+    loop do
+      status, page = call.call('CONVERSATION_LIST', { view: 'waiting', query: run, limit: 1, cursor: cursor }.compact)
+      assert.call(status == 200, 'Waiting list is unavailable')
+      waiting_pages.concat(page['items'])
+      cursor = page['next_cursor']
+      break if cursor.nil? || waiting_pages.length > waits.length
+      assert.call(call.call('CONVERSATION_LIST', { view: 'all', cursor: cursor }).first == 400, 'A waiting cursor changed the order of another view')
+    end
+    assert.call(waiting_pages.map { |row| row['id'] } == expected, 'Waiting order or paging differs from the longest wait')
+    assert.call(waiting_pages.map { |row| row['waiting_since'] } == [10, 20, 20, 30].map { |minute| (wait_start + minute.minutes).iso8601(6) },
+      'Waiting time differs from the first unanswered message')
+    whole = call.call('CONVERSATION_LIST', { view: 'waiting', query: run }).last
+    assert.call(whole['items'].map { |row| row['id'] } == expected && whole['counts']['waiting'] == expected.length, 'Waiting pages differ from the whole list')
+
     { kind: %w[private group email], tag: ['synthetic'], unassigned: [true], closed: [true], team_id: [ticket.group_id.to_s],
       connection_id: [SecureRandom.uuid] }.each do |key, values|
       values.each { |value| assert.call(call.call('CONVERSATION_LIST', { view: 'all', key => value }).first == 200, "Conversation filter #{key} failed") }

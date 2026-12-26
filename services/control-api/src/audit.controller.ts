@@ -133,6 +133,7 @@ export class AuditController {
            AND COALESCE(a.new_value->>'deliveryBodies','0')='0'
            AND COALESCE(a.new_value->>'participantIdentities','0')='0'
            AND COALESCE(a.new_value->>'groupWorkspaceParticipants','0')='0'
+           AND COALESCE(a.new_value->>'groupNotes','0')='0'
            AND COALESCE(a.new_value->>'mediaObjects','0')='0'
            AND COALESCE(a.new_value->>'exportArtifacts','0')='0'
            AND COALESCE(a.new_value->>'exportObjects','0')='0'

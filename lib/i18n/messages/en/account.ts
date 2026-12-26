@@ -141,6 +141,10 @@ export const englishAccountMessages = {
     "gave a person access to group history",
   "auditLog.action.group_workspace.access_revoked":
     "removed access to group history",
+  "auditLog.action.group_workspace.note_added":
+    "added a note for the team in a group",
+  "auditLog.action.group_workspace.details_updated":
+    "changed the owner, tags or note of a group",
   "auditLog.action.rule_set.created": "created a rule",
   "auditLog.action.rule_set.cloned": "copied a rule",
   "auditLog.action.rule_set.activated": "published a rule",
@@ -160,8 +164,10 @@ export const englishAccountMessages = {
   "auditLog.action.developer.webhook_created": "added a webhook",
   "auditLog.action.developer.webhook_updated": "changed a webhook",
   "auditLog.action.developer.webhook_deleted": "deleted a webhook",
-  "auditLog.action.developer.webhook_secret_replaced": "replaced a webhook’s signing secret",
-  "auditLog.action.developer.webhook_event_resent": "sent a webhook event again",
+  "auditLog.action.developer.webhook_secret_replaced":
+    "replaced a webhook’s signing secret",
+  "auditLog.action.developer.webhook_event_resent":
+    "sent a webhook event again",
   "auditLog.action.review.resolved": "resolved a review",
   "auditLog.action.review.discarded": "closed a review without action",
   "auditLog.action.meta.statement.exported":
@@ -224,5 +230,6 @@ export const englishAccountMessages = {
   "auditLog.action.workspace.deletion_started": "started deleting the data",
   "auditLog.action.workspace.data_deleted": "finished deleting the data",
   "auditLog.action.workspace.closed": "closed the workspace",
+  "auditLog.action.team.invitation_teams_given": "gave an invited person their teams",
   "auditLog.action.team.invitation_accepted": "accepted an invitation",
 } as const;
