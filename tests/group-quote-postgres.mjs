@@ -88,6 +88,25 @@ async function verifyGroupConversations(client, tenantId) {
     await client.query("ROLLBACK TO SAVEPOINT equal_waits");
     for(const refused of [{order:"LONGEST_WAIT"},{view:"MINE",order:"LONGEST_WAIT"},{view:"WAITING",order:"longest"}])
       await assert.rejects(list(refused),error=>error.getStatus()===400);
+    const search=filter=>controller.search("test",{limit:5,conversations:true,files:true,...filter});
+    const matched=await search({query:"QUESTION"});
+    const [chat]=matched.items.filter(item=>item.id===first);
+    assert.deepEqual([chat.name,chat.text,chat.author,chat.at],["Inbox chat 0","Second question","Synthetic sender","2026-12-02T10:05:00.000002Z"],"the newest matching message stands for its chat");
+    assert(!JSON.stringify(matched).includes(external(hidden)));
+    assert.deepEqual((await search({query:"Private to another"})).items,[],"a message of another team is not found");
+    assert.deepEqual((await search({query:"First quest"})).items.map(item=>item.text),["First question"]);
+    assert.deepEqual((await search({query:"Staff answer"})).items.map(item=>[item.id,item.author]),[[second,null]]);
+    assert.deepEqual((await search({query:"inbox CHAT 1"})).items.map(item=>item.text),["Staff answer"],"a chat found by name shows its last message");
+    assert.deepEqual((await search({query:"question",since:"2026-12-02T10:05:00.000002Z"})).items.map(item=>item.id),[first]);
+    assert.deepEqual((await search({query:"question",team_id:"5"})).items.map(item=>item.id),[second]);
+    assert.deepEqual((await search({query:"question",conversations:false})).items,[]);
+    assert.deepEqual((await search({query:"%%"})).items,[]);
+    await client.query("UPDATE normalized_messages SET provider_metadata='{\"fileName\":\"Invoice-77.pdf\"}' WHERE tenant_id=$1 AND message_text IN ('First question','Private to another team')",[tenantId]);
+    const files=(await search({query:"invoice-77"})).files;
+    assert.deepEqual(files.map(file=>[file.id,file.name,file.filename,file.at]),[[first,"Inbox chat 0","Invoice-77.pdf","2026-12-02T10:00:00.000001Z"]]);
+    assert.deepEqual((await search({query:"invoice-77",files:false})).files,[]);
+    for(const input of [{query:"a"},{query:"ab",limit:102},{query:"ab",since:"yesterday"},{query:"ab",actor:"1"},{query:"ab",files:"yes"}])
+      await assert.rejects(search(input),{status:400});
     const last=(await client.query("SELECT id FROM normalized_messages WHERE tenant_id=$1 AND external_group_id=$2 ORDER BY provider_timestamp DESC LIMIT 1",[tenantId,external(first)])).rows[0].id;
     await client.query("INSERT INTO group_workspace_read_cursors(tenant_id,zammad_instance_id,zammad_user_id,whatsapp_group_id,last_message_id,read_at) VALUES($1,$2,'77',$3,$4,now())",[tenantId,instanceId,first,last]);
     const read=await list({view:"WAITING"});
@@ -108,6 +127,7 @@ async function verifyGroupConversations(client, tenantId) {
       '2026-12-02T10:06:00Z','{"mutations":[{"kind":"REVOKED"}]}','COMPLETE',now(),true)`,[echoId,tenantId,connectionId,sentId,external(first)]);
     const deleted=(await list({})).items.find(item=>item.id===first);
     assert.deepEqual([deleted.preview,deleted.last_sender],[null,"agent"],"a message deleted for everyone leaves no text in the list");
+    assert.deepEqual((await search({query:"Sent by mistake"})).items,[],"a message deleted for everyone is not found");
   } finally { await client.query("ROLLBACK"); }
 }
 

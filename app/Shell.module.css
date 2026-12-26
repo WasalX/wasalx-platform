@@ -236,6 +236,7 @@
 /* An open record shows its own name and way back; the page title stays for screen readers. */
 .record {
   min-inline-size: 0;
+  flex: 1;
 }
 
 .record:empty {
@@ -244,6 +245,16 @@
 
 .heading:has(> .record:not(:empty)) {
   align-items: flex-end;
+}
+
+/* A record that fills the page draws its own heading. */
+.heading:has(> .record > [hidden]) {
+  position: absolute;
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  min-block-size: 0;
+  clip-path: inset(50%);
 }
 
 .heading:has(> .record:not(:empty)) h1 {
@@ -289,6 +300,11 @@
   border-block-end: 1px solid var(--wx-color-border);
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
+}
+
+/* A record's way back leads to its section, so the section row gives its place to the record. */
+.heading:has(> .record:not(:empty)) + .tabs {
+  display: none;
 }
 
 .tabs a {
@@ -657,6 +673,15 @@
   /* A screen with its own button gives it the place of the tools, which stay one tap away on Home and Settings. */
   .shell:not([data-settings="list"]):has(:global(#page-actions):not(:empty))
     .tools {
+    display: none;
+  }
+
+  /* An open record has its own way back and its own buttons. */
+  .shell:has(.record:not(:empty)) .tools {
+    display: none;
+  }
+
+  .heading:has(> .record:not(:empty))::after {
     display: none;
   }
 

@@ -98,6 +98,7 @@ export function FlowEditor({
   saving,
   storageKey,
   initialSnapshot,
+  initialStep,
 }: {
   value: BotFlowDefinition;
   setValue: (value: SetStateAction<BotFlowDefinition>) => void;
@@ -124,11 +125,17 @@ export function FlowEditor({
   saving: boolean;
   storageKey: string;
   initialSnapshot: string;
+  /** The step to open first; a recovered draft may no longer have it. */
+  initialStep?: string;
 }) {
   const { locale, t } = useI18n();
   const phone = useNarrow("(max-width: 760px)");
   const sheet = useNarrow("(max-width: 1100px)");
-  const [panel, setPanel] = useState<Panel>({ kind: "try" });
+  const [panel, setPanel] = useState<Panel>(() =>
+    initialStep && value.nodes.some((node) => node.id === initialStep)
+      ? { kind: "step", id: initialStep }
+      : { kind: "try" },
+  );
   const [addAt, setAddAt] = useState<AddAt | null>(null);
   const [direction, setDirection] = useState<EditingDirection>("auto");
   const [savedSnapshot, setSavedSnapshot] = useState("");

@@ -48,6 +48,7 @@ function Workspace({
         ) : null}
         {mounted ? (
           <InboxWorkspace
+            onSearch={() => undefined}
             mode={mode}
             selectedGroup={group}
             selectedMessage={message}

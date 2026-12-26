@@ -1,5 +1,6 @@
 "use client";
 
+import { PageRecordHead } from "./PageActions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlowEditor } from "./bots/editor/FlowEditor";
 import { FlowSimulator } from "./bots/editor/FlowSimulator";
@@ -225,6 +226,7 @@ export function BotAutomation({
     presentation: WorkflowPresentation;
     storageKey: string;
     initialSnapshot: string;
+    step?: string;
   } | null>(null);
   useEffect(() => {
     let active = true;
@@ -526,7 +528,11 @@ export function BotAutomation({
     return () => window.clearTimeout(timer);
   }, [seekingBot, loadingMoreFlows, loadMoreFlows]);
   const editorSourceId = editor?.sourceId;
-  const editorSource = editorSourceId ? directFlows.find((flow) => String(flow.flow_version_id) === editorSourceId) : undefined;
+  const editorSource = editorSourceId
+    ? directFlows.find(
+        (flow) => String(flow.flow_version_id) === editorSourceId,
+      )
+    : undefined;
   const editorStorageKey = editor?.storageKey;
   const editorMediaIds = editor
     ? [
@@ -632,6 +638,7 @@ export function BotAutomation({
       definition: BotFlowDefinition,
       sourceId?: string,
       recoveryKey = sourceId ?? "new",
+      step?: string,
     ) => {
       const storageKey = automationDraftKey("flow", recoveryScope, recoveryKey);
       const initialSnapshot = serializeWorkflowDraftRecovery(
@@ -661,6 +668,7 @@ export function BotAutomation({
         presentation,
         storageKey,
         initialSnapshot,
+        step,
       });
     },
     [t, recoveryScope],
@@ -1031,11 +1039,13 @@ export function BotAutomation({
   const canEditSelected =
     selected?.definition !== undefined &&
     Boolean(flowDefinition(selected.definition));
-  const editSelected = () => {
+  const editSelected = (step?: string) => {
     if (selected && canEditSelected)
       openEditor(
         parseBotFlow(selected.definition),
         String(selected.flow_version_id),
+        undefined,
+        step,
       );
   };
   const detail = selectedDetailErrorMessage ? (
@@ -1107,46 +1117,53 @@ export function BotAutomation({
           <p>{notice}</p>
         </div>
       ) : null}
+      {editor ? (
+        <PageRecordHead>
+          <span data-phone-immersive hidden />
+        </PageRecordHead>
+      ) : null}
       <div className={styles.workspace} hidden={Boolean(editor)}>
-        {botId ? (
-          <header className={styles.head}>
-            <IconButton
-              icon="chevronstart"
-              label={t("botList.back")}
-              onClick={() => openBot(null)}
-            />
-            <IconTile hue="violet" icon="bot" />
-            <h2>{family?.name ?? t("bot.tabs.flows")}</h2>
-            {family ? (
-              <BotStateTags assignments={assignments} family={family} />
-            ) : null}
-            {canWrite &&
-            selected &&
-            (shownTab === "flows" || shownTab === "versions") ? (
-              <div className={`bot-heading-actions ${styles.actions}`}>
-                <button
-                  className="button secondary small"
-                  disabled={!canEditSelected}
-                  onClick={editSelected}
-                  type="button"
-                >
-                  {t("bot.flow.clone")}
-                </button>
-                {selected.state === "DRAFT" ? (
+        {botId && !editor ? (
+          <PageRecordHead>
+            <header data-phone-immersive className={styles.head}>
+              <IconButton
+                icon="chevronstart"
+                label={t("botList.back")}
+                onClick={() => openBot(null)}
+              />
+              <IconTile hue="violet" icon="bot" />
+              <h2>{family?.name ?? t("bot.tabs.flows")}</h2>
+              {family ? (
+                <BotStateTags assignments={assignments} family={family} />
+              ) : null}
+              {canWrite &&
+              selected &&
+              (shownTab === "flows" || shownTab === "versions") ? (
+                <div className={`bot-heading-actions ${styles.actions}`}>
                   <button
-                    className="button primary small"
-                    onClick={() => {
-                      setError(null);
-                      setActivationTarget(selected);
-                    }}
+                    className="button secondary small"
+                    disabled={!canEditSelected}
+                    onClick={() => editSelected()}
                     type="button"
                   >
-                    {t("bot.flow.review")}
+                    {t("bot.flow.clone")}
                   </button>
-                ) : null}
-              </div>
-            ) : null}
-          </header>
+                  {selected.state === "DRAFT" ? (
+                    <button
+                      className="button primary small"
+                      onClick={() => {
+                        setError(null);
+                        setActivationTarget(selected);
+                      }}
+                      type="button"
+                    >
+                      {t("bot.flow.review")}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </header>
+          </PageRecordHead>
         ) : null}
         <div
           className="tabs bot-tabs"
@@ -1204,6 +1221,9 @@ export function BotAutomation({
               (selected ? (
                 <BotSteps
                   canWrite={canWrite}
+                  onOpenStep={
+                    canWrite && canEditSelected ? editSelected : undefined
+                  }
                   row={selected}
                   supportTeams={supportTeams}
                   preview={(definition) => (
@@ -1324,7 +1344,7 @@ export function BotAutomation({
                       canWrite && canEditSelected ? (
                         <button
                           className="button secondary small"
-                          onClick={editSelected}
+                          onClick={() => editSelected()}
                           type="button"
                         >
                           {t("botList.handover.change")}
@@ -1397,10 +1417,18 @@ export function BotAutomation({
           supportOwners={supportOwners}
           cancel={closeEditor}
           save={() => void saveFlow()}
-          publish={editorSource?.state === "DRAFT" ? () => { setError(null); setActivationTarget(editorSource); } : undefined}
+          publish={
+            editorSource?.state === "DRAFT"
+              ? () => {
+                  setError(null);
+                  setActivationTarget(editorSource);
+                }
+              : undefined
+          }
           saving={saving}
           storageKey={editor.storageKey}
           initialSnapshot={editor.initialSnapshot}
+          initialStep={editor.step}
         />
       ) : null}
       {activationTarget ? (

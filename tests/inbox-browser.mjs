@@ -489,7 +489,7 @@ try {
     await ticket42.click();
     await draftArticles.promise;
     const search = page.locator("#inbox-search");
-    await page.locator('[aria-controls="inbox-search-field"]').click();
+    await page.locator('[aria-controls~="inbox-search-field"]').click();
     await search.focus();
     // Keep animation frames paused until the held detail has committed.
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
@@ -523,7 +523,7 @@ try {
     await expect(more).toBeVisible();
     const pendingPage = new Promise(resolve => { enteredPage = resolve; });
     await more.click(); await pendingPage;
-    if (!await page.locator("#inbox-search").isVisible()) await page.locator('[aria-controls="inbox-search-field"]').click();
+    if (!await page.locator("#inbox-search").isVisible()) await page.locator('[aria-controls~="inbox-search-field"]').click();
     await page.locator("#inbox-search").fill("Invoice");
     await expect(page.getByRole("button").filter({ hasText: "#1043" })).toBeVisible();
     await expect(page.getByRole("button").filter({ hasText: "#1042" })).toHaveCount(0);

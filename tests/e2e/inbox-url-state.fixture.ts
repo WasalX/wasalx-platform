@@ -98,7 +98,7 @@ export function registerInboxUrlStateJourneys(
     });
   const showFilters = async (page: Page) => {
     if (!(await closedChip(page).isVisible()))
-      await list(page).locator('[aria-controls="inbox-filters"]').click();
+      await list(page).locator('[aria-controls~="inbox-filters"]').click();
   };
   const search = (page: Page) =>
     page.getByRole("searchbox", {
@@ -121,12 +121,11 @@ export function registerInboxUrlStateJourneys(
     lists: ListInput[],
     state: "open" | "closed",
   ) => {
-    await showFilters(page);
+    // A search from the address opens the filters by itself.
     await expect(closedChip(page)).toHaveAttribute(
       "aria-pressed",
       String(state === "closed"),
     );
-    // A search from the address opens its field.
     await expect(search(page)).toHaveValue(query);
     const shown = state === "open" ? tickets[1]! : tickets[2]!;
     const hidden = state === "open" ? tickets[2]! : tickets[1]!;
@@ -156,10 +155,7 @@ export function registerInboxUrlStateJourneys(
 
     // Typing replaces the current history entry.
     const typedFrom = await historyLength(page);
-    await list(page)
-      .getByRole("button", { name: t("inboxList.search"), exact: true })
-      .click();
-    await expect(search(page)).toBeFocused();
+    await showFilters(page);
     await search(page).fill(query);
     await expect.poll(() => params(page)).toEqual({ filter: null, q: query });
     expect(await historyLength(page)).toBe(typedFrom);

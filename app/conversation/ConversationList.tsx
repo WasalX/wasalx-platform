@@ -86,6 +86,7 @@ export function ConversationList({
   onOpen,
   notice,
   onOpenTeamAccess,
+  onSearch,
   owner = false,
   scope,
   selected,
@@ -94,7 +95,6 @@ export function ConversationList({
   // null until the address is read, so a copied link never loads the default list first.
   const [filters, setFilters] = useState<ConversationFilters | null>(null);
   const [query, setQuery] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -103,8 +103,6 @@ export function ConversationList({
   const [announcement, setAnnouncement] = useState("");
   const list = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const search = useRef<HTMLInputElement>(null);
-  const searchButton = useRef<HTMLSpanElement>(null);
   const fence = useRef(createLatestRequestFence());
   // The kind of request that runs now: a background refresh never replaces one the person asked for.
   const running = useRef<"open" | "more" | "refresh" | null>(null);
@@ -147,7 +145,7 @@ export function ConversationList({
       );
       setFilters(nextFilters);
       setQuery(nextQuery);
-      if (nextQuery) setSearchOpen(true);
+      if (nextQuery) setFilterOpen(true);
       syncUrlViewParams(
         {
           filter: formatConversationFilters(nextFilters),
@@ -433,33 +431,18 @@ export function ConversationList({
       : value >= COUNT_LIMIT
         ? `${formatNumber(COUNT_LIMIT - 1, locale)}+`
         : formatNumber(value, locale);
-  const filtersOn = activeFilterCount(show);
-  const toggleSearch = () => {
-    if (!searchOpen) {
-      setSearchOpen(true);
-      window.requestAnimationFrame(() => search.current?.focus());
-      return;
-    }
-    setSearchOpen(false);
-    if (query) changeQuery("");
-    searchButton.current?.querySelector("button")?.focus();
-  };
-
+  const filtersOn = activeFilterCount(show) + (text ? 1 : 0);
   return (
     <aside className={styles.list} aria-label={t("inboxList.list")}>
       <header className={styles.header}>
         <h2 ref={heading} tabIndex={-1}>
           {t("inboxList.title")}
         </h2>
-        <span ref={searchButton}>
-          <IconButton
-            aria-controls="inbox-search-field"
-            aria-expanded={searchOpen}
-            icon={searchOpen ? "close" : "search"}
-            label={t(searchOpen ? "inboxList.closeSearch" : "inboxList.search")}
-            onClick={toggleSearch}
-          />
-        </span>
+        <IconButton
+          icon="search"
+          label={t("inboxList.search")}
+          onClick={onSearch}
+        />
         {canWrite && onNew ? (
           <IconButton
             aria-describedby={
@@ -473,30 +456,6 @@ export function ConversationList({
           />
         ) : null}
       </header>
-      <div
-        className={styles.search}
-        hidden={!searchOpen}
-        id="inbox-search-field"
-      >
-        <label className="sr-only" htmlFor="inbox-search">
-          {t("inboxList.searchLabel")}
-        </label>
-        <input
-          autoComplete="off"
-          id="inbox-search"
-          maxLength={CONVERSATION_QUERY_LENGTH}
-          onChange={(event) => changeQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.preventDefault();
-            toggleSearch();
-          }}
-          placeholder={t("inboxList.search")}
-          ref={search}
-          type="search"
-          value={query}
-        />
-      </div>
       <div className={styles.views}>
         {basic ? (
           <span />
@@ -513,7 +472,7 @@ export function ConversationList({
           />
         )}
         <IconButton
-          aria-controls="inbox-filters"
+          aria-controls="inbox-search-field inbox-filters"
           aria-expanded={filterOpen}
           className={styles.filterButton}
           data-on={filtersOn > 0}
@@ -526,6 +485,24 @@ export function ConversationList({
               : t("inboxList.filter")
           }
           onClick={() => setFilterOpen((value) => !value)}
+        />
+      </div>
+      <div
+        className={styles.search}
+        hidden={!filterOpen}
+        id="inbox-search-field"
+      >
+        <label className="sr-only" htmlFor="inbox-search">
+          {t("inboxList.searchLabel")}
+        </label>
+        <input
+          autoComplete="off"
+          id="inbox-search"
+          maxLength={CONVERSATION_QUERY_LENGTH}
+          onChange={(event) => changeQuery(event.target.value)}
+          placeholder={t("inboxList.searchHint")}
+          type="search"
+          value={query}
         />
       </div>
       {filterOpen ? (

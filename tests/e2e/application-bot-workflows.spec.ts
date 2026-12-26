@@ -724,7 +724,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   ).toBeVisible();
   await page.getByLabel("Example values").fill("{}");
   await page.getByRole("button", { name: "Start over" }).click();
-  await page.getByRole("button", { name: "Share my location" }).click();
+  await page.getByRole("button", { name: "Share my location", exact: true }).click();
   await page.getByRole("button", { name: "Share an example location" }).click();
   await expect(page.locator(".bot-transcript")).toContainText(
     "A person will join shortly.",

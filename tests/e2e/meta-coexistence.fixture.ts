@@ -142,7 +142,6 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
     const dialog = page.getByRole("dialog", { name: t("tenant.setup.ariaLabel") });
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("Business App Import");
     await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
-    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
     const setupIntent = dialog.getByRole("radio", { name: setupIntentLabel, exact: true });
     await expect(setupIntent).toBeVisible(); await setupIntent.check();
     return dialog;

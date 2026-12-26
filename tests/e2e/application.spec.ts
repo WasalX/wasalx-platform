@@ -57,8 +57,28 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
       await expect(page.getByRole("heading", { level: 1, name: place, exact: true })).toHaveCount(1);
       continue;
     }
+    if (names[0] === "All") {
+      // Automation opens on one list; its filters lead to the sections, which list each other and the way back.
+      const everything = async () => {
+        await expect(sections).toHaveCount(0);
+        await expect(page.getByRole("heading", { level: 1, name: place, exact: true })).toBeVisible();
+        await expect(page).toHaveURL(/[?&]view=library(?:&|$)/u);
+        await expect(page).toHaveTitle(`${place} · WasalX`);
+      };
+      await everything();
+      const filters = page.locator("#main-content").getByRole("group", { name: "Show", exact: true });
+      await expect(filters.getByRole("button")).toHaveText(["All", "Bots", "Case rules", "Customers", "Messages", "Actions"]);
+      await filters.getByRole("button", { name: "Bots", exact: true }).click();
+      await expect(page).toHaveURL(/[?&]filter=bot(?:&|$)/u);
+      await page.getByRole("button", { name: "Manage bots", exact: true }).click();
+      await expect(sections.getByRole("link", { name: "Bots", exact: true })).toHaveAttribute("aria-current", "page");
+      await sections.getByRole("link", { name: "All", exact: true }).click();
+      await everything();
+      await filters.getByRole("button", { name: "Case rules", exact: true }).click();
+      await page.getByRole("button", { name: "Manage case rules", exact: true }).click();
+    }
     expect((await sections.getByRole("link").allTextContents()).sort()).toEqual([...names].sort());
-    for (const name of names) {
+    for (const name of names.filter((name) => name !== "All")) {
       const link = sections.getByRole("link", { name, exact: true });
       const view = views[name]!;
       await link.click();

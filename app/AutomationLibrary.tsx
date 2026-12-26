@@ -16,13 +16,21 @@ import type { TriggerRule } from "../lib/domain";
 import { formatList, formatNumber, isolate } from "../lib/i18n/format.ts";
 import type { Locale } from "../lib/i18n/locales.ts";
 import { pluralCategory } from "../lib/i18n/translate.ts";
-import { Card, EmptyNote, IconTile, Tag, type Hue } from "./design-system/kit";
+import {
+  Card,
+  EmptyNote,
+  IconTile,
+  Segmented,
+  Tag,
+  type Hue,
+} from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon, type IconName } from "./MarketingIcon";
 import { PageActions } from "./PageActions";
 import type { RecordRow, TenantTranslator } from "./tenant-ui";
 import {
   isCurrentUrlView,
+  readUrlEnumParam,
   readUrlQueryParam,
   readWindowSearch,
   syncUrlViewParams,
@@ -54,6 +62,9 @@ const KINDS: Record<
   },
   action: { icon: "file", hue: "lime", create: { view: "plugins" } },
 };
+
+type Filter = LibraryKind | "all";
+const FILTERS: readonly Filter[] = ["all", ...LIBRARY_KINDS];
 
 type Source = "flows" | "events" | "routing" | "actions";
 /** null: still loading. A failed refresh keeps the rows that were read before. */
@@ -114,6 +125,7 @@ export function AutomationLibrary({
   groups,
   open,
   rules,
+  views,
 }: {
   canWrite: boolean;
   connections: RecordRow[];
@@ -121,6 +133,8 @@ export function AutomationLibrary({
   /** Adds "3 groups" to each case rule. */
   groups?: RecordRow[];
   open: Open;
+  /** The sections this person may open; each keeps its own tools. */
+  views: readonly string[];
 }) {
   const { locale, t } = useI18n();
   const [sources, setSources] = useState<Sources>({
@@ -131,6 +145,7 @@ export function AutomationLibrary({
     clients: null,
   });
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
 
   const load = useCallback(async (signal?: AbortSignal) => {
     const clients = async (versions: RecordRow[]) => {
@@ -178,6 +193,7 @@ export function AutomationLibrary({
       const search = readWindowSearch();
       if (!isCurrentUrlView(search, "library")) return;
       setQuery(readUrlQueryParam(search));
+      setFilter(readUrlEnumParam(search, "filter", FILTERS, "all"));
     };
     queueMicrotask(restore);
     window.addEventListener("popstate", restore);
@@ -199,11 +215,19 @@ export function AutomationLibrary({
     }));
   }, [groups, locale, rules, sources, t]);
   const words = query.trim().toLocaleLowerCase(locale);
-  const shown = items.filter((item) =>
-    `${item.title}\n${item.line}\n${t(`library.kind.${item.kind}`)}`
-      .toLocaleLowerCase(locale)
-      .includes(words),
+  const shown = items.filter(
+    (item) =>
+      (filter === "all" || item.kind === filter) &&
+      `${item.title}\n${item.line}\n${t(`library.kind.${item.kind}`)}`
+        .toLocaleLowerCase(locale)
+        .includes(words),
   );
+  const section =
+    filter === "all"
+      ? null
+      : filter === "message"
+        ? KINDS.message.create
+        : { view: KINDS[filter].create.view };
   const names = Object.keys(readers) as Source[];
   const loading = names.some(
     (source) => sources[source].rows === null && !sources[source].failed,
@@ -222,19 +246,52 @@ export function AutomationLibrary({
           <NewMenu open={open} />
         </PageActions>
       ) : null}
-      <label className={styles.search}>
-        <MarketingIcon name="search" />
-        <input
-          aria-label={t("library.search")}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            syncUrlViewParams({ q: event.target.value.trim() }, "library");
+      <div className={styles.bar}>
+        <label className={styles.search}>
+          <MarketingIcon name="search" />
+          <input
+            aria-label={t("library.search")}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              syncUrlViewParams({ q: event.target.value.trim() }, "library");
+            }}
+            placeholder={t("library.search")}
+            type="search"
+            value={query}
+          />
+        </label>
+        <Segmented<Filter>
+          label={t("library.filter")}
+          onChange={(value) => {
+            setFilter(value);
+            syncUrlViewParams(
+              { filter: value === "all" ? null : value },
+              "library",
+              "push",
+            );
           }}
-          placeholder={t("library.search")}
-          type="search"
-          value={query}
+          options={FILTERS.map((value) => ({
+            value,
+            label: t(`library.filter.${value}`),
+          }))}
+          value={filter}
         />
-      </label>
+      </div>
+      {section && filter !== "all" && views.includes(section.view) ? (
+        <button
+          className={`text-button ${styles.manage}`}
+          onClick={() =>
+            open(
+              section.view,
+              "tab" in section ? { tab: section.tab } : undefined,
+            )
+          }
+          type="button"
+        >
+          {t(`library.manage.${filter}`)}
+          <MarketingIcon name="chevronend" />
+        </button>
+      ) : null}
       {failed.length ? (
         <div className="settings-feedback error" role="alert">
           <span>!</span>

@@ -31,6 +31,7 @@ export const englishChannelsMessages = {
   "channels.noMatch": "Nothing found",
   "channels.connect.question": "How do you use this number?",
   "channels.link.title": "Link your phone",
+  "channels.link.enterCode": "Enter this code in WhatsApp",
   "channels.link.preparing": "Getting your code ready",
   "channels.link.connecting": "Connecting to WhatsApp",
   "channels.link.connected": "Number connected",

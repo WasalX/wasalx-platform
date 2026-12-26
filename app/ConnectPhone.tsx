@@ -51,11 +51,14 @@ const qrIsCurrent = (qr: Qr | null, now: number) =>
 
 /** Links the phone right after the number is created. Everything rarer, such as a passkey, stays in the number's details. */
 export function ConnectPhone({
+  codeShown,
   id,
   mutationHeaders,
   phaseChanged,
   settled,
 }: {
+  /** The code to type in WhatsApp is on screen. */
+  codeShown: (shown: boolean) => void;
   id: string;
   mutationHeaders: Record<string, string>;
   phaseChanged: (phase: PhoneLinkPhase) => void;
@@ -220,6 +223,7 @@ export function ConnectPhone({
           ) : (
             <PairingCode
               base={base}
+              codeShown={codeShown}
               mutationHeaders={mutationHeaders}
               settled={settled}
             />
@@ -241,10 +245,12 @@ export function ConnectPhone({
 
 function PairingCode({
   base,
+  codeShown,
   mutationHeaders,
   settled,
 }: {
   base: string;
+  codeShown: (shown: boolean) => void;
   mutationHeaders: Record<string, string>;
   settled: () => void;
 }) {
@@ -260,7 +266,9 @@ function PairingCode({
   const request = useRef<{ phoneNumber: string; key: string } | null>(null);
   useEffect(() => {
     if (code) result.current?.focus();
-  }, [code]);
+    codeShown(Boolean(code));
+    return () => codeShown(false);
+  }, [code, codeShown]);
 
   const ask = async () => {
     const phoneNumber = phone.trim();

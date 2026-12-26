@@ -756,7 +756,7 @@ export function registerSliceOneInboxJourneys(
         await expect(more).toHaveCount(0);
         expect(fixture.pages).toEqual(["synthetic-next"]);
 
-        await page.locator('[aria-controls="inbox-filters"]').click();
+        await page.locator('[aria-controls~="inbox-filters"]').click();
         await page
           .getByRole("button", { name: t("inboxList.closed"), exact: true })
           .click();

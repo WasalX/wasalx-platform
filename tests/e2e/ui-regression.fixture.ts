@@ -212,30 +212,21 @@ export async function verifyConnectionsProviderPickerForcedColors(
 
   await page.getByRole("button", { name: t("tenant.connections.connect"), exact: true }).click();
   const dialog = page.getByRole("dialog", { name: t("tenant.setup.ariaLabel"), exact: true });
-  const linked = dialog.getByRole("radio", { name: t("tenant.setup.providers.linkedTitle") });
-  const meta = dialog.getByRole("radio", { name: t("tenant.setup.providers.metaTitle") });
-  await dialog.getByRole("button", { name: t("tenant.setup.actions.close"), exact: true }).focus();
+  const linked = dialog.getByRole("button", { name: new RegExp(t("tenant.setup.providers.linkedTitle")) });
+  const meta = dialog.getByRole("button", { name: new RegExp(t("tenant.setup.providers.metaTitle")) });
+  await dialog.getByRole("button", { name: t("shell.place.channels"), exact: true }).focus();
 
-  for (const [key, selected, other] of [["Tab", linked, meta], ["ArrowDown", meta, linked]] as const) {
-    await page.keyboard.press(key);
+  for (const [selected, other] of [[linked, meta], [meta, linked]]) {
+    await page.keyboard.press("Tab");
     await expect(selected).toBeFocused();
-    const card = selected.locator("..");
-    await expect(selected).toBeChecked();
-    await expect(other).not.toBeChecked();
-    await expect(card).toBeInViewport();
-    await expect(card).toHaveCSS("direction", direction);
-    await expect(card).toHaveCSS("background-color", colors.Highlight);
-    await expect(card).toHaveCSS("border-top-color", colors.Highlight);
-    await expect(card).toHaveCSS("color", colors.HighlightText);
-    await expect(card.locator("small")).toHaveCSS("color", colors.HighlightText);
-    await expect(card.locator("i")).toHaveCSS("opacity", "1");
-    await expect(card.locator(".provider-big")).toHaveCSS("border-top-color", colors.HighlightText);
-    await expect(card).toHaveCSS("outline-style", "solid");
-    await expect(card).toHaveCSS("outline-width", "2px");
-    await expect(card).toHaveCSS("outline-color", colors.Highlight);
-    await expect(card).toHaveCSS("outline-offset", "2px");
-    await expect(other.locator("..")).not.toHaveCSS("background-color", colors.Highlight);
-    await expect(other.locator("..")).toHaveCSS("outline-style", "none");
+    await expect(selected).toBeInViewport();
+    await expect(selected).toHaveCSS("direction", direction);
+    await expect(selected).toHaveCSS("border-top-style", "solid");
+    await expect(selected).not.toHaveCSS("border-top-color", colors.Canvas);
+    await expect(selected).toHaveCSS("outline-style", "solid");
+    await expect(selected).toHaveCSS("outline-width", "2px");
+    await expect(selected).toHaveCSS("outline-color", colors.Highlight);
+    await expect(other).toHaveCSS("outline-style", "none");
   }
   await expect(dialog.getByText(t("tenant.setup.name.help", { max: formatNumber(100, locale) }), { exact: true })).toBeVisible();
 }

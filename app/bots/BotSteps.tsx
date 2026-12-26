@@ -4,11 +4,8 @@ import type { ReactNode } from "react";
 import { formatNumber } from "../../lib/i18n/format";
 import { Card, SectionHead, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
-import {
-  nodeDescription,
-  nodeTitle,
-  workflowStepLabel,
-} from "./editor/flow-model";
+import { workflowStepLabel } from "./editor/flow-model";
+import { BotDiagram } from "./BotDiagram";
 import { comparisonSettingValue, flowDefinition } from "./bot-text";
 import { State, isolate, type Row, type SupportTeam } from "./shared";
 import styles from "./bots.module.css";
@@ -17,14 +14,17 @@ import {
   type BotFlowDefinition,
 } from "../../packages/core/src/bot-flow";
 
-/** The saved steps of one version, with the preview beside them. */
+/** The way one version leads a conversation, with the preview beside them. */
 export function BotSteps({
   canWrite,
+  onOpenStep,
   preview,
   row,
   supportTeams,
 }: {
   canWrite: boolean;
+  /** Opens the editor at one step. */
+  onOpenStep?: (nodeId: string) => void;
   preview: (definition: BotFlowDefinition) => ReactNode;
   row: Row;
   supportTeams: SupportTeam[];
@@ -47,25 +47,11 @@ export function BotSteps({
             version: formatNumber(Number(row.version), locale),
           })}
         />
-        <ol className={`bot-steps ${styles.rows}`}>
-          {definition.nodes.map((node, index) => (
-            <li key={node.id}>
-              <Tag hue="violet">{formatNumber(index + 1, locale)}</Tag>
-              <span className={styles.rowText}>
-                <b>{nodeTitle(node.type, t)}</b>
-                <small>
-                  {nodeDescription(
-                    node,
-                    locale,
-                    t,
-                    supportTeams,
-                    definition.nodes,
-                  )}
-                </small>
-              </span>
-            </li>
-          ))}
-        </ol>
+        <BotDiagram
+          definition={definition}
+          onOpen={onOpenStep}
+          supportTeams={supportTeams}
+        />
         {canWrite ? (
           <details className="routing-raw">
             <summary>{t("bot.flow.schema.title")}</summary>

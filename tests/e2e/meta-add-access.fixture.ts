@@ -115,7 +115,6 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
     const dialog = setupDialog();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("Existing Access");
     await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
-    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
     await dialog.getByRole("radio", { name: t(`tenant.metaSignup.addAccess.purpose.${purpose}`), exact: true }).check();
   };
   const emit = async (code: string) => page.evaluate(value => (window as unknown as { addAccessCallbacks: ((value: unknown) => void)[] }).addAccessCallbacks.at(-1)!({ authResponse: { code: value } }), code);
@@ -212,7 +211,7 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await expect(section().getByText(t("tenant.metaSignup.loading"), { exact: true })).toHaveCount(0);
   releasePendingLatest();
   await section().getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
-  await setupDialog().getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+  await setupDialog().getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
   await expect(prepare).toBeEnabled();
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes("add-access-code"))).toBe(false);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);

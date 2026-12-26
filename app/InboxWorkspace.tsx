@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import type { Conversation } from "../lib/conversations-contract";
 import { ConversationList } from "./conversation/ConversationList";
 import { notifyConversationsChanged } from "./conversation/conversations-changed";
+import { SearchPage } from "./conversation/SearchPage";
 import { UnconfirmedConversationNotice } from "./conversation/UnconfirmedConversationNotice";
 import { GroupInbox } from "./GroupInbox";
 import { useI18n } from "./I18nProvider";
@@ -29,9 +30,10 @@ export function InboxWorkspace({
   owner = false,
   signingOut = false,
   onOpenTeamAccess,
+  onSearch,
   onSetUpGroup,
 }: {
-  mode: "tickets" | "groups";
+  mode: "tickets" | "groups" | "search";
   selectedGroup: string | null;
   selectedTicket: string | null;
   selectedMessage?: string | null;
@@ -44,11 +46,13 @@ export function InboxWorkspace({
   owner?: boolean;
   signingOut?: boolean;
   onOpenTeamAccess?: () => void;
+  onSearch: () => void;
   onSetUpGroup?: (groupId: string) => void;
 }) {
   const { t } = useI18n();
   const [chosen, setChosen] = useState<Conversation | null>(null);
   const [creating, setCreating] = useState(false);
+  const searching = mode === "search";
   const group = mode === "groups" ? selectedGroup : null;
   const ticket =
     mode === "tickets" ? (selectedTicket?.replace(/^#/u, "") ?? null) : null;
@@ -91,89 +95,105 @@ export function InboxWorkspace({
     }
   };
   return (
-    <section
-      aria-label={t("inbox.title")}
-      className={styles.workspace}
-      data-selected={Boolean(group || ticket)}
-    >
-      <ConversationList
-        active
-        canWrite={canWrite}
-        execute={execute}
-        notice={
-          canWrite ? (
-            <UnconfirmedConversationNotice
-              onReview={() => setCreating(true)}
+    <>
+      {searching ? (
+        <SearchPage
+          execute={execute}
+          onBack={() => selectTicket(null)}
+          onOpen={(target) =>
+            target.group
+              ? selectGroup(target.group, target.message)
+              : selectTicket(target.ticket ?? null)
+          }
+        />
+      ) : null}
+      {/* The conversations stay in place behind the search, so a draft is never lost. */}
+      <section
+        aria-label={t("inbox.title")}
+        className={styles.workspace}
+        data-selected={Boolean(group || ticket)}
+        hidden={searching}
+      >
+        <ConversationList
+          active={!searching}
+          canWrite={canWrite}
+          execute={execute}
+          notice={
+            canWrite ? (
+              <UnconfirmedConversationNotice
+                onReview={() => setCreating(true)}
+                recoveryScope={recoveryScope}
+              />
+            ) : null
+          }
+          onNew={() => setCreating(true)}
+          onOpen={open}
+          onOpenTeamAccess={onOpenTeamAccess}
+          onSearch={onSearch}
+          owner={owner}
+          scope={scope}
+          selected={selected}
+        />
+        <div
+          className={styles.pane}
+          data-phone-immersive={group || ticket ? "true" : undefined}
+        >
+          <div hidden={Boolean(group)}>
+            <Inbox
+              mutationHeaders={mutationHeaders}
+              targetTicketNumber={selectedTicket}
+              ticketId={
+                ticket && chosen?.ticket_number === ticket ? chosen.id : null
+              }
+              ticketName={
+                ticket && chosen?.ticket_number === ticket ? chosen.name : null
+              }
+              selectTicket={selectTicket}
+              canWrite={canWrite}
+              scope={scope}
+              recoveryScope={recoveryScope}
+              active={!group && !searching}
+              isOwner={owner}
+              signingOut={signingOut}
+              onOpenTeamAccess={onOpenTeamAccess}
+              selectSource={(source) =>
+                selectGroup(source.group_id, source.message_id)
+              }
+            />
+          </div>
+          <div hidden={!group}>
+            <GroupInbox
+              selectedGroup={selectedGroup}
+              selectedMessage={selectedMessage}
+              selectGroup={(id) => (id ? selectGroup(id) : selectTicket(null))}
+              selectTicket={(number) => selectTicket(number)}
+              mutationHeaders={mutationHeaders}
+              canWrite={canWrite}
+              scope={scope}
+              recoveryScope={recoveryScope}
+              active={Boolean(group)}
+              isOwner={owner}
+              onSetUpGroup={onSetUpGroup}
+            />
+          </div>
+        </div>
+        {creating ? (
+          <Suspense fallback={null}>
+            <NewConversation
+              canWrite={canWrite}
+              execute={execute}
+              mutationHeaders={mutationHeaders}
+              onClose={() => setCreating(false)}
+              onOpened={(number) => {
+                setCreating(false);
+                selectTicket(number);
+                notifyConversationsChanged();
+              }}
               recoveryScope={recoveryScope}
             />
-          ) : null
-        }
-        onNew={() => setCreating(true)}
-        onOpen={open}
-        onOpenTeamAccess={onOpenTeamAccess}
-        owner={owner}
-        scope={scope}
-        selected={selected}
-      />
-      <div
-        className={styles.pane}
-        data-phone-immersive={group || ticket ? "true" : undefined}
-      >
-        <div hidden={Boolean(group)}>
-          <Inbox
-            mutationHeaders={mutationHeaders}
-            targetTicketNumber={selectedTicket}
-            ticketId={
-              ticket && chosen?.ticket_number === ticket ? chosen.id : null
-            }
-            ticketName={
-              ticket && chosen?.ticket_number === ticket ? chosen.name : null
-            }
-            selectTicket={selectTicket}
-            canWrite={canWrite}
-            scope={scope}
-            recoveryScope={recoveryScope}
-            active={!group}
-            isOwner={owner}
-            signingOut={signingOut}
-            onOpenTeamAccess={onOpenTeamAccess}
-            selectSource={(source) =>
-              selectGroup(source.group_id, source.message_id)
-            }
-          />
-        </div>
-        <div hidden={!group}>
-          <GroupInbox
-            selectedGroup={selectedGroup}
-            selectedMessage={selectedMessage}
-            selectGroup={(id) => (id ? selectGroup(id) : selectTicket(null))}
-            selectTicket={(number) => selectTicket(number)}
-            mutationHeaders={mutationHeaders}
-            canWrite={canWrite}
-            scope={scope}
-            recoveryScope={recoveryScope}
-            active={Boolean(group)}
-            isOwner={owner}
-            onSetUpGroup={onSetUpGroup}
-          />
-        </div>
-      </div>
-      {creating ? (
-        <Suspense fallback={null}>
-          <NewConversation
-            canWrite={canWrite}
-            execute={execute}
-            mutationHeaders={mutationHeaders}
-            onClose={() => setCreating(false)}
-            onOpened={(number) => {
-              setCreating(false);
-              selectTicket(number);
-              notifyConversationsChanged();
-            }}
-            recoveryScope={recoveryScope}
-          />
-        </Suspense>
-      ) : null}
-    </section>
+          </Suspense>
+        ) : null}
+      </section>
+    </>
   );
 }
