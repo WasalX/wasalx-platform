@@ -73,6 +73,7 @@ export function TagField({
   children,
   disabled,
   execute,
+  lead,
   locked = false,
   onChange,
   tags,
@@ -81,6 +82,8 @@ export function TagField({
   children?: ReactNode;
   disabled: boolean;
   execute: WorkspaceExecutor;
+  /** A fact that stands before the tags. */
+  lead?: ReactNode;
   /** The picker stays readable, but nothing can be chosen. */
   locked?: boolean;
   onChange: (tags: string[]) => void;
@@ -95,10 +98,11 @@ export function TagField({
     trigger.current?.focus();
   }, []);
 
-  if (!canEdit && !tags.length) return null;
+  if (!canEdit && !tags.length && !lead) return null;
   return (
     <section aria-label={t("details.tags")} className={styles.tags}>
       <div className={styles.tagLine}>
+        {lead}
         {tags.map((name) => (
           <Tag hue={hueFor(name)} key={name}>
             {name}

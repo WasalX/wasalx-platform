@@ -333,7 +333,9 @@ test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347
       read("app/conversation/ConversationHeader.tsx"),
       read("app/conversation/GroupThread.tsx"),
       read("app/conversation/GroupComposerParts.tsx"),
-      read("app/conversation/GroupDetails.tsx"),
+      Promise.all(
+        ["GroupDetails", "GroupSummary"].map((name) => read(`app/conversation/${name}.tsx`)),
+      ).then((sources) => sources.join("\n")),
     ]);
 
   assert.match(row, /<b className=\{styles\.name\} dir="auto">\s*\{item\.name\}\s*<\/b>/u);

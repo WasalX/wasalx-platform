@@ -54,7 +54,7 @@ test("Settings sibling reads are inert and limited to the current owner-only pay
 test("the shell's count and availability reads are empty, exact and closed to roles without conversations",()=>{
  for(const role of ["tenant_owner","tenant_admin","supervisor","agent"]){assert.deepEqual(workspaceReadFixture(role,"POST",request("WAITING_SUMMARY")).totals,{waiting:0,open:0,unassigned:0,answered_today:0});assert.deepEqual(workspaceReadFixture(role,"POST",request("AVAILABILITY_SHOW")),{available:false,since:null});
  for(const operation of ["WAITING_SUMMARY","AVAILABILITY_SHOW"])assert.equal(workspaceReadFixture(role,"POST",request(operation,{unexpected:true})),null);assert.equal(workspaceReadFixture(role,"POST",request("AVAILABILITY_SAVE",{available:true})),null);}
- for(const role of ["tenant_owner","tenant_admin","supervisor","agent","auditor","unknown"])assert.equal(workspaceReadFixture(role,"POST",request("CONVERSATION_LIST",{view:"mine",limit:5}))!==null,role==="agent");
+ for(const role of ["tenant_owner","tenant_admin","supervisor","agent","auditor","unknown"])assert.equal(workspaceReadFixture(role,"POST",request("CONVERSATION_LIST",{view:"mine",limit:1}))!==null,role==="agent");
  for(const role of ["auditor","unknown"])for(const operation of ["WAITING_SUMMARY","AVAILABILITY_SHOW"])assert.equal(workspaceReadFixture(role,"POST",request(operation)),null);
 });
 

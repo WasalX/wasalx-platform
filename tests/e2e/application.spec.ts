@@ -230,8 +230,8 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   }
   const [place, views] = places.at(-1)!;
   await navigationLink(page, place).click();
-  // Home reads the first of an agent's own conversations with exactly the input that the fixture allows.
-  if (role === "agent") await expect(page.getByRole("region", { name: "Your open cases", exact: true })).toContainText("No open cases");
+  // Home counts an agent's own conversations with exactly the input that the fixture allows.
+  if (role === "agent") await expect(page.locator("#main-content dl > div")).toHaveText(["Waiting for you0", "Your open cases0", "Answered today0"]);
   if (place === "Settings") {
     const sections = page.getByRole("navigation", { name: "Settings", exact: true });
     await expect(sections.getByRole("link")).toHaveCount(Object.keys(views).length);

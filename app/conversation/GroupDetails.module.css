@@ -88,6 +88,34 @@
   white-space: pre-wrap;
 }
 
+.noteField {
+  inline-size: 100%;
+  max-block-size: 12rem;
+  resize: none;
+  overflow-y: auto;
+  border: 1px solid transparent;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-wall);
+  color: var(--wx-color-text);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+  field-sizing: content;
+}
+
+.noteField:hover:not(:disabled),
+.noteField:focus {
+  border-color: var(--wx-color-border-field);
+}
+
+.owner {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+}
+
 .facts {
   display: flex;
   flex-direction: column;
@@ -97,7 +125,7 @@
 
 .facts > div {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--wx-space-4);
 }

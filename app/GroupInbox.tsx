@@ -847,11 +847,16 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
         </div>
       </>}
     </div>
-    {group && detailsShown ? <GroupDetails name={group.name} number={conversation?.connection_name ?? null} team={conversation?.team ?? null} about={group.details} people={people}
+    {group && detailsShown ? <GroupDetails groupId={group.id} name={group.name} number={conversation?.connection_name ?? null} team={conversation?.team ?? null} about={group.details} people={people}
       peopleCount={group.participant_count ?? null} cases={tickets} moreCases={Boolean(ticketCursor)} busy={busy} overlay={!wide}
       onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))} onOpenCase={selectTicket} onOpenMessage={showMessage}
       canWrite={canWrite} execute={execute} recoveryScope={recoveryScope}
       onCaseChanged={() => { notifyConversationsChanged(); void loadTickets().catch(() => undefined); }}
+      edit={onSetUpGroup ? { mutationHeaders, onSaved: saved => {
+        const details = { owner: saved.owner?.name ?? null, tags: saved.tags, note: saved.note };
+        setGroup(value => value?.id === group.id ? { ...value, details } : value);
+        notifyConversationsChanged();
+      } } : undefined}
       onSetUp={onSetUpGroup ? () => onSetUpGroup(group.id) : undefined} onClose={() => setDetailsOverlay(false)} /> : null}
     {action && group ? <GroupCaseDialog key={`${action.message.id}:${action.mode}`} mode={action.mode} cases={tickets} moreCases={Boolean(ticketCursor)} teams={teams} initialTitle={caseTitle(action.message)}
       busy={busy} disabled={!ready || action.message.latest_mutation === "REVOKED"} error={error} onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))}

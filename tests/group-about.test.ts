@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   groupAboutForm,
+  laterGroupAbout,
   mergeGroupAbout,
   sameGroupAbout,
 } from "../app/groups/group-about.ts";
@@ -38,5 +39,13 @@ test("after a conflict only this person's own changes stay on top", () => {
       theirs,
     ),
     { ownerUserId: "", tags: ["VIP", "New", "Mine"] },
+  );
+});
+
+test("a change made while a save was on its way is kept, what the save carried is not", () => {
+  assert.deepEqual(laterGroupAbout(before, { ...before }), {});
+  assert.deepEqual(
+    laterGroupAbout(before, { tags: ["VIP", "Late", "New"], note: "Old" }),
+    { tags: ["VIP", "Late", "New"] },
   );
 });

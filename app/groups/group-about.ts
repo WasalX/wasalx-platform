@@ -49,3 +49,14 @@ export function mergeGroupAbout(
         }),
   };
 }
+
+/** The changes that a save which has just finished did not carry. */
+export const laterGroupAbout = (
+  sent: GroupAboutForm,
+  changes: Partial<GroupAboutForm>,
+): Partial<GroupAboutForm> =>
+  Object.fromEntries(
+    Object.entries(changes).filter(
+      ([key, value]) => !same(value, sent[key as keyof GroupAboutForm]),
+    ),
+  );

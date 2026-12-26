@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { textDirection, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { groupAnswers, groupId } from "./group-details.fixture";
+import { groupAnswers, groupId, groupPath } from "./group-details.fixture";
 import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { emptyConversationExtras } from "./conversation-page";
 
@@ -91,6 +91,9 @@ export function registerGroupNoteJourneys(
           : (answer ?? emptyConversationExtras(operation));
       return json ? route.fulfill({ json }) : route.fallback();
     });
+    await page.route(groupPath, (route) =>
+      route.fulfill({ json: { id: groupId } }),
+    );
     await page.goto(`/app?view=inbox&group=${groupId}`);
     await expect(page.locator("html")).toHaveAttribute(
       "dir",
