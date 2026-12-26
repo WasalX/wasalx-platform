@@ -3,7 +3,7 @@
 ARG ZAMMAD_BASE_IMAGE=ghcr.io/zammad/zammad@sha256:0aa8ea67e553a34187b9c80d5eab201eb9d3774a30c0ad22a83f22f1037ac100
 ARG NODE_IMAGE=node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS archive-tools
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS archive-tools
 # Wolfi's BusyBox already provides tar and gzip.
 COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
 RUN /bin/sh /tmp/apk-add-with-retry.sh curl \
@@ -110,7 +110,7 @@ RUN rm -rf \
       /usr/local/bin/pnpx
 USER 1000:1000
 
-FROM cgr.dev/chainguard/ruby:latest-dev@sha256:b3e852a523fac55410decfd7cd95ef26fb04b9af0e4cc3c53a72732e33e71ca6
+FROM cgr.dev/chainguard/ruby:latest-dev@sha256:07abc6a92922986ffe525ff2d3d974e9b232bdb4e3d4c5c3e3c716fed886f7ed
 ARG WASALX_PACKAGE_VERSION=0.5.106
 ARG WASALX_PACKAGE_SHA256=380ae8d3a86fa4466e3bd58821776084e1b7c5ee7171cbecc606bc74d9e13243
 
