@@ -5,8 +5,8 @@ import { createTranslator } from "../../lib/i18n/translate";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 
-// Issue 1494 (WCAG 2.2 SC 3.3.1, 1.4.1): Connect number names what blocks Continue.
-// Continue stays enabled; pressing it shows catalogue error text under each rejected field,
+// Issue 1494 (WCAG 2.2 SC 3.3.1, 1.4.1): Connect number names what blocks a choice.
+// The choices stay enabled; pressing one shows catalogue error text under each rejected field,
 // links it with aria-describedby and moves focus to the first rejected field.
 // Portal fixture responses only: this is browser behavior, never live Meta proof.
 const escapeRegExp = (value: string) =>
@@ -77,10 +77,10 @@ export function registerConnectionFieldErrorJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.setup.ariaLabel"),
     });
-    const continueButton = dialog.getByRole("button", {
-      name: t("tenant.setup.actions.continue"),
-      exact: true,
-    });
+    const choice = (kind: "linked" | "meta") =>
+      dialog.getByRole("button", {
+        name: new RegExp(t(`tenant.setup.providers.${kind}Title`)),
+      });
     // Step 2 starts the setup itself; there is no separate confirmation step.
     const startButton = dialog.getByRole("button", {
       name: t("tenant.setup.actions.start"),
@@ -99,9 +99,9 @@ export function registerConnectionFieldErrorJourneys(
     );
     await expect(name).toHaveAttribute("required", "");
     await name.fill("");
-    await expect(continueButton).toBeEnabled();
-    await continueButton.click();
-    await expect(heading("tenant.setup.steps.chooseTitle")).toBeVisible();
+    await expect(choice("linked")).toBeEnabled();
+    await choice("linked").click();
+    await expect(heading("channels.connect.question")).toBeVisible();
     await expectFieldError(
       dialog,
       name,
@@ -118,7 +118,7 @@ export function registerConnectionFieldErrorJourneys(
     const longName = (locale === "ar" ? "د" : "x").repeat(101);
     await name.fill(longName);
     await expect(name).toHaveValue(longName);
-    await continueButton.click();
+    await choice("linked").click();
     await expectFieldError(
       dialog,
       name,
@@ -134,7 +134,7 @@ export function registerConnectionFieldErrorJourneys(
     const tabbedName = locale === "ar" ? "خط\tالدعم" : "Support\tline";
     await name.fill(tabbedName);
     await expect(name).toHaveValue(tabbedName);
-    await continueButton.click();
+    await choice("linked").click();
     await expectFieldError(
       dialog,
       name,
@@ -143,12 +143,10 @@ export function registerConnectionFieldErrorJourneys(
       "connection-name-error connection-name-help",
     );
     await expect(name).toBeFocused();
-    await dialog
-      .getByText(t("tenant.setup.providers.metaTitle"), { exact: true })
-      .click();
+    await choice("meta").focus();
     await expect(name).not.toBeFocused();
-    await continueButton.click();
-    await expect(heading("tenant.setup.steps.chooseTitle")).toBeVisible();
+    await choice("meta").click();
+    await expect(heading("channels.connect.question")).toBeVisible();
     await expectFieldError(
       dialog,
       name,
@@ -161,7 +159,7 @@ export function registerConnectionFieldErrorJourneys(
     await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
 
     // Meta advanced manual setup: no error before the first press, then all three, focus on the first.
-    await continueButton.click();
+    await choice("meta").click();
     await dialog
       .getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true })
       .click();
@@ -250,11 +248,8 @@ export function registerConnectionFieldErrorJourneys(
         exact: true,
       })
       .click();
-    await expect(heading("tenant.setup.steps.chooseTitle")).toBeVisible();
-    await dialog
-      .getByText(t("tenant.setup.providers.linkedTitle"), { exact: true })
-      .click();
-    await continueButton.click();
+    await expect(heading("channels.connect.question")).toBeVisible();
+    await choice("linked").click();
     const accept = dialog.getByRole("checkbox", {
       name: t("tenant.setup.review.accept"),
       exact: true,

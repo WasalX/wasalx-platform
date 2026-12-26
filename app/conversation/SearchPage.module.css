@@ -1,0 +1,193 @@
+/* Twice, because the shell gives every direct child of a screen its full width. */
+.page.page {
+  display: flex;
+  overflow: auto;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: calc(51.25rem + 2 * var(--wx-space-8));
+  min-block-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+  padding: var(--wx-space-6) var(--wx-space-8) var(--wx-space-8);
+}
+
+.header {
+  display: flex;
+  min-block-size: var(--wx-control-height-touch);
+  align-items: center;
+  gap: var(--wx-space-1);
+}
+
+.header h2 {
+  margin: 0;
+  font-size: var(--wx-font-size-6);
+  font-weight: var(--wx-weight-semibold);
+  letter-spacing: -0.02em;
+}
+
+[lang="ar"] .header h2 {
+  letter-spacing: 0;
+}
+
+/* Beside the menu the Inbox is one press away; a phone needs the way back here. */
+.back {
+  display: none;
+}
+
+.field {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.field svg {
+  position: absolute;
+  inset-inline-start: var(--wx-space-3);
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.field input {
+  inline-size: 100%;
+  min-block-size: var(--wx-control-height-touch);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  padding-inline: calc(var(--wx-space-8) + var(--wx-space-2)) var(--wx-space-3);
+  font: inherit;
+  font-size: var(--wx-font-size-4);
+}
+
+.types {
+  flex: none;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--wx-space-3);
+}
+
+.filters label {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--wx-space-1);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.filters select {
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: var(--wx-control-height-touch);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  padding-inline: var(--wx-space-3);
+  font: inherit;
+  font-size: var(--wx-font-size-3);
+}
+
+.results {
+  display: grid;
+  gap: var(--wx-space-4);
+}
+
+.results[data-loading="true"] {
+  opacity: 0.6;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows li + li {
+  border-block-start: 1px solid var(--border);
+}
+
+.rows.rows li > * {
+  padding-inline: 0;
+}
+
+/* The arrow that closes a row. */
+.rows li > * > :last-child > svg:last-child {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  flex: none;
+  color: var(--muted);
+}
+
+.rows svg:last-child:dir(rtl) {
+  scale: -1 1;
+}
+
+.rows time {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.match {
+  background: var(--wx-hue-amber-soft);
+  color: var(--text);
+}
+
+.loading {
+  margin: 0;
+  color: var(--muted);
+}
+
+.problem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--wx-space-3);
+  padding-block: var(--wx-space-8);
+  text-align: center;
+}
+
+.problem p {
+  margin: 0;
+}
+
+@media (width <= 760px) {
+  .page.page {
+    padding: var(--wx-space-2) var(--wx-space-3) var(--wx-space-6);
+    gap: var(--wx-space-3);
+  }
+
+  .header h2 {
+    font-size: var(--wx-font-size-5);
+  }
+
+  .back {
+    display: grid;
+    inline-size: var(--wx-control-height-touch);
+    block-size: var(--wx-control-height-touch);
+    flex: none;
+    place-items: center;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    padding: 0;
+  }
+
+  .back svg {
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+  }
+
+  [dir="rtl"] .back svg {
+    transform: scaleX(-1);
+  }
+
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -5,6 +5,7 @@ import { englishCaseListMessages } from "./case-list.ts";
 import { englishTenantMessages } from "./tenant.ts";
 import { englishShellMessages } from "./shell.ts";
 import { englishInboxListMessages } from "./inbox-list.ts";
+import { englishSearchMessages } from "./search.ts";
 import { englishConversationMessages } from "./conversation.ts";
 import { englishConversationPiecesMessages } from "./conversation-pieces.ts";
 import { englishNewConversationMessages } from "./new-conversation.ts";
@@ -46,6 +47,7 @@ export const englishWorkspaceMessages = {
   ...englishTenantMessages,
   ...englishShellMessages,
   ...englishInboxListMessages,
+  ...englishSearchMessages,
   ...englishConversationMessages,
   ...englishConversationPiecesMessages,
   ...englishNewConversationMessages,

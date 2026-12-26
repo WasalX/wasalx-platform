@@ -42,8 +42,8 @@ COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 COPY zammad-package ./zammad-package
 RUN node scripts/build-zammad-package.mjs \
     && printf '%s  %s\n' \
-      '39423871956749778e890c7e08736f45c052c0848722d2cb6f52b0ddf220d8cc' \
-      'build/zammad/wasalx-0.5.105.zpm' > /tmp/wasalx-package.sha256 \
+      '380ae8d3a86fa4466e3bd58821776084e1b7c5ee7171cbecc606bc74d9e13243' \
+      'build/zammad/wasalx-0.5.106.zpm' > /tmp/wasalx-package.sha256 \
     && sha256sum --check --strict /tmp/wasalx-package.sha256 \
     && rm /tmp/wasalx-package.sha256
 
@@ -60,8 +60,8 @@ COPY --from=node-base /usr/local/bin/node /usr/bin/node
 RUN node -e "const assert = require('node:assert/strict'); assert.equal(process.version, 'v22.23.5'); assert.equal(process.versions.undici, '6.29.1')"
 LABEL org.opencontainers.image.title="WasalX workspace configurator" \
       org.opencontainers.image.version="0.1.0" \
-      io.wasalx.zammad-package.version="0.5.105" \
-      io.wasalx.zammad-package.sha256="39423871956749778e890c7e08736f45c052c0848722d2cb6f52b0ddf220d8cc"
+      io.wasalx.zammad-package.version="0.5.106" \
+      io.wasalx.zammad-package.sha256="380ae8d3a86fa4466e3bd58821776084e1b7c5ee7171cbecc606bc74d9e13243"
 
 ENV NODE_ENV=production
 ENV HOME=/tmp
@@ -69,7 +69,7 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /workspace/services/workspace-configurator/package.json ./package.json
 COPY --from=build --chown=1000:1000 /workspace/services/workspace-configurator/dist ./dist
-COPY --from=package-artifact --chown=1000:1000 /workspace/build/zammad/wasalx-0.5.105.zpm /app/artifacts/wasalx-0.5.105.zpm
+COPY --from=package-artifact --chown=1000:1000 /workspace/build/zammad/wasalx-0.5.106.zpm /app/artifacts/wasalx-0.5.106.zpm
 
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen

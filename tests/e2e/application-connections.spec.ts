@@ -451,11 +451,11 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
     });
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByRole("heading", { name: "Connect a WhatsApp number" }),
+      dialog.getByRole("heading", { name: "How do you use this number?" }),
     ).toBeFocused();
     await expectAxeClean(page);
     await dialog
-      .getByRole("button", { name: "Close setup" })
+      .getByRole("button", { name: "Channels" })
       .click();
     await expect(dialog).toBeHidden();
     await expect(opener).toBeFocused();

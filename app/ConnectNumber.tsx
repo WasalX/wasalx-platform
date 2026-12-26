@@ -71,6 +71,7 @@ export function ConnectionModal({
   const [provider, setProvider] = useState<"waha" | "meta">("waha");
   const [step, setStep] = useState(1);
   const [phase, setPhase] = useState<PhoneLinkPhase>("preparing");
+  const [codeShown, setCodeShown] = useState(false);
   const [creating, setCreating] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [name, setName] = useState(() => t("tenant.setup.defaultName"));
@@ -78,7 +79,7 @@ export function ConnectionModal({
   const modal = useRef<HTMLDivElement>(null);
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
-  // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
+  // Field errors are catalogue text linked to their field (WCAG 3.3.1); every action stays enabled and moves focus to the first one.
   const [nameRejected, setNameRejected] = useState(false);
   const sentName = name.trim();
   const nameProblem = connectionNameProblem(sentName);
@@ -143,29 +144,35 @@ export function ConnectionModal({
       : null;
   const shownError = (fieldError: string | null) =>
     showStepErrors ? fieldError : null;
-  const advance = () => {
-    const blocked =
-      step === 1
-        ? !nameValid
-        : provider === "waha"
-          ? Boolean(acceptError)
-          : !metaConfigurationReady;
-    if (blocked) {
-      // Render the errors and their descriptions before focus lands on the first rejected field.
-      flushSync(() => setShowStepErrors(true));
-      modal.current
-        ?.querySelector<HTMLElement>('[aria-invalid="true"]')
-        ?.focus();
-      return;
-    }
-    if (step === 2) {
-      void create();
-      return;
+  /** Shows the errors with their descriptions, then moves focus to the first rejected field. */
+  const showErrors = () => {
+    flushSync(() => setShowStepErrors(true));
+    modal.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  };
+  const choose = (value: "waha" | "meta") => {
+    if (!nameValid) return showErrors();
+    if (value !== provider) {
+      setProvider(value);
+      setAccepted(false);
     }
     setError(null);
     setShowStepErrors(false);
     setStep(2);
   };
+  const start = () => {
+    if (provider === "waha" ? acceptError : !metaConfigurationReady)
+      return showErrors();
+    void create();
+  };
+  const back = () => {
+    setMetaManual(false);
+    setShowStepErrors(false);
+    setError(null);
+    setStep(1);
+  };
+  // Signing in with Meta has its own way back, which knows what Meta is doing.
+  const metaSignIn = step === 2 && provider === "meta" && !metaManual;
+  const canStepBack = step === 2 && !metaSignIn;
   const create = async () => {
     if (
       (provider === "waha" && !accepted) ||
@@ -248,427 +255,412 @@ export function ConnectionModal({
     <ModalDialog
       close={closeGuard.requestClose}
       focusVersion={`${step}:${metaManual}`}
-      className="modal-backdrop"
+      className={`modal-backdrop ${styles.frame}`}
       aria-label={t("tenant.setup.ariaLabel")}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) closeGuard.requestClose();
-      }}
     >
       <div
         ref={modal}
-        className="modal connection-modal"
+        className={`modal connection-modal ${styles.page}`}
         data-unsaved={closeGuard.dirty || undefined}
         onChangeCapture={closeGuard.markDirty}
       >
-        <div className="modal-head">
-          <div>
-            {provider === "meta" && step === 2 && !metaManual ? null : (
-              <span className={styles.steps}>
-                {[1, 2, 3].map((value) => (
-                  <i
-                    aria-hidden="true"
-                    data-current={value === step || undefined}
-                    key={value}
-                  />
-                ))}
-                <span>
-                  {t("tenant.setup.eyebrow", {
-                    step: formatNumber(step, locale),
-                    total: formatNumber(3, locale),
-                  })}
-                </span>
+        <header className={styles.top}>
+          <button
+            className={styles.back}
+            disabled={creating}
+            onClick={canStepBack ? back : closeGuard.requestClose}
+            type="button"
+          >
+            <MarketingIcon name="chevronstart" />
+            <span>
+              {t(
+                canStepBack
+                  ? "tenant.setup.actions.back"
+                  : "shell.place.channels",
+              )}
+            </span>
+          </button>
+          <div className={styles.progress}>
+            <b>{t("tenant.connections.connect")}</b>
+            <span className={styles.steps}>
+              {[1, 2, 3].map((value) => (
+                <i
+                  aria-hidden="true"
+                  data-current={value === step || undefined}
+                  data-done={value < step || undefined}
+                  key={value}
+                />
+              ))}
+              <span>
+                {t("tenant.setup.eyebrow", {
+                  step: formatNumber(step, locale),
+                  total: formatNumber(3, locale),
+                })}
               </span>
-            )}
+            </span>
+          </div>
+        </header>
+        <DirtyCloseConfirmation guard={closeGuard} />
+        <div className={styles.body} data-step={step}>
+          <div className={styles.question}>
+            {step === 3 && provider === "waha" && phase === "link" ? (
+              <IconTile hue="violet" icon="phone" />
+            ) : null}
             <h2 data-modal-initial-focus tabIndex={-1}>
               {t(
                 step === 1
-                  ? "tenant.setup.steps.chooseTitle"
+                  ? "channels.connect.question"
                   : step === 2
-                    ? "tenant.setup.steps.reviewTitle"
+                    ? metaSignIn
+                      ? "tenant.setup.steps.metaTitle"
+                      : "tenant.setup.steps.reviewTitle"
                     : provider === "waha"
-                      ? "channels.link.title"
+                      ? codeShown
+                        ? "channels.link.enterCode"
+                        : "channels.link.title"
                       : "tenant.setup.steps.startedTitle",
               )}
             </h2>
           </div>
-          <button
-            type="button"
-            aria-label={t("tenant.setup.actions.close")}
-            onClick={closeGuard.requestClose}
-          >
-            ×
-          </button>
-        </div>
-        <DirtyCloseConfirmation guard={closeGuard} />
-        {step === 1 ? (
-          <>
-            <fieldset className={`provider-options ${styles.kinds}`}>
-              <legend>{t("channels.connect.question")}</legend>
-              {(["waha", "meta"] as const).map((value) => (
-                <label
-                  key={value}
-                  className={provider === value ? "selected" : ""}
-                >
-                  <input
-                    className="sr-only"
-                    type="radio"
-                    name="connection-provider"
-                    value={value}
-                    checked={provider === value}
-                    onChange={() => {
-                      setProvider(value);
-                      setAccepted(false);
-                    }}
-                  />
-                  <span
-                    className={`provider-big ${styles.kindIcon}`}
-                    aria-hidden="true"
+          {step === 1 ? (
+            <>
+              <div className={styles.kinds}>
+                {(["waha", "meta"] as const).map((value) => (
+                  <button
+                    className={styles.kind}
+                    key={value}
+                    onClick={() => choose(value)}
+                    type="button"
                   >
-                    <MarketingIcon
-                      name={value === "waha" ? "people" : "person"}
+                    <IconTile
+                      filled
+                      hue="violet"
+                      icon={value === "waha" ? "people" : "person"}
                     />
-                  </span>
-                  <span>
-                    <b>
-                      {t(
-                        value === "waha"
-                          ? "tenant.setup.providers.linkedTitle"
-                          : "tenant.setup.providers.metaTitle",
-                      )}
-                    </b>
-                    <small>
-                      {t(
-                        value === "waha"
-                          ? "tenant.setup.providers.linkedBody"
-                          : "tenant.setup.providers.metaBody",
-                      )}
-                    </small>
-                  </span>
-                  <i aria-hidden="true">
-                    <MarketingIcon name="check" />
-                  </i>
-                </label>
-              ))}
-            </fieldset>
-            <label>
-              <span id="connection-name-label">
-                {t("tenant.setup.name.label")}{" "}
-                <small aria-hidden="true">{t("common.forms.required")}</small>
-              </span>
-              <input
-                required
-                value={name}
-                dir="auto"
-                aria-labelledby="connection-name-label"
-                aria-invalid={!nameValid || undefined}
-                aria-describedby={
-                  nameError
-                    ? "connection-name-error connection-name-help"
-                    : "connection-name-help"
-                }
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setNameRejected(false);
-                }}
-                placeholder={t("tenant.setup.name.placeholder")}
-              />
-              {nameError ? (
-                <small id="connection-name-error" className="field-error">
-                  {nameError}
-                </small>
-              ) : null}
-              <small id="connection-name-help">
-                {t("tenant.setup.name.help", { max: nameLimit })}
-              </small>
-            </label>
-          </>
-        ) : step === 2 && provider === "meta" && !metaManual ? (
-          <>
-            <fieldset className="provider-options" disabled={creating}>
-              <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
-              {(["NEW_NUMBER", "ADD_ACCESS"] as const).map((value) => (
-                <label key={value} className="check">
-                  <input
-                    type="radio"
-                    name="meta-connection-purpose"
-                    value={value}
-                    checked={metaPurpose === value}
-                    onChange={() => setMetaPurpose(value)}
-                  />
-                  <span>
-                    {t(`tenant.metaSignup.addAccess.purpose.${value}`)}
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-            <Suspense fallback={<SectionLoading />}>
-              <MetaSignup
-                name={sentName}
-                onNameRejected={rejectName}
-                purpose={metaPurpose}
-                mutationHeaders={mutationHeaders}
-                busyChanged={setCreating}
-                created={(id) => {
-                  closeGuard.resetDirty();
-                  void dashboardChanged();
-                  created(id);
-                }}
-                back={() => setStep(1)}
-                manual={() => setMetaManual(true)}
-              />
-            </Suspense>
-          </>
-        ) : step === 2 ? (
-          <div className="meta-setup-step">
-            <div className="disclosure">
-              <span className="warning-box" aria-hidden="true">
-                !
-              </span>
-              <div>
-                <b>
-                  {provider === "waha"
-                    ? t("tenant.setup.review.linkedTitle")
-                    : t("tenant.setup.review.metaTitle")}
-                </b>
-                <p>
-                  {provider === "waha"
-                    ? t("tenant.setup.review.linkedBody")
-                    : t("tenant.setup.review.metaBody")}
-                </p>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    required={provider === "waha"}
-                    checked={accepted}
-                    aria-invalid={Boolean(shownError(acceptError)) || undefined}
-                    aria-describedby={
-                      shownError(acceptError)
-                        ? "connection-accept-error"
-                        : undefined
-                    }
-                    onChange={(event) => setAccepted(event.target.checked)}
-                  />{" "}
-                  {provider === "meta" ? (
-                    t("tenant.setup.review.metaGroupsAccept")
-                  ) : (
                     <span>
-                      {t("tenant.setup.review.accept")}{" "}
+                      <b>
+                        {t(
+                          value === "waha"
+                            ? "tenant.setup.providers.linkedTitle"
+                            : "tenant.setup.providers.metaTitle",
+                        )}
+                      </b>
+                      <small>
+                        {t(
+                          value === "waha"
+                            ? "tenant.setup.providers.linkedBody"
+                            : "tenant.setup.providers.metaBody",
+                        )}
+                      </small>
+                    </span>
+                    <MarketingIcon name="chevronend" />
+                  </button>
+                ))}
+              </div>
+              <label className={styles.name}>
+                <span id="connection-name-label">
+                  {t("tenant.setup.name.label")}{" "}
+                  <small aria-hidden="true">{t("common.forms.required")}</small>
+                </span>
+                <input
+                  required
+                  value={name}
+                  dir="auto"
+                  aria-labelledby="connection-name-label"
+                  aria-invalid={!nameValid || undefined}
+                  aria-describedby={
+                    nameError
+                      ? "connection-name-error connection-name-help"
+                      : "connection-name-help"
+                  }
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setNameRejected(false);
+                  }}
+                  placeholder={t("tenant.setup.name.placeholder")}
+                />
+                {nameError ? (
+                  <small id="connection-name-error" className="field-error">
+                    {nameError}
+                  </small>
+                ) : null}
+                <small id="connection-name-help">
+                  {t("tenant.setup.name.help", { max: nameLimit })}
+                </small>
+              </label>
+            </>
+          ) : metaSignIn ? (
+            <>
+              <fieldset className="provider-options" disabled={creating}>
+                <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
+                {(["NEW_NUMBER", "ADD_ACCESS"] as const).map((value) => (
+                  <label key={value} className="check">
+                    <input
+                      type="radio"
+                      name="meta-connection-purpose"
+                      value={value}
+                      checked={metaPurpose === value}
+                      onChange={() => setMetaPurpose(value)}
+                    />
+                    <span>
+                      {t(`tenant.metaSignup.addAccess.purpose.${value}`)}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+              <Suspense fallback={<SectionLoading />}>
+                <MetaSignup
+                  name={sentName}
+                  onNameRejected={rejectName}
+                  purpose={metaPurpose}
+                  mutationHeaders={mutationHeaders}
+                  busyChanged={setCreating}
+                  created={(id) => {
+                    closeGuard.resetDirty();
+                    void dashboardChanged();
+                    created(id);
+                  }}
+                  back={() => setStep(1)}
+                  manual={() => setMetaManual(true)}
+                />
+              </Suspense>
+            </>
+          ) : step === 2 ? (
+            <div className="meta-setup-step">
+              <div className="disclosure">
+                <span className="warning-box" aria-hidden="true">
+                  !
+                </span>
+                <div>
+                  <b>
+                    {provider === "waha"
+                      ? t("tenant.setup.review.linkedTitle")
+                      : t("tenant.setup.review.metaTitle")}
+                  </b>
+                  <p>
+                    {provider === "waha"
+                      ? t("tenant.setup.review.linkedBody")
+                      : t("tenant.setup.review.metaBody")}
+                  </p>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      required={provider === "waha"}
+                      checked={accepted}
+                      aria-invalid={
+                        Boolean(shownError(acceptError)) || undefined
+                      }
+                      aria-describedby={
+                        shownError(acceptError)
+                          ? "connection-accept-error"
+                          : undefined
+                      }
+                      onChange={(event) => setAccepted(event.target.checked)}
+                    />{" "}
+                    {provider === "meta" ? (
+                      t("tenant.setup.review.metaGroupsAccept")
+                    ) : (
+                      <span>
+                        {t("tenant.setup.review.accept")}{" "}
+                        <small aria-hidden="true">
+                          {t("common.forms.required")}
+                        </small>
+                      </span>
+                    )}
+                  </label>
+                  {shownError(acceptError) ? (
+                    <small id="connection-accept-error" className="field-error">
+                      {acceptError}
+                    </small>
+                  ) : null}
+                </div>
+              </div>
+              {provider === "meta" ? (
+                <div className="meta-credential-grid">
+                  <label>
+                    <span id="connection-meta-phone-label">
+                      {t("tenant.setup.meta.phoneId")}{" "}
                       <small aria-hidden="true">
                         {t("common.forms.required")}
                       </small>
                     </span>
-                  )}
-                </label>
-                {shownError(acceptError) ? (
-                  <small id="connection-accept-error" className="field-error">
-                    {acceptError}
-                  </small>
+                    <input
+                      required
+                      inputMode="numeric"
+                      dir="ltr"
+                      autoComplete="off"
+                      maxLength={32}
+                      value={metaPhoneNumberId}
+                      aria-labelledby="connection-meta-phone-label"
+                      aria-invalid={
+                        Boolean(shownError(phoneIdError)) || undefined
+                      }
+                      aria-describedby={
+                        shownError(phoneIdError)
+                          ? "connection-meta-phone-error"
+                          : undefined
+                      }
+                      onChange={(event) =>
+                        setMetaPhoneNumberId(event.target.value.trim())
+                      }
+                      placeholder={t("tenant.setup.meta.phoneIdPlaceholder")}
+                    />
+                    {shownError(phoneIdError) ? (
+                      <small
+                        id="connection-meta-phone-error"
+                        className="field-error"
+                      >
+                        {phoneIdError}
+                      </small>
+                    ) : null}
+                  </label>
+                  <label>
+                    <span id="connection-meta-waba-label">
+                      {t("tenant.setup.meta.wabaId")}{" "}
+                      <small aria-hidden="true">
+                        {t("common.forms.required")}
+                      </small>
+                    </span>
+                    <input
+                      required
+                      inputMode="numeric"
+                      dir="ltr"
+                      autoComplete="off"
+                      maxLength={32}
+                      value={metaWabaId}
+                      aria-labelledby="connection-meta-waba-label"
+                      aria-invalid={
+                        Boolean(shownError(wabaIdError)) || undefined
+                      }
+                      aria-describedby={
+                        shownError(wabaIdError)
+                          ? "connection-meta-waba-error"
+                          : undefined
+                      }
+                      onChange={(event) =>
+                        setMetaWabaId(event.target.value.trim())
+                      }
+                      placeholder={t("tenant.setup.meta.wabaIdPlaceholder")}
+                    />
+                    {shownError(wabaIdError) ? (
+                      <small
+                        id="connection-meta-waba-error"
+                        className="field-error"
+                      >
+                        {wabaIdError}
+                      </small>
+                    ) : null}
+                  </label>
+                  <label className="meta-token-field">
+                    <span id="connection-meta-token-label">
+                      {t("tenant.setup.meta.token")}{" "}
+                      <small aria-hidden="true">
+                        {t("common.forms.required")}
+                      </small>
+                    </span>
+                    <input
+                      required
+                      type="password"
+                      dir="ltr"
+                      autoComplete="new-password"
+                      spellCheck={false}
+                      maxLength={4096}
+                      value={metaAccessToken}
+                      aria-labelledby="connection-meta-token-label"
+                      aria-invalid={
+                        Boolean(shownError(tokenError)) || undefined
+                      }
+                      aria-describedby={
+                        shownError(tokenError)
+                          ? "connection-meta-token-error connection-meta-token-help"
+                          : "connection-meta-token-help"
+                      }
+                      onChange={(event) =>
+                        setMetaAccessToken(event.target.value)
+                      }
+                      placeholder={t("tenant.setup.meta.tokenPlaceholder")}
+                    />
+                    {shownError(tokenError) ? (
+                      <small
+                        id="connection-meta-token-error"
+                        className="field-error"
+                      >
+                        {tokenError}
+                      </small>
+                    ) : null}
+                    <small id="connection-meta-token-help">
+                      {t("tenant.setup.meta.tokenHelp")}
+                    </small>
+                  </label>
+                </div>
+              ) : null}
+            </div>
+          ) : provider === "waha" && result ? (
+            <ConnectPhone
+              id={result.id}
+              mutationHeaders={mutationHeaders}
+              codeShown={setCodeShown}
+              settled={closeGuard.resetDirty}
+              phaseChanged={(next) => {
+                setPhase(next);
+                if (next === "connected") void dashboardChanged();
+              }}
+            />
+          ) : (
+            <div className={styles.link}>
+              <div className={styles.outcome} role="status">
+                <IconTile filled hue="teal" icon="check" />
+                <h3>{t("tenant.setup.ready.metaAccepted")}</h3>
+                {result?.operation ? (
+                  <Status value={result.operation.state ?? "QUEUED"} />
                 ) : null}
               </div>
             </div>
-            {provider === "meta" ? (
-              <div className="meta-credential-grid">
-                <label>
-                  <span id="connection-meta-phone-label">
-                    {t("tenant.setup.meta.phoneId")}{" "}
-                    <small aria-hidden="true">
-                      {t("common.forms.required")}
-                    </small>
-                  </span>
-                  <input
-                    required
-                    inputMode="numeric"
-                    dir="ltr"
-                    autoComplete="off"
-                    maxLength={32}
-                    value={metaPhoneNumberId}
-                    aria-labelledby="connection-meta-phone-label"
-                    aria-invalid={
-                      Boolean(shownError(phoneIdError)) || undefined
-                    }
-                    aria-describedby={
-                      shownError(phoneIdError)
-                        ? "connection-meta-phone-error"
-                        : undefined
-                    }
-                    onChange={(event) =>
-                      setMetaPhoneNumberId(event.target.value.trim())
-                    }
-                    placeholder={t("tenant.setup.meta.phoneIdPlaceholder")}
-                  />
-                  {shownError(phoneIdError) ? (
-                    <small
-                      id="connection-meta-phone-error"
-                      className="field-error"
-                    >
-                      {phoneIdError}
-                    </small>
-                  ) : null}
-                </label>
-                <label>
-                  <span id="connection-meta-waba-label">
-                    {t("tenant.setup.meta.wabaId")}{" "}
-                    <small aria-hidden="true">
-                      {t("common.forms.required")}
-                    </small>
-                  </span>
-                  <input
-                    required
-                    inputMode="numeric"
-                    dir="ltr"
-                    autoComplete="off"
-                    maxLength={32}
-                    value={metaWabaId}
-                    aria-labelledby="connection-meta-waba-label"
-                    aria-invalid={Boolean(shownError(wabaIdError)) || undefined}
-                    aria-describedby={
-                      shownError(wabaIdError)
-                        ? "connection-meta-waba-error"
-                        : undefined
-                    }
-                    onChange={(event) =>
-                      setMetaWabaId(event.target.value.trim())
-                    }
-                    placeholder={t("tenant.setup.meta.wabaIdPlaceholder")}
-                  />
-                  {shownError(wabaIdError) ? (
-                    <small
-                      id="connection-meta-waba-error"
-                      className="field-error"
-                    >
-                      {wabaIdError}
-                    </small>
-                  ) : null}
-                </label>
-                <label className="meta-token-field">
-                  <span id="connection-meta-token-label">
-                    {t("tenant.setup.meta.token")}{" "}
-                    <small aria-hidden="true">
-                      {t("common.forms.required")}
-                    </small>
-                  </span>
-                  <input
-                    required
-                    type="password"
-                    dir="ltr"
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    maxLength={4096}
-                    value={metaAccessToken}
-                    aria-labelledby="connection-meta-token-label"
-                    aria-invalid={Boolean(shownError(tokenError)) || undefined}
-                    aria-describedby={
-                      shownError(tokenError)
-                        ? "connection-meta-token-error connection-meta-token-help"
-                        : "connection-meta-token-help"
-                    }
-                    onChange={(event) => setMetaAccessToken(event.target.value)}
-                    placeholder={t("tenant.setup.meta.tokenPlaceholder")}
-                  />
-                  {shownError(tokenError) ? (
-                    <small
-                      id="connection-meta-token-error"
-                      className="field-error"
-                    >
-                      {tokenError}
-                    </small>
-                  ) : null}
-                  <small id="connection-meta-token-help">
-                    {t("tenant.setup.meta.tokenHelp")}
+          )}
+          {error ? (
+            <div className="disclosure" role="alert">
+              <span className="warning-box" aria-hidden="true">
+                !
+              </span>
+              <div>
+                <b>{t("tenant.setup.errors.title")}</b>
+                <p>{error}</p>
+                {!assetConflict && (
+                  <small>
+                    {t("tenant.setup.errors.retry")}
+                    {provider === "meta"
+                      ? ` ${t("tenant.setup.errors.reenterToken")}`
+                      : ""}
                   </small>
-                </label>
+                )}
               </div>
-            ) : null}
-          </div>
-        ) : provider === "waha" && result ? (
-          <ConnectPhone
-            id={result.id}
-            mutationHeaders={mutationHeaders}
-            settled={closeGuard.resetDirty}
-            phaseChanged={(next) => {
-              setPhase(next);
-              if (next === "connected") void dashboardChanged();
-            }}
-          />
-        ) : (
-          <div className={styles.link}>
-            <div className={styles.outcome} role="status">
-              <IconTile filled hue="teal" icon="check" />
-              <h3>{t("tenant.setup.ready.metaAccepted")}</h3>
-              {result?.operation ? (
-                <Status value={result.operation.state ?? "QUEUED"} />
-              ) : null}
             </div>
-          </div>
-        )}
-        {error ? (
-          <div className="disclosure" role="alert">
-            <span className="warning-box" aria-hidden="true">
-              !
-            </span>
-            <div>
-              <b>{t("tenant.setup.errors.title")}</b>
-              <p>{error}</p>
-              {!assetConflict && (
-                <small>
-                  {t("tenant.setup.errors.retry")}
-                  {provider === "meta"
-                    ? ` ${t("tenant.setup.errors.reenterToken")}`
-                    : ""}
-                </small>
-              )}
-            </div>
-          </div>
-        ) : null}
-        {step === 2 && provider === "meta" && !metaManual ? null : (
-          <div className="modal-actions">
-            {step < 3 && (
+          ) : null}
+          {step === 1 || metaSignIn ? null : (
+            <div className={styles.next}>
               <button
                 type="button"
-                className="button secondary"
+                className={`button ${step === 3 && provider === "waha" && phase !== "connected" && phase !== "help" ? "secondary" : "primary"}`}
                 disabled={creating}
-                onClick={() => {
-                  if (step === 1) {
-                    closeGuard.requestClose();
-                    return;
-                  }
-                  setMetaManual(false);
-                  setShowStepErrors(false);
-                  setError(null);
-                  setStep(1);
-                }}
+                onClick={() =>
+                  step === 2
+                    ? start()
+                    : result
+                      ? created(result.id)
+                      : closeGuard.requestClose()
+                }
               >
                 {t(
-                  step === 1
-                    ? "tenant.setup.actions.cancel"
-                    : "tenant.setup.actions.back",
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              className={`button ${step === 3 && provider === "waha" && phase !== "connected" && phase !== "help" ? "secondary" : "primary"}`}
-              disabled={creating}
-              onClick={() =>
-                step < 3
-                  ? advance()
-                  : result
-                    ? created(result.id)
-                    : closeGuard.requestClose()
-              }
-            >
-              {t(
-                step === 1
-                  ? "tenant.setup.actions.continue"
-                  : step === 2
+                  step === 2
                     ? creating
                       ? "tenant.setup.actions.creating"
                       : "tenant.setup.actions.start"
                     : "tenant.setup.actions.view",
-              )}
-            </button>
-          </div>
-        )}
+                )}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </ModalDialog>
   );

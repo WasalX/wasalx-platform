@@ -160,4 +160,6 @@ export type ConversationListProps = {
   /** Shown above the conversations, for example an unconfirmed new conversation. */
   notice?: ReactNode;
   onOpenTeamAccess?: () => void;
+  /** Opens the search across messages, cases and files. */
+  onSearch: () => void;
 };

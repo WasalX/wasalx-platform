@@ -37,7 +37,7 @@ export async function runAccessUi({m,page,localRoot,request,control,observe,poll
   else{
    await page.getByRole('button',{name:t('tenant.connections.connect'),exact:true}).click();const dialog=page.getByRole('dialog',{name:t('tenant.setup.ariaLabel')});
    await dialog.getByLabel(t('tenant.setup.name.label')).fill('Synthetic existing access '+m.runId);await dialog.getByText(t('tenant.setup.providers.metaTitle'),{exact:true}).click();
-   await dialog.getByRole('button',{name:t('tenant.setup.actions.continue'),exact:true}).click();await dialog.getByRole('radio',{name:t('tenant.metaSignup.addAccess.purpose.ADD_ACCESS'),exact:true}).check();
+   await dialog.getByRole('radio',{name:t('tenant.metaSignup.addAccess.purpose.ADD_ACCESS'),exact:true}).check();
   }
   const section=page.locator('section[aria-labelledby="meta-signup-heading"]');await section.waitFor({state:'visible',timeout:20000});
   const heading=section.getByRole('heading',{name:t(reconnect?'tenant.metaSignup.reconnect.title':'tenant.metaSignup.addAccess.title'),exact:true});await heading.waitFor({state:'visible'});

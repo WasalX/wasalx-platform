@@ -395,7 +395,7 @@ test("Zammad group workspace derives access only from a bounded signed agent ide
   assert.doesNotMatch(source,/SELECT message\.id,message\.external_message_id,message\.external_participant_id/);
   assert.equal((source.match(/THEN 'Message deleted'/gu)??[]).length,3);
   assert.equal((source.match(/WITH accessible_group AS/gu)??[]).length,7);
-  assert.equal((source.match(/\$\{groupWorkspaceAccessSql\(/gu)??[]).length,15);
+  assert.equal((source.match(/\$\{groupWorkspaceAccessSql\(/gu)??[]).length,16);
   assert.equal((source.match(/\$\{GROUP_MESSAGE_IDENTITY_KEY_SQL\}/gu)??[]).length,3);
   const claims=await serviceAuth().verify(authorization,"zammad:groups");
   assert(Number.isSafeInteger(claims.expiresAt));

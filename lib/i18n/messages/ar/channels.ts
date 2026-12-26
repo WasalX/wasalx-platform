@@ -31,6 +31,7 @@ export const arabicChannelsMessages = {
   "channels.noMatch": "لا نتائج",
   "channels.connect.question": "كيف تستخدم هذا الرقم؟",
   "channels.link.title": "اربط هاتفك",
+  "channels.link.enterCode": "أدخل هذا الرمز في واتساب",
   "channels.link.preparing": "جارٍ تجهيز الرمز",
   "channels.link.connecting": "جارٍ الاتصال بواتساب",
   "channels.link.connected": "تم ربط الرقم",

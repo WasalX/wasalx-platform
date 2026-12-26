@@ -7,6 +7,7 @@ import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
+import { registerSearchPageJourneys } from "./search-page.fixture";
 import { registerInboxUrlStateJourneys } from "./inbox-url-state.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
 import {
@@ -483,4 +484,5 @@ registerGroupNoteJourneys("en", role, expectPathFailure);
 registerQuickJumpJourneys("en", role, open);
 registerUrlStateJourneys("en", role, open);
 registerInboxUrlStateJourneys("en", role, open);
+registerSearchPageJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, expectPathFailure);

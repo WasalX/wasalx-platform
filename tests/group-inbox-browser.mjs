@@ -499,7 +499,7 @@ try {
     const source = caseSource(page, t);
     await expect(source.actions).toBeVisible();
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
-    await page.locator('[aria-controls="inbox-search-field"]').click();
+    await page.locator('[aria-controls~="inbox-search-field"]').click();
     await page.locator("#inbox-search-field #inbox-search").fill("Delivery");
     state.sourceDenied = true;
     const sourceDenied = page.waitForResponse(response => response.url().endsWith("/api/inbox")

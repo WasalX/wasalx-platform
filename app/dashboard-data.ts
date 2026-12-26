@@ -32,7 +32,7 @@ export type NavigationTarget = {
   ticket?: string;
   group?: string;
   message?: string;
-  workspace?: "review" | "groups";
+  workspace?: "review" | "groups" | "search";
   review?: string;
   tab?: string;
   bot?: string;

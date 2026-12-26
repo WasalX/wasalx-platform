@@ -54,7 +54,7 @@ async function waitIsolationListRender(page){
  await page.locator('aside').filter({has:page.locator('#inbox-search')}).locator('p[aria-busy="true"]').waitFor({state:'hidden'});
 }
 export async function ensurePortalIsolationListVisible(page){
- const input=page.locator('#inbox-search'),toggle=page.locator('[aria-controls="inbox-search-field"]');await input.waitFor({state:'attached'});
+ const input=page.locator('#inbox-search'),toggle=page.locator('[aria-controls~="inbox-search-field"]');await input.waitFor({state:'attached'});
  if(!await toggle.isVisible())await page.getByRole('button',{name:'Back to inbox',exact:true}).click();
  if(!await input.isVisible())await toggle.click();
  await input.waitFor({state:'visible'});await waitIsolationListRender(page);return input;

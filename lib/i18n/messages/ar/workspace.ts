@@ -5,6 +5,7 @@ import { arabicCaseListMessages } from "./case-list.ts";
 import { arabicTenantMessages } from "./tenant.ts";
 import { arabicShellMessages } from "./shell.ts";
 import { arabicInboxListMessages } from "./inbox-list.ts";
+import { arabicSearchMessages } from "./search.ts";
 import { arabicConversationMessages } from "./conversation.ts";
 import { arabicConversationPiecesMessages } from "./conversation-pieces.ts";
 import { arabicNewConversationMessages } from "./new-conversation.ts";
@@ -46,6 +47,7 @@ export const arabicWorkspaceMessages = {
   ...arabicTenantMessages,
   ...arabicShellMessages,
   ...arabicInboxListMessages,
+  ...arabicSearchMessages,
   ...arabicConversationMessages,
   ...arabicConversationPiecesMessages,
   ...arabicNewConversationMessages,

@@ -832,7 +832,11 @@ export function registerConnectionListJourneys(
     const dialog = page.getByRole("dialog", {
       name: messages["tenant.setup.ariaLabel"],
     });
-    await button("tenant.setup.actions.continue").click();
+    await dialog
+      .getByText(messages["tenant.setup.providers.linkedTitle"], {
+        exact: true,
+      })
+      .click();
     await dialog.getByRole("checkbox").check();
     await button("tenant.setup.actions.start").click();
     await expect(
