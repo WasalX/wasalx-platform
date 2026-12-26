@@ -478,7 +478,7 @@ export function registerTeamActionJourneys(
     await expect(row(names[0]!)).toContainText(t("people.access.readAndReply"));
     await expect(row(names[1]!).locator("dd")).toHaveText(t("teams.readShort"));
     await expect(row(names[2]!)).toHaveCount(0);
-    await panel.getByRole("button", { name: t("tenant.team.member.close"), exact: true }).click();
+    await panel.getByRole("button", { name: t("people.back"), exact: true }).click();
 
     cutOff = true;
     reads.length = 0;
