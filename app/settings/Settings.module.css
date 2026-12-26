@@ -408,7 +408,11 @@
   }
 }
 
-/* A request's title reads as one line. */
+/* A request's title reads as one line, so its line sets the spacing of a long value. */
 .card :global(.privacy-readback) {
   display: inline;
+}
+
+.card :has(> :global(.privacy-readback)) {
+  line-height: var(--wx-line-height-default);
 }
