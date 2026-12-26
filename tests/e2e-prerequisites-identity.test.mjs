@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { boundedCommand } from "./support/bounded-command.mjs";
 
-const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+const identitySpec = fileURLToPath(
+  new URL("./e2e/keycloak-signin.spec.ts", import.meta.url),
+);
 const cli = fileURLToPath(
   new URL("../node_modules/@playwright/test/cli.js", import.meta.url),
 );
@@ -14,19 +17,16 @@ const identityConfig = fileURLToPath(
   new URL("../playwright.identity.config.ts", import.meta.url),
 );
 
-let runCounter = 0;
-
-async function runPlaywright(cwd, args, env) {
-  const outputDir = join(cwd, `playwright-output-${++runCounter}`);
+async function runPlaywright(cwd, config, args, env) {
   return boundedCommand(
     process.execPath,
     [
       cli,
       "test",
       "--config",
-      identityConfig,
+      config,
       "--output",
-      outputDir,
+      join(cwd, "results"),
       "--reporter=json",
       ...args,
     ],
@@ -36,7 +36,7 @@ async function runPlaywright(cwd, args, env) {
         ...process.env,
         PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
         PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
-        // Each run starts Playwright twice (runner and worker); share compiled module code across the runs.
+        // Discovery, execution and workers share bytecode only for this test.
         NODE_COMPILE_CACHE: join(cwd, "node-compile-cache"),
         ...env,
       },
@@ -44,20 +44,88 @@ async function runPlaywright(cwd, args, env) {
   );
 }
 
-async function assertSetupFailure(cwd, args, env, diagnostic) {
-  const result = await runPlaywright(cwd, args, env);
+function specsIn(suite) {
+  return [...suite.specs, ...(suite.suites ?? []).flatMap(specsIn)];
+}
+
+function assertSetupFailures(result, checks) {
   assert.equal(result.code, 1, result.output);
-  assert(result.stdout.includes(diagnostic), result.output);
-  const { stats } = JSON.parse(result.stdout);
-  assert.equal(stats.unexpected, 1, result.output);
+  const { config, errors, stats, suites } = JSON.parse(result.stdout);
+  assert.deepEqual(errors, []);
+  assert.equal(stats.unexpected, checks.length, result.output);
   assert.equal(stats.skipped, 0, result.output);
+  assert.equal(config.projects.length, checks.length);
+
+  const executions = suites
+    .flatMap(specsIn)
+    .flatMap((spec) => spec.tests.map((execution) => ({ spec, execution })));
+  assert.equal(executions.length, checks.length, result.output);
+  const workers = new Set();
+  for (const [index, [title, inputs, diagnostic]] of checks.entries()) {
+    const project = config.projects[index];
+    assert.equal(project.name, String(index));
+    assert.equal(project.retries, 0);
+    assert.deepEqual(project.metadata.inputs, inputs);
+    const matches = executions.filter(
+      ({ execution }) => execution.projectName === project.name,
+    );
+    assert.equal(matches.length, 1, title);
+    const [{ spec, execution }] = matches;
+    assert.equal(resolve(config.rootDir, spec.file), identitySpec);
+    assert.equal(spec.title, title);
+    assert.equal(execution.expectedStatus, "passed");
+    assert.equal(execution.status, "unexpected");
+    assert.equal(execution.results.length, 1);
+    const [attempt] = execution.results;
+    assert.equal(attempt.retry, 0);
+    assert.equal(attempt.status, "failed");
+    assert.equal(attempt.error.message, `Error: ${diagnostic}`);
+    assert(Number.isInteger(attempt.workerIndex) && attempt.workerIndex >= 0);
+    workers.add(attempt.workerIndex);
+  }
+  assert.equal(workers.size, checks.length);
+}
+
+async function runFailures(cwd, checks, env) {
+  const projects = checks.map(([title, inputs], index) => ({
+    name: String(index),
+    metadata: { inputs },
+    title,
+  }));
+  // Register the input hook first. Each project has a separate worker and
+  // runs the real spec's prerequisite hooks before any browser fixture.
+  const entry = "prerequisites.spec.cjs";
+  const config = join(cwd, "playwright.config.cjs");
+  const playwright = createRequire(import.meta.url).resolve("@playwright/test");
+  await writeFile(
+    join(cwd, entry),
+    `
+    const { test } = require(${JSON.stringify(playwright)});
+    test.beforeAll(async ({}, info) => {
+      Object.assign(process.env, info.project.metadata.inputs);
+    });
+    require(${JSON.stringify(identitySpec)});
+  `,
+  );
+  await writeFile(
+    config,
+    `
+    const identity = require(${JSON.stringify(identityConfig)}).default;
+    const projects = ${JSON.stringify(projects)};
+    module.exports = {
+      ...identity, testDir: __dirname, testMatch: "${entry}", workers: 4,
+      projects: projects.map(({ title, ...project }) => ({ ...project, grep: new RegExp(title) })),
+    };
+  `,
+  );
+  return runPlaywright(cwd, config, [], env);
 }
 
 test("identity fixture setup fails during execution while Playwright can list cases without fixtures", async (t) => {
   assert.doesNotMatch(
-    await read("tests/e2e/keycloak-signin.spec.ts"),
+    await readFile(identitySpec, "utf8"),
     /\btest\s*\.\s*skip\s*\(/u,
-    "tests/e2e/keycloak-signin.spec.ts",
+    identitySpec,
   );
 
   const cwd = await mkdtemp(
@@ -80,94 +148,82 @@ test("identity fixture setup fails during execution while Playwright can list ca
     ...loopbackIdentity,
     WASALX_AUTH_TEST_FIXTURES: identityFixtures,
   };
-  const identityCase = [
-    "--grep",
-    "native sign-in remains usable without appearance JavaScript",
-  ];
+  const discovery = await runPlaywright(
+    cwd,
+    identityConfig,
+    ["--list"],
+    identityEnv,
+  );
+  assert.equal(discovery.code, 0, discovery.output);
+  const { errors, suites } = JSON.parse(discovery.stdout);
+  assert.deepEqual(errors, []);
+  assert(
+    suites.some(
+      (suite) =>
+        suite.file === "keycloak-signin.spec.ts" && suite.specs.length > 0,
+    ),
+  );
 
+  const identityCase =
+    "native sign-in remains usable without appearance JavaScript";
   const checks = [
-    async () => {
-      const discovery = await runPlaywright(cwd, ["--list"], identityEnv);
-      assert.equal(discovery.code, 0, discovery.output);
-      const { errors, suites } = JSON.parse(discovery.stdout);
-      assert.deepEqual(errors, []);
-      assert(
-        suites.some(
-          (suite) =>
-            suite.file === "keycloak-signin.spec.ts" && suite.specs.length > 0,
-        ),
-      );
-    },
-    () =>
-      assertSetupFailure(
-        cwd,
-        identityCase,
-        identityEnv,
-        "Missing E2E prerequisite: WASALX_AUTH_TEST_ORIGIN.",
-      ),
-    () =>
-      assertSetupFailure(
-        cwd,
-        identityCase,
-        {
-          ...identityEnv,
-          WASALX_AUTH_TEST_ORIGIN: "https://identity.example.test",
-        },
-        "Invalid E2E prerequisite: WASALX_AUTH_TEST_ORIGIN must be a loopback HTTP(S) origin.",
-      ),
-    () =>
-      assertSetupFailure(
-        cwd,
-        identityCase,
-        { ...identityEnv, WASALX_AUTH_TEST_ORIGIN: "invalid-url" },
-        "Invalid E2E prerequisite: WASALX_AUTH_TEST_ORIGIN must be a loopback HTTP(S) origin.",
-      ),
-    () =>
-      assertSetupFailure(
-        cwd,
-        identityCase,
-        loopbackIdentity,
-        "Missing E2E prerequisite: WASALX_AUTH_TEST_FIXTURES.",
-      ),
-    () =>
-      assertSetupFailure(
-        cwd,
-        [
-          "--grep",
-          "native password recovery delivers one reset link and signs in",
-        ],
-        recoveryEnv,
-        "Missing E2E prerequisite: WASALX_AUTH_TEST_RECOVERY_MAIL.",
-      ),
-    () =>
-      assertSetupFailure(
-        cwd,
-        identityCase,
-        {
-          ...loopbackIdentity,
-          WASALX_AUTH_TEST_FIXTURES: join(
-            cwd,
-            "missing-identity-fixtures.json",
-          ),
-        },
-        "Invalid E2E prerequisite: WASALX_AUTH_TEST_FIXTURES must be a readable file.",
-      ),
-    () =>
-      assertSetupFailure(
-        cwd,
-        ["--grep", "Arabic password reset delivers one link"],
-        {
-          ...recoveryEnv,
-          WASALX_AUTH_TEST_RECOVERY_MAIL: join(cwd, "missing-journal.jsonl"),
-        },
-        "Invalid E2E prerequisite: WASALX_AUTH_TEST_RECOVERY_MAIL must be a readable file.",
-      ),
+    [
+      identityCase,
+      identityEnv,
+      "Missing E2E prerequisite: WASALX_AUTH_TEST_ORIGIN.",
+    ],
+    [
+      identityCase,
+      {
+        ...identityEnv,
+        WASALX_AUTH_TEST_ORIGIN: "https://identity.example.test",
+      },
+      "Invalid E2E prerequisite: WASALX_AUTH_TEST_ORIGIN must be a loopback HTTP(S) origin.",
+    ],
+    [
+      identityCase,
+      { ...identityEnv, WASALX_AUTH_TEST_ORIGIN: "invalid-url" },
+      "Invalid E2E prerequisite: WASALX_AUTH_TEST_ORIGIN must be a loopback HTTP(S) origin.",
+    ],
+    [
+      identityCase,
+      loopbackIdentity,
+      "Missing E2E prerequisite: WASALX_AUTH_TEST_FIXTURES.",
+    ],
+    [
+      "native password recovery delivers one reset link and signs in with the new password",
+      recoveryEnv,
+      "Missing E2E prerequisite: WASALX_AUTH_TEST_RECOVERY_MAIL.",
+    ],
+    [
+      identityCase,
+      {
+        ...loopbackIdentity,
+        WASALX_AUTH_TEST_FIXTURES: join(cwd, "missing-identity-fixtures.json"),
+      },
+      "Invalid E2E prerequisite: WASALX_AUTH_TEST_FIXTURES must be a readable file.",
+    ],
+    [
+      "Arabic password reset delivers one link and accepts the new password",
+      {
+        ...recoveryEnv,
+        WASALX_AUTH_TEST_RECOVERY_MAIL: join(cwd, "missing-journal.jsonl"),
+      },
+      "Invalid E2E prerequisite: WASALX_AUTH_TEST_RECOVERY_MAIL must be a readable file.",
+    ],
   ];
 
-  // At most four Playwright runs at once, each starting as soon as one finishes.
-  let next = 0;
-  const worker = async () => {
-    while (next < checks.length) await checks[next++]();
-  };
-  await Promise.all(Array.from({ length: 4 }, worker));
+  const discovered = suites.flatMap(specsIn);
+  for (const [title] of checks) {
+    assert.equal(
+      discovered.filter(
+        (spec) =>
+          spec.title === title && spec.file === "keycloak-signin.spec.ts",
+      ).length,
+      1,
+      title,
+    );
+  }
+  const result = await runFailures(cwd, checks, identityEnv);
+  assertSetupFailures(result, checks);
 });
