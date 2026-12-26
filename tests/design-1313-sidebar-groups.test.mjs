@@ -176,7 +176,7 @@ test("Connect number CTA moves out of the global topbar into Connections and Ove
 
   assert.equal(
     englishTenantMessages["tenant.connections.connect"],
-    "Connect number",
+    "Connect a number",
   );
   assert.equal(arabicTenantMessages["tenant.connections.connect"], "ربط رقم");
 

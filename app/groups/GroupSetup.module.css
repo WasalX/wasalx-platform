@@ -1,43 +1,4 @@
-/* One group's settings: a dialog by behavior that fills the window like a page, with tabs, plain steps and one save bar. */
-dialog[open]:has(> .setupDrawer.setupDrawer) {
-  background: var(--wx-color-page);
-}
-
-dialog .setupDrawer.setupDrawer.setupDrawer {
-  inline-size: min(80rem, 100%);
-  block-size: 100%;
-  max-block-size: 100%;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: var(--wx-color-page);
-}
-
-.setupDrawer .head {
-  display: flex;
-  align-items: center;
-  gap: var(--wx-space-4);
-  border-block-end: 0;
-  background: transparent;
-  padding: var(--wx-space-4) var(--wx-space-6) var(--wx-space-2);
-}
-
-.head > div:first-child {
-  flex: 1;
-}
-
-.head h2 {
-  margin: 0;
-  font-size: var(--wx-font-size-5);
-  font-weight: var(--wx-weight-semibold);
-}
-
-.head p {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--wx-font-size-3);
-}
-
+/* One group's settings: a record page with tabs, plain steps and one save bar. */
 .power {
   display: flex;
   flex: none;
@@ -48,11 +9,12 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   font-weight: var(--wx-weight-medium);
 }
 
-.setupDrawer .body {
-  padding: 0 var(--wx-space-6) var(--wx-space-6);
+.setupPage .body {
+  padding: 0 var(--wx-space-8) var(--wx-space-8);
+  padding-inline-start: var(--record-inset);
 }
 
-.setupDrawer [hidden] {
+.setupPage [hidden] {
   display: none;
 }
 
@@ -139,7 +101,7 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   flex: 1;
 }
 
-.setupDrawer h3 {
+.setupPage h3 {
   margin: 0;
   color: var(--text);
   font-size: var(--wx-font-size-4);
@@ -167,12 +129,12 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   font-weight: var(--wx-weight-medium);
 }
 
-.setupDrawer :global(.group-config-grid) {
+.setupPage :global(.group-config-grid) {
   align-items: start;
   padding: 0;
 }
 
-.setupDrawer
+.setupPage
   :global(.group-config-grid)
   :is(input:not([type="checkbox"]), select, textarea) {
   border-color: var(--wx-color-border-field);
@@ -181,7 +143,7 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   font-size: var(--wx-font-size-3);
 }
 
-.setupDrawer :global(.group-config-grid) :is(label, label small) {
+.setupPage :global(.group-config-grid) :is(label, label small) {
   font-size: var(--wx-font-size-2);
 }
 
@@ -261,31 +223,31 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   color: var(--text);
 }
 
-.setupDrawer :global(.group-history-access) {
+.setupPage :global(.group-history-access) {
   border: 0;
 }
 
-.setupDrawer :global(.group-history-grants) {
+.setupPage :global(.group-history-grants) {
   margin-block: var(--wx-space-3);
 }
 
-.setupDrawer :global(.group-history-grants) > div {
+.setupPage :global(.group-history-grants) > div {
   display: flex;
   align-items: center;
   gap: var(--wx-space-3);
   padding-inline: 0;
 }
 
-.setupDrawer :global(.group-history-grants) > div > span:not([aria-hidden]) {
+.setupPage :global(.group-history-grants) > div > span:not([aria-hidden]) {
   flex: 1;
 }
 
-.setupDrawer .grantForm {
+.setupPage .grantForm {
   align-items: end;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
 }
 
-.setupDrawer :global(.group-history-status) {
+.setupPage :global(.group-history-status) {
   border: 1px solid var(--border);
   border-radius: var(--wx-radius-panel);
   background: var(--surface);
@@ -418,21 +380,21 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   grid-template-columns: 1fr 1fr;
 }
 
-.setupDrawer .discard {
+.setupPage .discard {
   position: static;
   flex: none;
-  margin: var(--wx-space-3) var(--wx-space-6);
+  margin: var(--wx-space-3) var(--wx-space-8);
 }
 
-.setupDrawer .footer {
+.setupPage .footer {
   margin: 0;
   background: var(--surface);
-  padding-inline: var(--wx-space-6);
+  padding-inline: var(--record-inset) var(--wx-space-8);
 }
 
 .add.add {
   inline-size: min(32.5rem, 100%);
-  padding: var(--wx-space-4) var(--wx-space-6) var(--wx-space-6);
+  padding: var(--wx-space-4) var(--wx-space-8) var(--wx-space-8);
 }
 
 .addHead {
@@ -475,7 +437,7 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
   color: var(--text);
   margin: 0;
   padding-block: 0;
-  padding-inline: calc(var(--wx-space-6) + var(--wx-space-4)) var(--wx-space-3);
+  padding-inline: calc(var(--wx-space-8) + var(--wx-space-4)) var(--wx-space-3);
   font-size: var(--wx-font-size-4);
 }
 
@@ -501,10 +463,6 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
 }
 
 @media (width <= 760px) {
-  dialog:has(> .setupDrawer) {
-    padding: 0;
-  }
-
   .more {
     padding-block: var(--wx-space-1);
   }
@@ -517,27 +475,17 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
     min-block-size: var(--wx-control-height-touch);
   }
 
-  dialog .setupDrawer.setupDrawer.setupDrawer {
-    block-size: 100%;
-    max-block-size: 100%;
-  }
-
-  .setupDrawer .head {
-    gap: var(--wx-space-3);
-    padding: var(--wx-space-3) var(--wx-space-3) var(--wx-space-2);
-  }
-
-  .setupDrawer .body {
+  .setupPage .body {
     padding-inline: var(--wx-space-3);
   }
 
-  .setupDrawer .footer {
+  .setupPage .footer {
     align-items: center;
     flex-direction: row;
     padding-inline: var(--wx-space-3);
   }
 
-  .setupDrawer .discard {
+  .setupPage .discard {
     margin-inline: var(--wx-space-3);
   }
 
@@ -545,11 +493,11 @@ dialog .setupDrawer.setupDrawer.setupDrawer {
     gap: var(--wx-space-3);
   }
 
-  .setupDrawer .grantForm {
+  .setupPage .grantForm {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .setupDrawer
+  .setupPage
     :global(.group-config-grid)
     :is(input:not([type="checkbox"]), select, textarea),
   .tryForm input {

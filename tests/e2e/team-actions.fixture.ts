@@ -1148,7 +1148,7 @@ export function registerTeamActionJourneys(
       expect([revokeLook.color, revokeLook.border, revokeLook.height]).toEqual([revokeLook.danger, "solid", resendLook.height]);
       const coarsePointer = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
       expect(Math.min(revokeLook.width, revokeLook.height)).toBeGreaterThanOrEqual(coarsePointer ? 44 : 24);
-      await invitationActions.getByRole("button", { name: t("tenant.team.invite.close"), exact: true }).click();
+      await invitationActions.getByRole("button", { name: t("people.back"), exact: true }).click();
       await expect(invitationActions).toHaveCount(0);
       // The mark that opens a row mirrors in right-to-left.
       expect(
@@ -1807,7 +1807,7 @@ export function registerTeamActionJourneys(
     await expect(own.locator("#member-role")).toBeDisabled();
     await expect(own.locator("#member-state")).toBeDisabled();
     await expect(own.getByRole("button", { name: t("tenant.team.member.remove"), exact: true })).toBeDisabled();
-    await own.getByRole("button", { name: t("tenant.team.member.close"), exact: true }).click();
+    await own.getByRole("button", { name: t("people.back"), exact: true }).click();
     await expect(own).toHaveCount(0);
     const dialog = await manageMember(page);
     await expect(dialog.getByText(t("people.member.self"), { exact: true })).toHaveCount(0);

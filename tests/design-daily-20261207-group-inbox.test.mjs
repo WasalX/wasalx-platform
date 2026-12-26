@@ -164,7 +164,7 @@ test("Deliveries tab strip applies logical scroll padding and mobile breathing r
 
   const mobileTabsBlock =
     globals.match(
-      /@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u,
+      /@media\(max-width:760px\)\{\.tabs\{[^\n]*\}/u,
     )?.[0] ?? "";
   assert.match(
     mobileTabsBlock,

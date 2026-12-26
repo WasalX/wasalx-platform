@@ -104,6 +104,28 @@
   flex: 0 0 100%;
 }
 
+/* Two fields side by side, each under its label. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  align-items: start;
+  gap: var(--wx-space-4);
+}
+
+.pair > .fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: 0;
+  border: 0;
+  padding: 0;
+  gap: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+}
+
+.pair > .fact select {
+  inline-size: 100%;
+}
+
 .logo {
   display: flex;
   flex-wrap: wrap;
@@ -275,11 +297,6 @@
   white-space: nowrap;
 }
 
-/* A block of its own, so a long value keeps its line spacing inside the row title. */
-.list :global(.privacy-readback) {
-  display: block;
-}
-
 .list > li > div {
   padding-inline: 0;
 }
@@ -389,4 +406,9 @@
   .list > li > div > span:nth-child(2) {
     flex-basis: 50%;
   }
+}
+
+/* A request's title reads as one line. */
+.card :global(.privacy-readback) {
+  display: inline;
 }

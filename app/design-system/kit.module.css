@@ -237,7 +237,12 @@
   padding: var(--wx-space-3) var(--wx-space-4);
 }
 
-.row + .row {
+/* The line between two rows stops short of the card's edges. */
+.row + .row::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: var(--wx-space-2);
   border-block-start: 1px solid var(--border);
 }
 

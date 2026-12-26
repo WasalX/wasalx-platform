@@ -713,7 +713,7 @@ export function registerSliceFourJourneys(
       ).toBeVisible();
       await detail
         .getByRole("button", {
-          name: t("tenant.deliveries.detail.close"),
+          name: t("shell.view.deliveries"),
           exact: true,
         })
         .click();
@@ -860,7 +860,7 @@ export function registerSliceFourJourneys(
         expect(requests).toHaveLength(1);
         await detail
           .getByRole("button", {
-            name: t("tenant.deliveries.detail.close"),
+            name: t("shell.view.deliveries"),
             exact: true,
           })
           .click();
@@ -972,7 +972,7 @@ export function registerSliceFourJourneys(
             exact: true,
           });
           const close = dialog.getByRole("button", {
-            name: t("tenant.deliveries.review.closeItem"),
+            name: t("shell.view.deliveries"),
             exact: true,
           });
           const confirmation = dialog.getByRole("alertdialog", {

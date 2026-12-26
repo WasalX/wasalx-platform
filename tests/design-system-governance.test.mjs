@@ -661,9 +661,10 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
 
-test("drawers share the 16 px inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
-  const [globals, english, arabic] = await Promise.all(["app/globals.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
-  assert.match(globals, /\.group-drawer-head\{flex:0 0 auto;padding:var\(--wx-space-4\);/u, "every drawer header uses the body's 16 px inset");
+test("record pages share one inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
+  const [globals, record, english, arabic] = await Promise.all(["app/globals.css", "app/RecordPage.module.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
+  assert.match(record, /\.head\.head \{[^}]*padding-inline-start: var\(--record-inset\);/u, "every record header uses the shared inset");
+  for (const sheet of ["app/people/People.module.css", "app/Deliveries.module.css", "app/number/number.module.css", "app/groups/GroupSetup.module.css"]) assert.match(await read(sheet), /padding-inline(?:-start)?: var\(--record-inset\)/u, `${sheet}: the record body starts where its header does`);
   assert.match(globals, /\.group-drawer-loading\{[^}]*padding:var\(--wx-space-4\);/u, "a loading drawer body uses the same inset");
   assert.doesNotMatch(english, /:\s*"[^"]*\bsafe (?:issue|summary|evidence|request metadata|review metadata)\b/iu, "English tenant copy says what the operator sees, not the internal safe field");
   assert.doesNotMatch(arabic, /المشكلة الآمنة|ملخص آمن|الأدلة الآمنة|الوصفية الآمنة|المراجعة الآمنة/u, "Arabic tenant copy says what the operator sees, not the internal safe field");
@@ -715,10 +716,9 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   }
   // The named wide exceptions in DESIGN.md (Dialog): the two-pane rule history editor and the privacy record-detail reader.
   for (const name of ["rule-governance-dialog", "privacy-detail-dialog"]) assert.ok(dialogs.delete(`global:${name}`), `.${name} is no longer a dialog; update DESIGN.md and this list together`);
-  // The number page is a page: it fills the window, up to 80rem, and is a dialog only for its address, focus and Escape (DESIGN.md, Number page).
-  assert.ok(dialogs.delete("app/number/number.module.css:numberPage"), "the number page is no longer a dialog; update DESIGN.md and this list together");
-  assert.match(await read("app/number/number.module.css"), /\.numberPage\.numberPage \{[^}]*inline-size: min\(80rem, 100%\);/u, "the number page never passes 80rem or the window");
-  // Backdrops are full-screen layers, and drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
+  // A record page fills the window beside the menu and is a dialog only for its address, focus and Escape (DESIGN.md, Record page).
+  assert.match(await read("app/RecordPage.module.css"), /\.sheet > \* \{[^}]*max-inline-size: calc\(var\(--wx-content-max\) \+ 2 \* var\(--wx-space-8\)\);/u, "a record is never wider than the other pages");
+  // Backdrops are full-screen layers, and the operators' console keeps side sheets with their own width rule, not Dialogs.
   for (const [key, { name }] of dialogs) if (/(?:drawer|backdrop)$/iu.test(name)) dialogs.delete(key);
   for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "app/conversation/NewConversation.module.css:dialog", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
   for (const { name, files } of dialogs.values()) {

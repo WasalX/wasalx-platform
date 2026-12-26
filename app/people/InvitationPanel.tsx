@@ -4,7 +4,8 @@ import { formatInitials } from "../../lib/i18n/format.ts";
 import { Avatar } from "../design-system/kit";
 import { Button } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
-import { InlineConfirmation, ModalDialog } from "../ModalDialog";
+import { InlineConfirmation } from "../ModalDialog";
+import { RecordHead, RecordPage, RecordSheet } from "../RecordPage";
 import { RelativeTime, ScrollRegion, Status } from "../tenant-ui";
 import { accessLabel, type MemberTeam } from "./member-teams.ts";
 import { PanelFeedback } from "./PanelFeedback";
@@ -43,31 +44,23 @@ export function InvitationPanel({
     setResendText("");
   };
   return (
-    <ModalDialog
+    <RecordPage
       aria-labelledby="invitation-panel-title"
-      className="modal-backdrop group-drawer-backdrop"
       close={busy ? () => {} : close}
-      onMouseDown={(event) => {
-        if (!busy && event.target === event.currentTarget) close();
-      }}
+      settings
     >
-      <div className={`modal group-drawer ${styles.drawer}`}>
-        <div className="modal-head group-drawer-head">
-          <div>
+      <RecordSheet>
+        <RecordHead
+          back={t("people.back")}
+          disabled={busy !== null}
+          onBack={close}
+          title={
             <h2 id="invitation-panel-title">{t("people.invitation.title")}</h2>
-          </div>
-          <button
-            aria-label={t("tenant.team.invite.close")}
-            disabled={busy !== null}
-            onClick={close}
-            type="button"
-          >
-            ×
-          </button>
-        </div>
+          }
+        />
         <ScrollRegion
           aria-labelledby="invitation-panel-title"
-          className={styles.drawerBody}
+          className={styles.recordBody}
         >
           <div className={styles.identity}>
             <Avatar
@@ -222,7 +215,7 @@ export function InvitationPanel({
             </div>
           ) : null}
         </ScrollRegion>
-      </div>
-    </ModalDialog>
+      </RecordSheet>
+    </RecordPage>
   );
 }

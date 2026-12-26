@@ -869,7 +869,7 @@ export const englishTenantMessages = {
   "tenant.preview.title": "Read-only sample workspace",
   "tenant.preview.body":
     "You can look around. Nothing here is real and nothing can be changed.",
-  "tenant.connections.connect": "Connect number",
+  "tenant.connections.connect": "Connect a number",
   "tenant.connections.messagingTitle": "WhatsApp numbers",
   "tenant.connections.search": "Search numbers",
   "tenant.connections.filterState": "Filter by status",
@@ -1176,7 +1176,6 @@ export const englishTenantMessages = {
   "tenant.team.invite.fieldErrors.expiryRange":
     "Enter a whole number of days from {min} to {max}.",
   "tenant.team.invite.send": "Send invitation",
-  "tenant.team.member.close": "Close member access",
   "tenant.team.member.removeTitle": "Remove this person?",
   "tenant.team.member.removeBody": "They lose access to this workspace now. Their sign-in and the audit history stay.",
   "tenant.team.member.keep": "Keep access",
@@ -1654,7 +1653,6 @@ export const englishTenantMessages = {
   "tenant.deliveries.review.source.outbound": "Sent out",
   "tenant.deliveries.review.source.unknown": "Not recorded",
   "tenant.deliveries.review.item": "Item to check",
-  "tenant.deliveries.review.closeItem": "Close item",
   "tenant.deliveries.review.loadingEvidence": "Loading…",
   "tenant.deliveries.review.itemUnavailable": "This item is not available",
   "tenant.deliveries.review.readOnly": "You can look but not decide",
@@ -1735,7 +1733,6 @@ export const englishTenantMessages = {
     "It closes without trying again. Rejected content cannot be brought back.",
   "tenant.deliveries.review.confirmDiscard": "Dismiss",
   "tenant.deliveries.detail.title": "Message details",
-  "tenant.deliveries.detail.close": "Close message details",
   "tenant.deliveries.detail.loading": "Loading…",
   "tenant.deliveries.detail.unavailable": "The details are not available",
   "tenant.deliveries.detail.currentState": "Details",
@@ -2055,7 +2052,6 @@ export const englishTenantMessages = {
     "You cannot link WhatsApp now. Number status: {state}.",
   "tenant.connection.authorization.waitForLifecycle":
     "Wait until the current change to this number finishes.",
-  "tenant.connection.closeDetails": "Close number details",
   "tenant.connection.detailsLabel": "Number details",
   "tenant.dialog.discard.title": "Discard unsaved changes?",
   "tenant.dialog.discard.body": "Your changes have not been saved.",
@@ -2382,7 +2378,6 @@ export const englishTenantMessages = {
   "tenant.group.configuration.blockers.webhook":
     "This number does not receive messages now.",
   "tenant.group.configuration.blockers.worker": "The number is still starting.",
-  "tenant.group.configuration.closeLabel": "Close group settings",
   "tenant.group.configuration.context.name": "Name in WasalX",
   "tenant.group.configuration.context.ruleOption":
     "{name} · Version {version} · {state}",

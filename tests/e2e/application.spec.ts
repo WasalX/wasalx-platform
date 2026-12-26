@@ -364,7 +364,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await waitForTenantView(page, "deliveries");
   const deliveryDialog = page.getByRole("dialog", { name: "Message details" });
   await expect(deliveryDialog.getByRole("heading", { name: "Message details" })).toBeVisible();
-  await deliveryDialog.getByRole("button", { name: "Close message details" }).click();
+  await deliveryDialog.getByRole("button", { name: "Messages" }).click();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
   await expect(page).not.toHaveURL(/[?&]delivery=/u);
 

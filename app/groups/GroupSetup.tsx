@@ -10,7 +10,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { InlineConfirmation, ModalDialog } from "../ModalDialog";
+import { InlineConfirmation } from "../ModalDialog";
+import { RecordHead, RecordPage, RecordSheet } from "../RecordPage";
 import { GroupInvite } from "../GroupInvite";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import type { IconName } from "../MarketingIcon";
@@ -89,7 +90,6 @@ export function GroupConfigurationDrawer({
     null,
   );
   const teamFocusPending = useRef(focusTeam);
-  const closeButton = useRef<HTMLButtonElement>(null);
   const [detail, setDetail] = useState<GroupConfigurationDetail | null>(null);
   const [form, setForm] = useState<GroupConfigurationForm | null>(null);
   const [savedForm, setSavedForm] = useState<GroupConfigurationForm | null>(
@@ -268,10 +268,6 @@ export function GroupConfigurationDrawer({
       controller.abort();
     };
   }, [load, loadCatalog, loadHistory]);
-
-  useEffect(() => {
-    closeButton.current?.focus();
-  }, []);
 
   // The rules behind each set, for the tags and for trying a message. Without them the panel still saves.
   useEffect(() => {
@@ -853,40 +849,41 @@ export function GroupConfigurationDrawer({
     null;
 
   return (
-    <ModalDialog
+    <RecordPage
       close={requestClose}
-      className="modal-backdrop group-configuration-backdrop"
       aria-labelledby="group-config-title"
       aria-describedby="group-config-description"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) requestClose();
-      }}
     >
-      <div className={`modal group-drawer ${styles.setupDrawer}`}>
-        <div className={`modal-head group-drawer-head ${styles.head}`}>
-          <div>
-            <h2 id="group-config-title">
-              {detail?.display_name ? (
-                <bdi dir="auto">{detail.display_name}</bdi>
-              ) : (
-                t("tenant.group.configuration.title")
-              )}
-            </h2>
-            <p id="group-config-description">
-              {detail ? (
-                <>
-                  <bdi dir="auto">
-                    {connectionName ?? connectionMethod(detail.provider, t)}
-                  </bdi>
-                  {connectionName
-                    ? ` · ${connectionMethod(detail.provider, t)}`
-                    : null}
-                </>
-              ) : (
-                t("tenant.group.configuration.loadingDescription")
-              )}
-            </p>
-          </div>
+      <RecordSheet className={styles.setupPage}>
+        <RecordHead
+          back={t("shell.place.channels")}
+          onBack={requestClose}
+          title={
+            <>
+              <h2 id="group-config-title">
+                {detail?.display_name ? (
+                  <bdi dir="auto">{detail.display_name}</bdi>
+                ) : (
+                  t("tenant.group.configuration.title")
+                )}
+              </h2>
+              <p id="group-config-description">
+                {detail ? (
+                  <>
+                    <bdi dir="auto">
+                      {connectionName ?? connectionMethod(detail.provider, t)}
+                    </bdi>
+                    {connectionName
+                      ? ` · ${connectionMethod(detail.provider, t)}`
+                      : null}
+                  </>
+                ) : (
+                  t("tenant.group.configuration.loadingDescription")
+                )}
+              </p>
+            </>
+          }
+        >
           {form ? (
             <div className={styles.power}>
               <span aria-hidden="true">
@@ -917,15 +914,7 @@ export function GroupConfigurationDrawer({
               </button>
             </div>
           ) : null}
-          <button
-            ref={closeButton}
-            type="button"
-            onClick={requestClose}
-            aria-label={t("tenant.group.configuration.closeLabel")}
-          >
-            ×
-          </button>
-        </div>
+        </RecordHead>
 
         {loading ? (
           <div
@@ -2175,8 +2164,8 @@ export function GroupConfigurationDrawer({
             </footer>
           </>
         )}
-      </div>
-    </ModalDialog>
+      </RecordSheet>
+    </RecordPage>
   );
 }
 

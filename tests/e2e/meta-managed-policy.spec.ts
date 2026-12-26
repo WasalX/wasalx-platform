@@ -7,6 +7,8 @@ import {expect,test} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
+import {englishShellMessages} from '../../lib/i18n/messages/en/shell';
+import {arabicShellMessages} from '../../lib/i18n/messages/ar/shell';
 import {englishCommonMessages} from '../../lib/i18n/messages/en/common';
 import {arabicCommonMessages} from '../../lib/i18n/messages/ar/common';
 test('approved managed terms record intent without a funding or send-ready claim',async({page},testInfo)=>{
@@ -119,7 +121,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   for(const targetLocale of [locale==='en'?'ar':'en',locale]){
    const currentMessages=targetLocale==='ar'?englishTenantMessages:arabicTenantMessages;
    const details=page.getByRole('dialog',{name:currentMessages['tenant.connection.detailsLabel'],exact:true});
-   await details.getByRole('button',{name:currentMessages['tenant.connection.closeDetails'],exact:true}).click();
+   await details.getByRole('button',{name:(targetLocale==='ar'?englishShellMessages:arabicShellMessages)['shell.place.channels'],exact:true}).click();
    await expect(details).toHaveCount(0);expect(posts).toHaveLength(pendingPosts);
    if(testInfo.project.name==='mobile-390')await gotoSettingsList(page);
    await openAccount(page);await page.locator('.top-locale-switcher button[aria-pressed="false"]').click();

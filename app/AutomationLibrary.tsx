@@ -269,23 +269,18 @@ export function AutomationLibrary({
                 <li className={styles.item} key={item.id}>
                   <span className={styles.name}>
                     <IconTile icon={KINDS[item.kind].icon} />
-                    <span>
-                      <button
-                        className={styles.open}
-                        onClick={() =>
-                          open(item.target.view, {
-                            ...(item.target.tab
-                              ? { tab: item.target.tab }
-                              : {}),
-                            ...(item.target.id ? { id: item.target.id } : {}),
-                          })
-                        }
-                        type="button"
-                      >
-                        <bdi>{item.title}</bdi>
-                      </button>
-                      <small>{item.line}</small>
-                    </span>
+                    <button
+                      className={styles.open}
+                      onClick={() =>
+                        open(item.target.view, {
+                          ...(item.target.tab ? { tab: item.target.tab } : {}),
+                          ...(item.target.id ? { id: item.target.id } : {}),
+                        })
+                      }
+                      type="button"
+                    >
+                      <bdi>{item.title}</bdi>
+                    </button>
                   </span>
                   <span>
                     <Tag
