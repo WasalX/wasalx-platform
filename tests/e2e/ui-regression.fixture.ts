@@ -166,7 +166,15 @@ export async function verifyPortalForcedColors(
   await page
     .getByRole("button", { name: "Connect a number", exact: true })
     .click();
+  // Connecting a number covers the whole page, so it has no edge to draw; its way back still shows focus.
   const dialog = page.getByRole("dialog");
+  const back = dialog.getByRole("button", { name: "Channels", exact: true });
+  expect(await keyboardFocus(back)).toBe(colors.Highlight);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await open(page, "team");
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   const surface = dialog.locator(":scope > .modal");
   await expect(surface).toHaveCSS("border-top-color", colors.CanvasText);
   await expect(surface).toHaveCSS("border-top-style", "solid");
