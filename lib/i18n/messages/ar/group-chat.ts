@@ -9,6 +9,7 @@ export const arabicGroupChatMessages = {
   "groupChat.detailsClose": "إغلاق التفاصيل",
   "groupChat.owner": "المسؤول",
   "groupChat.note": "ملاحظة",
+  "groupChat.saved": "تم الحفظ",
   "groupChat.team": "الفريق",
   "groupChat.number": "عبر",
   "groupChat.cases": "حالات هذه المجموعة",

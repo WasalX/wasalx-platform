@@ -2,15 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDateTime } from "../lib/i18n/format.ts";
-import {
-  parseConversationPage,
-  type ConversationPage,
-} from "../lib/conversations-contract.ts";
+import { parseConversationPage } from "../lib/conversations-contract.ts";
 import type { ReportSummary, WaitingSummary } from "../lib/reports-contract";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { useVisibleRefresh } from "./use-visible-refresh";
-
-const MINE_SHOWN = 5;
 
 /** Reports read many messages, so they refresh less often than the waiting list. */
 const REPORT_MILLISECONDS = 5 * 60_000;
@@ -21,8 +16,8 @@ export type HomeNumbers = {
   waiting: WaitingSummary | null;
   today: ReportSummary["totals"] | null;
   week: ReportSummary["totals"] | null;
-  /** The first open conversations of the person, for people who do not oversee others. */
-  mine: ConversationPage | null;
+  /** How many open conversations the person holds, for people who do not oversee others. */
+  mine: number | null;
 };
 
 /** The calendar day (YYYY-MM-DD) in a time zone, some days ago. */
@@ -100,13 +95,13 @@ export function useHomeNumbers(
         ? null
         : execute<unknown>(
             "CONVERSATION_LIST",
-            { view: "mine", limit: MINE_SHOWN },
+            { view: "mine", limit: 1 },
             signal,
           )
-            .then(parseConversationPage)
-            // Without this list Home leaves it out.
+            .then((page) => parseConversationPage(page).counts.mine)
+            // Without this count Home leaves it out.
             .catch(() => null);
-      // Both lists appear together, so neither pushes the other down.
+      // Both numbers appear together, so neither moves the other.
       const waiting = async () => {
         try {
           const summary = await execute<WaitingSummary>(
@@ -114,7 +109,7 @@ export function useHomeNumbers(
             {},
             signal,
           );
-          const page = await mine;
+          const held = await mine;
           if (!Array.isArray(summary?.teams) || !Array.isArray(summary.longest))
             throw new Error("Invalid waiting summary");
           if (!signal?.aborted)
@@ -122,16 +117,16 @@ export function useHomeNumbers(
               ...current,
               state: "ready",
               waiting: summary,
-              mine: page,
+              mine: held,
             }));
         } catch (problem) {
-          const page = await mine;
+          const held = await mine;
           if (!signal?.aborted)
             setNumbers((current) => ({
               ...current,
               state: refused(problem) ? "none" : "failed",
               waiting: null,
-              mine: page,
+              mine: held,
             }));
         }
       };

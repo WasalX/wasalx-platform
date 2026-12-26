@@ -102,7 +102,9 @@ if (role === "tenant_owner") {
   });
 }
 
-registerGroupDetailsJourneys("ar", role, open);
+registerGroupDetailsJourneys("ar", role, open, (page, url) =>
+  expectBackendUrlError(page, url, 409),
+);
 registerGroupInviteJourneys("ar", role, open);
 registerGroupNoteJourneys("ar", role, expectBackendError);
 registerQuickJumpJourneys("ar", role, open);

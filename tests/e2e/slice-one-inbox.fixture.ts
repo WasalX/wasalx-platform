@@ -192,8 +192,8 @@ async function installInbox(
         },
       });
     if (operation === "CONVERSATION_LIST") {
-      // An agent's Home lists the person's own conversations.
-      if (input.view === "mine" && input.limit === 5) return route.fallback();
+      // An agent's Home counts the person's own conversations.
+      if (input.view === "mine" && input.limit === 1) return route.fallback();
       expect(input.view).toBe("all");
       if (input.cursor) {
         pages.push(input.cursor);

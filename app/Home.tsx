@@ -92,7 +92,7 @@ export function HomeScreen({
   // People who answer but do not oversee others see their next conversations instead of the teams.
   const agent = canReadCases && !canReadReview;
   const supervisor = canReadCases && canReadReview && !canManageTeam;
-  const { mine, waiting } = numbers;
+  const { waiting } = numbers;
   // Lists come in above the problems for these people, so the problems wait for them.
   const settling = (agent || supervisor) && numbers.state === "loading";
   const idle =
@@ -136,7 +136,9 @@ export function HomeScreen({
           onConnect={setup}
         />
       ) : null}
-      {quiet ? null : waiting ? (
+      {quiet ? null : waiting && agent ? (
+        <AgentFigures mine={numbers.mine} waiting={waiting} />
+      ) : waiting ? (
         <Figures numbers={numbers} supervisor={supervisor} waiting={waiting} />
       ) : numbers.state === "loading" ? (
         <div className={styles.loading} role="status">
@@ -192,15 +194,6 @@ export function HomeScreen({
           navigate={navigate}
           rows={waiting.longest}
           title={t("home.next")}
-        />
-      ) : null}
-      {agent && mine ? (
-        <Conversations
-          empty={t("home.mineNothing")}
-          navigate={navigate}
-          rows={mine.items}
-          title={t("home.mine")}
-          total={mine.counts.mine}
         />
       ) : null}
       {unassigned}
@@ -285,6 +278,36 @@ function figure(text: string) {
         {/\p{N}/u.test(part) ? part : <small>{part.trim()}</small>}
       </Fragment>
     ));
+}
+
+/** What waits for a person who answers, what they hold and what their teams answered today. */
+function AgentFigures({
+  mine,
+  waiting: { totals },
+}: {
+  mine: number | null;
+  waiting: WaitingSummary;
+}) {
+  const { t, locale } = useI18n();
+  const tiles: Tile[] = [
+    {
+      id: "waiting",
+      label: t("home.waitingForYou"),
+      value: formatNumber(totals.waiting, locale),
+    },
+    {
+      id: "answered",
+      label: t("home.answered"),
+      value: formatNumber(totals.answered_today, locale),
+    },
+  ];
+  if (mine !== null)
+    tiles.splice(1, 0, {
+      id: "mine",
+      label: t("home.mine"),
+      value: formatNumber(mine, locale),
+    });
+  return <Tiles tiles={tiles} />;
 }
 
 function Figures({
@@ -580,19 +603,15 @@ type ConversationRow = Pick<
 function Conversations({
   action,
   assign = false,
-  empty,
   navigate,
   rows,
   title,
-  total = rows.length,
 }: {
   action?: ReactNode;
   assign?: boolean;
-  empty?: string;
   navigate: Navigate;
   rows: ConversationRow[];
   title: string;
-  total?: number;
 }) {
   const { t, locale } = useI18n();
   const now = useRelativeClock();
@@ -665,9 +684,8 @@ function Conversations({
           );
         })
       ) : (
-        <EmptyNote icon="check" title={empty ?? t("home.nextNothing")} />
+        <EmptyNote icon="check" title={t("home.nextNothing")} />
       )}
-      <Shown count={rows.length} total={total} />
     </Card>
   );
 }

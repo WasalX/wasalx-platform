@@ -31,6 +31,7 @@ const row: Conversation = {
   connection_name: "Synthetic line",
   delivery_failed: false,
 };
+export const groupPath = `**/api/group-workspace/groups/${groupId}`;
 const details = {
   owner: "Synthetic Owner",
   tags: ["VIP", "شريك"],
@@ -77,6 +78,7 @@ export function registerGroupDetailsJourneys(
   locale: Locale,
   role: string,
   open: (page: Page, view: string) => Promise<void>,
+  expectConflict: (page: Page, url: string) => void,
 ) {
   // Owners and admins hold the same group permission; the admin shards have room.
   if (role !== "tenant_admin") return;
@@ -141,9 +143,7 @@ export function registerGroupDetailsJourneys(
       await expect(note).toHaveValue(details.note);
     });
 
-    test("are shown to people who read the group in the Inbox", async ({
-      page,
-    }) => {
+    const openPanel = async (page: Page) => {
       await page.goto(`/app?view=inbox&group=${groupId}`);
       await expect(page.locator("html")).toHaveAttribute(
         "dir",
@@ -163,12 +163,99 @@ export function registerGroupDetailsJourneys(
           })
           .filter({ visible: true })
           .click();
+      return panel;
+    };
+
+    test("are shown to people who read the group in the Inbox", async ({
+      page,
+    }) => {
+      // Without the right to change groups the server leaves these answers out.
+      await page.route(groupPath, (route) =>
+        route.fulfill({ json: { id: groupId } }),
+      );
+      const panel = await openPanel(page);
       await expect(
         panel.getByText(details.owner, { exact: true }),
       ).toBeVisible();
       for (const tag of details.tags)
         await expect(panel.getByText(tag, { exact: true })).toBeVisible();
       await expect(panel.getByText(details.note)).toBeVisible();
+      await expect(panel.getByRole("textbox")).toHaveCount(0);
+    });
+
+    test("are changed in the Inbox and keep what a colleague saved", async ({
+      page,
+    }) => {
+      let colleague = false;
+      const sent: Record<string, unknown>[] = [];
+      let kept = {
+        version: 1,
+        owner: null as { id: string; name: string } | null,
+        tags: details.tags,
+        note: details.note,
+      };
+      await page.route(groupPath, (route) =>
+        route.fulfill({ json: { id: groupId, details: kept } }),
+      );
+      await page.route(`${groupPath}/details`, (route) => {
+        const body = route.request().postDataJSON() as {
+          ownerUserId: string | null;
+          tags: string[];
+          note: string;
+          expectedVersion: number;
+        };
+        sent.push(body);
+        if (colleague) kept = { ...kept, version: 9, tags: ["VIP"] };
+        colleague = false;
+        if (body.expectedVersion !== kept.version) {
+          expectConflict(page, route.request().url());
+          return route.fulfill({ status: 409, json: { error: "Changed" } });
+        }
+        kept = {
+          version: kept.version + 1,
+          owner: body.ownerUserId
+            ? { id: body.ownerUserId, name: "Omar Haddad" }
+            : null,
+          tags: body.tags,
+          note: body.note,
+        };
+        return route.fulfill({ json: kept });
+      });
+      const panel = await openPanel(page);
+      const owner = panel.getByLabel(t("groupChat.owner"));
+      const note = panel.getByRole("textbox", {
+        name: t("groupSetup.about.note"),
+      });
+      await expect(note).toHaveValue(details.note);
+
+      // Omar Haddad is the person who is signed in.
+      await owner.selectOption({ label: t("details.you") });
+      await expect.poll(() => kept.version).toBe(2);
+      await expect(owner.locator("option:checked")).toHaveText(
+        t("details.you"),
+      );
+
+      await panel
+        .getByRole("button", { name: t("details.editTags"), exact: true })
+        .click();
+      await panel.getByRole("checkbox", { name: "Late" }).check();
+      await expect.poll(() => kept.tags).toEqual([...details.tags, "Late"]);
+
+      // A colleague saves the tags first: the note waits for a look, and both stay.
+      colleague = true;
+      await note.fill("Closed on Friday");
+      await note.press("Escape");
+      await expect(panel.getByRole("alert")).toContainText(
+        t("groupSetup.about.changed"),
+      );
+      await expect(note).toHaveValue("Closed on Friday");
+      await panel
+        .getByRole("button", { name: t("common.actions.save"), exact: true })
+        .click();
+      await expect.poll(() => kept.note).toBe("Closed on Friday");
+      expect(kept.tags).toEqual(["VIP"]);
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+      expect(sent.map((body) => body.expectedVersion)).toEqual([1, 2, 3, 9]);
     });
   });
 }

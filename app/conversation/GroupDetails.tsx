@@ -1,24 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatInitials, formatNumber } from "../../lib/i18n/format";
-import { Avatar, hueFor, IconButton, Tag } from "../design-system/kit";
+import { Avatar, IconButton, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { ModalDialog } from "../ModalDialog";
-import type { Group, GroupParticipant, GroupTicket } from "./group-types";
-import type { WorkspaceExecutor } from "../settings/workspace-executor";
+import type { GroupParticipant, GroupTicket } from "./group-types";
+import { GroupSummary, type GroupSummaryProps } from "./GroupSummary";
 import { useCaseState } from "./use-case-state";
 import styles from "./GroupDetails.module.css";
 
 const PEOPLE_SHOWN = 6;
 
-export type GroupDetailsProps = {
-  name: string;
-  /** Number that carries the group and the team that follows it; left out when unknown. */
-  number: string | null;
-  team: string | null;
-  /** Owner, tags and note; left out when the server does not keep them. */
-  about?: Group["details"];
+export type GroupDetailsProps = Omit<GroupSummaryProps, "lead"> & {
   /** Null while the list is loading, "failed" when it could not be loaded. */
   people: readonly GroupParticipant[] | "failed" | null;
   peopleCount: number | null;
@@ -26,7 +20,6 @@ export type GroupDetailsProps = {
   moreCases: boolean;
   busy: boolean;
   canWrite: boolean;
-  execute: WorkspaceExecutor;
   recoveryScope: string;
   onCaseChanged: () => void;
   /** Desktop shows a column; smaller screens open it over the chat. */
@@ -75,6 +68,8 @@ export function GroupDetails(props: GroupDetailsProps) {
 }
 
 function DetailsBody({
+  groupId,
+  edit,
   name,
   number,
   team,
@@ -113,55 +108,30 @@ function DetailsBody({
   const shown = allPeople ? known : known.slice(0, PEOPLE_SHOWN);
   return (
     <div className={styles.body}>
-      <div className={styles.identity}>
-        <Avatar
-          badge="people"
-          initials={formatInitials(name, locale)}
-          name={name}
-          size="large"
-        />
-        <h3>
-          <bdi dir="auto">{name}</bdi>
-        </h3>
-        {open.length || about?.tags.length ? (
-          <div className={styles.tags}>
-            {open.length ? (
-              <Tag icon="cases" hue="sky">
-                {t(
-                  open.length === 1 && !moreCases
-                    ? "groupChat.openCases.one"
-                    : "groupChat.openCases",
-                  {
-                    count: `${formatNumber(open.length, locale)}${moreCases ? "+" : ""}`,
-                  },
-                )}
-              </Tag>
-            ) : null}
-            {about?.tags.map((tag) => (
-              <Tag hue={hueFor(tag)} key={tag}>
-                {tag}
-              </Tag>
-            ))}
-          </div>
-        ) : null}
-      </div>
-      {team || number || about?.owner ? (
-        <dl className={styles.facts}>
-          {about?.owner ? (
-            <Fact label={t("groupChat.owner")}>{about.owner}</Fact>
-          ) : null}
-          {team ? <Fact label={t("groupChat.team")}>{team}</Fact> : null}
-          {number ? <Fact label={t("groupChat.number")}>{number}</Fact> : null}
-        </dl>
-      ) : null}
-      {about?.note ? (
-        <section className={styles.section}>
-          <h3>{t("groupChat.note")}</h3>
-          <p className={styles.note} dir="auto">
-            {about.note}
-          </p>
-        </section>
-      ) : null}
+      <GroupSummary
+        about={about}
+        edit={edit}
+        execute={execute}
+        groupId={groupId}
+        key={groupId}
+        lead={
+          open.length ? (
+            <Tag icon="cases" hue="sky">
+              {t(
+                open.length === 1 && !moreCases
+                  ? "groupChat.openCases.one"
+                  : "groupChat.openCases",
+                {
+                  count: `${formatNumber(open.length, locale)}${moreCases ? "+" : ""}`,
+                },
+              )}
+            </Tag>
+          ) : null
+        }
+        name={name}
+        number={number}
+        team={team}
+      />
       <section className={`${styles.section} wx-group-related`}>
         <h3>{t("groupChat.cases")}</h3>
         {caseState.notice ? (
@@ -317,17 +287,6 @@ function DetailsBody({
           {t("groupChat.setUp")}
         </button>
       ) : null}
-    </div>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>
-        <bdi dir="auto">{children}</bdi>
-      </dd>
     </div>
   );
 }

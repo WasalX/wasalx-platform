@@ -11,6 +11,7 @@ import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import { apiError } from "../tenant-ui";
 import {
   groupAboutForm,
+  laterGroupAbout,
   mergeGroupAbout,
   sameGroupAbout,
   type GroupAboutDetails,
@@ -18,13 +19,15 @@ import {
 } from "./group-about";
 import styles from "./GroupSetup.module.css";
 
-const NOTE_LIMIT = 500;
+export const NOTE_LIMIT = 500;
+type GroupOwner = { id: string; name: string; self?: boolean };
 type Saved = { details: GroupAboutDetails; form: GroupAboutForm };
 
 /** The owner, tags and note of one group. Null details mean that this server does not keep them. */
 export function useGroupAbout(
   groupId: string,
   mutationHeaders: Record<string, string>,
+  onSaved?: (details: GroupAboutDetails) => void,
 ) {
   const { t } = useI18n();
   const [saved, setSaved] = useState<Saved | null>(null);
@@ -78,14 +81,24 @@ export function useGroupAbout(
         };
         const theirs = groupAboutForm(details);
         setSaved({ details, form: theirs });
-        setChanges(mergeGroupAbout(saved.form, form, theirs));
-        throw operatorLocalFailure(t("groupSetup.about.changed"));
+        const { form: before } = saved;
+        const left = mergeGroupAbout(before, form, theirs);
+        setChanges((current) =>
+          mergeGroupAbout(before, { ...before, ...current }, theirs),
+        );
+        onSaved?.(details);
+        if (!sameGroupAbout(theirs, { ...theirs, ...left }))
+          throw operatorLocalFailure(t("groupSetup.about.changed"));
+        setDone(true);
+        return true;
       }
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const details = (await response.json()) as GroupAboutDetails;
       setSaved({ details, form: groupAboutForm(details) });
-      setChanges({});
+      // What was changed while this was on its way still has to be saved.
+      setChanges((current) => laterGroupAbout(form, current));
       setDone(true);
+      onSaved?.(details);
       return true;
     } catch (failure) {
       setError(operatorFailureMessage(failure, t("groupSetup.about.failed")));
@@ -107,17 +120,11 @@ export function useGroupAbout(
   };
 }
 
-export function GroupAboutFields({
-  about,
-  canEdit,
-  execute,
-}: {
-  about: ReturnType<typeof useGroupAbout>;
-  canEdit: boolean;
-  execute: WorkspaceExecutor;
-}) {
-  const { t } = useI18n();
-  const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
+/** Who can own a group: the active people, and the present owner even after they left. */
+export function useGroupOwners(
+  owner: GroupAboutDetails["owner"],
+): GroupOwner[] {
+  const [members, setMembers] = useState<GroupOwner[]>([]);
   useEffect(() => {
     const controller = new AbortController();
     void fetch("/api/team", { cache: "no-store", signal: controller.signal })
@@ -133,18 +140,31 @@ export function GroupAboutFields({
             .map((member) => ({
               id: String(member.user_id),
               name: String(member.display_name),
+              self: member.is_current_user === true,
             })),
         );
       })
       .catch(() => undefined);
     return () => controller.abort();
   }, []);
+  return owner && !members.some((member) => member.id === owner.id)
+    ? [owner, ...members]
+    : members;
+}
+
+export function GroupAboutFields({
+  about,
+  canEdit,
+  execute,
+}: {
+  about: ReturnType<typeof useGroupAbout>;
+  canEdit: boolean;
+  execute: WorkspaceExecutor;
+}) {
+  const { t } = useI18n();
   const { form, owner, update } = about;
+  const people = useGroupOwners(owner);
   if (!form) return null;
-  const people =
-    owner && !members.some((member) => member.id === owner.id)
-      ? [owner, ...members]
-      : members;
   return (
     <>
       <div className="group-config-grid">

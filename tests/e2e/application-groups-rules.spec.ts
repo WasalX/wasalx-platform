@@ -478,7 +478,9 @@ if (role === "tenant_admin") test(
   },
 );
 
-registerGroupDetailsJourneys("en", role, open);
+registerGroupDetailsJourneys("en", role, open, (page, url) =>
+  expectPathFailure(page, new URL(url).pathname),
+);
 registerGroupInviteJourneys("en", role, open);
 registerGroupNoteJourneys("en", role, expectPathFailure);
 registerQuickJumpJourneys("en", role, open);

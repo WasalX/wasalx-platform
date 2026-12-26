@@ -107,31 +107,6 @@ const people = [
   { id: "7", name: "Amal Rahman", open: 7, available: true },
   { id: "8", name: "Layla Ahmed", open: 0, available: false },
 ];
-const conversation = (overrides) => ({
-  kind: "private",
-  id: "11",
-  ticket_number: "10411",
-  title: "Order",
-  name: "Reem Adel",
-  preview: null,
-  last_sender: "customer",
-  last_at: ago(4),
-  waiting_since: ago(4),
-  unread: 1,
-  state: "open",
-  closed: false,
-  team: "Billing",
-  team_id: "3",
-  owner: "Sara",
-  owner_id: "5",
-  mine: true,
-  bot: false,
-  tags: [],
-  connection_id: null,
-  connection_name: null,
-  delivery_failed: false,
-  ...overrides,
-});
 const outage = data({
   connections: [
     working,
@@ -251,12 +226,15 @@ test("each role sees the live numbers it may read", () => {
   const agent = text(
     home("agent", { numbers: { ...live, today: null, week: null } }),
   );
-  assert.match(agent, /Answered today 18 Waiting now/u);
+  assert.match(agent, /Waiting for you 3 Answered today 18 Next/u);
   assert.match(
     agent,
     /Next Open Inbox .*Partners.*22 min.*Huda Nasser.*9 min/u,
   );
-  assert.doesNotMatch(agent, /Teams now|of 21|first reply/u);
+  assert.doesNotMatch(
+    agent,
+    /Teams now|of 21|first reply|Longest wait|Your open cases/u,
+  );
   const auditor = text(
     home("auditor", {
       data: data({
@@ -328,39 +306,16 @@ test("a supervisor sees who can take a conversation, and the teams while the hel
   assert.match(text(home("supervisor", { numbers: live })), /Teams now/u);
 });
 
-test("an agent sees the first of the conversations that are theirs", () => {
-  const mine = {
-    items: [
-      conversation({}),
-      conversation({
-        kind: "group",
-        id: uuid(20),
-        ticket_number: null,
-        name: "Partners",
-        waiting_since: null,
-      }),
-    ],
-    next_cursor: "x",
-    counts: { waiting: 1, mine: 7, all: 9 },
-  };
-  const page = text(home("agent", { numbers: { ...live, mine } }));
+test("an agent sees what waits, what is theirs and what was answered", () => {
+  const page = (mine, locale) =>
+    text(home("agent", { numbers: { ...live, mine } }, locale));
   assert.match(
-    page,
-    /Your open cases .*Reem Adel Billing · #10411 4 min .*Partners Billing 2 of 7 shown/u,
+    page(7),
+    /Waiting for you 3 Your open cases 7 Answered today 18 Next/u,
   );
-  assert.match(
-    text(home("agent", { numbers: { ...live, mine } }, "ar")),
-    /حالاتك المفتوحة .*Reem Adel .*٤ د .*المعروض ٢ من ٧/u,
-  );
-  const empty = { ...mine, items: [], counts: { ...mine.counts, mine: 0 } };
-  assert.match(
-    text(home("agent", { numbers: { ...live, mine: empty } })),
-    /Your open cases No open cases/u,
-  );
-  assert.doesNotMatch(
-    text(home("agent", { numbers: live })),
-    /Your open cases/u,
-  );
+  assert.match(page(7, "ar"), /بانتظارك ٣ حالاتك المفتوحة ٧ /u);
+  assert.match(page(0), /Your open cases 0 /u);
+  assert.doesNotMatch(page(null), /Your open cases/u);
 });
 
 test("nothing that a later list would push down shows while the numbers load", () => {
