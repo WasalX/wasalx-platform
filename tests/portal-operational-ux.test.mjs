@@ -686,7 +686,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /rememberBoundaryTheme\(\s*"tenant"\s*,\s*choice\s*,?\s*\)/u, "an explicit theme is stored");
   assert.match(app, /setItem\("wasalx\.theme", choice\)/u, "following the device is stored too");
   assert.match(app, /className="button primary icon-action connect-number-action"[\s\S]*aria-label=\{t\("tenant\.connections\.connect"\)\}/u);
-  assertDictionaryCopy(messages, "tenant.connections.connect", "Connect number");
+  assertDictionaryCopy(messages, "tenant.connections.connect", "Connect a number");
   assert.match(app, /const isDuplicateIdentityRejection/u);
   assert.match(app, /titleKey: "tenant\.connection\.guidance\.duplicateRemoved\.title"/u);
   assert.match(app, /bodyKey: "tenant\.connection\.guidance\.duplicateRemoved\.body"/u);
@@ -718,7 +718,8 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   ]);
   assert.equal((app.match(/<dialog\b/gu) ?? []).length, 0, "tenant surfaces must delegate native dialog behavior");
   assert.equal((modal.match(/<dialog\b/gu) ?? []).length, 1, "only ModalDialog may render a native dialog");
-  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 34, "every tenant dialog surface must use ModalDialog");
+  assert.equal((app.match(/<(?:ModalDialog|RecordPage)\b/gu) ?? []).length, 34, "every tenant dialog surface must use ModalDialog, directly or as a record page");
+  assert.match(await read("app/RecordPage.tsx"), /<ModalDialog\s+\{\.\.\.props\}/u);
   for (const accessibleName of [
     'aria-labelledby="invite-member-title"',
     'aria-labelledby="rule-order-title"',
@@ -765,8 +766,8 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   assert.match(app, /<InlineConfirmation/gu);
   assert.match(css, /\.modal-backdrop\{[^}]*border:0;[^}]*background:transparent/u);
   assert.match(css, /\.modal-backdrop:not\(\[open\]\)\{display:none\}/u);
-  assert.match(app, /className="modal-backdrop group-configuration-backdrop"/u);
-  assert.match(css, /\.group-configuration-backdrop \.group-drawer\{[^}]*width:min\(920px,100%\);height:min\(90dvh,960px\);max-height:90dvh/u);
+  assert.match(await read("app/groups/GroupSetup.tsx"), /<RecordPage\s+close=\{requestClose\}/u);
+  assert.match(await read("app/RecordPage.module.css"), /\.frame[^{]*\[open\] \{[^}]*padding-inline-start: var\(--record-start\);[^}]*background: transparent;/u, "a record page leaves the menu in view");
   assert.match(css, /\.modal-backdrop::backdrop\{[^}]*background:var\(--overlay\)/u);
   assert.match(tokens, /--wx-color-overlay: rgb\(0 0 0 \/ 60%\)/u);
   assert.match(css, /\.theme-dark \.modal\{border-color:var\(--border-strong\)\}/u);
@@ -800,7 +801,7 @@ test("dense operational tables are contained inside their own mobile scrollers",
   assert.match(frame, /\n\.content \{[^}]*min-inline-size: 0;[^}]*overflow-x: clip;/u);
   assert.match(frame, /\n\.content > \* \{\s*min-inline-size: 0;\s*max-inline-size: 100%;/u);
   assert.match(css, /\.panel\{min-width:0;max-width:100%[;}]/u);
-  assert.match(css, /\.table-scroll\{position:relative;width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain\}/u);
+  assert.match(css, /\.table-scroll\{position:relative;width:100%;min-width:0;max-width:100%;padding-inline:var\(--wx-space-2\);overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain\}/u);
   assert.match(css, /\.table-scroll:focus-visible\{/u);
   assert.match(css, /\.table-scroll-cue\{/u);
 });
@@ -891,7 +892,7 @@ test("shared shell stays truthful, bounded, and operable on mobile", async () =>
   assert.match(css, /\.operational-drawer-body>\*\{flex-shrink:0\}/u);
   assert.match(await read("app/Shell.module.css"), /\.tabs a\s*\{[^}]*white-space:\s*nowrap/u);
   assert.match(css, /\.modal-backdrop\[open\]\{display:grid;place-items:safe center\}/u);
-  assert.match(css, /\.group-drawer\{[^}]*width:min\(720px,100%\);height:100%;max-height:100%/u);
+  assert.match(await read("app/RecordPage.module.css"), /\.sheet[^{]* \{[^}]*inline-size: 100%;[^}]*block-size: 100%;[^}]*max-block-size: 100%;/u);
   assert.match(css, /\.routing-combobox-options\{position:relative/u);
 });
 

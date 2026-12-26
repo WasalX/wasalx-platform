@@ -183,6 +183,7 @@
   box-sizing: border-box;
   max-inline-size: calc(var(--wx-content-max) + 2 * var(--wx-space-8));
   padding: var(--wx-space-8);
+  padding-inline-start: calc(var(--wx-space-8) + var(--wx-space-3));
 }
 
 .page {
@@ -333,7 +334,7 @@
     "nav heading" auto
     "nav content" 1fr / min(13.5rem, 28%) minmax(0, 1fr);
   align-items: start;
-  column-gap: var(--wx-space-8);
+  column-gap: var(--wx-space-12);
   padding-inline-start: var(--wx-space-2);
 }
 

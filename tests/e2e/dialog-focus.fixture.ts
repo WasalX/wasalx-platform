@@ -65,7 +65,7 @@ export function registerDialogFocusJourneys(
     ).toBeVisible();
     await dialog
       .getByRole("button", {
-        name: t("tenant.connection.closeDetails"),
+        name: t("shell.place.channels"),
         exact: true,
       })
       .click();
@@ -108,7 +108,7 @@ export function registerDialogFocusJourneys(
     await expect(dialog.getByRole("alert")).toBeVisible();
     await dialog
       .getByRole("button", {
-        name: t("tenant.connection.closeDetails"),
+        name: t("shell.place.channels"),
         exact: true,
       })
       .click();

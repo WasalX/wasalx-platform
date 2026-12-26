@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { flushSync } from "react-dom";
 import type { MetaGroupsCapability } from "../lib/control-plane-data";
 import { ModalDialog } from "./ModalDialog";
+import { RecordHead, RecordPage, RecordSheet } from "./RecordPage";
 import { useI18n } from "./I18nProvider";
 import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
@@ -1109,30 +1110,24 @@ export function ConnectionDetail({
   const connectionReturnTo = `/app?view=connections&connection=${encodeURIComponent(id)}`;
   const signInHref = `/auth/login?return_to=${encodeURIComponent(connectionReturnTo)}`;
   return (
-    <ModalDialog
+    <RecordPage
       close={closeGuard.requestClose}
       returnFocus={() => document.querySelector<HTMLElement>(`[data-connection-action="${CSS.escape(id)}"]`)}
-      className={`modal-backdrop ${styles.backdrop}`}
       aria-label={t("tenant.connection.detailsLabel")}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) closeGuard.requestClose();
-      }}
     >
-      <div ref={shellRef} className={`modal connection-detail-shell ${styles.numberPage}`} data-unsaved={dirtyDrafts.size > 0 || undefined}>
+      <RecordSheet ref={shellRef} className={`connection-detail-shell ${styles.numberPage}`} data-unsaved={dirtyDrafts.size > 0 || undefined}>
         <div className={styles.top}>
-          <div className="modal-head">
-            <IconButton icon="chevronstart" label={t("tenant.connection.closeDetails")} onClick={closeGuard.requestClose} />
-            <div>
+          <RecordHead back={t("shell.place.channels")} onBack={closeGuard.requestClose} title={<>
               <h2 tabIndex={-1}>{detail?.name ? <bdi dir="auto">{detail.name}</bdi> : t("tenant.connection.detailsLabel")}</h2>
               {detail ? (
                 <p><bdi dir="ltr">{phoneNumberText(detail.phone_e164 ?? detail.phone) || t("tenant.connection.numberPending")}</bdi></p>
               ) : loading ? (
                 <p>{t("tenant.connection.loadingLatestState")}</p>
               ) : null}
-            </div>
+            </>}>
             {detail && !loading ? <Status value={state === "WORKING" && !transportReady ? "CONNECTING" : state} /> : null}
             {detail && !loading && nextAction ? lifecycleButton(nextAction, true) : null}
-          </div>
+          </RecordHead>
           <DirtyCloseConfirmation guard={closeGuard} />
             {notice && detail ? (
               <div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite">
@@ -1848,8 +1843,8 @@ export function ConnectionDetail({
             ) : null}
           </div>
         ) : null}
-      </div>
-    </ModalDialog>
+      </RecordSheet>
+    </RecordPage>
   );
 }
 

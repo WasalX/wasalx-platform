@@ -5,6 +5,8 @@ import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import type { NumberReleaseView } from "../../lib/meta-number-release-intent";
+import { englishShellMessages } from "../../lib/i18n/messages/en/shell";
+import { arabicShellMessages } from "../../lib/i18n/messages/ar/shell";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { englishCommonMessages } from "../../lib/i18n/messages/en/common";
@@ -25,7 +27,7 @@ export function consumeExpectedReconnectDenial(page: Page, message: ConsoleMessa
 export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role: string, testInfo: TestInfo) {
   await openNumberSections(page);
   const numberMessages = locale === "ar" ? arabicNumberMessages : englishNumberMessages;
-  const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
+  const messages: Readonly<Record<string, string>> = locale === "ar" ? { ...arabicTenantMessages, ...arabicShellMessages } : { ...englishTenantMessages, ...englishShellMessages };
   const t = (key: string) => messages[key]!;
   const alpha = "12000000-0000-4000-8000-000000000081";
   const beta = "12000000-0000-4000-8000-000000000082";
@@ -341,7 +343,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     expect(views.get(alpha)).toEqual(durableAttempt);
     expect(writes).toHaveLength(beforeRetirement);
     await expect(details.locator('.connection-detail-shell')).not.toHaveAttribute("data-unsaved");
-    await details.getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true }).click();
+    await details.getByRole("button", { name: t("shell.place.channels"), exact: true }).click();
     await expect(details).toHaveCount(0);
   }
   lifecycle = "WORKING";

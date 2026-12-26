@@ -76,7 +76,7 @@ export async function runGroupRuleQuality({page,origin,groupId,namespace,checkpo
    const trigger=()=>kind==='groups'?page.getByRole('button',{name:'Configure '+groupName,exact:true}):page.getByRole('button',{name:'Compare versions',exact:true});
    let groupName,groupConnectionId;await page.goto(url);const initial=await read(path);if(kind==='groups'){assert.equal(initial.group_id??initial.id,groupId);groupName=initial.display_name;groupConnectionId=initial.connection_id;assert(groupName&&groupConnectionId);}else assert(Array.isArray(initial)&&initial.length,'Current rule versions required');
    const diagnostic=(step,stepStartedAt,ownedGetSeen=0)=>({page,trigger,dialogTitleId:kind==='groups'?'group-config-title':'rule-history-title',step,stepStartedAt,ownedGetSeen});
-    const close=async()=>{if(await d().count())await d().getByRole('button',{name:kind==='groups'?'Close group settings':'Close versions',exact:true}).click();};
+    const close=async()=>{if(await d().count())await d().getByRole('button',{name:kind==='groups'?'Channels':'Close versions',exact:true}).click();};
     const prepareTrigger=async()=>{if(kind==='groups')return findExactGroupPermissionTrigger(page,{name:groupName,canWrite:true,connectionId:groupConnectionId});const exact=trigger();await exact.waitFor({state:'visible'});return exact;};
     const open=async()=>{await (await prepareTrigger()).click();await d().waitFor();};
     const ready=()=>d().locator(kind==='groups'?'.group-config-form':'.rule-version-list article').first().waitFor();

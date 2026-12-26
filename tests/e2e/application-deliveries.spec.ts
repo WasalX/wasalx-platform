@@ -132,7 +132,7 @@ installApplicationHooks();
       deliveryDialog.getByRole("heading", { name: "Details", exact: true }),
     ).toBeVisible();
     await deliveryDialog
-      .getByRole("button", { name: "Close message details" })
+      .getByRole("button", { name: "Messages" })
       .click();
     await page.getByRole("button", { name: "To check" }).click();
     await expect(
@@ -151,7 +151,7 @@ installApplicationHooks();
         name: /Too many references in one message/iu,
       }),
     ).toBeVisible();
-    await reviewDialog.getByRole("button", { name: "Close item" }).click();
+    await reviewDialog.getByRole("button", { name: "Messages" }).click();
   },
 );
 
@@ -200,7 +200,7 @@ installApplicationHooks();
         }),
       ).toHaveCount(0);
       await dialog
-        .getByRole("button", { name: "Close item", exact: true })
+        .getByRole("button", { name: "Messages", exact: true })
         .click();
       await page.unroute("**/api/reviews");
       await page.unroute(`**/api/reviews/${review.id}`);
@@ -306,7 +306,7 @@ installApplicationHooks();
       await expect(confirmation).toBeHidden();
       await expect(
         reviewDialog.getByRole("button", {
-          name: "Close item",
+          name: "Messages",
           exact: true,
         }),
       ).toBeHidden();

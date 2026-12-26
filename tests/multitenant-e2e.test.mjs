@@ -547,7 +547,7 @@ test(
       });
       await foreignDetail.getByRole("alert").waitFor();
       await foreignDetail
-        .getByRole("button", { name: "Close number details" })
+        .getByRole("button", { name: "Channels" })
         .click();
       await foreignDetail.waitFor({ state: "detached" });
       await page.setViewportSize({ width: 1280, height: 720 });
