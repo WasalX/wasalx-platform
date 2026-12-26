@@ -10,6 +10,10 @@
   gap: var(--wx-space-2);
 }
 
+.workspace[hidden] {
+  display: none;
+}
+
 .pane {
   display: grid;
   min-inline-size: 0;

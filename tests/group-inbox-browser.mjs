@@ -104,6 +104,9 @@ async function fixture(page) {
         return reply({ items, next_cursor: null, counts: { all: items.length, waiting: 0, mine: 0 } });
       }
       case "GROUP_CHECK": return reply({ allowed: true });
+      // The filter panel holds the search field and reads its team and number choices.
+      case "WAITING_SUMMARY": return reply({ teams: [], longest: [] });
+      case "CONVERSATION_START_OPTIONS": return reply({ connections: [] });
       case "SAVED_REPLY_LIST": case "TAG_LIST": case "FIELD_LIST": case "CONVERSATION_FIELDS_SHOW": return reply(emptyConversationExtras(operation));
       case "GROUP_SHOW": return reply(groups.find(group => group.id === input.group_id));
       case "GROUP_MESSAGES": return reply({ items: input.before ? [input.before === OLD
@@ -499,7 +502,7 @@ try {
     const source = caseSource(page, t);
     await expect(source.actions).toBeVisible();
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
-    await page.locator('[aria-controls="inbox-search-field"]').click();
+    await page.locator('[aria-controls~="inbox-search-field"]').click();
     await page.locator("#inbox-search-field #inbox-search").fill("Delivery");
     state.sourceDenied = true;
     const sourceDenied = page.waitForResponse(response => response.url().endsWith("/api/inbox")

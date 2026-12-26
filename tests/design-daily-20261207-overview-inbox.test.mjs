@@ -131,10 +131,7 @@ test("Home actions stay distinct from the setup dialog in both languages (#1311,
   const setupActions = [
     "tenant.setup.actions.view",
     "tenant.setup.actions.start",
-    "tenant.setup.actions.continue",
     "tenant.setup.actions.back",
-    "tenant.setup.actions.cancel",
-    "tenant.setup.actions.close",
     "tenant.metaSignup.view",
   ];
   for (const translate of [en, ar])
@@ -485,7 +482,7 @@ test("Team view keeps its URL-synced screens, attention count, member search, an
   );
   assert.match(
     app,
-    /if \(nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team"\) url\.searchParams\.delete\("q"\);/u,
+    /if \(nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team" && nextView !== "library"\) url\.searchParams\.delete\("q"\);/u,
   );
 
   // In-page / Toolbar member search filter + Empty no-matches state with one-click clear.

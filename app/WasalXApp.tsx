@@ -158,16 +158,19 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   if (nextView === "overview" && landing === "overview") url.searchParams.delete("view");
   else url.searchParams.set("view", nextView);
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
+  if (nextView === "inbox" && target.workspace === "search") url.searchParams.set("workspace", "search");
+  // What the search page keeps in the address means nothing beside a conversation.
+  else for (const key of ["find", "in", "team", "tag", "days"]) url.searchParams.delete(key);
   // Within the Inbox, its own filter and search (`filter`, `q`) stay while a conversation opens or closes.
   if (currentView !== nextView) {
     for (const key of VIEW_KEYS) url.searchParams.delete(key);
   } else if (nextView !== "inbox") {
     // `tab` names the open bot section, the open rule or the group filter, so a reload or a link keeps it.
     if (nextView !== "automation" && nextView !== "rules" && nextView !== "groups") url.searchParams.delete("tab");
-    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && !(nextView === "settings" && target.tab === "developer")) {
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "library" && !(nextView === "settings" && target.tab === "developer")) {
       url.searchParams.delete("filter");
     }
-    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
+    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team" && nextView !== "library") url.searchParams.delete("q");
   }
   if ((nextView === "settings" || nextView === "team" || nextView === "automation" || nextView === "rules") && target.tab) url.searchParams.set("tab", target.tab);
   if (nextView === "automation" && target.bot) url.searchParams.set("bot", target.bot);
@@ -357,7 +360,7 @@ function TenantWasalXApp({
   const [targetTicketNumber, setTargetTicketNumber] = useState<string | null>(null);
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null);
   const [targetGroupMessageId, setTargetGroupMessageId] = useState<string | null>(null);
-  const [inboxMode, setInboxMode] = useState<"tickets" | "groups">("tickets");
+  const [inboxMode, setInboxMode] = useState<"tickets" | "groups" | "search">("tickets");
   const [displayName, setDisplayName] = useState(signedInUser.displayName);
   const user = useMemo(() => ({ ...signedInUser, displayName }), [signedInUser, displayName]);
   const inboxRecoveryScope = String(initialData.tenant.id) + ":" + user.userId;
@@ -698,7 +701,7 @@ function TenantWasalXApp({
       setTargetGroupId(nextView === "inbox" ? safeNavigationTarget(target.group ?? null, "group") : null);
     if (nextView !== "inbox" || target.workspace === "groups" || target.group)
       setTargetGroupMessageId(nextView === "inbox" && target.group ? safeNavigationTarget(target.message ?? null, "message") : null);
-    setInboxMode(nextView === "inbox" && (target.workspace === "groups" || target.group) ? "groups" : "tickets");
+    setInboxMode(nextView !== "inbox" ? "tickets" : target.workspace === "groups" || target.group ? "groups" : target.workspace === "search" ? "search" : "tickets");
     const review=nextView==="deliveries"&&canReadReview?safeNavigationTarget(target.review??null,"review"):null;
     setDeliveryWorkspace(nextView==="deliveries"&&canReadReview&&(target.workspace==="review"||review)?"review":"deliveries");
     setSelectedReviewId(review);
@@ -715,7 +718,7 @@ function TenantWasalXApp({
       ticket: safeNavigationTarget(target.ticket ?? null,"ticket") ?? undefined,
       group: safeNavigationTarget(target.group ?? null, "group") ?? undefined,
       message: target.group ? safeNavigationTarget(target.message ?? null, "message") ?? undefined : undefined,
-      workspace: target.workspace === "groups" ? "groups" : canReadReview&&target.workspace==="review"?"review":undefined,
+      workspace: target.workspace === "groups" || target.workspace === "search" ? target.workspace : canReadReview&&target.workspace==="review"?"review":undefined,
       review: canReadReview?safeNavigationTarget(target.review??null,"review")??undefined:undefined,
       bot: typeof target.bot === "string" && /^[\w-]+$/u.test(target.bot) ? target.bot : undefined,
       tab: (hasSections(nextView) || nextView === "automation" || nextView === "rules") && typeof target.tab === "string" && /^[\w-]+$/u.test(target.tab) ? target.tab : undefined,
@@ -759,7 +762,7 @@ function TenantWasalXApp({
           ticket: targetTicketNumber ?? undefined,
           group: targetGroupId ?? undefined,
           message: targetGroupMessageId ?? undefined,
-          workspace: view === "inbox" && inboxMode === "groups" ? "groups" : deliveryWorkspace==="review"?"review":undefined,
+          workspace: view === "inbox" && inboxMode !== "tickets" ? inboxMode : deliveryWorkspace==="review"?"review":undefined,
           review: selectedReviewId??undefined,
           tab: sectionTab??undefined,
         }, landing));
@@ -776,7 +779,7 @@ function TenantWasalXApp({
       setView(next);
       setQuery(next === "groups" ? readUrlQueryParam(url.searchParams, "q") : "");
       const rawTarget={connection:url.searchParams.get("connection"),delivery:url.searchParams.get("delivery"),ticket:url.searchParams.get("ticket"),group:url.searchParams.get("group"),message:url.searchParams.get("message"),workspace:url.searchParams.get("workspace"),review:url.searchParams.get("review")};
-      const normalizedTarget:NavigationTarget={connection:safeNavigationTarget(rawTarget.connection,"connection")??undefined,delivery:safeNavigationTarget(rawTarget.delivery,"delivery")??undefined,ticket:safeNavigationTarget(rawTarget.ticket,"ticket")??undefined,group:safeNavigationTarget(rawTarget.group,"group")??undefined,message:rawTarget.group?safeNavigationTarget(rawTarget.message,"message")??undefined:undefined,workspace:rawTarget.workspace==="groups"?"groups":canReadReview&&rawTarget.workspace==="review"?"review":undefined,review:canReadReview?safeNavigationTarget(rawTarget.review,"review")??undefined:undefined};
+      const normalizedTarget:NavigationTarget={connection:safeNavigationTarget(rawTarget.connection,"connection")??undefined,delivery:safeNavigationTarget(rawTarget.delivery,"delivery")??undefined,ticket:safeNavigationTarget(rawTarget.ticket,"ticket")??undefined,group:safeNavigationTarget(rawTarget.group,"group")??undefined,message:rawTarget.group?safeNavigationTarget(rawTarget.message,"message")??undefined:undefined,workspace:rawTarget.workspace==="groups"||rawTarget.workspace==="search"&&next==="inbox"&&!rawTarget.ticket?rawTarget.workspace:canReadReview&&rawTarget.workspace==="review"?"review":undefined,review:canReadReview?safeNavigationTarget(rawTarget.review,"review")??undefined:undefined};
       if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
       applyNavigationTarget(next, normalizedTarget);
       const invalidTarget=Object.entries(rawTarget).some(([key,value])=>value!==null&&!normalizedTarget[key as keyof NavigationTarget]);
@@ -1197,7 +1200,7 @@ function TenantWasalXApp({
             {place === "settings" && settingsPlace ? (
               <SettingsNavigation groups={visibleSettingsGroups(role, isPrivateDemo)} current={settingsSection} navigate={navigate}
                 account={<button type="button" className={styles.person} onClick={openAccount}><Avatar initials={userInitials} name={user.displayName} /><b dir="auto" title={user.displayName}>{user.displayName}</b><span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span></button>} />
-            ) : placeViews.length > 1 && placeViews.includes(view as TenantViewId) ? (
+            ) : view !== "library" && placeViews.length > 1 && placeViews.includes(view as TenantViewId) ? (
               <SectionTabs views={placeViews} current={view} navigate={navigate} />
             ) : null}
           <section className={`content ${styles.content}`} aria-label={place === "home" || place === "channels" || place === "automation" ? t(`shell.view.${view as SectionViewId}`) : undefined}>
@@ -1249,7 +1252,7 @@ function TenantWasalXApp({
             )}
             {viewLoaded && view === "library" && (
               <WorkspaceView view={view}>
-                <AutomationLibrary key={String(liveData.tenant.id)} canWrite={canConfigure} connections={assignableConnections} rules={liveData.rules} groups={liveData.groups}
+                <AutomationLibrary key={String(liveData.tenant.id)} views={placeViews} canWrite={canConfigure} connections={assignableConnections} rules={liveData.rules} groups={liveData.groups}
                   open={(target, { tab, id } = {}) => navigate(target, target === "automation" ? { tab, bot: id } : target === "rules" ? { tab: id ?? tab } : { tab })} />
               </WorkspaceView>
             )}
@@ -1337,6 +1340,7 @@ function TenantWasalXApp({
                   mode={inboxMode} selectedGroup={targetGroupId} selectedMessage={targetGroupMessageId}
                   selectGroup={(group, message) => navigate("inbox", { workspace: "groups", ...(group ? { group, message } : {}) })}
                   selectTicket={ticket => navigate("inbox", ticket ? { ticket } : {})}
+                  onSearch={() => navigate("inbox", { workspace: "search" })}
                   onOpenTeamAccess={canReadTeam && canManageTeam ? () => navigate("team") : undefined}
                   onSetUpGroup={canConfigure ? group => openGroups({ connection: "", group, fromChat: true }) : undefined}
                   canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />

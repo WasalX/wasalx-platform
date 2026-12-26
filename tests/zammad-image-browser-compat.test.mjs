@@ -621,6 +621,7 @@ async function runNativeChecks({ directory, evidenceDirectory, runStep, runRunti
     "signed-conversation-list-scope-filters-and-cursor",
     "signed-inbox-invalid-cursor-and-limit",
     "signed-inbox-read-reply-and-media-deny-other-teams",
+    "search-authorization",
     "article-and-attachment-authorization",
     "native-receipt-replay-conflict-and-terminal-cancellation",
     "native-public-article-callback-and-single-delivery-admission",

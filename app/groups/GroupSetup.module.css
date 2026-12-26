@@ -213,12 +213,12 @@
   padding: var(--wx-space-1);
 }
 
-.priority button {
+.priority.priority button {
   flex: 1;
   justify-content: center;
 }
 
-.priority button[aria-pressed="true"] {
+.priority.priority button[aria-pressed="true"] {
   background: var(--surface);
   color: var(--text);
 }
@@ -515,7 +515,7 @@
     border-color: Highlight;
   }
 
-  .priority button[aria-pressed="true"] {
+  .priority.priority button[aria-pressed="true"] {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;

@@ -525,6 +525,7 @@ export const unitFiles = [
   "tests/design-daily-20261207-overview-inbox.test.mjs",
   "tests/design-daily-20261207-url-state.test.mjs",
   "tests/inbox-url-state.test.mjs",
+  "tests/search-page.test.mjs",
   "tests/reports-screen.test.mjs",
   "tests/conversation-list.test.mjs",
   "tests/design-1314-quick-jump.test.mjs",

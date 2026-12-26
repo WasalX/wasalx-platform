@@ -170,7 +170,7 @@ test("connection setup owns keyboard focus, Escape dismissal, and trigger restor
   assert.match(modal, /onClose=\{\(event\) =>/);
   assert.match(modal, /const restoreFocus = \(\) => \{[\s\S]*target\.focus\(\{ preventScroll: true \}\)/);
   assert.match(modal, /aria-modal="true"/);
-  assertLocalizedCopy(source, dictionary, "tenant.setup.actions.close", "Close setup");
+  assertLocalizedCopy(source, dictionary, "tenant.setup.actions.back", "Back");
   assert.match(source, /const closeGuard = useDialogCloseGuard\(close, creating\)/u);
   assert.match(source, /data-unsaved=\{closeGuard\.dirty \|\| undefined\}/u);
   assert.match(source, /onChangeCapture=\{closeGuard\.markDirty\}/u);

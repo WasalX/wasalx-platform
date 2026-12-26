@@ -143,24 +143,25 @@ export function registerConnectionRecoveryJourneys(
     await expect(dialog).toBeVisible();
     await expect(
       dialog.getByRole("heading", {
-        name: t("tenant.setup.steps.chooseTitle"),
+        name: t("channels.connect.question"),
       }),
     ).toBeFocused();
     await expectAxeClean(page);
 
-    const continueButton = dialog.getByRole("button", {
-      name: t("tenant.setup.actions.continue"),
-      exact: true,
-    });
+    // The page holds the focus: the way back is first and the name is last.
+    const lastField = dialog.getByLabel(t("tenant.setup.name.label"));
+    await dialog
+      .getByRole("button", { name: t("shell.place.channels") })
+      .focus();
     await page.keyboard.press("Shift+Tab");
-    await expect(continueButton).toBeFocused();
-    await continueButton.focus();
+    await expect(lastField).toBeFocused();
+    await lastField.focus();
     await page.keyboard.press("Tab");
     await expect(
-      dialog.getByRole("button", { name: t("tenant.setup.actions.close") }),
+      dialog.getByRole("button", { name: t("shell.place.channels") }),
     ).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    await expect(continueButton).toBeFocused();
+    await expect(lastField).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(opener).toBeFocused();
@@ -205,10 +206,7 @@ export function registerConnectionRecoveryJourneys(
     await expect(dialog).toBeVisible();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill(connectionName);
     await dialog
-      .getByRole("button", {
-        name: t("tenant.setup.actions.continue"),
-        exact: true,
-      })
+      .getByText(t("tenant.setup.providers.linkedTitle"), { exact: true })
       .click();
     await dialog.getByLabel(t("tenant.setup.review.accept")).check();
     await dialog

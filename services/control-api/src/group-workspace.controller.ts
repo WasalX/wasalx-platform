@@ -577,6 +577,86 @@ export class ZammadGroupWorkspaceController{
     return{items:row.items,counts:{waiting:row.waiting,mine:row.mine,all:row.total},covered:row.covered,connections:row.connections};
   }
 
+  // Chats and files whose name or text holds the searched words, newest first. Deleted and redacted messages are never found.
+  @Post("search")
+  async search(@Headers("authorization")authorization:string|undefined,@Body()body:Record<string,unknown>,@Req()request?:ZammadServiceRequest){
+    const claims=await this.agent(authorization,request);
+    const filter=searchFilter(body);
+    const delivery=(join:string,match:string)=>latestGroupDeliverySql(join,`${match} AND ($8::timestamptz IS NULL OR delivery.created_at>=$8)
+            AND (g.named OR strpos(lower(delivery.message_body),lower($6))>0)`);
+    const row=(await this.database.rows<{items:unknown[];files:Record<string,unknown>[];covered:unknown[]}>(claims.tenantId,`WITH accessible AS MATERIALIZED (
+      SELECT g.id,g.tenant_id,g.connection_id,g.external_group_id,workspace.enabled_at,COALESCE(g.wasalx_name,g.display_name) AS name,
+        strpos(lower(COALESCE(g.wasalx_name,g.display_name)),lower($6))>0 AS named
+      FROM whatsapp_groups g JOIN tenant_settings tenant ON tenant.tenant_id=g.tenant_id
+      JOIN group_workspace_settings workspace ON workspace.tenant_id=g.tenant_id AND workspace.whatsapp_group_id=g.id
+      WHERE g.tenant_id=$1 AND tenant.group_workspace_enabled AND workspace.capture_enabled
+        AND ${groupWorkspaceAccessSql("g","workspace","$2","$3","$5")}
+      ORDER BY g.id LIMIT ${CONVERSATION_GROUP_LIMIT}
+    ), searched AS MATERIALIZED (
+      SELECT * FROM accessible g WHERE $7::text IS NULL OR EXISTS (SELECT 1 FROM group_workspace_grants team_filter
+        WHERE team_filter.tenant_id=g.tenant_id AND team_filter.whatsapp_group_id=g.id AND team_filter.subject_type='TEAM' AND team_filter.subject_external_id=$7)
+    ), found AS (
+      SELECT g.id,g.name,match.at,match.message_id,match.author,match.from_me,
+        substring(match.body from greatest(1,strpos(lower(match.body),lower($6))-200) for 1000) AS text
+      FROM searched g JOIN connections connection ON connection.tenant_id=g.tenant_id AND connection.id=g.connection_id
+      CROSS JOIN LATERAL (SELECT * FROM (
+        (SELECT message.provider_timestamp AS at,message.id AS message_id,current_text.body,
+          ${groupMessageSenderNameSql("participant_name").replace(/ AS participant_name$/u," AS author")},
+          message.from_me,false AS delivery_failed
+        FROM normalized_messages message
+        CROSS JOIN LATERAL (SELECT CASE WHEN message.provider_metadata->'mutations'->-1->>'kind'='EDITED'
+          THEN COALESCE(message.provider_metadata->'mutations'->-1->>'replacement_text',message.message_text) ELSE message.message_text END AS body) current_text
+        LEFT JOIN delivery_outbox sent_delivery ON sent_delivery.tenant_id=message.tenant_id
+          AND sent_delivery.connection_id=message.connection_id AND sent_delivery.external_message_id=message.external_message_id
+          AND sent_delivery.content_type<>'${GROUP_REACTION_CONTENT_TYPE}'
+        ${GROUP_MESSAGE_PARTICIPANT_JOIN_SQL}
+        WHERE message.tenant_id=g.tenant_id AND message.connection_id=g.connection_id AND message.external_group_id=g.external_group_id
+          AND message.history_captured_at IS NOT NULL AND message.provider_timestamp>=g.enabled_at
+          AND ($8::timestamptz IS NULL OR message.provider_timestamp>=$8)
+          AND (g.named OR strpos(lower(current_text.body),lower($6))>0)
+          AND COALESCE(message.provider_metadata->>'eventKind','MESSAGE')<>'REACTION' AND NOT (${GROUP_MESSAGE_REVOKED_SQL})
+          AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
+        ORDER BY message.provider_timestamp DESC,message.id DESC LIMIT 1)
+        UNION ALL ${delivery("","delivery.group_workspace_group_id=g.id")}
+        UNION ALL ${delivery("JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id","binding.whatsapp_group_id=g.id")}
+      ) candidates ORDER BY at DESC,message_id DESC LIMIT 1) match
+      WHERE $9::boolean ORDER BY match.at DESC,g.id DESC LIMIT $4
+    ), named_files AS (
+      SELECT g.id,g.name,file.message_id,file.filename,file.at FROM searched g CROSS JOIN LATERAL (
+        (SELECT message.id AS message_id,message.provider_metadata->>'fileName' AS filename,message.provider_timestamp AS at
+        FROM normalized_messages message
+        WHERE message.tenant_id=g.tenant_id AND message.connection_id=g.connection_id AND message.external_group_id=g.external_group_id
+          AND message.history_captured_at IS NOT NULL AND message.provider_timestamp>=g.enabled_at
+          AND ($8::timestamptz IS NULL OR message.provider_timestamp>=$8)
+          AND strpos(lower(message.provider_metadata->>'fileName'),lower($6))>0 AND NOT (${GROUP_MESSAGE_REVOKED_SQL})
+          AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
+        ORDER BY message.provider_timestamp DESC,message.id DESC LIMIT $4)
+        UNION ALL
+        (SELECT delivery.id,media.filename,delivery.created_at FROM delivery_outbox delivery
+        JOIN delivery_media media ON media.tenant_id=delivery.tenant_id AND media.delivery_id=delivery.id
+        LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
+        WHERE delivery.tenant_id=g.tenant_id AND delivery.connection_id=g.connection_id
+          AND (delivery.group_workspace_group_id=g.id OR binding.whatsapp_group_id=g.id)
+          AND delivery.created_at>=g.enabled_at AND delivery.content_redacted_at IS NULL
+          AND ($8::timestamptz IS NULL OR delivery.created_at>=$8) AND strpos(lower(media.filename),lower($6))>0
+          AND NOT EXISTS (SELECT 1 FROM normalized_messages echo WHERE echo.tenant_id=delivery.tenant_id
+            AND echo.connection_id=delivery.connection_id AND echo.external_group_id=g.external_group_id
+            AND echo.external_message_id=delivery.external_message_id AND echo.history_captured_at IS NOT NULL AND echo.provider_timestamp>=g.enabled_at)
+        ORDER BY delivery.created_at DESC,delivery.id DESC LIMIT $4)
+      ) file WHERE $10::boolean ORDER BY file.at DESC,file.message_id DESC LIMIT $4
+    ) SELECT
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'name',name,'message_id',message_id,'author',CASE WHEN from_me THEN NULL ELSE author END,
+        'text',text,'at',${utcSql("at")}) ORDER BY at DESC,id DESC),'[]'::jsonb) FROM found) AS items,
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'name',name,'message_id',message_id,'filename',filename,'at',${utcSql("at")})
+        ORDER BY at DESC,message_id DESC),'[]'::jsonb) FROM named_files) AS files,
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('connection_id',connection_id,'external_group_id',external_group_id)),'[]'::jsonb)
+        FROM accessible) AS covered`,[
+      claims.tenantId,claims.userId,claims.groupIds,filter.limit,claims.groupAdmin,filter.query,filter.teamId,filter.since,
+      filter.conversations,filter.files,
+    ]))[0]!;
+    return{items:row.items,files:row.files.map(file=>({...file,filename:safeMediaFilename(String(file.filename))})),covered:row.covered};
+  }
+
   @Get("groups/:groupId/messages")
   async messages(@Headers("authorization")authorization:string|undefined,@Param("groupId")groupId:string,
     @Query("before")before:string|undefined,@Query("limit")limitValue:string|undefined,@Req()request?:ZammadServiceRequest){
@@ -1398,6 +1478,17 @@ function conversationFilter(body:Record<string,unknown>){
       assertUuid(String(pair.connection_id),"Connection ID");
       return{connection_id:String(pair.connection_id),external_group_id:pair.external_group_id};
     })};
+}
+function searchFilter(body:Record<string,unknown>){
+  const invalid=()=>new BadRequestException("Search is invalid");
+  if(!body||typeof body!=="object"||Array.isArray(body))throw invalid();
+  const keys=new Set(["query","limit","team_id","since","conversations","files"]);
+  if(Object.keys(body).some(key=>!keys.has(key)))throw invalid();
+  const query=conversationSearch(body.query,160);
+  if(!query||[...query].length<2)throw invalid();
+  if(body.since!==undefined&&(typeof body.since!=="string"||!UTC_MICROSECONDS.test(body.since)||Number.isNaN(Date.parse(body.since))))throw invalid();
+  return{query,limit:integer(body.limit,1,101,"limit"),teamId:body.team_id===undefined?null:positiveId(body.team_id,"Team ID"),
+    since:body.since===undefined?null:String(body.since),conversations:requireBoolean(body.conversations,"conversations"),files:requireBoolean(body.files,"files")};
 }
 function conversationSearch(value:unknown,maximum:number){
   if(typeof value!=="string")throw new BadRequestException("Search is invalid");

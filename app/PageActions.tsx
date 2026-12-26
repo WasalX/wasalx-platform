@@ -23,6 +23,12 @@ export function PageActions({ children }: { children: ReactNode }) {
   return slot ? createPortal(children, slot) : null;
 }
 
+/** Puts an open record's own heading in place of the page title. Without the shell it stands where it is rendered. */
+export function PageRecordHead({ children }: { children: ReactNode }) {
+  const slot = useSlot(PAGE_RECORD_ID);
+  return slot ? createPortal(children, slot) : children;
+}
+
 /**
  * The open record inside a section: the way back and its name take the place of the page title,
  * which stays the page's heading for screen readers. Without the shell it stands where it is rendered.
@@ -42,22 +48,22 @@ export function PageRecord({
   titleId?: string;
   titleRef?: Ref<HTMLHeadingElement>;
 }) {
-  const slot = useSlot(PAGE_RECORD_ID);
-  const head = (
-    <div className={styles.record}>
-      <button
-        className={styles.back}
-        disabled={disabled}
-        onClick={onBack}
-        type="button"
-      >
-        <MarketingIcon name="chevronstart" />
-        <span>{back}</span>
-      </button>
-      <h2 className={styles.title} id={titleId} ref={titleRef} tabIndex={-1}>
-        <bdi>{title}</bdi>
-      </h2>
-    </div>
+  return (
+    <PageRecordHead>
+      <div className={styles.record}>
+        <button
+          className={styles.back}
+          disabled={disabled}
+          onClick={onBack}
+          type="button"
+        >
+          <MarketingIcon name="chevronstart" />
+          <span>{back}</span>
+        </button>
+        <h2 className={styles.title} id={titleId} ref={titleRef} tabIndex={-1}>
+          <bdi>{title}</bdi>
+        </h2>
+      </div>
+    </PageRecordHead>
   );
-  return slot ? createPortal(head, slot) : head;
 }

@@ -5,8 +5,39 @@
   gap: var(--wx-space-4);
 }
 
+/* The search takes the room the filters leave; below that they stand on two lines. */
+.bar {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2) var(--wx-space-3);
+}
+
+.bar > :last-child {
+  max-inline-size: 100%;
+}
+
+.manage {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--wx-space-1);
+}
+
+.manage svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+[dir="rtl"] .manage svg {
+  transform: scaleX(-1);
+}
+
 .search {
   position: relative;
+  min-inline-size: min(20rem, 100%);
+  flex: 1;
   display: flex;
   align-items: center;
 }
@@ -173,10 +204,6 @@
 }
 
 @media (width <= 760px) {
-  .card.card {
-    padding-inline: var(--wx-space-4);
-  }
-
   .head {
     display: none;
   }
@@ -185,7 +212,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--wx-space-2) var(--wx-space-3);
-    padding-inline: 0;
+    padding-inline: var(--wx-space-4);
   }
 
   .name {

@@ -20,6 +20,7 @@ function Workspace({ locale = "en" }: { locale?: "en" | "ar" }) {
         dir={locale === "ar" ? "rtl" : "ltr"}
       >
         <InboxWorkspace
+          onSearch={() => undefined}
           mode="tickets"
           mutationHeaders={headers}
           selectedGroup={null}

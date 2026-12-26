@@ -73,7 +73,7 @@ export async function runPortalTicketQuality({operator,ticketId,ticketNumber,art
   await check('empty',async()=>{
    await page.goto(origin+'/app?view=inbox',{waitUntil:'domcontentloaded'});const query='no-mail-'+namespace;
    const response=page.waitForResponse(response=>{try{const body=response.request().postDataJSON();return new URL(response.url()).origin===origin&&body.operation==='CONVERSATION_LIST'&&body.input.query===query;}catch{return false;}});
-   await page.locator('[aria-controls="inbox-search-field"]').click();await page.locator('#inbox-search').fill(query);const result=await response;assert(result.ok());assert.deepEqual((await result.json()).items,[]);
+   await page.locator('[aria-controls~="inbox-search-field"]').click();await page.locator('#inbox-search').fill(query);const result=await response;assert(result.ok());assert.deepEqual((await result.json()).items,[]);
    await page.getByText('No conversations match',{exact:true}).waitFor({state:'visible'});await page.locator('#inbox-search').fill('');return{actualReadZero:true,clearFilterAvailable:true};
   });
  }finally{await page.unroute('**/*',guard);await operator.verify();assert.deepEqual(await read(),before);assert.equal(hash(await providerRead()),providerBefore);await checkpoint({phase:checkpointPhase+'-safety',mutations,nativeUnchanged:true,providerUnchanged:true});assert.equal(mutations.length,0);}

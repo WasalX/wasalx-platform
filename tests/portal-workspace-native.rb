@@ -57,6 +57,10 @@ begin
       raise 'Unexpected conversation scope or actor' unless scope == 'zammad:groups' && actor &&
         members.values.any? { |row| row.user_id.to_s == actor[:user_id].to_s }
       { 'items' => [], 'counts' => { 'waiting' => 0, 'mine' => 0, 'all' => 0 }, 'covered' => [], 'connections' => [] }
+    when '/internal/v1/zammad/group-workspace/search'
+      raise 'Unexpected search scope or actor' unless scope == 'zammad:groups' && actor &&
+        members.values.any? { |row| row.user_id.to_s == actor[:user_id].to_s }
+      { 'items' => [], 'files' => [], 'covered' => [] }
     else
       raise "Unexpected synthetic boundary: #{path}"
     end
@@ -334,6 +338,29 @@ begin
       agent.update!(portal_role: 'agent') if agent.portal_role != 'agent'
     end
     assert.call(Ticket::Article.where(ticket_id: hidden.id).count == article_count, 'Out-of-scope reply created an article')
+  end
+
+  check.call('search-authorization') do
+    found = lambda do |input|
+      status, rows = call.call('SEARCH', input)
+      assert.call(status == 200, "Search answered #{status}")
+      rows
+    end
+    by_message = found.call({ query: 'customer request' })
+    assert.call(by_message['conversations'].any? { |row| row['id'] == ticket.id.to_s && row['text'].include?('Customer request') },
+      'Search missed a message')
+    by_number = found.call({ query: ticket.number, type: 'cases' })
+    assert.call(by_number['cases'].map { |row| row['ticket_number'] } == [ticket.number] && by_number['conversations'].empty?,
+      'Search missed a case number or answered an unasked type')
+    by_file = found.call({ query: 'request.txt', type: 'files' })
+    assert.call(by_file['files'].any? { |row| row['id'] == ticket.id.to_s && row['filename'] == 'request.txt' }, 'Search missed a file')
+    everything = found.call({ query: 'Portal diagnostic', limit: 100 })
+    assert.call(%w[conversations cases files].none? { |type| everything[type].any? { |row| row['ticket_number'] == hidden.number } },
+      'Search crossed the native team policy')
+    assert.call(found.call({ query: hidden.number, limit: 100 })['cases'].empty?, 'Search found a case of another team by number')
+    [{ query: 'a' }, { query: 'request', days: 3 }, { query: 'request', type: 'people' }, { query: 'request', limit: 101 }].each do |input|
+      assert.call(call.call('SEARCH', input).first == 400, "Malformed search was accepted: #{input.keys.join(',')}")
+    end
   end
 
   check.call('article-and-attachment-authorization') do
