@@ -199,6 +199,7 @@ const NON_TARGET_DELIVERY_REFERENCE_SQL = `(
 
 // Earlier parts wait for the last one; the closing then sets the real date.
 const EXPORT_PART_TTL_HOURS = 90 * 24;
+const PRIVACY_TARGET_BATCH_SIZE = 100;
 
 export class PrivacyLegalHoldError extends Error {
   constructor() {
@@ -293,13 +294,12 @@ export class PrivacyRepository {
           [leaseId, limit],
         )
       ).rows;
-      for (const row of rows) {
-        if (row.request_id) {
-          await client.query(
-            "UPDATE privacy_requests SET state='RUNNING',error_code=NULL,safe_error=NULL,updated_at=now() WHERE tenant_id=$1 AND id=$2 AND state IN ('QUEUED','FAILED_RETRYABLE')",
-            [tenantId, row.request_id],
-          );
-        }
+      const requestIds = rows.flatMap((row) => row.request_id ? [row.request_id] : []);
+      if (requestIds.length) {
+        await client.query(
+          "UPDATE privacy_requests SET state='RUNNING',error_code=NULL,safe_error=NULL,updated_at=now() WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND state IN ('QUEUED','FAILED_RETRYABLE')",
+          [tenantId, requestIds],
+        );
       }
       return rows.map(jobFromRow);
     });
@@ -328,7 +328,7 @@ export class PrivacyRepository {
         const scopeTicketIds = await this.ticketIdsForScope(client, job);
         const ticketIds = job.exportPart ? exportPartTickets(scopeTicketIds, job.exportPart) : scopeTicketIds;
         if (ticketIds.length > 250) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many tickets; choose a narrower scope", false);
-        for (const ticketId of ticketIds) await this.insertTarget(client, job, "ZAMMAD_TICKET", ticketId);
+        await this.insertTicketTargetsBatch(client, job, ticketIds);
       }
       if (job.jobType !== "EXPORT") {
         await this.insertTicketTargets(client, job);
@@ -1316,19 +1316,39 @@ export class PrivacyRepository {
       return;
     }
     const ids = await this.ticketIdsForScope(client, job);
-    for (const ticketId of ids) {
-      if ((await client.query<{held:boolean}>(
-        `SELECT app.has_applicable_privacy_hold('ZAMMAD_TICKET',$2) OR EXISTS (
-           SELECT 1 FROM delivery_outbox delivery
-           LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
-          WHERE delivery.tenant_id=$1 AND (delivery.zammad_ticket_id=$2 OR EXISTS (
+    await this.assertTicketsUnheld(client, job, ids);
+    await this.insertTicketTargetsBatch(client, job, ids);
+  }
+
+  private async assertTicketsUnheld(client: PoolClient, job: PrivacyJob, ticketIds: string[]) {
+    if (!ticketIds.length) return;
+    const held = await client.query<{ ticket_id: string }>(
+      `SELECT requested.ticket_id
+         FROM unnest($2::text[]) requested(ticket_id)
+        WHERE app.has_applicable_privacy_hold('ZAMMAD_TICKET',requested.ticket_id) OR EXISTS (
+          SELECT 1 FROM delivery_outbox delivery
+          LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
+          WHERE delivery.tenant_id=$1 AND (delivery.zammad_ticket_id=requested.ticket_id OR EXISTS (
             SELECT 1 FROM delivery_ticket_links link
-             WHERE link.tenant_id=delivery.tenant_id AND link.delivery_id=delivery.id AND link.zammad_ticket_id=$2
+             WHERE link.tenant_id=delivery.tenant_id AND link.delivery_id=delivery.id AND link.zammad_ticket_id=requested.ticket_id
           )) AND ${APPLICABLE_DELIVERY_HOLD_SQL}
-        ) AS held`,
-        [job.tenantId,ticketId],
-      )).rows[0]?.held === true) throw new PrivacyLegalHoldError();
-      await this.insertTarget(client, job, "ZAMMAD_TICKET", ticketId);
+        )
+        ORDER BY requested.ticket_id`,
+      [job.tenantId, ticketIds],
+    );
+    if (held.rowCount) throw new PrivacyLegalHoldError();
+  }
+
+  private async insertTicketTargetsBatch(client: PoolClient, job: PrivacyJob, ticketIds: string[]) {
+    for (let offset = 0; offset < ticketIds.length; offset += PRIVACY_TARGET_BATCH_SIZE) {
+      const batch = ticketIds.slice(offset, offset + PRIVACY_TARGET_BATCH_SIZE);
+      await client.query(
+        `INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256)
+         SELECT $1::uuid,$2::uuid,'ZAMMAD_TICKET',target_id,encode(digest(target_id,'sha256'),'hex')
+           FROM unnest($3::text[]) AS requested(target_id)
+         ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
+        [job.tenantId, job.id, batch],
+      );
     }
   }
 

@@ -151,6 +151,28 @@ test("routine zero-work retention success stays out of the audit timeline", asyn
   assert.equal(queries.filter((sql) => sql.includes("INSERT INTO audit_events")).length, 1);
 });
 
+test("privacy claim advances all admitted request rows in one statement", async () => {
+  const statements = [];
+  const rows = [1, 2].map(index => ({
+    id: `30000000-0000-4000-8000-00000000000${index}`,
+    tenant_id: tenantId,
+    request_id: `40000000-0000-4000-8000-00000000000${index}`,
+    job_type: "DELETE", scope_type: "PARTICIPANT", scope_value: `1555555000${index}`,
+    disposition: "DELETE_TICKETS", state: "RUNNING", stage: "DISCOVER", attempts: 1, max_attempts: 3,
+    fencing_token: 1, created_at: "2026-10-16T10:00:00.000Z", zammad_base_url: "https://zammad.example.test",
+    zammad_privacy_secret_reference: "secret://tenant/zammad", unmatched_diagnostic_hours: 24, export_ttl_hours: 24,
+  }));
+  const client = { query: async sql => {
+    statements.push(String(sql));
+    return String(sql).includes("WITH claimed AS") ? { rows } : { rows: [], rowCount: 2 };
+  }, release() {} };
+  const repository = new PrivacyRepository({ connect: async () => client });
+  const claimed = await repository.claim(tenantId, "lease-a", 10);
+  assert.equal(claimed.length, 2);
+  assert.equal(statements.filter(sql => sql.startsWith("UPDATE privacy_requests SET state='RUNNING'")).length, 1);
+  assert.match(statements.find(sql => sql.startsWith("UPDATE privacy_requests")), /ANY\(\$2::uuid\[\]\)/u);
+});
+
 test("media download signatures use AWS byte-order when response metadata is signed", async () => {
   const keys = [
     "PRIVACY_EXPORT_S3_ENDPOINT",
@@ -912,7 +934,7 @@ test('user export discovers ticket read targets and finalizes without business m
   }, release() {} };
   const repository = new PrivacyRepository({ connect: async () => client });
   repository.ticketIdsForScope = async () => ['77'];
-  repository.insertTarget = async (_client, _job, type, id) => { targets.push({ type, id }); };
+  repository.insertTicketTargetsBatch = async (_client, _job, ids) => { targets.push(...ids.map(id => ({ type: "ZAMMAD_TICKET", id }))); };
   repository.targetCounts = async () => ({ ZAMMAD_TICKET: 1 });
   const current = job({ jobType: 'EXPORT', stage: 'DISCOVER', disposition: 'EXPORT_ONLY', scopeType: 'ZAMMAD_USER', scopeValue: '77' });
   await repository.discover(current, 'lease-a');
