@@ -11,6 +11,14 @@ export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
+export const privacyExportCaptureTitle =
+  "Tenant administrator captures the privacy export dialog";
+export const ownerAccessCaptureTitle =
+  "Workspace Access retains enabled, adopted and reconciled accounts";
+export const publicReceiptCaptureTitle =
+  "Concurrent public deletion receipt lookups agree on safe status";
+export const deletionReviewCaptureTitle =
+  "records a decision against the listed receipt version";
 
 const tenantDesign = {
   ...standardCapture,
@@ -44,6 +52,25 @@ const metaCostCapture = {
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
 
+// The tablet owner case on shard 3 opens its own desktop and phone pages, so shard 2 gains no work (#527).
+const ownerPrivacyCapture = {
+  ...standardCapture,
+  project: "tablet-820",
+  file: "slice-three-access.fixture.ts",
+  title: () => ownerAccessCaptureTitle,
+};
+const publicReceiptCapture = {
+  ...standardCapture,
+  themes: ["light", "dark-preview"],
+  file: "meta-deletion.fixture.ts",
+  title: () => publicReceiptCaptureTitle,
+};
+const deletionReviewCapture = {
+  ...standardCapture,
+  file: "meta-deletion-operator.spec.ts",
+  title: () => `Meta deletion review ${deletionReviewCaptureTitle}`,
+};
+
 const publicSiteSpec = "public-site.spec.ts";
 const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
 const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
@@ -65,6 +92,8 @@ const applicationCaptures = {
   "tenant-settings-privacy-requests": tenantDesign,
   "tenant-settings-privacy-requests-narrow": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
   "tenant-privacy-hold-expiry": tenantDesign,
+  "privacy-deletion-dialog": ownerPrivacyCapture,
+  "privacy-legal-hold-dialog": ownerPrivacyCapture,
   "tenant-audit-export": tenantDesign,
   "tenant-groups": tenantDesign,
   "tenant-groups-narrow": tablet(tenantDesign),
@@ -95,6 +124,11 @@ const platformCaptures = {
   "platform-console-narrow": tablet(platformCapture),
   "platform-stale-write": platformCapture,
   "platform-meta-routing": platformCapture,
+  "platform-meta-deletion-before-review": deletionReviewCapture,
+  "platform-meta-deletion-after-review": deletionReviewCapture,
+  "public-deletion-receipt-valid": publicReceiptCapture,
+  "public-deletion-receipt-unavailable": publicReceiptCapture,
+  "public-deletion-receipt-expired": publicReceiptCapture,
 };
 const adminCaptures = {
   "support-access": adminCapture,
@@ -111,6 +145,11 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "privacy-export-dialog": {
+    ...standardCapture,
+    file: "privacy-settings.fixture.ts",
+    title: () => privacyExportCaptureTitle,
+  },
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
@@ -140,7 +179,7 @@ export function journeyCaptureProducers(locale, shard) {
       entry.themes.map((theme) => ({
         path: journeyCapturePath(capture, viewport, theme, locale),
         file: entry.file ?? applicationSpec,
-        project,
+        project: entry.project ?? project,
         title: entry.title(theme),
       })),
     ),
@@ -173,18 +212,20 @@ export function journeyCapturePaths(locale, shard, cases = []) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
-  return Object.entries(captureSet).flatMap(([capture, { themes, viewports, file: producer }]) =>
-    Object.entries(viewports).flatMap(([owner, viewport]) =>
+  return Object.entries(captureSet).flatMap(([capture, entry]) =>
+    Object.entries(entry.viewports).flatMap(([owner, viewport]) =>
       (ownerViewport === undefined || ownerViewport === owner) &&
       (!ownerShard ||
         cases.some(
-          ({ project, file }) =>
-            project === owner &&
-            (producer === publicSiteSpec
-              ? file === publicSiteSpec
-              : file === "application.spec.ts" || file === "arabic.spec.ts"),
+          ({ project, file, title }) =>
+            project === (entry.project ?? owner) &&
+            (entry.project
+              ? file === entry.file && title === entry.title()
+              : entry.file === publicSiteSpec
+                ? file === publicSiteSpec
+                : file === "application.spec.ts" || file === "arabic.spec.ts"),
         ))
-        ? themes.map((theme) =>
+        ? entry.themes.map((theme) =>
             journeyCapturePath(capture, viewport, theme, locale),
           )
         : [],

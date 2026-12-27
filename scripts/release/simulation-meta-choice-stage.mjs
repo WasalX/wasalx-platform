@@ -27,7 +27,7 @@ export async function metaChoiceStage(session,args){
   const path='/api/bot-flows/conversations/'+id+'/events';const pending=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET');await row.getByRole('button',{name:'Open conversation',exact:true}).click();const response=await pending;assert.equal(response.status(),200);const rendered=await response.json();
   for(const event of events)assert.equal(rendered.items.filter(r=>r.id===event.id).length,1);
   const dialog=page.getByRole('dialog');await dialog.locator('.bot-timeline li').first().waitFor();assert.equal(await dialog.locator('.bot-timeline li').count(),rendered.items.length);
-  ui={conversationId:id,eventIds:rendered.items.map(r=>r.id),visible:true};await dialog.getByRole('button',{name:'Back to conversations',exact:true}).click();
+  ui={conversationId:id,eventIds:rendered.items.map(r=>r.id),visible:true};await dialog.getByRole('button',{name:'Conversations',exact:true}).click();
  }catch(e){ui={visible:false,errorClass:e.name,reason:'Conversation history UI assertion failed'};}finally{await page.unroute('**/api/**',guard);assert.deepEqual(mutations,[]);}await session.verifyOwner(page);
  const proofs=metaChoiceIds.map(testId=>({testId,result:ui?.visible?'passed':'failed',startedAt,finishedAt:new Date().toISOString(),contextId:'tenant_owner-en-desktop',proof:{fixture:f,events,ui,evidenceMode:'simulated',boundaryAction:'Signed simulated Meta button_reply and location; no real provider interaction'}}));
  for(const proof of proofs)await session.checkpoint({phase:'meta-choice-proof',...proof});

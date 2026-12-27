@@ -128,7 +128,11 @@ export async function assertSystemShellPaint(
             // The system is light now. A chosen dark theme outlives system changes and a reload.
             await shell
               .getByRole("button", {
-                name: messages[names.account],
+                // On wide screens the operator's own name comes first.
+                name:
+                  surface === "platform"
+                    ? new RegExp(`${messages[names.account]}$`, "u")
+                    : messages[names.account],
                 exact: true,
               })
               .click();

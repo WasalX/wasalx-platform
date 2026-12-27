@@ -56,7 +56,7 @@ export function TeamTurnOff({
             </div>
           ) : null}
         </div>
-        <div className="modal-actions">
+        <div className={`modal-actions ${styles.dialogActions}`}>
           <Button data-modal-cancel onClick={onClose}>
             {t("teams.keepOn")}
           </Button>

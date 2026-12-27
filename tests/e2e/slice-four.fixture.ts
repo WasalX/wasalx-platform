@@ -233,7 +233,7 @@ export function registerSliceFourJourneys(
         await expect(more).toHaveCount(0);
         await dialog
           .getByRole("button", {
-            name: t("bot.conversations.closeExecution"),
+            name: t("bot.tabs.conversations"),
             exact: true,
           })
           .click();

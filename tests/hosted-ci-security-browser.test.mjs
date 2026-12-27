@@ -1279,6 +1279,8 @@ test("Successful owner, administrator and platform fixture shards retain every n
       "platform-console",
       "platform-stale-write",
       "platform-meta-routing",
+      "platform-meta-deletion-before-review",
+      "platform-meta-deletion-after-review",
     ].flatMap((screen) =>
       viewports.flatMap((viewport) =>
         ["light", "dark"].map(
@@ -1292,6 +1294,12 @@ test("Successful owner, administrator and platform fixture shards retain every n
         `output/playwright/journey-captures/platform-console-narrow-tablet-820-${theme}-${locale}.png`,
       );
     }
+    for (const receipt of ["valid", "unavailable", "expired"])
+      for (const viewport of viewports)
+        for (const theme of ["light", "dark-preview"])
+          platformPaths.push(
+            `output/playwright/journey-captures/public-deletion-receipt-${receipt}-${viewport}-${theme}-${locale}.png`,
+          );
     assert(!platformPaths.some((path) => allPaths.includes(path)));
     for (const shard of [...viewports, "platform"]) {
       tasks.push(async () => {
