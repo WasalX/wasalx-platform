@@ -79,7 +79,7 @@ export function registerHelpDeskHealthJourney(
       page.evaluate(() =>
         document.dispatchEvent(new Event("visibilitychange")),
       );
-    const main = page.locator("#main-content");
+    const main = page.getByRole("main");
     const tag = (label: string) =>
       main.locator("[data-hue]").filter({ hasText: label });
 

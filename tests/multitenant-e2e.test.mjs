@@ -3647,7 +3647,8 @@ async function assertSignedOwnerPhone(
           await waitForTenantView(page, "connections");
           await refresh();
           const tag = page
-            .locator("#main-content [data-hue]")
+            .getByRole("main")
+            .locator("[data-hue]")
             .filter({ hasText: label });
           for (const width of [390, 1440]) {
             await page.setViewportSize({ width, height: 844 });
@@ -3658,7 +3659,8 @@ async function assertSignedOwnerPhone(
           await refresh();
           await expect(
             page
-              .locator("#main-content [data-hue=coral]")
+              .getByRole("main")
+              .locator("[data-hue=coral]")
               .filter({ hasText: copy["tenant.environment.liveAttention"] }),
           ).toBeVisible();
           await expect(tag).toHaveCount(0);
