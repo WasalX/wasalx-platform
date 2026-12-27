@@ -11,7 +11,7 @@ const cacheContractRegressions = [
     "a clean checkout after dependency seeding but before lint",
     /seed-caches.*workspace dependencies/u,
     (workflows) => {
-      const { steps } = workflows["ci.yml"].jobs["seed-caches"];
+      const { steps } = workflows["scheduled.yml"].jobs["seed-caches"];
       steps.splice(
         steps.findIndex((step) => step.id === "pnpm") + 1,
         0,
@@ -38,7 +38,7 @@ const cacheContractRegressions = [
     "a clean after fetching the pinned add-on",
     /seed-zammad-cache.*pinned add-on/u,
     (workflows) => {
-      const { steps } = workflows["ci.yml"].jobs["seed-zammad-cache"];
+      const { steps } = workflows["scheduled.yml"].jobs["seed-zammad-cache"];
       steps.splice(-1, 0, structuredClone(steps[0]), {
         uses: "./.github/actions/ci-pnpm",
       });
@@ -48,7 +48,7 @@ const cacheContractRegressions = [
     "unary negation of the cache output before equality",
     /seed-caches.*eslint.*restore/u,
     (workflows) => {
-      const { steps } = workflows["ci.yml"].jobs["seed-caches"];
+      const { steps } = workflows["scheduled.yml"].jobs["seed-caches"];
       steps.find((step) => step.id === "eslint-cache").if =
         "${{ !steps.workflow-tool-cache.outputs.cache-hit == true }}";
     },
@@ -69,7 +69,7 @@ const cacheContractRegressions = [
     `a selector running below the checkout via ${scope} settings`,
     /seed-selection.*checkout root/u,
     (workflows) => {
-      const workflow = workflows["ci.yml"];
+      const workflow = workflows["scheduled.yml"];
       const job = workflow.jobs["seed-selection"];
       if (scope === "step")
         job.steps.find((step) => step.id === "select")["working-directory"] =
@@ -88,7 +88,7 @@ const cacheContractRegressions = [
     "a miss compared to boolean false in the ESLint restore guard",
     /seed-caches.*eslint.*restore/u,
     (workflows) => {
-      const { steps } = workflows["ci.yml"].jobs["seed-caches"];
+      const { steps } = workflows["scheduled.yml"].jobs["seed-caches"];
       steps.find((step) => step.id === "eslint-cache").if =
         "steps.workflow-tool-cache.outputs.cache-hit != false";
     },
@@ -117,7 +117,7 @@ const cacheContractRegressions = [
     "a clean checkout between infrastructure preparation and save",
     /infra-tools.*consecutive/u,
     (workflows) => {
-      const { steps } = workflows["ci.yml"].jobs["seed-zammad-cache"];
+      const { steps } = workflows["scheduled.yml"].jobs["seed-zammad-cache"];
       const index = steps.findIndex((step) => step.id === "infra-tool-cache");
       steps.splice(index + 2, 0, structuredClone(steps[0]));
     },
@@ -126,7 +126,7 @@ const cacheContractRegressions = [
     "a skipped seed selector on main pushes",
     /seed-selection.*select.*push/u,
     (workflows) => {
-      const { steps } = workflows["ci.yml"].jobs["seed-selection"];
+      const { steps } = workflows["scheduled.yml"].jobs["seed-selection"];
       steps.find((step) => step.id === "select").if =
         "github.event_name == 'schedule'";
     },
@@ -135,7 +135,7 @@ const cacheContractRegressions = [
     "an ESLint miss after a workflow tool hit",
     /seed-caches.*eslint.*restore/u,
     (workflows) => {
-      const { steps } = workflows["ci.yml"].jobs["seed-caches"];
+      const { steps } = workflows["scheduled.yml"].jobs["seed-caches"];
       steps.find((step) => step.id === "eslint-cache").if =
         "steps.workflow-tool-cache.outputs.cache-hit != 'true'";
     },

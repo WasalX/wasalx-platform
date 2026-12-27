@@ -14,7 +14,7 @@ const cacheContractRegressions = [
     (workflows) => {
       for (const job of [
         workflows["ci.yml"].jobs.checks,
-        workflows["ci.yml"].jobs["seed-caches"],
+        workflows["scheduled.yml"].jobs["seed-caches"],
       ]) {
         delete job.steps.find((step) => step.id === "eslint-cache").with[
           "restore-keys"
@@ -36,7 +36,7 @@ const cacheContractRegressions = [
     "an infrastructure population path override",
     /seed-zammad-cache.*infrastructure.*path/u,
     (workflows) => {
-      const { steps } = workflows["ci.yml"].jobs["seed-zammad-cache"];
+      const { steps } = workflows["scheduled.yml"].jobs["seed-zammad-cache"];
       steps.find((step) => step.run?.includes("validate-infra.sh")).env = {
         WASALX_INFRA_TOOL_CACHE: "elsewhere",
       };
@@ -46,7 +46,7 @@ const cacheContractRegressions = [
     "a mismatched runtime in the module seed",
     /(?:compatibility|rehearse).*pnpm-modules.*main writer/u,
     (workflows) => {
-      const seed = workflows["ci.yml"].jobs["seed-zammad-cache"];
+      const seed = workflows["scheduled.yml"].jobs["seed-zammad-cache"];
       seed.steps.find(nodeSetup).with["node-version"] = "24.99.0";
     },
   ],
@@ -114,7 +114,7 @@ const cacheContractRegressions = [
     "a seed checkout skipped on main pushes",
     /seed-zammad-cache.*checkout/u,
     (workflows) => {
-      const seed = workflows["ci.yml"].jobs["seed-zammad-cache"];
+      const seed = workflows["scheduled.yml"].jobs["seed-zammad-cache"];
       seed.steps.find((step) => step.uses?.startsWith("actions/checkout@")).if =
         "github.event_name == 'schedule'";
     },

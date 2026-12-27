@@ -1,12 +1,17 @@
 name: Scheduled rehearsals & maintenance
 
 on:
+  push:
+    branches: [main]
+    tags: ["v*-rc.*"]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
   schedule:
     - cron: "17 2 * * *"
     - cron: "43 3 * * 0"
     - cron: "17 4 1 1,4,7,10 *"
-  push:
-    tags: ["v*-rc.*"]
   pull_request:
     paths:
       - ".github/workflows/scheduled.yml"
@@ -334,11 +339,116 @@ jobs:
       - name: Rehearse PostgreSQL recovery with a synthetic archive
         run: node scripts/dr/rehearse-postgres-restore-ci.mjs
 
-  weekly-seed-caches:
+  seed-selection:
     if: >-
       github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' &&
-      ((github.event_name == 'schedule' && github.event.schedule == '43 3 * * 0') ||
+      (github.event_name == 'push' ||
+      (github.event_name == 'schedule' && github.event.schedule == '43 3 * * 0') ||
       (github.event_name == 'workflow_dispatch' && (inputs.job == 'cache-seed' || inputs.job == 'all')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      seed-caches: ${{ steps.select.outputs.seed-caches }}
+      seed-zammad-cache: ${{ steps.select.outputs.seed-zammad-cache }}
+      mirror-images: ${{ steps.select.outputs.mirror-images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select caches whose key inputs changed
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          # Every file each seed job's cache keys hash or are defined in, as hashFiles patterns.
+          SEED_CACHES_INPUTS: |
+            .github/workflows/scheduled.yml
+            .github/actions/ci-pnpm/**
+            .github/actions/ci-chromium/**
+            .pre-commit-config.yaml
+            .rubocop.yml
+            .github/run-source-style-shellcheck.sh
+            .github/run-source-style-shfmt.sh
+            .github/run-source-style-freemarker.sh
+            .github/freemarker-tool.json
+            eslint.config.*
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            package.json
+            **/package.json
+            patches/**
+            .npmrc
+            tsconfig.json
+            services/*/tsconfig*.json
+            packages/*/tsconfig*.json
+            scripts/build-services.mjs
+            .gitattributes
+          SEED_ZAMMAD_CACHE_INPUTS: |
+            .github/workflows/scheduled.yml
+            .github/actions/ci-buildx/**
+            .github/actions/ci-pnpm/**
+            .github/actions/zammad-compat-image/**
+            scripts/validate-infra.sh
+            scripts/release/fetch-verified-asset.sh
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            package.json
+            **/package.json
+            patches/**
+            .npmrc
+            tsconfig.json
+            services/*/tsconfig*.json
+            packages/*/tsconfig*.json
+            scripts/build-services.mjs
+            .gitattributes
+            compose.full.yaml
+            scripts/zammad-compat-image.mjs
+            .dockerignore
+            infra/docker/fetch-source-archive.sh
+            infra/docker/Dockerfile.zammad
+            infra/docker/full/keycloak/apk-add-with-retry.sh
+            infra/docker/full/zammad/*.rb
+            infra/docker/full/zammad/*.sh
+            infra/docker/full/zammad/typecheck-upstream.json
+            infra/docker/full/zammad/unpack-zpm.mjs
+            scripts/build-zammad-package.mjs
+            scripts/prepare-zammad-typecheck.mjs
+            public/fonts/**
+            tests/zammad-database-entrypoint.test.rb
+            tests/zammad-redis-tls.test.rb
+            tests/zammad-mailbox-inflection.test.rb
+          MIRROR_IMAGES_INPUTS: |
+            compose.yaml
+            compose.full.yaml
+            .github/workflows/scheduled.yml
+            scripts/release/installer-mirror-images.py
+            scripts/release/image_registry_retry.py
+        run: |
+          # Maintenance runs always seed. A main push seeds a cache or publishes mirrors
+          # only when its inputs changed, and runs when it cannot compare against the previous main commit.
+          previous=$(git rev-parse --verify --quiet 'HEAD^' || true)
+          select_seed() {
+            local job=$1 seed=true
+            local -a inputs
+            mapfile -t inputs <<< "${2%$'\n'}"
+            if [[ "$EVENT" == push && "$BEFORE" =~ ^[0-9a-f]{40}$ && "$previous" == "$BEFORE" ]] &&
+              git diff --quiet --no-ext-diff --no-renames "$BEFORE" HEAD -- "${inputs[@]/#/:(glob)}"; then
+              seed=false
+            fi
+            echo "$job: seed=$seed"
+            printf '%s=%s\n' "$job" "$seed" >> "$GITHUB_OUTPUT"
+          }
+          select_seed seed-caches "$SEED_CACHES_INPUTS"
+          select_seed seed-zammad-cache "$SEED_ZAMMAD_CACHE_INPUTS"
+          select_seed mirror-images "$MIRROR_IMAGES_INPUTS"
+
+  seed-caches:
+    needs: seed-selection
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      needs.seed-selection.outputs.seed-caches == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     env:
@@ -381,6 +491,7 @@ jobs:
         with:
           node-version: "24.13.1"
           package-manager-cache: false
+      # A cold hook install must finish before the service cache uses the remaining job budget.
       - name: Resolve source hook runtime versions
         id: source-hook-runtime
         run: |
@@ -455,11 +566,12 @@ jobs:
         with:
           seed: "true"
 
-  weekly-seed-zammad-cache:
+  seed-zammad-cache:
+    needs: seed-selection
     if: >-
-      github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' &&
-      ((github.event_name == 'schedule' && github.event.schedule == '43 3 * * 0') ||
-      (github.event_name == 'workflow_dispatch' && (inputs.job == 'cache-seed' || inputs.job == 'all')))
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      needs.seed-selection.outputs.seed-zammad-cache == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -494,3 +606,176 @@ jobs:
       - uses: ./.github/actions/zammad-compat-image
         with:
           seed: "true"
+
+  mirror-images:
+    needs: seed-selection
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.repository == 'WasalX/wasalx-platform' &&
+      github.ref == 'refs/heads/main' && needs.seed-selection.outputs.mirror-images == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: wasalx-mirror-images
+      queue: max
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.30.1
+          cache-binary: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish and verify pinned image mirrors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/release/installer-mirror-images.py publish
+
+  aliases:
+    name: Advance main image aliases
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.repository == 'WasalX/wasalx-platform' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Keep the registry check and update together, including across the rollout.
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - name: Require GitHub-hosted execution
+        env:
+          HOSTED_KIND: ${{ runner.environment }}
+        run: test "$HOSTED_KIND" = github-hosted
+      - name: Record source publication
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          printf 'Alias trigger for %s, CI run %s attempt %s\n' \
+            "$SOURCE_SHA" "$SOURCE_RUN" "$SOURCE_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the immutable publication artifact ID
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?name=images-manifest")
+          artifact_id=$(jq -r 'select(.total_count == 1 and (.artifacts | length) == 1) | .artifacts[0] |
+            select(.name == "images-manifest" and .expired == false) | .id' <<< "$artifacts")
+          if ! [[ "$artifact_id" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::Expected one available immutable image manifest artifact for this CI run.'
+            exit 1
+          fi
+          echo "id=$artifact_id" >> "$GITHUB_OUTPUT"
+          printf "Candidate manifest artifact \`%s\`\n" "$artifact_id" >> "$GITHUB_STEP_SUMMARY"
+      - name: Download image manifest artifact
+        id: download-images-manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 1
+        continue-on-error: true
+        with: &download-images-manifest-inputs
+          artifact-ids: ${{ steps.artifact.outputs.id }}
+          path: ${{ runner.temp }}/publication
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Retry image manifest artifact download
+        if: steps.download-images-manifest.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 1
+        with: *download-images-manifest-inputs
+      - name: Validate the publishing attempt and full source receipt
+        id: publication
+        run: python3 scripts/release/advance-main-image-aliases.py --validate-only "$RUNNER_TEMP/publication/images-manifest.json"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.publication.outputs.ready == 'true'
+        with:
+          version: v0.30.1
+          driver: docker
+          cache-binary: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.publication.outputs.ready == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/cosign
+        if: steps.publication.outputs.ready == 'true'
+      - name: Move only fast-forward aliases
+        if: steps.publication.outputs.ready == 'true'
+        run: python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"
+
+  codeql:
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'WasalX/wasalx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        language: [actions, java-kotlin, javascript-typescript, python, ruby]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  ui-coverage:
+    name: UI coverage
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'WasalX/wasalx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.13.1"
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+      - name: Map UI screen and control coverage
+        run: |
+          mkdir -p "$RUNNER_TEMP/test-coverage"
+          node scripts/ui-coverage.mjs | tee "$RUNNER_TEMP/test-coverage/ui-coverage.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-coverage
+          path: ${{ runner.temp }}/test-coverage/ui-coverage.md
+          if-no-files-found: error
+          retention-days: 7

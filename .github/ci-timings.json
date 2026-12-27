@@ -2679,7 +2679,7 @@
         "last_run": 46148009505,
         "p95_minutes": 0.15
       },
-      "ci.yml/aliases": {
+      "scheduled.yml/aliases": {
         "runs": 24,
         "first_run": 46057086434,
         "last_run": 46147360016,
@@ -5371,7 +5371,7 @@
       ]
     },
     "seed-selection": {
-      "workflow": ".github/workflows/ci.yml",
+      "workflow": ".github/workflows/scheduled.yml",
       "runs": 10,
       "first_run": 48939643262,
       "last_run": 49409339979,
@@ -5432,7 +5432,7 @@
       ]
     },
     "seed-caches": {
-      "workflow": ".github/workflows/ci.yml",
+      "workflow": ".github/workflows/scheduled.yml",
       "runs": 6,
       "first_run": 48939837368,
       "last_run": 49242793381,
@@ -5473,7 +5473,7 @@
       ]
     },
     "seed-zammad-cache": {
-      "workflow": ".github/workflows/ci.yml",
+      "workflow": ".github/workflows/scheduled.yml",
       "runs": 14,
       "first_run": 46240648689,
       "last_run": 46277343763,

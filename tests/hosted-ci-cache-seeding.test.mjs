@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -37,7 +38,7 @@ import {
 test("a workspace reinstall after checkout supplies subsequent seed readers", async () => {
   const [workflows, actions, scripts, configs] =
     await readCacheContractInputs();
-  const { steps } = workflows["ci.yml"].jobs["seed-caches"];
+  const { steps } = workflows["scheduled.yml"].jobs["seed-caches"];
   const install = steps.findIndex((step) => step.id === "pnpm");
   steps.splice(install + 1, 0, structuredClone(steps[0]), {
     uses: steps[install].uses,
@@ -101,7 +102,7 @@ const hashFilesPattern = (pattern) =>
   );
 
 test("main pushes that change a cache-key input seed that cache", async (t) => {
-  const workflow = ".github/workflows/ci.yml";
+  const workflow = ".github/workflows/scheduled.yml";
   const seedWorkflow = parse(await read(workflow));
   const { jobs } = seedWorkflow;
   const compose = await read("compose.full.yaml");
@@ -162,7 +163,7 @@ test("main pushes that change a cache-key input seed that cache", async (t) => {
     }
   }
   assert(
-    Object.hasOwn(serviceBuildNode, "ci.yml:seed-caches"),
+    Object.hasOwn(serviceBuildNode, "scheduled.yml:seed-caches"),
     "the seed saves the service build",
   );
   assert.equal(
@@ -297,7 +298,8 @@ test("main pushes that change a cache-key input seed that cache", async (t) => {
       // Service build sources are seeded on schedule and dependency/config changes.
       assert(
         stepId === "build-key" &&
-          (!savesBuild || Boolean(serviceBuildNode["ci.yml:" + id]?.[0])),
+          (!savesBuild ||
+            Boolean(serviceBuildNode["scheduled.yml:" + id]?.[0])),
         `${id} seeds a key that lists ${pattern}, so seed selection must list it`,
       );
     }
@@ -439,15 +441,34 @@ test("main pushes that change a cache-key input seed that cache", async (t) => {
   );
 });
 
-test("cache seeds stay non-blocking on main pushes and run weekly in scheduled.yml", async () => {
+test("main push ci.yml runs only publication and isolates non-publication jobs in scheduled.yml", async () => {
   const workflowDir = ".github/workflows";
+  const workflowFiles = (await readdir(join(repository, workflowDir)))
+    .filter((file) => /\.ya?ml$/u.test(file))
+    .sort();
+  assert.deepEqual(workflowFiles, [
+    "branch-image.yml",
+    "ci.yml",
+    "release.yml",
+    "scheduled.yml",
+  ]);
   const ci = parse(await read(workflowDir + "/ci.yml"));
   const scheduled = parse(await read(workflowDir + "/scheduled.yml"));
   const seedJobs = ["seed-selection", "seed-caches", "seed-zammad-cache"];
-  const weeklySeedJobs = ["weekly-seed-caches", "weekly-seed-zammad-cache"];
-  for (const id of seedJobs) assert.ok(ci.jobs[id], `ci.yml must define ${id}`);
-  for (const id of weeklySeedJobs)
+  const movedMainSupportJobs = [
+    ...seedJobs,
+    "mirror-images",
+    "aliases",
+    "ui-coverage",
+  ];
+  for (const id of movedMainSupportJobs) {
+    assert.equal(ci.jobs[id], undefined, `ci.yml must not define ${id}`);
     assert.ok(scheduled.jobs[id], `scheduled.yml must define ${id}`);
+  }
+  assert.ok(
+    scheduled.jobs.codeql,
+    "scheduled.yml must define push-time codeql",
+  );
   assert.deepEqual(
     ci.on.schedule.map(({ cron }) => cron),
     ["43 23 * * *"],
@@ -456,13 +477,69 @@ test("cache seeds stay non-blocking on main pushes and run weekly in scheduled.y
     scheduled.on.schedule.some(({ cron }) => cron === "43 3 * * 0"),
     "scheduled.yml must run weekly cache seeding",
   );
-  // Main push cache seeds are non-blocking so a transient warm failure cannot turn ci.yml red.
-  for (const id of ["seed-caches", "seed-zammad-cache"]) {
-    assert.equal(ci.jobs[id]["continue-on-error"], true, id);
+  assert.deepEqual(scheduled.on.push, {
+    branches: ["main"],
+    tags: ["v*-rc.*"],
+  });
+  assert.deepEqual(scheduled.on.workflow_run, {
+    workflows: ["ci"],
+    types: ["completed"],
+    branches: ["main"],
+  });
+
+  // Evaluate every job condition in ci.yml on a push to main: strictly ONLY
+  // publish and ci-gate may run, so no non-publication job (codeql,
+  // mirror-images, seed-*, aliases, test-coverage, etc.) can fail or change
+  // the ci.yml push run conclusion.
+  const mainPushContext = {
+    "github.event_name": "push",
+    "github.ref": "refs/heads/main",
+    "github.repository": "WasalX/wasalx-platform",
+    "github.event.schedule": "",
+    "inputs.maintenance_only": false,
+  };
+  const ciMainPushJobs = [];
+  for (const [id, job] of Object.entries(ci.jobs)) {
+    if (id === "ci-gate") {
+      assert.notEqual(
+        conditionResult(job.if, mainPushContext),
+        false,
+        "ci-gate must run on main push",
+      );
+      ciMainPushJobs.push(id);
+      continue;
+    }
+    const runsOnMainPush = conditionResult(job.if, mainPushContext);
+    if (id === "publish") {
+      assert.notEqual(
+        runsOnMainPush,
+        false,
+        "publish must be eligible on main push",
+      );
+      ciMainPushJobs.push(id);
+    } else {
+      assert.equal(
+        runsOnMainPush,
+        false,
+        `ci.yml:${id} must not run on push to main (if: ${job.if})`,
+      );
+    }
   }
-  // Weekly maintenance cache seeds fail visibly in scheduled.yml.
-  for (const id of weeklySeedJobs) {
+  assert.deepEqual(ciMainPushJobs.sort(), ["ci-gate", "publish"]);
+
+  // Non-publication jobs in scheduled.yml report failures visibly without
+  // continue-on-error, because scheduled.yml cannot affect ci.yml's conclusion.
+  for (const id of [
+    "seed-caches",
+    "seed-zammad-cache",
+    "mirror-images",
+    "aliases",
+    "codeql",
+    "ui-coverage",
+  ]) {
     assert.equal(scheduled.jobs[id]["continue-on-error"], undefined, id);
+  }
+  for (const id of ["seed-caches", "seed-zammad-cache"]) {
     assert(
       scheduled.jobs[id].steps.every(
         (step) => step["continue-on-error"] === undefined,

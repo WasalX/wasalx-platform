@@ -4172,9 +4172,9 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
 
     def test_workflow_restricts_publication_permissions_and_actions(self):
         text = (ROOT / ".github/workflows/branch-image.yml").read_text()
-        ci_workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        scheduled_workflow = (ROOT / ".github/workflows/scheduled.yml").read_text()
         self.assertEqual(text.count("driver-opts: image=moby/buildkit:v0.26.3"), 1)
-        self.assertNotIn("pull_request_target", text + ci_workflow)
+        self.assertNotIn("pull_request_target", text + scheduled_workflow)
         self.assertEqual(text.count("packages: write"), 1)
         self.assertEqual(text.count("id-token: write"), 2)
         self.assertEqual(text.count("attestations: write"), 1)
@@ -4186,13 +4186,13 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         )
         blocks = re.split(r"(?m)^  ([\w-]+):\n", jobs)
         bodies.update(zip(blocks[1::2], blocks[2::2]))
-        ci_header, ci_jobs = ci_workflow.split("jobs:\n", 1)
+        sched_header, sched_jobs = scheduled_workflow.split("jobs:\n", 1)
         self.assertEqual(
-            re.findall(r"(?m)^permissions:(?:\n  [^\n]+)+", ci_header),
+            re.findall(r"(?m)^permissions:(?:\n  [^\n]+)+", sched_header),
             ["permissions:\n  contents: read"],
         )
-        ci_blocks = dict(zip(*[iter(re.split(r"(?m)^  ([\w-]+):\n", ci_jobs)[1:])] * 2))
-        alias_body = ci_blocks["aliases"]
+        sched_blocks = dict(zip(*[iter(re.split(r"(?m)^  ([\w-]+):\n", sched_jobs)[1:])] * 2))
+        alias_body = sched_blocks["aliases"]
         self.assertEqual(alias_body.count("packages: write"), 1)
         self.assertNotIn("id-token: write", alias_body)
         self.assertNotIn("attestations: write", alias_body)

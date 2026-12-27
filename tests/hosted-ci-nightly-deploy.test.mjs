@@ -50,7 +50,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
     on.schedule.map(({ cron }) => cron),
     ["17 2 * * *", "43 3 * * 0", "17 4 1 1,4,7,10 *"],
   );
-  assert.deepEqual(on.push, { tags: ["v*-rc.*"] });
+  assert.deepEqual(on.push, { branches: ["main"], tags: ["v*-rc.*"] });
   assert.deepEqual(on.workflow_dispatch.inputs.commit, {
     description: "Exact published main commit SHA (optional)",
     type: "string",
@@ -1568,15 +1568,13 @@ test("the mailbox mirror and local TLS fixture use the same upstream Node pin", 
 
 test("object-storage mirrors publish only on main and qualify through read-only CI", async () => {
   const ci = parse(await read(".github/workflows/ci.yml"));
-  const {
-    changes,
-    "ci-gate": gate,
-    "mirror-images": mirror,
-    "seed-selection": selection,
-  } = ci.jobs;
+  const scheduled = parse(await read(".github/workflows/scheduled.yml"));
+  const { changes, "ci-gate": gate } = ci.jobs;
+  const { "mirror-images": mirror, "seed-selection": selection } =
+    scheduled.jobs;
   const inputs = [
     "compose.full.yaml",
-    ".github/workflows/ci.yml",
+    ".github/workflows/scheduled.yml",
     "scripts/release/installer-mirror-images.py",
     "scripts/release/image_registry_retry.py",
   ];
@@ -2192,9 +2190,9 @@ test("signing, promotion and nightly workflows use the same Cosign pin", async (
 
   const installJobs = {
     "branch-image": ["publish"],
-    ci: ["checks", "aliases"],
+    ci: ["checks"],
     release: ["stg", "prod"],
-    scheduled: ["nightly-install"],
+    scheduled: ["nightly-install", "aliases"],
   };
   for (const [workflow, expectedJobs] of Object.entries(installJobs)) {
     const { jobs } = parse(await read(`.github/workflows/${workflow}.yml`));
@@ -2286,7 +2284,9 @@ test("the full image matrix and main publication share pinned build tools", asyn
     uses: buildxCache,
   });
   assert(
-    jobs["seed-zammad-cache"].steps.some(
+    parse(await read(".github/workflows/scheduled.yml")).jobs[
+      "seed-zammad-cache"
+    ].steps.some(
       (step) => step.uses === buildxCache && step.with.seed === "true",
     ),
   );
@@ -2962,20 +2962,35 @@ gh() {
 });
 
 test("main alias updates report independently and use the exact successful CI attempt's manifest", async (t) => {
-  const workflow = parse(await read(".github/workflows/ci.yml"));
+  const workflow = parse(await read(".github/workflows/scheduled.yml"));
+  assert.deepEqual(workflow.on.workflow_run, {
+    workflows: ["ci"],
+    types: ["completed"],
+    branches: ["main"],
+  });
   const { aliases } = workflow.jobs;
-  assert.deepEqual(aliases.needs, ["publish", "ci-gate"]);
-  assert.match(aliases.if, /github\.event_name == 'push'/u);
-  assert.match(aliases.if, /github\.ref == 'refs\/heads\/main'/u);
+  assert.equal(aliases.needs, undefined);
+  assert.match(aliases.if, /github\.event_name == 'workflow_run'/u);
   assert.match(aliases.if, /github\.repository == 'WasalX\/wasalx-platform'/u);
-  assert.match(aliases.if, /needs\.publish\.result == 'success'/u);
-  assert.match(aliases.if, /needs\.ci-gate\.result == 'success'/u);
+  assert.match(
+    aliases.if,
+    /github\.event\.workflow_run\.path == '\.github\/workflows\/ci\.yml'/u,
+  );
+  assert.match(aliases.if, /github\.event\.workflow_run\.event == 'push'/u);
+  assert.match(
+    aliases.if,
+    /github\.event\.workflow_run\.head_branch == 'main'/u,
+  );
+  assert.match(
+    aliases.if,
+    /github\.event\.workflow_run\.conclusion == 'success'/u,
+  );
   assert.deepEqual(aliases.concurrency, {
     group: "release-main",
     "cancel-in-progress": false,
     queue: "max",
   });
-  assert.equal(aliases["continue-on-error"], true);
+  assert.equal(aliases["continue-on-error"], undefined);
   assert.deepEqual(
     aliases.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
       .with,
@@ -2993,7 +3008,7 @@ test("main alias updates report independently and use the exact successful CI at
     "artifact-ids": "${{ steps.artifact.outputs.id }}",
     path: "${{ runner.temp }}/publication",
     "github-token": "${{ github.token }}",
-    "run-id": "${{ github.run_id }}",
+    "run-id": "${{ github.event.workflow_run.id }}",
   });
   const validate = aliases.steps.find((step) => step.id === "publication");
   assert.equal(

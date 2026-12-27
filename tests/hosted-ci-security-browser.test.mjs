@@ -98,8 +98,11 @@ function readZipMembers(buffer) {
 
 test("workflow lint requires verified tools, both embedded diagnostics, and clean workflows", async (t) => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { jobs: scheduledJobs } = parse(
+    await read(".github/workflows/scheduled.yml"),
+  );
   const job = jobs["workflow-lint"];
-  const seed = jobs["seed-caches"];
+  const seed = scheduledJobs["seed-caches"];
   const cache = job.steps.find((step) => step.id === "workflow-tool-cache");
   const prepare = job.steps.find(
     (step) => step.name === "Prepare pinned workflow lint tools",
@@ -1766,10 +1769,13 @@ test("source hook environments use the same runtime-specific key and save only o
   const scheduledWorkflow = parse(
     await read(".github/workflows/scheduled.yml"),
   );
-  // The hook key hashes env.PRE_COMMIT_VERSION, so weekly seeds must run with the same workflow env as Lint.
+  // The hook key hashes env.PRE_COMMIT_VERSION, so seeds must run with the same workflow env as Lint.
   assert.deepEqual(scheduledWorkflow.env, env);
   const actions = await readLocalActions();
-  const seedEntries = expandedSteps(jobs["seed-caches"].steps, actions);
+  const seedEntries = expandedSteps(
+    scheduledWorkflow.jobs["seed-caches"].steps,
+    actions,
+  );
   const checkEntries = expandedSteps(jobs.checks.steps, actions);
   const leafSteps = (entries) =>
     entries.filter((entry) => !entry.localCall).map(({ step }) => step);

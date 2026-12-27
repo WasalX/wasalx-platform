@@ -393,7 +393,9 @@ test("full Compose Zammad backup starts outside the nightly install window", asy
   const workflow = parseYaml(source);
   const duration = workflow.jobs["nightly-install"]["timeout-minutes"];
   assert.ok(Number.isInteger(duration) && duration > 0, "expected a nightly install job timeout");
-  const dailySchedules = workflow.on.schedule.filter(({ cron }) => /^([0-5]?\d) ([01]?\d|2[0-3]) \* \* \*$/u.test(cron));
+  const dailySchedules = (
+    workflow.on.schedule as Array<{ cron: string; timezone?: string }>
+  ).filter(({ cron }) => /^([0-5]?\d) ([01]?\d|2[0-3]) \* \* \*$/u.test(cron));
   assert.ok(dailySchedules.length > 0, "expected a daily nightly install schedule");
   for (const { cron, timezone } of dailySchedules) {
     assert.equal(timezone ?? "UTC", "UTC");

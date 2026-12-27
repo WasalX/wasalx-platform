@@ -178,7 +178,7 @@ test("only a reachable clean overlapping the cache invalidates a reader download
 });
 
 test("selector directory precedence allows an explicit checkout root", async () => {
-  const workflow = parse(await read(".github/workflows/ci.yml"));
+  const workflow = parse(await read(".github/workflows/scheduled.yml"));
   const job = workflow.jobs["seed-selection"];
   workflow.defaults.run["working-directory"] = "scripts";
   job.defaults = { run: { "working-directory": "./" } };
@@ -379,7 +379,7 @@ test("browser jobs share the pinned Chromium archive installer and only main see
     assert.deepEqual(install.with, { "browsers-path": path }, id);
     assert.equal(job.env.PLAYWRIGHT_BROWSERS_PATH, path, id);
   }
-  const seeds = jobs;
+  const seeds = parse(await read(".github/workflows/scheduled.yml")).jobs;
   assert.deepEqual(
     seeds["seed-caches"].steps.find((step) => step.uses === action).with,
     { seed: "true" },

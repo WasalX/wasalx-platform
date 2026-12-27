@@ -79,8 +79,8 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   );
   const locks = new Set([
     "ci.yml:publish",
-    "ci.yml:aliases",
-    "ci.yml:mirror-images",
+    "scheduled.yml:aliases",
+    "scheduled.yml:mirror-images",
     "scheduled.yml:nightly-guard",
   ]);
   const queues = new Map(
@@ -456,32 +456,35 @@ test("GitHub Actions workflow display names are unique", async () => {
 });
 
 test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
-  const {
-    on,
-    jobs: { codeql: analyze },
-  } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(on.push, { branches: ["main"] });
+  const ci = parse(await read(".github/workflows/ci.yml"));
+  const scheduled = parse(await read(".github/workflows/scheduled.yml"));
+  const tier3Codeql = ci.jobs.codeql;
+  const pushCodeql = scheduled.jobs.codeql;
+  assert.deepEqual(scheduled.on.push.branches, ["main"]);
   assert.match(
-    analyze.if,
+    pushCodeql.if,
     /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/u,
   );
-  assert.match(analyze.if, /github\.event_name == 'schedule'/u);
+  assert.equal(tier3Codeql.if, fullSuiteCondition);
+  assert.doesNotMatch(tier3Codeql.if, /github\.event_name == 'push'/u);
   assert.equal(
-    analyze.strategy["max-parallel"],
+    tier3Codeql.strategy["max-parallel"],
     "${{ github.event_name == 'schedule' && 1 || 5 }}",
   );
-  assert.deepEqual(analyze.strategy.matrix.language, [
+  assert.equal(pushCodeql.strategy["max-parallel"], 5);
+  const expectedLanguages = [
     "actions",
     "java-kotlin",
     "javascript-typescript",
     "python",
     "ruby",
-  ]);
+  ];
   const { codeql } = JSON.parse(await read(".github/ci-timings.json"));
-  assert.equal(
-    analyze["timeout-minutes"],
-    Math.max(3, Math.ceil(codeql.p95_minutes * 1.5)),
-  );
+  const expectedTimeout = Math.max(3, Math.ceil(codeql.p95_minutes * 1.5));
+  for (const job of [tier3Codeql, pushCodeql]) {
+    assert.deepEqual(job.strategy.matrix.language, expectedLanguages);
+    assert.equal(job["timeout-minutes"], expectedTimeout);
+  }
 });
 
 test("reusable workflows inherit only the events that can reach their callers", () => {
@@ -861,8 +864,6 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const scheduledWorkflow = workflowDir + "/scheduled.yml";
   const { jobs: scheduled } = parse(await read(scheduledWorkflow));
   const inlineAuxiliaryJobs = new Set([
-    "aliases",
-    "mirror-images",
     "zammad-source-checks",
     "zammad-database-upgrade",
   ]);
@@ -870,6 +871,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     ...Object.fromEntries(
       Object.entries(jobs).filter(([id]) => !inlineAuxiliaryJobs.has(id)),
     ),
+    "seed-selection": scheduled["seed-selection"],
+    "seed-caches": scheduled["seed-caches"],
+    "seed-zammad-cache": scheduled["seed-zammad-cache"],
     "nightly-guard": scheduled["nightly-guard"],
     "docker-smoke": scheduled["docker-smoke"],
     "nightly-install": scheduled["nightly-install"],
@@ -878,7 +882,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
   for (const id of ["seed-selection", "seed-caches", "seed-zammad-cache"])
-    assert.equal(timing.jobs[id].workflow, workflow, id);
+    assert.equal(timing.jobs[id].workflow, scheduledWorkflow, id);
   const requiredTimings = Object.keys(measuredJobs);
   const retiredTimings = new Set([
     "pr-images",
@@ -1486,20 +1490,31 @@ test("the queue, both schedules and full dispatch select the full image matrix",
       );
     }),
   );
+  // PR Dockerfile detection fails closed when the base commit cannot be resolved.
+  const unresolvedPr = await check(matrixStep.run, {
+    GITHUB_EVENT_NAME: "pull_request",
+    BASE: "",
+  });
+  const parsedUnresolvedPr = Object.fromEntries(
+    unresolvedPr
+      .trim()
+      .split("\n")
+      .map((line) => line.split(/=(.*)/su).slice(0, 2)),
+  );
+  assert.equal(parsedUnresolvedPr["pr-images"], "true");
+  assert.deepEqual(
+    JSON.parse(parsedUnresolvedPr.matrix)
+      .include.map(({ image }) => image)
+      .sort(),
+    expected,
+  );
 });
 
 test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const mainPushSupportJobs = [
-    "aliases",
-    "mirror-images",
-    "seed-selection",
-    "seed-caches",
-    "seed-zammad-cache",
-  ];
   assert.deepEqual(
     Object.keys(jobs).sort(),
-    [...gateJobs, ...mainPushSupportJobs, "test-coverage", "ci-gate"].sort(),
+    [...gateJobs, "test-coverage", "ci-gate"].sort(),
   );
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
@@ -2164,7 +2179,7 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
   );
 });
 
-test("main pushes gate publication and report UI coverage while maintenance seeds caches and reports unit coverage", async () => {
+test("main pushes gate publication while scheduled.yml runs UI coverage and cache seeding", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const { jobs: scheduledJobs } = parse(
     await read(".github/workflows/scheduled.yml"),
@@ -2176,33 +2191,35 @@ test("main pushes gate publication and report UI coverage while maintenance seed
       expandedSteps(job.steps, actions),
     ]),
   );
+  const scheduledEntries = Object.fromEntries(
+    Object.entries(scheduledJobs).map(([id, job]) => [
+      id,
+      expandedSteps(job.steps, actions),
+    ]),
+  );
   const mainPush =
     "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
-  const pushJobs = Object.keys(jobs).filter(
-    (id) =>
-      jobs[id].if?.includes("github.event_name == 'push'") &&
-      id !== "test-coverage",
+  const pushJobs = Object.keys(jobs).filter((id) =>
+    jobs[id].if?.includes("github.event_name == 'push'"),
   );
-  assert.deepEqual(
-    pushJobs.sort(),
-    ["aliases", "codeql", "mirror-images", "publish", "seed-selection"].sort(),
-  );
+  assert.deepEqual(pushJobs, ["publish"]);
   assert(on.schedule.length > 0);
   assert.deepEqual(on.workflow_dispatch.inputs.maintenance_only, {
     description: "Publish unit coverage without the full suite",
     type: "boolean",
     default: false,
   });
-  const mainPushOrMaintenance = mainPush.replace(
-    "github.event_name == 'push'",
-    "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))",
-  );
-  // Seed jobs run non-blocking in ci.yml on main pushes when key inputs change, and visibly in scheduled.yml weekly.
+  const maintenanceOnlyMain =
+    "(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
+  // Seed jobs run in scheduled.yml on main pushes when key inputs change and on weekly/manual maintenance runs.
   const seedJobs = ["seed-caches", "seed-zammad-cache"];
-  assert.equal(jobs["seed-selection"].if, mainPush);
+  assert.match(
+    scheduledJobs["seed-selection"].if,
+    /github\.ref == 'refs\/heads\/main' && github\.repository == 'WasalX\/wasalx-platform'/u,
+  );
   assert.deepEqual(
-    Object.keys(jobs).filter((id) =>
-      [jobs[id].needs ?? []].flat().includes("seed-selection"),
+    Object.keys(scheduledJobs).filter((id) =>
+      [scheduledJobs[id].needs ?? []].flat().includes("seed-selection"),
     ),
     [...seedJobs, "mirror-images"],
   );
@@ -2216,13 +2233,19 @@ test("main pushes gate publication and report UI coverage while maintenance seed
           step.with?.task === "save-build",
       ),
     );
-  assert.deepEqual(cacheWriters(jobs).sort(), seedJobs);
-  assert.deepEqual(cacheWriters(scheduledJobs).sort(), [
-    "weekly-seed-caches",
-    "weekly-seed-zammad-cache",
-  ]);
+  assert.deepEqual(cacheWriters(jobs), []);
+  assert.deepEqual(cacheWriters(scheduledJobs).sort(), seedJobs);
   const coverage = jobs["test-coverage"];
-  assert.equal(coverage.if, mainPushOrMaintenance);
+  assert.equal(coverage.if, maintenanceOnlyMain);
+  assert.equal(
+    conditionResult(coverage.if, {
+      ...eventContext("push"),
+      "github.ref": "refs/heads/main",
+      "github.repository": "WasalX/wasalx-platform",
+    }),
+    false,
+    "test-coverage must not run on push to main",
+  );
   assert.equal(
     conditionResult(coverage.if, {
       ...eventContext("schedule"),
@@ -2264,18 +2287,14 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     ["test-coverage"],
   );
   assert.equal(jobs["ci-gate"].if, "always() && !" + maintenanceDispatch);
-  const coverageSteps = coverage.steps.slice(3);
-  assert.equal(coverageSteps.length, 7);
-  assert.match(coverageSteps[0].run, /node scripts\/ui-coverage\.mjs/u);
-  assert(
-    coverageSteps
-      .slice(0, 2)
-      .every((step) => step.if === "github.event_name == 'push'"),
-  );
-  assert(
-    coverageSteps
-      .slice(2)
-      .every((step) => step.if === "github.event_name != 'push'"),
+  const uiCoverage = scheduledJobs["ui-coverage"];
+  assert.equal(uiCoverage.if, mainPush);
+  assert.match(uiCoverage.steps[3].run, /node scripts\/ui-coverage\.mjs/u);
+  assert.deepEqual(
+    uiCoverage.steps
+      .filter((step) => step.uses?.startsWith("actions/upload-artifact@"))
+      .map((step) => step.with.name),
+    ["ui-coverage"],
   );
   assert(!jobs["ci-gate"].needs.includes("test-coverage"));
   assert(!jobs.publish.needs?.includes("test-coverage"));
@@ -2283,9 +2302,9 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     coverage.steps
       .filter((step) => step.uses?.startsWith("actions/upload-artifact@"))
       .map((step) => step.with.name),
-    ["ui-coverage", "unit-coverage"],
+    ["unit-coverage"],
   );
-  const toolSeed = ciEntries["seed-zammad-cache"];
+  const toolSeed = scheduledEntries["seed-zammad-cache"];
   const infraRestore = toolSeed.find(
     ({ step }) => step.id === "infra-tool-cache",
   );
@@ -2315,11 +2334,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     "zammad-database-upgrade": "needs.zammad-source-checks.result == 'success'",
   };
   for (const [id, job] of Object.entries(jobs)) {
-    if (
-      pushJobs.includes(id) ||
-      seedJobs.includes(id) ||
-      ["ci-gate", "test-coverage"].includes(id)
-    )
+    if (pushJobs.includes(id) || ["ci-gate", "test-coverage"].includes(id))
       continue;
     assert.doesNotMatch(job.if, /github\.event_name == 'push'/u, id);
     if (
@@ -2337,12 +2352,15 @@ test("main pushes gate publication and report UI coverage while maintenance seed
       );
   }
 
-  const seed = jobs["seed-caches"];
-  assert.equal(seed.if, "needs.seed-selection.outputs.seed-caches == 'true'");
+  const seed = scheduledJobs["seed-caches"];
+  assert.equal(
+    seed.if,
+    "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.seed-selection.outputs.seed-caches == 'true'",
+  );
   assert.equal(
     seed["continue-on-error"],
-    true,
-    "Main push cache warm stays non-blocking on ci.yml",
+    undefined,
+    "Cache seeds in scheduled.yml report failures visibly",
   );
   assert.equal(seed.needs, "seed-selection");
   assert.equal(jobs.publish.needs, undefined);
@@ -2372,6 +2390,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
         PUBLICATION_EXPECTED: expected,
         PUBLICATION: publication,
         REQUIRED_JOBS: JSON.stringify({
+          codeql: { result: "skipped" },
           "code-scanning-gate": { result: "skipped" },
         }),
       });
@@ -2386,26 +2405,42 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     },
   );
   await Promise.all(
-    ["success", "failure", "cancelled", ""].map(async (result) => {
-      const execution = await runWorkflowScriptAsync(gate.steps[0].run, {
+    ["success", "failure", "cancelled", ""].flatMap((result) => [
+      runWorkflowScriptAsync(gate.steps[0].run, {
         EVENT: "push",
         PUBLICATION_EXPECTED: "true",
         PUBLICATION: "success",
-        REQUIRED_JOBS: JSON.stringify({ "code-scanning-gate": { result } }),
-      });
-      assert.equal(execution.status, 1, execution.stderr);
-      assert.match(execution.stderr, /code-scanning-gate.*expected skipped/u);
-    }),
+        REQUIRED_JOBS: JSON.stringify({
+          codeql: { result: "skipped" },
+          "code-scanning-gate": { result },
+        }),
+      }).then((execution) => {
+        assert.equal(execution.status, 1, execution.stderr);
+        assert.match(execution.stderr, /code-scanning-gate.*expected skipped/u);
+      }),
+      runWorkflowScriptAsync(gate.steps[0].run, {
+        EVENT: "push",
+        PUBLICATION_EXPECTED: "true",
+        PUBLICATION: "success",
+        REQUIRED_JOBS: JSON.stringify({
+          codeql: { result },
+          "code-scanning-gate": { result: "skipped" },
+        }),
+      }).then((execution) => {
+        assert.equal(execution.status, 1, execution.stderr);
+        assert.match(execution.stderr, /codeql.*expected skipped/u);
+      }),
+    ]),
   );
-  const imageSeed = jobs["seed-zammad-cache"];
+  const imageSeed = scheduledJobs["seed-zammad-cache"];
   assert.equal(
     imageSeed.if,
-    "needs.seed-selection.outputs.seed-zammad-cache == 'true'",
+    "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.seed-selection.outputs.seed-zammad-cache == 'true'",
   );
   assert.equal(
     imageSeed["continue-on-error"],
-    true,
-    "Main push Zammad cache warm stays non-blocking on ci.yml",
+    undefined,
+    "Zammad cache seeds in scheduled.yml report failures visibly",
   );
   assert(
     Number.isSafeInteger(jobs.images["timeout-minutes"]),
@@ -2482,7 +2517,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   );
   const lint =
     "pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache";
-  const mainSeed = ciEntries["seed-caches"];
+  const mainSeed = scheduledEntries["seed-caches"];
   const prepare = ciEntries["workflow-lint"].find(
     ({ step }) => step.name === "Prepare pinned workflow lint tools",
   ).step;

@@ -152,7 +152,8 @@ jobs:
               printf 'matrix={"include":[]}\npr-images=false\n' >> "$GITHUB_OUTPUT"
             fi
           else
-            printf 'matrix={"include":[]}\npr-images=false\n' >> "$GITHUB_OUTPUT"
+            matrix=$(python3 scripts/release/images-by-digest.py matrix --ci)
+            printf 'matrix=%s\npr-images=true\n' "$matrix" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check fail-safe test selection
@@ -183,7 +184,7 @@ jobs:
           DOCKER_CONFIG: ${{ runner.temp }}/public-mirror-docker
         run: |
           if [[ -z "$BASE" ]] || ! git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
-            compose.full.yaml .github/workflows/ci.yml \
+            compose.full.yaml .github/workflows/ci.yml .github/workflows/scheduled.yml \
             scripts/release/installer-mirror-images.py scripts/release/image_registry_retry.py \
             scripts/release/installer-nightly.sh scripts/release/installer-nightly.compose.yaml; then
             base_sha=$(git rev-parse --verify "$BASE^{commit}")
@@ -1319,383 +1320,6 @@ jobs:
       id-token: write
     uses: ./.github/workflows/branch-image.yml
 
-  aliases:
-    name: Advance main image aliases
-    needs: [publish, ci-gate]
-    if: >-
-      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      github.repository == 'WasalX/wasalx-platform' &&
-      needs.publish.result == 'success' && needs.ci-gate.result == 'success' }}
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    # Keep the registry check and update together, including across the rollout.
-    concurrency:
-      group: release-main
-      cancel-in-progress: false
-      queue: max
-    permissions:
-      actions: read
-      contents: read
-      packages: write
-    steps:
-      - name: Require GitHub-hosted execution
-        env:
-          HOSTED_KIND: ${{ runner.environment }}
-        run: test "$HOSTED_KIND" = github-hosted
-      - name: Record source publication
-        env:
-          SOURCE_SHA: ${{ github.sha }}
-          SOURCE_RUN: ${{ github.run_id }}
-          SOURCE_ATTEMPT: ${{ github.run_attempt }}
-        run: |
-          printf 'Alias trigger for %s, CI run %s attempt %s\n' \
-            "$SOURCE_SHA" "$SOURCE_RUN" "$SOURCE_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Resolve the immutable publication artifact ID
-        id: artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN: ${{ github.run_id }}
-        run: |
-          artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?name=images-manifest")
-          artifact_id=$(jq -r 'select(.total_count == 1 and (.artifacts | length) == 1) | .artifacts[0] |
-            select(.name == "images-manifest" and .expired == false) | .id' <<< "$artifacts")
-          if ! [[ "$artifact_id" =~ ^[1-9][0-9]*$ ]]; then
-            echo '::error::Expected one available immutable image manifest artifact for this CI run.'
-            exit 1
-          fi
-          echo "id=$artifact_id" >> "$GITHUB_OUTPUT"
-          printf "Candidate manifest artifact \`%s\`\n" "$artifact_id" >> "$GITHUB_STEP_SUMMARY"
-      - name: Download image manifest artifact
-        id: download-images-manifest
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        timeout-minutes: 1
-        continue-on-error: true
-        with: &download-images-manifest-inputs
-          artifact-ids: ${{ steps.artifact.outputs.id }}
-          path: ${{ runner.temp }}/publication
-          github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
-      - name: Retry image manifest artifact download
-        if: steps.download-images-manifest.outcome == 'failure'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        timeout-minutes: 1
-        with: *download-images-manifest-inputs
-      - name: Validate the publishing attempt and full source receipt
-        id: publication
-        run: python3 scripts/release/advance-main-image-aliases.py --validate-only "$RUNNER_TEMP/publication/images-manifest.json"
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.publication.outputs.ready == 'true'
-        with:
-          version: v0.30.1
-          driver: docker
-          cache-binary: false
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: steps.publication.outputs.ready == 'true'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: ./.github/actions/cosign
-        if: steps.publication.outputs.ready == 'true'
-      - name: Move only fast-forward aliases
-        if: steps.publication.outputs.ready == 'true'
-        run: python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"
-
-  seed-selection:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    outputs:
-      seed-caches: ${{ steps.select.outputs.seed-caches }}
-      seed-zammad-cache: ${{ steps.select.outputs.seed-zammad-cache }}
-      mirror-images: ${{ steps.select.outputs.mirror-images }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Select caches whose key inputs changed
-        id: select
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          # Every file each seed job's cache keys hash or are defined in, as hashFiles patterns.
-          SEED_CACHES_INPUTS: |
-            .github/workflows/ci.yml
-            .github/actions/ci-pnpm/**
-            .github/actions/ci-chromium/**
-            .pre-commit-config.yaml
-            .rubocop.yml
-            .github/run-source-style-shellcheck.sh
-            .github/run-source-style-shfmt.sh
-            .github/run-source-style-freemarker.sh
-            .github/freemarker-tool.json
-            eslint.config.*
-            pnpm-lock.yaml
-            pnpm-workspace.yaml
-            package.json
-            **/package.json
-            patches/**
-            .npmrc
-            tsconfig.json
-            services/*/tsconfig*.json
-            packages/*/tsconfig*.json
-            scripts/build-services.mjs
-            .gitattributes
-          SEED_ZAMMAD_CACHE_INPUTS: |
-            .github/workflows/ci.yml
-            .github/actions/ci-buildx/**
-            .github/actions/ci-pnpm/**
-            .github/actions/zammad-compat-image/**
-            scripts/validate-infra.sh
-            scripts/release/fetch-verified-asset.sh
-            pnpm-lock.yaml
-            pnpm-workspace.yaml
-            package.json
-            **/package.json
-            patches/**
-            .npmrc
-            tsconfig.json
-            services/*/tsconfig*.json
-            packages/*/tsconfig*.json
-            scripts/build-services.mjs
-            .gitattributes
-            compose.full.yaml
-            scripts/zammad-compat-image.mjs
-            .dockerignore
-            infra/docker/fetch-source-archive.sh
-            infra/docker/Dockerfile.zammad
-            infra/docker/full/keycloak/apk-add-with-retry.sh
-            infra/docker/full/zammad/*.rb
-            infra/docker/full/zammad/*.sh
-            infra/docker/full/zammad/typecheck-upstream.json
-            infra/docker/full/zammad/unpack-zpm.mjs
-            scripts/build-zammad-package.mjs
-            scripts/prepare-zammad-typecheck.mjs
-            public/fonts/**
-            tests/zammad-database-entrypoint.test.rb
-            tests/zammad-redis-tls.test.rb
-            tests/zammad-mailbox-inflection.test.rb
-          MIRROR_IMAGES_INPUTS: |
-            compose.yaml
-            compose.full.yaml
-            .github/workflows/ci.yml
-            scripts/release/installer-mirror-images.py
-            scripts/release/image_registry_retry.py
-        run: |
-          # A main push seeds a cache or publishes mirrors only when its inputs
-          # changed, and runs when it cannot compare against the previous main commit.
-          previous=$(git rev-parse --verify --quiet 'HEAD^' || true)
-          select_seed() {
-            local job=$1 seed=true
-            local -a inputs
-            mapfile -t inputs <<< "${2%$'\n'}"
-            if [[ "$EVENT" == push && "$BEFORE" =~ ^[0-9a-f]{40}$ && "$previous" == "$BEFORE" ]] &&
-              git diff --quiet --no-ext-diff --no-renames "$BEFORE" HEAD -- "${inputs[@]/#/:(glob)}"; then
-              seed=false
-            fi
-            echo "$job: seed=$seed"
-            printf '%s=%s\n' "$job" "$seed" >> "$GITHUB_OUTPUT"
-          }
-          select_seed seed-caches "$SEED_CACHES_INPUTS"
-          select_seed seed-zammad-cache "$SEED_ZAMMAD_CACHE_INPUTS"
-          select_seed mirror-images "$MIRROR_IMAGES_INPUTS"
-
-  seed-caches:
-    needs: seed-selection
-    if: needs.seed-selection.outputs.seed-caches == 'true'
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    env:
-      ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
-      ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
-      SHELLCHECK_URL: https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
-      SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
-      PYFLAKES_URL: https://files.pythonhosted.org/packages/c2/2f/81d580a0fb83baeb066698975cb14a618bdbed7720678566f1b046a95fe8/pyflakes-3.4.0-py2.py3-none-any.whl
-      PYFLAKES_SHA256: f742a7dbd0d9cb9ea41e9a24a918996e8170c799fa528688d40dd582c8265f4f
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Restore workflow lint tools
-        id: workflow-tool-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &workflow-tool-path ${{ runner.temp }}/workflow-tools
-          key: workflow-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.SHELLCHECK_SHA256 }}-${{ env.PYFLAKES_SHA256 }}
-      - name: Prepare pinned workflow lint tools
-        env:
-          DOWNLOAD_BUDGET: 30s
-          CLEAN_CORRUPT_RESTORE: "1"
-        run: |
-          prepare_workflow_tools() {
-            local tools="$RUNNER_TEMP/workflow-tools"
-            mkdir -p "$tools"
-            bash scripts/release/fetch-verified-asset.sh --cache "$ACTIONLINT_URL" "$tools/actionlint.tar.gz" "$ACTIONLINT_SHA256"
-            bash scripts/release/fetch-verified-asset.sh --cache "$SHELLCHECK_URL" "$tools/shellcheck.tar.gz" "$SHELLCHECK_SHA256"
-            bash scripts/release/fetch-verified-asset.sh --cache "$PYFLAKES_URL" "$tools/${PYFLAKES_URL##*/}" "$PYFLAKES_SHA256"
-          }
-          export -f prepare_workflow_tools
-          timeout --verbose --kill-after=2s "$DOWNLOAD_BUDGET" bash -e -c prepare_workflow_tools
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.workflow-tool-cache.outputs.cache-hit != 'true'
-        with:
-          path: *workflow-tool-path
-          key: ${{ steps.workflow-tool-cache.outputs.cache-primary-key }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.13.1"
-          package-manager-cache: false
-      # A cold hook install must finish before the service cache uses the remaining job budget.
-      - name: Resolve source hook runtime versions
-        id: source-hook-runtime
-        run: |
-          node_version=$(node --version)
-          python_version=$(python3 -c 'import platform; print(platform.python_version())')
-          ruby_version=$(ruby -e 'print RUBY_VERSION')
-          printf 'versions=node-%s-python-%s-ruby-%s\n' \
-            "$node_version" "$python_version" "$ruby_version" >> "$GITHUB_OUTPUT"
-      - name: Restore source hook environments
-        id: source-hooks-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &source-hook-cache-path |
-            ~/.cache/pre-commit
-            .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
-      - name: Install source hook environments
-        if: steps.source-hooks-cache.outputs.cache-hit != 'true'
-        env:
-          PIPX_HOME: ${{ github.workspace }}/.git/source-hook-pipx
-        run: pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit install-hooks
-      - name: Prepare pinned source-hook tools
-        run: |
-          pins=$(ruby -ryaml -e '
-            hooks = YAML.safe_load_file(".pre-commit-config.yaml", aliases: true).fetch("repos").flat_map { |repo| repo.fetch("hooks") }
-            java = hooks.select { |hook| hook.fetch("entry", nil) == "bash .github/run-source-style-java.sh" }
-            abort "Missing Java source-hook pins" if java.empty?
-            java.each { |hook| puts hook.fetch("args").first(2).join("\t") }
-          ')
-          while IFS=$'\t' read -r url digest; do
-            bash .github/run-source-style-java.sh "$url" "$digest" --prefetch
-          done <<< "$pins"
-          bash .github/run-source-style-shellcheck.sh --prefetch
-          bash .github/run-source-style-shfmt.sh --prefetch
-          bash .github/run-source-style-freemarker.sh --prefetch
-      - name: Save source hook environments
-        if: steps.source-hooks-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *source-hook-cache-path
-          key: ${{ steps.source-hooks-cache.outputs.cache-primary-key }}
-      - name: Seed pnpm dependency caches
-        id: pnpm
-        uses: ./.github/actions/ci-pnpm
-        with:
-          seed-dependencies: "true"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: eslint-cache
-        with:
-          path: .git/hosted-eslint-cache
-          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
-      - name: Populate ESLint cache
-        run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.eslint-cache.outputs.cache-hit != 'true'
-        with:
-          path: .git/hosted-eslint-cache
-          key: ${{ steps.eslint-cache.outputs.cache-primary-key }}
-      - name: Build service cache outputs
-        uses: ./.github/actions/ci-pnpm
-        with:
-          task: build
-          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          force-build: "true"
-      - name: Save service build cache
-        uses: ./.github/actions/ci-pnpm
-        with:
-          task: save-build
-          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-      - uses: ./.github/actions/ci-chromium
-        with:
-          seed: "true"
-
-  seed-zammad-cache:
-    needs: seed-selection
-    if: needs.seed-selection.outputs.seed-zammad-cache == 'true'
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Restore pinned infrastructure tools
-        id: infra-tool-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &seed-infra-tool-path .wasalx-infra-tool-cache
-          key: infra-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/validate-infra.sh', 'scripts/release/fetch-verified-asset.sh') }}
-      - name: Prepare pinned infrastructure tools
-        run: bash scripts/validate-infra.sh --prepare-tools-only
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.infra-tool-cache.outputs.cache-hit != 'true'
-        with:
-          path: *seed-infra-tool-path
-          key: ${{ steps.infra-tool-cache.outputs.cache-primary-key }}
-      - uses: ./.github/actions/ci-buildx
-        with:
-          seed: "true"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.22.3"
-          package-manager-cache: false
-      - uses: ./.github/actions/ci-pnpm
-        with:
-          seed-dependencies: "true"
-      - name: Fetch the pinned add-on
-        run: pnpm run zammad:fetch
-      - uses: ./.github/actions/zammad-compat-image
-        with:
-          seed: "true"
-
-  mirror-images:
-    needs: seed-selection
-    if: >-
-      ${{ !cancelled() && github.event_name == 'push' && github.repository == 'WasalX/wasalx-platform' &&
-      github.ref == 'refs/heads/main' && needs.seed-selection.outputs.mirror-images == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    concurrency:
-      group: wasalx-mirror-images
-      queue: max
-    permissions: {contents: read, packages: write}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          version: v0.30.1
-          cache-binary: false
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Publish and verify pinned image mirrors
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -B scripts/release/installer-mirror-images.py publish
-
   zammad-compatibility:
     needs: changes
     if: *full-suite
@@ -1883,9 +1507,7 @@ jobs:
           sudo -n python3 -B tests/ci-clamav-runtime.py
 
   codeql:
-    if: >-
-      ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform') ||
-      github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
+    if: *full-suite
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     permissions:
@@ -1928,7 +1550,7 @@ jobs:
 
   test-coverage:
     if: >-
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))
+      (github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
       && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     name: Test coverage
     runs-on: ubuntu-24.04
@@ -1937,38 +1559,22 @@ jobs:
       - *integration-checkout
       - *integration-node
       - *integration-pnpm
-      - name: Map UI screen and control coverage
-        if: github.event_name == 'push'
-        run: |
-          mkdir -p "$RUNNER_TEMP/test-coverage"
-          node scripts/ui-coverage.mjs | tee "$RUNNER_TEMP/test-coverage/ui-coverage.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
-        with:
-          name: ui-coverage
-          path: ${{ runner.temp }}/test-coverage/ui-coverage.md
-          if-no-files-found: error
-          retention-days: 7
       - name: Install Ruby test prerequisites
-        if: github.event_name != 'push'
         run: |
           if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
             sudo apt-get -o Acquire::Retries=2 update
             sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
           fi
       - name: Build check prerequisites
-        if: github.event_name != 'push'
         env:
           GIT_TERMINAL_PROMPT: '0'
         run: *unit-addon-prerequisites
       - name: Build service prerequisites
-        if: github.event_name != 'push'
         uses: ./.github/actions/ci-pnpm
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - name: Measure unit coverage
-        if: github.event_name != 'push'
         env:
           WASALX_UNIT_COVERAGE_DIR: ${{ runner.temp }}/test-coverage
         run: |
@@ -1977,7 +1583,6 @@ jobs:
           test -s "$WASALX_UNIT_COVERAGE_DIR/lcov.info"
           tee -a "$GITHUB_STEP_SUMMARY" < "$WASALX_UNIT_COVERAGE_DIR/unit-coverage.md"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'push'
         with:
           name: unit-coverage
           path: |
@@ -2029,8 +1634,8 @@ jobs:
           REQUIRED_JOBS: ${{ toJSON(needs) }}
         run: |
           if [[ "$EVENT" == push ]]; then
-            if ! jq -e '."code-scanning-gate".result == "skipped"' <<< "$REQUIRED_JOBS" >/dev/null; then
-              echo '::error::code-scanning-gate: expected skipped on push' >&2
+            if ! jq -e '.codeql.result == "skipped" and ."code-scanning-gate".result == "skipped"' <<< "$REQUIRED_JOBS" >/dev/null; then
+              echo '::error::codeql and code-scanning-gate: expected skipped on push' >&2
               exit 1
             fi
             case "$PUBLICATION_EXPECTED:$PUBLICATION" in

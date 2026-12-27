@@ -2021,7 +2021,7 @@ function selectionContext(workflow, event) {
 }
 
 function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
-  const seed = workflows["ci.yml"];
+  const seed = workflows["scheduled.yml"];
   selectionContext(seed, "push");
   const legs = cacheLegs(workflows, actions, checkedInStoreSettings(configs));
   const packageScripts = JSON.parse(configs["package.json"]).scripts;
