@@ -1192,3 +1192,75 @@ test("saved-access stale admission is checked before private token resolution",a
  const result=await withFetch(async()=>assert.fail("No stale activation provider request"),()=>processor(repository,secrets).drainTenant(tenantId));
  assert.equal(result.failedTerminal,1);assert.equal(secrets.references.length,0);assert.equal(repository.calls.complete.length,0);assert.equal(repository.calls.fail[0].failure.connectionState,"PAUSED");
 });
+
+test("synchronizeGroups deduplicates duplicate groups and participants, sorts deterministically, and caps batch sizes", async () => {
+  const job = operation("SYNC_GROUPS", { connectionState: "WORKING" });
+  const captureGroupUuid = "13900000-0000-4000-8000-000000000051";
+  const statements = [];
+  const client = {
+    query: async (sql, values = []) => {
+      statements.push({ sql, values });
+      if (sql.includes("FROM tenant_settings tenant")) {
+        return { rows: [{ id: captureGroupUuid, external_group_id: "120363000000001@g.us" }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  const previous = process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+  process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = "*";
+  try {
+    const groups = [
+      {
+        id: "120363000000002@g.us",
+        name: "Second group",
+        participants: 3,
+      },
+      {
+        id: "120363000000001@g.us",
+        name: "First draft name",
+        participants: 2,
+        participantRoster: [
+          { id: "12025550102@c.us", normalizedPhone: "+12025550102", displayName: "Beta" },
+          { id: "12025550101@c.us", normalizedPhone: "+12025550101", displayName: "Alpha Original" },
+          { id: "12025550101@c.us", normalizedPhone: "+12025550109", displayName: null },
+        ],
+      },
+      {
+        id: "120363000000001@g.us",
+        name: "First final name",
+        participants: 5,
+      },
+    ];
+    await synchronizeGroups(client, job, groups);
+    const staleUpdate = statements.find((entry) => entry.sql.includes("SET sync_state = 'STALE'"));
+    assert.ok(staleUpdate);
+    assert.match(staleUpdate.sql, /AND sync_state <> 'STALE'/u);
+    assert.match(staleUpdate.sql, /NOT EXISTS[\s\S]*unnest\(\$3::text\[\]\)/u);
+    assert.deepEqual(staleUpdate.values[2], ["120363000000001@g.us", "120363000000002@g.us"]);
+
+    const groupInserts = statements.filter((entry) => entry.sql.includes("INSERT INTO whatsapp_groups"));
+    assert.equal(groupInserts.length, 1);
+    assert.deepEqual(groupInserts[0].values[2], ["120363000000001@g.us", "120363000000002@g.us"]);
+    assert.deepEqual(groupInserts[0].values[3], ["First final name", "Second group"]);
+    assert.deepEqual(groupInserts[0].values[4], [5, 3]);
+
+    const participantSyncs = statements.filter((entry) => entry.sql.includes("INSERT INTO group_workspace_participants"));
+    assert.equal(participantSyncs.length, 1);
+    assert.deepEqual(participantSyncs[0].values[4], ["12025550101@c.us", "12025550102@c.us"]);
+    assert.deepEqual(participantSyncs[0].values[5], ["+12025550109", "+12025550102"]);
+    assert.deepEqual(participantSyncs[0].values[6], ["Alpha Original", "Beta"]);
+
+    statements.length = 0;
+    const bulkGroups = Array.from({ length: 2500 }, (_, index) => ({
+      id: `12036399${String(index).padStart(7, "0")}@g.us`,
+      name: `Bulk ${index}`,
+      participants: 1,
+    }));
+    await synchronizeGroups(client, job, bulkGroups);
+    const bulkInserts = statements.filter((entry) => entry.sql.includes("INSERT INTO whatsapp_groups"));
+    assert.deepEqual(bulkInserts.map((entry) => entry.values[2].length), [1000, 1000, 500]);
+  } finally {
+    if (previous === undefined) delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+    else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previous;
+  }
+});

@@ -1274,6 +1274,9 @@ function mapOperationRow(row: OperationRow): ConnectionOperationJob {
   };
 }
 
+const GROUP_SYNC_BATCH_SIZE = 1_000;
+const PARTICIPANT_SYNC_BATCH_SIZE = 2_000;
+
 export async function synchronizeGroups(client: PoolClient, job: ConnectionOperationJob, groups: ProviderGroup[]) {
   const configuredScope = parseWahaTestRecipientAllowlist(process.env.WASALX_TEST_RECIPIENT_ALLOWLIST);
   if (job.provider === "META" && configuredScope !== undefined) {
@@ -1289,9 +1292,22 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
     throw new ProviderError("WAHA returned unsafe test group metadata", false, "WAHA_TEST_GROUP_METADATA_INVALID");
   }
   if (scopedGroupIds?.length === 0) return;
+  const deduplicatedGroups = new Map<string, ProviderGroup>();
+  for (const group of groups) {
+    const existing = deduplicatedGroups.get(group.id);
+    deduplicatedGroups.set(
+      group.id,
+      existing && group.participantRoster === undefined
+        ? { ...group, participantRoster: existing.participantRoster }
+        : group,
+    );
+  }
+  const uniqueGroups = [...deduplicatedGroups.values()].sort((left, right) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+  );
   // ponytail: one tenant-scoped lock is enough; split it per group only if sync contention is measured.
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`group-workspace-consent:${job.tenantId}`]);
-  if (job.provider === "WAHA" && groups.length === 0) {
+  if (job.provider === "WAHA" && uniqueGroups.length === 0) {
     const configured = (await client.query(
       `SELECT 1
          FROM whatsapp_groups group_record
@@ -1321,24 +1337,26 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
      WHERE tenant.tenant_id=$1 AND tenant.group_workspace_enabled
        AND group_record.connection_id=$2 AND workspace.capture_enabled`,
   [job.tenantId,job.connectionId])).rows : [];
-  const captureGroupIds=captureGroups.map(group=>group.id);
-  const captureExternalIds=new Set(captureGroups.map(group=>group.external_group_id));
+  const captureGroupIds = captureGroups.map(group => group.id);
+  const captureGroupByExternalId = new Map(captureGroups.map(group => [group.external_group_id, group.id]));
+  const incomingGroupIds = uniqueGroups.map(group => group.id);
   await client.query(
     `UPDATE whatsapp_groups
         SET sync_state = 'STALE', updated_at = now()
       WHERE tenant_id = $1
         AND connection_id = $2
-        ${scopedGroupIds === undefined ? "" : "AND external_group_id=ANY($3::text[])"}`,
-    [job.tenantId, job.connectionId, ...(scopedGroupIds === undefined ? [] : [scopedGroupIds])],
+        AND sync_state <> 'STALE'
+        ${scopedGroupIds === undefined ? "" : "AND external_group_id=ANY($4::text[])"}
+        AND NOT EXISTS (
+          SELECT 1
+            FROM unnest($3::text[]) AS incoming(external_group_id)
+           WHERE incoming.external_group_id = whatsapp_groups.external_group_id
+        )`,
+    [job.tenantId, job.connectionId, incomingGroupIds, ...(scopedGroupIds === undefined ? [] : [scopedGroupIds])],
   );
-  if (groups.length > 0) {
-    const payload = groups.map((group) => ({
-      external_group_id: group.id,
-      display_name: group.name,
-      participant_count: group.participants,
-      participant_count_known: scopedGroupIds === undefined,
-      provider_metadata: group.pictureUrl ? { pictureUrl: group.pictureUrl } : {},
-    }));
+  const participantCountKnown = scopedGroupIds === undefined;
+  for (let offset = 0; offset < uniqueGroups.length; offset += GROUP_SYNC_BATCH_SIZE) {
+    const batch = uniqueGroups.slice(offset, offset + GROUP_SYNC_BATCH_SIZE);
     await client.query(
       `INSERT INTO whatsapp_groups (
        tenant_id, connection_id, external_group_id, display_name,
@@ -1348,18 +1366,17 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
             $2,
             discovered.external_group_id,
             discovered.display_name,
-            CASE WHEN discovered.participant_count_known THEN discovered.participant_count ELSE 0 END,
-            discovered.participant_count_known,
+            CASE WHEN $6::boolean THEN discovered.participant_count ELSE 0 END,
+            $6::boolean,
             discovered.provider_metadata,
             now(),
             'ACTIVE',
             now()
-       FROM jsonb_to_recordset($3::jsonb) AS discovered(
-         external_group_id text,
-         display_name text,
-         participant_count integer,
-         participant_count_known boolean,
-         provider_metadata jsonb
+       FROM unnest($3::text[], $4::text[], $5::integer[], $7::jsonb[]) AS discovered(
+         external_group_id,
+         display_name,
+         participant_count,
+         provider_metadata
        )
      ON CONFLICT (connection_id, external_group_id) DO UPDATE
        SET display_name = EXCLUDED.display_name,
@@ -1371,7 +1388,15 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
            last_synced_at = EXCLUDED.last_synced_at,
            sync_state = 'ACTIVE',
            updated_at = now()`,
-      [job.tenantId, job.connectionId, JSON.stringify(payload)],
+      [
+        job.tenantId,
+        job.connectionId,
+        batch.map((group) => group.id),
+        batch.map((group) => group.name),
+        batch.map((group) => group.participants),
+        participantCountKnown,
+        batch.map((group) => JSON.stringify(group.pictureUrl ? { pictureUrl: group.pictureUrl } : {})),
+      ],
     );
   }
   if (scopedGroupIds !== undefined) return;
@@ -1385,51 +1410,160 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
         AND (group_record.sync_state='STALE' OR NOT (group_record.id=ANY($3::uuid[])))`,
     [job.tenantId,job.connectionId,captureGroupIds],
   );
-  const rosterGroups = groups.filter((group) => group.participantRoster !== undefined && captureExternalIds.has(group.id));
-  if (rosterGroups.length === 0) return;
-  const roster = rosterGroups.flatMap((group) => (group.participantRoster ?? []).map((participant) => ({
-    external_group_id: group.id,
-    external_participant_id: participant.id,
-    normalized_phone: participant.normalizedPhone ?? null,
-    display_name: participant.displayName ?? null,
-  })));
-  await client.query(
-    `WITH synchronized_group AS (
-       SELECT group_record.id,group_record.external_group_id
-         FROM whatsapp_groups group_record
-        WHERE group_record.tenant_id=$1
-          AND group_record.connection_id=$2
-          AND group_record.id=ANY($5::uuid[])
-          AND group_record.external_group_id=ANY($3::text[])
-     ), synchronized_participant AS (
-       SELECT synchronized_group.id AS whatsapp_group_id,member.external_participant_id,
-              member.normalized_phone,member.display_name
-         FROM jsonb_to_recordset($4::jsonb) AS member(
-           external_group_id text,external_participant_id text,normalized_phone text,display_name text
-         )
-         JOIN synchronized_group ON synchronized_group.external_group_id=member.external_group_id
-     ), removed AS (
-       DELETE FROM group_workspace_participants current
-        USING synchronized_group
-        WHERE current.tenant_id=$1
-          AND current.whatsapp_group_id=synchronized_group.id
-          AND NOT EXISTS (
-            SELECT 1 FROM synchronized_participant next
-             WHERE next.whatsapp_group_id=current.whatsapp_group_id
-               AND next.external_participant_id=current.external_participant_id
-          )
-     )
-     INSERT INTO group_workspace_participants
-       (tenant_id,whatsapp_group_id,external_participant_id,normalized_phone,display_name,synchronized_at)
-     SELECT $1,participant.whatsapp_group_id,participant.external_participant_id,
-            participant.normalized_phone,participant.display_name,now()
-       FROM synchronized_participant participant
-     ON CONFLICT (tenant_id,whatsapp_group_id,external_participant_id) DO UPDATE
-       SET normalized_phone=EXCLUDED.normalized_phone,
-           display_name=COALESCE(EXCLUDED.display_name,group_workspace_participants.display_name),
-           synchronized_at=EXCLUDED.synchronized_at`,
-    [job.tenantId,job.connectionId,rosterGroups.map((group) => group.id),JSON.stringify(roster),captureGroupIds],
-  );
+  const rosterEntries = uniqueGroups
+    .flatMap((group) => {
+      if (group.participantRoster === undefined) return [];
+      const groupId = captureGroupByExternalId.get(group.id);
+      if (!groupId) return [];
+      const uniqueParticipants = new Map<string, { id: string; normalizedPhone: string | null; displayName: string | null }>();
+      for (const participant of group.participantRoster) {
+        const existing = uniqueParticipants.get(participant.id);
+        uniqueParticipants.set(participant.id, {
+          id: participant.id,
+          normalizedPhone: participant.normalizedPhone ?? null,
+          displayName: participant.displayName ?? existing?.displayName ?? null,
+        });
+      }
+      const participants = [...uniqueParticipants.values()].sort((left, right) =>
+        left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+      );
+      return [{ groupId, participants }];
+    })
+    .sort((left, right) => (left.groupId < right.groupId ? -1 : left.groupId > right.groupId ? 1 : 0));
+  if (rosterEntries.length === 0) return;
+
+  const flushRosterBatch = async (
+    batch: Array<{ groupId: string; participants: Array<{ id: string; normalizedPhone: string | null; displayName: string | null }> }>,
+  ) => {
+    const batchGroupIds = batch.map((entry) => entry.groupId);
+    const participantGroupIds: string[] = [];
+    const externalParticipantIds: string[] = [];
+    const normalizedPhones: Array<string | null> = [];
+    const displayNames: Array<string | null> = [];
+    for (const entry of batch) {
+      for (const participant of entry.participants) {
+        participantGroupIds.push(entry.groupId);
+        externalParticipantIds.push(participant.id);
+        normalizedPhones.push(participant.normalizedPhone);
+        displayNames.push(participant.displayName);
+      }
+    }
+    await client.query(
+      `WITH synchronized_group AS (
+         SELECT group_record.id
+           FROM whatsapp_groups group_record
+          WHERE group_record.tenant_id=$1
+            AND group_record.connection_id=$2
+            AND group_record.id=ANY($3::uuid[])
+       ), synchronized_participant AS (
+         SELECT synchronized_group.id AS whatsapp_group_id,
+                member.external_participant_id,
+                member.normalized_phone,
+                member.display_name
+           FROM unnest($4::uuid[], $5::text[], $6::text[], $7::text[]) AS member(
+             whatsapp_group_id, external_participant_id, normalized_phone, display_name
+           )
+           JOIN synchronized_group ON synchronized_group.id=member.whatsapp_group_id
+       ), removed AS (
+         DELETE FROM group_workspace_participants current
+          USING synchronized_group
+          WHERE current.tenant_id=$1
+            AND current.whatsapp_group_id=synchronized_group.id
+            AND NOT EXISTS (
+              SELECT 1 FROM synchronized_participant next
+               WHERE next.whatsapp_group_id=current.whatsapp_group_id
+                 AND next.external_participant_id=current.external_participant_id
+            )
+       )
+       INSERT INTO group_workspace_participants
+         (tenant_id,whatsapp_group_id,external_participant_id,normalized_phone,display_name,synchronized_at)
+       SELECT $1,participant.whatsapp_group_id,participant.external_participant_id,
+              participant.normalized_phone,participant.display_name,now()
+         FROM synchronized_participant participant
+       ON CONFLICT (tenant_id,whatsapp_group_id,external_participant_id) DO UPDATE
+         SET normalized_phone=EXCLUDED.normalized_phone,
+             display_name=COALESCE(EXCLUDED.display_name,group_workspace_participants.display_name),
+             synchronized_at=EXCLUDED.synchronized_at`,
+      [
+        job.tenantId,
+        job.connectionId,
+        batchGroupIds,
+        participantGroupIds,
+        externalParticipantIds,
+        normalizedPhones,
+        displayNames,
+      ],
+    );
+  };
+
+  let pendingBatch: typeof rosterEntries = [];
+  let pendingParticipants = 0;
+  for (const entry of rosterEntries) {
+    if (entry.participants.length > PARTICIPANT_SYNC_BATCH_SIZE) {
+      if (pendingBatch.length > 0) {
+        await flushRosterBatch(pendingBatch);
+        pendingBatch = [];
+        pendingParticipants = 0;
+      }
+      await client.query(
+        `DELETE FROM group_workspace_participants current
+          USING whatsapp_groups group_record
+          WHERE current.tenant_id=$1
+            AND current.whatsapp_group_id=$3
+            AND group_record.tenant_id=$1
+            AND group_record.connection_id=$2
+            AND group_record.id=$3
+            AND NOT EXISTS (
+              SELECT 1 FROM unnest($4::text[]) AS next(external_participant_id)
+               WHERE next.external_participant_id=current.external_participant_id
+            )`,
+        [job.tenantId, job.connectionId, entry.groupId, entry.participants.map((participant) => participant.id)],
+      );
+      for (let offset = 0; offset < entry.participants.length; offset += PARTICIPANT_SYNC_BATCH_SIZE) {
+        const chunk = entry.participants.slice(offset, offset + PARTICIPANT_SYNC_BATCH_SIZE);
+        await client.query(
+          `INSERT INTO group_workspace_participants
+             (tenant_id,whatsapp_group_id,external_participant_id,normalized_phone,display_name,synchronized_at)
+           SELECT $1,group_record.id,member.external_participant_id,
+                  member.normalized_phone,member.display_name,now()
+             FROM whatsapp_groups group_record
+             JOIN unnest($4::text[], $5::text[], $6::text[]) AS member(
+               external_participant_id, normalized_phone, display_name
+             ) ON true
+            WHERE group_record.tenant_id=$1
+              AND group_record.connection_id=$2
+              AND group_record.id=$3
+           ON CONFLICT (tenant_id,whatsapp_group_id,external_participant_id) DO UPDATE
+             SET normalized_phone=EXCLUDED.normalized_phone,
+                 display_name=COALESCE(EXCLUDED.display_name,group_workspace_participants.display_name),
+                 synchronized_at=EXCLUDED.synchronized_at`,
+          [
+            job.tenantId,
+            job.connectionId,
+            entry.groupId,
+            chunk.map((participant) => participant.id),
+            chunk.map((participant) => participant.normalizedPhone),
+            chunk.map((participant) => participant.displayName),
+          ],
+        );
+      }
+      continue;
+    }
+    if (
+      pendingBatch.length > 0 &&
+      (pendingParticipants + entry.participants.length > PARTICIPANT_SYNC_BATCH_SIZE ||
+        pendingBatch.length >= GROUP_SYNC_BATCH_SIZE)
+    ) {
+      await flushRosterBatch(pendingBatch);
+      pendingBatch = [];
+      pendingParticipants = 0;
+    }
+    pendingBatch.push(entry);
+    pendingParticipants += entry.participants.length;
+  }
+  if (pendingBatch.length > 0) {
+    await flushRosterBatch(pendingBatch);
+  }
 }
 
 function numericToken(value: string | number) {
