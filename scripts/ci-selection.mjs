@@ -89,6 +89,15 @@ const runners = {
   ],
 };
 const runnerFiles = new Set(Object.values(runners).flat());
+// Compose, Helm and Docker inputs name whole workspaces, but these lanes compile
+// and run only the workspaces whose built output their runners start.
+const builtOnlyLanes = new Set(["infra", "dev-install"]);
+const productModule =
+  /^(?:app|lib|worker|((?:services|packages)\/[^/]+)\/src)\/.+\.[cm]?[jt]sx?$/u;
+// Added and deleted paths may use the graph only when they are documentation,
+// product modules or tests. ci-selection.test.mjs pins every tests/helpers file.
+const graphedPath =
+  /^docs\/.*\.md$|^(?:(?:app|lib|worker)|(?:services|packages)\/[^/]+\/src)\/.+\.[cm]?[jt]sx?$|^tests\/(?!helpers\/).+\.[cm]?[jt]sx?$/u;
 const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
 const nonFileToken = /^\/|[*${}]|(?:^|\/)\.\.?\/?$/u;
 
@@ -258,19 +267,29 @@ export function readPrDiff(cwd, base) {
   };
 }
 
-function dependencyGraph(tracked, cwd) {
+// Deleted paths stay in the graph without contents, so a remaining reference or
+// directory input still selects the lanes that used them.
+function dependencyGraph(present, cwd, deleted = new Set()) {
+  const tracked = new Set([...present, ...deleted]);
   const read = (file) => {
+    if (deleted.has(file)) return "";
     const path = join(cwd, file);
     if (!lstatSync(path).isFile())
       throw new Error(`non-file dependency (${file})`);
     return readFileSync(path, "utf8");
   };
   const owned = new Map();
+  const workspaceDependencies = new Map();
   const sources = new Map();
   const tests = new Set([...tracked].filter((file) => isSelectionTest(file)));
   for (const file of tracked) {
     if (/^(?:packages|services)\/[^/]+\/package\.json$/u.test(file)) {
-      owned.set(JSON.parse(read(file)).name, posix.dirname(file));
+      const manifest = JSON.parse(read(file));
+      owned.set(manifest.name, posix.dirname(file));
+      workspaceDependencies.set(
+        posix.dirname(file),
+        Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }),
+      );
     }
     if (!fullInput.test(file) && /\.(?:py|rb)$/u.test(file)) {
       const contents = read(file);
@@ -632,13 +651,36 @@ function dependencyGraph(tracked, cwd) {
       }
     }
   }
-  return { dependencies, directories, runnerInputs, owned, tests };
+  return {
+    dependencies,
+    directories,
+    runnerInputs,
+    owned,
+    tests,
+    workspaceDependencies,
+  };
 }
 
-function reach(seeds, { dependencies, directories, owned, tests }) {
+function builtWorkspaces(inputs, { owned, workspaceDependencies }) {
+  const built = new Set(
+    inputs.filter((input) => workspaceDependencies.has(input)),
+  );
+  for (const workspace of built)
+    for (const name of workspaceDependencies.get(workspace))
+      if (owned.has(name)) built.add(owned.get(name));
+  return built;
+}
+
+function reach(seeds, { dependencies, directories, owned, tests }, built) {
   const reached = new Set(seeds);
   const ownedDirectories = new Set(owned.values());
   for (const file of reached) {
+    const product = built && productModule.exec(file);
+    // A built workspace can also compile shared modules outside its own folder.
+    if (product && (product[1] ? !built.has(product[1]) : !built.size)) {
+      reached.delete(file);
+      continue;
+    }
     for (const dependency of dependencies.get(file) ?? [])
       reached.add(dependency);
     if (ownedDirectories.has(file)) {
@@ -651,30 +693,41 @@ function reach(seeds, { dependencies, directories, owned, tests }) {
 
 const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
 
-function selectionInputs(tracked, cwd) {
-  const graph = dependencyGraph(tracked, cwd);
+function selectionInputs(tracked, cwd, deleted) {
+  const graph = dependencyGraph(tracked, cwd, deleted);
   const jobInputs = Object.entries(runners).map(([job, seeds]) => {
     const inputs = seeds.flatMap((seed) => [
       seed,
       ...(graph.runnerInputs.get(seed) ?? []),
     ]);
-    return [job, reach(inputs, graph)];
+    const built = builtOnlyLanes.has(job)
+      ? builtWorkspaces(inputs, graph)
+      : null;
+    return [job, reach(inputs, graph, built)];
   });
   return { jobInputs, checkInputs: reach(graph.tests, graph) };
 }
 
 // The caller supplies one fixed checkout for the lifetime of this planner.
 export function createSelectionPlanner(tracked, cwd) {
-  let inputs;
+  const inputs = new Map();
   return (changes) => {
     for (const { status, file } of changes) {
-      // Any added, deleted or renamed path runs everything: the checks matrix guards every new path name.
-      if (fullInput.test(file) || status !== "M") {
+      const graphed =
+        status === "M" ||
+        ((status === "A" || status === "D") && graphedPath.test(file));
+      if (fullInput.test(file) || !graphed) {
         return full(`shared or structural input changed (${file})`);
       }
     }
-    inputs ??= selectionInputs(tracked, cwd);
-    const { jobInputs, checkInputs } = inputs;
+    const deleted = changes
+      .filter(({ status }) => status === "D")
+      .map(({ file }) => file)
+      .sort();
+    const key = deleted.join("\0");
+    if (!inputs.has(key))
+      inputs.set(key, selectionInputs(tracked, cwd, new Set(deleted)));
+    const { jobInputs, checkInputs } = inputs.get(key);
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -686,8 +739,11 @@ export function createSelectionPlanner(tracked, cwd) {
     if (unmapped) return full(`unmapped input (${unmapped})`);
     return {
       full: false,
+      // The checks matrix guards path names, so every added or deleted path runs it.
       checks:
-        files.some((file) => !documentation.test(file)) || selects(checkInputs),
+        changes.some(
+          ({ status, file }) => status !== "M" || !documentation.test(file),
+        ) || selects(checkInputs),
       lanes: Object.fromEntries(
         jobInputs.map(([job, inputs]) => [job, selects(inputs)]),
       ),

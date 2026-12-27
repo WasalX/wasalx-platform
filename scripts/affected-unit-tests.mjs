@@ -1,84 +1,449 @@
+import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
+import { builtinModules } from "node:module";
 import { join, posix } from "node:path";
 import ts from "typescript";
-import { readPrDiff } from "./ci-selection.mjs";
+import { isSelectionTest, readPrDiff } from "./ci-selection.mjs";
 
 const moduleFile = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
+const scriptFile = /\.(?:rb|py|sh)$/u;
+const declarationFile = /\.d\.[cm]?ts$/u;
+const testModule = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+const documentation = /^docs\/.*\.md$/u;
 const sourcePath = /^(?:app\/|lib\/|(?:packages|services)\/[^/]+\/src\/)/u;
-const sharedPath = /(?:^|\/)[^/]*(?:config|fixture)[^/]*(?:\/|$)|\.d\.[cm]?ts$/iu;
-const builtins = new Set(["assert", "assert/strict", "buffer", "crypto", "events", "os", "path", "stream", "test", "url", "util"]);
-const indirectLoaders = new Set(["Function", "binding", "dlopen", "eval", "getBuiltinModule", "mainModule", "require"]);
+const sharedPath =
+  /(?:^|\/)[^/]*(?:config|fixture)[^/]*(?:\/|$)|\.d\.[cm]?ts$/iu;
+const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist(?:\/(.*))?$/u;
+const builtins = new Set(builtinModules);
+const extensions = [
+  ...[".ts", ".tsx", ".mts", ".js", ".mjs", ".jsx"],
+  ...["/index.ts", "/index.tsx", "/index.js"],
+];
 
-function importsFrom(file, contents) {
-  const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest, true);
-  const imports = [];
-  let opaque = source.parseDiagnostics.length > 0;
-  function visit(node) {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      if (node.moduleSpecifier) imports.push(node.moduleSpecifier.text);
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const argument = node.arguments[0];
-      if (argument && ts.isStringLiteralLike(argument)) imports.push(argument.text);
-      else opaque = true;
-    } else if (ts.isImportEqualsDeclaration(node) || (ts.isIdentifier(node) && indirectLoaders.has(node.text))) {
-      opaque = true;
-    } else if ((ts.isMetaProperty(node) && node.parent?.name?.text === "resolve")
-      || (ts.isPropertyAccessExpression(node) && node.name.text === "module")) {
-      opaque = true;
-    }
-    ts.forEachChild(node, visit);
+const inventoryFile = "scripts/test-unit.mjs";
+const inventoryList = /export const unitFiles = \[[^\]]*\];/u;
+// Every unit worker loads this module before its test file.
+const preload = "tests/helpers/operator-input-fixtures.mjs";
+// These name loaders and folders in patterns, or list files only in a repository
+// that the caller passes. Unit tests pass temporary ones. An edit to one of them
+// runs everything.
+const namesOnly = new Set([
+  "scripts/affected-unit-tests.mjs",
+  "scripts/check-changed.mjs",
+  "scripts/ci-selection.mjs",
+  "scripts/fetch-zammad-addon.mjs",
+  "scripts/hosted-ci.mjs",
+]);
+
+// The graph cannot see what these load.
+const indirectLoader =
+  /\bnew\s+Function\b|\bFunction\s*\(|(?<![.\w"'\x60-])eval\s*\(|\b(?:globalThis|window)\.eval\b|\(\s*0\s*,\s*eval\s*\)|\b(?:_load|_resolveFilename|dlopen|getBuiltinModule|mainModule|runMain)\b|\brequire(?:\.resolve)?\s*\(\s*(?!["')])|\bimport\.meta\.resolve\s*\(\s*(?!["')])/u;
+const moduleSpecifier =
+  /\b(?:from|import|require(?:\.resolve)?|import\.meta\.resolve)\s*\(?\s*(["'])([^"'\n]+)\1/gu;
+const dynamicImport =
+  /\bimport\s*\(\s*(?!\)|(["'])[^"'\n]+\1\s*[,)])([^;]{0,200})/gu;
+// A cache-busting query or a file URL leaves the module path literal.
+const literalModule =
+  /^(?:\x60([^\x60$?]+)\?|new URL\(\s*["']([^"'\n]+)["']\s*,\s*import\.meta\.url\s*,?\s*\)(?:\.href)?\s*,?\s*\))/u;
+
+// A directory scan starts from a name that the file or its caller spells out, so
+// directory references cover it. A pattern or a tracked file list may not.
+const unrootedGlob = /\bglob(?:Sync)?\s*\(\s*\[?\s*["'\x60]([*{][^"'\x60]*)/gu;
+const trackedList =
+  /["']ls-(?:files|tree)["']([^\]]*)|(?<!\\b)\bgit\s+ls-(?:files|tree)\b([^\n]*)/gu;
+// Named paths, and patterns that match no product module or document.
+const narrowPath =
+  /^(?:\.\.?\/)?\.?\w[\w./-]*$|\*[\w.-]*\.(?!md$|[cm]?[jt]sx?$)\w+$|\*\.(?:test|spec)\.\*$|\/(?:Dockerfile|compose)\*(?:\.yaml)?$/u;
+const folderAccess =
+  /\b(?:readdir|opendir|glob|cp|ls-files|ls-tree)(?:Sync)?\b|(?<![.\w])(?:join|resolve)\s*\(|\b(?:path|posix)\.(?:join|resolve)\s*\(/u;
+
+// With one of these, a path in a string can be run, not only read as text.
+const childProcess =
+  /\b(?:from|import|require)\s*\(?\s*["'](?:node:)?child_process["']/u;
+const childProcessImport =
+  /\bimport\s*\{([^}]*)\}\s*from\s*["'](?:node:)?child_process["']/gu;
+// Any use other than a direct git command, including a callback.
+const programCall =
+  /(?<![.\w])(?:exec|execFile|fork|spawn)(?:Sync)?\s*(?:\((?!\s*["']git["'])|[),;:}\]])/u;
+const execution =
+  /\b(?:from|import|require)\s*\(?\s*["'](?:(?:node:)?(?:cluster|module|vm|worker_threads)|@vitejs\/[^"']*|esbuild|rolldown|vinext|vite)["']/u;
+const fileAccess =
+  /\b(?:from|import|require)\s*\(?\s*["'](?:node:)?fs(?:\/promises)?["']/u;
+const programFolder =
+  /^[./]*(?:scripts|services|packages|tools|infra)\/(?!.*\bmigrations\/$)/u;
+// A compared name or a data key is not a path.
+const bareName =
+  /(?<!(?:[=!]=|\.(?:fetch|get|has)\()\s*)(["'\x60])([\w.-]+)\1/gu;
+const joinedNames = /(?:(["'])[\w.@-]+\1\s*,\s*)+(["'])[\w./@-]+\2/gu;
+
+const isPathCharacter = new Uint8Array(128);
+for (const character of "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_@./-[]")
+  isPathCharacter[character.charCodeAt(0)] = 1;
+
+function* pathTokens(contents) {
+  for (
+    let end = 0, slash = contents.indexOf("/");
+    slash !== -1;
+    slash = contents.indexOf("/", end)
+  ) {
+    let start = slash;
+    while (start > end && isPathCharacter[contents.charCodeAt(start - 1)])
+      start -= 1;
+    end = slash + 1;
+    while (isPathCharacter[contents.charCodeAt(end)]) end += 1;
+    yield { token: contents.slice(start, end), start, end };
   }
-  visit(source);
-  return { imports, opaque };
+}
+
+// Git reads the repository and runs none of it.
+function runsPrograms(contents) {
+  if (execution.test(contents)) return true;
+  if (!childProcess.test(contents)) return false;
+  const rest = contents.replace(childProcessImport, (statement, names) =>
+    /\sas\s/u.test(names) ? statement : "",
+  );
+  return childProcess.test(rest) || programCall.test(rest);
+}
+
+function scansRepository(contents) {
+  for (const [, pattern] of contents.matchAll(unrootedGlob))
+    if (!narrowPath.test(pattern)) return true;
+  for (const [, list, command] of contents.matchAll(trackedList)) {
+    const paths = list
+      ? [...list.matchAll(/(["'])([^"'\n]+)\1/gu)].map((match) => match[2])
+      : (command ?? "").split(/["'\s)]+/u);
+    const named = paths.filter((path) => path && !path.startsWith("-"));
+    if (!named.length || !named.every((path) => narrowPath.test(path)))
+      return true;
+  }
+  return false;
+}
+
+function parseImports(file, contents) {
+  const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest);
+  return {
+    valid: source.parseDiagnostics.length === 0,
+    imports: ts
+      .preProcessFile(contents, true, true)
+      .importedFiles.map(({ fileName }) => fileName),
+  };
+}
+
+function createResolver(paths, read) {
+  const directories = new Set();
+  const workspaces = new Map();
+  for (const file of paths) {
+    for (
+      let directory = posix.dirname(file);
+      directory !== "." && !directories.has(directory);
+      directory = posix.dirname(directory)
+    )
+      directories.add(directory);
+    if (/^(?:packages|services)\/[^/]+\/package\.json$/u.test(file)) {
+      const { name, exports = {} } = JSON.parse(read(file));
+      workspaces.set(name, { directory: posix.dirname(file), exports });
+    }
+  }
+  // Compiled output maps to the source that produced it.
+  const variants = (path) => {
+    const built = path.includes("/dist") && builtWorkspace.exec(path);
+    if (!built) return [path];
+    const [, workspace, output = ""] = built;
+    return /^(?:(?:services|packages)\/[^/]+\/src(?:\/|$)|lib\/)/u.test(output)
+      ? [output]
+      : [posix.join(workspace, "src", output), posix.join("lib", output)];
+  };
+  const locate = (path, imported) => {
+    if (paths.has(path)) return path;
+    for (const variant of variants(path)) {
+      if (paths.has(variant)) return variant;
+      const compiled = /^(.*)\.([cm]?)js(x?)$/u.exec(variant);
+      const candidates = compiled
+        ? [
+            `${compiled[1]}.${compiled[2]}ts${compiled[3]}`,
+            `${compiled[1]}.tsx`,
+          ]
+        : imported
+          ? extensions.map((extension) => variant + extension)
+          : [];
+      const found = candidates.find((candidate) => paths.has(candidate));
+      if (found) return found;
+    }
+    return null;
+  };
+  // Returns a tracked path, true for an external module, or null when unknown.
+  const resolveImport = (file, specifier) => {
+    // Only a manifest or lockfile change, which runs everything, changes these.
+    if (specifier.includes("/node_modules/")) return true;
+    if (/^\.\.?(?:\/|$)/u.test(specifier))
+      return locate(posix.join(posix.dirname(file), specifier), true);
+    if (specifier.startsWith("@/")) return locate(specifier.slice(2), true);
+    if (specifier.startsWith("node:") || builtins.has(specifier)) return true;
+    if (specifier.startsWith("#")) return null;
+    if (!specifier.startsWith("@wasalx/")) return true;
+    const name = specifier.split("/").slice(0, 2).join("/");
+    const workspace = workspaces.get(name);
+    const target = workspace?.exports[`.${specifier.slice(name.length)}`];
+    const output = typeof target === "string" ? target : target?.default;
+    return typeof output === "string"
+      ? locate(posix.join(workspace.directory, output), true)
+      : null;
+  };
+  // Resolves a path in text to a tracked file, or to a tracked directory with a
+  // trailing slash. An open path continues with a value, so its folder counts.
+  const resolveText = (file, token, open) => {
+    const path = open ? token.slice(0, token.lastIndexOf("/") + 1) : token;
+    const targets = new Set();
+    if (!/\w|^\.\//u.test(path)) return targets;
+    for (const candidate of [
+      posix.join(posix.dirname(file), path),
+      posix.normalize(path.replace(/^@?\/+/u, "")),
+    ]) {
+      const clean = candidate.replace(/\/$/u, "");
+      if (!clean || clean === "." || clean.startsWith("..")) continue;
+      const target = locate(clean, false);
+      if (target) targets.add(target);
+      else
+        for (const directory of variants(clean))
+          if (directories.has(directory)) targets.add(directory + "/");
+    }
+    return targets;
+  };
+  return { resolveImport, resolveText };
+}
+
+function addEdge(edges, target, importer) {
+  if (!edges.has(target)) edges.set(target, new Set());
+  edges.get(target).add(importer);
+}
+
+// Maps each unit test to the modules that it runs and the files that it reads.
+// One lexical pass covers unchanged files and can only over-report. The parser
+// checks changed files, and settles import text that may be inside a string.
+export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
+  const { resolveImport, resolveText } = createResolver(paths, read);
+  const sources = new Set(unitFiles);
+  if (paths.has(preload)) sources.add(preload);
+  const dependents = new Map();
+  const readers = new Map();
+  const opaque = new Map();
+  const run = (file, target) => {
+    addEdge(dependents, target, file);
+    if (
+      scriptFile.test(target) ||
+      (moduleFile.test(target) && !declarationFile.test(target))
+    )
+      sources.add(target);
+  };
+  const refer = (file, contents) => {
+    const executes = scriptFile.test(file) || runsPrograms(contents);
+    const folders = folderAccess.test(contents);
+    const complete = new Set();
+    const open = new Set();
+    for (const { token, start, end } of pathTokens(contents)) {
+      const rest = contents.slice(end, end + 80);
+      if (!/^(?:\$\{|["']\s*\+)/u.test(rest)) {
+        // A route such as "/app" is not a folder unless a value comes before it.
+        const before = contents.slice(Math.max(0, start - 14), start);
+        if (/\.(?:startsWith|endsWith|includes)\(\s*["']$/u.test(before))
+          continue;
+        if (
+          !/^\/\w[^/]*\/?$/u.test(token) ||
+          before.endsWith("}") ||
+          (token.endsWith("/") && /\+\s*["']$/u.test(before))
+        )
+          complete.add(token);
+        continue;
+      }
+      open.add(token);
+      // The value can name a program that nothing else names.
+      const extension = /^\$\{[^}]*\}(\.\w+)/u.exec(rest)?.[1];
+      if (
+        executes &&
+        programFolder.test(token) &&
+        (!extension || moduleFile.test(extension) || scriptFile.test(extension))
+      )
+        opaque.set(file, `composed program path (${token})`);
+    }
+    for (const [, , name] of contents.matchAll(bareName)) complete.add(name);
+    for (const [names] of contents.matchAll(joinedNames))
+      complete.add(names.replace(/["'\s]/gu, "").replaceAll(",", "/"));
+    for (const [tokens, isOpen] of [
+      [complete, false],
+      [open, true],
+    ])
+      for (const token of tokens)
+        for (const target of resolveText(file, token, isOpen)) {
+          const folder = target.endsWith("/");
+          if (folder && !folders && !token.includes("/", 1)) continue;
+          addEdge(readers, target, file);
+          // Only a test runner runs a test file. Other files read it as text.
+          if (executes && !folder && !testModule.test(target))
+            run(file, target);
+        }
+  };
+
+  for (const file of sources) {
+    // Importing the unit runner reads its test list and does not run it.
+    const contents =
+      file === inventoryFile
+        ? read(file).replace(inventoryList, "")
+        : read(file);
+    if (scriptFile.test(file)) {
+      if (scansRepository(contents)) opaque.set(file, "repository scan");
+      refer(file, contents);
+      continue;
+    }
+    const specifiers = new Set();
+    for (const [, , specifier] of contents.matchAll(moduleSpecifier))
+      specifiers.add(specifier);
+    if (!namesOnly.has(file)) {
+      if (indirectLoader.test(contents)) opaque.set(file, "indirect loader");
+      for (const [, , argument] of contents.matchAll(dynamicImport)) {
+        const literal = literalModule.exec(argument);
+        if (literal) specifiers.add(literal[1] ?? literal[2]);
+        else opaque.set(file, "dynamic import");
+      }
+      if (scansRepository(contents)) opaque.set(file, "repository scan");
+    }
+    let parsed;
+    if (changed.has(file) && contents) {
+      parsed = parseImports(file, contents);
+      if (!parsed.valid) opaque.set(file, "parse diagnostics");
+      for (const specifier of parsed.imports) specifiers.add(specifier);
+    }
+    for (const specifier of specifiers) {
+      const target = resolveImport(file, specifier.split("?")[0]);
+      if (target === true) continue;
+      if (target) {
+        run(file, target);
+        continue;
+      }
+      parsed ??= parseImports(file, contents);
+      if (parsed.imports.includes(specifier))
+        opaque.set(file, `unresolved import (${specifier})`);
+    }
+    if (
+      !namesOnly.has(file) &&
+      (!sourcePath.test(file) ||
+        fileAccess.test(contents) ||
+        runsPrograms(contents))
+    )
+      refer(file, contents);
+  }
+  return { sources, dependents, readers, opaque };
 }
 
 function reachable(seeds, dependents) {
   const reached = new Set(seeds);
-  for (const file of reached) {
+  for (const file of reached)
     for (const importer of dependents.get(file) ?? []) reached.add(importer);
-  }
   return reached;
 }
 
-export function selectUnitFiles(unitFiles, { event = process.env.GITHUB_EVENT_NAME, cwd = process.cwd() } = {}) {
-  const full = reason => ({ files: unitFiles, reason });
+// Files that name a file, or a directory above it, in text.
+function readersOf(file, readers) {
+  const found = [...(readers.get(file) ?? [])];
+  for (
+    let end = file.lastIndexOf("/");
+    end > 0;
+    end = file.lastIndexOf("/", end - 1)
+  )
+    found.push(...(readers.get(file.slice(0, end + 1)) ?? []));
+  return found;
+}
+
+export function affectedUnitFiles(
+  unitFiles,
+  changed,
+  { dependents, readers, opaque },
+) {
+  const affected = reachable(
+    [...changed].flatMap((file) => [file, ...readersOf(file, readers)]),
+    dependents,
+  );
+  if (affected.has(preload)) return unitFiles;
+  const uncertain = reachable(opaque.keys(), dependents);
+  return unitFiles.filter((file) => affected.has(file) || uncertain.has(file));
+}
+
+export function selectUnitFiles(
+  unitFiles,
+  { event = process.env.GITHUB_EVENT_NAME, cwd = process.cwd() } = {},
+) {
+  const full = (reason) => ({ files: unitFiles, reason });
   if (event !== "pull_request") return full("full suite for this event");
   try {
     const { changes, tracked } = readPrDiff(cwd, "HEAD^1");
     const tests = new Set(unitFiles);
+    const deleted = new Set();
     const changed = new Set();
+    const unproven = [];
+    const read = (file) => {
+      if (deleted.has(file)) return "";
+      if (!tracked.has(file) || !lstatSync(join(cwd, file)).isFile())
+        throw new Error("tracked module unavailable");
+      return readFileSync(join(cwd, file), "utf8");
+    };
     for (const { status, file } of changes) {
-      if (status !== "M" || sharedPath.test(file) || !(tests.has(file) || (sourcePath.test(file) && moduleFile.test(file)))) {
-        return full("PR diff includes shared, non-source or structural changes");
-      }
       changed.add(file);
+      if (file === inventoryFile && status === "M") {
+        // A test list edit runs the added tests. Other runner edits run everything.
+        const base = execFileSync("git", ["show", `HEAD^1:${file}`], {
+          cwd,
+          encoding: "utf8",
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        const listed = inventoryList.exec(base)?.[0];
+        if (
+          !listed ||
+          base.replace(inventoryList, "") !==
+            read(file).replace(inventoryList, "")
+        )
+          return full("the unit runner changed");
+        for (const test of unitFiles)
+          if (!listed.includes(JSON.stringify(test))) changed.add(test);
+        continue;
+      }
+      const test = tests.has(file) || isSelectionTest(file);
+      const source =
+        sourcePath.test(file) &&
+        (moduleFile.test(file) || file.endsWith(".css"));
+      const support = file.startsWith("tests/") && moduleFile.test(file);
+      if (
+        !/^[AMD]$/u.test(status) ||
+        (!documentation.test(file) &&
+          (sharedPath.test(file) || !(source || support)))
+      )
+        return full(
+          "PR diff includes shared, non-source or structural changes",
+        );
+      // Importers of a deleted file changed too, or still name it.
+      if (status === "D") deleted.add(file);
+      else if (!test && !documentation.test(file)) unproven.push(file);
     }
 
-    const sources = new Set(unitFiles);
-    const dependents = new Map();
-    const opaque = new Set();
-    for (const file of sources) {
-      if (!tracked.has(file) || !lstatSync(join(cwd, file)).isFile()) return full("tracked module unavailable");
-      const parsed = importsFrom(file, readFileSync(join(cwd, file), "utf8"));
-      if (parsed.opaque) opaque.add(file);
-      for (const specifier of parsed.imports) {
-        if (builtins.has(specifier?.replace(/^node:/u, ""))) continue;
-        const dependency = specifier?.startsWith(".") && posix.join(posix.dirname(file), specifier);
-        if (!dependency || !moduleFile.test(dependency) || !tracked.has(dependency)) {
-          // Generated outputs, packages, file reads and runtime resolution stay in the suite.
-          opaque.add(file);
-          continue;
-        }
-        sources.add(dependency);
-        if (!dependents.has(dependency)) dependents.set(dependency, new Set());
-        dependents.get(dependency).add(file);
-      }
-    }
-    if ([...changed].some(file => !sources.has(file))) return full("changed module has no proven test reachability");
-    const affected = reachable(changed, dependents);
-    const uncertain = reachable(opaque, dependents);
-    return { files: unitFiles.filter(file => affected.has(file) || uncertain.has(file)), reason: "affected graph and uncertain importers" };
+    const graph = buildUnitGraph(
+      unitFiles,
+      new Set([...tracked, ...deleted]),
+      read,
+      changed,
+    );
+    const missing = unproven.find(
+      (file) =>
+        !graph.dependents.has(file) && !readersOf(file, graph.readers).length,
+    );
+    if (missing)
+      return full(
+        `source or structural changes without proven test reachability (${missing})`,
+      );
+    const files = affectedUnitFiles(unitFiles, changed, graph);
+    if (!files.length) return full("no unit test covers this change");
+    return { files, reason: "affected graph and uncertain importers" };
   } catch (error) {
-    return full("could not construct import graph (" + (error.code ?? error.message) + ")");
+    return full(
+      `could not construct import graph (${error.code ?? error.message})`,
+    );
   }
 }

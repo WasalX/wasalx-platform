@@ -113,13 +113,14 @@ concurrentTest(
     const planChanges = createSelectionPlanner(tracked, cwd);
     const change = (file) => planChanges([{ status: "M", file }]);
 
-    // Verify inert docs skip heavy suites and added docs fail open.
+    // Verify inert docs skip heavy suites and added docs still run the checks.
     const docs = change("docs/guide.md");
     assert.deepEqual(selectedLanes(docs), []);
     assert.equal(docs.checks, false);
     const addedDocs = planChanges([{ status: "A", file: "docs/agents.md" }]);
+    assert.deepEqual(selectedLanes(addedDocs), []);
     assert.equal(
-      addedDocs.full,
+      addedDocs.checks,
       true,
       "an added docs file must run the path-name guards",
     );
@@ -485,6 +486,162 @@ console.log(refs);
 );
 
 concurrentTest(
+  "added and deleted paths use the graph only for mapped source, tests and docs",
+  (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "ci-selection-paths-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const source = "services/example/src/added.ts";
+    const unit = "tests/added.test.mjs";
+    const fixtures = {
+      "package.json": "{}",
+      "compose.full.yaml": "services: {}",
+      "Dockerfile.example": "COPY services/example ./services/example",
+      "infra/helm/values.yaml": "enabled: true",
+      "services/example/package.json": '{"name":"@wasalx/example"}',
+      "services/example/migrations/0001_first.sql": "SELECT 1;",
+      "services/example/Dockerfile": "FROM scratch",
+      [source]: "export const added = 1;",
+      "lib/unmapped.ts": "export const unused = 1;",
+      "lib/settings.config.ts": "export default {};",
+      "docs/guide.md": "# Guide",
+      "tests/helpers/shared.mjs": "export const shared = 1;",
+      "scripts/tool.mjs": "export const tool = 1;",
+      "scripts/validate-infra.sh":
+        "cat compose.full.yaml Dockerfile.example infra/helm/values.yaml",
+      "scripts/test-postgres-integration.mjs": 'import "@wasalx/example";',
+      [unit]:
+        'import "../scripts/tool.mjs"; import "./helpers/shared.mjs"; import "../lib/removed.ts";',
+      ".github/workflows/ci.yml": "name: CI",
+    };
+    for (const [file, contents] of Object.entries(fixtures))
+      write(join(cwd, file), contents);
+    const tracked = new Set(Object.keys(fixtures));
+    const planChanges = createSelectionPlanner(tracked, cwd);
+
+    for (const status of ["A", "D"]) {
+      for (const [file, lanes] of [
+        [source, ["integration"]],
+        [unit, []],
+        ["docs/guide.md", []],
+      ]) {
+        // A deleted file is absent from both the checkout and the tracked set.
+        const plan =
+          status === "A"
+            ? planChanges([{ status, file }])
+            : (() => {
+                const remaining = new Set(tracked);
+                remaining.delete(file);
+                rmSync(join(cwd, file));
+                try {
+                  return createSelectionPlanner(
+                    remaining,
+                    cwd,
+                  )([{ status, file }]);
+                } finally {
+                  write(join(cwd, file), fixtures[file]);
+                }
+              })();
+        assert.deepEqual(selectedLanes(plan), lanes, `${status} ${file}`);
+        assert.equal(plan.checks, true, `${status} ${file}`);
+      }
+      for (const file of [
+        ".github/workflows/ci.yml",
+        "compose.full.yaml",
+        "Dockerfile.example",
+        "services/example/Dockerfile",
+        "infra/helm/values.yaml",
+        "services/example/migrations/0001_first.sql",
+        "lib/settings.config.ts",
+        "scripts/tool.mjs",
+        "tests/helpers/shared.mjs",
+        "lib/unmapped.ts",
+      ])
+        assert.equal(
+          planChanges([{ status, file }]).full,
+          true,
+          `${status} ${file}`,
+        );
+    }
+    // A deleted module that a remaining file still imports stays mapped.
+    assert.equal(
+      planChanges([{ status: "D", file: "lib/removed.ts" }]).full,
+      false,
+    );
+    assert.equal(
+      planChanges([{ status: "D", file: "lib/never-used.ts" }]).full,
+      true,
+    );
+    for (const status of ["T", "R100", "U"])
+      assert.equal(planChanges([{ status, file: source }]).full, true, status);
+    // One structural path keeps the whole diff on the full suite.
+    assert.equal(
+      planChanges([
+        { status: "A", file: source },
+        { status: "A", file: "compose.full.yaml" },
+      ]).full,
+      true,
+    );
+  },
+);
+
+concurrentTest(
+  "infra and dev-install skip workspaces that their runners never build",
+  (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "ci-selection-built-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const manifest = (name, dependency) =>
+      JSON.stringify({
+        name: `@wasalx/${name}`,
+        dependencies: dependency ? { [`@wasalx/${dependency}`]: "*" } : {},
+      });
+    const fixtures = {
+      "compose.full.yaml": "dockerfile: Dockerfile.api\n",
+      "Dockerfile.api":
+        "COPY services ./services\nRUN pnpm --filter @wasalx/api --filter @wasalx/mailer build\n",
+      "services/api/package.json": manifest("api"),
+      "services/api/src/handler.ts": "export const handler = 1;",
+      "services/api/src/rules.json": "{}",
+      "services/api/healthcheck.mjs": "process.exit(0);",
+      "services/api/migrations/0001_first.sql": "SELECT 1;",
+      "services/mailer/package.json": manifest("mailer", "shared"),
+      "services/mailer/src/main.ts": 'import "@wasalx/shared";',
+      "packages/shared/package.json": manifest("shared"),
+      "packages/shared/src/index.ts": "export const shared = 1;",
+      "scripts/validate-infra.sh": "cat compose.full.yaml",
+      "scripts/dev-install/startup-preflight.test.mjs":
+        'const run = "services/mailer/dist/main.js"; read("compose.full.yaml");',
+      "scripts/test-postgres-integration.mjs":
+        'import "@wasalx/api"; import "@wasalx/mailer";',
+    };
+    for (const [file, contents] of Object.entries(fixtures))
+      write(join(cwd, file), contents);
+    const planChanges = createSelectionPlanner(
+      new Set(Object.keys(fixtures)),
+      cwd,
+    );
+    const both = ["infra", "dev-install"];
+    for (const [file, lanes] of [
+      ["services/api/src/handler.ts", []],
+      ["services/mailer/src/main.ts", ["dev-install"]],
+      ["packages/shared/src/index.ts", ["dev-install"]],
+      // Only modules are exempt. Other image inputs keep their lanes.
+      ["services/api/src/rules.json", both],
+      ["services/api/healthcheck.mjs", both],
+      ["services/api/migrations/0001_first.sql", both],
+      ["Dockerfile.api", both],
+      ["compose.full.yaml", both],
+    ])
+      assert.deepEqual(
+        selectedLanes(planChanges([{ status: "M", file }])).filter((lane) =>
+          both.includes(lane),
+        ),
+        lanes,
+        file,
+      );
+  },
+);
+
+concurrentTest(
   "single-file changes in the PR tree reach only affected lanes",
   async (t) => {
     const cwd = (
@@ -515,6 +672,11 @@ concurrentTest(
       assert(lanes.includes("storybook"), lanes.join(", "));
     const zammad = (lanes) =>
       assert(lanes.includes("zammad"), lanes.join(", "));
+    const noInstaller = (lanes) =>
+      assert(
+        !lanes.includes("infra") && !lanes.includes("dev-install"),
+        lanes.join(", "),
+      );
     const noPortalHttp = (lanes) =>
       assert(!lanes.includes("portal-http"), lanes.join(", "));
     const cases = [
@@ -702,8 +864,60 @@ concurrentTest(
           application(lanes);
           integration(lanes);
           noPortalHttp(lanes);
+          noInstaller(lanes);
         },
       ],
+      [
+        "services/control-api/src/native-membership.service.ts",
+        (lanes) => {
+          integration(lanes);
+          noInstaller(lanes);
+        },
+      ],
+      [
+        "lib/domain.ts",
+        (lanes) => {
+          devInstall(lanes);
+          assert(!lanes.includes("infra"), lanes.join(", "));
+        },
+      ],
+      [
+        "services/connector-worker/src/repository.ts",
+        (lanes) => {
+          integration(lanes);
+          noInstaller(lanes);
+        },
+      ],
+      // The startup preflight builds and runs this service.
+      [
+        "services/invitation-mailer/src/main.ts",
+        (lanes) => {
+          devInstall(lanes);
+          assert(!lanes.includes("infra"), lanes.join(", "));
+        },
+      ],
+      [
+        "services/control-api/migrations/0001_control_plane.sql",
+        (lanes) => {
+          infra(lanes);
+          devInstall(lanes);
+        },
+      ],
+      [
+        "compose.full.yaml",
+        (lanes) => {
+          infra(lanes);
+          devInstall(lanes);
+        },
+      ],
+      [
+        "Dockerfile.control-api",
+        (lanes) => {
+          infra(lanes);
+          devInstall(lanes);
+        },
+      ],
+      ["infra/terraform/main.tf", infra],
       [
         "docs/control-api-pagination.md",
         (lanes) => assert.deepEqual(lanes, []),
@@ -766,8 +980,9 @@ concurrentTest(
           integration(lanes);
           application(lanes);
           zammad(lanes);
-          infra(lanes);
+          // The invitation mailer that dev-install builds depends on this package.
           devInstall(lanes);
+          assert(!lanes.includes("infra"), lanes.join(", "));
         },
       ],
     ];

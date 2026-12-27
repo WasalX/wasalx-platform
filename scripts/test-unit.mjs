@@ -433,6 +433,7 @@ export const unitFiles = [
   "tests/hosted-ci-nightly-deploy.test.mjs",
   "tests/hosted-ci-security-browser.test.mjs",
   "tests/hosted-ci-sharding.test.mjs",
+  "tests/affected-unit-tests.test.mjs",
   "tests/ui-coverage.test.mjs",
   "tests/ui-coverage-repository.test.mjs",
   "tests/pr-size.test.mjs",
