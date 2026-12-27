@@ -21,7 +21,10 @@ async function captureReview(page, dialog, locale, state, disabled = false, them
     await page.screenshot({path:`${output}/service-access-${locale}-${captureState}-${size}.png`,fullPage:true,animations:"disabled"});
     const result=await dialog.evaluate((root, disabled)=>{
       const errors=[],box=root.querySelector(".modal")??root,r=box.getBoundingClientRect();
-      if (r.width > 520 || r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || box.scrollWidth > box.clientWidth + 1) errors.push(`dialog outer size or overflow (${r.width}px wide)`);
+      // On phones the dialog is a sheet: it fills the width and stands on the bottom edge (DESIGN.md Dialog).
+      const sheet = matchMedia("(max-width:760px)").matches;
+      if (sheet ? Math.abs(r.width - innerWidth) > 1 || Math.abs(r.bottom - innerHeight) > 1 : r.width > 520) errors.push(`dialog ${sheet ? "sheet" : "card"} size (${r.width}px wide)`);
+      if (r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || box.scrollWidth > box.clientWidth + 1) errors.push(`dialog outer size or overflow (${r.width}px wide)`);
       const probe=document.createElement("span");probe.style.color="var(--accent)";box.append(probe);const accent=getComputedStyle(probe).color;probe.remove();
       for(const input of box.querySelectorAll('input[type="checkbox"]')) {
         const label=input.closest("label"),a=input.getBoundingClientRect(),b=label.getBoundingClientRect(),s=getComputedStyle(input),l=getComputedStyle(label);

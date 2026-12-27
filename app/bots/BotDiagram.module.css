@@ -1,0 +1,196 @@
+/* The drawing keeps its own size and scrolls inside its panel. Measures follow the text size. */
+.wall {
+  overflow: auto;
+  max-block-size: max(28rem, calc(100dvh - 15rem));
+  border-radius: var(--wx-radius-panel);
+  padding: 0 var(--wx-space-3) var(--wx-space-3);
+}
+
+.board {
+  position: relative;
+  inline-size: calc(var(--width) * 1rem);
+  block-size: calc(var(--height) * 1rem);
+  margin-inline: auto;
+}
+
+.board ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+[dir="rtl"] .lines {
+  transform: scaleX(-1);
+}
+
+.arrow {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.board li,
+.entry {
+  position: absolute;
+  inset-block-start: var(--y);
+  inset-inline-start: var(--x);
+  inline-size: 14.5rem;
+  block-size: 4.875rem;
+}
+
+.card,
+.entry {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: var(--wx-space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  color: var(--text);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  text-align: start;
+}
+
+.card {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+[data-start] .card {
+  border-color: var(--accent);
+}
+
+button.card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.card[data-pointing="true"] {
+  border-style: dashed;
+}
+
+.text {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.text b,
+.text small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.text b {
+  -webkit-line-clamp: 1;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+}
+
+.text small {
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  line-height: var(--wx-line-height-compact);
+}
+
+/* A picked answer names its card; the kind of step stays available to a screen reader. */
+.type {
+  position: absolute;
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.outcome {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: calc(100% + var(--wx-space-2));
+  inset-inline-start: 50%;
+  border-radius: var(--wx-radius-tag);
+  background: var(--surface-2);
+  color: var(--muted);
+  padding-inline: var(--wx-space-1);
+  font-size: var(--wx-font-size-1);
+  margin-inline-start: var(--wx-space-2);
+  white-space: nowrap;
+}
+
+.chevron {
+  display: none;
+}
+
+@media (width <= 760px) {
+  .wall {
+    overflow: visible;
+    max-block-size: none;
+    padding: 0;
+  }
+
+  .board {
+    inline-size: auto;
+    block-size: auto;
+  }
+
+  .lines,
+  .entry {
+    display: none;
+  }
+
+  .board ol {
+    display: grid;
+    gap: var(--wx-space-2);
+  }
+
+  .board li {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    padding-inline-start: calc(var(--depth) * var(--wx-space-6));
+  }
+
+  .card {
+    min-block-size: 3.75rem;
+    block-size: auto;
+  }
+
+  .text b,
+  .text small {
+    display: block;
+  }
+
+  .outcome {
+    position: static;
+    display: inline-block;
+    margin: 0 0 var(--wx-space-1);
+  }
+
+  .chevron {
+    display: inline-flex;
+    flex: none;
+    color: var(--muted);
+  }
+
+  .chevron svg {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+  }
+
+  [dir="rtl"] .chevron svg {
+    transform: scaleX(-1);
+  }
+}

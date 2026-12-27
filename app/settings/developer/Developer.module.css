@@ -1,0 +1,213 @@
+.hint,
+.text {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  line-height: var(--wx-line-height-relaxed);
+}
+
+.text {
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+}
+
+.choice {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--wx-space-3);
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+}
+
+.choice code,
+.events code,
+.operation summary code {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  overflow-wrap: anywhere;
+}
+
+.secret {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--wx-space-3);
+}
+
+.secret label {
+  display: grid;
+  gap: var(--wx-space-2);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.secret input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  font-family: var(--font-mono);
+}
+
+.copyResult:empty {
+  display: none;
+}
+
+.about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+  margin-block-end: var(--wx-space-4);
+}
+
+.long {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.failure.failure {
+  color: var(--danger);
+}
+
+.payload {
+  align-self: stretch;
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.payload summary,
+.operation summary {
+  cursor: pointer;
+}
+
+.payload p {
+  margin: var(--wx-space-2) 0 0;
+}
+
+.code {
+  margin: var(--wx-space-2) 0 0;
+  border-radius: var(--wx-radius-control);
+  background: var(--surface-2);
+  color: var(--text);
+  padding: var(--wx-space-3);
+  font-family: var(--font-mono);
+  font-size: var(--wx-font-size-2);
+  line-height: var(--wx-line-height-relaxed);
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: pre-wrap;
+}
+
+.reference {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-4);
+}
+
+.example {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--wx-space-2);
+  margin-block: var(--wx-space-3);
+}
+
+.operation {
+  border-block-start: 1px solid var(--border);
+  padding-block: var(--wx-space-3);
+}
+
+.operation summary {
+  min-block-size: 1.5rem;
+}
+
+.operation summary > span {
+  margin-inline-end: var(--wx-space-3);
+  font-weight: var(--wx-weight-medium);
+}
+
+.permission {
+  margin-block: var(--wx-space-3);
+  color: var(--muted);
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--wx-font-size-2);
+}
+
+.table :is(th, td) {
+  block-size: auto;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  padding: var(--wx-space-2);
+  font-weight: var(--wx-weight-regular);
+  text-align: start;
+  vertical-align: top;
+}
+
+.table thead th {
+  border: 0;
+  color: var(--muted);
+}
+
+.events {
+  margin: var(--wx-space-3) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.events li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--wx-space-1) var(--wx-space-3);
+  border-block-start: 1px solid var(--border);
+  padding-block: var(--wx-space-2);
+}
+
+.subhead {
+  margin: var(--wx-space-4) 0 var(--wx-space-2);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.errors {
+  display: grid;
+  gap: var(--wx-space-2);
+  margin: var(--wx-space-3) 0 0;
+}
+
+.errors div {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  gap: var(--wx-space-3);
+}
+
+.errors dd {
+  margin: 0;
+}
+
+.download {
+  text-decoration: none;
+}
+
+/* On a phone the status and buttons go below the text instead of squeezing it. */
+@media (width <= 760px) {
+  .rows > div {
+    flex-wrap: wrap;
+  }
+
+  .rows > div > :last-child {
+    flex-basis: 100%;
+  }
+}

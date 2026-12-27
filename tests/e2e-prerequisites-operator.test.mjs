@@ -43,6 +43,7 @@ test("operator fixture setup fails during execution without skipping cases", asy
     ["meta-deletion-operator", "tablet-820"],
     ["meta-transition-operator", "tablet-820"],
     ["platform-operations", "tablet-820"],
+    ["platform-releases", "desktop"],
     ["platform-worker-conflict", "desktop"],
   ];
   for (const name of [

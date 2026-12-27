@@ -424,6 +424,12 @@ export class MetaGroupsService {
     }
   }
 
+  /** The guarded Meta client of one official number, for work that needs no Groups consent. */
+  async officialClient(tenantId: string, connectionId: string) {
+    const context = await this.database.withTenant(tenantId, client => selectMetaContext(client, tenantId, connectionId, false));
+    return { accountId: context.wabaId, client: await this.client(context) };
+  }
+
   private async contextCurrent(client:PoolClient,context:MetaConnectionContext){
     await client.query("SELECT id FROM connections WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[context.tenantId,context.connectionId]);
     const rows=(await client.query<{current:boolean}>(`/* meta_api_credential_context_current */

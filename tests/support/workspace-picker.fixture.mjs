@@ -1,3 +1,4 @@
+import { openAccountPage } from "../helpers/account-page.mjs";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { pressWhenReady } from "../helpers/browser-readiness.mjs";
@@ -105,6 +106,7 @@ export async function assertWorkspacePicker(
               "dir",
               locale === "en" ? "ltr" : "rtl",
             );
+            await openAccountPage(page);
             await picker.locator("summary").click();
             await more.click();
             await expect(stale).toBeVisible();
@@ -236,6 +238,7 @@ export async function assertWorkspacePicker(
           );
           await page.goto(`${origin}/app`);
           await expect(ready).toBeVisible();
+          await openAccountPage(page);
           await details.locator("summary").click();
           await expect(page.locator("html")).toHaveAttribute(
             "dir",
@@ -385,6 +388,7 @@ export async function assertWorkspacePicker(
         );
         const open = async () => {
           await expect(ready).toBeVisible();
+          await openAccountPage(page);
           await details.locator("summary").click();
         };
         await page.goto(`${origin}/app`);

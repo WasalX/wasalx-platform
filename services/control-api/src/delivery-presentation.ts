@@ -1,3 +1,6 @@
+// Deliveries that need a person. The health total, the attention list and the review summary must agree on them.
+export const DELIVERY_ATTENTION_STATES_SQL="('FAILED_RETRYABLE','FAILED_TERMINAL','OUTCOME_UNKNOWN')";
+
 // Keep this projection aligned with app.claim_delivery_jobs destination ordering (0157).
 export function deliveryOrderingPredecessorSql(alias:string){return`(
   SELECT predecessor.id FROM delivery_outbox predecessor

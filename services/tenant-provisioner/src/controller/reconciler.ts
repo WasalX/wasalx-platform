@@ -7,7 +7,7 @@ import {
   type ControllerKubernetesClient,
   type KubernetesObject,
 } from "./kubernetes.js";
-import { ProviderDependencyError, type WorkspaceProvider } from "./provider.js";
+import { ProviderDependencyError, providerRemovals, type WorkspaceProvider } from "./provider.js";
 import {
   ResourceContractError,
   buildActiveResources,
@@ -23,7 +23,7 @@ import {
   type WorkspaceCondition,
 } from "../types.js";
 
-const CONDITION_BY_STEP: Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume", string> = {
+const CONDITION_BY_STEP: Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove", string> = {
   identity: "IdentityReady",
   database: "DatabaseReady",
   search: "SearchReady",
@@ -37,6 +37,7 @@ const CONDITION_BY_STEP: Record<ProvisioningStep | "suspend" | "resume_prepare" 
   suspend: "Suspended",
   resume_prepare: "ResumePrepared",
   resume: "Resumed",
+  remove: "Removed",
 };
 
 class PendingEvidenceError extends Error {
@@ -65,19 +66,25 @@ export class WorkspaceControllerReconciler {
     this.assertLeadership();
     validateWorkspace(workspace, this.config);
     await this.assertCurrentWorkspace(workspace);
-    const key: ProvisioningStep | "suspend" | "resume_prepare" | "resume" = workspace.spec.request.action === "SUSPEND"
+    const key: ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove" = workspace.spec.request.action === "REMOVE"
+      ? "remove"
+      : workspace.spec.request.action === "SUSPEND"
       ? "suspend"
       : workspace.spec.request.action === "RESUME"
         ? workspace.spec.request.resumePhase === "PREPARE" ? "resume_prepare" : "resume"
         : workspace.spec.request.desiredStep as ProvisioningStep;
-    if (key !== "suspend" && key !== "resume_prepare" && key !== "resume" && !provisioningSteps.includes(key)) {
+    // What is gone stays gone, so a finished removal is not run again.
+    if (key === "remove" && currentSuccess(workspace, "Removed", this.config.identity)) return workspace;
+    if (key !== "remove" && key !== "suspend" && key !== "resume_prepare" && key !== "resume" && !provisioningSteps.includes(key)) {
       return this.writeCondition(workspace, key as ProvisioningStep, "False", "InvalidSpec", undefined);
     }
     let verifiedStatusWrite = false;
     let publishedIngress: KubernetesObject | undefined;
     try {
       validatePriorEvidence(workspace);
-      const evidence = key === "suspend"
+      const evidence = key === "remove"
+        ? await this.reconcileRemoval(workspace)
+        : key === "suspend"
         ? await this.reconcileSuspension(workspace)
         : key === "resume_prepare"
           ? await this.reconcileResumptionPreparation(workspace)
@@ -321,6 +328,60 @@ export class WorkspaceControllerReconciler {
     return this.executeProvider("suspend", workspace);
   }
 
+  /**
+   * Deletes the stopped help desk for good. The volumes carry no owner
+   * reference, so they are deleted by name; the external services then delete
+   * the search data, files, database, sign-in client and secrets.
+   */
+  private async reconcileRemoval(workspace: TenantWorkspace) {
+    const names = resourceNames(workspace);
+    const active = buildActiveResources(workspace, this.config);
+    const apps = [
+      ...active.deployments,
+      active.ingress,
+      buildExternalSecret(workspace, this.config),
+    ];
+    for (const resource of apps) await this.deleteBuilt(resource, workspace);
+    const jobs = await this.listOwned("batch/v1", "Job", workspace.spec.tenantId);
+    for (const job of jobs) {
+      await this.requireWorkspaceJobOwner(job, workspace, names.backup);
+      await this.deleteOwned("batch/v1", "Job", job.metadata.name, workspace, job);
+    }
+    await this.requireGone(apps, "WorkloadRemovalPending");
+    if ((await this.listOwned("batch/v1", "Job", workspace.spec.tenantId)).length > 0) {
+      throw new PendingEvidenceError("JobRemovalPending");
+    }
+    // Its jobs are checked against the backup schedule above, so that goes after them.
+    const rest = [
+      active.backup,
+      ...active.services,
+      active.nginxConfig,
+      active.pdb,
+      active.networkPolicy,
+      active.pvc,
+      active.redisPvc,
+    ];
+    for (const resource of rest) await this.deleteBuilt(resource, workspace);
+    await this.requireGone(rest, "VolumeRemovalPending");
+    for (const action of providerRemovals) {
+      const evidence = await this.executeProvider(action, workspace);
+      if (evidence.removed !== true) throw new EvidenceContractError("PROVIDER_REMOVAL_EVIDENCE_INVALID");
+    }
+    return { removed: true, volumes_removed: true, removed_at: new Date().toISOString() };
+  }
+
+  private deleteBuilt(resource: KubernetesObject, workspace: TenantWorkspace) {
+    return this.deleteOwned(resource.apiVersion, resource.kind, resource.metadata.name, workspace);
+  }
+
+  private async requireGone(resources: KubernetesObject[], reason: string) {
+    for (const resource of resources) {
+      if (await this.getResource(resource.apiVersion, resource.kind, resource.metadata.name)) {
+        throw new PendingEvidenceError(reason);
+      }
+    }
+  }
+
   private async reconcileResumptionPreparation(workspace: TenantWorkspace) {
     const names = resourceNames(workspace);
     // The provider transition reverses the durable credential suspension. It
@@ -388,7 +449,7 @@ export class WorkspaceControllerReconciler {
 
   private async writeCondition(
     workspace: TenantWorkspace,
-    key: ProvisioningStep | "suspend" | "resume_prepare" | "resume",
+    key: ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove",
     status: WorkspaceCondition["status"],
     reason: string,
     output: Record<string, unknown> | undefined,
@@ -605,6 +666,14 @@ function validateWorkspace(workspace: TenantWorkspace, config: ControllerConfig)
       request.idempotencyKey !== `suspend:${tenantId}:${request.operationId}`)
   ) throw new KubernetesDependencyError(false, "WORKSPACE_STATE_INVALID");
   if (
+    request.action === "REMOVE" &&
+    (workspace.spec.desiredState !== "Removed" ||
+      request.resumePhase !== undefined ||
+      request.desiredStep !== "remove" ||
+      request.completedSteps.length !== provisioningSteps.length ||
+      request.idempotencyKey !== `remove:${tenantId}:${request.operationId}`)
+  ) throw new KubernetesDependencyError(false, "WORKSPACE_STATE_INVALID");
+  if (
     request.action === "RESUME" &&
     (workspace.spec.desiredState !== "Active" ||
       request.completedSteps.length !== provisioningSteps.length ||
@@ -614,7 +683,7 @@ function validateWorkspace(workspace: TenantWorkspace, config: ControllerConfig)
   ) {
     throw new KubernetesDependencyError(false, "WORKSPACE_STATE_INVALID");
   }
-  if (!(["PROVISION", "SUSPEND", "RESUME"] as const).includes(request.action)) {
+  if (!(["PROVISION", "SUSPEND", "RESUME", "REMOVE"] as const).includes(request.action)) {
     throw new KubernetesDependencyError(false, "WORKSPACE_STATE_INVALID");
   }
 }
@@ -761,10 +830,11 @@ function currentSuccess(workspace: TenantWorkspace, type: string, reconciler: st
     workspace.status?.reconciler === reconciler;
   if (!current) return false;
   try {
+    const step = type === "Healthy" ? "health" : type === "Removed" ? "remove" : "resume";
     validateEvidence(
       workspace,
-      type === "Healthy" ? "health" : "resume",
-      workspace.status?.outputs?.[type === "Healthy" ? "health" : "resume"],
+      step,
+      workspace.status?.outputs?.[step],
       false,
     );
     return true;

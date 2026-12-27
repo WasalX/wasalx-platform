@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { loadRetainedDirectSources } from './simulation-direct-continuation.mjs';
@@ -96,7 +97,7 @@ async function collectNetworkConsole(session) {
   const page = session.ownerPage, origin = session.portalOrigin, path = '/api/workspaces', network = [], errors = [], mutations = [], observer = qualityRequestObservers(page, origin, network, errors);
   const read = () => page.evaluate(async () => { const response = await fetch('/api/workspaces', { cache: 'no-store' }); if (!response.ok) throw Error('Workspace read failed'); return (await response.json()).data.map(row => ({ id: row.id, current: row.current, role: row.role })); });
   const before = await read();
-  const guard = async route => { const request = route.request(); if (new URL(request.url()).origin === origin && !['GET', 'HEAD', 'OPTIONS'].includes(request.method())) { mutations.push(new URL(request.url()).pathname); return route.abort(); } return route.fallback(); };
+  const guard = async route => { const request = route.request(); if (new URL(request.url()).origin === origin && !['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && !allowCaseReadPost(request, origin)) { mutations.push(new URL(request.url()).pathname); return route.abort(); } return route.fallback(); };
   const pageError = error => errors.push({ kind: 'pageerror', name: error.name, classification: 'unclassified' });
   const consoleError = message => { if (message.type() !== 'error') return; let sourcePath; try { sourcePath = new URL(message.location().url).pathname; } catch {/* Missing or invalid locations remain unclassified. */} errors.push({ kind: 'console', sourcePath, messageSha256: createHash('sha256').update(message.text()).digest('hex'), classification: sourcePath === path && /Failed to load resource.*503/.test(message.text()) ? 'owned503' : 'unclassified' }); };
   page.on('request', observer.onRequest); page.on('requestfinished', observer.finished); page.on('requestfailed', observer.failed); page.on('pageerror', pageError); page.on('console', consoleError); await page.route('**/api/**', guard);

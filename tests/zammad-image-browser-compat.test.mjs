@@ -238,19 +238,19 @@ x-service: &service
 services:
   zammad-postgresql:
     ${composeCap(resourceCaps["zammad-postgresql"]) }
-    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     environment: { POSTGRES_DB: zammad_production, POSTGRES_USER: zammad, POSTGRES_PASSWORD: zammad-compat-db }
     command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]
     tmpfs: [/var/lib/postgresql/data]
     healthcheck: { test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U zammad -d zammad_production"], interval: 2s, timeout: 3s, retries: 30 }
   zammad-redis:
     ${composeCap(resourceCaps["zammad-redis"]) }
-    image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    image: redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     tmpfs: [/data]
     healthcheck: { test: [CMD, redis-cli, ping], interval: 2s, timeout: 3s, retries: 30 }
   zammad-memcached:
     ${composeCap(resourceCaps["zammad-memcached"]) }
-    image: memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+    image: memcached:1.6.47-alpine@sha256:6cddaa7796e9322de7ca2778b48ed7878c51b6514acaa68773f3282a75c76f32
     healthcheck: { test: [CMD, nc, -z, 127.0.0.1, "11211"], interval: 2s, timeout: 3s, retries: 30 }
   zammad-init:
     <<: *service
@@ -618,8 +618,10 @@ async function runNativeChecks({ directory, evidenceDirectory, runStep, runRunti
   assert.deepEqual(soleGroupProof.source, nativeProof.source);
   assert.deepEqual([...nativeProof.proof].sort(), [
     "native-team-read-write-and-channel-boundaries",
+    "signed-conversation-list-scope-filters-and-cursor",
     "signed-inbox-invalid-cursor-and-limit",
     "signed-inbox-read-reply-and-media-deny-other-teams",
+    "search-authorization",
     "article-and-attachment-authorization",
     "native-receipt-replay-conflict-and-terminal-cancellation",
     "native-public-article-callback-and-single-delivery-admission",
@@ -645,6 +647,7 @@ async function runNativeChecks({ directory, evidenceDirectory, runStep, runRunti
     "native-privileged-expiry-after-lock-retains-true-denials",
     "current-membership-and-assurance-denials",
     "native-backend-health-has-no-operator-content",
+    "workspace-time-zone-reaches-native-setting-and-reports",
     "wasalx-mail-default-reconciliation-preserves-native-contract",
     "wasalx-mail-links-through-native-renderer",
     "native-mailbox-administration-tls",

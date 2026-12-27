@@ -75,7 +75,7 @@ const compactStylesheets = new Set([
   "app/marketing.css",
   "app/MetaCostUsage.module.css",
   "app/platform/PlatformConsole.module.css",
-  "app/TicketEventEditor.css",
+  "app/event-rules/EventRules.module.css",
 ]);
 
 /** Returns repository file text for source assertions: canonical text for the compact stylesheets, unchanged otherwise. */

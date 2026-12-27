@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import ts from "typescript";
 import {
   MAX_URL_QUERY_LENGTH,
@@ -13,6 +14,7 @@ import {
   readWindowSearch,
   syncUrlViewParams,
 } from "../app/url-view-state.ts";
+import { AUDIT_AREAS, auditArea } from "../packages/core/src/audit-areas.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -354,27 +356,31 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
     true,
     ts.ScriptKind.TSX,
   );
-  const variable = file.statements.find(
-    (node) =>
-      ts.isVariableStatement(node) &&
-      node.declarationList.declarations.some(
-        (item) => item.name.getText(file) === "NAVIGATION_TARGET_KEYS",
-      ),
-  );
+  const constants = ["NAVIGATION_TARGET_KEYS", "VIEW_KEYS"].map((name) => {
+    const variable = file.statements.find(
+      (node) =>
+        ts.isVariableStatement(node) &&
+        node.declarationList.declarations.some(
+          (item) => item.name.getText(file) === name,
+        ),
+    );
+    assert.ok(variable, `${name} must stay in WasalXApp.tsx`);
+    return variable.getText(file);
+  });
   const fn = file.statements.find(
     (node) =>
       ts.isFunctionDeclaration(node) && node.name?.text === "navigationUrl",
   );
-  assert.ok(variable, "NAVIGATION_TARGET_KEYS must stay in WasalXApp.tsx");
   assert.ok(fn, "navigationUrl must stay in WasalXApp.tsx");
   const options = { compilerOptions: { target: ts.ScriptTarget.ES2022 } };
-  const keysJs = ts.transpileModule(variable.getText(file), options).outputText;
+  const keysJs = ts.transpileModule(constants.join("\n"), options).outputText;
   const fnJs = ts.transpileModule(fn.getText(file), options).outputText;
   const factory = `${keysJs}${fnJs}; return navigationUrl;`;
   const navigationUrl = new Function(factory)();
 
   for (const key of VIEW_STATE_PARAM_KEYS) {
     assert.match(fn.getText(file), new RegExp(`"${key}"`, "u"));
+    assert.match(constants[1], new RegExp(`"${key}"`, "u"));
   }
 
   // Switching views clears tab, filter, and q so params never leak.
@@ -441,13 +447,19 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
   );
   assert.equal(cleanSupport.href, `${origin}/app?view=support`);
 
-  // Settings preserves tab (and applies explicit tab targets) while stripping filter and q.
+  // A named Settings section stays; the Settings place itself opens the section list. Both strip filter and q.
   const cleanSettings = navigationUrl(
+    `${origin}/app?view=settings&tab=privacy&filter=failed&q=test`,
+    "settings",
+    { tab: "privacy" },
+  );
+  assert.equal(cleanSettings.href, `${origin}/app?view=settings&tab=privacy`);
+  const settingsRoot = navigationUrl(
     `${origin}/app?view=settings&tab=privacy&filter=failed&q=test`,
     "settings",
     {},
   );
-  assert.equal(cleanSettings.href, `${origin}/app?view=settings&tab=privacy`);
+  assert.equal(settingsRoot.href, `${origin}/app?view=settings`);
 
   const quickJumpSettings = navigationUrl(
     `${origin}/app?view=overview`,
@@ -474,13 +486,13 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
   );
   assert.equal(cleanAudit.href, `${origin}/app?view=audit&filter=all&q=team`);
 
-  // Team view keeps tab and q on same-view updates, strips filter, and clears on switch (#1380).
+  // Team view keeps its named section and q, strips filter, and clears on switch (#1380).
   const teamKeep = navigationUrl(
     `${origin}/app?view=team&tab=accounts&q=amal&filter=stale`,
     "team",
-    {},
+    { tab: "accounts" },
   );
-  assert.equal(teamKeep.href, `${origin}/app?view=team&tab=accounts&q=amal`);
+  assert.equal(teamKeep.href, `${origin}/app?view=team&q=amal&tab=accounts`);
 
   const fromTeamToOverview = navigationUrl(
     `${origin}/app?view=team&tab=teams&q=amal`,
@@ -492,7 +504,7 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
 
 test("Portal views wire guarded URL state sync safely for SSR", async () => {
   const [bot, deliveries, groups, cases, shell] = await Promise.all([
-    read("app/BotAutomation.tsx"),
+    readBotsSource(),
     read("app/Deliveries.tsx"),
     read("app/Groups.tsx"),
     read("app/CaseLifecycle.tsx"),
@@ -580,12 +592,12 @@ test("Portal views wire guarded URL state sync safely for SSR", async () => {
   assert.match(team, /if \(!isCurrentUrlView\(params, "team"\)\) return;/u);
   assert.match(
     team,
-    /readUrlEnumParam\(params, "tab", allowed, "members"\)/u,
+    /readUrlEnumParam\(\s*new URLSearchParams\(requested \? \{ tab: requested \} : \{\}\),\s*"tab",\s*allowed,\s*"members",?\s*\)/u,
   );
   assert.match(team, /readUrlQueryParam\(params, "q"\)/u);
   assert.match(
     team,
-    /syncUrlViewParams\(\{ tab: next === "members" \? null : next \}, "team"\)/u,
+    /syncUrlViewParams\(\s*\{ tab: next === "members" \? null : next \},\s*"team",\s*"push",?\s*\)/u,
   );
   assert.match(
     team,
@@ -723,7 +735,7 @@ test("Settings and Audit URL state round-trip, fall back cleanly, and preserve p
   );
 });
 
-test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboard parity", async () => {
+test("Customer email is a Settings section with RBAC, and older section links open the merged section", async () => {
   const [shell, settings, audit] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TenantSettings.tsx"),
@@ -741,11 +753,11 @@ test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboar
   );
   assert.match(shell, /window\.dispatchEvent\(new Event\("wasalx:settings-tab"\)\)/u);
 
-  // Settings owns the 6th mailboxes tab with strict RBAC gating and RTL arrow parity.
+  // Settings gates the mailboxes section and leaves the address, menu and title to the shell.
   assert.match(settings, /from "\.\/url-view-state"/u);
   assert.match(
     settings,
-    /const canManageMailboxes = editable && !isPrivateDemo && Boolean\(mailboxAdministration\);/u,
+    /const canManageMailboxes =\s*editable && !isPrivateDemo && Boolean\(mailboxAdministration\);/u,
   );
   assert.match(
     settings,
@@ -753,7 +765,7 @@ test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboar
   );
   assert.match(
     settings,
-    /aria-labelledby="settings-tab-mailboxes"/u,
+    /activeSection === "mailboxes" && canManageMailboxes/u,
   );
   assert.match(
     settings,
@@ -765,20 +777,14 @@ test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboar
   );
   assert.match(
     settings,
-    /syncUrlViewParams\(\{ tab: next === "general" \? null : next \}, "settings"\)/u,
+    /MERGED_SECTIONS[^=]*= \{\s*identity: "security",\s*groupHistory: "privacy",?\s*\}/u,
   );
+  // One menu only: the shell's. A remembered section must never override the address.
+  assert.doesNotMatch(settings, /role="tab(?:list|panel)?"|sessionStorage/u);
   assert.match(settings, /window\.addEventListener\("popstate", onUrlChange\)/u);
   assert.match(
     settings,
     /window\.addEventListener\("wasalx:settings-tab", onUrlChange\)/u,
-  );
-  assert.match(
-    settings,
-    /const isRtl=window\.getComputedStyle\(event\.currentTarget\)\.direction==="rtl"\|\|document\.documentElement\.dir==="rtl";/u,
-  );
-  assert.match(
-    settings,
-    /const step=event\.key==="ArrowDown"\?1:event\.key==="ArrowUp"\?-1:event\.key==="ArrowRight"\?\(isRtl\?-1:1\):\(isRtl\?1:-1\);/u,
   );
 
   // Audit wires guarded filter & q URL sync safely for SSR and popstate.
@@ -792,7 +798,7 @@ test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboar
   assert.match(audit, /readUrlQueryParam\(params, "q"\)/u);
   assert.match(
     audit,
-    /syncUrlViewParams\(\{ filter: next \? "all" : null \}, "audit"\)/u,
+    /syncUrlViewParams\(\{\s*filter: next\.routine \? "all" : null,\s*area: [^}]*\}, "audit"\)/u,
   );
   assert.match(
     audit,
@@ -818,9 +824,6 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
   // 1. EN/AR key parity for net-new Audit filter & clear-action common keys.
   const requiredCommonKeys = [
     "common.actions.clearFilters",
-    "common.filters.categoryLabel",
-    "common.filters.allCategories",
-    "common.filters.supportWorkspace",
   ];
   for (const key of requiredCommonKeys) {
     assert.ok(englishMessages[key]?.trim(), `Missing English key: ${key}`);
@@ -836,7 +839,12 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
     );
   }
 
-  // 2. Transpile and test auditActionCategory and AUDIT_CATEGORY_LABELS directly from app/Audit.tsx.
+  for (const key of Object.keys(englishMessages).filter((name) => name.startsWith("auditLog."))) {
+    assert.ok(arabicMessages[key]?.trim(), `Missing Arabic key: ${key}`);
+    assert.notEqual(englishMessages[key], arabicMessages[key], `Arabic translation for ${key} must be localized`);
+  }
+
+  // 2. Transpile and test AUDIT_CATEGORY_LABELS directly from app/Audit.tsx, with the shared area of every action.
   const parsed = ts.createSourceFile(
     "Audit.tsx",
     auditSource,
@@ -851,26 +859,17 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
         (decl) => decl.name.getText(parsed) === "AUDIT_CATEGORY_LABELS",
       ),
   );
-  const categoryFn = parsed.statements.find(
-    (node) =>
-      ts.isFunctionDeclaration(node) &&
-      node.name?.text === "auditActionCategory",
-  );
   assert.ok(labelsStmt, "AUDIT_CATEGORY_LABELS must be defined in Audit.tsx");
-  assert.ok(categoryFn, "auditActionCategory must be defined in Audit.tsx");
 
   const compilerOptions = { target: ts.ScriptTarget.ES2022 };
   const labelsJs = ts.transpileModule(
     labelsStmt.getText(parsed).replace(/^export /u, ""),
     { compilerOptions },
   ).outputText;
-  const categoryJs = ts.transpileModule(
-    categoryFn.getText(parsed).replace(/^export /u, ""),
-    { compilerOptions },
-  ).outputText;
-  const { AUDIT_CATEGORY_LABELS, auditActionCategory } = new Function(
-    `${labelsJs}\n${categoryJs}\nreturn { AUDIT_CATEGORY_LABELS, auditActionCategory };`,
+  const AUDIT_CATEGORY_LABELS = new Function(
+    `${labelsJs}\nreturn AUDIT_CATEGORY_LABELS;`,
   )();
+  assert.deepEqual(Object.keys(AUDIT_CATEGORY_LABELS).sort(), [...AUDIT_AREAS].sort());
 
   for (const [category, key] of Object.entries(AUDIT_CATEGORY_LABELS)) {
     assert.ok(
@@ -905,45 +904,43 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
     "review.resolved": "review",
     "zammad.sync_updated": "workspaceIntegration",
     "audit.exported": "audit",
-    "workspace_email.route_pinned": "workspace",
+    "workspace_email.route_pinned": "workspaceIntegration",
+    "billing.plan_changed": "billing",
     "unknown.updated": "workspace",
     "__proto__.test": "workspace",
     "": "workspace",
   };
   for (const [action, expected] of Object.entries(expectedCategories)) {
     assert.equal(
-      auditActionCategory(action),
+      auditArea(action),
       expected,
       `Expected ${action} to map to ${expected}`,
     );
   }
-  assert.equal(auditActionCategory(null), "workspace");
-  assert.equal(auditActionCategory(undefined), "workspace");
+  assert.equal(auditArea(null), "workspace");
+  assert.equal(auditArea(undefined), "workspace");
 
   // 3. Category filter dropdown, combined filtering, and one-click Clear filters in no-matches Empty state.
   assert.match(
     auditSource,
-    /<label className="filter-select">\s*<span className="sr-only">\{t\("common\.filters\.categoryLabel"\)\}<\/span>\s*<select value=\{activeCategory\}/u,
+    /<span className="sr-only">\{t\("auditLog\.areaLabel"\)\}<\/span>\s*<select disabled=\{!scopeReady\} value=\{view\.area\}/u,
   );
   assert.match(
     auditSource,
-    /<option value="all">\{t\("common\.filters\.allCategories"\)\}<\/option>/u,
+    /<option value="all">\{t\("auditLog\.allAreas"\)\}<\/option>/u,
   );
-  assert.match(auditSource, /availableCategories\.map\(\(category\) =>/u);
+  assert.match(auditSource, /AUDIT_AREAS\.map\(\(area\) =>/u);
+  assert.match(auditSource, /matchesAuditFilter\(row, activeFilter\)/u);
   assert.match(
     auditSource,
-    /activeCategory === "all" \|\| auditActionCategory\(row\.action\) === activeCategory/u,
-  );
-  assert.match(
-    auditSource,
-    /const clearFilters = \(\) => \{\s*setQuery\(""\);\s*setCategoryFilter\("all"\);\s*\};/u,
+    /const clearFilters = \(\) => \{\s*setQuery\(""\);[\s\S]{0,140}loadView\(\{ \.\.\.DEFAULT_VIEW, routine: view\.routine \}, true\);\s*\};/u,
   );
   assert.match(
     auditSource,
-    /entries\.length && !filteredEntries\.length && hasActiveFilters \? \(\s*<div className="audit-pagination">\s*<button type="button" className="button secondary" onClick=\{clearFilters\}>\s*\{t\("common\.actions\.clearFilters"\)\}\s*<\/button>\s*<\/div>\s*\) : null/u,
+    /action=\{hasActiveFilters \? <Button onClick=\{clearFilters\}>\{t\("common\.actions\.clearFilters"\)\}<\/Button> : undefined\}/u,
   );
 
-  // 4. Inline exact timestamps alongside RelativeTime (SSR-safe + localized EN/AR).
+  // 4. Every row keeps its exact timestamp under a day heading (SSR-safe + localized EN/AR).
   assert.match(auditSource, /\bexactTime\b/u);
   assert.match(
     auditSource,
@@ -951,7 +948,34 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
   );
   assert.match(
     auditSource,
-    /<RelativeTime value=\{row\.created_at\} pastOnly\s*\/>\s*\{exactTimestamp \? \(\s*<>\s*<span aria-hidden="true"> · <\/span>\s*<bdi>\{exactTimestamp\}<\/bdi>\s*<\/>\s*\) : null\}/u,
+    /\{exactTimestamp \? <time dateTime=\{new Date\(String\(row\.created_at\)\)\.toISOString\(\)\} title=\{exactTimestamp\}>\{formatDateTime\(String\(row\.created_at\), locale, \{ timeStyle: "short" \}\)\}<\/time> : null\}/u,
+  );
+  const dayFn = parsed.statements.find(
+    (node) => ts.isFunctionDeclaration(node) && node.name?.text === "auditDay",
+  );
+  assert.ok(dayFn, "auditDay must be defined in Audit.tsx");
+  const auditDay = new Function(
+    "formatDateTime",
+    `${ts.transpileModule(dayFn.getText(parsed), { compilerOptions }).outputText};return auditDay;`,
+  )(formatDateTime);
+  setDisplayTimeZone(null);
+  try {
+    // No day is claimed before the reader's zone is known, or for an unreadable time.
+    assert.equal(auditDay("2026-12-07T22:30:00.000Z"), "");
+    setDisplayTimeZone("Asia/Riyadh");
+    assert.equal(auditDay("2026-12-07T22:30:00.000Z"), "12/08/2026");
+    assert.equal(auditDay(Date.parse("2026-12-07T22:30:00.000Z")), "12/08/2026");
+    assert.equal(auditDay("invalid"), "");
+    assert.equal(auditDay(null), "");
+  } finally {
+    setDisplayTimeZone(undefined);
+  }
+  // Raw references exist only for auditors and stay folded.
+  for (const name of ["personReference", "recordReference", "detailReference"])
+    assert.match(auditSource, new RegExp(`${name}: showDiagnostics && `, "u"));
+  assert.match(
+    auditSource,
+    /references\.length \? <details className=\{styles\.technical\}>/u,
   );
   setDisplayTimeZone(null);
   try {
@@ -967,7 +991,6 @@ test("Audit Trail categorizes actions, renders inline exact timestamps, clears f
   }
 
   // 5. A1.5 polish: decorative audit status glyphs carry aria-hidden="true".
-  assert.match(auditSource, /<span aria-hidden="true">◫<\/span>/u);
   assert.match(auditSource, /<span aria-hidden="true">✓<\/span>/u);
   assert.match(auditSource, /<span aria-hidden="true">!<\/span>/u);
   assert.doesNotMatch(auditSource, /<span>(?:◫|✓|!)<\/span>/u);

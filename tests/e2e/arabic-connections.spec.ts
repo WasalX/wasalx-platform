@@ -81,7 +81,7 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     ).toBeVisible();
     await expect(
       connections.getByRole("button", {
-        name: "إعادة الاتصال: مراجعة العمليات",
+        name: "إعادة الربط: مراجعة العمليات",
       }),
     ).toBeVisible();
   } else {
@@ -114,7 +114,7 @@ test("Arabic data-service connections keep recovery and read-only states clear",
   await expectAxeClean(page);
 });
 
-test("generic configuration dialogs remain centered in RTL on desktop and mobile", async ({
+test("connecting a number fills the page on desktop and on a phone in RTL", async ({
   page,
 }) => {
   test.skip(
@@ -143,17 +143,23 @@ test("generic configuration dialogs remain centered in RTL on desktop and mobile
         verticalOffset: Math.abs(
           bounds.top + bounds.height / 2 - window.innerHeight / 2,
         ),
+        top: bounds.top,
+        bottomGap: Math.abs(window.innerHeight - bounds.bottom),
+        sideGap: window.innerWidth - bounds.width,
       };
     });
   expect(geometry.horizontalOffset).toBeLessThanOrEqual(2);
   expect(geometry.verticalOffset).toBeLessThanOrEqual(2);
+  expect(geometry.bottomGap).toBeLessThanOrEqual(1);
+  expect(geometry.sideGap).toBeLessThanOrEqual(1);
+  expect(geometry.top).toBeGreaterThanOrEqual(0);
   await dialog
-    .getByRole("button", { name: arabicMessages["tenant.setup.actions.close"] })
+    .getByRole("button", { name: arabicMessages["shell.place.channels"] })
     .click();
   await expect(dialog).toBeHidden();
 });
 
-test("tall configuration dialog actions remain visible at short height and 200% zoom in RTL", async ({
+test("the actions of a tall connect page stay reachable at short height and 200% zoom in RTL", async ({
   page,
 }, testInfo) => {
   test.skip(
@@ -175,42 +181,31 @@ test("tall configuration dialog actions remain visible at short height and 200% 
     name: arabicMessages["tenant.setup.ariaLabel"],
   });
   await expect(dialog).toBeVisible();
-  await expect(
-    dialog.getByRole("button", {
-      name: arabicMessages["tenant.setup.actions.continue"],
+  await dialog
+    .getByText(arabicMessages["tenant.setup.providers.linkedTitle"], {
       exact: true,
-    }),
-  ).toBeVisible();
-  const geometry = await dialog
+    })
+    .click();
+  const start = dialog.getByRole("button", {
+    name: arabicMessages["tenant.setup.actions.start"],
+    exact: true,
+  });
+  const contentOverflows = await dialog
     .locator(":scope > .modal")
-    .evaluate((surface) => {
-      const footer = surface.querySelector<HTMLElement>(
-        ":scope > .modal-actions",
-      );
-      if (!footer) throw new Error("The modal action footer is missing.");
-      const surfaceBounds = surface.getBoundingClientRect();
-      const footerBounds = footer.getBoundingClientRect();
-      return {
-        contentOverflows: surface.scrollHeight > surface.clientHeight,
-        footerTop: footerBounds.top,
-        footerBottom: footerBounds.bottom,
-        surfaceTop: surfaceBounds.top,
-        surfaceBottom: surfaceBounds.bottom,
-        viewportBottom: window.innerHeight,
-      };
-    });
+    .evaluate((surface) => surface.scrollHeight > surface.clientHeight);
   expect(
-    geometry.contentOverflows,
-    "the regression viewport must exercise a tall modal",
+    contentOverflows,
+    "the regression viewport must exercise a tall page",
   ).toBe(true);
-  expect(geometry.footerTop).toBeGreaterThanOrEqual(geometry.surfaceTop - 1);
-  expect(geometry.footerBottom).toBeLessThanOrEqual(geometry.surfaceBottom + 1);
-  expect(geometry.footerBottom).toBeLessThanOrEqual(geometry.viewportBottom);
+  // The page scrolls as one, so its last action can always be brought into view in full.
+  await start.scrollIntoViewIfNeeded();
+  await expect(start).toBeInViewport({ ratio: 1 });
+  await start.click({ trial: true });
 });
 
 registerConnectionRecoveryJourneys("ar", role, open, expectBackendError);
 registerConnectionAccessJourneys("ar", role, expectBackendError);
 registerConnectionTabletJourneys("ar", role, open);
-registerConnectionFieldErrorJourneys("ar", role, open);
+registerConnectionFieldErrorJourneys("ar", role, open, expectBackendError);
 registerDialogFocusJourneys("ar", role, open, expectBackendError);
 registerConnectionNotFoundJourneys("ar", role, expectBackendError);

@@ -41,6 +41,17 @@ export function verificationCompletedAt(row: MailboxRow): string | null {
     ? value
     : null;
 }
+/** A saved password stays with one user on one server; the add-on refuses to reuse it anywhere else. */
+export function keepsSavedPassword(
+  saved: { host: string; user: string } | undefined,
+  next: { host: string; user: string },
+): boolean {
+  return (
+    saved !== undefined &&
+    saved.host.trim().toLowerCase() === next.host.trim().toLowerCase() &&
+    saved.user.trim() === next.user.trim()
+  );
+}
 export type MailboxOperation =
   | "MAILBOX_LIST"
   | "MAILBOX_SHOW"

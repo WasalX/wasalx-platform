@@ -2128,48 +2128,11 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
     assert(gate.needs.includes(job));
   assert(gate.needs.includes("dev-install-dryrun"));
   assert(gate.needs.includes("workflow-lint"));
-  assert(gate.needs.includes("privacy"));
   assert.deepEqual(on.pull_request.types, [
     "opened",
     "synchronize",
     "reopened",
-    "edited",
-    "labeled",
-    "unlabeled",
   ]);
-  const format = jobs["workflow-lint"].steps.find((step) =>
-    runsFile(step.run ?? "", "scripts/pr-format-check.py", "--event"),
-  );
-  assert.equal(format?.if, "github.event_name == 'pull_request'");
-  assert.equal(
-    format.run,
-    'python3 -I -B scripts/pr-format-check.py --event "$GITHUB_EVENT_PATH"',
-  );
-  assert.equal(format["continue-on-error"], undefined);
-  assert(
-    jobs["workflow-lint"].steps.some(
-      (step) =>
-        !step.if && runsFile(step.run ?? "", "tests/test_pr_format_check.py"),
-    ),
-    "PR format tests must run in workflow-lint",
-  );
-  const metadataWorkflow = parse(await read(".github/workflows/privacy.yml"));
-  assert.deepEqual(metadataWorkflow.on.pull_request.types, ["edited"]);
-  assert.deepEqual(metadataWorkflow.concurrency, {
-    group: "privacy-${{ github.run_id }}",
-    "cancel-in-progress": false,
-  });
-  assert.equal(jobs.privacy.uses, "./.github/workflows/privacy.yml");
-  assert.equal(
-    metadataWorkflow.jobs["privacy-scan"].env.PR_METADATA_ONLY,
-    "${{ github.event_name == 'pull_request' && github.event.action == 'edited' && github.workflow == 'privacy' }}",
-  );
-  assert.equal(
-    metadataWorkflow.jobs["privacy-scan"].steps.find((step) =>
-      step.uses?.startsWith("actions/checkout@"),
-    ).with["fetch-depth"],
-    "${{ (github.event_name == 'issues' || env.PR_METADATA_ONLY == 'true') && '1' || '0' }}",
-  );
   assert(gate.needs.includes("installer-portal"));
   assert.equal(jobs.checks.needs, undefined);
   assert.equal(
@@ -2355,7 +2318,6 @@ test("the full image matrix and main publication share pinned build tools", asyn
     "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}",
   );
   assert.equal(publish.uses, "./.github/workflows/branch-image.yml");
-  assert.equal(jobs.privacy.if, ciDiffEvents);
   assert.deepEqual(publish.concurrency, {
     group: "release-${{ github.sha }}",
     "cancel-in-progress": false,

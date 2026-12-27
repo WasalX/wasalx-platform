@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, Header, Headers, HttpCode, Param, Post, Query, Req, SetMetadata, UseGuards } from "@nestjs/common";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
-import { PlatformOperatorGuard, PlatformOperatorOnly, SkipTenantAuthentication } from "./platform-operator-auth.js";
+import { PlatformOperatorGuard, PlatformOperatorOnly, RequiresPlatform, SkipTenantAuthentication } from "./platform-operator-auth.js";
 import { PlatformOperationsRepository } from "./platform-operations.repository.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
 import { MetaDeletionService, metaDeletionRefusalPolicyUrl } from "./meta-deletion.service.js";
@@ -41,12 +41,14 @@ export class MetaDeletionReviewController {
     return { ...await this.operations.metaDeletionReceipts(request.platformOperator, String(request.id),cursor), refusalAvailable:Boolean(metaDeletionRefusalPolicyUrl()) };
   }
   @Post(":receiptId/review")
+  @RequiresPlatform("reviews:manage")
   async review(@Req() request: PlatformOperatorRequest, @Param("receiptId") id: string, @Headers("idempotency-key") key: string | undefined, @Body() body: unknown) {
     if (!uuid(id) || !key || !/^[A-Za-z0-9._:-]{8,128}$/u.test(key)) throw new BadRequestException("Review request is invalid");
     try { return await this.operations.reviewMetaDeletionReceipt({ id, key, ...parse(() => parseMetaDeletionReview(body)), operator: request.platformOperator, requestId: String(request.id), refusalPolicyUrl:metaDeletionRefusalPolicyUrl() }); }
     catch(error){if(error&&typeof error==="object"&&"code" in error&&["40001","23514","22023"].includes(String(error.code)))throw new ConflictException("Deletion review changed; reload before reviewing");throw error;}
   }
   @Post("lookup")
+  @RequiresPlatform("reviews:manage")
   @HttpCode(200)
   async lookup(@Req() request:PlatformOperatorRequest,@Body() body:unknown){
     if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).length!==1||!("code" in body))throw new BadRequestException("Deletion lookup is invalid");

@@ -1,0 +1,148 @@
+.header {
+  display: flex;
+  min-block-size: 4.5rem;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: var(--wx-space-3) var(--wx-space-4);
+}
+
+.header .back {
+  display: none;
+  color: var(--text);
+}
+
+[dir="rtl"] .back svg {
+  scale: -1 1;
+}
+
+/* With large text the buttons move under the name instead of covering it. */
+.identity {
+  position: relative;
+  display: flex;
+  min-inline-size: 6rem;
+  flex: 1;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.identity > [data-hue] {
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  font-size: var(--wx-font-size-3);
+}
+
+.text {
+  min-inline-size: 0;
+}
+
+.text h2 {
+  overflow: hidden;
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name takes the focus when a conversation opens; it is not a control. */
+.text h2:focus {
+  outline: none;
+}
+
+.status {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header .identityButton {
+  position: absolute;
+  inset: 0;
+  display: none;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  padding: 0;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+/* The open column says it already. */
+.header .details[aria-expanded="true"]:not(:hover) {
+  background: transparent;
+  color: var(--muted);
+}
+
+.menu {
+  display: inline-flex;
+  flex: none;
+}
+
+.menu svg {
+  stroke-width: 3;
+}
+
+/* Wider screens keep the list beside the conversation. */
+@media (width <= 760px) {
+  .header .back {
+    display: inline-grid;
+  }
+
+  .header {
+    min-block-size: 4rem;
+    gap: var(--wx-space-1);
+    padding: var(--wx-space-2);
+    padding-inline-end: var(--wx-space-3);
+  }
+
+  .identity {
+    min-block-size: 2.75rem;
+    gap: var(--wx-space-2);
+  }
+
+  .identity > [data-hue] {
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+  }
+
+  .text h2 {
+    font-size: var(--wx-font-size-message);
+  }
+
+  .status {
+    font-size: var(--wx-font-size-1);
+  }
+
+  .header .identityButton {
+    display: block;
+  }
+
+  .header .details {
+    display: none;
+  }
+
+  .actions > :is(button, a) {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .header .identityButton {
+    border: 1px solid ButtonBorder;
+  }
+}

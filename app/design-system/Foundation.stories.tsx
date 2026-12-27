@@ -74,10 +74,14 @@ function TokenReference() {
         <section className="wx-token-card">
           <h2>Shape and motion</h2>
           <p>
-            Controls use 6 px, panels use 8 px, and dialogs use 12 px radii.
+            Tags use 6 px, controls 8 px, panels 12 px, and dialogs 14 px radii.
             Motion remains functional and honors reduced motion.
           </p>
           <div className="wx-token-list">
+            <div className="wx-token-row">
+              <span>Tag radius</span>
+              <code>--wx-radius-tag</code>
+            </div>
             <div className="wx-token-row">
               <span>Control radius</span>
               <code>--wx-radius-control</code>

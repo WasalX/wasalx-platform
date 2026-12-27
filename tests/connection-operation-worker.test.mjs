@@ -292,39 +292,48 @@ for (const action of ["PROVISION", "START", "RESTART"]) test(`Business app ${act
 });
 
 for (const response of ["accepted", "unknown", "malformed", "rejected", "rejection-object", "rejection-array", "rejection-code-only", "rejection-message", "revoked-before-dispatch"]) test(`one-shot app sync ${response} cannot use activation finalization`, async () => {
-  const before = process.env.META_COEXISTENCE_ENABLED; process.env.META_COEXISTENCE_ENABLED = "true";
-  try {
-    const job = metaOperation("SYNC_META_APP", { disclosureVersion: null }), repository = repositoryFor([job]);
-    job.providerSession.providerStateData.metaSignup = { variant: "BUSINESS_APP", graphVersion: "v24.0" };
-    const claims = new Map(), requests = []; let finished = 0;
-    repository.coexistenceRequest = async (_job, _lease, _session, kind, state, requestId) => {
-      if (state === "DISPATCH") { assert.equal(claims.get(kind), "CLAIMED"); return response !== "revoked-before-dispatch"; }
-      if (state === "CLAIMED") { if (claims.has(kind)) return false; claims.set(kind, state); }
-      else { assert.equal(claims.get(kind), "CLAIMED"); claims.set(kind, state); if (state === "ACCEPTED") assert.equal(requestId, "synthetic-request"); }
-      return true;
-    };
-    repository.finishCoexistence = async () => { finished++; };
-    const outcome = await withFetch(async (input, init = {}) => {
-      const url = new URL(String(input));
-      if (url.pathname.endsWith("/phone_numbers")) return Response.json({ data: [{ id: "123456789", status: "CONNECTED", host_platform: "CLOUD_API", account_mode: "LIVE" }] });
-      if (url.pathname.endsWith("/smb_app_data")) {
-        const body = JSON.parse(init.body); requests.push(body.sync_type);
-        const kind = body.sync_type === "history" ? "history" : "contacts"; assert.equal(claims.get(kind), "CLAIMED");
-        if (response === "unknown") throw new Error("synthetic lost response");
-        if (response === "malformed") return Response.json({});
-        if (response === "rejected") return Response.json({ error: { code: 100, message: "Synthetic documented provider rejection" } }, { status: 400 });
-        if (response === "rejection-object") return Response.json({}, { status: 400 });
-        if (response === "rejection-array") return Response.json([], { status: 400 });
-        if (response === "rejection-code-only") return Response.json({ error: { code: 100 } }, { status: 400 });
-        if (response === "rejection-message") return Response.json({ error: { code: 100, message: [] } }, { status: 400 });
-        return Response.json({ request_id: "synthetic-request" });
-      }
-      return Response.json({ id: "123456789", is_on_biz_app: true, platform_type: "CLOUD_API" });
-    }, () => processor(repository, metaResolver()).drainTenant(tenantId));
-    assert.equal(outcome.succeeded, 1); assert.equal(finished, 1); assert.equal(repository.calls.complete.length, 0);
-    assert.deepEqual(requests, response === "revoked-before-dispatch" ? [] : ["accepted", "rejected"].includes(response) ? ["smb_app_state_sync", "history"] : ["smb_app_state_sync"]);
-    assert.equal(claims.get("contacts"), response === "accepted" ? "ACCEPTED" : response === "rejected" ? "REJECTED" : "UNKNOWN");
-  } finally { if (before === undefined) delete process.env.META_COEXISTENCE_ENABLED; else process.env.META_COEXISTENCE_ENABLED = before; }
+  const job = metaOperation("SYNC_META_APP", { disclosureVersion: null }), repository = repositoryFor([job]);
+  job.providerSession.providerStateData.metaSignup = { variant: "BUSINESS_APP", graphVersion: "v24.0" };
+  const claims = new Map(), requests = []; let finished = 0;
+  repository.coexistenceEnabled = async () => true;
+  repository.coexistenceRequest = async (_job, _lease, _session, kind, state, requestId) => {
+    if (state === "DISPATCH") { assert.equal(claims.get(kind), "CLAIMED"); return response !== "revoked-before-dispatch"; }
+    if (state === "CLAIMED") { if (claims.has(kind)) return false; claims.set(kind, state); }
+    else { assert.equal(claims.get(kind), "CLAIMED"); claims.set(kind, state); if (state === "ACCEPTED") assert.equal(requestId, "synthetic-request"); }
+    return true;
+  };
+  repository.finishCoexistence = async () => { finished++; };
+  const outcome = await withFetch(async (input, init = {}) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/phone_numbers")) return Response.json({ data: [{ id: "123456789", status: "CONNECTED", host_platform: "CLOUD_API", account_mode: "LIVE" }] });
+    if (url.pathname.endsWith("/smb_app_data")) {
+      const body = JSON.parse(init.body); requests.push(body.sync_type);
+      const kind = body.sync_type === "history" ? "history" : "contacts"; assert.equal(claims.get(kind), "CLAIMED");
+      if (response === "unknown") throw new Error("synthetic lost response");
+      if (response === "malformed") return Response.json({});
+      if (response === "rejected") return Response.json({ error: { code: 100, message: "Synthetic documented provider rejection" } }, { status: 400 });
+      if (response === "rejection-object") return Response.json({}, { status: 400 });
+      if (response === "rejection-array") return Response.json([], { status: 400 });
+      if (response === "rejection-code-only") return Response.json({ error: { code: 100 } }, { status: 400 });
+      if (response === "rejection-message") return Response.json({ error: { code: 100, message: [] } }, { status: 400 });
+      return Response.json({ request_id: "synthetic-request" });
+    }
+    return Response.json({ id: "123456789", is_on_biz_app: true, platform_type: "CLOUD_API" });
+  }, () => processor(repository, metaResolver()).drainTenant(tenantId));
+  assert.equal(outcome.succeeded, 1); assert.equal(finished, 1); assert.equal(repository.calls.complete.length, 0);
+  assert.deepEqual(requests, response === "revoked-before-dispatch" ? [] : ["accepted", "rejected"].includes(response) ? ["smb_app_state_sync", "history"] : ["smb_app_state_sync"]);
+  assert.equal(claims.get("contacts"), response === "accepted" ? "ACCEPTED" : response === "rejected" ? "REJECTED" : "UNKNOWN");
+});
+
+test("app sync stops before any provider request when coexistence is off for the workspace", async () => {
+  const job = metaOperation("SYNC_META_APP", { disclosureVersion: null }), repository = repositoryFor([job]);
+  job.providerSession.providerStateData.metaSignup = { variant: "BUSINESS_APP", graphVersion: "v24.0" };
+  repository.coexistenceEnabled = async tenant => { assert.equal(tenant, tenantId); return false; };
+  repository.coexistenceRequest = async () => assert.fail("sync must not be claimed while coexistence is off");
+  repository.finishCoexistence = async () => assert.fail("sync must not finish while coexistence is off");
+  const outcome = await withFetch(async () => assert.fail("the provider must not be called while coexistence is off"),
+    () => processor(repository, metaResolver()).drainTenant(tenantId));
+  assert.equal(outcome.succeeded, 0); assert.equal(outcome.failedTerminal, 1);
 });
 
 async function withFetch(handler, run) {

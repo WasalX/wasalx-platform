@@ -672,8 +672,9 @@ export class WahaAdapter implements MessagingProviderAdapter {
     const numberedChoices=input.recipientType==="DIRECT"&&input.choices
       ?renderNumberedChoices(input.text,input.choices.options)
       :undefined;
+    // WAHA previews links by default, fetching message-controlled URLs from inside the private network.
     const endpoint=numberedChoices?"/api/sendText":input.choices?"/api/sendPoll":input.location?"/api/sendLocation":media?wahaMediaEndpoint(media.mimeType):"/api/sendText";
-    const body=numberedChoices?{session,chatId:input.groupId,text:numberedChoices}:input.choices?{
+    const body=numberedChoices?{session,chatId:input.groupId,text:numberedChoices,linkPreview:false}:input.choices?{
       session,chatId:input.groupId,poll:{name:input.text,options:input.choices.options.map((option)=>option.label),multipleAnswers:false},
     }:input.location?{
       session,chatId:input.groupId,latitude:input.location.latitude,longitude:input.location.longitude,title:input.location.name??input.location.address??"Location",
@@ -684,7 +685,7 @@ export class WahaAdapter implements MessagingProviderAdapter {
       ...(input.text?{caption:input.text}:{}),
       reply_to:input.replyToMessageId,
       ...(endpoint==="/api/sendVideo"?{convert:false}:endpoint==="/api/sendVoice"?{convert:true}:{}),
-    }:{session,chatId:input.groupId,text:input.text,reply_to:input.replyToMessageId,...(mentions.length?{mentions}:{})};
+    }:{session,chatId:input.groupId,text:input.text,reply_to:input.replyToMessageId,linkPreview:false,...(mentions.length?{mentions}:{})};
     const result = await this.request<{ id?: string }>(endpoint, {
       method: "POST",
       body: JSON.stringify(body),

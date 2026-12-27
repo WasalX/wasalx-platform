@@ -292,8 +292,8 @@ test("public shared inbox explains channels, ownership and pricing in both langu
   await expect(groupExample.locator(".marketing-group-ticket")).toContainText("#1042");
   await expect(groupExample.locator(".marketing-group-rule")).toContainText(arabic ? "رقم مرجعي · 10 خانات" : "Reference number · 10 digits");
   await expect(groupExample.locator("mark")).toHaveText("1234567890");
-  await expect(groupExample.locator(".inbox-trigger-label")).toHaveText(arabic ? "رسالة تفتح تذكرة" : "Trigger message");
-  await expect(page.locator('#product [data-origin="0"] .inbox-trigger-label')).toHaveText(arabic ? "رسالة تفتح تذكرة" : "Trigger message");
+  await expect(groupExample.locator(".inbox-trigger-label")).toHaveText(arabic ? "رسالة تفتح حالة" : "Trigger message");
+  await expect(page.locator('#product [data-origin="0"] .inbox-trigger-label')).toHaveText(arabic ? "رسالة تفتح حالة" : "Trigger message");
   await expect(page.locator('#product [data-origin="0"] mark')).toHaveText("1234567890");
   await expect(page.locator('#product .inbox-message-followup .inbox-trigger-label')).toHaveCount(0);
   await expect(page.locator('#product blockquote mark, #product .inbox-message-outbound mark')).toHaveCount(0);
@@ -310,16 +310,16 @@ test("public shared inbox explains channels, ownership and pricing in both langu
   });
   expect(contact.gap).toBeGreaterThanOrEqual(12);
   expect(contact.offset).toBeLessThan(1);
-  const workflow = page.getByRole("figure", { name: arabic ? "أمثلة على سير العمل" : "Example workflows" });
-  await expect(workflow.getByRole("region", { name: arabic ? "استعلم عن طلب" : "Check an order", exact: true })).toBeVisible();
+  const workflow = page.getByRole("figure", { name: arabic ? "أمثلة على الأتمتة" : "Automation examples" });
+  await expect(workflow.getByRole("region", { name: arabic ? "استعلم عن طلب" : "Check a request", exact: true })).toBeVisible();
   await expect(workflow.getByRole("region", { name: arabic ? "حوّل المحادثة للفريق المناسب" : "Route a conversation", exact: true })).toContainText(arabic ? "مبيعات أو دعم" : "Sales or support");
-  await expect(workflow.getByRole("region", { name: arabic ? "خلّ القروب على اطلاع" : "Keep the group updated", exact: true })).toContainText(arabic ? "باقتباس آخر رسالة بالتذكرة" : "Quote the latest ticket message");
+  await expect(workflow.getByRole("region", { name: arabic ? "خلّ القروب على اطلاع" : "Keep the group updated", exact: true })).toContainText(arabic ? "باقتباس آخر رسالة بالحالة" : "Quote the latest case message");
   await expect(workflow).toContainText(arabic ? "قروب واتساب" : "WhatsApp group");
   await expect(workflow).toContainText("/status ORD-42");
   await expect(workflow).toContainText(arabic ? "محادثة البوت" : "Bot conversation");
-  await expect(workflow.locator(".marketing-flow-action")).toContainText(arabic ? "استعلم عن حالة الطلب" : "Check order status");
-  await expect(workflow).toContainText(arabic ? "تم شحن طلبك." : "Your order has shipped.");
-  await expect(workflow).toContainText(arabic ? "انغلقت التذكرة" : "Ticket closed");
+  await expect(workflow.locator(".marketing-flow-action")).toContainText(arabic ? "استعلم عن وضع الطلب" : "Check request status");
+  await expect(workflow).toContainText(arabic ? "طلبك جاهز." : "Your request is ready.");
+  await expect(workflow).toContainText(arabic ? "انغلقت الحالة" : "Case closed");
   await expect(workflow.locator("button, input, select, a")).toHaveCount(0);
   await expect(page.getByRole("link", { name: arabic ? "تسجيل الدخول" : "Sign in", exact: true })).toHaveAttribute("href", "/auth/login?return_to=/app");
   const names = arabic ? ["فهد", "سارة", "نورة", "خالد"] : ["Fahad", "Sara", "Noura", "Khalid"];
@@ -359,7 +359,7 @@ test("landing uses bundled language fonts and centers its Riyadh footer", async 
     expect(fonts.length, selector).toBeGreaterThan(0);
     expect(fonts.every(font => font.isCustomFont && font.familyName === (arabic ? "Noto Sans Arabic" : "Geist")), JSON.stringify({ selector, fonts })).toBe(true);
   }
-  const ticketStatus = page.getByRole("combobox", { name: arabic ? "حالة التذكرة" : "Ticket status", exact: true });
+  const ticketStatus = page.getByRole("combobox", { name: arabic ? "وضع الحالة" : "Case status", exact: true });
   await ticketStatus.click();
   expect(await ticketStatus.locator("option").evaluateAll(options => options.every(option => getComputedStyle(option).fontFamily === getComputedStyle(option.parentElement!).fontFamily))).toBe(true);
   await page.keyboard.press("Escape");

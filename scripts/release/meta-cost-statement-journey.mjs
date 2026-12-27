@@ -3,6 +3,7 @@ import {pathToFileURL as manualDriverFileUrl} from "node:url";
 if ((process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true") && process.argv[1] && import.meta.url === manualDriverFileUrl(process.argv[1]).href) throw new Error("Live provider drivers must never run in hosted CI");
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {openCostTool} from './meta-cost-operator-journey.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function downloaded(download){
@@ -23,10 +24,11 @@ export async function runMetaCostStatementJourney({page,tenantId,description,ori
  const response=(path,method='POST')=>page.waitForResponse(value=>new URL(value.url()).origin===expectedOrigin&&new URL(value.url()).pathname===path&&value.request().method()===method,{timeout:135_000});
  const action=async(path,perform)=>{const wait=response(path);await perform();const result=await wait;assert.equal(result.ok(),true,`${path}: ${result.status()}`);return result.json();};
  const jsonFile=value=>({name:'synthetic-reviewed-description.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(value))});
+ await openCostTool(section.locator('button[data-action="add"]'));
  await section.getByLabel(labels.descriptionFile,{exact:true}).setInputFiles(jsonFile(description));
  const reservation=await action(root,()=>section.getByRole('button',{name:labels.reserve,exact:true}).click());assert.match(reservation.id,/^[a-f0-9-]{36}$/u);
  const detailPath=`${root}/${reservation.id}`;
- const firstDetail=response(detailPath,'GET');await section.getByLabel(labels.version,{exact:true}).selectOption(reservation.id);let current=await(await firstDetail).json();
+ const firstDetail=response(detailPath,'GET');await openCostTool(section.locator(`button[data-record="${reservation.id}"]`));let current=await(await firstDetail).json();
  assert.equal(current.evidenceMode,expectedMode);assert.equal(current.description.accountId,description.accountId);
  const reload=async()=>{const wait=response(detailPath,'GET');await section.getByRole('button',{name:labels.reload,exact:true}).click();return(await wait).json();};
  if(description.basisKind==='UPSTREAM_SOURCE'){
@@ -78,6 +80,8 @@ async function publishAfterLostResponse({page,detailPath,labels,expectedOrigin,o
   const reconcile=page.getByRole('button',{name:labels.reconcile,exact:true});await reconcile.waitFor();assert(committed);
   const select=async scope=>{
    await page.getByLabel(labels.account,{exact:true}).selectOption(scope.accountId);
+   // The exact dates show once the period is set to custom.
+   await page.locator('select:has(option[value="custom"])').selectOption('custom');
    await page.getByLabel(labels.from,{exact:true}).fill(scope.from.slice(0,16));await page.getByLabel(labels.to,{exact:true}).fill(scope.to.slice(0,16));
   };
   await select(responseLossScope);
@@ -86,7 +90,7 @@ async function publishAfterLostResponse({page,detailPath,labels,expectedOrigin,o
   assert.equal(recovered.id,committed.id);assert.equal(recovered.publicationSha256,committed.publicationSha256);assert.equal(calls,2);
   await select(originalScope);
   const detail=page.waitForResponse(value=>value.url()===expectedOrigin+detailPath&&value.request().method()==='GET');
-  await page.getByRole('region',{name:labels.manage,exact:true}).getByLabel(labels.version,{exact:true}).selectOption(committed.id);
+  await openCostTool(page.getByRole('region',{name:labels.manage,exact:true}).locator(`button[data-record="${committed.id}"]`));
   const restored=await(await detail).json();assert.equal(restored.publicationSha256,committed.publicationSha256);return recovered;
  }finally{await page.unroute(exact,handler);}
 }

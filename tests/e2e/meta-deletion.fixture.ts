@@ -81,12 +81,16 @@ export async function metaDeletionStatusJourney(page:Page,locale:Locale,testInfo
   await expect(root.getByRole("heading",{name:messages["platform.deletion.state.SCOPE_REVIEW_REQUIRED"],exact:true})).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");expect(new URL(page.url()).search).toBe("");
   expect(calls).toBe(1); // Exactly one initial lookup after fragment removal.
+  // The steps report receipt and an open review only, never a deletion.
+  const steps=root.getByRole("list",{name:messages["entry.deletion.steps"],exact:true}).getByRole("listitem");
+  await expect(steps).toHaveText([messages["entry.deletion.received"],messages["entry.deletion.checking"]]);
   await expect(root.getByRole("group",{name:messages["common.locale.label"],exact:true})).toBeVisible();
   await expect(root.locator('fieldset button[aria-pressed="true"]')).toHaveCount(1);
   await expect(root).toHaveAttribute("dir",locale==="ar"?"rtl":"ltr");
   for(const state of states.slice(1)){
     await root.getByRole("button",{name:messages["platform.deletion.check"],exact:true}).click();
     await expect(root.getByRole("heading",{name:messages[`platform.deletion.state.${state}`],exact:true})).toBeVisible();
+    await expect(steps).toHaveText(state==="UNAVAILABLE"?[]:[messages["entry.deletion.received"],messages[state==="REFUSED"?"entry.deletion.checked":"entry.deletion.checking"]]);
     if(state==="REFUSED")await expect(root.getByRole("link",{name:messages["platform.deletion.policy"],exact:true})).toHaveAttribute("href","https://policy.example.invalid/retention");
   }
   expect(await root.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);

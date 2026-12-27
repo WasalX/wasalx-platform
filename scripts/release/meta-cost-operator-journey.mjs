@@ -7,6 +7,9 @@ const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-
 const jsonFile=value=>({name:'reviewed-synthetic-cost-input.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(value))});
 const matches=(response,origin,path,method)=>new URL(response.url()).origin===origin&&new URL(response.url()).pathname===path&&response.request().method()===method;
 
+/** Prices and statements keep each form and saved version closed until its button opens it. */
+export async function openCostTool(toggle){if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();}
+
 /** The root driver supplies its real authenticated operator page, exact selected
  * tenant/account/period and reviewed SIMULATED P08/P10 fixture. No login, fixture
  * authority, provider request or source claim is created by this helper. */
@@ -14,6 +17,7 @@ export async function saveMetaCostTariffDraft({page,expectedOrigin,tenantId,defi
  assert.equal(new URL(page.url()).origin,expectedOrigin);assert(uuid(tenantId));assert.equal(definition.tenantId,tenantId);
  assert.equal(definition.evidenceMode,'SIMULATED','No live financial authority is established by this helper');
  const section=page.getByRole('region',{name:labels.manage,exact:true}),path=`/api/platform-console/meta-costs/tenants/${tenantId}/tariffs`;
+ await openCostTool(section.locator('button[data-action="add"]'));
  await section.getByLabel(labels.rateFile,{exact:true}).setInputFiles(jsonFile(definition));
  for(const rate of definition.rates)await section.getByRole('table',{name:labels.preview,exact:true}).getByText(`${definition.currency} ${rate.unitPrice}`,{exact:true}).waitFor();
  const wait=page.waitForResponse(response=>matches(response,expectedOrigin,path,'POST'));
@@ -34,6 +38,7 @@ export async function runMetaCostOperatorJourney({page,expectedOrigin,tenantId,a
  const read=async()=>{const wait=page.waitForResponse(response=>matches(response,expectedOrigin,root,'GET'));await page.evaluate(()=>window.dispatchEvent(new Event('focus')));const response=await wait;assert(response.ok());const value=await response.json();assert.equal(value.accountId,accountId);assert.equal(value.complete,true);return value;};
  let snapshot=await read();const tariff=snapshot.tariffs.find(value=>value.id===tariffId);assert(tariff);assert.equal(tariff.state,'DRAFT');assert.equal(tariff.definition.evidenceMode,'SIMULATED');
  assert(tariff.accepted_policies.some(value=>value.id===policyVersionId),'Exact saved tariff lacks actual accepted policy');
+ await openCostTool(section.locator(`button[data-record="${tariffId}"]`));
  const accepted=section.getByLabel(labels.acceptance,{exact:true}).filter({has:page.locator(`option[value="${policyVersionId}"]`)});assert.equal(await accepted.count(),1);
  await accepted.selectOption(policyVersionId);
  const version=accepted.locator('..').locator('..');
@@ -41,6 +46,7 @@ export async function runMetaCostOperatorJourney({page,expectedOrigin,tenantId,a
  await version.getByRole('button',{name:labels.activate,exact:true}).click();const activated=await activation;assert(activated.ok());
  assert.deepEqual(activated.request().postDataJSON(),{expectedDefinitionSha256:tariff.definition_sha256,policyVersionId});
  snapshot=await read();assert.equal(snapshot.tariffs.find(value=>value.id===tariffId)?.state,'ACTIVE');
+ await section.locator('summary').filter({hasText:labels.reassess}).click();
  const group=section.getByRole('group',{name:labels.reassess,exact:true});await group.getByLabel(labels.basis,{exact:true}).selectOption('CUSTOMER_TARIFF');
  const eligible=snapshot.rows.filter(value=>value.purpose==='CUSTOMER_TARIFF'&&value.id!==null&&!value.evidenceRedacted&&value.evidenceMode==='SIMULATED');
  assert(eligible.length>100&&eligible.length<=200,'Fixture must provide two finite pages');

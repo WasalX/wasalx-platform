@@ -339,7 +339,7 @@ export async function prepareMetaSignupStage(s,{namespace,config}){
   await s.ownerPage.goto(s.portalOrigin+'/app?view=connections&connection='+connectionId);
   const section=s.ownerPage.locator('section[aria-labelledby="meta-coexistence-title"]');await section.waitFor({state:'visible',timeout:20000});
    await section.getByRole('button',{name:'View received conversations',exact:true}).click();
-   if(marker===null){await section.getByText('No contacts or conversation observations are available yet. This does not confirm an empty or completed import.',{exact:true}).waitFor({state:'visible',timeout:20000});return;}
+   if(marker===null){await section.getByText('No contacts or conversations yet. More may still arrive.',{exact:true}).waitFor({state:'visible',timeout:20000});return;}
   await section.getByRole('button',{name:/Synthetic coex contact/u}).click();
   await section.getByText(new RegExp(marker,'u')).first().waitFor({state:'visible',timeout:20000});
   assert.equal(await section.getByRole('textbox').count(),0,'Inert transcript exposes no composer');

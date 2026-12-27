@@ -1,3 +1,4 @@
+import { EXPORT_LIST_LIMIT, exportRows, type ExportRows } from "./privacy-export-parts.js";
 import type { PoolClient } from "pg";
 import { coexistencePhone, coexistenceSubjectDigest, type CoexistenceUnit } from "../../../packages/core/src/meta-coexistence.js";
 import { PrivacyLegalHoldError, type PrivacyJob } from "./privacy-repository.js";
@@ -121,16 +122,16 @@ export async function finalizeCoexistencePrivacy(client: PoolClient, job: Privac
   }
 }
 
-export async function exportCoexistencePrivacy(client: PoolClient, job: PrivacyJob) {
+export async function exportCoexistencePrivacy(client: PoolClient, job: PrivacyJob, rows: ExportRows = exportRows(client, undefined, {})) {
   const messages: Record<string, unknown>[] = [], contacts: Record<string, unknown>[] = [];
+  const tooLarge = () => new Error("Business app export exceeds the supported scope");
   for (const context of await contexts(client, job)) {
-    const selected = await subjects(client, job, context);
-    messages.push(...(await client.query(`SELECT external_message_id,subject_phone,direction,source,provider_timestamp,message_type,message_text,media_id,quoted_id
-      FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND subject_phone=ANY($3::text[]) ORDER BY provider_timestamp,id LIMIT 5001`,
-    [job.tenantId, context.id, selected])).rows);
-    contacts.push(...(await client.query(`SELECT subject_phone,display_name,action,provider_timestamp FROM meta_coexistence_contacts
-      WHERE tenant_id=$1 AND context_id=$2 AND subject_phone=ANY($3::text[]) ORDER BY provider_timestamp,id LIMIT 5001`, [job.tenantId, context.id, selected])).rows);
-    if (messages.length > 5000 || contacts.length > 5000) throw new Error("Business app export exceeds the supported scope");
+    const values = [job.tenantId, context.id, await subjects(client, job, context)];
+    messages.push(...await rows(`metaCoexistence.messages:${context.id}`, ["external_message_id"], `SELECT external_message_id,subject_phone,direction,source,provider_timestamp,message_type,message_text,media_id,quoted_id
+      FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND subject_phone=ANY($3::text[]) ORDER BY provider_timestamp,id`, values, tooLarge));
+    contacts.push(...await rows(`metaCoexistence.contacts:${context.id}`, ["subject_phone"], `SELECT subject_phone,display_name,action,provider_timestamp FROM meta_coexistence_contacts
+      WHERE tenant_id=$1 AND context_id=$2 AND subject_phone=ANY($3::text[]) ORDER BY provider_timestamp,id`, values, tooLarge));
+    if (!job.exportPart && (messages.length > EXPORT_LIST_LIMIT || contacts.length > EXPORT_LIST_LIMIT)) throw tooLarge();
   }
   return { messages, contacts };
 }
