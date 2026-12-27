@@ -763,33 +763,48 @@ function listedDirectories(file, contents, directories) {
 }
 
 // Tests also build a path from a folder and a name, such as `app/${name}.tsx`.
+// A shared file name (`route.ts`) can select a test, but it proves nothing:
+// `proves` also needs the full path, or the folder that the name goes in.
 function composedPaths(file, contents) {
   const names = new Set();
-  for (const [, path] of contents.matchAll(quotedPath))
+  const paths = new Set();
+  const siblings = new Set();
+  for (const [, path] of contents.matchAll(quotedPath)) {
     names.add(path.replace(/^(?:\.{0,2}\/)+/u, ""));
+    if (/^\.\.?\//u.test(path))
+      siblings.add(posix.join(posix.dirname(file), path));
+    // The dependency graph skips a full path that starts with a slash.
+    else paths.add(posix.normalize(path).replace(/^\//u, ""));
+  }
   const folders = new Set();
   for (const [, path] of contents.matchAll(
     /["'\x60]([\w./@-]*\/)(?:\$\{|["'\x60]\s*\+)/gu,
   ))
     for (const base of [path, posix.join(posix.dirname(file), path)])
       folders.add(posix.normalize(base).replace(/^\//u, ""));
-  return (target) => {
-    // The dependency graph skips a full path that starts with a slash.
-    if (names.has(target)) return true;
+  const matchesSuffix = (target, matches) => {
     for (
       let start = target.lastIndexOf("/") + 1;
       start > 0;
       start = target.lastIndexOf("/", start - 2) + 1
-    ) {
-      const name = target.slice(start);
-      if (
-        names.has(name) ||
-        (names.has(name.replace(/\.\w+$/u, "")) &&
-          folders.has(target.slice(0, start)))
-      )
+    )
+      if (matches(target.slice(start), folders.has(target.slice(0, start))))
         return true;
-    }
     return false;
+  };
+  const has = (set, name) =>
+    set.has(name) || set.has(name.replace(/\.\w+$/u, ""));
+  return {
+    mentions: (target) =>
+      names.has(target) ||
+      matchesSuffix(
+        target,
+        (name, inFolder) => names.has(name) || (inFolder && has(names, name)),
+      ),
+    proves: (target) =>
+      paths.has(target) ||
+      siblings.has(target) ||
+      matchesSuffix(target, (name, inFolder) => inFolder && has(paths, name)),
   };
 }
 
@@ -838,7 +853,8 @@ function selectUnitTests(changed, graph, tracked, cwd) {
     const testSide = [...code].filter((file) => file.startsWith("tests/"));
     const direct = changed.filter(
       (file) =>
-        inputs.has(file) || testSide.some((source) => composes(source)(file)),
+        inputs.has(file) ||
+        testSide.some((source) => composes(source).mentions(file)),
     );
     const directories = [...code].flatMap(listedBy);
     const listed = changed.filter((file) =>
@@ -853,10 +869,16 @@ function selectUnitTests(changed, graph, tracked, cwd) {
         `affected unit test needs Ruby or the Zammad add-on (${test})`,
       );
     }
-    for (const file of direct) covered.add(file);
+    for (const file of direct)
+      if (
+        inputs.has(file) ||
+        testSide.some((source) => composes(source).proves(file))
+      )
+        covered.add(file);
     selected.push(test);
   }
-  // A test that only lists directories does not prove that a file is covered.
+  // A test that only lists directories, or only names a file with the same base
+  // name, does not prove that a file is covered.
   const missing = changed.find((file) => !covered.has(file));
   return missing
     ? unproven(`no proven unit test reachability (${missing})`)

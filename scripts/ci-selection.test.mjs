@@ -1221,7 +1221,7 @@ concurrentTest(
       "app/listed/unread.tsx": "export const unread = 1;",
       // Another runner reaches these files, so only the unit graph can miss them.
       "tests/other-runner.test.mjs":
-        'import "../lib/orphan.ts";\nimport "../app/listed/unread.tsx";\nimport "../app/composed/Home.tsx";\nimport "../app/composed/Report.tsx";\nimport "../app/composed/Rooted.tsx";',
+        'import "../lib/orphan.ts";\nimport "../app/listed/unread.tsx";\nimport "../app/composed/Home.tsx";\nimport "../app/composed/Report.tsx";\nimport "../app/composed/Rooted.tsx";\nimport "../app/api/items/route.ts";\nimport "../lib/widgets/index.ts";\nimport "../app/widgets/index.tsx";\nimport "../app/other/Home.tsx";',
       "tests/domain.test.ts": "export const ok = true;",
       "tests/query.test.mjs":
         'import "../services/example/dist/query.js";\nimport "../services/example/src/query.ts";',
@@ -1239,6 +1239,15 @@ concurrentTest(
       "app/composed/Home.tsx": "export const home = 1;",
       "app/composed/Report.tsx": "export const report = 1;",
       "app/composed/Rooted.tsx": "export const rooted = 1;",
+      // These share only a file name with the paths that the tests below quote.
+      "app/api/items/route.ts": "export const items = 1;",
+      "lib/widgets/index.ts": "export const widgets = 1;",
+      "app/widgets/index.tsx": "export const widget = 1;",
+      "app/other/Home.tsx": "export const other = 1;",
+      "app/api/known/route.ts": "export const known = 1;",
+      "tests/basenames.test.mjs":
+        'load("../route.ts");\nload("./index.ts");\nload("/index.tsx");\nload(`../app/unrelated/${name}`);',
+      "tests/known-route.test.mjs": 'import "../app/api/known/route.ts";',
       "tests/rooted.test.mjs": 'load("/app/composed/Rooted.tsx");',
       "tests/composed.test.mjs":
         'for (const file of ["Home.tsx"]) load(`/app/composed/${file}`);\nread(`../app/composed/${"Report"}.tsx`);',
@@ -1256,6 +1265,8 @@ concurrentTest(
         "tests/ruby-backed.test.mjs",
         "tests/addon.test.mjs",
         "tests/composed.test.mjs",
+        "tests/basenames.test.mjs",
+        "tests/known-route.test.mjs",
         "tests/rooted.test.mjs",
         "tests/zammad-integration-contract.test.ts",
       ])};`,
@@ -1354,6 +1365,11 @@ concurrentTest(
       [["app/composed/Home.tsx"], ["tests/composed.test.mjs"]],
       [["app/composed/Report.tsx"], ["tests/composed.test.mjs"]],
       [["app/composed/Rooted.tsx"], ["tests/rooted.test.mjs"]],
+      // A shared file name still adds its test when another test proves coverage.
+      [
+        ["app/api/known/route.ts"],
+        ["tests/basenames.test.mjs", "tests/known-route.test.mjs"],
+      ],
       [
         ["app/listed/panel.tsx"],
         ["tests/listing.test.mjs", "tests/panel.test.ts"],
@@ -1372,6 +1388,12 @@ concurrentTest(
       [["lib/pad.ts", "lib/orphan.ts"], /^no proven unit/u],
       // A test that only lists the directory does not prove coverage.
       [["app/listed/unread.tsx"], /^no proven unit test/u],
+      // Nor does a test that only quotes the same file name.
+      [["app/api/items/route.ts"], /^no proven unit test/u],
+      [["lib/widgets/index.ts"], /^no proven unit test/u],
+      [["app/widgets/index.tsx"], /^no proven unit test/u],
+      [["app/other/Home.tsx"], /^no proven unit test/u],
+      [["app/composed/Home.tsx", "app/other/Home.tsx"], /^no proven unit/u],
       [["lib/render.ts"], /needs Ruby .*\(tests\/ruby-backed\.test\.mjs\)/u],
       [["lib/addon.ts"], /add-on \(tests\/addon\.test\.mjs\)/u],
     ]) {
