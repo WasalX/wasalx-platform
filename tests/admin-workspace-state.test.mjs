@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { parseTeamRecovery } from "../app/teams/recovery.ts";
 
 // Execute the source callbacks with controlled request/storage boundaries; browser qualification is separate.
 function source(name) {
@@ -26,10 +27,11 @@ function callback(name, variable, bindings) {
   return new Function(...Object.keys(bindings), `${text}; return target;`)(...Object.values(bindings));
 }
 function parser(name) {
+  if (name === "SupportTeams") return parseTeamRecovery;
   const parsed = sources.get(name);
-  const declarations = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && /^(recoveryIntent|isIntent|parseTeamRecovery|parseMailboxRecovery)$/u.test(node.name?.text ?? "") || ts.isVariableStatement(node) && node.declarationList.declarations.some(value => value.name.getText() === "UUID"));
+  const declarations = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && /^(isIntent|parseMailboxRecovery)$/u.test(node.name?.text ?? "") || ts.isVariableStatement(node) && node.declarationList.declarations.some(value => value.name.getText() === "UUID"));
   const text = ts.transpileModule(declarations.map(node => node.getText().replace(/^export /u, "")).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function(`${text}; return ${name === "SupportTeams" ? "parseTeamRecovery" : "parseMailboxRecovery"};`)();
+  return new Function(`${text}; return parseMailboxRecovery;`)();
 }
 const operationId = "10000000-0000-4000-8000-000000000001";
 const memberId = "20000000-0000-4000-8000-000000000001";

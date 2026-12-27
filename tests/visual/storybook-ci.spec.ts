@@ -42,8 +42,12 @@ async function expectMetaSignupLayout(signup: Locator, viewport: "desktop" | "ph
       const label = row.querySelector("dt")!.getBoundingClientRect();
       const value = row.querySelector("dd")!.getBoundingClientRect();
       const { direction, columnGap } = getComputedStyle(row);
-      const gap = direction === "rtl" ? label.left - value.right : value.left - label.right;
-      return { gap, expectedGap: Number.parseFloat(columnGap), verticalOffset: Math.abs(label.top - value.top) };
+      const bounds = row.getBoundingClientRect();
+      const [gap, startOffset, endOffset] = direction === "rtl"
+        ? [label.left - value.right, bounds.right - label.right, value.left - bounds.left]
+        : [value.left - label.right, label.left - bounds.left, bounds.right - value.right];
+      return { gap, startOffset, endOffset, minimumGap: Number.parseFloat(columnGap),
+        verticalOffset: Math.abs((label.top + label.bottom) / 2 - (value.top + value.bottom) / 2) };
     });
     return {
       prose, pairs,
@@ -60,8 +64,11 @@ async function expectMetaSignupLayout(signup: Locator, viewport: "desktop" | "ph
     expect(layout.prose.some(({ wraps }) => wraps)).toBe(true);
   } else {
     for (const { measure } of layout.prose) expect(measure).toBeGreaterThanOrEqual(45);
-    for (const { gap, expectedGap, verticalOffset } of layout.pairs) {
-      expect(Math.abs(gap - expectedGap)).toBeLessThanOrEqual(1);
+    // The label stands at the start of its row and the state tag at the end.
+    for (const { gap, minimumGap, startOffset, endOffset, verticalOffset } of layout.pairs) {
+      expect(gap).toBeGreaterThanOrEqual(minimumGap - 1);
+      expect(startOffset).toBeLessThanOrEqual(1);
+      expect(endOffset).toBeLessThanOrEqual(1);
       expect(verticalOffset).toBeLessThanOrEqual(1);
     }
   }

@@ -1,4 +1,10 @@
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
+import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
+import {verifyCompanySignIn} from "../tests/company-sign-in-postgres.mjs";
+import { verifyProductReleases } from "../tests/product-releases-postgres.mjs";
+import {verifyOwnAccount} from "../tests/own-account-postgres.mjs";
+import {verifyGroupDetails} from "../tests/group-details-postgres.mjs";
+import {verifyGroupNotes} from "../tests/group-notes-postgres.mjs";
 import {verifyCurrentOperatorLocks} from "../tests/current-operator-locks-postgres.mjs";
 import {verifyMetaNumberRelease} from "../tests/meta-number-release-postgres.mjs";
 import {verifyMetaPublicTariffAcceptance} from '../tests/meta-public-tariff-acceptance-postgres.mjs';
@@ -12,6 +18,7 @@ import {verifyMetaCostLookupAndPrivacy} from "../tests/meta-cost-lookup-orchestr
 import {verifyMetaCostStatementsPostgres} from "../tests/meta-cost-statements-postgres.mjs";
 import {verifyMetaCostAgedExpiry} from "../tests/meta-cost-aged-expiry-postgres.mjs";
 import { verifyMetaDeletionPostgres } from "../tests/meta-deletion-postgres.mjs";
+import { verifyAccessRequests } from "../tests/access-requests-postgres.mjs";
 import { execFileSync } from 'node:child_process';
 import { designationResults } from '../tests/group-designation-evidence.mjs';
 import assert from "node:assert/strict";
@@ -46,7 +53,10 @@ import { PostgresProviderStore } from "../services/workspace-provider/dist/repos
 import { verifyGroupQuoteProjection, verifyTicketEventTargets } from "../tests/group-quote-postgres.mjs";
 import { verifyGroupParticipantDedup } from "../tests/group-participant-dedup-postgres.mjs";
 import { verifyDirectKeepOpenConstraints } from "../tests/direct-keep-open-postgres.mjs";
+import { verifyTenantRoleConstraints } from "../tests/tenant-roles-postgres.mjs";
 import { verifyTeamNumberValidation } from "../tests/team-numbers-postgres.mjs";
+import { verifyWorkspaceProfile } from "../tests/workspace-profile-postgres.mjs";
+import { verifyWorkspaceExtras } from "../tests/workspace-extras-postgres.mjs";
 import { verifyOwnedWorkRestoration } from "../tests/owned-work-restoration-postgres.mjs";
 import { verifyParticipantIdentityProjection } from "../tests/participant-identity-postgres.mjs";
 import { verifyMetaSignup } from "../tests/meta-signup-postgres.mjs";
@@ -61,6 +71,11 @@ import {verifyMetaTransitionSuccessors} from "../tests/meta-account-transition-s
 import {verifyMetaAccountIdentitySuccessorPostgres} from "../tests/meta-account-identity-successor-postgres.mjs";
 import {verifyMetaTransitionOperatorReviews} from "../tests/meta-transition-operator-postgres.mjs";
 import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-postgres.mjs";
+import { verifyMessageTemplates } from "../tests/message-templates-postgres.mjs";
+import { verifyNotifications } from "../tests/notifications-postgres.mjs";
+import { verifyBilling } from "../tests/billing-postgres.mjs";
+import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
+import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
@@ -73,7 +88,10 @@ import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
+import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
+import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
+import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
@@ -206,11 +224,15 @@ const tenantForeignKeys=[
   "zammad_service_assertion_jti_instance_fk","zammad_status_delivery_tenant_fk","zammad_ticket_state_instance_tenant_fk",
 ];
 let metaIdentityRoutingHistory;
+let pre0170TemplateDb;
 const metaLifecycleFailures=[];
+const SLOW_SCENARIO_TARGET_MS=2_000;
+const SLOW_SCENARIO_CEILING_MS=30_000;
+const scenarioTimings=[];
 async function prepareDatabase(){
 const migrationStartedAt=performance.now();
 const qualifyMigrations=shouldRun("migrations");
-const admin=new Client({connectionString:adminUrl});await admin.connect();
+let admin=new Client({connectionString:adminUrl});await admin.connect();let adminConnected=true;
 try{
   await admin.query(`DO $$
   BEGIN
@@ -460,13 +482,33 @@ try{
     const previousLedger=(await admin.query("SELECT name,checksum_sha256,applied_at FROM wasalx_schema_migrations ORDER BY name")).rows;
     assert.deepEqual(previousLedger.map(row=>[row.name,row.checksum_sha256]),prefixFiles.map(file=>[file,migrationChecksums.get(file)]));
     assert.equal((await admin.query("SELECT to_regclass('public.native_membership_projections')::text AS relation")).rows[0].relation,null);
+    // Snapshot the clean pre-0170 schema as a template DB so metaLegacyNullBilling
+    // clones it instead of replaying all 169 prefix migrations from scratch.
+    const prePolicyFiles=migrationFiles.filter(file=>file<"0170_meta_account_policy.sql");
+    assert.equal(prePolicyFiles.length,169);
+    assert.ok(prePolicyFiles.every((file,index)=>Number(file.slice(0,4))===index+1));
+    await Promise.all(prePolicyFiles.slice(prefixFiles.length).map(async file=>writeFile(resolve(protectedPrefix,file),await readFile(new URL(file,controlMigrationsUrl)))));
+    await migrate(protectedPrefix);
+    if(shouldRun("metaLegacyNullBilling")){
+      const sourceDb=decodeURIComponent(new URL(adminUrl).pathname.slice(1)).replaceAll('"','""');
+      const templateName=`wasalx_template_0169_${process.pid}_${Date.now()}`;
+      const maintenanceUrl=new URL(adminUrl);maintenanceUrl.pathname="/postgres";
+      await admin.end();adminConnected=false;
+      const maintenance=new Client({connectionString:maintenanceUrl.toString()});
+      await maintenance.connect();
+      try{
+        await maintenance.query(`CREATE DATABASE "${templateName}" TEMPLATE "${sourceDb}"`);
+        pre0170TemplateDb=templateName;
+      }finally{await maintenance.end();}
+      admin=new Client({connectionString:adminUrl});await admin.connect();adminConnected=true;
+    }
     // Apply the real prefix through customer policy170 before seeding the exact
     // original manual generation immediately ahead of routing171.
     const routingFiles=migrationFiles.filter(file=>file<"0171_meta_external_routing.sql");
     assert.equal(routingFiles.length,170);
     assert.ok(routingFiles.every((file,index)=>Number(file.slice(0,4))===index+1));
     assert.equal(routingFiles.at(-1),"0170_meta_account_policy.sql");
-    await Promise.all(routingFiles.map(async file=>writeFile(resolve(protectedPrefix,file),await readFile(new URL(file,controlMigrationsUrl)))));
+    await writeFile(resolve(protectedPrefix,"0170_meta_account_policy.sql"),await readFile(new URL("0170_meta_account_policy.sql",controlMigrationsUrl)));
     await migrate(protectedPrefix);
     const routingUpgrade=await seedMetaRoutingLegacyUpgrade(admin);
     metaIdentityRoutingHistory=await seedMetaDirectLegacyRoutingHistory(admin);
@@ -545,6 +587,7 @@ try{
   assert.deepEqual((await admin.query("SELECT name FROM wasalx_schema_migrations ORDER BY name DESC LIMIT 1")).rows,[
     {name:migrationFiles.at(-1)},
   ]);
+  await verifyTenantRoleConstraints(admin);
   const tenantCreatePrivileges=await admin.query(`SELECT
     has_function_privilege('wasalx_provisioning_client','app.operator_create_tenant(text,text,text,text,integer,jsonb,text,text,text,text,text)','EXECUTE') AS client_wrapper,
     has_function_privilege('wasalx_provisioning_runtime','app.operator_create_tenant(text,text,text,text,integer,jsonb,text,text,text,text,text)','EXECUTE') AS runtime_wrapper,
@@ -744,7 +787,7 @@ try{
     await admin.query("ROLLBACK");
   }catch(error){await admin.query("ROLLBACK");throw error}
 }finally{
-  await admin.end();
+  if(adminConnected)await admin.end();
   if(qualifyMigrations)printScenarioTiming("migrations",migrationStartedAt);
 }
 }
@@ -1821,6 +1864,11 @@ try{
     ),
     error=>error.code==="42501",
   );
+  await verifyOwnerInvitation(adminUrl,{deployment:{zammadVersion:"7.1.3",release:provisioningRelease}});
+  await verifyCompanySignIn(adminUrl);
+  await verifyOwnAccount(adminUrl);
+  await verifyGroupDetails(adminUrl);
+  await verifyGroupNotes(adminUrl);
   const freshTenantId=freshProvisioning.tenant_id;
   const tenantPath=`tenants/${freshTenantId}/`;
   const provisioningSteps=[
@@ -3119,7 +3167,7 @@ try{
   try{await timeScenario("directKeepOpenConstraints",()=>verifyDirectKeepOpenConstraints(quoteAdmin,botPrincipal.tenantId,{
     foreignTenantId:"20000000-0000-4000-8000-000000000002",botAssignmentId:botAssignment.assignment_id,botFlowVersionId:botV1.id,
     userId:botPrincipal.userId,adminUrl,existingConversationId:botConversation.id,
-  }));await timeScenario("teamNumberValidation",()=>verifyTeamNumberValidation(quoteAdmin,botPrincipal.tenantId));await timeScenario("participantIdentityProjection",()=>verifyParticipantIdentityProjection(quoteAdmin,botPrincipal.tenantId));await timeScenario("groupParticipantDedup",()=>verifyGroupParticipantDedup(quoteAdmin,botPrincipal.tenantId));await timeScenario("groupQuoteProjection",()=>verifyGroupQuoteProjection(quoteAdmin,botPrincipal.tenantId));await timeScenario("ticketEventTargets",()=>verifyTicketEventTargets(quoteAdmin,botPrincipal.tenantId,{userId:botPrincipal.userId,foreignTenantId:"20000000-0000-4000-8000-000000000002",botAssignmentId:botAssignment.assignment_id,botFlowVersionId:botV1.id}));const designationStartedAt=new Date().toISOString();
+  }));await timeScenario("teamNumberValidation",()=>verifyTeamNumberValidation(quoteAdmin,botPrincipal.tenantId));await timeScenario("workspaceProfile",()=>verifyWorkspaceProfile(quoteAdmin,{tenantId:botPrincipal.tenantId,userId:botPrincipal.userId,foreignTenantId:"20000000-0000-4000-8000-000000000002"}));await timeScenario("workspaceExtras",()=>verifyWorkspaceExtras(quoteAdmin,{tenantId:botPrincipal.tenantId,foreignTenantId:"20000000-0000-4000-8000-000000000002"}));await timeScenario("participantIdentityProjection",()=>verifyParticipantIdentityProjection(quoteAdmin,botPrincipal.tenantId));await timeScenario("groupParticipantDedup",()=>verifyGroupParticipantDedup(quoteAdmin,botPrincipal.tenantId));await timeScenario("groupQuoteProjection",()=>verifyGroupQuoteProjection(quoteAdmin,botPrincipal.tenantId));await timeScenario("ticketEventTargets",()=>verifyTicketEventTargets(quoteAdmin,botPrincipal.tenantId,{userId:botPrincipal.userId,foreignTenantId:"20000000-0000-4000-8000-000000000002",botAssignmentId:botAssignment.assignment_id,botFlowVersionId:botV1.id}));const designationStartedAt=new Date().toISOString();
   await timeScenario("groupWorkspaceReceipts", async () => {
     await verifyGroupWorkspaceReceipts(quoteAdmin,appUrl);
   });
@@ -3518,10 +3566,12 @@ try{
       let activationSettled=false;
       const racedActivation=mediaBotControl.activate(botPrincipal,raceMediaFlow.version.id,"postgres-raced-media-activate","postgres-raced-media-activate",{expectedRevision:raceMediaFlow.version.revision,expectedActiveFlowVersionId:null})
         .finally(()=>{activationSettled=true});
+      // Checked from the start: the activation can fail before COMMIT returns, and an unhandled rejection ends the run.
+      const activationRejected=assert.rejects(racedActivation,error=>/selected media file is unavailable/i.test(error?.message));
       await new Promise(resolve=>setTimeout(resolve,40));
       assert.equal(activationSettled,false);
       await privacyLock.query("COMMIT");
-      await assert.rejects(()=>racedActivation,error=>/selected media file is unavailable/i.test(error?.message));
+      await activationRejected;
       assert.equal((await tenant(botPrincipal.tenantId,()=>app.query("SELECT state FROM bot_media_assets WHERE id=$1",[raceBotMediaAssetId]))).rows[0].state,"PURGE_PENDING");
     }finally{await privacyLock.query("ROLLBACK").catch(()=>{});await privacyLock.end()}
   }finally{await mediaDatabase.onModuleDestroy();if(mediaDatabaseUrl===undefined)delete process.env.DATABASE_URL;else process.env.DATABASE_URL=mediaDatabaseUrl}
@@ -5115,6 +5165,10 @@ try{
     has_function_privilege('wasalx_app','app.claim_invitation_email_jobs(uuid, integer)','EXECUTE') AS app_mail_claim,
     has_function_privilege('wasalx_invitation_mailer','app.claim_invitation_email_jobs(uuid, integer)','EXECUTE') AS mailer_claim,
     has_function_privilege('wasalx_app','app.accept_tenant_invitation(text, text, text, text)','EXECUTE') AS app_accept_invitation,
+    has_function_privilege('wasalx_app','app.preview_tenant_invitation(text)','EXECUTE') AS app_preview_invitation,
+    has_function_privilege('public','app.preview_tenant_invitation(text)','EXECUTE') AS public_preview_invitation,
+    has_function_privilege('wasalx_app','app.begin_invitation_account(text)','EXECUTE') AS app_begin_account,
+    has_function_privilege('public','app.begin_invitation_account(text)','EXECUTE') AS public_begin_account,
     has_function_privilege('wasalx_app','app.activate_tenant_identity_policy(uuid, bigint, text)','EXECUTE') AS app_activate_policy,
     has_function_privilege('wasalx_provisioning_client','app.activate_tenant_identity_policy(uuid, bigint, text)','EXECUTE') AS provisioner_activate_policy,
     has_table_privilege('wasalx_app','tenant_invitations','SELECT') AS app_read_invitation_table,
@@ -5138,6 +5192,7 @@ try{
     has_column_privilege('wasalx_invitation_mailer','tenant_invitation_email_outbox','token_ciphertext','SELECT') AS mailer_read_invite_ciphertext`);
   assert.deepEqual(tenantAdministrationPrivileges.rows[0],{
     app_mail_claim:false,mailer_claim:true,app_accept_invitation:true,
+    app_preview_invitation:true,public_preview_invitation:false,app_begin_account:true,public_begin_account:false,
     app_activate_policy:false,provisioner_activate_policy:true,
     app_read_invitation_table:false,app_insert_invitation_table:false,app_update_invitation_table:false,
     app_delete_invitation:false,app_read_invitation_email:true,app_read_invitation_token_hash:false,
@@ -5183,6 +5238,21 @@ try{
     ]);
     assert.deepEqual(permittedInvitationUpdate.rows,[{state:"PENDING",version:"2"}]);
   }finally{await app.query("ROLLBACK")}
+  const previewInvitation=async token=>(await app.query("SELECT * FROM app.preview_tenant_invitation($1)",[token])).rows;
+  const invitationPreview=await previewInvitation("d".repeat(64));
+  assert.deepEqual(invitationPreview.map(row=>[Object.keys(row).sort(),row.invited_email]),
+    [[["invited_email","invited_name","tenant_name"],"invitee@a.invalid"]]);
+  assert.deepEqual(await previewInvitation("0".repeat(64)),[]);
+  const accountAudits=()=>tenant("10000000-0000-4000-8000-000000000001",async()=>(await app.query(
+    "SELECT actor_type,new_value FROM audit_events WHERE action='account.sign_in_created'",
+  )).rows);
+  await assert.rejects(()=>app.query("SELECT * FROM app.begin_invitation_account($1)",["0".repeat(64)]),error=>error.code==="P0002");
+  await app.query("BEGIN");
+  await app.query("SELECT * FROM app.begin_invitation_account($1)",["d".repeat(64)]);
+  await app.query("ROLLBACK");
+  assert.deepEqual(await accountAudits(),[],"a failed account creation leaves no audit event");
+  assert.deepEqual((await app.query("SELECT * FROM app.begin_invitation_account($1)",["d".repeat(64)])).rows,[{invited_email:"invitee@a.invalid"}]);
+  assert.deepEqual(await accountAudits(),[{actor_type:"SYSTEM",new_value:{source:"INVITATION"}}]);
   const acceptedInvitation=await app.query(
     "SELECT tenant_id,user_id,membership_role FROM app.accept_tenant_invitation($1,$2,$3,$4)",
     ["d".repeat(64),"oidc-invitee-a","invitee@a.invalid","Invitee A"],
@@ -5194,6 +5264,8 @@ try{
       "d".repeat(64),"oidc-invitee-a","invitee@a.invalid","Invitee A",
     ],
   ),error=>error.code==="P0002");
+  assert.deepEqual(await previewInvitation("d".repeat(64)),[],"a used invitation reveals nothing");
+  await assert.rejects(()=>app.query("SELECT * FROM app.begin_invitation_account($1)",["d".repeat(64)]),error=>error.code==="P0002");
   const acceptedInvitationEvidence=await tenant("10000000-0000-4000-8000-000000000001",()=>app.query(`SELECT
     (SELECT count(*)::integer FROM tenant_memberships WHERE user_id=$1) AS memberships,
     (SELECT count(*)::integer FROM audit_events WHERE action='team.invitation_accepted' AND actor_id=$1::text) AS audits`,[
@@ -6086,6 +6158,7 @@ if(!sharedCorePrerequisitesPassed)throw sharedCoreFailure;
 return sharedCoreSummary;
 }
 
+try{
 await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 
@@ -6093,6 +6166,27 @@ const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
 if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeMembership",()=>verifyNativeMembership(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native membership PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
+if (shouldRun("platformSettings")) {
+  try {
+    const result = await runRegisteredScenario("platformSettings", () =>
+      verifyPlatformSettings(adminUrl, appUrl, platformOperationsUrl.toString()),
+    );
+    console.log(JSON.stringify({ platformSettings: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Platform settings PostgreSQL failed", error);
+  }
+}
+if (shouldRun("developerAccess")) {
+  try {
+    await runRegisteredScenario("developerAccess", () => verifyDeveloperAccess({
+      adminUrl, appUrl, workerConfig: connectorWorkerConfig, cleanupUrl: cleanupUrl.toString(),
+    }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Developer access PostgreSQL failed", error);
+  }
+}
 if (shouldRun("wahaWorkerModeIdempotency")) {
   try {
     const result = await runRegisteredScenario("wahaWorkerModeIdempotency", () =>
@@ -6102,6 +6196,22 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
   } catch (error) {
     metaLifecycleFailures.push(error);
     console.error("WAHA worker mode PostgreSQL failed", error);
+  }
+}
+if (shouldRun("workspaceClosure")) {
+  try {
+    const result = await runRegisteredScenario("workspaceClosure", () =>
+      verifyWorkspaceClosure({
+        adminUrl,
+        platformUrl: platformOperationsUrl.toString(),
+        provisioningUrl: provisioningUrl.toString(),
+        workerUrl: connectorWorkerUrl.toString(),
+      }),
+    );
+    console.log(JSON.stringify({ workspaceClosure: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Workspace closing PostgreSQL failed", error);
   }
 }
   // Lifecycle rotation retains append-only audit fixtures until the owned database is removed.
@@ -6128,7 +6238,9 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
       PROVISIONING_DATABASE_URL:provisioningUrl.toString(),SUPPORT_ACCESS_DATABASE_URL:supportUrl.toString(),
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
+    ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
+    ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],
     ["metaPublicTariffAcceptance",()=>verifyMetaPublicTariffAcceptance(metaCostOptions)],
@@ -6152,7 +6264,7 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
     ["metaDirectIdentity",()=>verifyMetaDirectIdentityPostgres(adminUrl,connectorWorkerConfig,appUrl,platformOperationsUrl.toString(),metaIdentityRoutingHistory)],
     ["metaBillingDiagnostics",()=>verifyMetaBillingDiagnostics(adminUrl,connectorWorkerConfig,appUrl)],
     ["metaAccountPolicy",()=>verifyMetaAccountPolicy(adminUrl,connectorWorkerConfig,appUrl)],
-    ["metaLegacyNullBilling",()=>verifyMetaLegacyNullBilling(adminUrl,connectorWorkerConfig,appUrl,true)],
+    ["metaLegacyNullBilling",()=>verifyMetaLegacyNullBilling(adminUrl,connectorWorkerConfig,appUrl,true,{templateDatabase:pre0170TemplateDb})],
     ["metaManagedSoftware",()=>verifyMetaManagedSoftware({
       adminUrl,workerConfig:connectorWorkerConfig,appUrl,platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence,
     })],
@@ -6161,9 +6273,15 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
     ["metaAccountIdentitySuccessor",()=>verifyMetaAccountIdentitySuccessorPostgres({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
     ["metaTransitionObserverRenewal",()=>verifyMetaTransitionObserverRenewal({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
     ["metaTemplatePreparation",()=>verifyMetaTemplatePreparation({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
+    ["messageTemplates",()=>verifyMessageTemplates({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
+    ["notifications", () => verifyNotifications(adminUrl, appUrl, connectorWorkerConfig, invitationMailerUrl.toString())],
+    ["billing",()=>verifyBilling({adminUrl,appUrl,meteringIngestUrl:meteringIngestUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString()})],
+    ["billingZatca",()=>verifyBillingZatca({adminUrl,appUrl,platformOperationsUrl:platformOperationsUrl.toString()})],
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
+    // Last, so it sweeps the rows the other scenarios leave behind.
+    ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
     if(!shouldRun(name))continue;
     try{console.log(JSON.stringify({[name]:await runRegisteredScenario(name,verify)}))}catch(error){metaLifecycleFailures.push(error);console.error(`Meta PostgreSQL ${name} failed`,error)}
@@ -6180,10 +6298,66 @@ if(shard!==undefined){
   verifyPostgresShard(shard,executed);
   if(report!==undefined)await writeFile(report,JSON.stringify({shard,scenarios:executed})+"\n");
 }
+}finally{
+  try{
+    await cleanupTemplateDatabase();
+  }finally{
+    printSlowScenarioSummary();
+  }
+}
 
+
+async function cleanupTemplateDatabase() {
+  if (!pre0170TemplateDb) return;
+  const database = pre0170TemplateDb;
+  pre0170TemplateDb = undefined;
+  const maintenanceUrl = new URL(adminUrl);
+  maintenanceUrl.pathname = "/postgres";
+  const maintenance = new Client({ connectionString: maintenanceUrl.toString() });
+  await maintenance.connect();
+  try {
+    await maintenance.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+  } finally {
+    await maintenance.end();
+  }
+}
+
+function printSlowScenarioSummary() {
+  if (scenarioTimings.length === 0) return;
+  const ranked = [...scenarioTimings].sort((a, b) => b.durationMs - a.durationMs || a.scenario.localeCompare(b.scenario));
+  const topSlowest = ranked.slice(0, 10).map(({ scenario, durationMs }) => ({
+    scenario,
+    durationMs,
+    status: durationMs > SLOW_SCENARIO_CEILING_MS
+      ? "exceeds-30s-ceiling"
+      : durationMs > SLOW_SCENARIO_TARGET_MS
+        ? "exceeds-2s-target"
+        : "ok",
+  }));
+  const overTargetCount = ranked.filter(({ durationMs }) => durationMs > SLOW_SCENARIO_TARGET_MS).length;
+  const overCeilingCount = ranked.filter(({ durationMs }) => durationMs > SLOW_SCENARIO_CEILING_MS).length;
+  console.log(JSON.stringify({
+    kind: "postgres-slow-scenario-summary",
+    shard: shard ?? "all",
+    totalScenarios: ranked.length,
+    targetMs: SLOW_SCENARIO_TARGET_MS,
+    ceilingMs: SLOW_SCENARIO_CEILING_MS,
+    overTargetCount,
+    overCeilingCount,
+    topSlowest,
+  }));
+  const header = `Slowest PostgreSQL scenarios (shard ${shard ?? "all"}, top ${topSlowest.length}/${ranked.length}; >2s target: ${overTargetCount}, >30s ceiling: ${overCeilingCount}):`;
+  const lines = topSlowest.map(({ scenario, durationMs, status }, index) => {
+    const flag = status === "exceeds-30s-ceiling" ? " [>30s CEILING]" : status === "exceeds-2s-target" ? " [>2s TARGET]" : "";
+    return `  ${index + 1}. ${scenario}: ${(durationMs / 1000).toFixed(2)}s${flag}`;
+  });
+  console.log([header, ...lines].join("\n"));
+}
 
 function printScenarioTiming(scenario, startedAt) {
-  console.log(JSON.stringify({ kind: "postgres-scenario-timing", scenario, durationMs: Math.round(performance.now() - startedAt) }));
+  const durationMs = Math.round(performance.now() - startedAt);
+  scenarioTimings.push({ scenario, durationMs });
+  console.log(JSON.stringify({ kind: "postgres-scenario-timing", scenario, durationMs }));
 }
 
 async function timeScenario(scenario, run) {

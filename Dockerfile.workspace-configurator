@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS node-base
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node-base
 
 FROM node-base AS dependencies
 ENV PNPM_HOME=/pnpm
@@ -42,12 +42,13 @@ COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 COPY zammad-package ./zammad-package
 RUN node scripts/build-zammad-package.mjs \
     && printf '%s  %s\n' \
-      '94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f' \
-      'build/zammad/wasalx-0.5.100.zpm' | sha256sum --check --strict
-
+      '380ae8d3a86fa4466e3bd58821776084e1b7c5ee7171cbecc606bc74d9e13243' \
+      'build/zammad/wasalx-0.5.106.zpm' > /tmp/wasalx-package.sha256 \
+    && sha256sum --check --strict /tmp/wasalx-package.sha256 \
+    && rm /tmp/wasalx-package.sha256
 
 # Reuse the hardened runtime and unaffected zlib pin used by the other services.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS runtime
 COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
 RUN /bin/sh /tmp/apk-add-with-retry.sh 'libcrypto3=3.6.5-r1' 'libssl3=3.6.5-r1' \
       'libstdc++=16.2.0-r1' \
@@ -59,8 +60,8 @@ COPY --from=node-base /usr/local/bin/node /usr/bin/node
 RUN node -e "const assert = require('node:assert/strict'); assert.equal(process.version, 'v22.23.5'); assert.equal(process.versions.undici, '6.29.1')"
 LABEL org.opencontainers.image.title="WasalX workspace configurator" \
       org.opencontainers.image.version="0.1.0" \
-      io.wasalx.zammad-package.version="0.5.100" \
-      io.wasalx.zammad-package.sha256="94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f"
+      io.wasalx.zammad-package.version="0.5.106" \
+      io.wasalx.zammad-package.sha256="380ae8d3a86fa4466e3bd58821776084e1b7c5ee7171cbecc606bc74d9e13243"
 
 ENV NODE_ENV=production
 ENV HOME=/tmp
@@ -68,11 +69,11 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /workspace/services/workspace-configurator/package.json ./package.json
 COPY --from=build --chown=1000:1000 /workspace/services/workspace-configurator/dist ./dist
-COPY --from=package-artifact --chown=1000:1000 /workspace/build/zammad/wasalx-0.5.100.zpm /app/artifacts/wasalx-0.5.100.zpm
+COPY --from=package-artifact --chown=1000:1000 /workspace/build/zammad/wasalx-0.5.106.zpm /app/artifacts/wasalx-0.5.106.zpm
 
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
 USER 1000:1000
-ENTRYPOINT ["node","dist/bootstrap.js"]
+ENTRYPOINT ["node", "dist/bootstrap.js"]

@@ -3,6 +3,10 @@ import { isWebhookSecretReference } from "./webhook-secret.service.js";
 
 export type MetaWebhookApp = Readonly<{ appId: string; secretReference: string; verifyTokenReference: string }>;
 
+export function isMetaAppId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9]{5,32}$/u.test(value);
+}
+
 export function loadMetaWebhookApps(
   path: string | undefined,
   defaultAppId: string | undefined,
@@ -22,7 +26,7 @@ export function loadMetaWebhookApps(
   const apps = new Map<string, MetaWebhookApp>();
   const references = new Set<string>();
   for (const [index, row] of config.apps.entries()) {
-    if (!isRecord(row) || Object.keys(row).length !== 3 || typeof row.appId !== "string" || !/^[0-9]{5,32}$/u.test(row.appId)
+    if (!isRecord(row) || Object.keys(row).length !== 3 || !isMetaAppId(row.appId)
         || !isWebhookSecretReference(row.secretReference) || !isWebhookSecretReference(row.verifyTokenReference)
         || row.secretReference === row.verifyTokenReference || apps.has(row.appId)
         || references.has(row.secretReference) || references.has(row.verifyTokenReference)) {

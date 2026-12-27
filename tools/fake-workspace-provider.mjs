@@ -21,7 +21,7 @@ export function createFakeWorkspaceProviderHandler(expectedToken) {
       return;
     }
     const match =
-      /^\/internal\/v1\/tenant-workspaces\/([0-9a-f-]+)\/actions\/(identity|database|search|storage|verify|suspend|resume)$/iu.exec(
+      /^\/internal\/v1\/tenant-workspaces\/([0-9a-f-]+)\/actions\/(identity|database|search|storage|verify|suspend|resume|remove_(?:identity|database|search|storage|secrets))$/iu.exec(
         request.url ?? "",
       );
     if (request.method !== "POST" || !match) {
@@ -95,6 +95,8 @@ function fakeEvidence(action, desired, tenantId) {
       storage_prefix: desired.storage.prefix,
       storage_secret_reference: desired.storage.secretReference,
     };
+  if (action.startsWith("remove_"))
+    return { removed: true, removed_at: new Date().toISOString() };
   if (action === "suspend")
     return {
       suspended: true,

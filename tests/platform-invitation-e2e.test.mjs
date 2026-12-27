@@ -4,15 +4,21 @@ import { assertSignedInvitationBrowserJourneys } from "./support/slice-three-inv
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { assertNativeStepUpJourneys, prepareNativeStepUp } from "./support/slice-three-keycloak-step-up.fixture.mjs";
+import { assertOwnAccountJourneys } from "./support/own-account.fixture.mjs";
+import { assertCompanySignInJourneys } from "./support/company-sign-in.fixture.mjs";
+import { assertInvitedAccountJourneys } from "./support/invited-account.fixture.mjs";
 import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
 import { Pool } from "pg";
+import { openPlatformAccount } from "./support/platform-console.mjs";
 import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
 import { assertAuthErrorPagesStartNoSignIn } from "./support/signed-auth-error-pages.fixture.mjs";
+import { assertPlatformLoadingFollowsStoredTheme } from "./support/signed-platform-loading-theme.fixture.mjs";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
+import { arabicOperatorMessages } from "../lib/i18n/messages/ar/operator.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { assertSignedUsageCsv } from "./support/signed-meta-usage-csv.mjs";
 import { assertSignedTransitionPaging } from "./support/signed-transition-paging.fixture.mjs";
@@ -93,7 +99,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         await arabicPage.getByRole("textbox", { name: arabicPlatformMessages["platform.tenants.searchLabel"], exact: true })
           .fill("Invitation Proof Workspace");
         const row = arabicPage.getByRole("row").filter({ hasText: "Invitation Proof Workspace" });
-        await expect(row.getByText(arabicPlatformMessages["platform.tenants.operationFailed"], { exact: true })).toBeVisible();
+        await expect(row.getByText(arabicOperatorMessages["operator.workspace.attention"], { exact: true })).toBeVisible();
+        await row.getByRole("button", { name: "Invitation Proof Workspace", exact: true }).click();
+        await expect(arabicPage.getByRole("main").getByText(arabicPlatformMessages["platform.tenants.operationFailed"], { exact: true })).toBeVisible();
         await expect(arabicPage.getByText(englishError, { exact: false })).toHaveCount(0);
       } finally {
         await arabic.close();
@@ -150,7 +158,8 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     resources.identity.profile = "valid-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/app");
-    await page.getByRole("heading", { name: "Operational overview" }).waitFor();
+    // Agents start in the Inbox.
+    await page.getByRole("heading", { name: "Inbox", exact: true, level: 1 }).waitFor();
     await assertBasicAxe(page);
     const tenantSession = await storedSession(context, resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
     assert.equal(tenantSession.value.tenantId, tenantId);
@@ -190,8 +199,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       "SELECT DISTINCT action FROM platform_operations_audit_events WHERE operator_subject=$1 ORDER BY action",
       ["platform-operator-subject"],
     );
-    assert.deepEqual(platformAudit.rows.map(({ action }) => action), ["platform.overview_inspected", "platform.tenants_inspected"]);
-    assert.deepEqual(browserErrors, []);
+    assert.deepEqual(platformAudit.rows.map(({ action }) => action), ["platform.first_owner_assigned", "platform.operator_registered", "platform.overview_inspected", "platform.tenants_inspected", "workspace.closing_inspected"]);
+    // This fixture has no help desk, so the Inbox an agent starts in is refused. Nothing else may fail.
+    assert.deepEqual(browserErrors.filter((error) => error !== "response: 403 POST /api/inbox" && error !== forbiddenConsoleError), []);
     await context.close();
 
     for (const [locale, width, height] of [["en", 390, 844], ["ar", 1280, 720], ["ar", 390, 844]]) {
@@ -271,7 +281,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
           assert.equal(winners.length, 1);
           const winner = winners[0];
           const loser = pages.find((candidate) => candidate !== winner);
-          await expect(winner.getByRole("heading", { name: messages["tenant.title.overview"] })).toBeVisible();
+          await expect(winner.getByRole("heading", { name: messages["shell.place.home"] })).toBeVisible();
           await loser.waitForURL("**/invitations/result?state=expired_or_used");
           await expect(loser.getByRole("heading", { name: messages["invitation.result.expired.title"] })).toBeVisible();
           for (const candidate of pages) await expect(candidate.locator("html")).toHaveAttribute("lang", locale);
@@ -456,6 +466,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     // The operator sign-in checks the first tenant. Run it before later journeys seed more tenants.
     await assertSignedOperatorEmptyQueue(t, { resources, portalOrigin, signIn });
     await assertSignedOperatorBoundary(t, { resources, portalOrigin, signIn });
+    await assertPlatformLoadingFollowsStoredTheme(t, { resources, portalOrigin, signIn });
 
     await assertSignedUsageCsv(t, resources, portalOrigin);
     await assertSignedTransitionPaging(t, resources, portalOrigin);
@@ -470,6 +481,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     // Invitation cases observe every fetch while the simulated provider is installed.
     const native = await prepareNativeStepUp({ freePort, nativeTenantRuntime });
     try {
+      await assertInvitedAccountJourneys(t, resources, native);
+      await assertOwnAccountJourneys(t, resources, native);
+      await assertCompanySignInJourneys(t, resources, native);
       await assertNativeStepUpJourneys(t, resources, native);
     } finally {
       await native.close();
@@ -690,9 +704,14 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     const tenantNavigation = platformTenantNavigation(page);
     await waitForStep("the tenants hash to change", page.evaluate(() => { window.location.hash = "tenants"; }));
     await expect(tenantNavigation).toHaveAttribute("aria-current", "page");
-    await waitForStep("the first focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
+    // The menu can be ready a moment before the page listens for focus, so repeat the event until it refreshes.
+    await expect.poll(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      return Boolean(refresh);
+    }, { message: "Focus should refresh the overview", timeout }).toBe(true);
     assert.equal(await waitForStep("the held overview response", refreshEntered.promise), 200);
     await waitForStep("the follow-up focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
+    await waitForStep("the account menu to open", openPlatformAccount(page));
     const [logoutResponse] = await Promise.all([
       page.waitForResponse((response) => {
         if (response.url() !== `${portalOrigin}/platform/auth/logout` || response.request().method() !== "POST") return false;

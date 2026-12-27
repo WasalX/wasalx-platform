@@ -104,7 +104,7 @@ export async function caseNavigationStage(s, {namespace, inputs}) {
       assert(/^en(?:[-_]|$)/iu.test(await page.evaluate(() => document.documentElement.lang)));
       if (context.role === 'tenant_owner') {
         await page.goto(s.portalOrigin + '/app?view=cases&ticket=' + encodeURIComponent(correlation.zammad_ticket_number));
-        await page.getByRole('button', {name:'Open support case #' + correlation.zammad_ticket_number + ' in the agent workspace', exact:true}).click();
+        await page.getByRole('button', {name:'Open case #' + correlation.zammad_ticket_number, exact:true}).click();
       } else await page.goto(destination);
       await page.waitForURL(url => url.origin === s.portalOrigin && url.pathname === '/app' &&
         url.searchParams.get('view') === 'inbox' && url.searchParams.get('ticket') === correlation.zammad_ticket_number);

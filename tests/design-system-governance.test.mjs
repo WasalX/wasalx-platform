@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, matchesGlob, posix } from "node:path";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
+import { pathToFileURL } from "node:url";
 import { sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const root = new URL("../", import.meta.url);
-const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
+// The repository is read-only here (only temporary directories are written), so each repository file is read and
+// canonicalized once and the recursive app/ listing is taken once; every caller gets its own copy of the listing.
+const repositoryTexts = new Map();
+const read = (path) => {
+  if (!repositoryTexts.has(path)) repositoryTexts.set(path, readFile(new URL(path, root), "utf8").then((text) => sourceText(path, text)));
+  return repositoryTexts.get(path);
+};
+let appListing;
+const appEntries = async () => [...(await (appListing ??= readdir(new URL("app/", root), { recursive: true })))];
 
 function marketingIconPaths(source) {
   const file = ts.createSourceFile("MarketingIcon.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -161,7 +174,7 @@ test("semantic text and solid-action pairs meet WCAG AA contrast", async () => {
 });
 
 test("placeholders share one rule whose subtle text token meets 4.5:1 on the field surfaces (issue 818)", async () => {
-  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const files = (await appEntries()).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
   const rules = [];
   for (const path of files) for (const [rule] of (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/[^{}]*::placeholder\s*\{[^}]*\}/gu)) rules.push(`${path}: ${rule.trim()}`);
   // The subtle/surface and subtle/surface-raised pairs are checked above in both themes.
@@ -169,7 +182,7 @@ test("placeholders share one rule whose subtle text token meets 4.5:1 on the fie
 });
 
 test("rejected fields share one aria-invalid rule: danger border, and danger outline on focus (issue 919)", async () => {
-  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const files = (await appEntries()).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
   const rules = [];
   for (const path of files) for (const [rule] of (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/[^{}]*\[aria-invalid[^{]*\{[^}]*\}/gu)) rules.push(`${path}: ${rule.trim()}`);
   assert.deepEqual(rules, [
@@ -179,7 +192,7 @@ test("rejected fields share one aria-invalid rule: danger border, and danger out
 });
 
 test("a rejected Settings field's focus outline uses the danger token: no screen's field rule outranks the shared aria-invalid rule (issue 919)", async () => {
-  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const files = (await appEntries()).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
   const shared = [];
   const screens = [];
   for (const path of files) {
@@ -193,46 +206,69 @@ test("a rejected Settings field's focus outline uses the danger token: no screen
   const hasId = (selector) => /#[A-Za-z_-]/u.test(selector.replace(/"[^"]*"|'[^']*'/gu, ""));
   const name = ({ path, selector }) => `${path}: ${selector}`;
   // The Settings fieldset rule (specificity 0,2,3) is the one that kept a rejected field's outline accent-coloured.
-  assert.ok(screens.some(({ selector }) => selector === ".settings-form>fieldset>label>:is(input,select,textarea):focus-visible"), "the Settings field focus rule is checked");
+  assert.ok(screens.some(({ path, selector }) => path === "app/settings/Settings.module.css" && selector === ".fact :is(input, select):focus-visible"), "the Settings field focus rule is checked");
   assert.deepEqual(shared.filter(({ selector }) => !hasId(selector)).map(({ selector }) => selector), [], "every shared aria-invalid selector has ID specificity");
   assert.ok(shared.some(({ selector, declarations }) => selector.endsWith(":focus") && declarations.includes("outline:2px solid var(--danger)")), "the focus outline uses the danger token");
   assert.deepEqual(screens.filter(({ selector }) => hasId(selector)).map(name), [], "no screen field rule reaches ID specificity, so none outranks the shared rule");
   assert.deepEqual(screens.filter(({ declarations }) => declarations.some((declaration) => /^(?:outline|border|box-shadow)[^:]*:.*!important$/u.test(declaration))).map(name), [], "no screen field rule uses !important on outline, border or box-shadow");
 });
 
-test("every status badge's text meets 4.5:1 on its own tint over every surface in both themes", async () => {
-  const tokens = await read("app/design-system/tokens.css");
-  const globals = await read("app/globals.css");
-  const badges = [...globals.matchAll(/\.status-([\w-]+)\{color:var\(--([\w-]+)\);background:color-mix\(in srgb,var\(--\2\) (\d+)%,transparent\)\}/gu)];
-  assert.deepEqual(badges.map((match) => match[1]).sort(), ["danger", "success", "warning"], "every tinted .status-* variant follows the shared rule");
+function themeColors(tokens, theme) {
+  const block = tokens.match(new RegExp(`\\.theme-${theme} \\{([\\s\\S]*?)\\n\\}`, "u"))?.[1] ?? "";
+  return Object.fromEntries([...block.matchAll(/(--wx-(?:color|hue)-[\w-]+):\s*(#[\da-f]{6});/giu)].map((match) => [match[1], match[2]]));
+}
+
+test("every tag hue meets WCAG AA in both themes: text on its fill, and text, icon and dot on every surface", async () => {
+  const [tokens, kit, kitCss] = await Promise.all(["app/design-system/tokens.css", "app/design-system/kit.tsx", "app/design-system/kit.module.css"].map(read));
+  const hues = [...(kit.match(/export const HUES = \[([^\]]*)\]/u)?.[1] ?? "").matchAll(/"(\w+)"/gu)].map((match) => match[1]);
+  assert.equal(hues.length, 8, "the kit exports the eight tag hues");
+  const surfaces = ["--wx-color-surface", "--wx-color-surface-raised", "--wx-color-page"];
   for (const theme of ["dark", "light"]) {
-    const block = tokens.match(new RegExp(`\\.theme-${theme} \\{([\\s\\S]*?)\\n\\}`, "u"))?.[1] ?? "";
-    const values = Object.fromEntries([...block.matchAll(/(--wx-color-[\w-]+):\s*(#[\da-f]{6});/giu)].map((match) => [match[1], match[2]]));
-    const alias = (name) => values[tokens.match(new RegExp(`--${name}: var\\((--wx-color-[\\w-]+)\\)`, "u"))?.[1]];
-    const channels = (hex) => hex.match(/[\da-f]{2}/giu).map((channel) => Number.parseInt(channel, 16));
-    for (const [, variant, color, percent] of badges) {
-      const text = channels(alias(color));
-      for (const surface of ["--wx-color-page", "--wx-color-surface", "--wx-color-surface-raised", "--wx-color-surface-selected"]) {
-        const tint = channels(values[surface]).map((channel, index) => Math.round(text[index] * percent / 100 + channel * (1 - percent / 100)));
-        const ratio = contrast(alias(color), tint.map((channel) => channel.toString(16).padStart(2, "0")).join(""));
-        assert.ok(ratio >= 4.5, `${theme} .status-${variant} on ${surface} is ${ratio.toFixed(2)}:1, needs 4.5:1`);
-      }
+    const values = themeColors(tokens, theme);
+    const declared = [...new Set(Object.keys(values).map((name) => name.match(/^--wx-hue-(\w+)-/u)?.[1]).filter(Boolean))];
+    assert.deepEqual(declared.sort(), [...hues].sort(), `${theme} declares exactly the kit's hues`);
+    for (const hue of hues) {
+      const color = (part) => values[`--wx-hue-${hue}-${part}`];
+      const check = (first, second, floor, name) => {
+        const ratio = contrast(first, second);
+        assert.ok(ratio >= floor, `${theme} ${hue} ${name} is ${ratio.toFixed(2)}:1, needs ${floor}:1`);
+      };
+      check(color("text"), color("soft"), 4.5, "text on its fill");
+      for (const surface of surfaces) check(color("text"), values[surface], 4.5, `text on ${surface}`);
+      // A dot on an outline tag sits on the card surface.
+      check(color("solid"), values["--wx-color-surface"], 3, "dot on the card");
+      for (const part of ["soft", "text", "solid"]) assert.ok(kitCss.includes(`--hue-${part}: var(--wx-hue-${hue}-${part})`) || kitCss.includes(`--hue-${part}:var(--wx-hue-${hue}-${part})`), `the kit maps ${hue} ${part}`);
     }
+    // Outline tags use the gray text on the card, and a field's border is visible around it.
+    const field = Math.min(...["--wx-color-surface", "--wx-color-page"].map((surface) => contrast(values["--wx-color-border-field"], values[surface])));
+    assert.ok(field >= 3, `${theme} field border is ${field.toFixed(2)}:1, needs 3:1`);
+  }
+});
+
+test("color fills only a status: each toned status uses one hue pair, and every other tag is an outline", async () => {
+  const [globals, primitives] = await Promise.all(["app/globals.css", "app/design-system/primitives.css"].map(read));
+  const badges = [...globals.matchAll(/\.status-([\w-]+)\{color:var\(--wx-hue-(\w+)-text\);background:var\(--wx-hue-(\w+)-soft\)/gu)];
+  // The pair's 4.5:1 contrast is checked above; its opaque fill keeps it whatever surface is behind.
+  assert.deepEqual(badges.map(([, variant, text, soft]) => [variant, text, soft]).sort(), [["danger", "coral", "coral"], ["success", "teal", "teal"], ["warning", "amber", "amber"]], "every toned .status-* variant uses one hue pair");
+  assert.match(globals, /\.status,\.tag\{[^}]*border:1px solid var\(--border\);[^}]*background:var\(--surface\);color:var\(--wx-hue-gray-text\)/u, "a plain tag is an outline on the card surface");
+  assert.doesNotMatch(globals, /(?:^|\})\.tag\{[^}]*background:(?!var\(--surface\))/mu, "no rule fills a plain tag");
+  for (const [variant, hue] of [["success", "teal"], ["warning", "amber"], ["danger", "coral"]]) {
+    assert.match(primitives, new RegExp(`\\.wx-status-${variant} \\{[^}]*background: var\\(--wx-hue-${hue}-soft\\);[^}]*color: var\\(--wx-hue-${hue}-text\\);`, "u"), `.wx-status-${variant} uses the ${hue} pair`);
   }
 });
 
 test("app source has no fullwidth plus, which has no glyph in the app fonts, and plus actions share one icon", async () => {
   const found = [];
-  for (const file of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const file of await appEntries()) {
     const path = `app/${file.replaceAll("\\", "/")}`;
     if (/\.(?:[cm]?[jt]sx?|css|json|md|html)$/u.test(path) && (await read(path)).includes("＋")) found.push(path);
   }
   assert.deepEqual(found, [], 'use <MarketingIcon name="plus" /> instead of U+FF0B');
-  const [icon, app, connections, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/WasalXApp.tsx", "app/Connections.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/TenantSettings.tsx", "app/globals.css"].map(read));
+  const [icon, groups, library, connections, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/Groups.tsx", "app/AutomationLibrary.tsx", "app/Connections.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/settings/Privacy.tsx", "app/globals.css"].map(read));
   assert.equal(marketingIconPaths(icon).get("plus"), "M12 5v14M5 12h14");
   assert.match(icon, /aria-hidden="true"/u);
-  for (const [name, source] of Object.entries({ app, connections, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
-  assert.match(globals, /:is\(\s*\.connect-number-action\s*,\s*\.icon-action\s*,\s*\.nav-icon\s*,\s*\.icon-button\s*,\s*\.team-access-note\s*>\s*span\s*,\s*\.search\s*\)\s*>\s*\.marketing-icon\s*\{\s*inline-size:\s*var\(--wx-icon-size-inline\)\s*;\s*block-size:\s*var\(--wx-icon-size-inline\)/u);
+  for (const [name, source] of Object.entries({ groups, library, connections, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
+  assert.match(globals, /:is\(\s*\.connect-number-action\s*,\s*\.icon-action\s*,\s*\.icon-button\s*,\s*\.team-access-note\s*>\s*span\s*,\s*\.search\s*\)\s*>\s*\.marketing-icon\s*\{\s*inline-size:\s*var\(--wx-icon-size-inline\)\s*;\s*block-size:\s*var\(--wx-icon-size-inline\)/u);
 });
 
 test("every sidebar navigation item has its own shared line icon, never a text glyph", async () => {
@@ -244,14 +280,20 @@ test("every sidebar navigation item has its own shared line icon, never a text g
   const lineIcons = new Set([...marketingIconPaths(icon)].filter(([name, path]) => /^[a-z]+$/u.test(name) && /^[Mm]/u.test(path)).map(([name]) => name));
   for (const { id, name } of items) assert.ok(lineIcons.has(name), `${id} uses a MarketingIcon line icon, not the text glyph "${name}"`);
   assert.equal(new Set(items.map(({ name }) => name)).size, items.length, "each navigation item has a distinct icon");
-  assert.match(app, /<span\s+className="nav-icon"\s*>\s*<MarketingIcon\s+name=\{\s*icon\s*\}\s*\/>\s*<\/span>/u, "navigation renders the shared aria-hidden icon");
+  assert.match(app, /<MarketingIcon name="search" \/>/u, "search renders the shared aria-hidden icon");
+  const navigation = await read("app/ShellNavigation.tsx");
+  assert.match(navigation, /<MarketingIcon\s+name=\{place\.icon\}\s*\/>/u, "places render the shared aria-hidden icon");
+  assert.match(navigation, /<MarketingIcon\s+name=\{section\.icon\}\s*\/>/u, "settings sections render the shared aria-hidden icon");
+  const places = [...(await read("app/places.ts")).matchAll(/\bicon:\s*"([^"]+)"/gu)].map(([, name]) => name);
+  assert.equal(places.length, 22);
+  for (const name of places) assert.ok(lineIcons.has(name), `places.ts uses a MarketingIcon line icon, not "${name}"`);
   assert.match(globals, /\[dir="rtl"\]\s+\.marketing-icon-send\s*\{\s*transform:\s*scaleX\(-1\)\s*;?\s*\}/u, "the direction-bearing send icon mirrors in Arabic");
 });
 
 test("every app stylesheet uses color, type, radius, elevation and spacing tokens", async () => {
   const tokens = await read("app/design-system/tokens.css");
   const sideTabs = [];
-  for (const file of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const file of await appEntries()) {
     const path = `app/${file.replaceAll("\\", "/")}`;
     if (!path.endsWith(".css") || path === "app/design-system/tokens.css") continue;
     const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
@@ -273,9 +315,9 @@ test("every app stylesheet uses color, type, radius, elevation and spacing token
 });
 
 test("working surfaces are flat: gradients stay on the brand mark, chart grid and skeletons", async () => {
-  const allowed = new Set([".brand-mark", ".operatorMark", ".chart-grid", ".group-skeleton", ".review-loading span", ".skeleton span", ".wx-skeleton-stack span"]);
+  const allowed = new Set([".brand-mark", ".operatorMark", ".group-skeleton", ".review-loading span", ".skeleton span", ".wx-skeleton-stack span"]);
   const gradients = [];
-  for (const path of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const path of await appEntries()) {
     if (!path.endsWith(".css")) continue;
     const css = (await read(`app/${path.replaceAll("\\", "/")}`)).replace(/\/\*[\s\S]*?\*\//gu, "");
     for (const [, selector, body] of css.matchAll(/([^{}]*)\{([^{}]*)\}/gu)) {
@@ -290,7 +332,7 @@ test("form controls keep a visible keyboard focus ring, also in forced colors", 
   assert.match(primitives, /:where\(button, input, select, textarea\):focus-visible\s*\{\s*outline:\s*2px solid var\(--wx-color-accent\)/u);
   assert.match(primitives, /@media \(forced-colors: active\)\s*\{[^}]*:focus-visible\s*\{\s*outline:[^;}]*Highlight/u);
   const removals = [];
-  for (const path of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const path of await appEntries()) {
     if (!path.endsWith(".css")) continue;
     const css = await read(`app/${path.replaceAll("\\", "/")}`);
     for (const [, selector] of css.matchAll(/([^{}]*)\{[^{}]*\boutline\s*:\s*(?:0(?:px)?|none)\b[^{}]*\}/gu)) {
@@ -300,12 +342,12 @@ test("form controls keep a visible keyboard focus ring, also in forced colors", 
   assert.deepEqual(removals, [], "form-control rules must not remove the shared focus outline");
 });
 
-test("toggle switches keep a 31 x 18 track with a 44 x 44 hit area on coarse pointers", async () => {
+test("toggle switches keep a 42 x 24 track with a 44 x 44 hit area on coarse pointers", async () => {
   const globals = await read("app/globals.css");
   const [, width, height] = globals.match(/\.switch\{[^}]*width:(\d+)px;height:(\d+)px/u);
   const coarse = globals.match(/@media\(any-pointer:coarse\)\{:is\(button[^{]*\{min-block-size:44px\}.*?\}\}/u)[0];
   assert.match(coarse, /^@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),/u, "the 44 px button minimum must not stretch the switch track");
-  assert.deepEqual([Number(width), Number(height)], [31, 18]);
+  assert.deepEqual([Number(width), Number(height)], [42, 24]);
   assert.match(coarse, /\.switch::after\{content:"";position:absolute;inset:50% auto auto 50%;width:44px;height:44px;translate:-50% -50%\}/u, "the hit area is a centred 44 x 44 box");
 });
 
@@ -325,9 +367,10 @@ test("the production portal consumes governed tokens without duplicate theme val
   assert.doesNotMatch(layout, /next\/font\/google/u);
   assert.doesNotMatch(globals, /\.theme-(?:dark|light)\s*\{\s*--bg:/u);
   assert.doesNotMatch(globals, /\.theme-dark,\.theme-light\s*\{[^}]*transition:/u, "theme changes must not animate through inaccessible contrast states");
-  assert.match(globals, /--sidebar-effective-width:var\(--wx-sidebar-width\)/u);
-  assert.match(globals, /grid-template-columns:var\(--sidebar-effective-width\)/u);
-  assert.match(globals, /max-width:var\(--wx-content-max\)/u);
+  const shell = await read("app/Shell.module.css");
+  assert.match(shell, /padding-inline-start:\s*var\(--wx-sidebar-width\)/u);
+  assert.match(shell, /inline-size:\s*var\(--wx-sidebar-width\)/u);
+  assert.match(shell, /max-inline-size:\s*calc\(var\(--wx-content-max\)/u);
   assert.doesNotMatch(globals, /tailwind/u);
   assert.equal(packageJson.devDependencies.tailwindcss, undefined);
   assert.equal(packageJson.devDependencies["@tailwindcss/postcss"], undefined);
@@ -353,6 +396,106 @@ test("Storybook fails accessibility violations and exposes theme exploration", a
   assert.match(styles, /GeistMono-Variable\.woff2/u);
   assert.match(vite, /defineConfig\(\{\}\)/u);
   assert.doesNotMatch(vite, /plugins\s*:/u);
+});
+
+// #1497: Storybook builds the stories with no Next runtime (the isolated Vite config above), so no module a story reaches
+// may import a Next module. This is why the router-bound boundary helpers live in app/boundary-router.ts.
+const scriptExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+// Vite resolves a TypeScript-style specifier such as ./x.js to ./x.ts when the importer is TypeScript.
+const typeScriptExtensions = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
+
+// Walks every module Storybook loads under base: the stories matching the globs in .storybook/main.ts and the preview and
+// manager modules. It returns each Next import, and each relative import that resolves to no file, as a problem.
+async function storybookNextImportProblems(base) {
+  const exists = (path) => stat(new URL(path, base)).then((entry) => entry.isFile(), () => false);
+  const main = await readFile(new URL(".storybook/main.ts", base), "utf8");
+  const globs = [...(main.match(/stories:\s*\[([^\]]*)\]/u)?.[1] ?? "").matchAll(/["']([^"']+)["']/gu)].map(([, pattern]) => posix.normalize(posix.join(".storybook", pattern)));
+  assert.ok(globs.length > 0, ".storybook/main.ts lists its stories");
+  const roots = (await readdir(new URL(".storybook/", base))).filter((file) => /^(?:preview|manager)\.[cm]?[jt]sx?$/u.test(file)).map((file) => `.storybook/${file}`);
+  for (const glob of globs) {
+    const segments = glob.split("/");
+    const directory = segments.slice(0, segments.findIndex((segment) => /[*?[\]{}()!+@]/u.test(segment))).join("/");
+    for (const file of await readdir(new URL(`${directory}/`, base), { recursive: true })) {
+      const path = `${directory}/${file.replaceAll("\\", "/")}`;
+      if (matchesGlob(path, glob)) roots.push(path);
+    }
+  }
+  const problems = [];
+  const seen = new Set();
+  const queue = [...roots];
+  while (queue.length) {
+    const path = queue.shift();
+    if (seen.has(path)) continue;
+    seen.add(path);
+    for (const { fileName } of ts.preProcessFile(await readFile(new URL(path, base), "utf8"), true, true).importedFiles) {
+      if (/^next(?:\/|$)/u.test(fileName)) problems.push(`${path} imports ${fileName}, which Storybook cannot resolve`);
+      if (!fileName.startsWith(".")) continue;
+      const target = posix.normalize(posix.join(posix.dirname(path), fileName.replace(/[?#].*$/u, "")));
+      const extension = posix.extname(target);
+      const candidates = scriptExtensions.includes(extension)
+        ? [target, ...(typeScriptExtensions[extension] ?? []).map((typeScript) => target.slice(0, -extension.length) + typeScript)]
+        : [...scriptExtensions.map((script) => target + script), ...scriptExtensions.map((script) => `${target}/index${script}`)];
+      let resolved;
+      for (const candidate of candidates) {
+        if (await exists(candidate)) {
+          resolved = candidate;
+          break;
+        }
+      }
+      if (resolved) queue.push(resolved);
+      // A non-script asset such as a stylesheet is not walked, but it must exist too.
+      else if (scriptExtensions.includes(extension) || !extension || !(await exists(target))) problems.push(`${path} imports ${fileName}, which resolves to no file`);
+    }
+  }
+  return { roots, seen, problems };
+}
+
+test("no module a story reaches imports a Next module", async () => {
+  const { roots, seen, problems } = await storybookNextImportProblems(root);
+  assert.deepEqual(problems, []);
+  assert.ok(roots.includes(".storybook/preview.tsx"), "the walk starts from the preview, which Storybook loads with every story");
+  assert.ok(seen.has("app/platform/PlatformConsole.tsx") && seen.has("app/boundary-preferences.ts"), "the walk follows relative imports");
+});
+
+test("the story-import check finds every module Storybook loads and resolves imports as Vite does", async (t) => {
+  const storybook = {
+    ".storybook/main.ts": 'export default { stories: ["../app/design-system/**/*.stories.@(ts|tsx)"] };\n',
+    ".storybook/preview.tsx": 'import "../app/design-system/tokens.css";\nexport default {};\n',
+    "app/design-system/tokens.css": "",
+  };
+  const check = async (files) => {
+    const directory = await mkdtemp(join(tmpdir(), "wasalx-story-imports-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    for (const [path, text] of Object.entries({ ...storybook, ...files })) {
+      await mkdir(dirname(join(directory, path)), { recursive: true });
+      await writeFile(join(directory, path), text);
+    }
+    return (await storybookNextImportProblems(pathToFileURL(`${directory}/`))).problems;
+  };
+  assert.deepEqual(await check({ "app/design-system/Probe.stories.tsx": 'export * from "../probe.ts";\n', "app/probe.ts": "export const probe = 1;\n" }), [], "a clean tree passes");
+  assert.deepEqual(
+    await check({ "app/design-system/nested/Probe.stories.tsx": 'import Link from "next/link";\nexport default { component: Link };\n' }),
+    ["app/design-system/nested/Probe.stories.tsx imports next/link, which Storybook cannot resolve"],
+    "a story in a subfolder",
+  );
+  assert.deepEqual(
+    await check({ "app/design-system/Probe.stories.tsx": 'export * from "../probe.js";\n', "app/probe.ts": 'export { default as Link } from "next/link";\n' }),
+    ["app/probe.ts imports next/link, which Storybook cannot resolve"],
+    "a .js specifier for a .ts module",
+  );
+  assert.deepEqual(
+    await check({ ".storybook/preview.tsx": 'import { usePathname } from "next/navigation";\nexport default { usePathname };\n' }),
+    [".storybook/preview.tsx imports next/navigation, which Storybook cannot resolve"],
+    "the preview",
+  );
+  assert.deepEqual(
+    await check({ "app/design-system/Probe.stories.tsx": 'export * from "../missing.js";\nimport "./missing.css";\n' }),
+    [
+      "app/design-system/Probe.stories.tsx imports ../missing.js, which resolves to no file",
+      "app/design-system/Probe.stories.tsx imports ./missing.css, which resolves to no file",
+    ],
+    "an unresolved relative import fails instead of being skipped",
+  );
 });
 
 test("stories cover every governed interaction and operational state", async () => {
@@ -430,37 +573,34 @@ test("group selection checkboxes have 24 px targets and 44 px targets on coarse 
 });
 
 
-test("mobile header keeps one sidebar grid and a top bar that grows with its text", async () => {
-  const globals = await read("app/globals.css");
-  const rules = (selector) => [...globals.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].filter(([, found]) => found.trim() === selector).map(([, , body]) => body);
-  for (const selector of [".sidebar", ".workspace-switcher", ".mobile-navigation-toggle", ".sidebar-bottom", ".sidebar nav"]) {
-    assert.ok(rules(selector).filter((body) => /grid-(?:row|column|template-columns)\s*:/u.test(body)).length <= 1, `${selector} has one mobile grid placement`);
-  }
-  for (const body of rules(".topbar")) assert.doesNotMatch(body, /(?:^|[;\s])height\s*:/u, "a fixed top bar height lets wrapped text overflow onto the menu toggle at 200% text");
-  assert.match(rules(".topbar")[0], /min-height:57px/u);
+test("the phone bar and header grow with their text and never cover the content", async () => {
+  const shell = await read("app/Shell.module.css");
+  const heading = shell.match(/\n\.heading \{([^}]*)\}/u)[1];
+  assert.match(heading, /min-block-size:\s*2\.75rem/u);
+  assert.match(heading, /flex-wrap:\s*wrap/u, "wrapped title text and buttons take a new row at 200% text");
+  assert.doesNotMatch(heading, /(?:^|[;\s])(?:height|block-size)\s*:/u);
+  assert.match(shell, /padding-block-end:\s*var\(--shell-nav-height\)/u, "content ends above the fixed bar");
+  assert.match(shell, /--shell-nav-height:\s*calc\(\s*var\(--wx-phone-nav-height\) \+ env\(safe-area-inset-bottom\)\s*\)/u);
+  assert.match(await read("app/globals.css"), /html:has\(\.app-shell\)\s*\{\s*scroll-padding-bottom:\s*calc\(var\(--wx-phone-nav-height\)/u, "focus never lands behind the bar (WCAG 2.4.11)");
 });
 
 test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565", async () => {
-  const [app, connections, settings, mailbox] = await Promise.all(["app/WasalXApp.tsx", "app/Connections.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx"].map(read));
-  // Overview and the Connections header each render a Connect number button.
-  for (const [name, source] of Object.entries({ app, connections })) {
-    assert.doesNotMatch(source, /\uff0b/u, `${name}: the fullwidth plus has no glyph in the app fonts`);
-    assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u, `${name}: Connect number uses the shared plus icon and its label`);
-  }
+  const [app, home, connections, settings, mailbox, mailboxList] = await Promise.all(["app/WasalXApp.tsx", "app/Home.tsx", "app/Connections.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx", "app/email-setup/MailboxList.tsx"].map(read));
+  for (const [name, source] of Object.entries({ app, home, connections })) assert.doesNotMatch(source, /\uff0b/u, `${name}: the fullwidth plus has no glyph in the app fonts`);
+  // The Numbers page adds a number; the first step of Home's setup list has its own icon and a plain Connect button.
+  assert.match(connections, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u, "Connect number uses the shared plus icon and its label");
+  assert.match(home, /<Button onClick=\{onConnect\} variant="primary">\s*\{t\("home\.setup\.connectAction"\)\}\s*<\/Button>/u, "Home setup connects a number with the shared button");
   assert.match(app, /<b\s+dir="auto"\s+title=\{\s*user\.displayName\s*\}\s*>\s*\{\s*user\.displayName\s*\}\s*<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
-  assert.match(settings, /<div\s+className="input-prefix"\s+dir="ltr"\s*>/u, "the slug URL reads left to right in Arabic too");
-  for (const key of ["setupRequired", "templateReview", "loading", "empty"]) {
-    assert.match(mailbox, new RegExp(String.raw`<p className="workspace-access-state"[^>]*>\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body`);
+  assert.match(settings, /id="workspace-slug"\s+dir="ltr"/u, "the short name reads left to right in Arabic too");
+  for (const [source, key] of [[mailbox, "setupRequired"], [mailbox, "templateReview"], [mailboxList, "loading"]]) {
+    assert.match(source, new RegExp(String.raw`<Card>\s*(?:\{loading \? \(\s*)?<p className="workspace-access-state"[^>]*>\s*\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body of a card`);
   }
+  assert.match(mailboxList, /<EmptyNote icon="email" title=\{t\("mailboxes\.empty"\)\} \/>/u, "the empty state uses the shared padded note");
 });
 
 test("workspace settings keep the mailbox spacing fixes from issue 571", async () => {
-  const [mailbox, globals] = await Promise.all(["app/MailboxSettings.tsx", "app/globals.css"].map(read));
-  assert.match(mailbox, /\{\s*rows\.length\s*\?\s*\(?\s*<ul\s+className="mailbox-list"/u, "an empty padded list leaves a blank band above the empty state");
-  assert.match(globals, /\.settings-grid\+\.settings-grid\{margin-block-start:var\(--wx-space-4\)\}/u, "the settings and mailbox grids are siblings in a block container, so the grid gap does not separate them");
-  for (const columns of ["210px minmax(0,1fr)", "11.25rem minmax(0,1fr)", "minmax(0,1fr)"]) {
-    assert.ok(globals.includes(`.settings-grid.settings-grid-privacy,.settings-grid-privacy+.settings-grid{grid-template-columns:${columns}`), `the mailbox card follows the Privacy columns ${columns}`);
-  }
+  const mailbox = await read("app/email-setup/MailboxList.tsx");
+  assert.match(mailbox, /if \(!rows\.length\)\s*return[\s\S]*?<EmptyNote[\s\S]*?<ul className=\{styles\.list\} role="list">/u, "an empty padded list leaves a blank band above the empty state");
 });
 
 test("ticket routing sync keeps its body on the card inset at body size (issue 596)", async () => {
@@ -472,10 +612,10 @@ test("ticket routing sync keeps its body on the card inset at body size (issue 5
 });
 
 test("Workflows and Client routing fields share one field style at body size (issue 597)", async () => {
-  const [globals, routing, bot] = await Promise.all(["app/globals.css", "app/ClientRouting.tsx", "app/BotAutomation.tsx"].map(read));
+  const [globals, routing, bot] = await Promise.all([read("app/globals.css"), readCustomersSource(), readBotsSource()]);
   const shared = globals.match(/\.bot-automation :where\(input,select,textarea\),\.routing-workspace :where\(input,select,textarea\)\{([^}]*)\}/u);
   assert.ok(shared, "Client routing fields join the Workflows field rule");
-  assert.match(shared[1], /border:1px solid var\(--border-strong\);[^}]*background:var\(--surface-2\);[^}]*padding:var\(--wx-space-2\) var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)$/u);
+  assert.match(shared[1], /border:1px solid var\(--wx-color-border-field\);[^}]*background:var\(--surface\);[^}]*padding:var\(--wx-space-2\) var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)$/u);
   for (const state of ["focus-visible", "user-invalid", "disabled"]) assert.ok(globals.includes(`.routing-workspace :where(input,select,textarea):${state}{`), `Client routing fields share the ${state} state`);
   assert.doesNotMatch(globals, /:where\(input,select(?:,textarea)?\)\{[^}]*font-size:var\(--wx-font-size-4\)/u, "no shared field rule uses the 16 px size");
   const workspaceStart = routing.search(/<div\s+className="routing-workspace"/u);
@@ -488,29 +628,25 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   const arabic = tokens.match(/\[lang="ar"\] \{([^}]+)/u)[1];
   assert.match(arabic, /--wx-font-sans:\s+"Noto Sans Arabic",\s+var\(--font-geist-sans, "Geist Sans"\),\s+ui-sans-serif,\s+system-ui,\s+sans-serif;/u, "Latin text in Arabic pages uses Geist, not the system font");
   const resolved = cases.match(/\.resolved \{([^}]+)\}/u)[1];
-  assert.match(resolved, /color: var\(--success\);/u, "Resolved uses the success tone, as tenant-ui maps it; violet is for interaction only");
-  assert.doesNotMatch(resolved, /accent/u);
-  const phone = [...globals.matchAll(/@media\(max-width:760px\)\{(.*)\}/gu)].map((match) => match[1]).join("");
-  assert.match(phone, /\.breadcrumb\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}\.breadcrumb>:is\(bdi,span\)\{position:absolute!important;width:1px!important;height:1px!important;[^}]*clip:rect\(0,0,0,0\)!important;/u, "the phone breadcrumb shows only the current page on one line");
-  assert.doesNotMatch(phone, /\.breadcrumb>[^{]*\{[^}]*display:none/u, "the workspace name stays in the button's accessible name (WCAG 2.5.3)");
-  assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
+  assert.match(resolved, /background: var\(--wx-hue-gray-soft\);\s*color: var\(--wx-hue-gray-text\);/u, "Closed uses the quiet gray status tag; violet is for interaction only");
+  assert.doesNotMatch(resolved, /accent|violet/u);
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
-  assert.match(globals, /\.workspace-switcher b,\.profile b,\.system-health b\{[^}]*overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/u, "the signed-in name is one line ending in an ellipsis (issue 1014)");
-  assert.doesNotMatch(globals, /\.profile b\{[^}]*(?:line-clamp|white-space:normal|overflow-wrap:anywhere)/u, "no rule wraps the signed-in name mid-name (issue 1014)");
-  assert.match(globals, /\.sidebar nav em\{[^}]*min-inline-size:calc\(var\(--wx-font-size-1\) \+ 2 \* var\(--wx-space-1\)\);[^}]*line-height:1[;}]/u, "the Connections count is at least as wide as it is tall");
+  assert.match(await read("app/Shell.module.css"), /\.tabs a \{[^}]*border-block-end: 2px solid transparent;[^}]*white-space: nowrap/u, "the section tabs are a one-line strip");
+  assert.match(globals, /\.workspace-switcher b\{[^}]*overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/u, "a workspace name is one line ending in an ellipsis (issue 1014)");
+  assert.match(await read("app/Shell.module.css"), /\.places em \{[^}]*min-inline-size:\s*1\.25rem;\s*block-size:\s*1\.25rem;/u, "a count is at least as wide as it is tall");
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
   assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
 });
 
 test("Client routing keeps code fields left-to-right, fields at the field height and card actions in one row (issue 820)", async () => {
-  const [globals, routing, fixture] = await Promise.all(["app/globals.css", "app/ClientRouting.tsx", "lib/fixture-data.ts"].map(read));
+  const [globals, routing, fixture] = await Promise.all([read("app/globals.css"), readCustomersSource(), read("lib/fixture-data.ts")]);
   const fields = 'input:not([type="checkbox"],[type="radio"],[type="file"]),select';
   const selector = `.bot-automation :where(${fields}),.routing-workspace :where(${fields}){`;
   const start = globals.indexOf(selector);
   assert.ok(start >= 0, "Workflows and Client routing single-line fields share one fixed-height rule");
   const fixed = globals.slice(start + selector.length, globals.indexOf("}", start));
   assert.match(fixed, /block-size:var\(--wx-control-height\)/u, "Arabic line height cannot grow a field past the control height");
-  for (const marker of ["value={source.id} onChange", "value={client.id}", "value={matcher.value}", 'value={matcher.namespace ?? ""}', "value={key}", 'name="identifier"', 'name="identifierNamespace"', 'type="email"', 'type="url"']) {
+  for (const marker of ["value={source.id}", "value={client.id}", "value={matcher.value}", 'value={matcher.namespace ?? ""}', "value={key}", 'name="identifier"', 'name="identifierNamespace"', 'type="email"', 'type="url"']) {
     const at = routing.indexOf(marker);
     assert.ok(at > 0, `${marker} is rendered`);
     const tag = routing.slice(routing.lastIndexOf("<input", at), routing.indexOf("/>", at));
@@ -521,22 +657,22 @@ test("Client routing keeps code fields left-to-right, fields at the field height
     const row = routing.slice(routing.lastIndexOf('<div className="wx-card-actions">', at), at);
     assert.ok(row.startsWith('<div className="wx-card-actions">') && row.split("<button").length === 2 && !row.includes("</div>"), `${key} sits in the shared card-actions row`);
   }
-  assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-1\)/u, "field notes use the 12 px minimum");
+  assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-2\)/u, "field notes use the 13 px detail size");
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
 
-test("drawers share the 16 px inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
-  const [globals, english, arabic] = await Promise.all(["app/globals.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
-  assert.match(globals, /\.group-drawer-head\{flex:0 0 auto;padding:var\(--wx-space-4\);/u, "every drawer header uses the body's 16 px inset");
+test("record pages share one inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
+  const [globals, record, english, arabic] = await Promise.all(["app/globals.css", "app/RecordPage.module.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
+  assert.match(record, /\.head\.head \{[^}]*padding-inline-start: var\(--record-inset\);/u, "every record header uses the shared inset");
+  for (const sheet of ["app/people/People.module.css", "app/Deliveries.module.css", "app/number/number.module.css", "app/groups/GroupSetup.module.css"]) assert.match(await read(sheet), /padding-inline(?:-start)?: var\(--record-inset\)/u, `${sheet}: the record body starts where its header does`);
   assert.match(globals, /\.group-drawer-loading\{[^}]*padding:var\(--wx-space-4\);/u, "a loading drawer body uses the same inset");
-  assert.match(globals, /\.support-metadata-preview>span\{[^}]*padding:var\(--wx-space-3\) var\(--wx-space-4\);/u, "evidence cells sit on the 16 px inset of their section heading");
   assert.doesNotMatch(english, /:\s*"[^"]*\bsafe (?:issue|summary|evidence|request metadata|review metadata)\b/iu, "English tenant copy says what the operator sees, not the internal safe field");
   assert.doesNotMatch(arabic, /المشكلة الآمنة|ملخص آمن|الأدلة الآمنة|الوصفية الآمنة|المراجعة الآمنة/u, "Arabic tenant copy says what the operator sees, not the internal safe field");
 });
 
 test("dialogs stay within 520 px, form fields keep the control height and settings fieldsets draw no border (issue 1037)", async () => {
   const globals = await read("app/globals.css");
-  const appFiles = (await readdir(new URL("app/", root), { recursive: true })).map((path) => `app/${path.replaceAll("\\", "/")}`);
+  const appFiles = (await appEntries()).map((path) => `app/${path.replaceAll("\\", "/")}`);
   const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
   const sheets = new Map(await Promise.all(appFiles.filter((path) => path.endsWith(".css")).map(async (path) => [path, cssRules(await read(path))])));
   const globalSheets = [...sheets.keys()].filter((path) => !path.endsWith(".module.css"));
@@ -580,9 +716,11 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   }
   // The named wide exceptions in DESIGN.md (Dialog): the two-pane rule history editor and the privacy record-detail reader.
   for (const name of ["rule-governance-dialog", "privacy-detail-dialog"]) assert.ok(dialogs.delete(`global:${name}`), `.${name} is no longer a dialog; update DESIGN.md and this list together`);
-  // Backdrops are full-screen layers, and drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
+  // A record page fills the window beside the menu and is a dialog only for its address, focus and Escape (DESIGN.md, Record page).
+  assert.match(await read("app/RecordPage.module.css"), /\.sheet > \* \{[^}]*max-inline-size: calc\(var\(--wx-content-max\) \+ 2 \* var\(--wx-space-8\)\);/u, "a record is never wider than the other pages");
+  // Backdrops are full-screen layers, and the operators' console keeps side sheets with their own width rule, not Dialogs.
   for (const [key, { name }] of dialogs) if (/(?:drawer|backdrop)$/iu.test(name)) dialogs.delete(key);
-  for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "global:wx-ticket-create", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
+  for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "app/conversation/NewConversation.module.css:dialog", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
   for (const { name, files } of dialogs.values()) {
     for (const file of files) {
       // Rules whose subject (last compound selector) carries the class, such as `.x`, `.modal.x` or `.x[open]`.
@@ -600,33 +738,30 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
     }
   }
   const fields = 'input:not([type="checkbox"],[type="radio"],[type="file"],[type="hidden"]),select';
-  assert.ok(globals.includes(`:where(.modal,.wx-ticket-create,.wx-group-modal,.settings-form,.meta-group-form,.meta-credential-grid,.privacy-policy-fields) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog, settings and privacy policy fields share one fixed-height rule, so Arabic line height cannot grow them");
+  assert.ok(globals.includes(`:where(.modal,.wx-group-modal,.meta-group-form,.meta-credential-grid,.privacy-policy-fields) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog, settings and privacy policy fields share one fixed-height rule, so Arabic line height cannot grow them");
   assert.ok(sheets.get("app/platform/PlatformConsole.module.css").some((rule) => rule.selectors.join(",") === `.dialog .formGrid :is(${fields})` && /block-size:var\(--wx-control-height\)/u.test(rule.body)), "platform console dialog fields keep the control height, so Arabic line height cannot grow them");
   const costRules = cssRules(await read("app/MetaCostUsage.module.css"));
   for (const selector of [".filters select", ".fieldset select"]) {
     assert.ok(costRules.some((rule) => rule.selectors.includes(selector) && /block-size:var\(--wx-control-height\)/u.test(rule.body)), `Meta cost ${selector} keeps the control height, so Arabic line height cannot grow it`);
   }
-  const fieldset = globals.match(/\.settings-form>fieldset\{([^}]*)\}/u)?.[1] ?? "";
-  assert.match(fieldset, /border:0(?:;|$)/u, "settings fieldsets draw no browser border for the legend to cut into");
-  // Card groups (bot editor cards, .provider-options, .rule-command-config, .settings-role-grid) keep their border and are not listed.
-  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"], ["app/GroupInbox.css", ".wx-group fieldset"]]) {
+  // Card groups (bot editor cards, .provider-options, .settings-role-grid) keep their border and are not listed.
+  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"]]) {
     const bodies = cssRules(await read(file)).filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body);
     assert.ok(bodies.length, `${file} styles ${selector}`);
     for (const body of bodies) assert.doesNotMatch(body, /border:\s*1px/u, `${selector} in ${file} draws no border; its legend is a title above the fields`);
     assert.ok(bodies.some((body) => /border:\s*0/u.test(body)), `${selector} in ${file} removes the browser fieldset border`);
   }
-  const settingsFields = globals.match(/\.settings-form>fieldset>label>:is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\),select,textarea\)\{([^}]*)\}/u)?.[1] ?? "";
-  assert.match(settingsFields, /padding:var\(--wx-space-2\) var\(--wx-space-3\)(?:;|$)/u, "settings fields leave room for text inside the control height");
-  const teams = await read("app/SupportTeams.tsx");
-  assert.match(teams, /className=\{\s*`panel-heading \$\{styles\.accessHeading\}`\s*\}\s*>\s*<div>\s*<h3\s+id="team-grants-heading"\s*>/u, "Member access uses the panel heading pattern");
+  const [people, adminPages] = await Promise.all(["app/teams/TeamPeople.tsx", "app/teams/AdminPages.module.css"].map(read));
+  assert.match(people, /<SectionHead[\s\S]*?id="team-grants-heading"/u, "People uses the shared section heading");
+  for (const selector of [/\.form > fieldset,\s*\.plainSet \{([^}]*)\}/u, /\.exact \{([^}]*)\}/u]) assert.match(adminPages.match(selector)?.[1] ?? "", /border: 0;/u, "team and email fieldsets draw no browser border");
   assert.match(globals, /\.panel-heading :is\(h2,h3\)\{/u, "panel headings share one title size");
 });
 
 test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
   // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
   const rules = [
-    ["app/Inbox.module.css", ".filters :is(input,select)"],
-    ["app/CaseLifecycle.module.css", ".toolbar input,.toolbar select"],
+    ["app/conversation/ConversationList.module.css", ".search input,.field select"],
+    ["app/cases/cases.module.css", ".search"],
     ["app/globals.css", ".search"],
     ["app/globals.css", ".filter-select select"],
     ["app/platform/PlatformConsole.module.css", ".toolbar input,.toolbar select"],
@@ -637,13 +772,13 @@ test("List-pane filter fields keep the control height in Arabic (issue 1133)", a
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     const bodies = [...css.matchAll(new RegExp(`(?:^|\\})${escaped}\\{([^}]*)\\}`, "gu"))].map((match) => match[1]);
     assert.ok(bodies.length, `${path} has a ${selector} rule`);
-    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height\)/u.test(body)), `${path} ${selector} has a fixed block size equal to the control height, so Arabic line height cannot grow it`);
+    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height(?:-touch)?\)/u.test(body)), `${path} ${selector} has a fixed block size equal to a control height, so Arabic line height cannot grow it`);
   }
 });
 
 test("directional marks mirror in right-to-left, destructive actions are danger buttons and a not-verified note takes the warning tone (issue 1039)", async () => {
   const [globals, status] = await Promise.all(["app/globals.css", "app/NativeAccountStatus.tsx"].map(read));
-  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
+  const files = (await appEntries()).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
   assert.match(globals, /\[dir="rtl"\] \.mirror-rtl\{transform:scaleX\(-1\)\}/u, "one shared rule mirrors direction-bearing marks");
   for (const path of files) {
     const source = await read(path);
@@ -664,16 +799,10 @@ test("the platform console keeps the primary, full-value, heading and Arabic tra
   assert.match(rule(".primaryButton:hover"), /border-color:var\(--wx-color-accent-solid-hover\);background:var\(--wx-color-accent-solid-hover\)(?:;|$)/u, "primary actions use the violet hover");
   assert.doesNotMatch(css, /background:var\(--wx-color-text\)/u, "no action uses the old text-colour fill");
   assert.doesNotMatch(css, /text-overflow:ellipsis/u, "no value is clipped; long values wrap");
-  for (const selector of [".workerKey", ".scopeCard b", ".workerList small"]) assert.match(rule(selector), /overflow-wrap:anywhere/u, `${selector} wraps so the whole value shows`);
-  assert.match(rule(".hero h1"), /font-size:var\(--wx-font-size-6\)/u, "the hero heading uses the page-heading size");
+  for (const selector of [".workerKey", ".operatorCard b", ".workerList small", ".pageHeader h1"]) assert.match(rule(selector), /overflow-wrap:anywhere/u, `${selector} wraps so the whole value shows`);
+  assert.match(rule(".pageHeader h1"), /font-size:var\(--wx-font-size-6\)/u, "the page heading uses the page-heading size");
   assert.ok(rules.filter((entry) => entry.selectors.some((selector) => /\bh[1-3]$/u.test(selector))).every((entry) => !/font-size:var\(--wx-font-size-[7-9]\)/u.test(entry.body)), "no heading exceeds the page-heading size");
-  const reset = css.match(/\[lang="ar"\] :is\(([^)]*)\)\{letter-spacing:normal\}/u);
-  assert.ok(reset, "Arabic has one letter-spacing reset");
-  const resetSelectors = reset[1].split(",");
-  for (const { selectors, body } of rules) {
-    if (!/letter-spacing:(?!normal)/u.test(body)) continue;
-    for (const selector of selectors) assert.ok(resetSelectors.includes(selector), `${selector} is tracked, so Arabic resets it`);
-  }
+  assert.doesNotMatch(css, /letter-spacing:(?!normal)/u, "nothing is tracked, so Arabic needs no reset");
 });
 
 test("fixed-height selects zero block padding, circular marks stay non-shrinking, GroupInvite keeps desktop sizing and aria-disabled styling, and radius tokens stay defined (issue 214)", async () => {
@@ -703,7 +832,6 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
 
   const fixedHeightSelects = [
     ["app/globals.css", ".modal select"],
-    ["app/globals.css", ".settings-form>fieldset>label>select:not([multiple]):not([size])"],
     ["app/globals.css", ".meta-group-form select"],
     ["app/globals.css", ".group-config-grid select"],
     ["app/globals.css", ".review-reprocess-form select"],
@@ -716,7 +844,6 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     ["app/globals.css", ".privacy-dialog-fields select"],
     ["app/globals.css", ".data-credential-form select"],
     ["app/GroupInbox.css", ".wx-group-modal select"],
-    ["app/TicketInbox.css", ".wx-ticket-create select"],
     ["app/MetaCostUsage.module.css", ".fieldset select"],
     ["app/platform/PlatformConsole.module.css", ".dialog .formGrid select"],
   ];
@@ -727,18 +854,14 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     );
   }
 
+  const newConversation = await read("app/conversation/NewConversation.module.css");
+  assert.match(newConversation, /\.field :is\(input, select\) \{\s*block-size: var\(--wx-control-height-touch\);\s*padding-block: 0;/u, "new conversation selects zero padding-block so Arabic text is not clipped");
+
   const circularMarks = [
-    ["app/globals.css", ".pulse"],
     ["app/globals.css", ".settings-load-error>span"],
-    ["app/globals.css", ".rule-test-required>span"],
     ["app/globals.css", ".rule-readiness>span"],
-    ["app/globals.css", ".environment i"],
-    ["app/globals.css", ".dot-violet"],
     ["app/globals.css", ".status i"],
-    ["app/platform/PlatformConsole.module.css", ".scopeDot"],
-    ["app/platform/PlatformConsole.module.css", ".liveDot"],
-    ["app/platform/PlatformConsole.module.css", ".status i"],
-    ["app/CaseLifecycle.module.css", ".state i"],
+    ["app/platform/PlatformConsole.module.css", ".steps li>i"],
     ["app/design-system/primitives.css", ".wx-spinner"],
     ["app/design-system/primitives.css", ".wx-status::before"],
     ["app/design-system/primitives.css", ".wx-state-icon"],
@@ -771,7 +894,7 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     'app/design-system/primitives.css styles .wx-button[aria-disabled="true"] to match disabled buttons',
   );
 
-  for (const file of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const file of await appEntries()) {
     const path = `app/${file.replaceAll("\\", "/")}`;
     if (!path.endsWith(".css") || path === "app/design-system/tokens.css") continue;
     const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
@@ -826,19 +949,67 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(forcedGlobals, /\.switch:focus-visible,\s*\.workspace-select summary:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight[;}]/u);
   assert.match(metaSignup, /@media \(forced-colors: active\)\s*\{\s*\.choice input\[type="radio"\]\s*\{\s*appearance:\s*auto;\s*\}\s*\}/u);
 
-  // #1255: WCAG 2.5.8 >= 24x24 px desktop target floor (and coarse-pointer 44 px rules) for disclosures, modal close buttons, and topbar breadcrumb.
+  // #1255: WCAG 2.5.8 >= 24x24 px desktop target floor (and coarse-pointer 44 px rules) for disclosures and modal close buttons.
   assert.match(primitives, /:where\(summary\)\s*\{\s*min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*\}/u);
   assert.match(globals, /\.routing-raw summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
-  assert.match(globals, /\.bot-conversation-list summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
+  // A bot conversation row opens from one 44 px button instead of a disclosure.
+  assert.match(await read("app/bots/bots.module.css"), /\.open \{[^}]*inline-size: var\(--wx-control-height-touch\);\s*block-size: var\(--wx-control-height-touch\);/u);
   assert.match(globals, /\.modal-head>button\{min-inline-size:24px;min-block-size:24px;flex:0 0 auto;/u);
   assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
-  assert.match(globals, /\.breadcrumb\s*\{min-inline-size:24px;\s*min-block-size:24px[;}]/u);
   assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}/u);
   // #1488: every button and disclosure, not a list of classes, is at least 44 px wide on coarse pointers.
   assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}:is\(button:not\(\.switch\),summary,[^}]*\)\{min-inline-size:44px\}/u);
-  assert.match(globals, /@media\(min-width:761px\) and \(max-width:1000px\) and \(any-pointer:coarse\)\{\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin\{position:relative;min-inline-size:0\}\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin::after\{content:"";position:absolute;inset:50% auto auto 50%;width:44px;height:44px;translate:-50% -50%\}\}/u, "the 28 px rail pin keeps a centred 44 x 44 hit area on coarse pointers");
-  assert.match(globals, /@media\(any-pointer:coarse\)\s*\{\.breadcrumb\s*\{min-inline-size:\s*44px\}\}/u);
+  const shell = await read("app/Shell.module.css");
+  assert.match(shell, /\.tools > button,\s*\.tools :global\(\.notification\) \{[^}]*inline-size:\s*2\.75rem;\s*block-size:\s*2\.75rem;/u, "search, notifications and account are 44 x 44");
+  assert.match(shell, /\.placeIcon \{[^}]*inline-size:\s*2\.75rem;\s*block-size:\s*var\(--wx-control-height\)/u);
   assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto[;}]/u);
+});
+
+// #1497: a link styled as a button gets the same target as a button. It lays out as a box, so its minimum sizes apply in a
+// block flow, and plain `.button` is in the coarse-pointer 44 px height list alongside `button`.
+test("link buttons lay out as boxes and keep the coarse-pointer 44 px height", async () => {
+  const [globals, primitives] = await Promise.all([read("app/globals.css"), read("app/design-system/primitives.css")]);
+  const coarseHeight = globals.match(/@media\(any-pointer:coarse\)\{:is\((button:not\(\.switch\),[^{]*)\)\{min-block-size:44px\}/u);
+  assert.ok(coarseHeight, "globals.css keeps the shared coarse-pointer 44 px height rule");
+  assert.match(coarseHeight[1], /(?:^|,)\.button(?:,|$)/u, "plain .button, not only .button.small, gets the 44 px touch height");
+  assert.match(globals, /:where\(a\.button\)\{display:inline-flex;align-items:center;justify-content:center\}/u);
+  assert.match(primitives, /\.wx-button\s*\{\s*display:\s*inline-flex;/u);
+  assert.match(primitives, /@media \(any-pointer: coarse\)\s*\{\s*\.wx-button\s*\{\s*min-block-size:\s*44px;\s*\}\s*\}/u);
+});
+
+// #1497: pages outside the app shells follow the stored or system theme through BoundaryThemeScope. Only public pages
+// (invitations and the privacy deletion status) keep a fixed light theme.
+test("no page outside the public site hard-codes its theme", async () => {
+  const publicLightPages = new Set(["app/invitations/InvitationShell.tsx", "app/privacy/meta-deletion/MetaDeletionStatus.tsx"]);
+  const sources = (await appEntries())
+    .filter((path) => /\.tsx$/u.test(path) && !/\.stories\.tsx$/u.test(path))
+    .map((path) => `app/${path.replaceAll("\\", "/")}`);
+  const fixed = [];
+  for (const path of sources) {
+    const source = await readFile(new URL(path, root), "utf8");
+    for (const match of source.matchAll(/className=\{?["`][^"`]*\btheme-(?:dark|light)\b[^"`]*["`]/gu)) fixed.push(`${path}: ${match[0]}`);
+  }
+  assert.deepEqual(fixed.filter((entry) => !publicLightPages.has(entry.split(":")[0])), []);
+  assert.equal(fixed.length, publicLightPages.size, "each public light page keeps its one fixed theme");
+
+  const [accessDenied, application, notFound] = await Promise.all(["app/app/page.tsx", "app/WasalXApp.tsx", "app/not-found.tsx"].map((path) => readFile(new URL(path, root), "utf8")));
+  // The access-denied and role-unavailable pages share the session-expired page's markup, whose sign-in link the
+  // application journeys measure on a touch phone (tests/e2e/slice-three-access.fixture.ts).
+  for (const [name, source] of [["access denied", accessDenied], ["role unavailable", application]]) {
+    assert.match(source, /<BoundaryThemeScope className="portal-session-expired" lang=\{locale\} dir=\{[^}]+\}>\s*<section role="alert"[^>]*>[\s\S]*?<a className="button primary" href="\/auth\/login\?prompt=login&return_to=\/app">/u, name);
+  }
+  assert.match(application, /<main className=\{`portal-session-expired theme-\$\{theme\}`\}[^>]*>\s*<section[^>]*>[\s\S]*?<a className="button primary" href=/u);
+  assert.match(notFound, /<BoundaryThemeScope\s+className=\{`wx-design-system \$\{styles\.page\}`\}\s*>/u);
+
+  // The server and the client take the scope's surface from the same request path, so its first paint is the theme that
+  // hydration keeps; no caller can name a surface that differs from its route. The public surface stays light, like the public site.
+  const boundary = await readFile(new URL("app/boundary-router.ts", root), "utf8");
+  assert.match(boundary, /useBoundaryPreferences\(\s*recoverySurface\(usePathname\(\)\),?\s*\)/u);
+  assert.match(boundary, /className: `theme-\$\{surface === "public" \? "light" : theme\} \$\{className\}`/u);
+  for (const path of sources) {
+    const source = await readFile(new URL(path, root), "utf8");
+    assert.doesNotMatch(source, /<BoundaryThemeScope\b[^>]*\bsurface=/u, `${path}: BoundaryThemeScope takes its surface from the path`);
+  }
 });
 
 test("active tabs, navigation items and selected controls remain distinguishable with distinct focus rings in forced colors (issue 214)", async () => {
@@ -846,7 +1017,7 @@ test("active tabs, navigation items and selected controls remain distinguishable
     "app/globals.css",
     "app/platform/PlatformConsole.module.css",
     "app/GroupInbox.css",
-    "app/SupportTeams.module.css",
+    "app/teams/AdminPages.module.css",
     "app/marketing.css",
   ].map(read));
 
@@ -857,15 +1028,11 @@ test("active tabs, navigation items and selected controls remain distinguishable
   };
 
   const forcedGlobals = forcedBlock(globals, "app/globals.css");
-  assert.match(forcedGlobals, /\.tabs button,\s*\.settings-nav:not\(\.settings-skeleton-nav\) button\s*\{border-block-end-color:\s*transparent;\s*padding-inline:\s*var\(--wx-space-2\)\}/u);
+  assert.match(forcedGlobals, /\.tabs button\s*\{border-block-end-color:\s*transparent;\s*padding-inline:\s*var\(--wx-space-2\)\}/u);
   const activeRule = forcedGlobals.match(/([^{}]+)\{forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u)?.[1] ?? "";
   for (const selector of [
     '.tabs button:is(.active,[aria-selected="true"],[aria-pressed="true"])',
-    '.sidebar nav :is(button,a):is(.active,[aria-current="page"])',
-    '.settings-nav:not(.settings-skeleton-nav) button:is(.active,[aria-selected="true"])',
-    '.delivery-workspace-switch button:is(.active,[aria-pressed="true"])',
     '.connection-detail-auth-methods .button[aria-pressed="true"]',
-    '.sidebar-pin[aria-pressed="true"]',
     '.workspace-options button[aria-current="true"]',
     '.routing-combobox-options>button[aria-selected="true"]',
     '.bot-version-list>div:last-child>button:is(.selected,[aria-pressed="true"])',
@@ -873,23 +1040,26 @@ test("active tabs, navigation items and selected controls remain distinguishable
     assert.ok(activeRule.includes(selector), `app/globals.css forced-colors active rule includes ${selector}`);
   }
   assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\)\s*\{border-block-end:\s*2px solid Highlight\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) \.nav-icon[^{]*\{color:\s*HighlightText\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) em[^{]*\{border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);
   assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\):focus-visible[^{]*\{outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\):focus-visible[^{]*\{outline:\s*2px solid Highlight;\s*outline-offset:\s*2px\}/u);
+
+  const forcedShell = forcedBlock(await read("app/Shell.module.css"), "app/Shell.module.css");
+  assert.match(forcedShell, /\.places a\[aria-current="page"\],\s*\.tabs a\[aria-current="page"\],\s*\.settingsLinks a\[aria-current="page"\]\s*\{\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*forced-color-adjust:\s*none;/u);
+  assert.match(forcedShell, /\.places a\[aria-current="page"\] em\s*\{\s*border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText;/u);
+  assert.match(forcedShell, /\.places a\[aria-current="page"\]:focus-visible,\s*\.tabs a\[aria-current="page"\]:focus-visible,\s*\.settingsLinks a\[aria-current="page"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;/u);
 
   const forcedPlatform = forcedBlock(platformConsole, "app/platform/PlatformConsole.module.css");
   assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]\s*\{forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);
   assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]:focus-visible\s*\{outline:\s*2px solid Highlight;\s*outline-offset:\s*2px\}/u);
 
   const forcedGroupInbox = forcedBlock(groupInbox, "app/GroupInbox.css");
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\] span\s*\{\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-mentions li\[aria-selected="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-mentions li\[aria-selected="true"\] small\s*\{\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-messages > li\[data-source-target="true"\]\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
 
-  const forcedSupportTeams = forcedBlock(supportTeams, "app/SupportTeams.module.css");
-  assert.match(forcedSupportTeams, /\.list button\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border-color:\s*Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedSupportTeams, /\.list button\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+  const forcedSupportTeams = forcedBlock(supportTeams, "app/teams/AdminPages.module.css");
+  assert.match(forcedSupportTeams, /\.switch\[aria-checked="true"\] > span\s*\{\s*forced-color-adjust:\s*none;\s*background:\s*Highlight;\s*\}/u);
+  assert.match(forcedSupportTeams, /\.switch\[aria-checked="true"\] > span::before\s*\{\s*background:\s*HighlightText;\s*\}/u);
+  assert.match(supportTeams, /\.name:focus-visible::after\s*\{[^}]*outline:\s*2px solid var\(--accent\);/u);
 
   const forcedMarketing = forcedBlock(marketing, "app/marketing.css");
   assert.match(forcedMarketing, /\.inbox-row\[aria-pressed="true"\]\s*\{border-color:\s*Highlight\}/u);
@@ -984,11 +1154,11 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   assert.doesNotMatch(metaRoutingCss, /\.section button\s*\{/u, "MetaRouting.module.css excludes .modal-head > button by scoping action buttons to :global(.button)");
 
   // M4: Localized Arabic digits via formatNumber.
-  assert.match(enTenant, /"tenant\.setup\.eyebrow": "CONNECTION SETUP · \{step\}\/\{total\}"/u);
-  assert.match(arTenant, /"tenant\.setup\.eyebrow": "إعداد الاتصال · \{step\}\/\{total\}"/u);
+  assert.match(enTenant, /"tenant\.setup\.eyebrow": "Step \{step\} of \{total\}"/u);
+  assert.match(arTenant, /"tenant\.setup\.eyebrow": "الخطوة \{step\} من \{total\}"/u);
   assert.match(
-    connectionDetail,
-    /t\("tenant\.setup\.eyebrow",\s*\{\s*step:\s*formatNumber\(Math\.min\(step,\s*3\),\s*locale\),\s*total:\s*formatNumber\(3,\s*locale\)\s*\}\)/u,
+    await read("app/ConnectNumber.tsx"),
+    /t\("tenant\.setup\.eyebrow",\s*\{\s*step:\s*formatNumber\(step,\s*locale\),\s*total:\s*formatNumber\(3,\s*locale\),?\s*\}\)/u,
   );
   assert.match(metaPayment, /formatNumber\(index\s*\+\s*1,\s*locale\)/u);
   assert.match(metaPayment, /formatNumber\(tariff\.minorUnits,\s*locale\)/u);
@@ -1013,15 +1183,15 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   assert.match(connectionDetail, /<input[^>]*ref=\{disconnectInput\}[^>]*dir="ltr"/u);
   assert.doesNotMatch(metaCostUsage, /<bdi\s+dir="ltr"\s*>[^<]*t\(\s*"cost\.(?:partialPeriod|pending)"\s*,?\s*\)/u);
   assert.doesNotMatch(metaCostStatements, /<bdi\s+dir="ltr"\s*>[^<]*t\(\s*"cost\.pending"\s*,?\s*\)/u);
-  assert.match(metaCostUsage, /item\.amount\s*===\s*null\s*\?\s*t\(\s*"cost\.partialPeriod"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
-  assert.match(metaCostUsage, /row\.amount\s*===\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
-  assert.match(metaCostStatements, /currentDetail\.estimatedAmount\s*==\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
-  assert.match(metaCostStatements, /currentDetail\.difference\s*===\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostUsage, /item\.amount\s*===\s*null\s*\?\s*\(?\s*t\(\s*"cost\.partialPeriod"\s*,?\s*\)\s*\)?\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostUsage, /row\.amount\s*===\s*null\s*\?\s*\(?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*\)?\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostStatements, /currentDetail\.estimatedAmount\s*==\s*null\s*\?\s*\(?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*\)?\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostStatements, /currentDetail\.difference\s*===\s*null\s*\?\s*\(?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*\)?\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
 
   // L1: Disclosure aria-expanded, decorative glyphs aria-hidden, PIN aria-invalid, and explicit button types.
   assert.match(connectionDetail, /<button[^>]*type="button"[^>]*className="text-button connection-detail-advanced-toggle"[^>]*aria-expanded=\{advancedPasskeyOpen\}/su);
   assert.doesNotMatch(connectionDetail, /<span(?![^>]*aria-hidden="true")[^>]*>\s*[!✓]\s*<\/span>/u, "ConnectionDetail decorative alert/status glyphs must set aria-hidden=\"true\"");
-  assert.match(connectionsView, /<span\s+className="provider-logo"\s+aria-hidden="true"\s*>/u);
+  assert.match(connectionsView, /<IconTile\s+filled\s+hue=\{HUES\[state\.tone\]\}\s+icon="phone"\s*\/>/u, "the number tile is the shared decorative tile, hidden from assistive technology");
   assert.match(metaSignup, /id="meta-signup-registration-pin"[^>]*aria-invalid=\{\(Boolean\(pin\) && !pinValid\) \|\| undefined\}/su);
   const readTagEnd = (source, start) => {
     let depth = 0, quote = "";
@@ -1034,6 +1204,9 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   };
   for (const [name, source] of [
     ["app/ConnectionDetail.tsx", connectionDetail],
+    ["app/ConnectNumber.tsx", await read("app/ConnectNumber.tsx")],
+    ["app/ConnectPhone.tsx", await read("app/ConnectPhone.tsx")],
+    ["app/Connections.tsx", connectionsView],
     ["app/MetaLegacyMigration.tsx", metaLegacy],
     ["app/MetaTemplatePreparation.tsx", metaTemplate],
     ["app/MetaSignup.tsx", metaSignup],
@@ -1052,7 +1225,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
 });
 
 test("every app stylesheet uses logical directional properties, never physical left/right", async () => {
-  const files = (await readdir(new URL("app/", root), { recursive: true }))
+  const files = (await appEntries())
     .map((file) => `app/${file.replaceAll("\\", "/")}`)
     .filter((path) => path.endsWith(".css"))
     .sort();
@@ -1100,17 +1273,13 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   assert.match(cardRows[0].body, /(?:^|;)align-items:start(?:;|$)/u, "stacked-table cards align their cells to the top of each row");
   // Each listed table: its component, the class on its <table> and the stylesheet that places its cells on the card.
   for (const [file, name, sheet] of [
-    ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
+    ["app/DeliveryTable.tsx", "delivery-table", "app/globals.css"],
     ["app/Groups.tsx", "group-table", "app/globals.css"],
-    ["app/Connections.tsx", "connection-table", "app/globals.css"],
-    ["app/TeamAccess.tsx", "team-members-table", "app/globals.css"],
-    ["app/TeamAccess.tsx", "support-requests-table", "app/globals.css"],
-    ["app/ClientRouting.tsx", "routing-table", "app/globals.css"],
+    ["app/TeamAccess.tsx", "team-members-table", "app/TeamAccess.css"],
+    ["app/customers/CustomerList.tsx", "routing-table", "app/globals.css"],
     ["app/MetaCostUsage.tsx", "usageTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],
-    ["app/TenantSettings.tsx", "privacy-holds-table", "app/globals.css"],
-    ["app/TenantSettings.tsx", "privacy-requests-table", "app/globals.css"],
     ["app/Deliveries.tsx", "review-table", "app/globals.css"],
   ]) {
     const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
@@ -1153,15 +1322,15 @@ test("every native date or time field in app/ shows its value once in the page l
   assert.doesNotMatch(component, /\{children\}/u, "the label holds nothing but the label text and the input");
   const globals = await read("app/globals.css");
   assert.match(globals, /^\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}$/mu, "the wrapper stacks the label and its value line");
-  assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\);/mu, "the value line is muted 12 px help text");
-  assert.match(globals, /^\.native-date-help\{color:var\(--wx-color-text-subtle\);font-size:var\(--wx-font-size-1\);/mu, "the help text is subtle 12 px text");
+  assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-2\);/mu, "the value line is muted 13 px help text");
+  assert.match(globals, /^\.native-date-help\{color:var\(--wx-color-text-subtle\);font-size:var\(--wx-font-size-2\);/mu, "the help text is subtle 13 px text");
   assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it.*`help`.*its error, then its help text, then the value line.*help text first, then the line/u, "DESIGN.md Inputs states the rule");
 
   // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
   const nativeTypes = new Set(["date", "datetime-local", "time"]);
   const violations = [];
   const users = new Set();
-  const files = (await readdir(new URL("app/", root), { recursive: true })).filter((path) => path.endsWith(".tsx"));
+  const files = (await appEntries()).filter((path) => path.endsWith(".tsx"));
   assert.ok(files.length > 50, "scans every app/ component");
   for (const path of files) {
     const source = await readFile(new URL(`app/${path}`, root), "utf8");
@@ -1183,7 +1352,7 @@ test("every native date or time field in app/ shows its value once in the page l
     visit(file);
   }
   assert.deepEqual(violations, [], "a native date or time field uses NativeDateField so its value shows in the page locale");
-  for (const site of ["app/MetaCostUsage.tsx", "app/Audit.tsx", "app/TenantSettings.tsx", "app/platform/PlatformConsole.tsx"]) {
+  for (const site of ["app/MetaCostUsage.tsx", "app/Audit.tsx", "app/settings/Privacy.tsx", "app/platform/PlatformConsole.tsx"]) {
     assert.ok(users.has(site), `${site} uses NativeDateField`);
   }
 });

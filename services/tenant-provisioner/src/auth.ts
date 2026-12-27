@@ -1,3 +1,4 @@
+import { isWorkspaceSize } from "@wasalx/core/workspace-sizes";
 import { jwtVerify, type JWTPayload } from "jose";
 import { createHash } from "node:crypto";
 import {
@@ -100,7 +101,8 @@ export function parseRequest(value: unknown): TenantProvisioningRequest {
   if (
     record.action !== "PROVISION" &&
     record.action !== "SUSPEND" &&
-    record.action !== "RESUME"
+    record.action !== "RESUME" &&
+    record.action !== "REMOVE"
   ) invalid();
   const action = record.action;
   const fencingToken = positiveInteger(record.fencingToken);
@@ -118,10 +120,14 @@ export function parseRequest(value: unknown): TenantProvisioningRequest {
   } else if (record.step !== undefined || completedSteps.length !== provisioningSteps.length) {
     throw new ProvisionerError(
       409,
-      action === "SUSPEND" ? "SUSPENSION_STATE_INVALID" : "RESUMPTION_STATE_INVALID",
+      action === "SUSPEND"
+        ? "SUSPENSION_STATE_INVALID"
+        : action === "REMOVE" ? "REMOVAL_STATE_INVALID" : "RESUMPTION_STATE_INVALID",
       action === "SUSPEND"
         ? "Only a completely provisioned workspace can be suspended."
-        : "Only a completely provisioned workspace can be resumed.",
+        : action === "REMOVE"
+          ? "Only a completely provisioned workspace can be removed."
+          : "Only a completely provisioned workspace can be resumed.",
     );
   }
   if (action === "RESUME") {
@@ -133,7 +139,7 @@ export function parseRequest(value: unknown): TenantProvisioningRequest {
       ? `provision:${tenantId}:${operationId}:${step}`
       : action === "RESUME"
         ? `resume:${tenantId}:${operationId}:${resumePhase!.toLowerCase()}`
-        : `suspend:${tenantId}:${operationId}`;
+        : `${action.toLowerCase()}:${tenantId}:${operationId}`;
   if (record.idempotencyKey !== expectedIdempotency) {
     throw new ProvisionerError(409, "IDEMPOTENCY_INVALID", "The provisioning idempotency key is invalid.");
   }
@@ -171,7 +177,8 @@ function parseSpec(value: unknown): TenantProvisioningSpec {
   const displayName = boundedText(owner.displayName, 1, 120);
   const region = stringValue(deployment.region);
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(region)) invalid();
-  if (!new Set(["small", "medium", "large"]).has(String(deployment.resourceProfile))) invalid();
+  const resourceProfile = deployment.resourceProfile;
+  if (!isWorkspaceSize(resourceProfile)) return invalid();
   const zammadVersion = stringValue(deployment.zammadVersion);
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(zammadVersion)) invalid();
   const packageVersion = stringValue(release.packageVersion);
@@ -187,7 +194,7 @@ function parseSpec(value: unknown): TenantProvisioningSpec {
     owner: { oidcSubject, email, displayName },
     deployment: {
       region,
-      resourceProfile: deployment.resourceProfile as "small" | "medium" | "large",
+      resourceProfile,
       zammadVersion,
       release: { packageVersion, packageSha256, images: releaseImages },
     },

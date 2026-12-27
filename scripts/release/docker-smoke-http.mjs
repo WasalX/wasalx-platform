@@ -28,8 +28,8 @@ export async function checkSmokeHttp(service, request = fetch, hosted = false) {
   }
   if (
     !appResponse.ok ||
-    !appBody.includes("<title>Operational overview · WasalX</title>") ||
-    !appBody.includes("Operational overview")
+    !appBody.includes("<title>Home · WasalX</title>") ||
+    !appBody.includes('id="primary-navigation"')
   ) {
     throw new Error("Portal application shell did not render");
   }

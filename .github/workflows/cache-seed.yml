@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-cache-seed-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: wasalx-run-cache-seed-run-${{ github.run_id }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -29,7 +29,7 @@ jobs:
   seed-selection:
     if: github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 3
     outputs:
       seed-caches: ${{ steps.select.outputs.seed-caches }}
       seed-zammad-cache: ${{ steps.select.outputs.seed-zammad-cache }}
@@ -52,6 +52,8 @@ jobs:
             .rubocop.yml
             .github/run-source-style-shellcheck.sh
             .github/run-source-style-shfmt.sh
+            .github/run-source-style-freemarker.sh
+            .github/freemarker-tool.json
             eslint.config.*
             pnpm-lock.yaml
             pnpm-workspace.yaml
@@ -68,7 +70,6 @@ jobs:
             .github/workflows/cache-seed.yml
             .github/actions/ci-buildx/**
             .github/actions/ci-pnpm/**
-            .github/actions/ci-chromium/**
             .github/actions/zammad-compat-image/**
             scripts/validate-infra.sh
             scripts/release/fetch-verified-asset.sh
@@ -142,6 +143,7 @@ jobs:
       - name: Prepare pinned workflow lint tools
         env:
           DOWNLOAD_BUDGET: 30s
+          CLEAN_CORRUPT_RESTORE: "1"
         run: |
           prepare_workflow_tools() {
             local tools="$RUNNER_TEMP/workflow-tools"
@@ -177,7 +179,7 @@ jobs:
           path: &source-hook-cache-path |
             ~/.cache/pre-commit
             .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
       - name: Install source hook environments
         if: steps.source-hooks-cache.outputs.cache-hit != 'true'
         env:
@@ -186,7 +188,7 @@ jobs:
       - name: Prepare pinned source-hook tools
         run: |
           pins=$(ruby -ryaml -e '
-            hooks = YAML.safe_load_file(".pre-commit-config.yaml").fetch("repos").flat_map { |repo| repo.fetch("hooks") }
+            hooks = YAML.safe_load_file(".pre-commit-config.yaml", aliases: true).fetch("repos").flat_map { |repo| repo.fetch("hooks") }
             java = hooks.select { |hook| hook.fetch("entry", nil) == "bash .github/run-source-style-java.sh" }
             abort "Missing Java source-hook pins" if java.empty?
             java.each { |hook| puts hook.fetch("args").first(2).join("\t") }
@@ -196,6 +198,7 @@ jobs:
           done <<< "$pins"
           bash .github/run-source-style-shellcheck.sh --prefetch
           bash .github/run-source-style-shfmt.sh --prefetch
+          bash .github/run-source-style-freemarker.sh --prefetch
       - name: Save source hook environments
         if: steps.source-hooks-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -239,7 +242,7 @@ jobs:
     needs: seed-selection
     if: needs.seed-selection.outputs.seed-zammad-cache == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -267,10 +270,6 @@ jobs:
       - uses: ./.github/actions/ci-pnpm
         with:
           seed-dependencies: "true"
-      - uses: ./.github/actions/ci-chromium
-        with:
-          variant: shell
-          seed: "true"
       - name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
       - uses: ./.github/actions/zammad-compat-image

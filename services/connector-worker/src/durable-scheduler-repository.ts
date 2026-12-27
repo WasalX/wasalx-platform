@@ -23,6 +23,8 @@ export class DurableSchedulerRepository implements DurableSchedulerStore {
     const scanned=await this.pool.query<{page:unknown}>("SELECT app.scan_meta_direct_transition_work($1,$2) AS page",[Math.min(limit,32),this.metaCursor]);
     const page=parseScan(scanned.rows[0]?.page);
     const work:DueTenantWork[]=result.rows.map(row=>({tenantId:row.tenant_id,workType:workType(row.work_type)}));
+    const webhooks=await this.pool.query<{tenant_id:string}>("SELECT tenant_id FROM app.list_due_webhook_tenants($1)",[limit]);
+    work.push(...webhooks.rows.map(row=>({tenantId:row.tenant_id,workType:"webhook" as const})));
     for(const ready of page.ready){
       let item=work.find(value=>value.tenantId===ready.tenantId&&value.workType==="delivery");
       if(!item){item={tenantId:ready.tenantId,workType:"delivery"};work.push(item);}

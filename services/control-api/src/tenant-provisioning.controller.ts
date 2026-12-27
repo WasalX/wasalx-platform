@@ -1,3 +1,4 @@
+import { isWorkspaceSize, workspaceSizes } from "@wasalx/core/workspace-sizes";
 import {
   BadRequestException,
   Body,
@@ -14,6 +15,7 @@ import {
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import { TenantProvisioningService } from "./tenant-provisioning.service.js";
@@ -30,6 +32,7 @@ export class TenantProvisioningController {
   constructor(private readonly provisioning: TenantProvisioningService) {}
 
   @Post()
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   create(
     @Req() request: PlatformOperatorRequest,
@@ -41,6 +44,11 @@ export class TenantProvisioningController {
       operator: request.platformOperator,
       requestId: String(request.id),
     });
+  }
+
+  @Get("deployment-options")
+  deploymentOptions() {
+    return this.provisioning.deploymentOptions();
   }
 
   @Get(":tenantId/provisioning")
@@ -56,6 +64,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/provisioning/retry")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   retry(
     @Req() request: PlatformOperatorRequest,
@@ -69,7 +78,35 @@ export class TenantProvisioningController {
     });
   }
 
+  @Get(":tenantId/owner-invitation")
+  ownerInvitation(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+  ) {
+    return this.provisioning.ownerInvitation(
+      requireUuid(tenantId),
+      request.platformOperator,
+      String(request.id),
+    );
+  }
+
+  @Post(":tenantId/owner-invitation/resend")
+  @RequiresPlatform("workspaces:manage")
+  @HttpCode(HttpStatus.ACCEPTED)
+  resendOwnerInvitation(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
+  ) {
+    return this.provisioning.resendOwnerInvitation(requireUuid(tenantId), {
+      idempotencyKey: requireIdempotencyKey(idempotencyKey),
+      operator: request.platformOperator,
+      requestId: String(request.id),
+    });
+  }
+
   @Post(":tenantId/suspend")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   suspend(
     @Req() request: PlatformOperatorRequest,
@@ -86,6 +123,7 @@ export class TenantProvisioningController {
   }
 
   @Post(":tenantId/resume")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(HttpStatus.ACCEPTED)
   resume(
     @Req() request: PlatformOperatorRequest,
@@ -116,7 +154,9 @@ export function parseSpec(body: unknown): TenantProvisioningCreateSpec {
   if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3_650) {
     throw new BadRequestException("Retention days must be between 1 and 3650");
   }
-  const oidcSubject = requiredString(body.owner.oidcSubject, "Owner OIDC subject", 255);
+  const oidcSubject = body.owner.oidcSubject === undefined
+    ? undefined
+    : requiredString(body.owner.oidcSubject, "Owner OIDC subject", 255);
   const email = requiredString(body.owner.email, "Owner email", 320).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
     throw new BadRequestException("Owner email is invalid");
@@ -127,8 +167,8 @@ export function parseSpec(body: unknown): TenantProvisioningCreateSpec {
     throw new BadRequestException("Deployment region must be DNS-label safe");
   }
   const resourceProfile = body.deployment.resourceProfile;
-  if (!isResourceProfile(resourceProfile)) {
-    throw new BadRequestException("Resource profile must be small, medium, or large");
+  if (!isWorkspaceSize(resourceProfile)) {
+    throw new BadRequestException(`Resource profile must be one of: ${workspaceSizes.join(", ")}`);
   }
   const zammadVersion = requiredString(
     body.deployment.zammadVersion,
@@ -140,7 +180,7 @@ export function parseSpec(body: unknown): TenantProvisioningCreateSpec {
   }
   return {
     tenant: { name, slug, retentionDays },
-    owner: { oidcSubject, email, displayName },
+    owner: { ...(oidcSubject ? { oidcSubject } : {}), email, displayName },
     deployment: {
       region,
       resourceProfile,
@@ -200,12 +240,6 @@ function requiredString(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function isResourceProfile(
-  value: unknown,
-): value is "small" | "medium" | "large" {
-  return value === "small" || value === "medium" || value === "large";
 }
 
 function hasControlCharacters(value: string) {

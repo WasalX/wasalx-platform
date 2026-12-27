@@ -1,4 +1,6 @@
+import { matchesAuditFilter, type AuditFilter, type AuditPerson } from "./audit-filter.ts";
 import type { TriggerRule } from "./domain";
+import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import type { BotConversationPageQuery } from "./bot-conversations";
 import { portalDataBackend, sitesPrivateDemoError } from "./backend";
 import { fixtureListPage, type ListQuery } from "./list-page.ts";
@@ -144,25 +146,25 @@ async function initialize() {
 
     const now = new Date().toISOString();
     await db.batch([
-      db.prepare("INSERT INTO tenants (id,name,slug,plan,accent,created_at) VALUES (?,?,?,?,?,?)").bind(TENANT_ID,"Northstar Logistics","northstar","Pilot","#5B5BD6",now),
+      db.prepare("INSERT INTO tenants (id,name,slug,plan,accent,created_at) VALUES (?,?,?,?,?,?)").bind(TENANT_ID,"Northstar Services","northstar","Pilot","#5B5BD6",now),
       db.prepare("INSERT INTO connections (id,tenant_id,name,phone,provider,engine,state,group_count,last_event_at,action_reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind("12000000-0000-4000-8000-000000000001",TENANT_ID,"Operations line","12025550100","WAHA","GOWS","WORKING",4,new Date(Date.now()-120000).toISOString(),null,now),
       db.prepare("INSERT INTO connections (id,tenant_id,name,phone,provider,engine,state,group_count,last_event_at,action_reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind("12000000-0000-4000-8000-000000000002",TENANT_ID,"Returns desk","12025550101","WAHA","NOWEB","ACTION_REQUIRED",2,new Date(Date.now()-7200000).toISOString(),"Linked device authorization expired",now),
       ...[
-        ["grp_riyadh","12000000-0000-4000-8000-000000000001","Riyadh · Last mile","120363118@g.us","Riyadh Operations","Ten-digit shipment ID",1,38,4],
+        ["grp_riyadh","12000000-0000-4000-8000-000000000001","Riyadh · Field team","120363118@g.us","Riyadh Operations","Ten-digit reference",1,38,4],
         ["grp_jeddah","12000000-0000-4000-8000-000000000001","Jeddah · Escalations","120363204@g.us","Escalations","ABC reference",1,22,11],
-        ["grp_dammam","12000000-0000-4000-8000-000000000001","Dammam · Linehaul","120363338@g.us","Linehaul","Ten-digit shipment ID",1,17,26],
+        ["grp_dammam","12000000-0000-4000-8000-000000000001","Dammam · Visits","120363338@g.us","Visits","Ten-digit reference",1,17,26],
         ["grp_vip","12000000-0000-4000-8000-000000000001","VIP customers","120363401@g.us","Priority Support","VIP prefix",0,12,50],
         ["grp_returns","12000000-0000-4000-8000-000000000002","Returns approvals","120363512@g.us","Returns","ABC reference",1,29,121],
       ].map((g) => db.prepare("INSERT INTO whatsapp_groups (id,tenant_id,connection_id,name,external_group_id,zammad_group,rule_name,enabled,members,last_message_at) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(g[0],TENANT_ID,g[1],g[2],g[3],g[4],g[5],g[6],g[7],new Date(Date.now()-Number(g[8])*60000).toISOString())),
-      db.prepare("INSERT INTO trigger_rules (id,tenant_id,name,matcher_type,pattern,prefix,digit_length,priority,enabled,match_count,version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind("rule_digits",TENANT_ID,"Ten-digit shipment ID","exact_length","(?<!\\d)\\d{10}(?!\\d)",null,10,1,1,1842,3,now),
+      db.prepare("INSERT INTO trigger_rules (id,tenant_id,name,matcher_type,pattern,prefix,digit_length,priority,enabled,match_count,version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind("rule_digits",TENANT_ID,"Ten-digit reference","exact_length","(?<!\\d)\\d{10}(?!\\d)",null,10,1,1,1842,3,now),
       db.prepare("INSERT INTO trigger_rules (id,tenant_id,name,matcher_type,pattern,prefix,digit_length,priority,enabled,match_count,version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind("rule_abc",TENANT_ID,"ABC reference","prefix_length","\\bABC\\d{7}\\b","ABC",7,2,1,626,2,now),
       db.prepare("INSERT INTO trigger_rules (id,tenant_id,name,matcher_type,pattern,prefix,digit_length,priority,enabled,match_count,version,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind("rule_vip",TENANT_ID,"VIP prefix","starts_with","VIP-",null,null,3,0,51,1,now),
       ...[
-        ["16000000-0000-4000-8000-000000000001","#10382","Riyadh · Last mile","Driver has been reassigned. ETA 18 minutes.","DELIVERED","WAHA",1,null,2],
-        ["16000000-0000-4000-8000-000000000002","#10381","Jeddah · Escalations","We are checking the POD with the hub.","SENT","WAHA",1,null,6],
-        ["16000000-0000-4000-8000-000000000003","#10380","Returns approvals","Return approved. Please use label RT-2391.","FAILED_RETRYABLE","WAHA",2,"Session needs reauthorization",13],
-        ["16000000-0000-4000-8000-000000000004","#10377","Dammam · Linehaul","Linehaul departed at 14:20.","DELIVERED","WAHA",1,null,34],
-        ["16000000-0000-4000-8000-000000000005","#10375","Riyadh · Last mile","Case assigned to Ahmed from dispatch.","READ","WAHA",1,null,51],
+        ["16000000-0000-4000-8000-000000000001","#10382","Riyadh · Field team","A technician is on the way. About 18 minutes.","DELIVERED","WAHA",1,null,2],
+        ["16000000-0000-4000-8000-000000000002","#10381","Jeddah · Escalations","We are checking this with the team.","SENT","WAHA",1,null,6],
+        ["16000000-0000-4000-8000-000000000003","#10380","Returns approvals","Approved. Your reference is RT-2391.","FAILED_RETRYABLE","WAHA",2,"Session needs reauthorization",13],
+        ["16000000-0000-4000-8000-000000000004","#10377","Dammam · Visits","The team left at 14:20.","DELIVERED","WAHA",1,null,34],
+        ["16000000-0000-4000-8000-000000000005","#10375","Riyadh · Field team","Case assigned to Ahmed.","READ","WAHA",1,null,51],
       ].map((x) => { const t=new Date(Date.now()-Number(x[8])*60000).toISOString(); return db.prepare("INSERT INTO deliveries (id,tenant_id,ticket_number,group_name,excerpt,state,provider,attempts,error_message,created_at,updated_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind(x[0],TENANT_ID,x[1],x[2],x[3],x[4],x[5],x[6],x[7],t,t,`idem_${x[0]}`)}),
       ...[
         ["aud_1","Maya Al-Salem","connection.reauth_requested","Returns desk","Restarted secure authentication flow",4],
@@ -181,9 +183,9 @@ async function all<T>(sql: string, ...values: unknown[]): Promise<T[]> {
   return result.results ?? [];
 }
 
-export async function getDashboardData() {
-  if (fixtureMode) return (await fixture()).getDashboardData();
-  if (controlPlaneMode) return (await controlPlane()).getDashboardData();
+export async function getDashboardData(scope: DashboardScope = "full") {
+  if (fixtureMode) return scopeDashboard(await (await fixture()).getDashboardData(), scope);
+  if (controlPlaneMode) return (await controlPlane()).getDashboardData(scope);
   const [tenant, connections, groups, ruleRows, deliveries, audit] = await Promise.all([
     all<Record<string, unknown>>("SELECT * FROM tenants WHERE id = ?", TENANT_ID),
     all<Record<string, unknown>>("SELECT * FROM connections WHERE tenant_id = ? ORDER BY created_at", TENANT_ID),
@@ -200,7 +202,7 @@ export async function getDashboardData() {
     enabled: Boolean(row.enabled), matchCount: Number(row.match_count), version: Number(row.version),
   }));
 
-  return {
+  return scopeDashboard({
     tenant: { ...tenant[0], role: "tenant_owner", runtime: "D1", default_theme: "SYSTEM" },
     connections,
     groups,
@@ -211,13 +213,7 @@ export async function getDashboardData() {
       body_available: true,
     })),
     audit,
-  };
-}
-
-export async function restartConnection(id: string, actor: string, idempotencyKey?:string) {
-  if (fixtureMode) return (await fixture()).restartConnection(id,actor);
-  if (controlPlaneMode) return (await controlPlane()).restartConnection(id,actor,idempotencyKey);
-  throw sitesPrivateDemoError("Connection recovery");
+  }, scope);
 }
 
 export async function toggleGroup(id: string, enabled: boolean, actor: string, expectedRevision=0,idempotencyKey="") {
@@ -319,6 +315,11 @@ export async function updateGroupWorkspaceGroup(id:string,input:Record<string,un
   if(fixtureMode)return(await fixture()).updateGroupWorkspaceGroup(id,input,actor);
   if(controlPlaneMode)return(await controlPlane()).updateGroupWorkspaceGroup(id,input,idempotencyKey);
   throw sitesPrivateDemoError("Group history settings");
+}
+export async function updateGroupDetails(id:string,input:Record<string,unknown>,actor:string){
+  if(fixtureMode)return(await fixture()).updateGroupDetails(id,input,actor);
+  if(controlPlaneMode)return(await controlPlane()).updateGroupDetails(id,input);
+  throw sitesPrivateDemoError("Group details");
 }
 export async function grantGroupWorkspaceAccess(id:string,input:Record<string,unknown>,actor:string,idempotencyKey:string){
   if(fixtureMode)return(await fixture()).grantGroupWorkspaceAccess(id,input,actor);
@@ -452,7 +453,7 @@ export async function getRuleSetVersions(input:{before?:string;limit?:number;sta
   return[{id:"d1-active-projection",family_id:"d1-operational-references",name:"Operational references",version:Math.max(1,...data.rules.map(rule=>rule.version)),state:"ACTIVE",revision:1,rules:data.rules}];
 }
 
-export async function getTicketEventConfiguration(){if(controlPlaneMode)return(await controlPlane()).getTicketEventConfiguration();throw sitesPrivateDemoError("Ticket event configuration")}
+export async function getTicketEventConfiguration(){if(controlPlaneMode)return(await controlPlane()).getTicketEventConfiguration();if(fixtureMode)return{bindings:[],groups:[],members:[]};throw sitesPrivateDemoError("Ticket event configuration")}
 export async function bindTicketEvent(input:Record<string,unknown>,idempotencyKey:string){if(controlPlaneMode)return(await controlPlane()).bindTicketEvent(input,idempotencyKey);throw sitesPrivateDemoError("Ticket event configuration")}
 export async function getBotFlows(){if(fixtureMode)return(await fixture()).getBotFlows();if(controlPlaneMode)return(await controlPlane()).getBotFlows();throw sitesPrivateDemoError("Bot flow management")}
 export async function getBotFlowCatalog(query=""){if(controlPlaneMode)return(await controlPlane()).getBotFlowCatalog(query);if(fixtureMode){const rows=await(await fixture()).getBotFlows();return{items:rows.map(item=>{const row={...item};delete row.definition;return row}),next_cursor:null}}throw sitesPrivateDemoError("Bot flow management")}
@@ -481,6 +482,10 @@ export async function commandBotConversation(id:string,input:Record<string,unkno
 export async function getClientRouting(){if(fixtureMode)return(await fixture()).getClientRouting();if(controlPlaneMode)return(await controlPlane()).getClientRouting();throw sitesPrivateDemoError("Client routing")}
 export async function getClientRoutingCatalog(query=""){if(controlPlaneMode)return(await controlPlane()).getClientRoutingCatalog(query);if(fixtureMode){const rows=await(await fixture()).getClientRouting();return{items:rows.map(item=>{const row={...item};delete row.definition;return row}),next_cursor:null}}throw sitesPrivateDemoError("Client routing")}
 export async function getClientRoutingVersion(id:string){if(controlPlaneMode)return(await controlPlane()).getClientRoutingVersion(id);if(fixtureMode){const row=(await(await fixture()).getClientRouting()).find(item=>String(item.id)===id);if(row)return row;throw new Error("Client routing version was not found")}throw sitesPrivateDemoError("Client routing")}
+/** Only the live control API switches features; elsewhere every feature is there. */
+export async function getWorkspaceFeatures(): Promise<{ features: Record<string, boolean> }> {
+  return controlPlaneMode && !fixtureMode ? (await controlPlane()).getWorkspaceFeatures() : { features: {} };
+}
 export async function getClientRoutingCapabilities(){if(fixtureMode)return(await fixture()).getClientRoutingCapabilities();if(controlPlaneMode)return(await controlPlane()).getClientRoutingCapabilities();throw sitesPrivateDemoError("Client routing capabilities")}
 export async function getClientRoutingSources(){if(fixtureMode)return(await fixture()).getClientRoutingSources();if(controlPlaneMode)return(await controlPlane()).getClientRoutingSources();throw sitesPrivateDemoError("Client routing source status")}
 export async function getClientRoutingIntegrations(){if(fixtureMode)return(await fixture()).getClientRoutingIntegrations();if(controlPlaneMode)return(await controlPlane()).getClientRoutingIntegrations();throw sitesPrivateDemoError("Client routing integrations")}
@@ -538,10 +543,86 @@ export async function getWorkspaceSettings(){
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
 }
 
+export async function getWorkspaceLogo(){
+  if(fixtureMode)return(await fixture()).getWorkspaceLogo();
+  if(controlPlaneMode)return(await controlPlane()).getWorkspaceLogo();
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function saveWorkspaceLogo(image:unknown){
+  if(fixtureMode)return(await fixture()).saveWorkspaceLogo(image);
+  if(controlPlaneMode)return(await controlPlane()).saveWorkspaceLogo(image);
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function removeWorkspaceLogo(){
+  if(fixtureMode)return(await fixture()).removeWorkspaceLogo();
+  if(controlPlaneMode)return(await controlPlane()).removeWorkspaceLogo();
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
 export async function updateWorkspaceSettings(input:Record<string,unknown>,actor:string){
   if(fixtureMode)return(await fixture()).updateWorkspaceSettings(input,actor);
   if(controlPlaneMode)return(await controlPlane()).updateWorkspaceSettings(input);
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function companySignIn(change:import("./company-sign-in").CompanySignInChange){
+  if(fixtureMode)return(await fixture()).companySignIn(change);
+  if(controlPlaneMode)return(await controlPlane()).companySignIn(change);
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+/** Null where alerts are not stored: the preview workspace and the private demo. */
+export async function getNotifications(cursor:string|null){
+  return controlPlaneMode?(await controlPlane()).getNotifications(cursor):null;
+}
+
+export async function markNotificationsRead(input:Record<string,unknown>){
+  if(controlPlaneMode)return(await controlPlane()).markNotificationsRead(input);
+  throw Object.assign(new Error("Stored alerts require the managed service"),{status:503});
+}
+
+export async function getNotificationPreferences(){
+  return controlPlaneMode?(await controlPlane()).getNotificationPreferences():null;
+}
+
+export async function updateNotificationPreference(input:Record<string,unknown>){
+  if(controlPlaneMode)return(await controlPlane()).updateNotificationPreference(input);
+  throw Object.assign(new Error("Stored alerts require the managed service"),{status:503});
+}
+
+export async function getBillingOverview(){
+  if(fixtureMode)return(await import("./fixture-billing.ts")).fixtureBillingOverview();
+  if(controlPlaneMode)return(await controlPlane()).getBillingOverview();
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function getBillingInvoices(query: ListQuery){
+  if(fixtureMode)return fixtureListPage((await import("./fixture-billing.ts")).fixtureBillingInvoices(), query);
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoices(query);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function exportBillingInvoices(){
+  if(controlPlaneMode)return(await controlPlane()).exportBillingInvoices();
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function getBillingInvoicePdf(id:string,document:string){
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoicePdf(id,document);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function changeBilling(action:"plan"|"cancellation"|"profile",input:unknown){
+  if(controlPlaneMode)return(await controlPlane()).changeBilling(action,input);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function ownAccount(change:import("./own-account").OwnAccountChange){
+  if(fixtureMode)return(await fixture()).ownAccount(change);
+  if(controlPlaneMode)return(await controlPlane()).ownAccount(change);
+  throw Object.assign(new Error("Your account requires the managed service or the preview workspace"),{status:503});
 }
 
 export async function getTeamAccess(){
@@ -559,6 +640,12 @@ export async function workspaceAccess(input:Record<string,unknown>){
 export async function getSupportAccessRequests(query: ListQuery){
   if(fixtureMode)return fixtureListPage(await (await fixture()).getSupportAccessRequests(), { ...query, limit: query.limit ?? "100" });
   if(controlPlaneMode)return(await controlPlane()).getSupportAccessRequests(query);
+  return { items: [], next_cursor: null };
+}
+
+export async function getReleases(query: ListQuery){
+  if(fixtureMode)return fixtureListPage(await (await fixture()).getReleases(), query);
+  if(controlPlaneMode)return(await controlPlane()).getReleases(query);
   return { items: [], next_cursor: null };
 }
 
@@ -588,30 +675,37 @@ function auditTargetFilter(targetId: string | undefined) {
   };
 }
 
-export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string}){
+export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string;filter?:AuditFilter}){
   if(controlPlaneMode)return(await controlPlane()).exportAuditCsv(input);
   const target = auditTargetFilter(input.targetId);
   const source=fixtureMode
     ? (await fixture()).getDashboardData().then(data=>data.audit.filter(target.matches))
     : all<Record<string,unknown>>(
-      `SELECT * FROM audit_events WHERE tenant_id = ? AND created_at >= ? AND created_at < ?${target.sql} ORDER BY created_at DESC LIMIT ?`,
-      TENANT_ID,input.from,input.to,...target.values,input.limit,
+      `SELECT * FROM audit_events WHERE tenant_id = ? AND created_at >= ? AND created_at < ?${target.sql} ORDER BY created_at DESC`,
+      TENANT_ID,input.from,input.to,...target.values,
     );
-  const rows=(await source).slice(0,input.limit);
+  const rows=(await source).filter(row=>matchesAuditFilter(row,input.filter??{})).slice(0,input.limit);
   return{body:auditCsv(rows),filename:`wasalx-audit-${input.from.slice(0,10)}-${input.to.slice(0,10)}.csv`};
 }
 
-export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude",targetId?:string){
-  if(controlPlaneMode)return(await controlPlane()).getAuditEvents(cursor,routine,targetId);
+export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude",targetId?:string,filter:AuditFilter={}){
+  if(controlPlaneMode)return(await controlPlane()).getAuditEvents(cursor,routine,targetId,filter);
   const target = auditTargetFilter(targetId);
   const rows=fixtureMode
     ? (await fixture()).getDashboardData().then(data=>data.audit.filter(target.matches))
     : all<Record<string,unknown>>(
-      `SELECT * FROM audit_events WHERE tenant_id = ? AND (? IS NULL OR (created_at,id) < (?,?))${target.sql} ORDER BY created_at DESC,id DESC LIMIT 100`,
+      `SELECT * FROM audit_events WHERE tenant_id = ? AND (? IS NULL OR (created_at,id) < (?,?))${target.sql} ORDER BY created_at DESC,id DESC`,
       TENANT_ID,cursor?.createdAt??null,cursor?.createdAt??null,cursor?.id??null,...target.values,
     );
   const resolved=await rows;
-  return resolved.filter(row=>!cursor||String(row.created_at)<cursor.createdAt||(String(row.created_at)===cursor.createdAt&&String(row.id)<cursor.id)).slice(0,100);
+  return resolved.filter(row=>matchesAuditFilter(row,filter)).filter(row=>!cursor||String(row.created_at)<cursor.createdAt||(String(row.created_at)===cursor.createdAt&&String(row.id)<cursor.id)).slice(0,100);
+}
+
+export async function getAuditPeople():Promise<AuditPerson[]>{
+  if(controlPlaneMode)return(await controlPlane()).getAuditPeople();
+  const rows:Record<string,unknown>[]=await getAuditEvents(undefined,"include");
+  const people=new Map(rows.filter(row=>row.actor_type==="USER"&&row.actor_id).map(row=>[String(row.actor_id),String(row.actor)]));
+  return[...people].map(([id,display_name])=>({id,display_name}));
 }
 
 export async function inviteTeamMember(input:Record<string,unknown>,actor:string,idempotencyKey:string){
@@ -711,7 +805,7 @@ function staticZammadRoutingCatalog(){
   return{instanceId:"sites-private-demo",fetchedAt:fetchedAt.toISOString(),expiresAt:new Date(fetchedAt.getTime()+30_000).toISOString(),groups:[
     {id:"2",name:"Riyadh Operations",active:true,serviceIdentityCanCreate:true},
     {id:"3",name:"Escalations",active:true,serviceIdentityCanCreate:true},
-    {id:"4",name:"Linehaul",active:true,serviceIdentityCanCreate:true},
+    {id:"4",name:"Visits",active:true,serviceIdentityCanCreate:true},
     {id:"5",name:"Priority Support",active:true,serviceIdentityCanCreate:true},
     {id:"6",name:"Returns",active:true,serviceIdentityCanCreate:true},
   ],owners:[
@@ -719,4 +813,11 @@ function staticZammadRoutingCatalog(){
     {id:"21",name:"Amal Rahman",login:"amal@northstar.example",active:true,groupIds:["2","3","4"]},
   ],slas:[{id:"2",name:"Standard operations",active:true,calendarId:"2"},{id:"3",name:"Priority response",active:true,calendarId:"2"}],calendars:[{id:"2",name:"Riyadh business hours",active:true,timezone:"Asia/Riyadh"}]};
 }
-function staticZammadGroupId(name:string){return new Map([["Riyadh Operations","2"],["Escalations","3"],["Linehaul","4"],["Priority Support","5"],["Returns","6"]]).get(name)}
+function staticZammadGroupId(name:string){return new Map([["Riyadh Operations","2"],["Escalations","3"],["Visits","4"],["Priority Support","5"],["Returns","6"]]).get(name)}
+
+/** Keys, webhooks and their log. `path` must have passed isDeveloperRoute. */
+export async function developerRequest(method:import("./developer-contract").DeveloperMethod,path:string,query:ListQuery,body:Record<string,unknown>={}){
+  if(fixtureMode)return(await import("./fixture-developer")).fixtureDeveloperRequest(method,path,query,body);
+  if(controlPlaneMode)return(await controlPlane()).developerRequest(method,path,query,Object.keys(body).length?body:undefined);
+  throw sitesPrivateDemoError("Developer access");
+}

@@ -5,8 +5,8 @@ import {createHash} from 'node:crypto';
 const rows=checks=>checks.map(c=>({...c,result:'passed'}));
 test('read-only quality guards permit actual signed read POSTs while blocking effects and foreign origins',()=>{
  const request=(operation,{url='https://portal.test/api/inbox',method='POST',input={},extra={}}={})=>({url:()=>url,method:()=>method,postDataJSON:()=>({operation,input,...extra})});
- for(const operation of['CHECK','LIST','SHOW','ARTICLES','ARTICLE_CONTENT'])assert(allowCaseReadPost(request(operation),'https://portal.test'));
- for(const operation of['PREVIEW','REPLY','UPDATE','CREATE_TICKET','RECEIPT','GROUP_ACTION'])assert(!allowCaseReadPost(request(operation),'https://portal.test'));
+ for(const operation of['CHECK','LIST','SHOW','ARTICLES','ARTICLE_CONTENT','CONVERSATION_LIST','CONVERSATION_FIELDS_SHOW','CONVERSATION_START_OPTIONS','TICKET_TEMPLATE_LIST','TAG_LIST','FIELD_LIST','SAVED_REPLY_LIST','WAITING_SUMMARY','REPORT_SUMMARY','AVAILABILITY_SHOW'])assert(allowCaseReadPost(request(operation),'https://portal.test'));
+ for(const operation of['PREVIEW','REPLY','UPDATE','CREATE_TICKET','RECEIPT','GROUP_ACTION','CONVERSATION_START','CONVERSATION_START_RECEIPT','TICKET_TEMPLATE_SEND','CONVERSATION_FIELDS_SAVE','TAG_CREATE','SETUP_RECEIPT','AVAILABILITY_SAVE'])assert(!allowCaseReadPost(request(operation),'https://portal.test'));
  for(const options of[{url:'https://foreign.test/api/inbox'},{url:'https://portal.test/api/team'},{method:'PUT'},{input:[]},{input:null},{extra:{bypass:true}}])assert(!allowCaseReadPost(request('CHECK',options),'https://portal.test'));
  assert(!allowCaseReadPost({url(){throw Error('missing')}},'https://portal.test'));
 });

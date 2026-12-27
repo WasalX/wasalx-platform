@@ -412,8 +412,12 @@ export async function assertMetaDirectEffectCurrent(client: TicketEventTransacti
       }
     }
     const templateMode=input.ticketTemplate===true?",true,true":"";
-    const routing=(await client.query<{allowed:boolean;claim:string}>(`SELECT allowed,claim FROM app.meta_direct_routing_guard($1,$2,$3,$4,$5,$6,$7::jsonb,$10,$8::uuid[],$9::uuid${templateMode})`,
+    let routing=(await client.query<{allowed:boolean;claim:string}>(`SELECT allowed,claim FROM app.meta_direct_routing_guard($1,$2,$3,$4,$5,$6,$7::jsonb,$10,$8::uuid[],$9::uuid${templateMode})`,
       [connection.id,session.id,asset.phoneNumberId,asset.wabaId,participantId??null,input.appId,JSON.stringify(metaRoutingRuntime(process.env)),routingSources,input.routingActionId??null,expectedRoutingEpoch])).rows[0];
+    // An agent-started conversation has no customer message to prove the route yet.
+    if(routing?.allowed!==true&&input.ticketTemplate===true&&routingSources===null&&input.routingActionId===undefined)
+      routing=(await client.query<{allowed:boolean;claim:string}>("SELECT allowed,claim FROM app.agent_conversation_start_guard($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)",
+        [input.conversationId,connection.id,session.id,asset.phoneNumberId,asset.wabaId,participantId??null,input.appId,JSON.stringify(metaRoutingRuntime(process.env)),expectedRoutingEpoch])).rows[0];
     if(routing?.allowed!==true||(routing.claim==='PRIMARY_DELIVERY'&&input.routingNativeIntentId!==undefined&&!nativePrimarySource))throw new MetaDirectEffectNotAttempted();
   }catch(error){
     if(error instanceof MetaDirectEffectNotAttempted)throw error;

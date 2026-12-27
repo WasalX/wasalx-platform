@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1.7
-FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ENV GOPROXY=https://proxy.golang.org,direct
 # The module proxy can reset HTTP/2 streams during a cold build.
 ENV GODEBUG=http2client=0
-RUN apk add --no-cache curl tar
+RUN apk add --no-cache curl=8.23.0-r0 tar=1.35-r5
 COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
 RUN sh /usr/local/bin/fetch-source-archive prometheus/alertmanager cc2a702d3833dcdb115465827b2820cdef8a0a38 \
     2ffef585378c921a682ce2fdc48d1ca0b4692c54f4dc299ff67a653d68ff82d6 /src

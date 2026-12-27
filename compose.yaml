@@ -53,7 +53,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     mem_limit: 1g
     cpus: 0.5
     command: [redis-server, --appendonly, "yes", --save, "60", "1"]
@@ -204,7 +204,7 @@ services:
       timeout: 10s
       start_period: 60s
       retries: 5
-    ports: ["${CONTROL_API_PORT:-3001}:3001"]
+    ports: ["127.0.0.1:${CONTROL_API_PORT:-3001}:3001"]
     tmpfs: [/tmp]
     networks: [edge, core]
 
@@ -287,6 +287,7 @@ services:
       INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE: ${INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE:-secret://platform/invitation-email-provider}
       INVITATION_EMAIL_FROM: ${INVITATION_EMAIL_FROM:-support@wasalx.invalid}
       INVITATION_EMAIL_TEMPLATE_ID: ${INVITATION_EMAIL_TEMPLATE_ID:-wasalx-invitation-v1}
+      NOTIFICATION_EMAIL_TEMPLATE_ID: ${NOTIFICATION_EMAIL_TEMPLATE_ID:-}
       WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST: ${WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST:-[]}
       PORTAL_PUBLIC_ORIGIN: ${PORTAL_PUBLIC_ORIGIN:-http://localhost:3000}
     depends_on:
@@ -342,7 +343,7 @@ services:
       OTEL_SDK_DISABLED: "true"
       OIDC_INVITATION_REDIRECT_URI: ${OIDC_INVITATION_REDIRECT_URI:-http://localhost:3000/invitations/callback}
       WRANGLER_LOG_PATH: /tmp/wrangler.log
-    ports: ["${PORTAL_PORT:-3000}:3000"]
+    ports: ["127.0.0.1:${PORTAL_PORT:-3000}:3000"]
     # Vinext can take several seconds to answer while Docker Desktop is under
     # the documented local full-stack memory load. Keep the probe bounded, but
     # do not mark a responsive portal unhealthy on the image's old 3s budget.

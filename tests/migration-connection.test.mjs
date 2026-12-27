@@ -2,8 +2,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import pg from "../services/control-api/node_modules/pg/lib/index.js";
-import { connectMigrationDatabase, executeMigrationSql } from "../services/control-api/dist/migrate.js";
 const { Client } = pg;
+
+async function advanceTimersUntilSettled(promise, timers, stepMs, maxTicks = 20) {
+  let settled = false;
+  const tracked = promise.finally(() => { settled = true; });
+  tracked.catch(() => {});
+  for (let tick = 0; tick < maxTicks && !settled; tick += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (!settled) timers.tick(stepMs);
+  }
+  return tracked;
+}
 
 test("Meta inbox app constraint is added without a table scan and validated in a later migration", async () => {
   const directory = new URL("../services/control-api/migrations/", import.meta.url);
@@ -16,6 +26,9 @@ test("Meta inbox app constraint is added without a table scan and validated in a
 });
 
 test("migration startup retries only refused connections, never SQL or authentication", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+  const { connectMigrationDatabase, executeMigrationSql } = await import("../services/control-api/dist/migrate.js?mock-timers");
   const clients = [], closed = [];
   let failures = 4, code = "ECONNREFUSED", queries = 0;
   t.mock.method(Client.prototype, "connect", async function () {
@@ -27,7 +40,7 @@ test("migration startup retries only refused connections, never SQL or authentic
     queries++;
     throw Object.assign(new Error("query failure"), { code: "ECONNREFUSED" });
   });
-  const client = await connectMigrationDatabase("postgresql://localhost/unused");
+  const client = await advanceTimersUntilSettled(connectMigrationDatabase("postgresql://localhost/unused"), t.mock.timers, 2_000);
   assert.equal(clients.length, 5);
   assert.notEqual(clients[0], client);
   assert.deepEqual(closed, clients.slice(0, 4));
@@ -42,7 +55,7 @@ test("migration startup retries only refused connections, never SQL or authentic
     clients.length = closed.length = 0;
     failures = 100;
     code = failureCode;
-    await assert.rejects(connectMigrationDatabase("postgresql://localhost/unused"), { code });
+    await assert.rejects(advanceTimersUntilSettled(connectMigrationDatabase("postgresql://localhost/unused"), t.mock.timers, 2_000), { code });
     assert.equal(clients.length, code === "ECONNREFUSED" ? 5 : 1);
     assert.deepEqual(closed, clients);
     assert.equal(new Set(clients).size, clients.length);

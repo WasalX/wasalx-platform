@@ -4,7 +4,7 @@ metadata:
   name: tenantworkspaces.platform.wasalx.io
   annotations:
     wasalx.io/contract-version: "commercial-go-v1"
-    wasalx.io/contract-sha256: "2b4cd830d8fb0f391477bc8e9e16fbf5fdc0b5678776d050f76fa3c0e50f0afb"
+    wasalx.io/contract-sha256: "e505f1198b319f5bc66050210444b7b14204d2849d54c7040b3462b95397b45d"
   labels:
     app.kubernetes.io/part-of: wasalx
 spec:
@@ -47,7 +47,7 @@ spec:
                   message: "Tenant workspace names and references must be derived from its tenant identity"
                 - rule: "self.request.completedSteps == [] || self.request.completedSteps == ['identity'] || self.request.completedSteps == ['identity','database'] || self.request.completedSteps == ['identity','database','search'] || self.request.completedSteps == ['identity','database','search','storage'] || self.request.completedSteps == ['identity','database','search','storage','secrets'] || self.request.completedSteps == ['identity','database','search','storage','secrets','zammad'] || self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package'] || self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc'] || self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults'] || self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults','health']"
                   message: "Completed tenant workspace steps must be the canonical prefix"
-                - rule: "(self.request.action == 'PROVISION' && self.desiredState == 'Active' && !has(self.request.resumePhase) && ((self.request.completedSteps == [] && self.request.desiredStep == 'identity') || (self.request.completedSteps == ['identity'] && self.request.desiredStep == 'database') || (self.request.completedSteps == ['identity','database'] && self.request.desiredStep == 'search') || (self.request.completedSteps == ['identity','database','search'] && self.request.desiredStep == 'storage') || (self.request.completedSteps == ['identity','database','search','storage'] && self.request.desiredStep == 'secrets') || (self.request.completedSteps == ['identity','database','search','storage','secrets'] && self.request.desiredStep == 'zammad') || (self.request.completedSteps == ['identity','database','search','storage','secrets','zammad'] && self.request.desiredStep == 'package') || (self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package'] && self.request.desiredStep == 'oidc') || (self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc'] && self.request.desiredStep == 'defaults') || (self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults'] && self.request.desiredStep == 'health')) && self.request.idempotencyKey == 'provision:' + self.tenantId + ':' + self.request.operationId + ':' + self.request.desiredStep) || (self.request.action == 'SUSPEND' && self.desiredState == 'Suspended' && !has(self.request.resumePhase) && self.request.desiredStep == 'suspend' && self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults','health'] && self.request.idempotencyKey == 'suspend:' + self.tenantId + ':' + self.request.operationId) || (self.request.action == 'RESUME' && self.desiredState == 'Active' && has(self.request.resumePhase) && self.request.resumePhase in ['PREPARE','PUBLISH'] && self.request.desiredStep == (self.request.resumePhase == 'PREPARE' ? 'resume_prepare' : 'resume_publish') && self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults','health'] && self.request.idempotencyKey == 'resume:' + self.tenantId + ':' + self.request.operationId + ':' + self.request.resumePhase.lowerAscii())"
+                - rule: "(self.request.action == 'PROVISION' && self.desiredState == 'Active' && !has(self.request.resumePhase) && ((self.request.completedSteps == [] && self.request.desiredStep == 'identity') || (self.request.completedSteps == ['identity'] && self.request.desiredStep == 'database') || (self.request.completedSteps == ['identity','database'] && self.request.desiredStep == 'search') || (self.request.completedSteps == ['identity','database','search'] && self.request.desiredStep == 'storage') || (self.request.completedSteps == ['identity','database','search','storage'] && self.request.desiredStep == 'secrets') || (self.request.completedSteps == ['identity','database','search','storage','secrets'] && self.request.desiredStep == 'zammad') || (self.request.completedSteps == ['identity','database','search','storage','secrets','zammad'] && self.request.desiredStep == 'package') || (self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package'] && self.request.desiredStep == 'oidc') || (self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc'] && self.request.desiredStep == 'defaults') || (self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults'] && self.request.desiredStep == 'health')) && self.request.idempotencyKey == 'provision:' + self.tenantId + ':' + self.request.operationId + ':' + self.request.desiredStep) || (self.request.action == 'SUSPEND' && self.desiredState == 'Suspended' && !has(self.request.resumePhase) && self.request.desiredStep == 'suspend' && self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults','health'] && self.request.idempotencyKey == 'suspend:' + self.tenantId + ':' + self.request.operationId) || (self.request.action == 'REMOVE' && self.desiredState == 'Removed' && !has(self.request.resumePhase) && self.request.desiredStep == 'remove' && self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults','health'] && self.request.idempotencyKey == 'remove:' + self.tenantId + ':' + self.request.operationId) || (self.request.action == 'RESUME' && self.desiredState == 'Active' && has(self.request.resumePhase) && self.request.resumePhase in ['PREPARE','PUBLISH'] && self.request.desiredStep == (self.request.resumePhase == 'PREPARE' ? 'resume_prepare' : 'resume_publish') && self.request.completedSteps == ['identity','database','search','storage','secrets','zammad','package','oidc','defaults','health'] && self.request.idempotencyKey == 'resume:' + self.tenantId + ':' + self.request.operationId + ':' + self.request.resumePhase.lowerAscii())"
                   message: "Tenant workspace action, state, step, phase, and idempotency context must match"
               required: [tenantId, displayName, slug, region, resourceProfile, retentionDays, owner, request, database, search, storage, secrets, zammad, oidc, defaults, desiredState]
               properties:
@@ -69,8 +69,8 @@ spec:
                   required: [operationId, action, desiredStep, fencingToken, idempotencyKey, completedSteps]
                   properties:
                     operationId: { type: string, format: uuid, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
-                    action: { type: string, enum: [PROVISION, SUSPEND, RESUME] }
-                    desiredStep: { type: string, enum: [identity, database, search, storage, secrets, zammad, package, oidc, defaults, health, suspend, resume_prepare, resume_publish] }
+                    action: { type: string, enum: [PROVISION, SUSPEND, RESUME, REMOVE] }
+                    desiredStep: { type: string, enum: [identity, database, search, storage, secrets, zammad, package, oidc, defaults, health, suspend, resume_prepare, resume_publish, remove] }
                     resumePhase: { type: string, enum: [PREPARE, PUBLISH] }
                     fencingToken: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
                     idempotencyKey: { type: string, minLength: 1, maxLength: 255, pattern: "^[^[:cntrl:]]+$" }
@@ -138,7 +138,7 @@ spec:
                     initialGroup: { type: string, enum: [Operations] }
                     backupPolicy: { type: string, enum: [daily-encrypted] }
                     retentionDays: { type: integer, minimum: 1, maximum: 3650 }
-                desiredState: { type: string, enum: [Active, Suspended] }
+                desiredState: { type: string, enum: [Active, Suspended, Removed] }
             status:
               type: object
               properties:
@@ -242,6 +242,13 @@ spec:
                         workloads_scaled_to_zero: { type: boolean, enum: [true] }
                         ingress_disabled: { type: boolean, enum: [true] }
                         suspended_at: { type: string, format: date-time }
+                    remove:
+                      type: object
+                      required: [removed, volumes_removed, removed_at]
+                      properties:
+                        removed: { type: boolean, enum: [true] }
+                        volumes_removed: { type: boolean, enum: [true] }
+                        removed_at: { type: string, format: date-time }
                     resume:
                       type: object
                       required: [resumed, ingress_enabled, healthy, isolation_verified, zammad_base_url, resumed_at, checked_at]

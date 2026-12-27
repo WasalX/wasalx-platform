@@ -146,9 +146,11 @@ test("uses a numbered-text direct fallback and the WAHA location endpoint", asyn
   try {
     const adapter = new WahaAdapter({ baseUrl: "https://waha.example", apiKey: "key", sessionFor: () => "session" });
     await adapter.send({ connectionId: "c1", groupId: "12025550102@c.us", recipientType: "DIRECT", text: "Choose", choices: { options: [{ id: "human", label: "Human" }] }, idempotencyKey: "1" });
+    await adapter.send({ connectionId: "c1", groupId: "12025550102@c.us", recipientType: "DIRECT", text: "See http://10.0.0.1/", idempotencyKey: "preview" });
     await adapter.send({ connectionId: "c1", groupId: "12025550102@c.us", recipientType: "DIRECT", text: "Location transcript", location: { latitude: 24.7, longitude: 46.7, name: "Office", address: "Riyadh" }, idempotencyKey: "2" });
     assert.deepEqual(requests, [
-      { path: "/api/sendText", body: { session: "session", chatId: "12025550102@c.us", text: "Choose\n1. Human" } },
+      { path: "/api/sendText", body: { session: "session", chatId: "12025550102@c.us", text: "Choose\n1. Human", linkPreview: false } },
+      { path: "/api/sendText", body: { session: "session", chatId: "12025550102@c.us", text: "See http://10.0.0.1/", linkPreview: false } },
       { path: "/api/sendLocation", body: { session: "session", chatId: "12025550102@c.us", latitude: 24.7, longitude: 46.7, title: "Office" } },
     ]);
   } finally { globalThis.fetch = original; }

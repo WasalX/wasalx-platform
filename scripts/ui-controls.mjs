@@ -64,9 +64,11 @@ const jsx = (node) => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
 const opening = (node) => (ts.isJsxElement(node) ? node.openingElement : node);
 const children = (node) =>
   ts.isJsxElement(node) || ts.isJsxFragment(node) ? node.children : [];
+const attrName = (name) =>
+  ts.isIdentifier(name) ? name.text : name.getText();
 const attribute = (node, name) =>
   opening(node).attributes.properties.findLast(
-    (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
+    (entry) => ts.isJsxAttribute(entry) && attrName(entry.name) === name,
   );
 
 function unwrap(node) {
@@ -89,11 +91,6 @@ function literal(node) {
     return node.text;
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
-}
-
-function attr(node, name) {
-  const entry = attribute(node, name);
-  return entry && (entry.initializer ? literal(entry.initializer) : true);
 }
 
 function literalAlternatives(node) {
@@ -128,14 +125,17 @@ function literalAlternatives(node) {
 function readAttributes(node, spreadMaySet = () => true) {
   const props = opening(node).attributes.properties;
   const lastSpread = props.findLastIndex(ts.isJsxSpreadAttribute);
-  const attrs = new Map(
-    props
-      .filter(ts.isJsxAttribute)
-      .map((entry) => [entry.name.getText(), attr(node, entry.name.getText())]),
-  );
+  const attrs = new Map();
+  for (const entry of props) {
+    if (!ts.isJsxAttribute(entry)) continue;
+    attrs.set(
+      attrName(entry.name),
+      entry.initializer ? literal(entry.initializer) : true,
+    );
+  }
   const spreadOverrides = (name) => {
     const explicit = props.findLastIndex(
-      (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
+      (entry) => ts.isJsxAttribute(entry) && attrName(entry.name) === name,
     );
     return (
       explicit < lastSpread &&
@@ -531,11 +531,42 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       symbol = checker.getAliasedSymbol(symbol);
     return symbol?.declarations ?? [];
   }
+  const forwarders = new Map();
+  const rootIds = new Map();
+  const collectCache = new Map();
+  const declCache = new Map();
+  const tagCache = new Map();
+  const defaultAttrsCache = new Map();
+  const cachedDeclarations = (node) => {
+    if (!node) return [];
+    let result = declCache.get(node);
+    if (result === undefined) {
+      result = declarations(checker.getSymbolAtLocation(node));
+      declCache.set(node, result);
+    }
+    return result;
+  };
+  const cachedLiveTag = (node) => {
+    if (!tagCache.has(node)) tagCache.set(node, liveTag(node, checker));
+    return tagCache.get(node);
+  };
+  const rootKey = (roots) =>
+    roots
+      .map((root) => {
+        let id = rootIds.get(root);
+        if (id === undefined) {
+          id = rootIds.size;
+          rootIds.set(root, id);
+        }
+        return id;
+      })
+      .join(",");
   function collect(roots) {
+    const key = rootKey(roots);
+    if (collectCache.has(key)) return collectCache.get(key);
     const visited = new Set();
     const elements = [];
     const forwarded = new Map();
-    const forwarders = new Map();
     const jsxNames = new Set();
     function visit(node, caller) {
       if (node && ts.isFunctionDeclaration(node)) {
@@ -551,13 +582,11 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       visited.add(node);
       if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
       if (jsx(node)) {
-        const tag = liveTag(node, checker);
+        const tag = cachedLiveTag(node);
         elements.push({ node, tag });
         jsxNames.add(opening(node).tagName);
         if (ts.isJsxElement(node)) jsxNames.add(node.closingElement.tagName);
-        for (const declaration of declarations(
-          checker.getSymbolAtLocation(opening(node).tagName),
-        ))
+        for (const declaration of cachedDeclarations(opening(node).tagName))
           visit(declaration, opening(node));
       }
       if (
@@ -580,9 +609,7 @@ export function controlInventory({ files, read, pageRoute, messages }) {
           target &&
           (ts.isIdentifier(target) || ts.isPropertyAccessExpression(target))
         ) {
-          for (const declaration of declarations(
-            checker.getSymbolAtLocation(target),
-          )) {
+          for (const declaration of cachedDeclarations(target)) {
             if (
               ts.isFunctionDeclaration(declaration) ||
               ts.isVariableDeclaration(declaration)
@@ -603,9 +630,7 @@ export function controlInventory({ files, read, pageRoute, messages }) {
             ? node.parent
             : node;
         if (jsxNames.has(reference)) continue;
-        for (const declaration of declarations(
-          checker.getSymbolAtLocation(node),
-        )) {
+        for (const declaration of cachedDeclarations(node)) {
           if (node === declaration.name) continue;
           forwarded.get(forwarders.get(declaration))?.add(undefined);
         }
@@ -628,10 +653,17 @@ export function controlInventory({ files, read, pageRoute, messages }) {
     const attributed = elements.map(({ node, tag }) => ({
       node,
       tag,
-      attributes: readAttributes(node, spreadMaySet),
+      attributes: forwarded.size
+        ? readAttributes(node, spreadMaySet)
+        : (defaultAttrsCache.get(node) ??
+          (() => {
+            const value = readAttributes(node);
+            defaultAttrsCache.set(node, value);
+            return value;
+          })()),
     }));
     const labels = labelIndex(attributed);
-    return attributed
+    const result = attributed
       .flatMap(({ node, tag, attributes }) => {
         if (!tag || hidden(attributes, tag)) return [];
         const role = controlRole(tag, attributes);
@@ -641,6 +673,8 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       .sort((a, b) =>
         a.source.localeCompare(b.source, "en", { numeric: true }),
       );
+    collectCache.set(key, result);
+    return result;
   }
 
   const layouts = new Map();
@@ -728,7 +762,7 @@ export function controlInventory({ files, read, pageRoute, messages }) {
 
 export function controlLocator(node, bindings, value, originOf) {
   if (!node) return;
-  const alias = bindings.get(node.getText());
+  const alias = ts.isIdentifier(node) ? bindings.get(node.text) : undefined;
   if (alias && typeof alias === "object" && "locator" in alias) return alias;
   if (
     !ts.isCallExpression(node) ||

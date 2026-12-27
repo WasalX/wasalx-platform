@@ -1,5 +1,7 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import {expect,test} from '@playwright/test';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
@@ -7,6 +9,7 @@ import {englishCommonMessages} from '../../lib/i18n/messages/en/common';
 import {arabicCommonMessages} from '../../lib/i18n/messages/ar/common';
 
 test('Customer responsibility is explicit, funding readiness stays separate, stale requests cannot change another connection',async({page},testInfo)=>{
+  await openNumberSections(page);
  const locale=process.env.WASALX_E2E_LOCALE??'en',role=process.env.WASALX_E2E_ROLE??'tenant_owner';
  const messages:Record<string,string>=locale==='ar'?{...arabicTenantMessages,...arabicCommonMessages}:{...englishTenantMessages,...englishCommonMessages};
  const t=(key:string)=>messages[key]!;
@@ -37,9 +40,10 @@ test('Customer responsibility is explicit, funding readiness stays separate, sta
   await route.continue();
  });
   await installMetaRoutingReadFixture(page);
+  await installWorkspaceReadFixture(page, role);
  await page.goto(`/app?view=connections&connection=${alpha}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
  const details=page.getByRole('dialog',{name:t('tenant.connection.detailsLabel'),exact:true});
- const section=details.locator('section').filter({has:page.getByRole('heading',{name:t('tenant.connection.paymentPolicy.title'),exact:true})});
+ const section=details.locator('section').filter({has:page.getByRole('heading',{name:t('tenant.connection.paymentPolicy.title'),exact:true})}).last();
  const select=section.getByRole('button',{name:t('tenant.connection.paymentPolicy.select'),exact:true});
  const checkbox=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.customer'),exact:true});
  await expect(section.getByText(t('tenant.connection.paymentPolicy.legacy'),{exact:true})).toBeVisible();

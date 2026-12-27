@@ -8,7 +8,7 @@ import { createTranslator } from "../lib/i18n/translate.ts";
 import { authorizationUrl, oidcLogoutUrl } from "../lib/oidc.ts";
 import { invitationAuthorizationUrl } from "../lib/invitation-oidc.ts";
 import { platformAuthorizationUrl, platformOidcLogoutUrl } from "../lib/platform-oidc.ts";
-import { recoverySurface, resolveBoundaryLocale, resolveBoundaryTheme } from "../app/boundary-preferences.ts";
+import { recoverySurface, resolveBoundaryLocale, resolveBoundaryTheme } from "../app/boundary-resolution.ts";
 
 const files = {
   layout: new URL("../app/layout.tsx", import.meta.url),
@@ -46,10 +46,10 @@ test("server document and metadata resolve one request locale without hydration 
 
   const english = createTranslator(getMessages("en"));
   const arabic = createTranslator(getMessages("ar"));
-  assert.equal(english("common.metadata.defaultTitle"), "WasalX — Connected support operations");
-  assert.equal(arabic("common.metadata.defaultTitle"), "WasalX — عمليات دعم مترابطة");
-  assert.equal(english("tenant.navigation.overview"), "Overview");
-  assert.equal(arabic("tenant.navigation.overview"), "نظرة عامة");
+  assert.equal(english("common.metadata.defaultTitle"), "WasalX | Shared inbox for teams");
+  assert.equal(arabic("common.metadata.defaultTitle"), "WasalX | الوارد المشترك للفرق");
+  assert.equal(english("shell.view.overview"), "Overview");
+  assert.equal(arabic("shell.view.overview"), "نظرة عامة");
 });
 
 test("tenant startup has localized loading and safe recovery boundaries", async () => {
@@ -101,6 +101,11 @@ test("global recovery follows the active locale and theme",async()=>{
   assert.equal(recoverySurface("/"),"public");
   assert.equal(recoverySurface("/app?view=groups"),"tenant");
   assert.equal(recoverySurface("/platform"),"platform");
+  // #1497: a surface is a whole first path segment, so a look-alike path is public. Invitation pages are public, like every
+  // page an invitee opens before signing in.
+  for (const [path,surface] of [["/app","tenant"],["/app/","tenant"],["/app#main","tenant"],["/auth","tenant"],["/auth/error","tenant"],["/invitations","public"],["/invitations/","public"],["/invitations/accept","public"],["/invitations/nope","public"],["/platform/","platform"],["/platform?view=x","platform"],["/platform/auth/error","platform"],["/apps","public"],["/application","public"],["/platformx","public"],["/authors","public"],["/invitationsx","public"],["/invitations-help","public"]]) {
+    assert.equal(recoverySurface(path),surface,path);
+  }
   assert.equal(resolveBoundaryLocale({stored:"ar",documentLanguage:"en",navigatorLanguage:"en-US",documentIsFallback:true}),"ar");
   assert.equal(resolveBoundaryLocale({documentLanguage:"ar-SA",navigatorLanguage:"en-US"}),"ar");
   assert.equal(resolveBoundaryLocale({documentLanguage:"en",navigatorLanguage:"ar-SA",documentIsFallback:true}),"ar");
@@ -127,7 +132,7 @@ test("recovery Retry refetches the failed server render instead of replaying it"
     assert.match(source, /\bconst\s+retry\s*=\s*useBoundaryRetry\(\s*reset\s*,?\s*\)/u);
     assert.match(source, /onClick=\{\s*retry\s*\}/u);
   }
-  assert.match(await readFile(new URL("../app/boundary-retry.ts",import.meta.url),"utf8"),/startTransition\(\(\)\s*=>\s*\{\s*router\.refresh\(\);\s*reset\(\);\s*\}\)/u);
+  assert.match(await readFile(new URL("../app/boundary-router.ts",import.meta.url),"utf8"),/startTransition\(\(\)\s*=>\s*\{\s*router\.refresh\(\);\s*reset\(\);\s*\}\)/u);
   // global-error renders outside the App Router context, so only a document reload refetches.
   assert.match(globalError, /onClick=\{\s*\(\s*\)\s*=>\s*window\s*\.location\s*\.reload\(\s*\)\s*\}/u);
 });
@@ -170,14 +175,14 @@ test("public landing metadata and content use the bilingual catalog", async () =
   assert.match(marketing, /marketing\.hero\.title/u);
   assert.match(marketing, /MarketingInbox/u);
   assert.match(marketing, /marketing\.groups\.title/u);
-  assert.match(marketing, /process\.env\.PUBLIC_CONTACT_EMAIL/u);
+  assert.match(marketing, /await publicContactEmail\(\)/u);
   assert.match(marketing, /\/auth\/login\?return_to=\/app/u);
   assert.match(marketing, /redirect\(`\/app\?\$\{legacy\.toString\(\)\}`\)/u);
   assert.doesNotMatch(marketing, /I18nProvider/u);
   assert.match(getMessages("en")["marketing.hero.title"], /All your conversations/u);
   assert.match(getMessages("ar")["marketing.hero.title"], /كل محادثاتك/u);
-  assert.match(getMessages("en")["marketing.inbox.groupMessage"], /Shipment #4821/u);
-  assert.match(getMessages("ar")["marketing.inbox.groupMessage"], /الشحنة رقم 4821/u);
+  assert.match(getMessages("en")["marketing.inbox.groupMessage"], /Request #4821/u);
+  assert.match(getMessages("ar")["marketing.inbox.groupMessage"], /الطلب رقم 4821/u);
   assert.equal(getMessages("en")["marketing.contact.email"], "contact@example.invalid");
   assert.equal(getMessages("ar")["marketing.contact.email"], "contact@example.invalid");
   assert.equal(getMessages("en")["marketing.channels.soon"], "Coming soon");
@@ -200,10 +205,10 @@ test("public marketing and case copy uses customer language in English and Arabi
     copy(arabic, ["marketing.", "cases."]),
     /الحتمي|المستأجر|نسخة ثابتة|سجل التدقيق|النتائج غير المؤكدة|ارتباطات الحالات|أجيال المعرّفات|دورة حياة/u,
   );
-  assert.equal(english["cases.title"], "Linked support cases");
-  assert.equal(arabic["cases.title"], "حالات الدعم المرتبطة");
-  assert.equal(english["cases.dialog.confirm"], "End current link");
-  assert.equal(arabic["cases.dialog.confirm"], "إنهاء الرابط الحالي");
+  assert.equal(english["cases.dialog.title"], "Start the next case?");
+  assert.equal(arabic["cases.dialog.title"], "بدء الحالة التالية؟");
+  assert.equal(english["cases.dialog.confirm"], "End link");
+  assert.equal(arabic["cases.dialog.confirm"], "إنهاء الربط");
 });
 
 test("authentication error initial HTML is sourced entirely from bilingual messages", async () => {
@@ -280,7 +285,7 @@ test("invitation accept and terminal failure states have complete English and Ar
   const english = getMessages("en");
   const arabic = getMessages("ar");
   const resultKeys = Object.keys(english).filter((key) => key.startsWith("invitation.result."));
-  assert.ok(resultKeys.length >= 20);
+  assert.ok(resultKeys.length === 16);
   for (const key of resultKeys) {
     assert.ok(english[key].trim(), `${key} must have English copy`);
     assert.ok(arabic[key].trim(), `${key} must have Arabic copy`);

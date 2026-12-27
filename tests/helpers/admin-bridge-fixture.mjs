@@ -262,6 +262,15 @@ export function adminFixture() {
       } else {
         assert.equal(input.expected_version, row.version);
         assert.equal(row.active, false);
+        // Like the add-on, never carry a saved password to another server or user.
+        for (const direction of ["inbound", "outbound"])
+          assert.ok(
+            input.credentials[direction] ||
+              ["host", "user"].every(
+                (key) =>
+                  input.config[direction][key] === row.config[direction][key],
+              ),
+          );
         version(row);
       }
       row.config = clone(input.config);

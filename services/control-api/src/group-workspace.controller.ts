@@ -21,6 +21,7 @@ import type { AuthenticatedRequest } from "./types.js";
 import { queueOutboundParts, type QueuedOutboundAttachment } from "./zammad-internal.controller.js";
 import { PrivacyArtifactService } from "./privacy-artifact.service.js";
 import { requireOperationKey, withOperationReceipt } from "./idempotent-operation.js";
+import { can } from "@wasalx/core/tenant-permissions";
 import { groupWorkspaceAccessSql } from "./group-workspace-access.js";
 import { canonicalGroupWorkspaceSubmissionKey, groupWorkspaceOperationKey, lockGroupWorkspaceOperation, readGroupWorkspaceOperation, recordGroupWorkspaceOperation, replayGroupWorkspaceOperation, visibleGroupWorkspaceDelivery, type GroupWorkspaceOperationBinding } from "./group-workspace-operation.js";
 import { groupQuoteMatchesSql } from "@wasalx/core/ticket-event-runtime";
@@ -119,6 +120,40 @@ const SUBJECT_TYPES=new Set(["USER","TEAM"]);
 const GROUP_WORKSPACE_SCOPES=new Set(["MY","TEAM","UNASSIGNED","ALL"]);
 const GROUP_WORKSPACE_UNREAD_LIMIT=100;
 
+// One staff member's unread customer messages in a group, bounded per group.
+const groupUnreadJoinSql=(group:string,userParam:string,instanceParam:string)=>`LEFT JOIN group_workspace_read_cursors cursor_record ON cursor_record.tenant_id=${group}.tenant_id
+        AND cursor_record.whatsapp_group_id=${group}.id AND cursor_record.zammad_instance_id=${instanceParam} AND cursor_record.zammad_user_id=${userParam}
+      LEFT JOIN normalized_messages cursor_message ON cursor_message.tenant_id=cursor_record.tenant_id AND cursor_message.id=cursor_record.last_message_id
+      LEFT JOIN LATERAL (SELECT count(*)::integer AS unread_count,min(provider_timestamp) AS unread_since FROM (
+        SELECT message.provider_timestamp FROM normalized_messages message
+        WHERE message.tenant_id=${group}.tenant_id AND message.connection_id=${group}.connection_id
+          AND message.external_group_id=${group}.external_group_id AND message.history_captured_at IS NOT NULL
+          AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
+          AND NOT message.from_me AND message.provider_timestamp>=${group}.enabled_at AND (
+            (cursor_message.id IS NOT NULL AND (message.provider_timestamp,message.id)>(cursor_message.provider_timestamp,cursor_message.id))
+            OR (cursor_message.id IS NULL AND (cursor_record.read_at IS NULL OR message.history_captured_at>cursor_record.read_at))
+          ) ORDER BY message.provider_timestamp,message.id LIMIT ${GROUP_WORKSPACE_UNREAD_LIMIT}
+      ) unread_messages) unread ON true`;
+const CONVERSATION_VIEWS=new Set(["ALL","WAITING","MINE"]);
+const CONVERSATION_ORDERS=new Set(["LAST_MESSAGE","LONGEST_WAIT"]);
+const CONVERSATION_COUNT_LIMIT=1000;
+const CONVERSATION_GROUP_LIMIT=5000;
+const UTC_MICROSECONDS=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u;
+const utcSql=(value:string)=>`to_char(${value} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+const latestGroupDeliverySql=(join:string,match:string)=>`(SELECT delivery.created_at AS at,delivery.id AS message_id,delivery.message_body AS body,NULL::text AS author,
+          true AS from_me,delivery.state IN ('FAILED_TERMINAL','BLOCKED') AS delivery_failed
+        FROM delivery_outbox delivery ${join}
+        WHERE delivery.tenant_id=g.tenant_id AND delivery.connection_id=g.connection_id AND ${match}
+          AND delivery.created_at>=g.enabled_at AND delivery.content_redacted_at IS NULL
+          AND delivery.content_type<>'${GROUP_REACTION_CONTENT_TYPE}'
+          AND (btrim(delivery.message_body)<>'' OR EXISTS (SELECT 1 FROM delivery_media media
+            WHERE media.tenant_id=delivery.tenant_id AND media.delivery_id=delivery.id))
+          AND NOT EXISTS (SELECT 1 FROM normalized_messages echo WHERE echo.tenant_id=delivery.tenant_id
+            AND echo.connection_id=delivery.connection_id AND echo.external_group_id=g.external_group_id
+            AND echo.external_message_id=delivery.external_message_id
+            AND echo.history_captured_at IS NOT NULL AND echo.provider_timestamp>=g.enabled_at)
+        ORDER BY delivery.created_at DESC,delivery.id DESC LIMIT 1)`;
+
 // Full authorized identity scope keeps off-page matches ambiguous.
 const GROUP_QUOTE_CANDIDATES_SQL=`quote_candidates AS (
   SELECT DISTINCT g.tenant_id,g.connection_id,g.external_group_id,
@@ -167,6 +202,14 @@ const GROUP_QUOTE_JOIN_SQL=`LEFT JOIN LATERAL (
     AND candidate.external_group_id=message.external_group_id
     AND ${groupQuoteMatchesSql('message.quoted_external_message_id','candidate.external_message_id','message.external_group_id','connection.provider')}
 ) quote_target ON true`;
+
+type GroupDetails={version:number;owner:{id:string;name:string}|null;tags:string[];note:string|null};
+const NO_GROUP_DETAILS:GroupDetails={version:0,owner:null,tags:[],note:null};
+const GROUP_NOTE_LIMIT=500;
+const groupDetailsSql=(group:string)=>`(SELECT jsonb_build_object('version',detail.version,'tags',detail.tags,'note',detail.note,
+  'owner',CASE WHEN owner.id IS NOT NULL THEN jsonb_build_object('id',owner.id,'name',owner.display_name) END)
+  FROM group_details detail LEFT JOIN users owner ON owner.id=detail.owner_user_id
+  WHERE detail.tenant_id=${group}.tenant_id AND detail.whatsapp_group_id=${group}.id)`;
 
 @Controller("v1/group-workspace")
 export class GroupWorkspaceController{
@@ -222,7 +265,7 @@ export class GroupWorkspaceController{
       COALESCE(workspace.version,0) AS version,tenant.group_workspace_enabled,
       COALESCE(jsonb_agg(jsonb_build_object('id',grant_record.id,'subject_type',grant_record.subject_type,
         'subject_external_id',grant_record.subject_external_id) ORDER BY grant_record.subject_type,grant_record.subject_external_id)
-        FILTER (WHERE grant_record.id IS NOT NULL),'[]'::jsonb) AS grants
+        FILTER (WHERE grant_record.id IS NOT NULL),'[]'::jsonb) AS grants,${groupDetailsSql("g")} AS details
       FROM whatsapp_groups g JOIN tenant_settings tenant ON tenant.tenant_id=g.tenant_id
       LEFT JOIN group_workspace_settings workspace ON workspace.tenant_id=g.tenant_id AND workspace.whatsapp_group_id=g.id
       LEFT JOIN group_workspace_grants grant_record ON grant_record.tenant_id=g.tenant_id AND grant_record.whatsapp_group_id=g.id
@@ -233,7 +276,48 @@ export class GroupWorkspaceController{
       request.principal.tenantId,groupId,
     ]))[0];
     if(!row)throw new NotFoundException("WhatsApp group was not found");
-    return{...row,version:apiVersion(row.version)};
+    // Everyone else reads the owner, tags and note in Inbox, where access to the group is checked.
+    const {details,...group}=row;
+    return{...group,version:apiVersion(row.version),
+      ...(can(request.principal.role,"group:write")?{details:details??NO_GROUP_DETAILS}:{})};
+  }
+
+  // Saving the same answers again changes nothing, so a request with an unknown outcome is safe to repeat.
+  @Put("groups/:groupId/details")
+  @Requires("group:write")
+  async updateDetails(@Req()request:AuthenticatedRequest,@Param("groupId")groupId:string,@Body()body:Record<string,unknown>){
+    assertUuid(groupId,"Group ID");
+    const ownerUserId=body.ownerUserId??null;
+    if(ownerUserId!==null&&typeof ownerUserId!=="string")throw new BadRequestException("Owner is invalid");
+    if(ownerUserId!==null)assertUuid(ownerUserId,"Owner");
+    const tags=groupTags(body.tags),note=groupNote(body.note);
+    const expectedVersion=integer(body.expectedVersion,0,Number.MAX_SAFE_INTEGER,"expectedVersion");
+    const {tenantId}=request.principal;
+    return this.database.withTenant(tenantId,async client=>{
+      if(!(await client.query("SELECT 1 FROM whatsapp_groups WHERE tenant_id=$1 AND id=$2",[tenantId,groupId])).rowCount)
+        throw new NotFoundException("WhatsApp group was not found");
+      // The lock keeps the person active until this is saved; leaving waits and then clears the owner.
+      if(ownerUserId!==null&&!(await client.query(
+        "SELECT 1 FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2 AND state='ACTIVE' FOR SHARE",[tenantId,ownerUserId])).rowCount)
+        throw new BadRequestException("Choose an active workspace member as the owner");
+      const read=async()=>(await client.query<{details:GroupDetails|null}>(
+        `SELECT ${groupDetailsSql("g")} AS details FROM whatsapp_groups g WHERE g.tenant_id=$1 AND g.id=$2`,[tenantId,groupId])).rows[0]?.details??NO_GROUP_DETAILS;
+      const previous=await read();
+      const unchanged=(previous.owner?.id??null)===(ownerUserId?.toLowerCase()??null)&&previous.note===note&&JSON.stringify(previous.tags)===JSON.stringify(tags);
+      if(unchanged)return previous;
+      const saved=(await client.query(`INSERT INTO group_details (tenant_id,whatsapp_group_id,owner_user_id,tags,note)
+        SELECT $1,$2,$3,$4,$5 WHERE $6=0 OR EXISTS (SELECT 1 FROM group_details current
+          WHERE current.tenant_id=$1 AND current.whatsapp_group_id=$2 AND current.version=$6)
+        ON CONFLICT (tenant_id,whatsapp_group_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id,tags=EXCLUDED.tags,
+          note=EXCLUDED.note,version=group_details.version+1,updated_at=now() WHERE group_details.version=$6 RETURNING 1`,
+        [tenantId,groupId,ownerUserId,tags,note,expectedVersion])).rowCount;
+      if(!saved)throw new ConflictException("Group details changed; reload before saving");
+      const next=await read();
+      const audited=(details:GroupDetails)=>({owner_user_id:details.owner?.id??null,tags:details.tags,version:details.version});
+      await appendAudit(client,request.principal,{action:"group_workspace.details_updated",targetType:"whatsapp_group",targetId:groupId,
+        requestId:String(request.id),previousValue:audited(previous),newValue:{...audited(next),note_changed:previous.note!==note}});
+      return next;
+    });
   }
 
   @Put("groups/:groupId")
@@ -401,30 +485,176 @@ export class ZammadGroupWorkspaceController{
       ORDER BY CASE WHEN $8::uuid IS NULL AND id=$7 THEN 0 ELSE 1 END,name,id
       LIMIT $9
     ) SELECT page.id,page.connection_id,page.media_provider,page.name,page.participant_count,page.visibility,
-      page.send_available,page.access_scope,COALESCE(unread.unread_count,0) AS unread_count
+      page.send_available,page.access_scope,COALESCE(unread.unread_count,0) AS unread_count,
+      ${groupDetailsSql("page")} AS details
       FROM paged_groups page
-      LEFT JOIN group_workspace_read_cursors cursor_record ON cursor_record.tenant_id=page.tenant_id
-        AND cursor_record.whatsapp_group_id=page.id AND cursor_record.zammad_instance_id=$4 AND cursor_record.zammad_user_id=$2
-      LEFT JOIN normalized_messages cursor_message ON cursor_message.tenant_id=cursor_record.tenant_id AND cursor_message.id=cursor_record.last_message_id
-      LEFT JOIN LATERAL (SELECT count(*)::integer AS unread_count FROM (
-        SELECT 1 FROM normalized_messages message
-        WHERE message.tenant_id=page.tenant_id AND message.connection_id=page.connection_id
-          AND message.external_group_id=page.external_group_id AND message.history_captured_at IS NOT NULL
-          AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
-          AND NOT message.from_me AND message.provider_timestamp>=page.enabled_at AND (
-            (cursor_message.id IS NOT NULL AND (message.provider_timestamp,message.id)>(cursor_message.provider_timestamp,cursor_message.id))
-            OR (cursor_message.id IS NULL AND (cursor_record.read_at IS NULL OR message.history_captured_at>cursor_record.read_at))
-          ) LIMIT ${GROUP_WORKSPACE_UNREAD_LIMIT}
-      ) unread_messages) unread ON true
+      ${groupUnreadJoinSql("page","$2","$4")}
       ORDER BY CASE WHEN $8::uuid IS NULL AND page.id=$7 THEN 0 ELSE 1 END,page.name,page.id`,[
       claims.tenantId,claims.userId,claims.groupIds,claims.instanceId,claims.groupAdmin,scope,selected??null,after??null,limit+1,
     ]);
-    const items=rows.slice(0,limit).map(({media_provider,...group})=>({
+    const items=rows.slice(0,limit).map(({media_provider,details,...group})=>({
       ...group,
+      details:groupDetailsForStaff(details as GroupDetails|null),
       reactions_available:media_provider==="WAHA",
       media_capabilities:groupWorkspaceMediaCapabilities(media_provider),
     }));
     return{items,next_cursor:rows.length>limit?items.at(-1)?.id??null:null};
+  }
+
+  // The staff inbox merges these chats with native cases, so ordering and cursors follow the last message or the longest wait.
+  @Post("conversations")
+  async conversations(@Headers("authorization")authorization:string|undefined,@Body()body:Record<string,unknown>,@Req()request?:ZammadServiceRequest){
+    const claims=await this.agent(authorization,request);
+    const filter=conversationFilter(body);
+    const [key,after,direction]=filter.order==="LONGEST_WAIT"?["unread_since",">","ASC"]:["last_at","<","DESC"];
+    const row=(await this.database.rows<{items:unknown[];waiting:number;mine:number;total:number;covered:unknown[];connections:unknown[]}>(claims.tenantId,`WITH accessible AS MATERIALIZED (
+      SELECT g.id,g.tenant_id,g.connection_id,g.external_group_id,workspace.enabled_at,
+        COALESCE(g.wasalx_name,g.display_name) AS name,connection.name AS connection_name,
+        (EXISTS (SELECT 1 FROM group_workspace_grants direct_grant WHERE direct_grant.tenant_id=g.tenant_id
+           AND direct_grant.whatsapp_group_id=g.id AND direct_grant.subject_type='USER' AND direct_grant.subject_external_id=$2)
+         OR EXISTS (SELECT 1 FROM jsonb_to_recordset($6::jsonb) AS owned(connection_id uuid,external_group_id text)
+           WHERE owned.connection_id=g.connection_id AND owned.external_group_id=g.external_group_id)) AS mine,
+        NOT EXISTS (SELECT 1 FROM group_workspace_grants any_grant WHERE any_grant.tenant_id=g.tenant_id
+          AND any_grant.whatsapp_group_id=g.id) AS unassigned,
+        (SELECT team_grant.subject_external_id FROM group_workspace_grants team_grant WHERE team_grant.tenant_id=g.tenant_id
+          AND team_grant.whatsapp_group_id=g.id AND team_grant.subject_type='TEAM' AND team_grant.subject_external_id=ANY($3::text[])
+          ORDER BY team_grant.subject_external_id=$8 DESC NULLS LAST,team_grant.subject_external_id::bigint LIMIT 1) AS team_id
+      FROM whatsapp_groups g JOIN tenant_settings tenant ON tenant.tenant_id=g.tenant_id
+      JOIN connections connection ON connection.tenant_id=g.tenant_id AND connection.id=g.connection_id
+      JOIN group_workspace_settings workspace ON workspace.tenant_id=g.tenant_id AND workspace.whatsapp_group_id=g.id
+      WHERE g.tenant_id=$1 AND tenant.group_workspace_enabled AND workspace.capture_enabled
+        AND ${groupWorkspaceAccessSql("g","workspace","$2","$3","$5")}
+      ORDER BY g.id LIMIT ${CONVERSATION_GROUP_LIMIT}
+    ), activity AS MATERIALIZED (
+      SELECT g.*,COALESCE(last_message.at,g.enabled_at) AS last_at,last_message.body,last_message.author,last_message.from_me,
+        COALESCE(last_message.delivery_failed,false) AS delivery_failed,unread.unread_count,unread.unread_since
+      FROM accessible g
+      JOIN connections connection ON connection.tenant_id=g.tenant_id AND connection.id=g.connection_id
+      ${groupUnreadJoinSql("g","$2","$4")}
+      LEFT JOIN LATERAL (SELECT * FROM (
+        (SELECT message.provider_timestamp AS at,message.id AS message_id,CASE WHEN ${GROUP_MESSAGE_REVOKED_SQL} THEN NULL
+             WHEN message.provider_metadata->'mutations'->-1->>'kind'='EDITED'
+               THEN COALESCE(message.provider_metadata->'mutations'->-1->>'replacement_text',message.message_text)
+             ELSE message.message_text END AS body,
+          ${groupMessageSenderNameSql("participant_name").replace(/ AS participant_name$/u," AS author")},
+          message.from_me,false AS delivery_failed
+        FROM normalized_messages message
+        LEFT JOIN delivery_outbox sent_delivery ON sent_delivery.tenant_id=message.tenant_id
+          AND sent_delivery.connection_id=message.connection_id AND sent_delivery.external_message_id=message.external_message_id
+          AND sent_delivery.content_type<>'${GROUP_REACTION_CONTENT_TYPE}'
+        ${GROUP_MESSAGE_PARTICIPANT_JOIN_SQL}
+        WHERE message.tenant_id=g.tenant_id AND message.connection_id=g.connection_id AND message.external_group_id=g.external_group_id
+          AND message.history_captured_at IS NOT NULL AND message.provider_timestamp>=g.enabled_at
+          AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
+        ORDER BY message.provider_timestamp DESC,message.id DESC LIMIT 1)
+        UNION ALL ${latestGroupDeliverySql("","delivery.group_workspace_group_id=g.id")}
+        UNION ALL ${latestGroupDeliverySql("JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id","binding.whatsapp_group_id=g.id")}
+      ) candidates ORDER BY at DESC,message_id DESC LIMIT 1) last_message ON true
+      WHERE $14::integer>0 AND ($7::boolean IS NOT TRUE OR g.unassigned) AND ($9::uuid IS NULL OR g.connection_id=$9)
+        AND ($8::text IS NULL OR EXISTS (SELECT 1 FROM group_workspace_grants team_filter WHERE team_filter.tenant_id=g.tenant_id
+          AND team_filter.whatsapp_group_id=g.id AND team_filter.subject_type='TEAM' AND team_filter.subject_external_id=$8))
+        AND ($10::text IS NULL OR strpos(lower(g.name),lower($10))>0)
+    ), page AS (
+      SELECT * FROM activity WHERE ($11='ALL' OR ($11='WAITING' AND unread_count>0) OR ($11='MINE' AND mine))
+        AND ($12::timestamptz IS NULL OR ${key}${after}$12 OR (${key}=$12 AND ($13::uuid IS NULL OR id${after}$13)))
+      ORDER BY ${key} ${direction},id ${direction} LIMIT $14
+    ) SELECT
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'connection_id',connection_id,'connection_name',connection_name,'name',name,
+        'team_id',team_id,'mine',mine,'preview',left(body,1000),'author',CASE WHEN from_me THEN NULL ELSE author END,
+        'last_sender',CASE WHEN from_me IS NULL THEN NULL WHEN from_me THEN 'agent' ELSE 'customer' END,
+        'last_at',${utcSql("last_at")},'waiting_since',${utcSql("unread_since")},'unread_count',unread_count,
+        'delivery_failed',delivery_failed,'tags',COALESCE((SELECT to_jsonb(detail.tags) FROM group_details detail
+          WHERE detail.tenant_id=page.tenant_id AND detail.whatsapp_group_id=page.id),'[]'::jsonb)) ORDER BY ${key} ${direction},id ${direction}),'[]'::jsonb) FROM page) AS items,
+      (SELECT LEAST(count(*),${CONVERSATION_COUNT_LIMIT})::integer FROM activity WHERE unread_count>0) AS waiting,
+      (SELECT LEAST(count(*),${CONVERSATION_COUNT_LIMIT})::integer FROM activity WHERE mine) AS mine,
+      (SELECT LEAST(count(*),${CONVERSATION_COUNT_LIMIT})::integer FROM activity) AS total,
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('connection_id',connection_id,'external_group_id',external_group_id)),'[]'::jsonb) FROM accessible) AS covered,
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',listed.id,'name',listed.name)),'[]'::jsonb) FROM (SELECT id,name FROM connections
+        WHERE tenant_id=$1 ORDER BY id LIMIT 500) listed) AS connections`,[
+      claims.tenantId,claims.userId,claims.groupIds,claims.instanceId,claims.groupAdmin,JSON.stringify(filter.owned),filter.unassigned,
+      filter.teamId,filter.connectionId,filter.query,filter.view,filter.beforeAt,filter.beforeId,filter.limit,
+    ]))[0]!;
+    return{items:row.items,counts:{waiting:row.waiting,mine:row.mine,all:row.total},covered:row.covered,connections:row.connections};
+  }
+
+  // Chats and files whose name or text holds the searched words, newest first. Deleted and redacted messages are never found.
+  @Post("search")
+  async search(@Headers("authorization")authorization:string|undefined,@Body()body:Record<string,unknown>,@Req()request?:ZammadServiceRequest){
+    const claims=await this.agent(authorization,request);
+    const filter=searchFilter(body);
+    const delivery=(join:string,match:string)=>latestGroupDeliverySql(join,`${match} AND ($8::timestamptz IS NULL OR delivery.created_at>=$8)
+            AND (g.named OR strpos(lower(delivery.message_body),lower($6))>0)`);
+    const row=(await this.database.rows<{items:unknown[];files:Record<string,unknown>[];covered:unknown[]}>(claims.tenantId,`WITH accessible AS MATERIALIZED (
+      SELECT g.id,g.tenant_id,g.connection_id,g.external_group_id,workspace.enabled_at,COALESCE(g.wasalx_name,g.display_name) AS name,
+        strpos(lower(COALESCE(g.wasalx_name,g.display_name)),lower($6))>0 AS named
+      FROM whatsapp_groups g JOIN tenant_settings tenant ON tenant.tenant_id=g.tenant_id
+      JOIN group_workspace_settings workspace ON workspace.tenant_id=g.tenant_id AND workspace.whatsapp_group_id=g.id
+      WHERE g.tenant_id=$1 AND tenant.group_workspace_enabled AND workspace.capture_enabled
+        AND ${groupWorkspaceAccessSql("g","workspace","$2","$3","$5")}
+      ORDER BY g.id LIMIT ${CONVERSATION_GROUP_LIMIT}
+    ), searched AS MATERIALIZED (
+      SELECT * FROM accessible g WHERE $7::text IS NULL OR EXISTS (SELECT 1 FROM group_workspace_grants team_filter
+        WHERE team_filter.tenant_id=g.tenant_id AND team_filter.whatsapp_group_id=g.id AND team_filter.subject_type='TEAM' AND team_filter.subject_external_id=$7)
+    ), found AS (
+      SELECT g.id,g.name,match.at,match.message_id,match.author,match.from_me,
+        substring(match.body from greatest(1,strpos(lower(match.body),lower($6))-200) for 1000) AS text
+      FROM searched g JOIN connections connection ON connection.tenant_id=g.tenant_id AND connection.id=g.connection_id
+      CROSS JOIN LATERAL (SELECT * FROM (
+        (SELECT message.provider_timestamp AS at,message.id AS message_id,current_text.body,
+          ${groupMessageSenderNameSql("participant_name").replace(/ AS participant_name$/u," AS author")},
+          message.from_me,false AS delivery_failed
+        FROM normalized_messages message
+        CROSS JOIN LATERAL (SELECT CASE WHEN message.provider_metadata->'mutations'->-1->>'kind'='EDITED'
+          THEN COALESCE(message.provider_metadata->'mutations'->-1->>'replacement_text',message.message_text) ELSE message.message_text END AS body) current_text
+        LEFT JOIN delivery_outbox sent_delivery ON sent_delivery.tenant_id=message.tenant_id
+          AND sent_delivery.connection_id=message.connection_id AND sent_delivery.external_message_id=message.external_message_id
+          AND sent_delivery.content_type<>'${GROUP_REACTION_CONTENT_TYPE}'
+        ${GROUP_MESSAGE_PARTICIPANT_JOIN_SQL}
+        WHERE message.tenant_id=g.tenant_id AND message.connection_id=g.connection_id AND message.external_group_id=g.external_group_id
+          AND message.history_captured_at IS NOT NULL AND message.provider_timestamp>=g.enabled_at
+          AND ($8::timestamptz IS NULL OR message.provider_timestamp>=$8)
+          AND (g.named OR strpos(lower(current_text.body),lower($6))>0)
+          AND COALESCE(message.provider_metadata->>'eventKind','MESSAGE')<>'REACTION' AND NOT (${GROUP_MESSAGE_REVOKED_SQL})
+          AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
+        ORDER BY message.provider_timestamp DESC,message.id DESC LIMIT 1)
+        UNION ALL ${delivery("","delivery.group_workspace_group_id=g.id")}
+        UNION ALL ${delivery("JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id","binding.whatsapp_group_id=g.id")}
+      ) candidates ORDER BY at DESC,message_id DESC LIMIT 1) match
+      WHERE $9::boolean ORDER BY match.at DESC,g.id DESC LIMIT $4
+    ), named_files AS (
+      SELECT g.id,g.name,file.message_id,file.filename,file.at FROM searched g CROSS JOIN LATERAL (
+        (SELECT message.id AS message_id,message.provider_metadata->>'fileName' AS filename,message.provider_timestamp AS at
+        FROM normalized_messages message
+        WHERE message.tenant_id=g.tenant_id AND message.connection_id=g.connection_id AND message.external_group_id=g.external_group_id
+          AND message.history_captured_at IS NOT NULL AND message.provider_timestamp>=g.enabled_at
+          AND ($8::timestamptz IS NULL OR message.provider_timestamp>=$8)
+          AND strpos(lower(message.provider_metadata->>'fileName'),lower($6))>0 AND NOT (${GROUP_MESSAGE_REVOKED_SQL})
+          AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
+        ORDER BY message.provider_timestamp DESC,message.id DESC LIMIT $4)
+        UNION ALL
+        (SELECT delivery.id,media.filename,delivery.created_at FROM delivery_outbox delivery
+        JOIN delivery_media media ON media.tenant_id=delivery.tenant_id AND media.delivery_id=delivery.id
+        LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
+        WHERE delivery.tenant_id=g.tenant_id AND delivery.connection_id=g.connection_id
+          AND (delivery.group_workspace_group_id=g.id OR binding.whatsapp_group_id=g.id)
+          AND delivery.created_at>=g.enabled_at AND delivery.content_redacted_at IS NULL
+          AND ($8::timestamptz IS NULL OR delivery.created_at>=$8) AND strpos(lower(media.filename),lower($6))>0
+          AND NOT EXISTS (SELECT 1 FROM normalized_messages echo WHERE echo.tenant_id=delivery.tenant_id
+            AND echo.connection_id=delivery.connection_id AND echo.external_group_id=g.external_group_id
+            AND echo.external_message_id=delivery.external_message_id AND echo.history_captured_at IS NOT NULL AND echo.provider_timestamp>=g.enabled_at)
+        ORDER BY delivery.created_at DESC,delivery.id DESC LIMIT $4)
+      ) file WHERE $10::boolean ORDER BY file.at DESC,file.message_id DESC LIMIT $4
+    ) SELECT
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'name',name,'message_id',message_id,'author',CASE WHEN from_me THEN NULL ELSE author END,
+        'text',text,'at',${utcSql("at")}) ORDER BY at DESC,id DESC),'[]'::jsonb) FROM found) AS items,
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'name',name,'message_id',message_id,'filename',filename,'at',${utcSql("at")})
+        ORDER BY at DESC,message_id DESC),'[]'::jsonb) FROM named_files) AS files,
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('connection_id',connection_id,'external_group_id',external_group_id)),'[]'::jsonb)
+        FROM accessible) AS covered`,[
+      claims.tenantId,claims.userId,claims.groupIds,filter.limit,claims.groupAdmin,filter.query,filter.teamId,filter.since,
+      filter.conversations,filter.files,
+    ]))[0]!;
+    return{items:row.items,files:row.files.map(file=>({...file,filename:safeMediaFilename(String(file.filename))})),covered:row.covered};
   }
 
   @Get("groups/:groupId/messages")
@@ -1219,6 +1449,53 @@ export class ZammadGroupWorkspaceController{
   }
 }
 
+// Limit 0 returns only the accessible group identities and connection names.
+function conversationFilter(body:Record<string,unknown>){
+  const invalid=()=>new BadRequestException("Conversation filter is invalid");
+  if(!body||typeof body!=="object"||Array.isArray(body))throw invalid();
+  const keys=new Set(["limit","view","unassigned","team_id","connection_id","query","before","owned","order"]);
+  if(Object.keys(body).some(key=>!keys.has(key)))throw invalid();
+  if(body.connection_id!==undefined)assertUuid(String(body.connection_id),"Connection ID");
+  const query=body.query===undefined?null:conversationSearch(body.query,160);
+  let beforeAt:string|null=null,beforeId:string|null=null;
+  if(body.before!==undefined){
+    const before=body.before as {at?:unknown;id?:unknown}|null;
+    if(!before||typeof before!=="object"||typeof before.at!=="string"||!UTC_MICROSECONDS.test(before.at)||Number.isNaN(Date.parse(before.at)))throw invalid();
+    if(before.id!==undefined&&before.id!==null){assertUuid(String(before.id),"Conversation cursor");beforeId=String(before.id)}
+    beforeAt=before.at;
+  }
+  const view=oneOf(body.view??"ALL",CONVERSATION_VIEWS,"view"),order=oneOf(body.order??"LAST_MESSAGE",CONVERSATION_ORDERS,"order");
+  // Only a waiting chat has a wait to order by.
+  if(order==="LONGEST_WAIT"&&view!=="WAITING")throw invalid();
+  const owned=body.owned??[];
+  if(!Array.isArray(owned)||owned.length>200)throw invalid();
+  return{limit:integer(body.limit,0,101,"limit"),view,order,
+    unassigned:body.unassigned===undefined?false:requireBoolean(body.unassigned,"unassigned"),
+    teamId:body.team_id===undefined?null:positiveId(body.team_id,"Team ID"),connectionId:body.connection_id===undefined?null:String(body.connection_id),
+    query,beforeAt,beforeId,owned:owned.map((value:unknown)=>{
+      const pair=value as {connection_id?:unknown;external_group_id?:unknown}|null;
+      if(!pair||typeof pair!=="object"||typeof pair.external_group_id!=="string"||pair.external_group_id.length<1||pair.external_group_id.length>255)throw invalid();
+      assertUuid(String(pair.connection_id),"Connection ID");
+      return{connection_id:String(pair.connection_id),external_group_id:pair.external_group_id};
+    })};
+}
+function searchFilter(body:Record<string,unknown>){
+  const invalid=()=>new BadRequestException("Search is invalid");
+  if(!body||typeof body!=="object"||Array.isArray(body))throw invalid();
+  const keys=new Set(["query","limit","team_id","since","conversations","files"]);
+  if(Object.keys(body).some(key=>!keys.has(key)))throw invalid();
+  const query=conversationSearch(body.query,160);
+  if(!query||[...query].length<2)throw invalid();
+  if(body.since!==undefined&&(typeof body.since!=="string"||!UTC_MICROSECONDS.test(body.since)||Number.isNaN(Date.parse(body.since))))throw invalid();
+  return{query,limit:integer(body.limit,1,101,"limit"),teamId:body.team_id===undefined?null:positiveId(body.team_id,"Team ID"),
+    since:body.since===undefined?null:String(body.since),conversations:requireBoolean(body.conversations,"conversations"),files:requireBoolean(body.files,"files")};
+}
+function conversationSearch(value:unknown,maximum:number){
+  if(typeof value!=="string")throw new BadRequestException("Search is invalid");
+  const text=value.normalize("NFC").trim();
+  if([...text].length>maximum||[...text].some(isControl))throw new BadRequestException("Search is invalid");
+  return text||null;
+}
 function assertUuid(value:string,label:string){if(!UUID.test(value))throw new BadRequestException(`${label} is invalid`)}
 function projectGroupMessages(rows:Record<string,unknown>[]){return rows.map(row=>{
   if(row.latest_mutation==="REVOKED")return{...row,media_filename:null,media_mime_type:null,media_kind:null,media_available:false};
@@ -1240,6 +1517,20 @@ function apiVersion(value:unknown){
   return Number(normalized);
 }
 function workspaceAgentPrefix(value:unknown){if(typeof value!=="string")throw new BadRequestException("agentPrefix is invalid");const text=value.normalize("NFC").replace(/\s+/gu," ").trim();if([...text].length<1||[...text].length>80||[...text].some(isControl))throw new BadRequestException("agentPrefix is invalid");return text}
+// The same limits as conversation tags in the help desk.
+function groupTags(value:unknown){
+  if(!Array.isArray(value)||value.length>50||new Set(value).size!==value.length
+    ||value.some(tag=>typeof tag!=="string"||!tag.trim()||[...tag].length>250||[...tag].some(isControl)))throw new BadRequestException("Tags are invalid");
+  return value as string[];
+}
+function groupNote(value:unknown){
+  if(value===undefined||value===null)return null;
+  if(typeof value!=="string")throw new BadRequestException("Note is invalid");
+  const text=value.normalize("NFC").replace(/\r\n?/gu,"\n").trim();
+  if([...text].length>GROUP_NOTE_LIMIT||[...text].some(character=>isControl(character)&&character!=="\t"&&character!=="\n"))throw new BadRequestException("Note is invalid");
+  return text||null;
+}
+function groupDetailsForStaff(details:GroupDetails|null){return{owner:details?.owner?.name??null,tags:details?.tags??[],note:details?.note??null}}
 function requireBoolean(value:unknown,label:string){if(typeof value!=="boolean")throw new BadRequestException(`${label} is required`);return value}
 function integer(value:unknown,minimum:number,maximum:number,label:string){const parsed=typeof value==="string"&&/^\d+$/u.test(value)?Number(value):value;if(!Number.isSafeInteger(parsed)||Number(parsed)<minimum||Number(parsed)>maximum)throw new BadRequestException(`${label} is invalid`);return Number(parsed)}
 function oneOf(value:unknown,values:Set<string>,label:string){const text=String(value??"").toUpperCase();if(!values.has(text))throw new BadRequestException(`${label} is invalid`);return text}

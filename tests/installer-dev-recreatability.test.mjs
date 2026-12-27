@@ -317,7 +317,7 @@ test("Smoke HTTP probes require healthy services and the expected page markup", 
   const responses = {
     "/api/health": "",
     "/": '<h1 id="marketing-title">Synthetic portal</h1>',
-    "/app": "<title>Operational overview · WasalX</title><h1>Operational overview</h1>",
+    "/app": '<title>Home · WasalX</title><nav id="primary-navigation"></nav>',
     "/health/ready": "",
   };
   const fixtureRequest = (broken, status = 200) => async url => {

@@ -1,0 +1,211 @@
+/* One record opened as a page: a dialog by behavior that leaves the menu in view. */
+.frame.frame.frame[open] {
+  --record-menu: var(--wx-sidebar-width);
+  --record-start: var(--record-menu);
+  --record-inset: calc(var(--wx-space-8) + var(--wx-space-3));
+
+  place-items: stretch;
+  padding: 0;
+  padding-inline-start: var(--record-start);
+  background: transparent;
+}
+
+/* The same start as the open section in Settings (Shell.module.css). */
+.frame.frame.frame[data-settings][open] {
+  --record-start: calc(
+    var(--record-menu) + var(--wx-space-2) +
+      min(
+        13.5rem,
+        28% - (var(--record-menu) + var(--wx-space-2) + var(--wx-space-8)) *
+          0.28
+      )
+  );
+  --record-inset: var(--wx-space-12);
+}
+
+.frame.frame.frame::backdrop {
+  background: transparent;
+}
+
+/* Small tablets: the menu is the bar at the bottom. */
+@media (width <= 900px) {
+  .frame.frame.frame[open] {
+    --record-menu: 0rem;
+
+    padding-block-end: calc(
+      var(--wx-phone-nav-height) + env(safe-area-inset-bottom)
+    );
+  }
+}
+
+.sheet.sheet.sheet.sheet {
+  display: flex;
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: 100%;
+  max-block-size: 100%;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  background: var(--wx-color-page);
+  box-shadow: none;
+  animation: none;
+}
+
+.sheet > * {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: calc(var(--wx-content-max) + 2 * var(--wx-space-8));
+}
+
+.head.head {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0 var(--wx-space-3);
+  border: 0;
+  background: transparent;
+  padding: var(--wx-space-6) var(--wx-space-8) var(--wx-space-4);
+  padding-inline-start: var(--record-inset);
+}
+
+.head.head > .back {
+  display: inline-flex;
+  inline-size: auto;
+  block-size: auto;
+  min-block-size: var(--wx-control-height);
+  align-self: center;
+  align-items: center;
+  gap: var(--wx-space-1);
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+}
+
+.head.head > .back:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.head.head > .back svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+}
+
+.head.head > .back:dir(rtl) svg {
+  scale: -1 1;
+}
+
+/* The way back has a line of its own. */
+.head .back + .title {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+@media (width >= 761px) {
+  .head.head::before {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .head.head > :not(.back) {
+    order: 2;
+  }
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.title h2 {
+  min-inline-size: 0;
+  margin: 0;
+  overflow: visible;
+  font-size: var(--wx-font-size-6);
+  font-weight: var(--wx-weight-semibold);
+  letter-spacing: -0.02em;
+  line-height: var(--wx-line-height-compact);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+[lang="ar"] .title h2 {
+  letter-spacing: 0;
+}
+
+.title h2:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.title p {
+  margin: var(--wx-space-1) 0 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+@media (width <= 760px) {
+  .frame.frame.frame[open],
+  .frame.frame.frame[data-settings][open] {
+    --record-inset: var(--wx-space-3);
+
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--wx-color-page);
+  }
+
+  .head.head {
+    flex-wrap: nowrap;
+    gap: var(--wx-space-2);
+    padding: var(--wx-space-2) var(--wx-space-3);
+    padding-inline-start: 0;
+  }
+
+  .head.head > .back {
+    display: grid;
+    inline-size: var(--wx-control-height-touch);
+    block-size: var(--wx-control-height-touch);
+    flex: none;
+    place-items: center;
+    color: var(--text);
+  }
+
+  .head.head > .back svg {
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+  }
+
+  .head.head > .back span {
+    position: absolute;
+    overflow: hidden;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .title h2 {
+    font-size: var(--wx-font-size-4);
+    letter-spacing: 0;
+  }
+
+  .title p {
+    margin: 0;
+    font-size: var(--wx-font-size-2);
+  }
+}
+
+@media (forced-colors: active) {
+  .sheet.sheet.sheet.sheet {
+    border-inline-start: 1px solid CanvasText;
+  }
+}

@@ -4,6 +4,8 @@ import { defaultLocale, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { I18nProvider } from "../I18nProvider";
 import { PlatformConsole } from "../platform/PlatformConsole";
+import { permissionsForPlatformRoles } from "../../packages/core/src/platform-permissions.ts";
+import "../globals.css";
 import type {
   PlatformOverview,
   TenantOperationsPage,
@@ -80,7 +82,7 @@ const overview: PlatformOverview = {
     {
       id: "30000000-0000-4000-8000-000000000001",
       tenant_id: "10000000-0000-4000-8000-000000000001",
-      tenant_name: "Northstar Logistics",
+      tenant_name: "Northstar Group",
       state: "APPROVED",
       scope: "OPERATIONAL_METADATA",
       reason: "Investigating repeated WAHA heartbeat loss.",
@@ -92,7 +94,7 @@ const overview: PlatformOverview = {
     {
       id: "30000000-0000-4000-8000-000000000002",
       tenant_id: "10000000-0000-4000-8000-000000000002",
-      tenant_name: "Apex Field Services",
+      tenant_name: "Cedar Foods",
       state: "PENDING",
       scope: "OPERATIONAL_METADATA",
       reason: "Validating a delayed provisioning health step.",
@@ -108,9 +110,12 @@ const tenants: TenantOperationsPage = {
   items: [
     {
       tenant_id: "10000000-0000-4000-8000-000000000001",
-      name: "Northstar Logistics",
+      name: "Northstar Group",
+      plan: { nameEn: "Standard", nameAr: "القياسية" },
+      number_count: 3,
       slug: "northstar",
       tenant_state: "ACTIVE",
+      allowed_actions: ["SUSPEND"],
       operation_id: "20000000-0000-4000-8000-000000000001",
       action: "PROVISION",
       status: "COMPLETE",
@@ -137,7 +142,9 @@ const tenants: TenantOperationsPage = {
     },
     {
       tenant_id: "10000000-0000-4000-8000-000000000002",
-      name: "Apex Field Services",
+      name: "Cedar Foods",
+      plan: { nameEn: "Standard", nameAr: "القياسية" },
+      number_count: 0,
       slug: "apex-field",
       tenant_state: "PROVISIONING",
       operation_id: "20000000-0000-4000-8000-000000000002",
@@ -162,7 +169,9 @@ const tenants: TenantOperationsPage = {
     },
     {
       tenant_id: "10000000-0000-4000-8000-000000000003",
-      name: "Rimal Distribution",
+      name: "Blue Harbor Clinics",
+      plan: { nameEn: "Isolated", nameAr: "المعزولة" },
+      number_count: 2,
       slug: "rimal",
       tenant_state: "PROVISIONING",
       operation_id: "20000000-0000-4000-8000-000000000003",
@@ -192,7 +201,9 @@ const tenants: TenantOperationsPage = {
     },
     {
       tenant_id: "10000000-0000-4000-8000-000000000004",
-      name: "Safwa Maintenance",
+      name: "Palm Studio",
+      plan: null,
+      number_count: 1,
       slug: "safwa",
       tenant_state: "SUSPENDED",
       operation_id: "20000000-0000-4000-8000-000000000004",
@@ -211,6 +222,8 @@ const tenants: TenantOperationsPage = {
 };
 
 const operator = {
+  subject: "storybook-operator",
+  permissions: permissionsForPlatformRoles(["platform_owner"]),
   displayName: "Lina Al-Faraj",
   email: "lina.ops@wasalx.example",
   authenticatedAt: Math.floor((now - 60_000) / 1_000),

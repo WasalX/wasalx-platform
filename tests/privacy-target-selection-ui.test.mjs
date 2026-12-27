@@ -168,8 +168,8 @@ test("policy draft controls reject changes while a policy save is pending", () =
   const update = callback("PrivacySettings", "updatePolicy", { busy: "policy", privacyDirty: { current: false }, setPolicyForm: () => changes++, setError: () => {}, setNotice: () => {} });
   update("resolvedCaseDays", "60"); assert.equal(changes, 0);
   const settings = source.statements.find(value => ts.isFunctionDeclaration(value) && value.name?.text === "PrivacySettings").getText();
-  assert.match(settings, /readOnly=\{!canManagePolicy\} disabled=\{busy==="policy"\}/u);
-  assert.match(settings, /disabled=\{busy==="policy"\} onClick=\{\(\)=>\{if\(busy==="policy"\)return;setPolicyForm\(savedPolicyForm\)/u);
+  assert.match(settings, /readOnly=\{!canManagePolicy\}\s*disabled=\{busy === "policy"\}/u);
+  assert.match(settings, /disabled=\{busy === "policy"\}\s*onClick=\{\(\) => \{\s*if \(busy === "policy"\) return;\s*setPolicyForm\(savedPolicyForm\)/u);
 });
 test("unknown and malformed receipts keep the fence; confirmed terminal receipts release it", async () => {
   for (const [value, expected] of [[{ state: "UNKNOWN" }, "unknown"], [{}, "unknown"], [{ state: "APPLIED", id: operationId }, "recovered"], [{ state: "NOT_APPLIED", terminal: true, effect: "NONE" }, "cancelled"]]) {

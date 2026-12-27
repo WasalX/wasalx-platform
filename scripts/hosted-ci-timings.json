@@ -1,6 +1,7 @@
 {
-  "source": "Median UNIT_TIMING per file from both unit shards in GitHub Actions runs 47750300656, 47760666282, 47760070875, 47743856777, 47759470051 and 47754193801. First-shard setup covers DEV Compose preflight and add-on session state; see #511.",
-  "defaultMs": 58,
+  "source": "Median UNIT_TIMING per file from both unit shards in GitHub Actions runs 47750300656, 47760666282, 47760070875, 47743856777, 47759470051 and 47754193801. Unmeasured files use the rounded-up upper quartile. First-shard setup covers DEV Compose preflight and add-on session state; see #511.",
+  "maxSkew": 1.5,
+  "defaultMs": 171,
   "firstShardSetupMs": 4000,
   "filesMs": {
     "tests/admin-bridge-fixture.test.mjs": 28,
