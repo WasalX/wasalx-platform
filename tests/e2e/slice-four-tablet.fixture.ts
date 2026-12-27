@@ -721,7 +721,7 @@ export function registerSliceFourTabletJourneys(
         await openPolicy();
         // Payment is folded until someone opens it; the open section survives the reload below.
         // It stands behind the account tab, which the page remembers too.
-        await tenantWorkspace(page).locator("#number-tab-account").click();
+        await page.locator("#number-tab-account").click();
         await page.locator('[data-number-section="payment"] > summary').click();
         const section = page.locator(
           `section[aria-labelledby="payment-policy-${metaConnection}"]`,
