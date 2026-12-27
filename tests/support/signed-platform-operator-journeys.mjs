@@ -133,9 +133,12 @@ export async function assertSignedOperatorDeletionReview({
   );
   const receipt = panel.locator("article");
   await expect(receipt).toContainText(
-    copy["platform.deletion.state.SCOPE_REVIEW_REQUIRED"],
+    copy["operatorTools.deletion.state.SCOPE_REVIEW_REQUIRED"],
   );
-  await button("review").click();
+  await receipt
+    .getByRole("button")
+    .filter({ hasText: copy["operatorTools.review"] })
+    .click();
   await panel
     .getByRole("combobox", { name: copy["platform.deletion.disposition"] })
     .selectOption("HELD");
@@ -165,7 +168,7 @@ export async function assertSignedOperatorDeletionReview({
     refusalPolicyUrl: null,
   };
   assert.deepEqual(await applied.json(), result);
-  await expect(receipt).toContainText(copy["platform.deletion.state.HELD"]);
+  await expect(receipt).toContainText(copy["operatorTools.deletion.state.HELD"]);
 
   const request = applied.request();
   const key = request.headers()["idempotency-key"];
@@ -284,7 +287,7 @@ export async function assertSignedOperatorBoundary(
           ]);
           await page.goto(portalOrigin + "/platform");
           const consoleTitle = page.getByRole("heading", {
-            name: copy["platform.hero.title"],
+            name: copy["platform.navigation.tenants"],
             exact: true,
           });
           await expect(consoleTitle).toBeVisible();

@@ -79,8 +79,10 @@ export class DeliveryProcessor{
     try{
       const secret=await this.secrets.resolve(job.zammadSecretReference,{kind:"zammad",tenantId:job.tenantId,purpose:"service"});if(!secret.token)throw new Error("Zammad service token is missing");
       const ticketId=Number(job.zammadTicketId);if(!Number.isSafeInteger(ticketId)||ticketId<=0)throw new Error("Invalid Zammad ticket ID");
-      const ownerId=job.zammadOwnerId===undefined?undefined:Number(job.zammadOwnerId);if(ownerId!==undefined&&(!Number.isSafeInteger(ownerId)||ownerId<=0))throw new Error("Invalid Zammad owner ID");
+      const requestedOwnerId=job.zammadOwnerId===undefined?undefined:Number(job.zammadOwnerId);if(requestedOwnerId!==undefined&&(!Number.isSafeInteger(requestedOwnerId)||requestedOwnerId<=0))throw new Error("Invalid Zammad owner ID");
       const client=new ZammadClient({baseUrl:job.zammadBaseUrl,token:secret.token,beforeRequest:()=>this.repository.assertBotHandoffIdentityCurrent(job,leaseId,this.providerConfig.metaAppId??"")});
+      // Someone who is away gets no new conversation from the bot: it waits in the team instead.
+      const ownerId=requestedOwnerId!==undefined&&await client.ownerAvailable(requestedOwnerId)?requestedOwnerId:undefined;
       const routing=/^[1-9]\d{0,15}$/u.test(job.zammadGroupId)&&Number.isSafeInteger(Number(job.zammadGroupId))?{group_id:Number(job.zammadGroupId)}:{group:job.zammadGroupId};
       await client.updateTicket(ticketId,{...routing,...(ownerId?{owner_id:ownerId}:{}),priority:job.priority,state:"open"});
       const observed=await client.getTicket(ticketId);

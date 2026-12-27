@@ -386,9 +386,13 @@ export class PrivacyController {
       `SELECT r.id,r.request_type,r.scope_type,r.scope_sha256,
               CASE WHEN $2 THEN CASE WHEN r.scope_type IN ('ZAMMAD_TICKET','ZAMMAD_USER') THEN r.scope_display ELSE r.scope_value END ELSE NULL END AS scope_value,
               r.disposition,r.state,r.error_code,r.safe_error,r.completed_at,r.created_at,r.updated_at,
+              CASE WHEN EXISTS (SELECT 1 FROM privacy_export_parts other
+                WHERE other.tenant_id=part.tenant_id AND other.export_id=part.export_id AND other.part_number>1)
+                THEN part.part_number END AS export_part,
               a.id AS artifact_id,a.byte_size AS artifact_byte_size,a.expires_at AS artifact_expires_at
          FROM privacy_requests r
          LEFT JOIN privacy_export_artifacts a ON a.tenant_id=r.tenant_id AND a.request_id=r.id
+         LEFT JOIN privacy_export_parts part ON part.tenant_id=r.tenant_id AND part.request_id=r.id
         WHERE r.tenant_id=$1
           AND ($3::uuid IS NULL OR (r.created_at,r.id) < (
             SELECT created_at,id FROM privacy_requests WHERE tenant_id=$1 AND id=$3
@@ -574,7 +578,8 @@ export class PrivacyController {
           await client.query(`UPDATE privacy_jobs SET state='QUEUED',available_at=now(),lease_id=NULL,lease_expires_at=NULL,
             error_code=NULL,safe_error=NULL,completed_at=NULL,attempts=0,updated_at=now() WHERE tenant_id=$1 AND request_id=$2`,[request.principal.tenantId,id]);
           await appendAudit(client,request.principal,{action:"privacy.request_retry_requested",targetType:"privacy_request",targetId:id,
-            requestId:String(request.id),previousValue:previous,newValue:{state:"QUEUED"}});
+            requestId:String(request.id),previousValue:{request_type:previous.request_type,scope_type:previous.scope_type,
+              scope_sha256:scopeHash(previous.scope_type,previous.scope_value),state:previous.state,attempts:previous.attempts,error_code:previous.error_code},newValue:{state:"QUEUED"}});
           return{id,state:"QUEUED"};
         },"The idempotency key was already used for another privacy retry",legacyDigest);
     });
@@ -601,7 +606,7 @@ export class PrivacyController {
       )
     )[0];
     if (!artifact) throw new NotFoundException("A downloadable export artifact is not available");
-    const url = await this.artifacts.signedDownloadUrl(artifact.object_key, 300);
+    const url = await this.artifacts.signedDownloadUrl(request.principal.tenantId, artifact.object_key, 300);
     await this.database.withTenant(request.principal.tenantId, async (client) => {
       await this.requirePrivacyPrincipal(client, request, "privacy:export", "downloading a privacy export");
       await client.query(

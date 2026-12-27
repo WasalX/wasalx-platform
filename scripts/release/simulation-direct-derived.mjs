@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import {verifyOwnerEvidence,bindOwnerEvidenceRows} from './simulation-owner-evidence.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -54,36 +55,36 @@ export function restrictedExecutionResults(observations){
 
 export async function observeRetainedExecution({page,origin,conversationId,executionId,verifyActor}){
  const startedAt=new Date().toISOString(),mutations=[];await page.setViewportSize({width:1440,height:1000});const actor=await verifyActor();assert(actor.userMatched&&actor.workspaceMatched);
- const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push({method:r.method(),path:u.pathname});return route.abort();}return route.fallback();};
+ const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push({method:r.method(),path:u.pathname});return route.abort();}return route.fallback();};
  await page.route('**/api/**',guard);
  try{
   await page.goto(origin+'/app?view=automation');await page.getByRole('tab',{name:'Conversations',exact:true}).click();await page.locator('.bot-conversations').waitFor();
   const catalog=await page.evaluate(async()=>{const r=await fetch('/api/bot-flows/conversations?limit=50',{cache:'no-store'});if(!r.ok)throw Error('Conversation catalog unavailable');return r.json();});
   const target=catalog.items.find(row=>row.id===conversationId);assert(target,'Retained execution conversation missing from bounded catalog');
-  const row=page.locator('.bot-conversation-list article').filter({hasText:String(target.flow_name)}).filter({hasText:new RegExp('#'+target.zammad_ticket_number+'(?:\\D|$)')}).filter({has:page.locator('header small').filter({hasText:new RegExp('v'+target.version+'$')})});assert.equal(await row.count(),1);assert(await row.isVisible());
-  const path='/api/bot-flows/conversations/'+conversationId+'/events',pending=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET');await row.getByRole('button',{name:'View execution history',exact:true}).click();const response=await pending;assert.equal(response.status(),200);const events=await response.json();assert.equal(events.items.filter(event=>event.id===executionId).length,1);
-  const dialog=page.getByRole('dialog');await dialog.locator('.bot-node-list li').first().waitFor();assert.equal(await dialog.locator('.bot-node-list li').count(),events.items.length);const finalActor=await verifyActor();await dialog.getByRole('button',{name:'Close execution history',exact:true}).click();
+  const row=page.locator('.bot-conversation-list article[data-conversation-id="'+target.id+'"]').filter({hasText:String(target.flow_name)}).filter({hasText:new RegExp('#'+target.zammad_ticket_number+'(?:\\D|$)')});assert.equal(await row.count(),1);assert(await row.isVisible());
+  const path='/api/bot-flows/conversations/'+conversationId+'/events',pending=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET');await row.getByRole('button',{name:'Open conversation',exact:true}).click();const response=await pending;assert.equal(response.status(),200);const events=await response.json();assert.equal(events.items.filter(event=>event.id===executionId).length,1);
+  const dialog=page.getByRole('dialog');await dialog.locator('.bot-timeline li').first().waitFor();assert.equal(await dialog.locator('.bot-timeline li').count(),events.items.length);const finalActor=await verifyActor();await dialog.getByRole('button',{name:'Back to conversations',exact:true}).click();
   return{startedAt,finishedAt:new Date().toISOString(),actualViewport:page.viewportSize(),actorRef:finalActor.actorRef,tenantRef:finalActor.tenantRef,verifiedContext:finalActor.verifiedContext,actorVerified:true,noProviderReplay:true,conversationId,executionId,eventIds:events.items.map(event=>event.id),version:target.version,ticketNumber:target.zammad_ticket_number};
  }finally{await page.unroute('**/api/**',guard);assert.deepEqual(mutations,[]);}
 }
 
 export async function observeDirectDerivedUi(session,{initialId,returningId,newId,executionId}){
  const page=session.ownerPage,origin=session.portalOrigin,ui=[],mutations=[];
- const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push(u.pathname);return route.abort();}return route.fallback();};
+ const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push(u.pathname);return route.abort();}return route.fallback();};
  await page.route('**/api/**',guard);
  try{
   await page.setViewportSize({width:1440,height:1000});await page.goto(origin+'/app?view=automation');await page.getByRole('tab',{name:'Conversations',exact:true}).click();await page.locator('.bot-conversations').waitFor();
   const catalog=await page.evaluate(async()=>{const r=await fetch('/api/bot-flows/conversations?limit=50',{cache:'no-store'});if(!r.ok)throw Error('Conversation catalog unavailable');return r.json();});
   for(const id of [initialId,returningId,newId]){
    const target=catalog.items.find(r=>r.id===id);assert(target,'Current produced conversation must be in bounded UI catalog');
-   const row=page.locator('.bot-conversation-list article').filter({hasText:String(target.flow_name)}).filter({hasText:new RegExp('#'+target.zammad_ticket_number+'(?:\\D|$)')}).filter({has:page.locator('header small').filter({hasText:new RegExp('v'+target.version+'$')})});
+   const row=page.locator('.bot-conversation-list article[data-conversation-id="'+target.id+'"]').filter({hasText:String(target.flow_name)}).filter({hasText:new RegExp('#'+target.zammad_ticket_number+'(?:\\D|$)')});
    assert.equal(await row.count(),1);assert(await row.isVisible());
-   const path='/api/bot-flows/conversations/'+id+'/events';const pending=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET');await row.getByRole('button',{name:'View execution history',exact:true}).click();const response=await pending;assert.equal(response.status(),200);const events=await response.json();assert(events.items.length>0);if(id===initialId)assert.equal(events.items.filter(e=>e.id===executionId).length,1);
-   const dialog=page.getByRole('dialog');await dialog.locator('.bot-node-list li').first().waitFor();assert.equal(await dialog.locator('.bot-node-list li').count(),events.items.length);
-   ui.push({conversationId:id,version:target.version,ticketNumber:target.zammad_ticket_number,eventIds:events.items.map(e=>e.id),visible:true});await dialog.getByRole('button',{name:'Close execution history',exact:true}).click();
+   const path='/api/bot-flows/conversations/'+id+'/events';const pending=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET');await row.getByRole('button',{name:'Open conversation',exact:true}).click();const response=await pending;assert.equal(response.status(),200);const events=await response.json();assert(events.items.length>0);if(id===initialId)assert.equal(events.items.filter(e=>e.id===executionId).length,1);
+   const dialog=page.getByRole('dialog');await dialog.locator('.bot-timeline li').first().waitFor();assert.equal(await dialog.locator('.bot-timeline li').count(),events.items.length);
+   ui.push({conversationId:id,version:target.version,ticketNumber:target.zammad_ticket_number,eventIds:events.items.map(e=>e.id),visible:true});await dialog.getByRole('button',{name:'Back to conversations',exact:true}).click();
    if(id===initialId){
     await page.reload();await page.getByRole('tab',{name:'Conversations',exact:true}).click();await row.waitFor({state:'visible'});
-    const reloadedResponse=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET');await row.getByRole('button',{name:'View execution history',exact:true}).click();const response=await reloadedResponse;assert.equal(response.status(),200);const reloaded=await response.json();assertReloadedExecution(events,reloaded,executionId);await dialog.locator('.bot-node-list li').first().waitFor();assert.equal(await dialog.locator('.bot-node-list li').count(),events.items.length);ui.at(-1).reloadVerified=true;await dialog.getByRole('button',{name:'Close execution history',exact:true}).click();
+    const reloadedResponse=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET');await row.getByRole('button',{name:'Open conversation',exact:true}).click();const response=await reloadedResponse;assert.equal(response.status(),200);const reloaded=await response.json();assertReloadedExecution(events,reloaded,executionId);await dialog.locator('.bot-timeline li').first().waitFor();assert.equal(await dialog.locator('.bot-timeline li').count(),events.items.length);ui.at(-1).reloadVerified=true;await dialog.getByRole('button',{name:'Back to conversations',exact:true}).click();
    }
 
   }

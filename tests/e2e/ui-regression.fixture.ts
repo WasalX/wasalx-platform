@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
+import { formatNumber } from "../../lib/i18n/format.ts";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
@@ -25,14 +26,62 @@ export async function keyboardFocus(target: Locator) {
   return ring.color;
 }
 
+// DESIGN.md: at least 44 x 44 px on a coarse pointer, inside the 390 px phone viewport.
 export async function expectTouchTarget(target: Locator) {
   const box = await readyBoundingBox(target);
   expect(box).not.toBeNull();
   const { x, width, height } = box!;
-  expect(width).toBeGreaterThanOrEqual(24);
+  expect(width).toBeGreaterThanOrEqual(44);
   expect(height).toBeGreaterThanOrEqual(44);
   expect(x).toBeGreaterThanOrEqual(0);
   expect(x + width).toBeLessThanOrEqual(390);
+}
+
+// #1514: a button drawn over a field's inline end (such as a combobox clear button) meets the
+// touch target, stays inside the field's box and leaves the field's text area uncovered.
+export async function expectFieldEndButton(field: Locator, button: Locator) {
+  await expectTouchTarget(button);
+  const geometry = await field.evaluate((input, target) => {
+    const style = getComputedStyle(input);
+    const box = input.getBoundingClientRect();
+    const hit = target!.getBoundingClientRect();
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    return {
+      field: { left: box.left, right: box.right, top: box.top, bottom: box.bottom },
+      button: { left: hit.left, right: hit.right, top: hit.top, bottom: hit.bottom },
+      textStart: box.left + px(style.borderLeftWidth) + px(style.paddingLeft),
+      textEnd: box.right - px(style.borderRightWidth) - px(style.paddingRight),
+    };
+  }, await button.elementHandle());
+  const { field: outer, button: inner, textStart, textEnd } = geometry;
+  expect(inner.left, JSON.stringify(geometry)).toBeGreaterThanOrEqual(outer.left - 0.5);
+  expect(inner.right, JSON.stringify(geometry)).toBeLessThanOrEqual(outer.right + 0.5);
+  expect(inner.top, JSON.stringify(geometry)).toBeGreaterThanOrEqual(outer.top - 0.5);
+  expect(inner.bottom, JSON.stringify(geometry)).toBeLessThanOrEqual(outer.bottom + 0.5);
+  expect(inner.right <= textStart + 0.5 || inner.left >= textEnd - 0.5, JSON.stringify(geometry)).toBe(true);
+}
+
+// #1514: a tenant-text field and the control around it take the direction the HTML dir="auto" algorithm gives
+// the value (a probe input with the same value is the oracle), and an empty field follows the page direction.
+export async function expectValueDirection(field: Locator) {
+  const directions = await field.evaluate((input) => {
+    const value = (input as HTMLInputElement).value;
+    const probe = document.createElement("input");
+    probe.dir = "auto";
+    probe.value = value;
+    probe.style.display = "none";
+    document.body.appendChild(probe);
+    const expected = value ? getComputedStyle(probe).direction : getComputedStyle(document.documentElement).direction;
+    probe.remove();
+    return {
+      value,
+      expected,
+      field: getComputedStyle(input).direction,
+      control: getComputedStyle(input.parentElement!).direction,
+    };
+  });
+  expect(directions.field, JSON.stringify(directions)).toBe(directions.expected);
+  expect(directions.control, JSON.stringify(directions)).toBe(directions.expected);
 }
 
 export async function expectArabicMobileFit(scope: Locator) {
@@ -68,29 +117,31 @@ export async function verifyPortalForcedColors(
   await open(page, "inbox");
   const colors = await forcedColorsPalette(page);
 
-  const primary = page.getByRole("navigation", { name: "Primary navigation" });
+  const primary = page.getByRole("navigation", { name: "Main navigation" });
   const inbox = primary.getByRole("link", { name: "Inbox", exact: true });
-  const overview = primary.getByRole("link", { name: "Overview", exact: true });
-  const tabs = page.getByRole("navigation", { name: "Conversation workspace" });
+  const home = primary.getByRole("link", { name: /^Home(?:, \d+ needs? attention)?$/u });
+  const tabs = page.getByRole("group", { name: "Show", exact: true });
   const selected = tabs.getByRole("button", { pressed: true });
-  const unselected = tabs.getByRole("button", { pressed: false });
+  const unselected = tabs.getByRole("button", { pressed: false }).first();
   await expect(inbox).toHaveAttribute("aria-current", "page");
   for (const [active, inactive] of [
-    [inbox, overview],
+    [inbox, home],
     [selected, unselected],
   ]) {
     await expect(active).toHaveCSS("background-color", colors.Highlight);
     await expect(active).toHaveCSS("color", colors.HighlightText);
     await expect(inactive).not.toHaveCSS("background-color", colors.Highlight);
   }
-  expect(await keyboardFocus(inbox)).toBe(colors.Highlight);
+  // Both selected controls are filled with Highlight, so their focus ring sits inside in the text colour.
+  expect(await keyboardFocus(inbox)).toBe(colors.HighlightText);
+  await expect(inbox).toHaveCSS("outline-offset", "-4px");
   expect(await keyboardFocus(selected)).toBe(colors.HighlightText);
   await expect(selected).toHaveCSS("outline-offset", "-4px");
 
   await open(page, "groups");
   const automation = page.locator("button.switch");
   const on = automation.and(
-    page.getByRole("button", { name: /Riyadh .* Last mile/u, pressed: true }),
+    page.getByRole("button", { name: /Riyadh .* Field team/u, pressed: true }),
   );
   const off = automation.and(
     page.getByRole("button", { name: /VIP customers/u, pressed: false }),
@@ -113,9 +164,17 @@ export async function verifyPortalForcedColors(
 
   await open(page, "connections");
   await page
-    .getByRole("button", { name: "Connect number", exact: true })
+    .getByRole("button", { name: "Connect a number", exact: true })
     .click();
+  // Connecting a number covers the whole page, so it has no edge to draw; its way back still shows focus.
   const dialog = page.getByRole("dialog");
+  const back = dialog.getByRole("button", { name: "Channels", exact: true });
+  expect(await keyboardFocus(back)).toBe(colors.Highlight);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await open(page, "team");
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   const surface = dialog.locator(":scope > .modal");
   await expect(surface).toHaveCSS("border-top-color", colors.CanvasText);
   await expect(surface).toHaveCSS("border-top-style", "solid");
@@ -161,31 +220,21 @@ export async function verifyConnectionsProviderPickerForcedColors(
 
   await page.getByRole("button", { name: t("tenant.connections.connect"), exact: true }).click();
   const dialog = page.getByRole("dialog", { name: t("tenant.setup.ariaLabel"), exact: true });
-  const linked = dialog.getByRole("radio", { name: t("tenant.setup.providers.linkedTitle") });
-  const meta = dialog.getByRole("radio", { name: t("tenant.setup.providers.metaTitle") });
-  await dialog.getByRole("button", { name: t("tenant.setup.actions.close"), exact: true }).focus();
+  const linked = dialog.getByRole("button", { name: new RegExp(t("tenant.setup.providers.linkedTitle")) });
+  const meta = dialog.getByRole("button", { name: new RegExp(t("tenant.setup.providers.metaTitle")) });
+  await dialog.getByRole("button", { name: t("shell.place.channels"), exact: true }).focus();
 
-  for (const [key, selected, other] of [["Tab", linked, meta], ["ArrowDown", meta, linked]] as const) {
-    await page.keyboard.press(key);
+  for (const [selected, other] of [[linked, meta], [meta, linked]]) {
+    await page.keyboard.press("Tab");
     await expect(selected).toBeFocused();
-    const card = selected.locator("..");
-    await expect(selected).toBeChecked();
-    await expect(other).not.toBeChecked();
-    await expect(card).toBeInViewport();
-    await expect(card).toHaveCSS("direction", direction);
-    await expect(card).toHaveCSS("background-color", colors.Highlight);
-    await expect(card).toHaveCSS("border-top-color", colors.Highlight);
-    await expect(card).toHaveCSS("color", colors.HighlightText);
-    await expect(card.locator("small")).toHaveCSS("color", colors.HighlightText);
-    await expect(card.locator("em")).toHaveCSS("color", colors.HighlightText);
-    await expect(card.locator("i")).toHaveCSS("opacity", "1");
-    await expect(card.locator(".provider-big")).toHaveCSS("border-top-color", colors.HighlightText);
-    await expect(card).toHaveCSS("outline-style", "solid");
-    await expect(card).toHaveCSS("outline-width", "2px");
-    await expect(card).toHaveCSS("outline-color", colors.Highlight);
-    await expect(card).toHaveCSS("outline-offset", "2px");
-    await expect(other.locator("..")).not.toHaveCSS("background-color", colors.Highlight);
-    await expect(other.locator("..")).toHaveCSS("outline-style", "none");
+    await expect(selected).toBeInViewport();
+    await expect(selected).toHaveCSS("direction", direction);
+    await expect(selected).toHaveCSS("border-top-style", "solid");
+    await expect(selected).not.toHaveCSS("border-top-color", colors.Canvas);
+    await expect(selected).toHaveCSS("outline-style", "solid");
+    await expect(selected).toHaveCSS("outline-width", "2px");
+    await expect(selected).toHaveCSS("outline-color", colors.Highlight);
+    await expect(other).toHaveCSS("outline-style", "none");
   }
-  await expect(dialog.getByText(t("tenant.metaSignup.nameHelp"), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(t("tenant.setup.name.help", { max: formatNumber(100, locale) }), { exact: true })).toBeVisible();
 }

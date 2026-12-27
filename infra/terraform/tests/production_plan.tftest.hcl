@@ -129,6 +129,7 @@ variables {
     redis_image                = "example.test/redis@sha256:5555555555555555555555555555555555555555555555555555555555555555"
     memcached_image            = "example.test/memcached@sha256:6666666666666666666666666666666666666666666666666666666666666666"
     zammad_images              = { "7.2.3" = "example.test/zammad@sha256:7777777777777777777777777777777777777777777777777777777777777777" }
+    regions                    = ["sa-riyadh-1"]
     provisioner_secret_name    = "tenant-provisioner-runtime"
     provider_secret_name       = "tenant-provider-runtime"
     external_secret_store_name = "example-runtime"

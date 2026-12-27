@@ -1,6 +1,6 @@
 import { Body,Controller,Get,Headers,Param,Post,Req,UseGuards } from '@nestjs/common';
 import { Requires } from './permission.guard.js';
-import { PlatformOperatorGuard,PlatformOperatorOnly,SkipTenantAuthentication } from './platform-operator-auth.js';
+import { PlatformOperatorGuard,PlatformOperatorOnly,RequiresPlatform,SkipTenantAuthentication } from './platform-operator-auth.js';
 import { MetaRoutingService } from './meta-routing.service.js';
 import { MetaThreadControlService } from './meta-thread-control.service.js';
 import type { AuthenticatedRequest } from './types.js';
@@ -21,7 +21,7 @@ export class PlatformMetaRoutingController {
  constructor(private readonly routing:MetaRoutingService){}
  @Get()
  get(@Req()request:PlatformOperatorRequest,@Param('tenantId')tenantId:string,@Param('connectionId')connectionId:string){return this.routing.operatorView(request,tenantId,connectionId)}
- @Post()
+ @Post() @RequiresPlatform('reviews:manage')
  review(@Req()request:PlatformOperatorRequest,@Param('tenantId')tenantId:string,@Param('connectionId')connectionId:string,@Headers('idempotency-key')key:string|undefined,@Body()body:unknown){return this.routing.operatorReview(request,tenantId,connectionId,key,body)}
 }
 

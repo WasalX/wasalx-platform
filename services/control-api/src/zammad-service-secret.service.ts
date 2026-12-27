@@ -21,14 +21,16 @@ export class ZammadServiceSecretService implements OnModuleDestroy {
     return (await this.resolveCredentials(reference, owner)).jwtSecret;
   }
 
-  async resolveApiToken(reference: string, owner: { tenantId: string; instanceId: string }) {
-    return (await this.resolveCredentials(reference, owner)).apiToken;
+  async resolveApiToken(reference: string, owner: { tenantId: string; instanceId: string }, signal?: AbortSignal) {
+    return (await this.resolveCredentials(reference, owner, signal)).apiToken;
   }
 
-  async resolveCredentials(reference: string, owner: { tenantId: string; instanceId: string }) {
+  async resolveCredentials(reference: string, owner: { tenantId: string; instanceId: string }, signal?: AbortSignal) {
     validateReference(reference);
     validateInstanceId(owner.instanceId);
     if (!isOwnedSecretReference(reference, { kind: "zammad", tenantId: owner.tenantId, purpose: "service" })) throw invalidSecret();
+    const signals = [this.controller.signal, AbortSignal.timeout(5_000)];
+    if (signal) signals.push(signal);
     let response: Response;
     try {
       response = await fetch(new URL("/v1/resolve", this.baseUrl), {
@@ -40,7 +42,7 @@ export class ZammadServiceSecretService implements OnModuleDestroy {
         },
         body: JSON.stringify({ reference }),
         redirect: "error",
-        signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(5_000)]),
+        signal: AbortSignal.any(signals),
       });
     } catch {
       throw invalidSecret();

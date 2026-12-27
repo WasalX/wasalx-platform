@@ -7,6 +7,7 @@ import {readMetaLegacyMigrationPage,readMetaLegacyMigration,requestMetaLegacyMig
 import {parseMetaLifecycleState,metaLifecycleBlockingReasons,recoverMetaLifecycleReasons,assertMetaLifecycleAccess} from "@wasalx/core/meta-account-relation";
 import {metaBillingDiagnosticBinding,metaBillingDiagnosticProofCurrent,publicMetaBillingDiagnostic,unavailableMetaBillingDiagnostic} from "@wasalx/core/meta-billing-diagnostic";
 import {metaLifecyclePayloadSha256} from "@wasalx/core/meta-account-relation";
+import { CONNECTION_NAME_ERROR, connectionNameProblem, metaAccessTokenProblem, metaNumericIdProblem } from "@wasalx/core/operator-field-rules";
 import {
   BadRequestException,
   Body,
@@ -139,6 +140,12 @@ const OPTIMISTIC_STATES: Partial<Record<OperationType, ConnectionState>> = {
   START: "CONNECTING",
   RESTART: "CONNECTING",
 };
+
+// Flag pre-existing names on tenant-scoped reads without renaming a connection or changing replay data.
+function withNameProblem(row: Record<string, unknown> & { id: string }) {
+  const problem = connectionNameProblem(row.name);
+  return problem ? { ...row, name_problem: problem } : row;
+}
 
 @Controller("v1/connections")
 export class ConnectionsController {
@@ -726,18 +733,16 @@ export class ConnectionsController {
               ps.onboarding_working_at,wr.state AS webhook_state,wr.admission_opened_at AS webhook_admission_opened_at,
               ${META_PROCESSED_MESSAGE_SQL} AS last_processed_provider_message_at,
               coalesce(meta_readiness.allowed,false) AS meta_routing_configuration_ready,meta_readiness.reason AS meta_routing_reason,
-              count(DISTINCT g.id)::int AS group_count
+              (SELECT count(*)::int FROM whatsapp_groups g WHERE g.tenant_id=$1 AND g.connection_id=c.id) AS group_count
          FROM connections c
-         LEFT JOIN whatsapp_groups g ON g.connection_id=c.id AND g.tenant_id=c.tenant_id
          LEFT JOIN provider_sessions ps ON ps.tenant_id=c.tenant_id AND ps.connection_id=c.id AND ps.ownership_state='ACTIVE'
          LEFT JOIN webhook_routes wr ON wr.tenant_id=c.tenant_id AND wr.connection_id=c.id
          ${META_READINESS_JOIN_SQL.replaceAll("__BINDING__","$2")}
         WHERE c.tenant_id=$1 AND c.id IN (SELECT id FROM page_ids)
-        GROUP BY c.id,ps.id,wr.id,meta_readiness.allowed,meta_readiness.reason
         ORDER BY c.created_at DESC,c.id DESC`,
       [tenantId,metaReadinessBinding(),cursor,limit+1],
     );
-    return withListCursor(reply, takeListPage(rows, limit, row => row.id));
+    return withListCursor(reply, takeListPage(rows, limit, row => row.id)).map(withNameProblem);
   }
 
   @Get(":id")
@@ -788,7 +793,7 @@ export class ConnectionsController {
       )
     )[0];
     if (!row) throw new NotFoundException("Connection not found");
-    return row;
+    return withNameProblem(row);
   }
 
   @Post()
@@ -800,11 +805,13 @@ export class ConnectionsController {
     @Body() body: CreateBody,
   ) {
     const idempotencyKey = requireIdempotencyKey(idempotencyHeader);
-    const name = body.name?.trim();
+    // The Connect number form checks this same name rule before it sends.
     const provider = body.provider?.toUpperCase() as Provider | undefined;
-    if (!name || name.length > 160 || (provider !== "WAHA" && provider !== "META")) {
-      throw new BadRequestException("A valid name and provider are required");
+    if (connectionNameProblem(body.name) !== null) throw new BadRequestException(CONNECTION_NAME_ERROR);
+    if (provider !== "WAHA" && provider !== "META") {
+      throw new BadRequestException("A valid provider is required");
     }
+    const name = (body.name as string).trim();
     if (provider === "META") {
       if (body.engine !== undefined) {
         throw new BadRequestException("WAHA engine selection is not valid for a Meta connection");
@@ -2056,22 +2063,19 @@ function metaProvisioningConfig() {
 }
 
 function validatedMetaNumericId(value: unknown, label: string) {
-  if (typeof value !== "string" || !/^\d{5,32}$/u.test(value)) {
+  // The Meta advanced manual setup form checks this same rule before it sends.
+  if (metaNumericIdProblem(value) !== null) {
     throw new BadRequestException(`A valid Meta ${label} is required`);
   }
-  return value;
+  return value as string;
 }
 
 function validatedMetaAccessToken(value: unknown) {
-  if (
-    typeof value !== "string" ||
-    value.length < 16 ||
-    value.length > 4_096 ||
-    hasControlCharacters(value)
-  ) {
+  // The Connect number and token-replacement forms check this same rule before they send.
+  if (metaAccessTokenProblem(value) !== null) {
     throw new BadRequestException("A valid Meta System User access token is required");
   }
-  return value;
+  return value as string;
 }
 
 class IdempotencyReplay extends Error {

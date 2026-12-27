@@ -5,7 +5,7 @@ import {runNativeNeutralScenario} from './simulation-native-neutral.mjs';
 import {admitNativeQualityDefinitions} from './simulation-native-quality-admission.mjs';
 import {qualityRequestObservers} from './simulation-quality-request-observers.mjs';
 import {ensurePortalOperator,portalOperatorContexts,capturePortalOperatorEvidence,bindPortalOperatorResult,openPortalGroup,readPortalOperation} from './simulation-portal-operator.mjs';
-import {portalSuccessorId,portalGroupRow,portalGroupUrl,portalGroupCatalogBoundary,groupOperation,groupInput,sha} from './simulation-portal-groups.mjs';
+import {portalSuccessorId,portalGroupRow,portalGroupCatalogBoundary,groupOperation,groupInput,sha} from './simulation-portal-groups.mjs';
 
 export {portalGroupDefinitions} from './simulation-portal-group-definitions.mjs';
 export const portalGroupContexts=()=>portalOperatorContexts('agent','en');
@@ -22,7 +22,7 @@ export async function portalGroupQualityStage(session,args){
 export async function runPortalGroupQuality({operator,groupId,messageId,checkpoint,providerRead,testDefinitions,viewport,contextId}){
  const {page}=operator,origin=operator.session.portalOrigin,results=[],mutationRequests=[],readMarkers=[];
  await page.setViewportSize(viewport);await operator.verify();const prefixes=admitNativeQualityDefinitions(testDefinitions);
- const beforeProvider=await providerRead(),url=portalGroupUrl(origin,groupId),row=()=>portalGroupRow(operator,messageId);
+ const beforeProvider=await providerRead(),row=()=>portalGroupRow(operator,messageId);
  const record=async(suffix,status,proof,startedAt)=>{const binding=await capturePortalOperatorEvidence(operator);
   for(const prefix of prefixes){const oldId=`${prefix}::ui-quality::${suffix}`,value=bindPortalOperatorResult({testId:portalSuccessorId(oldId),supersedesTestId:oldId,result:status,startedAt,finishedAt:new Date().toISOString(),contextId,evidenceMode:'simulated',actualViewport:page.viewportSize(),proof:{...proof,sharedSurface:'portal-groups',viewport:page.viewportSize()}},binding);results.push(value);await checkpoint({phase:'portal-group-quality',...value});}
  };
@@ -47,20 +47,22 @@ export async function runPortalGroupQuality({operator,groupId,messageId,checkpoi
    let release,seenResolve;const held=new Promise(r=>release=r),seen=new Promise(r=>seenResolve=r);let intercepted=0;
    const handler=portalGroupCatalogBoundary({origin,mode,held,onSeen:()=>{intercepted++;seenResolve();}});await page.route('**/api/inbox',handler);
    const at=new Date().toISOString();let status='passed',proof;
-   try{await page.goto(url);let timer;try{await Promise.race([seen,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('Actual portal GROUP_LIST missing')),10000))]);}finally{clearTimeout(timer);}
-    const surface=page.locator('.wx-group');
-    if(mode==='delay'){await surface.getByText('Loading…',{exact:true}).waitFor();assert.equal(await surface.getByText(/^No groups in this view/).count(),0);assert.equal(await surface.locator('.wx-group-composer').count(),0);release();await page.unroute('**/api/inbox',handler);await openPortalGroup(operator,{groupId,messageId});proof={intercepted,visibleLoading:true,unresolvedControlsAbsent:true,recovered:true};}
-    if(mode==='empty'){await surface.getByText(/^No groups in this view/).waitFor();assert.equal(await surface.locator('[data-message-id]').count(),0);assert.equal(await surface.locator('[role=alert]').count(),0);await page.unroute('**/api/inbox',handler);await openPortalGroup(operator,{groupId,messageId});proof={intercepted,emptyVisible:true,noFalseError:true,navigationRecovery:true};}
-    if(mode==='error'){const alert=surface.locator('[role=alert]').first();await alert.waitFor();const text=await alert.innerText();assert(!text.includes('PRIVATE_TEST_SENTINEL'));assert.equal(await surface.locator('.wx-group-composer').count(),0);await page.unroute('**/api/inbox',handler);await surface.getByRole('button',{name:'Reload groups',exact:true}).click();await row().waitFor();proof={intercepted,visibleFeedback:text,dependentControlsAbsent:true,recovered:true,noOperationRetried:true};}
+   try{await page.goto(`${origin}/app?view=inbox&workspace=groups`);let timer;try{await Promise.race([seen,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('Actual portal CONVERSATION_LIST missing')),10000))]);}finally{clearTimeout(timer);}
+    const surface=page.getByRole('complementary',{name:'Conversations',exact:true}),composer=page.locator('#wx-group-message');
+    if(mode==='delay'){await surface.getByText('Loading conversations…',{exact:true}).waitFor();assert.equal(await surface.getByText('No conversations yet').count(),0);assert.equal(await composer.count(),0);release();await page.unroute('**/api/inbox',handler);await openPortalGroup(operator,{groupId,messageId});proof={intercepted,visibleLoading:true,unresolvedControlsAbsent:true,recovered:true};}
+    if(mode==='empty'){await surface.getByText('No conversations yet').waitFor();assert.equal(await page.locator('.wx-group [data-message-id]').count(),0);assert.equal(await surface.locator('[role=alert]').count(),0);await page.unroute('**/api/inbox',handler);await openPortalGroup(operator,{groupId,messageId});proof={intercepted,emptyVisible:true,noFalseError:true,navigationRecovery:true};}
+    if(mode==='error'){const alert=surface.locator('[role=alert]').first();await alert.waitFor();const text=await alert.innerText();assert(!text.includes('PRIVATE_TEST_SENTINEL'));assert.equal(await composer.count(),0);await page.unroute('**/api/inbox',handler);await surface.getByRole('button',{name:'Reload conversations',exact:true}).click();await surface.locator(`[data-conversation="group:${groupId}"]`).click();await row().waitFor();proof={intercepted,visibleFeedback:text,dependentControlsAbsent:true,recovered:true,noOperationRetried:true};}
    }catch(error){status='failed';proof={errorClass:error.name,errorSha256:sha(String(error.message))};}
    finally{release();await page.unroute('**/api/inbox',handler);}
    await record(mode==='delay'?'loading':mode==='empty'?'empty':'safe-error-recovery',status,proof,at);if(mode==='error')await record('degraded',status,proof,at);
   }
   await check('keyboard-focus',async()=>{
-   await openPortalGroup(operator,{groupId,messageId});const trigger=row().getByRole('button',{name:'Link message to ticket',exact:true});await trigger.waitFor();
+   await openPortalGroup(operator,{groupId,messageId});const trigger=row().getByRole('button',{name:'Message actions',exact:true});await trigger.waitFor({state:'attached'});
    const limit=await page.locator('button,a[href],input,select,textarea,[tabindex]').count()+20;let reached=false;
    for(let n=0;n<limit;n++){await page.keyboard.press('Tab');if(await trigger.evaluate(e=>e===document.activeElement)){reached=true;break;}}
-   assert(reached,'Invoking control must be reachable with Tab');await page.keyboard.press('Enter');const dialog=page.getByRole('dialog');await dialog.waitFor();const cancel=dialog.getByRole('button',{name:'Cancel',exact:true});
+   assert(reached,'Invoking control must be reachable with Tab');await page.keyboard.press('Enter');const item=page.getByRole('menuitem',{name:'Add to a case',exact:true});await item.waitFor();
+   for(let n=0;n<10&&!(await item.evaluate(e=>e===document.activeElement));n++)await page.keyboard.press('ArrowDown');
+   await page.keyboard.press('Enter');const dialog=page.getByRole('dialog');await dialog.waitFor();const cancel=dialog.getByRole('button',{name:'Cancel',exact:true});
    for(let n=0;n<12&&!(await cancel.evaluate(e=>e===document.activeElement));n++)await page.keyboard.press('Tab');
    const focus=await cancel.evaluate(e=>{const s=getComputedStyle(e);return{active:e===document.activeElement,visible:e.matches(':focus-visible'),outline:s.outlineStyle,width:s.outlineWidth};});assert(focus.active&&focus.visible&&focus.outline!=='none'&&parseFloat(focus.width)>0);
    await page.keyboard.press('Shift+Tab');assert(!(await cancel.evaluate(e=>e===document.activeElement)));await page.keyboard.press('Tab');assert(await cancel.evaluate(e=>e===document.activeElement));await page.keyboard.press('Enter');await dialog.waitFor({state:'hidden'});assert(await trigger.evaluate(e=>e===document.activeElement));return{focus,keyboardDismissal:true,focusRestored:true,noSubmit:true};

@@ -3,8 +3,11 @@ import { createHash, createHmac } from "node:crypto";
 
 @Injectable()
 export class PrivacyArtifactService {
-  async signedDownloadUrl(key: string, expiresSeconds: number) {
-    if (!/^tenants\/[0-9a-f-]{36}\/privacy-exports\/[0-9a-f-]{36}(?:-[0-9]+)?\.json$/u.test(key)) {
+  async signedDownloadUrl(tenantId: string, key: string, expiresSeconds: number) {
+    if (
+      !/^tenants\/[0-9a-f-]{36}\/privacy-exports\/[0-9a-f-]{36}(?:-[0-9]+)?\.json$/u.test(key) ||
+      !key.startsWith(`tenants/${tenantId}/`)
+    ) {
       throw new ServiceUnavailableException("The export artifact reference is invalid");
     }
     return signedObjectUrl(key,expiresSeconds,"wasalx-privacy-export.json","application/json");

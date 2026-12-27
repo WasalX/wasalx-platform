@@ -86,8 +86,8 @@ test("rejects conflicting match ownership and unsafe connector configuration",()
 test("applies complete and delta connector snapshots without making Notion special",()=>{
   const parsed=parseClientRouting(definition);const source=parsed.sources.find(item=>item.id==="notion")!;
   const snapshot=materializeClientRoutingSourceSnapshot(source,{sourceId:"notion",revision:0,rows:[]},{mode:"FULL",complete:true,expectedRevision:0,rows:[
-    {"Client ID":"acme",client_name:"Acme Logistics",zammad_group_id:"8",owner_id:"14",matcher_kind:"EMAIL",matcher_value:"help@acme.example"},
-    {"Client ID":"acme",client_name:"Acme Logistics",zammad_group_id:"8",owner_id:"14",matcher_kind:"DOMAIN",matcher_value:"acme.example"},
+    {"Client ID":"acme",client_name:"Acme Services",zammad_group_id:"8",owner_id:"14",matcher_kind:"EMAIL",matcher_value:"help@acme.example"},
+    {"Client ID":"acme",client_name:"Acme Services",zammad_group_id:"8",owner_id:"14",matcher_kind:"DOMAIN",matcher_value:"acme.example"},
     {"Client ID":"beta",client_name:"Beta",zammad_group_id:"9",matcher_kind:"DOMAIN",matcher_value:"beta.example"},
   ]});
   const full=deriveClientRoutingFromSourceSnapshots(parsed,[snapshot]);

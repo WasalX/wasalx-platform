@@ -1,8 +1,9 @@
-import { readMetaTemplateInventory } from '@wasalx/core/meta-template-inventory';
+import { parseMetaTemplateInventoryItem, readMetaTemplateInventory } from '@wasalx/core/meta-template-inventory';
 import { Injectable } from "@nestjs/common";
 import { recordStructuredLog, safeRequestId } from "@wasalx/observability";
 import { metaThreadControlBody, type MetaRoutingRole } from "@wasalx/core/meta-routing";
 import { parseWahaTestRecipientAllowlist } from "@wasalx/core/waha-test-recipient-scope";
+import { officialGroupTextProblem } from "@wasalx/core/operator-field-rules";
 import { metaTestSendAllowed } from "@wasalx/core/meta-test-recipient-scope";
 import { MetaAccountRelationError, MetaCredentialMetadataError, verifyMetaAccountRelation, verifyMetaCredentialMetadata, type MetaAccountRelation, type MetaCredentialMetadata } from "@wasalx/core/meta-account-relation";
 
@@ -98,6 +99,34 @@ export class HttpMetaGroupsClient implements MetaGroupsControlClient {
   templateInventory(accountId: string) {
     const signal = AbortSignal.timeout(10_000);
     return readMetaTemplateInventory(accountId, (path, query) => this.request(path, "GET", "read", undefined, query, signal));
+  }
+
+  /** One template by its exact name and language, or null when the account does not have it. */
+  async findTemplate(accountId: string, name: string, language: string) {
+    const value = objectValue(await this.request(`/${validatedId(accountId, "account ID")}/message_templates`, "GET", "read", undefined,
+      { name, fields: "id,name,language,status,category,parameter_format,components,quality_score,rejected_reason", limit: "100" }));
+    if (!Array.isArray(value?.data)) throw invalidResponse("Meta returned an invalid template list.", true);
+    const found = value.data.find(item => objectValue(item)?.name === name && objectValue(item)?.language === language);
+    if (found === undefined) {
+      if (objectValue(value.paging)?.next) throw invalidResponse("Meta returned an incomplete template list.", true);
+      return null;
+    }
+    const item = parseMetaTemplateInventoryItem(found);
+    if (!item) throw invalidResponse("Meta returned an invalid template.", true);
+    return item;
+  }
+
+  async createTemplate(accountId: string, body: { name: string; language: string; category: string; components: unknown[] }) {
+    const value = objectValue(await this.request(`/${validatedId(accountId, "account ID")}/message_templates`, "POST", "mutation",
+      { ...body, parameter_format: "POSITIONAL" }));
+    if (typeof value?.id !== "string" || !/^[0-9]{1,32}$/u.test(value.id) || !templateWord(value.status) || !templateWord(value.category))
+      throw invalidResponse("Meta returned an uncertain template receipt.", false);
+    return { id: value.id, status: value.status, category: value.category };
+  }
+
+  async editTemplate(templateId: string, body: { category?: string; components: unknown[] }) {
+    const value = objectValue(await this.request(`/${validatedId(templateId, "template ID")}`, "POST", "mutation", body));
+    if (value?.success !== true) throw invalidResponse("Meta returned an uncertain template receipt.", false);
   }
 
   async threadControl(action: "take" | "pass" | "release", targetRole: MetaRoutingRole | undefined, recipient: {kind:"PHONE"|"BSUID";value:string}, operationId: string) {
@@ -314,6 +343,7 @@ export async function metaGraphRequest(
         retryable,
         response.status,
         outcomeKnown,
+        { code: integerValue(providerError?.code), subcode: integerValue(providerError?.error_subcode) },
       );
     }
     if (value === undefined) {
@@ -329,6 +359,8 @@ export class MetaGraphClientError extends Error {
     readonly retryable: boolean,
     readonly providerStatus: number | undefined,
     readonly outcomeKnown: boolean,
+    /** Meta's own numbers for a refusal. They carry no provider text. */
+    readonly providerError?: { code?: number; subcode?: number },
   ) {
     super(safeError);
     this.name = "MetaGraphClientError";
@@ -382,12 +414,9 @@ function validatedUpdate(input: UpdateOfficialGroupInput) {
 }
 
 function groupText(value: unknown, maximum: number, allowEmpty: boolean) {
-  if (typeof value !== "string" || hasUnsafeCharacters(value)) throw invalidInput("The group text is invalid.");
-  const normalized = value.trim().normalize("NFC");
-  if ((!allowEmpty && !normalized) || [...normalized].length > maximum) {
-    throw invalidInput("The group text is invalid.");
-  }
-  return normalized;
+  // The Official groups form checks this same rule before it sends.
+  if (officialGroupTextProblem(value, maximum, allowEmpty) !== null) throw invalidInput("The group text is invalid.");
+  return (value as string).trim().normalize("NFC");
 }
 
 function validatedId(value: unknown, label: string) {
@@ -500,6 +529,10 @@ function invalidResponse(message: string, outcomeKnown: boolean) {
   return new MetaGraphClientError("META_INVALID_RESPONSE", message, false, undefined, outcomeKnown);
 }
 
+function templateWord(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Z_]{1,32}$/u.test(value);
+}
+
 function objectValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -524,9 +557,3 @@ function hasControlCharacters(value: string) {
   });
 }
 
-function hasUnsafeCharacters(value: string) {
-  return Array.from(value).some((character) => {
-    const code = character.codePointAt(0) ?? 0;
-    return code === 0 || code === 127 || (code < 32 && code !== 9 && code !== 10 && code !== 13);
-  });
-}

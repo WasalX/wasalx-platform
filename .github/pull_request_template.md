@@ -1,9 +1,18 @@
-Closes #<!-- issue number, or replace this line with Refs #n or No issue: <reason> -->
+<!-- Link the tracking issue or explain why none is needed:
+Closes #<issue> | Refs #<issue> | No issue: <reason> -->
 
-What: <!-- Summarize the change. -->
+## What
 
-Why: <!-- Explain why it is needed. -->
+<!-- Concise summary of the change -->
 
-Test: <!-- Name the test or include verification evidence. -->
+## Why
 
-Changelog: <!-- Add one user-facing line, or write none. -->
+<!-- Motivation, root cause, or context -->
+
+## Test
+
+<!-- Exact commands run and observed verification results (including EN/AR browser checks for UI changes) -->
+
+## Changelog
+
+<!-- User-facing release note, or `none` -->

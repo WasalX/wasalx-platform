@@ -277,9 +277,15 @@ class PostgresLifecycle(unittest.TestCase):
         })
         self.assertEqual(calls[-2], ["docker", "rm", "--force", ID])
 
+    def run_fixtures_parallel(self, specs, max_workers=4):
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(specs))) as executor:
+            futures = [executor.submit(self.run_fixture, mode, env, sig) for mode, env, sig in specs]
+            return [future.result() for future in futures]
+
     def test_denied_phases_and_collision_do_not_launch_payload(self):
-        for mode in ("deny1", "deny2", "deny3", "collision", "health", "durability-fsync", "durability-synchronous_commit", "durability-full_page_writes"):
-            result, calls = self.run_fixture(mode)
+        modes = ("deny1", "deny2", "deny3", "collision", "health", "durability-fsync", "durability-synchronous_commit", "durability-full_page_writes")
+        results = self.run_fixtures_parallel([(mode, None, None) for mode in modes])
+        for mode, (result, calls) in zip(modes, results):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(any(call[0] == "node" for call in calls))
             if mode in ("deny1", "collision"):
@@ -288,9 +294,10 @@ class PostgresLifecycle(unittest.TestCase):
                 self.assertIn(["docker", "rm", "--force", ID], calls)
 
     def test_failures_and_interrupt_cleanup_only_owned_container(self):
-        for mode in ("payload", "interrupt", "interrupt-create", "create-no-cid", "cleanup", "scan", "residue", "foreign"):
+        modes = ("payload", "interrupt", "interrupt-create", "create-no-cid", "cleanup", "scan", "residue", "foreign")
+        results = self.run_fixtures_parallel([(mode, None, None) for mode in modes])
+        for mode, (result, calls) in zip(modes, results):
             with self.subTest(mode=mode):
-                result, calls = self.run_fixture(mode)
                 self.assertNotEqual(result.returncode, 0, mode)
                 if mode == "interrupt": self.assertEqual(result.returncode, 143, result.stderr)
                 if mode == "foreign":
@@ -302,9 +309,10 @@ class PostgresLifecycle(unittest.TestCase):
                     self.assertEqual(result.returncode, 7)
 
     def test_payload_deadline_and_kill_grace_preserve_owned_cleanup(self):
-        for mode, status in (("timeout-term", 124), ("timeout-kill", 137), ("timeout-cleanup", 1)):
+        cases = (("timeout-term", 124), ("timeout-kill", 137), ("timeout-cleanup", 1))
+        results = self.run_fixtures_parallel([(mode, None, None) for mode, _ in cases])
+        for (mode, status), (result, calls) in zip(cases, results):
             with self.subTest(mode=mode):
-                result, calls = self.run_fixture(mode)
                 self.assertEqual(result.returncode, status, result.stderr)
                 payload = ["node", "fixture-release-evidence.mjs", "run", "--gate", "postgres", "--candidate-sha", SHA]
                 self.assertEqual(result.payload_timeout, ["--kill-after=2s", "25m", *payload])
@@ -313,9 +321,10 @@ class PostgresLifecycle(unittest.TestCase):
                 self.assertEqual(result.container_remaining, mode == "timeout-cleanup")
 
     def test_invalid_port_bindings_do_not_launch_payload_and_clean_only_owned_container(self):
-        for suffix in ("inspect", "address", "missing", "zero", "range", "text", "leading-zero", "type", "empty", "multiple", "null"):
+        suffixes = ("inspect", "address", "missing", "zero", "range", "text", "leading-zero", "type", "empty", "multiple", "null")
+        results = self.run_fixtures_parallel([("port-" + suffix, None, None) for suffix in suffixes])
+        for suffix, (result, calls) in zip(suffixes, results):
             with self.subTest(binding=suffix):
-                result, calls = self.run_fixture("port-" + suffix)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIsNone(result.payload_environment)
                 self.assertIn(["docker", "rm", "--force", ID], calls)
@@ -325,25 +334,25 @@ class PostgresLifecycle(unittest.TestCase):
                   "postgresql://private-password@127.0.0.1:bad/db", "postgresql://private-password@127.0.0.1:5432/db\n"]
         values.extend("postgresql://private-password@127.0.0.1:5432/db?" + query for query in (
             "host=foreign.invalid", "port=5432", "hostaddr=127.0.0.2", "%68ost=foreign.invalid", "%70ort=5432"))
-        for key in ("DATABASE_ADMIN_URL", "DATABASE_APP_URL"):
-            for value in values:
-                with self.subTest(variable=key, url=value):
-                    result, calls = self.run_fixture("pass", {key: value})
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIsNone(result.payload_environment)
-                    self.assertNotIn("private-password", result.stdout + result.stderr)
-                    self.assertIn(["docker", "rm", "--force", ID], calls)
+        cases = [(key, value) for key in ("DATABASE_ADMIN_URL", "DATABASE_APP_URL") for value in values]
+        results = self.run_fixtures_parallel([("pass", {key: value}, None) for key, value in cases])
+        for (key, value), (result, calls) in zip(cases, results):
+            with self.subTest(variable=key, url=value):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(result.payload_environment)
+                self.assertNotIn("private-password", result.stdout + result.stderr)
+                self.assertIn(["docker", "rm", "--force", ID], calls)
 
 
     def test_external_step_pid_int_and_term_settle_live_payload(self):
-        for signum, status in ((signal.SIGINT, 130), (signal.SIGTERM, 143)):
-            for mode in ("cancel-running", "cancel-resistant"):
-                with self.subTest(signal=signum, mode=mode):
-                    result, calls = self.run_fixture(mode, external_signal=signum)
-                    self.assertEqual(result.returncode, status, result.stderr)
-                    self.assertFalse(result.child_remaining, "owned payload must not remain alive")
-                    self.assertFalse(result.container_remaining)
-                    self.assertIn(["docker", "rm", "--force", ID], calls)
+        cases = [(signum, status, mode) for signum, status in ((signal.SIGINT, 130), (signal.SIGTERM, 143)) for mode in ("cancel-running", "cancel-resistant")]
+        results = self.run_fixtures_parallel([(mode, None, signum) for signum, _, mode in cases])
+        for (signum, status, mode), (result, calls) in zip(cases, results):
+            with self.subTest(signal=signum, mode=mode):
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertFalse(result.child_remaining, "owned payload must not remain alive")
+                self.assertFalse(result.container_remaining)
+                self.assertIn(["docker", "rm", "--force", ID], calls)
 
     def test_sigint_waits_for_gated_cleanup_past_old_watchdog(self):
         result, calls = self.run_fixture(
@@ -371,9 +380,10 @@ class PostgresLifecycle(unittest.TestCase):
         self.assertFalse(result.child_remaining)
 
     def test_external_cancel_rejects_every_changed_identity_field(self):
-        for field in ("id", "name", "image", "owner", "sha"):
+        fields = ("id", "name", "image", "owner", "sha")
+        results = self.run_fixtures_parallel([("cancel-wrong-" + field, None, signal.SIGTERM) for field in fields])
+        for field, (result, calls) in zip(fields, results):
             with self.subTest(field=field):
-                result, calls = self.run_fixture("cancel-wrong-" + field, external_signal=signal.SIGTERM)
                 self.assertEqual(result.returncode, 1)
                 self.assertTrue(result.container_remaining)
                 self.assertFalse(result.child_remaining)

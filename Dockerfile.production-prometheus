@@ -4,7 +4,7 @@ ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ENV GOPROXY=https://proxy.golang.org,direct \
     GOWORK=off
-RUN apk add --no-cache bash curl gzip tar
+RUN apk add --no-cache bash=5.3.9-r1 curl=8.23.0-r0 gzip=1.15-r0 tar=1.35-r5
 COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
 RUN sh /usr/local/bin/fetch-source-archive prometheus/prometheus d7598b7141418fa35be2b5ec5d0fefb634199610 \
     06e15b40544d3c82b51a0488543faf9d6db24afdc4a47f5488cc93f178d8e973 /src

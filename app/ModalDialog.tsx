@@ -5,6 +5,8 @@ import { useLayoutEffect, useRef } from "react";
 type Props = Omit<React.ComponentPropsWithoutRef<"dialog">, "open"> & {
   close: () => void;
   focusVersion?: unknown;
+  /** The control that opens this record, for when focus has no origin to return to. */
+  returnFocus?: () => HTMLElement | null;
 };
 
 const closeRequestAttributes = { closedby: "closerequest" } as const;
@@ -29,6 +31,16 @@ function focusableControls(container: HTMLElement) {
   );
 }
 
+// A page load or deep link leaves focus on the body, which is no origin to return to.
+function focusOrigin() {
+  const active = document.activeElement;
+  return active instanceof HTMLElement &&
+    active !== document.body &&
+    active !== document.documentElement
+    ? active
+    : null;
+}
+
 function isolateSiblings(target: HTMLElement, boundary: HTMLElement) {
   const states: Array<{ element: HTMLElement; inert: boolean }> = [];
   let current = target;
@@ -50,6 +62,7 @@ function isolateSiblings(target: HTMLElement, boundary: HTMLElement) {
 export function ModalDialog({
   close,
   focusVersion,
+  returnFocus,
   children,
   onCancel,
   onClose,
@@ -57,19 +70,18 @@ export function ModalDialog({
 }: Props) {
   const modalRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef(close);
+  const returnFocusRef = useRef(returnFocus);
 
   useLayoutEffect(() => {
     closeRef.current = close;
-  }, [close]);
+    returnFocusRef.current = returnFocus;
+  }, [close, returnFocus]);
 
   useLayoutEffect(() => {
     const modal = modalRef.current;
     if (!modal) return;
 
-    const previousFocus =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    const previousFocus = focusOrigin();
     let restoreIsolation: () => void = () => undefined;
     if (typeof modal.showModal === "function") modal.showModal();
     else {
@@ -125,7 +137,8 @@ export function ModalDialog({
     const restoreFocus = () => {
       const target = previousFocus?.isConnected
         ? previousFocus
-        : document.querySelector<HTMLElement>("main h1");
+        : (returnFocusRef.current?.() ??
+          document.querySelector<HTMLElement>("main h1"));
       if (target?.isConnected) target.focus({ preventScroll: true });
     };
     return () => {
@@ -206,10 +219,7 @@ export function InlineConfirmation({
   useLayoutEffect(() => {
     const confirmation = confirmationRef.current;
     if (!confirmation) return;
-    const previousFocus =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    const previousFocus = focusOrigin();
     const enclosingDialog = confirmation.closest("dialog");
     const restoreIsolation = isolateSiblings(
       confirmation,
@@ -278,4 +288,59 @@ export function InlineConfirmation({
       {children}
     </div>
   );
+}
+
+/**
+ * Nested panels inside a record or dialog commit independently. When a result
+ * removes or disables the focused button/status without changing the enclosing
+ * frame, move focus to the section's result or heading instead of letting it
+ * fall to document.body.
+ */
+export function usePreserveSectionFocus(
+  shellRef: React.RefObject<HTMLElement | null>,
+) {
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    let origin: HTMLElement | null = null;
+    let section: HTMLElement | null = null;
+    const remember = (event: FocusEvent) => {
+      const target = event.target;
+      origin =
+        target instanceof HTMLElement &&
+        target.matches('button, [role="status"], [role="alert"]')
+          ? target
+          : null;
+      section = origin?.closest<HTMLElement>("section, dialog") ?? null;
+    };
+    const observer = new MutationObserver(() => {
+      if (!origin || (origin.isConnected && !origin.matches(":disabled")))
+        return;
+      origin = null;
+      if (document.activeElement !== document.body || !shell.isConnected)
+        return;
+      const result =
+        section?.isConnected && section !== shell.closest("dialog")
+          ? (section.querySelector<HTMLElement>('[role="alert"]') ??
+            section.querySelector<HTMLElement>('[role="status"]') ??
+            section.querySelector<HTMLElement>("h2, h3"))
+          : null;
+      const target =
+        result ?? shell.querySelector<HTMLElement>(".modal-head h2");
+      if (target) {
+        target.tabIndex = -1;
+        target.focus();
+      }
+    });
+    shell.addEventListener("focusin", remember);
+    observer.observe(shell, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["disabled"],
+    });
+    return () => {
+      observer.disconnect();
+      shell.removeEventListener("focusin", remember);
+    };
+  }, [shellRef]);
 }

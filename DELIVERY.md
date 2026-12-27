@@ -1,198 +1,100 @@
 # WasalX delivery
 
-Follows engineering standard r52.
+Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents and [docs/release.md](docs/release.md) for release acceptance criteria.
 
-WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
+## Branching, reviews, and merging
 
-## Branching and merging
-
-- Open one ready PR on a short-lived branch targeting `main`. Use a specific imperative title of at most 70 characters, with status tags and dates omitted. Fill out the issue reference, What, Why, Test, and Changelog fields in the [PR template](.github/pull_request_template.md). The [format checker](scripts/pr-format-check.py) runs when a PR opens or changes.
-- Squash-merge directly to `main` on green Tier 1 CI. The required status check is `ci-gate`. Update the branch for a real conflict or when branch protection requires it. The cutover and follow-up consolidated PR admission. [CI cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134) · [CodeQL cutover #1276](https://github.com/WasalX/wasalx-platform/pull/1276)
-- Changes in a [critical class](.github/critical-paths.json), including non-dependency `package.json` changes and weakened test coverage, need one independent full-diff review. Routine dependency updates merge on green required CI and `dependency-review`. The reviewer returns all findings together. Fix and test each finding and its class before pushing again.
-- The project App posts the review as `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` using the full reviewed head SHA. The base-branch verifier accepts a GO only while the reviewed critical files match the PR head. The same reviewer re-checks fixes after a NO_GO and any changed critical files after a GO. A GO whose first line names the PR's current head from a reviewer listed in `reviewerAccountIds` automatically re-runs that head's failed `ci-gate` job through the [verdict rerun workflow](.github/workflows/verdict-rerun.yml), when no other job in its latest CI run failed. The workflow logs why it skipped any other verdict comment. A GO posted before that run's `ci-gate` job starts needs no rerun, because `ci-gate` reads it when it runs.
-- Re-run the failed `ci-gate` by hand only where the workflow skips or fails: a GO naming an older head whose critical files match the current head, posted after that head's CI finished; a failed rerun API call; or a GO posted after `ci-gate` failed while other jobs in its run were still running. First check that the GO names the head, or an older head with matching critical files, and that no other job failed, then re-run only the `ci-gate` job. When other jobs failed too, fix them instead; their next run runs `ci-gate` again.
-- Enable auto-merge when opening PRs that leave workflows untouched. Required CI enforces listed reviews. For workflow edits, wait for a GO on the current head before enabling auto-merge and switch it off again before a later push. Use the reviewed project GitHub App for agent pushes, PRs, and reruns.
+- **Trunk-based PRs:** Open one focused, single-purpose PR from a short-lived branch targeting `main` (target `p50 <= 200`, `p95 <= 1,000` non-generated lines), using the [PR template](.github/pull_request_template.md) with `Closes #N`, `Refs #N`, or `No issue: <reason>`, plus `What`, `Why`, `Test`, and `Changelog`. Sync with `origin/main` before opening and before merge if needed.
+- **Draft vs. Ready discipline:** Keep WIP, lower-priority, and new side-feature PRs Draft until ready to merge so they stay on fast selective CI without starving priority runners or reviewers. Do not add manual `full-ci` labels to ordinary PRs, and never use S/M/L/XL size labels or Merge Queue.
+- **GitHub-native tracking:** Keep roadmaps, milestones, issues, decisions, and status on GitHub — never commit `ROADMAP.md`, TODO trackers, or status logs into the repo. Use standard `gh` flags (`--milestone`, `kind:*`, and `release:blocker` for stop-the-line P0s only) and built-in GitHub Project workflows (no manual worker Project GraphQL calls or custom governance scripts).
+- **Critical reviews (Class 1–6, P0-only):** Non-critical PRs merge on green `ci-gate` with zero review ceremony. Exactly one independent full-diff review (preferring a different provider from the author) is required only when a change touches one of the 6 strict classes: (1) production config, deploys, or data; (2) secrets or credentials; (3) real/customer data loss or exposure (migrations, deletes, retention, audit, backups/restore, auth/permissions, PII boundaries) or safety-critical domain rules until E2E covers them; (4) making anything public; (5) production/real-data hosts, VMs, or external access rules; or (6) repo settings, branch protection, CI/deploy/release gates, or weakening tests. Reviews separate blocking `P0-Blocker`s from non-blocking `P1/P2` notes, keep re-checks scope-locked, cap loops at 3 `NO_GO` rounds (or 2 consecutive repeats), and post `VERDICT: GO (<short-sha>)` when `review-gate` applies.
+- **Merging and native `allow_auto_merge`:** Squash-merge Ready PRs to `main` when `ci-gate` (and any required Class 1–6 review) is green. On Ready PRs where `allow_auto_merge: true`, use native `gh pr merge <N> --auto --squash --match-head-commit <sha>` after open or critical `VERDICT: GO` (disabling auto-merge before pushing new commits outside critical review-gated paths). Never use a `GITHUB_TOKEN` auto-merge bot that suppresses downstream `push` CI/deploy.
+- **Broken `main`:** If `main` turns red, revert first via a PR, then land a forward fix with regression tests.
 
 ## Checks
 
-- The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/2 on affected PRs, both [main CI schedules](#cicd-tiers), and full manual CI runs.
-- [`dev-install-dryrun`](.github/workflows/ci.yml) runs the installer in a disposable container on affected PRs, both [main CI schedules](#cicd-tiers), and full manual CI runs.
-- [Main publication](.github/workflows/branch-image.yml) binds a direct squash merge to the PR whose merge SHA matches the main push. It verifies Tier 1 success for that PR's exact head and merge ref before publishing.
-- [Nightly install](.github/workflows/nightly-install.yml) independently rehearses installation and recreation from published images. RC tags trigger a rehearsal for the exact tagged commit. See the [installer evidence rules](docs/release.md#nightly-installer-evidence).
-- The [quarterly restore workflow](.github/workflows/control-plane-restore.yml) tests control-plane PostgreSQL recovery on a disposable runner. Use the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md#rehearse-recovery) for the separate object-backed rehearsal.
+- [CI](.github/workflows/ci.yml) runs `ci-gate` on every PR, `main` push, scheduled qualification, and manual dispatch.
+- The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/2 on affected PRs, the daily [main CI schedule](#cicd-tiers), and full manual CI runs.
+- [`dev-install-dryrun`](.github/workflows/ci.yml) runs the installer in a disposable container on affected PRs, the daily [main CI schedule](#cicd-tiers), and full manual CI runs.
+- [Main image publication](.github/workflows/branch-image.yml) publishes and signs candidate image digests on `main` pushes in parallel (`max-parallel: 21`, without cache imports to preserve SLSA hermiticity); [main image aliases](.github/workflows/main-image-aliases.yml) updates discovery aliases.
+- [Nightly install](.github/workflows/nightly-install.yml) rehearses installation, Docker smoke, and recreation from published images once daily (`17 2 * * *`) and on RC tags.
+- [Control-plane restore](.github/workflows/control-plane-restore.yml) rehearses PostgreSQL recovery quarterly and on affected PRs.
+- [Cache seed](.github/workflows/cache-seed.yml) warms CI tool, pnpm, ESLint, service-build, Chromium, and Zammad caches on `main` pushes, a weekly schedule (`43 3 * * 0`), and manual dispatches without blocking `ci.yml`.
 
 ### CI/CD tiers
 
-**Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source, portal HTTP, DEV install, and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
-
-**Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
-
-**Tier 3, scheduled or manual main qualification.** Both [main CI schedules](.github/workflows/ci.yml), `43 */6 * * *` and `43 23 * * *`, run the full suite. Dispatch with `maintenance_only: false` to qualify a selected main commit. This tier runs PostgreSQL and portal integration, application and platform browser journeys, Storybook, Keycloak, Zammad compatibility, ClamAV, the full image matrix with Foundation upgrade and restore rehearsals, and CodeQL with an enforced code-scanning gate. Unit coverage runs independently on the six-hour schedule or a `maintenance_only: true` dispatch. A maintenance-only dispatch has no `ci-gate`.
-
-**Cache seeding, outside CI.** The [cache seed workflow](.github/workflows/cache-seed.yml) saves the main caches that PR and queue jobs restore. A cache saved on `main` can be restored by runs of any workflow, so seeding runs apart from CI. A failed or cut-off seed turns its own run red, but never fails the `ci.yml` run that image aliases, releases, Tier 3 qualification and DEV deploys read. The workflow seeds every cache on the `43 */6 * * *` schedule and on a manual dispatch. A main push seeds each cache whose key inputs it changes, such as the lockfile or ESLint configuration, so PR jobs restore a warm cache without waiting for the schedule. `seed-selection` lists those inputs. A test fails when a seeded cache key hashes a pattern `seed-selection` does not list, or reads an unlisted file through `readFileSync`, a module import, a `bash` script or `git ls-files` pathspecs. The one exception is the service build sources, because the fast guard saves that cache on every main push with the same Node version. Tool versions taken from the runner image, such as Python and Ruby in the source-hook key, are left to the schedule backstop.
-
-| Workflow | Job | Tier | Why |
-| --- | --- | --- | --- |
-| [CI](.github/workflows/ci.yml) | `changes` | 1, 3 | Selects affected checks on PRs and generates the full catalog in scheduled and manual Tier 3 runs. |
-| CI | `workflow-lint` | 1, 3 | Rejects invalid workflows before merge and qualifies the scheduled or dispatched commit. |
-| CI | `storybook` | 3 | Runs Chromium accessibility, RTL and visual journeys. |
-| CI | `privacy` | 1 | Enforces the privacy result before admission. |
-| CI | `dependency-review` | 1 | Reviews dependency changes against the PR base. |
-| CI | `dev-install-dryrun` | 1, 3 | Exercises the installer in a disposable container when selected on PRs and in every full Tier 3 run. |
-| CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. |
-| CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
-| CI | `portal-http` | 1 | Builds the portal twice, fails if the client output differs, and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
-| CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
-| CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows. |
-| CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales. |
-| CI | `platform-operator-e2e` | 3 | Covers platform operator journeys in both locales. |
-| CI | `keycloak-identity` | 3 | Exercises Keycloak sign-in, recovery and MFA in a browser. |
-| CI | `integration-coverage` | 3 | Verifies all PostgreSQL scenarios ran across the shards. |
-| CI | `infra-validate` | 1, 3 | Validates Compose, Helm and OpenTofu when selected on PRs and in every full Tier 3 run. |
-| CI | `images` | 3 | Builds the full image matrix and rehearses Foundation upgrades in scheduled and manual Tier 3 runs. |
-| CI | `installer-portal` | 3 | Exercises the portal build from the installer archive. |
-| CI | `publish` | 2 | Publishes candidate image digests for main. |
-| CI | `zammad-compatibility` | 3 | Qualifies the pinned Zammad image and add-on together. |
-| CI | `clamav-runtime` | 3 | Runs the scanner startup and refresh rehearsal in scheduled and manual Tier 3 runs. |
-| CI | `codeql` | 3 | Runs CodeQL analysis on the scheduled or dispatched Tier 3 commit. |
-| CI | `code-scanning-gate` | 3 | Checks open platform code-scanning alerts after CodeQL and verifies Tier 3 CI and code-scanning qualification for the pinned Zammad add-on commit. Blocking alerts or unavailable evidence fail the gate. |
-| CI | `test-coverage` | 2, 3 | Reports UI coverage on main pushes and unit coverage on scheduled Tier 3 and maintenance-only dispatches. |
-| CI | `ci-gate` | 1, 2, 3 | Requires applicable PR checks and review, main publication, or every scheduled or manual Tier 3 suite job. |
-| [Branch image](.github/workflows/branch-image.yml) | `queue` | 2 | Verifies admission for the exact main commit before publication, using the merged PR's Tier 1 gate for direct squash merges. |
-| Branch image | `publish` | 2 | Builds, inspects and signs the main image matrix. |
-| Branch image | `manifest` | 2 | Records the published image digests for promotion. |
-| [Cache seed](.github/workflows/cache-seed.yml) | `seed-selection` | 2, 3 | Selects the cache seeds a main push needs from its changed key inputs. The schedule and dispatches seed every cache. |
-| Cache seed | `seed-caches` | 2, 3 | Warms tool and build caches on main pushes that change their key inputs, the six-hour schedule and dispatches. |
-| Cache seed | `seed-zammad-cache` | 2, 3 | Warms pinned Zammad image layers on main pushes that change their key inputs, the six-hour schedule and dispatches. |
-| [ClamAV runtime](.github/workflows/clamav-runtime.yml) | `clamav-runtime` | 3 | Rehearses scanner startup and refresh against a disposable mirror. |
-| [CodeQL](.github/workflows/codeql.yml) | `analyze` | 2, 3 | Scans Actions, Java/Kotlin, JavaScript/TypeScript, Python and Ruby on main pushes and in scheduled and manual Tier 3 CI. |
-| [Control-plane restore](.github/workflows/control-plane-restore.yml) | `rehearse` | 3 | Restores a synthetic archive with the full control API schema. |
-| [Deploy](.github/workflows/deploy.yml) | `record` | 3 | Records the promotion gate and deploy evidence. |
-| Deploy | `record-dev-receipt` | 3 | Binds the DEV receipt to its deployed revision and image digests. |
-| [Main image aliases](.github/workflows/main-image-aliases.yml) | `aliases` | 2 | Advances registry aliases from verified main publication. |
-| [Mirror images](.github/workflows/mirror-images.yml) | `mirror` | 2 | Prepares pinned upstream objects used by main builds and installers. |
-| [Nightly install](.github/workflows/nightly-install.yml) | `nightly-guard` | 3 | Checks whether a recent successful installer run covers the scheduled slot. |
-| Nightly install | `zammad-compatibility` | 3 | Runs compatibility in the installer lane. |
-| Nightly install | `docker-smoke` | 3 | Validates the live disposable Docker stack. |
-| Nightly install | `nightly-install` | 3 | Rehearses installation and recreation using published artifacts. |
-| [Privacy](.github/workflows/privacy.yml) | `privacy-scan` | 1 | Screens PRs and keeps independent coverage for repository events. |
-| [Release](.github/workflows/release.yml) | `stg` | 3 | Verifies candidate provenance before publishing RC digests. |
-| Release | `stable-preflight` | 3 | Resolves and verifies the release candidate for stable promotion. |
-| Release | `prod` | 3 | Applies the approved stable promotion gate. |
-| [TypeScript comparison](.github/workflows/typescript-comparison.yml) | `select-comparison` | 1 | Selects the advisory comparison from the PR merge diff. A merged or closed PR skips both jobs and cancels its queued comparison through the per-PR run group. |
-| TypeScript comparison | `typescript-comparison` | 1 | Checks diagnostics and service output for affected PRs. Failures stay visible in this workflow, and `ci-gate` runs independently. |
-| [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and native Rails shards. |
-| Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
-| Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
-| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers on each main push. |
-| Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks on each main push. |
-
-### Revert-first red main runbook
-
-1. If Tier 2 or Tier 3 fails on `main`, Delivery records the failing job, test, run, and SHA. Bisect from the last green run, including commits whose Tier 2 runs were superseded.
-2. Open a revert PR through Tier 1 and aim to land it within 15 minutes.
-3. File a bug with the failing run and route it to the owning lead. Verify the affected tier is green on reverted `main`, then land the forward fix with regression coverage.
+- **PR gate (`ci-gate`):** Runs `changes` ([ci-selection.mjs](scripts/ci-selection.mjs)), `dependency-review` (`ubuntu-slim`), `checks` (Lint, Typecheck, Collection, Unit 1/2, Unit 2/2 — gating heavy self-proof steps and Ruby/Zammad setup to affected changes), plus affected `workflow-lint`, `portal-http`, `infra-validate`, and `dev-install-dryrun`.
+- **Main push:** Publishes signed image digests (`publish`, `max-parallel: 21`, cache-free build with `--cache write` export for SLSA hermiticity) and uploads UI coverage (`test-coverage`). [CodeQL](.github/workflows/codeql.yml) scans independently.
+- **Full qualification (`43 23 * * *` daily and manual dispatch with `maintenance_only: false`):** Runs all PR checks and self-proofs plus PostgreSQL integration shards, Storybook visual/a11y checks, Portal/Application/Platform Operator/Keycloak E2E, full image matrix, `installer-portal`, `zammad-compatibility`, `clamav-runtime`, `codeql`, and `code-scanning-gate`.
 
 ### Source checks
 
-The [source hooks](.pre-commit-config.yaml) cover supported JavaScript, TypeScript, CSS, YAML, Python, Ruby, shell, SQL, Java, and Dockerfile changes. Use `pre-commit run --files <paths>` for the applicable local hooks and see the [development commands](docs/development.md). The infrastructure job validates Compose, Helm, and OpenTofu.
-
-CI preserves applied service migrations and checks that new SQL migration numbers are consecutive against current `main`. Each control API migration adds its SHA-256 and reviewed destructive flag to the [migration ledger](scripts/release/migration-reviewed.json).
-
-## Hosted runner queue
-
-WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs for the same PR. PR jobs share repository concurrency slots, with four `checks` legs allowed per PR. Scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
-
-## Test policy
-
-- WasalX QA owns the journey inventory, test coverage, and failing or flaky test triage. WasalX Delivery owns the [merge gate](#branching-and-merging) and pipeline faults. Use the [red main runbook](#revert-first-red-main-runbook) when trunk fails.
-- Register every test with its runner. The [hosted ownership guard](tests/hosted-ci.test.mjs) checks the inventory. The [PostgreSQL scenario registry](scripts/postgres-scenario-registry.mjs) assigns tests to four disposable shards and CI verifies their combined coverage.
-- The [application browser config](playwright.application.config.ts) uses `@tablet` for 820 px coverage. Add `@tablet-only` for cases exclusive to that viewport. See the [verification guide](docs/verification.md) for synthetic journeys.
-- The application config selects the public site in the English and Arabic owner fixture lanes and the Meta transition reviews in the signed-operator lane. Playwright `--list` discovers those cases without fixture files. When running the operator lane, supply the signed storage state and set `WASALX_E2E_REUSE_SERVER=1`. Identity runs require a loopback origin and synthetic credentials, and recovery cases also require the SMTP journal. Execution reports missing prerequisites as errors.
-- Never quarantine, skip, retry, or weaken tests to get green. CI's critical-path review covers deleted tests, lost assertions, new skips, and weakened test settings.
-
-## Privacy checks
-
-- Install the private pre-push hook in each agent worktree. Before pushing, scan the outgoing diff, commit text and identities, branch name, and proposed PR title and body. Require the finished marker and zero blocking findings. Use `TZ=UTC` for commit timestamps. Report hit counts only.
-- Outside contributors can run the [public scanner](scripts/public-privacy.py). The [privacy workflow](.github/workflows/privacy.yml) screens PRs for Tier 1 and independently scans pushes, including the resulting squash commit, and changes to PR and issue text. The PR opener must match `PR_OPENER_ALLOWLIST`, whose default includes the project publishing App and Dependabot.
-- Screen issue and comment text before publication and compare the published body with the screened file. If a leak reaches GitHub, check edit history during cleanup and verify each available revision.
+- Run `pnpm run check:changed` for affected local checks, or `pnpm run lint`, `pnpm run typecheck`, and `pnpm test` directly (see [docs/development.md](docs/development.md)).
+- [Pre-commit hooks](.pre-commit-config.yaml) check JS/TS, CSS, YAML, Python, Ruby, shell, SQL, Java, FreeMarker, and Dockerfiles.
+- Service migrations must be additive and consecutively numbered against `main`, with SHA-256 and destructive flags recorded in [migration-reviewed.json](scripts/release/migration-reviewed.json).
 
 ## Environments
 
-`staging: none`. `ci` and `dev` are in service; `dev` runs the [release-candidate checks](docs/release.md).
+`staging: none`. `ci` and `dev` are active; `stg` and `prod` are not yet in service.
 
-| Environment | Use and data |
-| --- | --- |
-| `ci` | GitHub-hosted runners executing Tier 1 PR gates, Tier 2 `main` fast guards, and Tier 3 scheduled full suites on synthetic data. |
-| `dev` | Shared test environment for synthetic data scoped to test tenants. Promotes the Tier 3 last known good revision on `main`. |
-| `stg` | Configured for synthetic data and currently out of service. The GitHub `stg` environment is used to publish verified RC digests. |
-| `prod` | Reserved for authorized live workloads and tenant data. Currently out of service. |
+| Environment | Purpose                                                                             |
+| ----------- | ----------------------------------------------------------------------------------- |
+| `ci`        | GitHub-hosted runners running PR gates and scheduled full suites on synthetic data. |
+| `dev`       | Shared test environment on synthetic data; promotes qualified `main` revisions.     |
+| `stg`       | GitHub environment used to publish verified RC digests.                             |
+| `prod`      | Reserved for owner-approved live workloads and tenant data.                         |
 
-### Runtime
+## Releases and upgrade hygiene
 
-DEV runs the [container installer](scripts/dev-install/README.md#container-installer-configuration). The [production Helm configuration](infra/helm/wasalx/values.yaml) and [Compose definition](compose.yaml) currently describe different service models. Environment configuration supplies runtime settings and secrets. See the [image runbook](docs/runbooks/images-by-digest.md) for digest-based operation.
-
-## Releases
-
-- Cut from a qualified `main` commit and freeze scope at the cut. Safety, privacy, and data-loss fixes may enter after the cut through a new RC. Publish one GitHub Release per milestone, using immutable `vMAJOR.MINOR.PATCH-rc.N` and `vMAJOR.MINOR.PATCH` tags. An authorized org admin creates tags with the publishing App as tagger. Screen the tag message and verify the tagger and peeled target before publishing the ref.
-- Keep the publishable image inventory in [`scripts/release/product-images.json`](scripts/release/product-images.json). Main CI builds, inspects, signs, and records the digest of each published image. The [release workflow](.github/workflows/release.yml) promotes the same digests. The [main alias workflow](.github/workflows/main-image-aliases.yml) provides discovery aliases.
-- Stage an object-storage update by setting the service's `staged` reference in the [full Compose inventory](compose.full.yaml) to its configured fallback image at the new digest. After the [main mirror job](.github/workflows/mirror-images.yml) verifies that digest, switch the active reference to the verified mirror and clear `staged` in a second PR. CI fixture mirror changes follow the same staged process with an authenticated pull.
-- Follow the [release acceptance and note rules](docs/release.md) for RC evidence, stable promotion, and the published manifest.
+- **Continuous `dev -> stg -> prod` trains:** Milestones are coarse roadmap planning buckets (e.g., `v0.2.0`), never `main`-freezing patch gates. Patch changes ride continuous timed `dev -> stg -> prod` trains (prioritizing `release:blocker` or red `main`, then earliest open Milestone `due_on`, then free flow); named releases (`vMAJOR.MINOR.PATCH-rc.N` and `vMAJOR.MINOR.PATCH`) tag already-verified commits as post-live snapshots.
+- **Build-once immutable digest promotion:** Build one deployable artifact per commit and promote it by immutable digest across environments (never rebuild per environment). Inject config and secrets at runtime, enforce container resource limits and health checks, and run zero-downtime deploys with post-deploy smoke checks and rollback on breach. Publishable images are listed in [product-images.json](scripts/release/product-images.json) and promoted by digest in [release.yml](.github/workflows/release.yml) with Cosign/provenance verification (see [docs/runbooks/images-by-digest.md](docs/runbooks/images-by-digest.md)).
+- **3-layer upgrade hygiene:** Never rely on release notes alone for user-impacting upgrades:
+  1. **Automatic self-healing and fail-closed guards (primary):** Automatically migrate or re-evaluate on upgrade, or fail closed with an inline explanation when pre-upgrade drafts, approvals, workflows, or cached outputs become stale.
+  2. **Targeted in-app actionable notices (when operator action is genuinely needed):** Detect affected records automatically and surface a compact, auto-clearing in-app prompt or fix-list item with a 1-click deep link only to affected tenants/records (zero banner fatigue for unaffected users).
+  3. **Release notes and in-app "What's New" (backup and audit trail only):** Never treat release-note caveats as the primary safety net.
+- Stage an object-storage update by setting the service's `staged` reference in the [full Compose inventory](compose.full.yaml) to its configured fallback image at the new digest, letting [mirror-images.yml](.github/workflows/mirror-images.yml) verify it, then switching the active reference in a follow-up PR.
 
 ## Deploys
 
-**Unattended DEV promotion is live.** The [DEV agent](scripts/dev-install/README.md#unattended-dev-deploys) selects an exact main SHA with successful main image publication and a scheduled or full manual Tier 3 attempt in which both `ci-gate` and `code-scanning-gate` passed. Qualification includes clean platform code scanning and successful Tier 3 and code-scanning checks for the pinned Zammad add-on or a qualified descendant on add-on `main`. DEV holds the last good deployment when no newer candidate qualifies. [Promotion implementation #1280](https://github.com/WasalX/wasalx-platform/issues/1280)
+- Unattended DEV promotion ([scripts/dev-install/README.md](scripts/dev-install/README.md)) selects a `main` SHA with published images and a passing full `ci-gate` + `code-scanning-gate`, verifying image provenance and [migration-reviewed.json](scripts/release/migration-reviewed.json).
+- [deploy.yml](.github/workflows/deploy.yml) records commit, image digests, and deploy outcomes. Production deploys require owner approval, a verified restorable backup, and post-deploy health checks.
+- If Keycloak reaches the help desk over HTTPS at a private address, set `WASALX_KEYCLOAK_PRIVATE_HTTPS_HOSTS` on Keycloak before the upgrade, or its sign-out calls are refused. See [Keycloak prerequisites](docs/runbooks/held-oneshot-prereqs.md).
 
-The non-production deploy gate checks build provenance for the admitted digests and verifies pending migrations against the [reviewed ledger](scripts/release/migration-reviewed.json). It refuses a missing entry, a digest mismatch, or a destructive migration. DEV uses synthetic data, so the gate requires no backup. Record the cause and expected fix time within an hour if a deploy is held.
+### First platform owner
 
-The [deployment workflow](.github/workflows/deploy.yml) records the exact commit, verified digests, and terminal outcome. Failed attempts create a private bug. The owner approves each production deployment through the `prod` environment. Production requires a verified restorable backup, the previous installed state, and post-deployment health checks.
+Before the install or upgrade, set `PLATFORM_OWNER_EMAIL` (`platformOperatorOidc.ownerEmail` in Helm, `WASALX_FULL_PLATFORM_OWNER_EMAIL` in the full Compose stack) to the operator account that should own the platform. That operator becomes the owner at their next sign-in, if the identity provider has verified the email. The setting is used only while there is no owner, and nobody becomes the owner by signing in first.
+
+On an upgrade, operators with an action in the operator audit history keep what they could do before. Only an owner can give roles or close a workspace. Anyone new waits until an owner gives them a role under Operators. The last owner cannot be removed. If every owner account is lost, a database administrator can clear `platform_owner` from those rows in `platform_operators`, and the operator named in the setting becomes the owner at their next sign-in.
+
+### Reconcile the current DEV deployment
+
+An unattended receipt records history. A successful receipt received on its own has GitHub status `inactive` with description `DEPLOYED`. The DEV manifest check is also read-only with respect to deployments. Reconcile after each verified DEV cutover or recovery to mark the running deployment active.
+
+The receiver uses one list of `deploy:unattended` deployments in `dev` to identify the exact receipt and read latest statuses in one GraphQL request per page of up to 100 deployments. It checks each returned node against the requested deployment and finishes every page before creating a deployment or changing a status. An incomplete response, duplicate identity, or unknown state stops reconciliation. A deployment with no status can be completed after an interrupted write.
+
+For both receipt recording and reconciliation, a stored row that matches the requested receipt ID must also match the deployment SHA, publication run and attempt, and vice versa. A disagreement on any page stops the operation before writes, even if another row matches exactly.
+
+One publication attempt has one image manifest. Each image name must have just one digest, even on the first receipt. Before selecting an outcome, the receiver compares every nonempty image list for that attempt, including the incoming list. It sorts complete references and preserves repeated entries. A different digest, image or count stops recording and reconciliation before any write. Only `GATE_FAILED` may have an empty list when verification has yet to complete. That empty list cannot override other image evidence.
+
+The receiver checks agreement among receipts. It does not import the manifest with a receipt. The sender must compare the candidate's images with the verified manifest before dispatch. The separate DEV manifest job reports digests without creating deployments.
+
+An ordinary replay checks the entire status history of the matching deployment. For `DEPLOYED`, both `success` and `inactive` count as recorded regardless of the description. A failure must name the recorded outcome. Malformed pages, repeated status IDs and contradictory states stop recording. Only a single empty status page permits a recovery write. An ordinary replay cannot retire a verified success.
+
+1. Acquire an exclusive `flock` on the DEV agent's `$STATE_DIRECTORY/tick.lock` and hold it across verification, dispatch and GitHub readback. Use the agent's state directory and keep the locked descriptor open throughout. An overlapping scheduled tick exits before discovery and writes no receipt. Resolve any unfinished install or recovery before proceeding.
+2. Leave the installer's configured `lock_file` to the installer. Run its `verify` action on the running candidate directory with `--target dev` and require `DEV_DEPLOY_HEALTHY`. Compare the commit and image digests with the active Compose model and the retained successful record for that cutover. After recovery, use the verified restored build's record. Stop if the running build or publication attempt is ambiguous.
+3. Use the verified `DEPLOYED` record from `records/` as `$record`. Set `ref` to its `commit` and `dev_receipt_id` to its `id`. For `dev_receipt`, supply only the JSON emitted by `jq -c '{run, attempt, result, images}' "$record"`. This keeps local record metadata out of the workflow input. Start a fresh [deployment workflow](.github/workflows/deploy.yml) dispatch from `main` with environment `dev` and `dev_current` enabled. The shared DEV queue serializes receipts and cutovers. The receiver retires superseded successes and marks only the verified deployment successful.
+4. Before releasing `tick.lock`, check workflow completion, confirm the verified deployment is the sole unattended DEV deployment whose latest status is `success`, and compare its payload with the verified commit and digests. If recording stops partway, reverify under the same lock and send a fresh dispatch. Completed writes are reused. GitHub's rerun action cannot reuse an earlier cutover attestation.
+
+### Production backup and restore evidence
+
+Before first production start, verify automatic backups and prove one restore using [control-plane-backup-restore.md](docs/runbooks/control-plane-backup-restore.md), then rehearse quarterly and record sanitized results here.
 
 ### Rollback
 
-- **DEV.** The installer restores the last good build after failure and verifies health. Follow the [installer runbook](scripts/dev-install/README.md) if recovery cannot be verified.
-- **Production.** Redeploy the previous stable release's recorded digests through the [production deploy gate](#deploys), then record health and the rollback in the deployment. Restore the pre-upgrade Redis backup before starting an older image if a newer Redis has written an incompatible RDB format.
-
-## DEV safety rules
-
-Verify the DEV guard after boot and confirm that held services remain stopped. Preserve the preimage guard's budget. A failed proof stops admission. Preserve the failed proof and use the authorized recovery path.
+- **DEV:** The installer restores the last good build on failure and verifies health.
+- **Production:** Redeploy the previous stable release's recorded digests via [deploy.yml](.github/workflows/deploy.yml) (restoring the pre-upgrade Redis backup if an incompatible RDB format was written).
 
 ## Hotfixes
 
-Use a release branch for an urgent fix to an already released version. Open an issue, land the fix on `main` through the [merge rules](#branching-and-merging), and qualify a new RC on that commit. Ship through the [production deploy gate](#deploys) and delete the release branch after it ships.
-
-## Security
-
-Use the [security policy](SECURITY.md) for private vulnerability reporting and [release acceptance](docs/release.md) for alert gates. [Dependabot configuration](.github/dependabot.yml) groups updates and holds versions that need coordinated review. Plan compatibility and data migration before upgrading stateful services across a major version.
-
-## Speed and quality gates
-
-The [CI timing sample](.github/ci-timings.json) records 145 post-cutover first attempts, created from 2026-12-07 00:52Z to 2026-12-08 08:25Z and measured on 2026-12-08. From run creation to `ci-gate` completion, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. The Tier 1 targets remain p50 under 1 minute and p95 at most 2 minutes. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134) · [CI speed #511](https://github.com/WasalX/wasalx-platform/issues/511)
-
-The 2026-12-07 cutover sample also recorded these findings:
-
-- With `max-parallel: 2`, the five `checks` legs arrived in four waves in all 30 runs. Unit 1/2 took 191 s at p95 versus 128 s for Unit 2/2. Unit 2/2 finished last among required dependencies in 19 runs and Collection in 11. PR runs now allow `max-parallel: 4` on `checks`.
-- Required jobs took 103 s at p95 to start after job creation and 44 s at p95 from start to the first check. The pickup figure includes slot contention. Each matrix leg repeats its setup.
-- Advisory TypeScript comparison finished last in 27 runs. It ran outside `ci-gate` dependencies. Sharing the CI workflow could delay a failed gate rerun after a review verdict. The comparison now runs in [its own workflow](.github/workflows/typescript-comparison.yml).
-- Both sampled docs-only PRs ran the source-check matrix and reached the gate in 4:00 and 5:14.
-
-The sample preserves existing job-limit evidence. Workflow YAML defines the limits. The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
-
-## Deviations
-
-| Rule | Reason | Review date |
-| --- | --- | --- |
-| CI/CD: Private deny list and prospective squash identities in hosted CI | Hosted PR privacy uses public patterns and checks the opener. The private hook checks local identities and the full deny list. The hosted push scan checks the resulting squash commit on main. | 2026-12-14 |
-| CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate has a fixed two-minute API budget and `portal-http` shares the four-minute portal build cap pending hosted timing evidence. Some measured jobs retain explicit headroom for cold builds, retries on external operations, or slow setup. | 2026-12-14 |
-| CI/CD: Local pre-commit and pre-push hooks | The private Git hook runs the deny check. Hosted CI runs the [source checks](#source-checks) until the hook can select and run the corresponding fast checks. | 2026-12-14 |
-| CI/CD: Runner pickup under 5 s and job setup under 15 s | Both measures miss their targets in the [post-cutover sample](#speed-and-quality-gates). Track contention and repeated setup with the [CI speed work](https://github.com/WasalX/wasalx-platform/issues/511). | 2026-12-14 |
-| CI/CD: PR feedback and time to mergeable at p50 under 1 min and p95 at most 2 min | The post-cutover sample is above budget. See [Speed and quality gates](#speed-and-quality-gates) and [#511](https://github.com/WasalX/wasalx-platform/issues/511). | 2026-12-14 |
-| Environments: Artifact attestation and verification | Main publication signs the images and SLSA v0.2 bundles with Cosign. RC promotion verifies those bundles with GitHub CLI. Stable promotion uses Cosign. | 2026-12-14 |
-| CI/CD: `ci-gate` runs with `if: always()` and no skip condition | Maintenance-only dispatches report unit coverage without a qualification gate. | 2026-12-14 |
-| Security and privacy: Automatic production backups and quarterly restores | Production is out of service. The [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md) covers enablement and the first successful host rehearsal. | 2026-12-21 |
-| Design principles: FreeMarker formatter and linter | The Keycloak theme runs in hosted identity checks while compatible tooling for its directives and expressions remains unverified. | 2026-12-21 |
-| Design principles: Dockerfile formatter | Hadolint checks Dockerfiles. Formatting still needs compatibility proof for BuildKit flags and multiline commands. | 2026-12-21 |
-| Design principles: YAML and HCL linters | Prettier formats non-workflow YAML and actionlint checks workflow YAML. OpenTofu formats and validates HCL. Non-workflow YAML and HCL lint coverage remain open. | 2026-12-21 |
-| Principles and practice: Source-style coverage | Existing-file coverage expands with language baselines. Control API migrations remain outside SQLFluff pending hosted grammar coverage. [#876](https://github.com/WasalX/wasalx-platform/issues/876) | 2026-12-14 |
-| CI/CD: Sparse selection checkout and prebuilt toolchain images | The selector checks out the repository to compare revisions and guard migrations. Hosted CI installs the pinned toolchain and uses caches. | 2026-12-21 |
-| CI/CD: Agent context budget | Hosted tests limit `AGENTS.md` size. Total always-loaded bytes and growth against `main` are pending. | 2026-12-21 |
-| Security and privacy: Per-RC rollback rehearsal on DEV | Installer recovery and disposable RC-tagged installer checks exist. Each RC still needs a DEV rollback, health check, and deployment record. [#235](https://github.com/WasalX/wasalx-platform/issues/235) | 2026-12-14 |
+- **Roll-forward (default):** Land the smallest safe fix on `main`, run full qualification, cut an RC if needed, and promote with owner approval. Use feature flags/kill switches (`@wasalx/core/feature-flags`) for immediate mitigation.
+- **Release-branch backport (fallback):** Only when `main` cannot safely ship; backport via PR, qualify, promote, and delete the release branch afterward.

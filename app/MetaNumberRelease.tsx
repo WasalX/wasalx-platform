@@ -1,8 +1,12 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { ModalDialog } from "./ModalDialog";
+import { Card, IconButton } from "./design-system/kit";
+import { MarketingIcon } from "./MarketingIcon";
+import styles from "./MetaAdmin.module.css";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { readBoundedJson } from "../lib/bounded-json";
 import {
@@ -307,26 +311,17 @@ function NumberRelease({
   const problem = (
     <>
       {storageReady === false && !released ? (
-        <p
-          role="alert"
-          className="connection-detail-alert connection-detail-alert-danger"
-        >
+        <p role="alert" className={styles.alert}>
           {t("tenant.metaNumberRelease.storage")}
         </p>
       ) : null}
       {bindingChanged ? (
-        <p
-          role="alert"
-          className="connection-detail-alert connection-detail-alert-danger"
-        >
+        <p role="alert" className={styles.alert}>
           {t("tenant.metaNumberRelease.bindingChanged")}
         </p>
       ) : null}
       {error ? (
-        <div
-          role="alert"
-          className="connection-detail-alert connection-detail-alert-danger"
-        >
+        <div role="alert" className={`${styles.alert} ${styles.alertRow}`}>
           <p>{t(`tenant.metaNumberRelease.error.${error}`)}</p>
           {error === "reauthenticate" ? (
             <a
@@ -341,49 +336,51 @@ function NumberRelease({
     </>
   );
   return (
-    <section
-      className="connection-detail-section connection-detail-danger"
+    <Card
+      className={styles.card}
       aria-labelledby={`number-release-${connectionId}`}
     >
-      <div className="connection-detail-section-head">
-        <div>
-          <h3 id={`number-release-${connectionId}`}>
-            {t("tenant.metaNumberRelease.title")}
-          </h3>
-          <p>{t("tenant.metaNumberRelease.body")}</p>
-        </div>
+      <div className={styles.head}>
+        <h3 id={`number-release-${connectionId}`}>
+          {t("tenant.metaNumberRelease.title")}
+        </h3>
       </div>
-      <p role="status" aria-live="polite" className="connection-detail-note">
-        {loading
-          ? t("tenant.metaNumberRelease.loading")
-          : released
-            ? t("tenant.metaNumberRelease.released")
-            : view && !body
-              ? t("tenant.metaNumberRelease.disconnectPending")
-              : t("tenant.metaNumberRelease.review")}
-      </p>
-      <p className="connection-detail-note">
-        {t("tenant.metaNumberRelease.audit")}
-      </p>
-      {!released ? (
+      <div className={styles.status} data-hue={released ? "teal" : "amber"}>
+        <MarketingIcon name={released ? "check" : "info"} />
+        <p role="status" aria-live="polite">
+          {loading
+            ? t("tenant.metaNumberRelease.loading")
+            : released
+              ? t("tenant.metaNumberRelease.released")
+              : view && !body
+                ? t("tenant.metaNumberRelease.disconnectPending")
+                : t("tenant.metaNumberRelease.review")}
+        </p>
+      </div>
+      <div className={styles.actions}>
+        {!released ? (
+          <button
+            type="button"
+            className="button primary"
+            disabled={!canRelease}
+            onClick={() => setConfirming(true)}
+          >
+            {t("tenant.metaNumberRelease.action")}
+          </button>
+        ) : null}
         <button
+          ref={refreshButton}
           type="button"
-          className="button connection-detail-danger-button"
-          disabled={!canRelease}
-          onClick={() => setConfirming(true)}
+          className="button secondary"
+          disabled={pending}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClickCapture={guardBusyButton}
+          onClick={() => void load()}
         >
-          {t("tenant.metaNumberRelease.action")}
+          {t("tenant.metaNumberRelease.refresh")}
         </button>
-      ) : null}
-      <button
-        ref={refreshButton}
-        type="button"
-        className="button secondary"
-        disabled={loading || pending}
-        onClick={() => void load()}
-      >
-        {t("tenant.metaNumberRelease.refresh")}
-      </button>
+      </div>
       {!confirming ? problem : null}
       {confirming ? (
         <ModalDialog
@@ -393,21 +390,26 @@ function NumberRelease({
           aria-describedby={`number-release-confirm-body-${connectionId}`}
         >
           <div className="modal number-release-modal">
-            <div className="modal-head">
+            <div className={`modal-head ${styles.releaseHead}`}>
               <h2 id={`number-release-confirm-${connectionId}`}>
-                {t("tenant.metaNumberRelease.confirmTitle")}
+                {connectionName
+                  ? t("officialAdmin.release.confirm", { name: connectionName })
+                  : t("tenant.metaNumberRelease.confirmTitle")}
               </h2>
+              <IconButton
+                icon="close"
+                label={t("common.actions.close")}
+                disabled={pending}
+                onClick={close}
+              />
             </div>
-            <div className="number-release-body">
-              <p>
-                <strong>
-                  <bdi dir="auto">{connectionName}</bdi>
-                </strong>
-              </p>
+            <div className={`number-release-body ${styles.releaseBody}`}>
               <p id={`number-release-confirm-body-${connectionId}`}>
                 {t("tenant.metaNumberRelease.confirmBody")}
               </p>
-              <p>{t("tenant.metaNumberRelease.audit")}</p>
+              <p className={styles.note}>
+                {t("tenant.metaNumberRelease.audit")}
+              </p>
               {pending ? (
                 <p role="status" aria-live="polite">
                   {t("tenant.metaNumberRelease.releasing")}
@@ -415,7 +417,7 @@ function NumberRelease({
               ) : null}
               {problem}
             </div>
-            <div className="modal-actions">
+            <div className={`modal-actions ${styles.releaseActions}`}>
               <button
                 type="button"
                 className="button secondary"
@@ -429,18 +431,26 @@ function NumberRelease({
                     : "tenant.metaNumberRelease.cancel",
                 )}
               </button>
+              {error || bindingChanged || storageReady === false ? (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={pending}
+                  aria-busy={loading || undefined}
+                  aria-disabled={loading || undefined}
+                  onClickCapture={guardBusyButton}
+                  onClick={() => void load()}
+                >
+                  {t("tenant.metaNumberRelease.refresh")}
+                </button>
+              ) : null}
               <button
                 type="button"
-                className="button secondary"
-                disabled={loading || pending}
-                onClick={() => void load()}
-              >
-                {t("tenant.metaNumberRelease.refresh")}
-              </button>
-              <button
-                type="button"
-                className="button connection-detail-danger-button"
-                disabled={!canRelease}
+                className="button primary"
+                disabled={!pending && !canRelease}
+                aria-busy={pending || undefined}
+                aria-disabled={pending || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => void release()}
               >
                 {t(
@@ -453,7 +463,7 @@ function NumberRelease({
           </div>
         </ModalDialog>
       ) : null}
-    </section>
+    </Card>
   );
 }
 function knownFailure(reason: unknown): Failure | null {

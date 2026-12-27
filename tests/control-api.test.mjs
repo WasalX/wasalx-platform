@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import timers from "node:timers/promises";
 import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import { METHOD_METADATA, MODULE_METADATA } from "../services/control-api/node_modules/@nestjs/common/constants.js";
 import { MetadataScanner, Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import { signServiceJwt } from "../services/connector-worker/dist/packages/core/src/service-auth.js";
 import { AppModule } from "../services/control-api/dist/app.module.js";
+import { API_KEY_SCOPES } from "../services/connector-worker/dist/packages/core/src/developer-api.js";
+import { API_KEY_ROUTE } from "../services/control-api/dist/api-key.js";
+import { CaseWorkspaceHealthConfig } from "../services/control-api/dist/case-workspace-health.config.js";
+import { CaseWorkspaceHealthWorker } from "../services/control-api/dist/case-workspace-health.worker.js";
 import { PUBLIC_ROUTE } from "../services/control-api/dist/auth.guard.js";
 import { HealthController } from "../services/control-api/dist/health.controller.js";
+import { TenantHealthController } from "../services/control-api/dist/tenant-health.controller.js";
 import { GroupsController } from "../services/control-api/dist/groups.controller.js";
 import { MetaGroupsController } from "../services/control-api/dist/meta-groups.controller.js";
 import { PermissionGuard, Requires } from "../services/control-api/dist/permission.guard.js";
@@ -84,7 +90,9 @@ test("every registered control API route declares a tenant permission or explici
       const targets = [handler, controller];
       const permission = reflector.getAllAndOverride(permissionKey, targets);
       const skipTenantAuth = reflector.getAllAndOverride(PUBLIC_ROUTE, targets) === true;
-      const valid = skipTenantAuth ? permission === undefined : tenantPermissions.includes(permission);
+      // A customer API route has a key scope instead of a staff permission, never both.
+      const scope = reflector.getAllAndOverride(API_KEY_ROUTE, targets);
+      const valid = scope !== undefined ? permission === undefined && !skipTenantAuth && API_KEY_SCOPES.includes(scope) : skipTenantAuth ? permission === undefined : tenantPermissions.includes(permission);
       if (!valid) invalid.push(`${controller.name}.${method}`);
     }
   }
@@ -97,6 +105,208 @@ const secret="zammad-service-test-secret-at-least-32-bytes";
 const tenantId="10000000-0000-4000-8000-000000000001";
 const instanceId="11000000-0000-4000-8000-000000000001";
 const secretReference=`secret://tenants/${tenantId}/zammad/service`;
+
+test("tenant health reports case workspace freshness at three configured intervals", async (t) => {
+  const checkedAt = new Date("2026-10-16T10:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: checkedAt });
+  const controller = new TenantHealthController({
+    rows: async (scope) => {
+      assert.equal(scope, tenantId);
+      return [{ zammad_state: "WORKING", zammad_last_healthy_at: checkedAt }];
+    },
+  }, { intervalSeconds: 120, staleAfterSeconds: 360 });
+  const health = () => controller.health({ principal: { tenantId } });
+
+  t.mock.timers.tick(360_000);
+  assert.deepEqual((await health()).zammad, {
+    state: "WORKING",
+    last_healthy_at: checkedAt,
+    check_interval_seconds: 120,
+    stale_after_seconds: 360,
+    stale: false,
+  });
+  t.mock.timers.tick(1);
+  assert.equal((await health()).zammad.stale, true);
+});
+
+test("the installation rejects an invalid Zammad check interval by name", () => {
+  const setting = "ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS";
+  const prior = process.env[setting];
+  try {
+    delete process.env[setting];
+    assert.equal(new CaseWorkspaceHealthConfig().intervalSeconds, 300);
+    for (const seconds of [60, 3600]) {
+      process.env[setting] = String(seconds);
+      const config = new CaseWorkspaceHealthConfig();
+      assert.equal(config.intervalSeconds, seconds);
+      assert.equal(config.staleAfterSeconds, seconds * 3);
+    }
+    for (const invalid of ["", "59", "3601", "60.5", "0x3c", "1e2"]) {
+      process.env[setting] = invalid;
+      assert.throws(() => new CaseWorkspaceHealthConfig(), /ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS/);
+    }
+  } finally {
+    if (prior === undefined) delete process.env[setting];
+    else process.env[setting] = prior;
+  }
+});
+
+test("workspace checks refill bounded slots across slow pages in overdue order", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const release = Promise.withResolvers();
+  const due = Array.from({ length: 50 }, (_, i) => ({ tenant_id: String(50 - i), instance_id: i }));
+  const finished = [];
+  const started = [];
+  let active = 0;
+  let peak = 0;
+  let pages = 0;
+  const worker = new CaseWorkspaceHealthWorker({
+    async dueZammadHealthChecks(excluded, _seconds, limit) {
+      pages++;
+      return due.filter(row => !excluded?.includes(row.tenant_id)).slice(0, limit);
+    },
+  }, {}, { intervalSeconds: 60 });
+  t.mock.method(worker, "checkInstance", async ({ instance_id: id }) => {
+    started.push(id);
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    if (id % 16 === 0) await release.promise;
+    finished.push(id);
+    active--;
+  });
+  const draining = worker.drain();
+  try {
+    await worker.drain();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(25_000);
+    assert.equal(finished.length, 46);
+    assert.equal(pages, 4);
+    assert.deepEqual(started, due.map(row => row.instance_id));
+    assert.equal(peak, 16);
+    assert.equal(active, 4);
+  } finally {
+    release.resolve();
+    await draining;
+    await worker.onModuleDestroy();
+  }
+});
+
+test("a slow probe at the sweep bound leaves other slots free for the next poll", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const release = Promise.withResolvers();
+  const waiting = Array.from({ length: 120 }, (_, i) => ({ tenant_id: String(i), instance_id: i }));
+  const started = [];
+  const worker = new CaseWorkspaceHealthWorker({
+    async dueZammadHealthChecks(excluded, _seconds, limit) {
+      return waiting.filter(row => !excluded.includes(row.tenant_id)).slice(0, limit);
+    },
+  }, {}, { intervalSeconds: 60 });
+  t.mock.method(worker, "checkInstance", async (instance) => {
+    started.push(instance.instance_id);
+    if (instance.instance_id === 0) await release.promise;
+    waiting.splice(waiting.indexOf(instance), 1);
+  });
+  const first = worker.drain();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(started.length, 100);
+    t.mock.timers.tick(5000);
+    const next = worker.drain();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(started, Array.from({ length: 120 }, (_, i) => i));
+    release.resolve();
+    await next;
+  } finally {
+    release.resolve();
+    await first;
+    await worker.onModuleDestroy();
+  }
+});
+
+test("late claim cannot use credentials after a second replica reclaims despite wall-clock skew", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  const held = Promise.withResolvers();
+  const requests = [];
+  const tokens = [];
+  const completed = [];
+  const instance = { tenant_id: tenantId, instance_id: instanceId };
+  const lease = {
+    base_url: "https://workspace.example.test", service_secret_reference: secretReference,
+    lease_expires_at: new Date(3_660_000),
+  };
+  t.mock.method(globalThis, "fetch", async (_target, options) => {
+    requests.push(options.headers.authorization);
+    return Response.json({ ...instance, package: { state: "installed" } });
+  });
+  function replica(name, claim) {
+    return new CaseWorkspaceHealthWorker({
+      async rows(_tenant, sql, args) {
+        if (sql.includes("claim_zammad_health_check")) return claim;
+        completed.push([name, args[2]]);
+        return [{ completed: name === "current" }];
+      },
+    }, { async resolveApiToken() { tokens.push(name); return name; } }, { intervalSeconds: 60 });
+  }
+  const late = replica("expired", held.promise).checkInstance(instance);
+  elapsed = 61_000;
+  await replica("current", [{ ...lease, lease_expires_at: new Date(3_721_000) }]).checkInstance(instance);
+  held.resolve([lease]);
+  await late;
+  assert.deepEqual(tokens, ["current"]);
+  assert.deepEqual(requests, ["Token token=current"]);
+  assert.deepEqual(completed, [["current", true]]);
+});
+
+test("timed-out workspace readiness retries with bounded backoff and settles as unhealthy", async (t) => {
+  const now = new Date("2026-10-16T10:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  t.mock.method(performance, "now", () => 0);
+  const timeouts = [];
+  const delays = [];
+  const completions = [];
+  let requests = 0;
+  t.mock.method(Math, "random", () => 0.5);
+  t.mock.method(timers, "setTimeout", async (ms) => { delays.push(ms); });
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeouts.push(ms);
+    return ms === 6000
+      ? AbortSignal.abort(new DOMException("Fixture timeout", "TimeoutError"))
+      : new AbortController().signal;
+  });
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    requests++;
+    options.signal.throwIfAborted();
+    assert.fail("The deadline must reach the readiness request");
+  });
+  t.mock.method(process.stderr, "write", () => true);
+
+  const worker = new CaseWorkspaceHealthWorker({
+    rows: async (scope, query, parameters) => {
+      assert.equal(scope, tenantId);
+      if (query.includes("claim_zammad_health_check")) {
+        return [{
+          base_url: "https://workspace.example.test",
+          service_secret_reference: secretReference,
+          lease_expires_at: new Date(now.getTime() + 60_000),
+        }];
+      }
+      assert.match(query, /complete_zammad_health_check/);
+      completions.push(parameters);
+      return [{ completed: true }];
+    },
+  }, { resolveApiToken: async () => "synthetic-token" }, { intervalSeconds: 60 });
+  await worker.checkInstance({ tenant_id: tenantId, instance_id: instanceId });
+
+  assert.equal(requests, 3);
+  assert.deepEqual(timeouts, [30_000, 6000, 6000, 6000]);
+  assert.deepEqual(delays, [1000, 2000]);
+  assert.equal(completions.length, 1);
+  assert.equal(completions[0][0], instanceId);
+  assert.equal(completions[0][2], false);
+});
+
 async function token(scope){const now=Math.floor(Date.now()/1000);return signServiceJwt({iss:"wasalx-zammad",aud:"wasalx-control",sub:instanceId,tenant_id:tenantId,instance_id:instanceId,scope,iat:now,exp:now+120,jti:crypto.randomUUID(),zammad_user_id:"2",zammad_group_ids:["4"],zammad_group_admin:false},secret)}
 function serviceAuth(){return new ServiceAuthService({rows:async(id,sql,values)=>{assert.equal(id,tenantId);if(sql.includes("FROM native_membership_projections")){assert.deepEqual(values,[tenantId,instanceId,"2"]);return[]}assert.match(sql,/service_secret_reference/);return values[1]===instanceId?[{id:instanceId,tenant_id:tenantId,service_secret_reference:secretReference}]:[]}},{resolveSigningSecret:async(reference,owner)=>{assert.equal(reference,secretReference);assert.deepEqual(owner,{tenantId,instanceId});return secret}})}
 
@@ -331,21 +541,36 @@ test("webhook secret resolution is bounded, redirect-safe, and exposes retryabil
   }
 });
 
-test("routing webhook verifies signed raw JSON and only wakes a replay-fenced full pull",async()=>{const hmacSecret="routing-webhook-test-secret";const body={id:"evt-routing-1",timestamp:new Date().toISOString()};const raw=JSON.stringify(body);const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(hmacSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const signature=Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(raw))),byte=>byte.toString(16).padStart(2,"0")).join("");const calls=[];const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>{calls.push("enqueue");return{job_id:"job-1",duplicate:false}}},{resolveHmac:async()=>hmacSecret},{wakeRouting:async tenant=>calls.push(`wake:${tenant}`)},{externalConnectorsEnabled:true});const result=await controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(raw),headers:{"content-type":"application/json","x-notion-signature":`sha256=${signature}`}},body);assert.deepEqual(result,{accepted:true,duplicate:false,event_id:"job-1"});assert.deepEqual(calls,["enqueue",`wake:${tenantId}`])});
+test("routing webhook verifies signed raw JSON and only wakes a replay-fenced full pull",async()=>{const hmacSecret="routing-webhook-test-secret";const body={id:"evt-routing-1",timestamp:new Date().toISOString()};const raw=JSON.stringify(body);const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(hmacSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const signature=Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(raw))),byte=>byte.toString(16).padStart(2,"0")).join("");const calls=[];const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>{calls.push("enqueue");return{job_id:"job-1",duplicate:false}}},{resolveHmac:async()=>hmacSecret},{wakeRouting:async tenant=>calls.push(`wake:${tenant}`)},{externalConnectorsEnabled:async()=>true});const result=await controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(raw),headers:{"content-type":"application/json","x-notion-signature":`sha256=${signature}`}},body);assert.deepEqual(result,{accepted:true,duplicate:false,event_id:"job-1"});assert.deepEqual(calls,["enqueue",`wake:${tenantId}`])});
 
 test("Notion webhook verification stores the provider token beside the existing OAuth credential",async()=>{
   const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};
-  const stored=[];
+  const stored=[];const generatedKey="g".repeat(43);
   const controller=new WebhookIngressController(
     {resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("verification must not enqueue")},
-    {resolveHmac:async()=>"placeholder-hmac-secret",resolveRoutingCredential:async()=>({hmacKey:"placeholder-hmac-secret",accessToken:"oauth-access",refreshToken:"oauth-refresh"})},
+    {resolveHmac:async()=>generatedKey,resolveRoutingCredential:async()=>({hmacKey:generatedKey,accessToken:"oauth-access",refreshToken:"oauth-refresh"})},
     {wakeRouting:async()=>assert.fail("verification must not wake")},
-    {externalConnectorsEnabled:true},
+    {externalConnectorsEnabled:async()=>true},
     {storeRoutingCredential:async(reference,value)=>stored.push([reference,value])},
   );
   const body={verification_token:"notion-verification-token"};
   assert.deepEqual(await controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body),{accepted:true,verification:true});
   assert.deepEqual(stored,[[route.secret_reference,{hmacKey:"notion-verification-token",accessToken:"oauth-access",refreshToken:"oauth-refresh"}]]);
+});
+
+test("an unsigned Notion verification cannot replace a key that Notion already set",async()=>{
+  const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};
+  const current="secret_"+"n".repeat(43);
+  const controller=new WebhookIngressController(
+    {resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("verification must not enqueue")},
+    {resolveHmac:async()=>current,resolveRoutingCredential:async()=>({hmacKey:current,accessToken:"oauth-access"})},
+    {wakeRouting:async()=>assert.fail("verification must not wake")},
+    {externalConnectorsEnabled:async()=>true},
+    {storeRoutingCredential:async()=>assert.fail("the verified key must not change")},
+  );
+  const send=verification_token=>{const body={verification_token};return controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body)};
+  await assert.rejects(()=>send("attacker-chosen-signing-key"),UnauthorizedException);
+  assert.deepEqual(await send(current),{accepted:true,verification:true});
 });
 
 test("custom routing ingress deduplicates the signed body when unsigned headers change",async()=>{
@@ -357,7 +582,7 @@ test("custom routing ingress deduplicates the signed body when unsigned headers 
   const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"custom",kind:"CUSTOM",secret_reference:`secret://tenants/${tenantId}/routing/custom`};
   const dedupeKeys=[];
   const wakes=[];
-  const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async(_route,keyValue)=>{dedupeKeys.push(keyValue);return{job_id:"job-1",duplicate:dedupeKeys.length>1}}},{resolveHmac:async()=>hmacSecret},{wakeRouting:async tenant=>wakes.push(tenant)},{externalConnectorsEnabled:true});
+  const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async(_route,keyValue)=>{dedupeKeys.push(keyValue);return{job_id:"job-1",duplicate:dedupeKeys.length>1}}},{resolveHmac:async()=>hmacSecret},{wakeRouting:async tenant=>wakes.push(tenant)},{externalConnectorsEnabled:async()=>true});
   const request=(eventId,timestamp)=>({rawBody:new TextEncoder().encode(raw),headers:{"content-type":"application/json","x-wasalx-signature":`sha256=${signature}`,"x-wasalx-event-id":eventId,"x-wasalx-timestamp":timestamp}});
   assert.equal((await controller.routing("a".repeat(43),request("transport-one","1"),body)).duplicate,false);
   assert.equal((await controller.routing("a".repeat(43),request("transport-two",String(Date.now())),body)).duplicate,true);
@@ -365,6 +590,13 @@ test("custom routing ingress deduplicates the signed body when unsigned headers 
   assert.deepEqual(wakes,[tenantId]);
 });
 
-test("routing webhook rejects stale Zoho callbacks before enqueueing",async()=>{const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"zoho",kind:"ZOHO",secret_reference:`secret://tenants/${tenantId}/routing/zoho`};const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("must not enqueue")},{resolveHmac:async()=>"zoho-verification-token"},{wakeRouting:async()=>assert.fail("must not wake")},{externalConnectorsEnabled:true});const body={server_time:1,token:"zoho-verification-token"};await assert.rejects(()=>controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body),UnauthorizedException)});
+test("routing webhook rejects stale Zoho callbacks before enqueueing",async()=>{const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"zoho",kind:"ZOHO",secret_reference:`secret://tenants/${tenantId}/routing/zoho`};const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("must not enqueue")},{resolveHmac:async()=>"zoho-verification-token"},{wakeRouting:async()=>assert.fail("must not wake")},{externalConnectorsEnabled:async()=>true});const body={server_time:1,token:"zoho-verification-token"};await assert.rejects(()=>controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body),UnauthorizedException)});
 
-test("routing webhook is hidden before lookup when external connectors are disabled",async()=>{const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>assert.fail("route lookup must not run")},{resolveHmac:async()=>assert.fail("secrets must not be resolved")},{wakeRouting:async()=>assert.fail("must not wake")});await assert.rejects(()=>controller.routing("a".repeat(43),{headers:{"content-type":"application/json"}},{}),NotFoundException)});
+test("routing webhook is hidden before its secret is read when external connectors are disabled",async()=>{
+  const asked=[],route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"crm",kind:"HTTP_JSON",secret_reference:`secret://tenants/${tenantId}/routing/crm`};
+  for(const connectors of [undefined,{externalConnectorsEnabled:async tenant=>{asked.push(tenant);return false}}]){
+    const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("must not enqueue")},{resolveHmac:async()=>assert.fail("secrets must not be resolved")},{wakeRouting:async()=>assert.fail("must not wake")},connectors);
+    await assert.rejects(()=>controller.routing("a".repeat(43),{headers:{"content-type":"application/json"},rawBody:Buffer.from("{}")},{}),NotFoundException);
+  }
+  assert.deepEqual(asked,[tenantId]);
+});

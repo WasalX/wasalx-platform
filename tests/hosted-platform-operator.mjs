@@ -34,7 +34,8 @@ const standardCases = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion.fixture.ts", 1],
-  ["platform-operations.spec.ts", 8],
+  ["platform-operations.spec.ts", 11],
+  ["platform-releases.spec.ts", 1],
   ["platform-worker-conflict.spec.ts", 1],
 ]);
 const projects = new Map([
@@ -248,9 +249,10 @@ async function runRegisteredCases(locale, env, scratch) {
         /\b(locator\.(?:click|fill|selectOption|setInputFiles|check)|page\.(?:goto|evaluate|reload)|expect(?:\(locator\))?\.(?:poll|toBeVisible|toHaveCount|toBeDisabled|toEqual))\b/u.exec(
           message,
         )?.[0];
-      const stackLine = /\/tests\/e2e\/[a-z0-9-]+\.spec\.ts:(\d+):\d+/u.exec(
-        first?.error?.stack ?? "",
-      )?.[1];
+      const stackLine =
+        /\/tests\/e2e\/[a-z0-9-]+\.(?:spec|fixture)\.ts:(\d+):\d+/u.exec(
+          first?.error?.stack ?? "",
+        )?.[1];
       const line =
         first?.error?.location?.line ??
         (stackLine ? Number(stackLine) : undefined);
@@ -357,7 +359,7 @@ try {
       await withSignedPublicDeletionClock(
         resources.admin,
         deletionReceipt.id,
-        async (expired) =>
+        (expired) =>
           runRegisteredCases(
             locale,
             {

@@ -5,9 +5,12 @@ import type { DepartmentDefaultPolicy, NativeRoutingSyncCommand, NativeRoutingSy
 import { formatDateTime, formatNumber } from "../lib/i18n/format";
 import { operatorFailureMessage, createLatestRequestFence, operatorResponseFailure } from "../lib/operator-ui";
 import { nativeRoutingCanRetry, nativeRoutingDefaultsValid, nativeRoutingDisplayState, type NativeRoutingCatalog } from "../lib/native-routing-ui";
+import { IconTile, Tag, type Hue } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import styles from "./NativeRoutingSync.module.css";
+
+const stateHue: Record<string, Hue> = { SYNCED: "teal", PENDING: "amber", APPLYING: "sky", DRIFT: "amber", FAILED: "coral", OUTCOME_UNKNOWN: "amber" };
 
 type Props = {
   canWrite: boolean;
@@ -27,6 +30,19 @@ export function NativeRoutingSync({ canWrite, mutationHeaders, refreshKey, catal
   const [editor, setEditor] = useState<{ revision: number; policies: DepartmentDefaultPolicy[] } | null>(null);
   const fence = useRef(createLatestRequestFence());
   const operation = useRef<{ body: string; key: string } | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+  const returnFocus = useRef(false);
+  const editorOpen = Boolean(editor && catalog && canWrite);
+  // Opening or closing the editor removes the focused control (WCAG 2.4.3).
+  useEffect(() => { if (editorOpen) editorHeading.current?.focus(); }, [editorOpen]);
+  useEffect(() => {
+    if (editorOpen || busy || !returnFocus.current) return;
+    returnFocus.current = false;
+    (editButton.current ?? heading.current)?.focus();
+  }, [busy, editorOpen]);
+  const closeEditor = () => { returnFocus.current = true; setEditor(null); };
   const load = useCallback(async (signal?: AbortSignal) => {
     const request = fence.current.begin();
     try {
@@ -75,7 +91,7 @@ export function NativeRoutingSync({ canWrite, mutationHeaders, refreshKey, catal
       });
       if (!response.ok) throw await operatorResponseFailure(response, t("nativeRouting.commandFailed"), locale);
       operation.current = null;
-      if (input.action === "SAVE_DEFAULTS") setEditor(null);
+      if (input.action === "SAVE_DEFAULTS") closeEditor();
       await load();
     } catch (problem) {
       const failure = operatorFailureMessage(problem, t("nativeRouting.commandFailed"));
@@ -91,7 +107,8 @@ export function NativeRoutingSync({ canWrite, mutationHeaders, refreshKey, catal
 
   return <section className={`panel ${styles.panel}`} aria-labelledby={titleId}>
     <div className="panel-heading">
-      <div><h2 id={titleId}>{t("nativeRouting.title")}</h2><p>{t("nativeRouting.description")}</p></div>
+      <IconTile filled hue={(displayState && stateHue[displayState]) || "gray"} icon="ticket" />
+      <h2 id={titleId} ref={heading} tabIndex={-1}>{t("nativeRouting.title")}</h2>
       <button type="button" className="button secondary small" disabled={busy} onClick={() => void load()}>{t("nativeRouting.refresh")}</button>
     </div>
     <div className={styles.body}>
@@ -104,22 +121,22 @@ export function NativeRoutingSync({ canWrite, mutationHeaders, refreshKey, catal
     {canWrite && status ? <div className={styles.actions}>
       <button type="button" className="button secondary small" disabled={busy || editor !== null} onClick={() => void command({ action: "CHECK", expectedRevision: status.desiredRevision })}>{t("nativeRouting.check")}</button>
       {nativeRoutingCanRetry(status) ? <button type="button" className="button secondary small" disabled={busy || editor !== null} onClick={() => void command({ action: "RECONCILE", expectedRevision: status.desiredRevision })}>{t("nativeRouting.retry")}</button> : null}
-      {catalog && !editor ? <button type="button" className="button secondary small" disabled={busy} onClick={() => setEditor({ revision: status.desiredRevision, policies: structuredClone(status.departmentDefaults) })}>{t("nativeRouting.defaults.edit")}</button> : null}
+      {catalog && !editor ? <button ref={editButton} type="button" className="button secondary small" disabled={busy} onClick={() => setEditor({ revision: status.desiredRevision, policies: structuredClone(status.departmentDefaults) })}>{t("nativeRouting.defaults.edit")}</button> : null}
     </div> : null}
-    {catalog ? <p>{t("nativeRouting.defaults.description")}</p> : null}
     {catalog && !editor && status ? <>
-      <p>{t("nativeRouting.defaults.count", { count: formatNumber(status.departmentDefaults.length, locale) })}</p>
-      <ul>{status.departmentDefaults.map(policy => <li key={policy.id}>
-        <bdi dir="auto">{catalog.groups.find(group => group.id === policy.zammadGroupId)?.name ?? t("nativeRouting.defaults.unavailableQueue")}</bdi>{" · "}
-        <bdi dir="auto">{catalog.owners.find(owner => owner.id === policy.zammadOwnerId)?.name ?? t("nativeRouting.defaults.unavailableOwner")}</bdi>{" · "}
-        {t(policy.enabled ? "nativeRouting.defaults.enabled" : "nativeRouting.defaults.disabled")}
+      {status.departmentDefaults.length ? <p>{t("nativeRouting.defaults.count", { count: formatNumber(status.departmentDefaults.length, locale) })}</p> : null}
+      <ul className={styles.defaults}>{status.departmentDefaults.map(policy => <li key={policy.id}>
+        <Tag hue="teal">{catalog.groups.find(group => group.id === policy.zammadGroupId)?.name ?? t("nativeRouting.defaults.unavailableQueue")}</Tag>
+        <bdi dir="auto">{catalog.owners.find(owner => owner.id === policy.zammadOwnerId)?.name ?? t("nativeRouting.defaults.unavailableOwner")}</bdi>
+        {policy.enabled ? null : <Tag>{t("nativeRouting.defaults.disabled")}</Tag>}
       </li>)}</ul>
     </> : null}
     {editor && catalog && canWrite ? <form data-unsaved="true" className={styles.editor} onSubmit={event => {
       event.preventDefault();
       if (nativeRoutingDefaultsValid(editor.policies, catalog)) void command({ action: "SAVE_DEFAULTS", expectedRevision: editor.revision, departmentDefaults: editor.policies });
     }}>
-      <h3>{t("nativeRouting.defaults.title")}</h3>
+      <h3 ref={editorHeading} tabIndex={-1}>{t("nativeRouting.defaults.title")}</h3>
+      <p>{t("nativeRouting.defaults.description")}</p>
       {editor.policies.length === 0 ? <p>{t("nativeRouting.defaults.empty")}</p> : null}
       {editor.policies.map((policy, index) => {
         const groups = catalog.groups.filter(group => group.active && group.serviceIdentityCanCreate);
@@ -149,7 +166,7 @@ export function NativeRoutingSync({ canWrite, mutationHeaders, refreshKey, catal
       {status && editor.revision !== status.desiredRevision ? <p className="bot-inline-error" role="alert">{t("nativeRouting.defaults.stale")}</p> : null}
       <div className={styles.actions}>
         <button type="button" className="button secondary small" disabled={busy || editor.policies.length >= 100} onClick={() => { const id = crypto.randomUUID(); setEditor(current => current ? { ...current, policies: [...current.policies, { id, zammadGroupId: "", zammadOwnerId: "", enabled: true }] } : current); }}>{t("nativeRouting.defaults.add")}</button>
-        <button type="button" className="button secondary small" disabled={busy} onClick={() => setEditor(null)}>{t("automation.common.cancel")}</button>
+        <button type="button" className="button secondary small" disabled={busy} onClick={closeEditor}>{t("automation.common.cancel")}</button>
         <button type="submit" className="button primary small" disabled={busy || !status || editor.revision !== status.desiredRevision || !nativeRoutingDefaultsValid(editor.policies, catalog)}>{t(busy ? "nativeRouting.defaults.saving" : "nativeRouting.defaults.save")}</button>
       </div>
     </form> : null}

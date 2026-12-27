@@ -7,9 +7,12 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - Use `pnpm run dev` to run the portal from source with the dependencies needed by the journey. The full Compose profile adds Keycloak, object storage, provider adapters, and Zammad. Start it with `docker compose -f compose.yaml -f compose.full.yaml --profile full up --build`. Use disposable data and supply the values required by that profile.
 - WasalX images use the repository pnpm pin. Partial workspace installs and deployments set [allowUnusedPatches](https://github.com/pnpm/pnpm/blob/v11.21.0/pnpm11/patching/config/src/verifyPatches.ts) in their container copy of the workspace manifest. The root lockfile still binds patches for installed packages. The portal image build checks both installed security patches. The full Zammad image reads the toolchain pin from its upstream Zammad image. Image builds package linked workspace dependencies with their production dependencies and check imports in the final image.
 - Build the portal with `pnpm run build` and the services with `pnpm run build:services`.
-- For affected checks, use `pnpm run lint`, `pnpm run typecheck`, and the relevant test runner. For one Node test file, use `node --test tests/<file>.test.mjs` after building its prerequisites.
+- For affected checks, run `pnpm run check:changed` (backed by [ci-selection.mjs](../scripts/ci-selection.mjs); pass `--dry-run`, `--json`, or `--base <ref>` to inspect without running). A TypeScript-only edit runs the unit tests that the dependency graph ties to it. It runs the full `pnpm run test:unit`, which needs Ruby and fetches the Zammad add-on, when an affected test needs either one or the graph finds no test for a changed file. You can also run `pnpm run lint`, `pnpm run typecheck`, and the relevant test runner directly. For one Node test file, use `node --test tests/<file>.test.mjs` after building its prerequisites.
+- Run `node --test tests/e2e-prerequisites-identity.test.mjs` without Keycloak or a browser to verify identity setup errors. Playwright first lists the real cases without fixtures. One execution command then runs each invalid input in a separate project and worker, up to four at a time. The command must exit 1 and each project must report exactly one failure for the intended case and diagnostic, with no skips or retries.
 - On Windows, put `jq` on your PATH. In Git Bash, run `jq --version` before running `node --test tests/hosted-ci.test.mjs` from the same shell.
 - Run `pnpm run format <paths>` to format JavaScript, TypeScript, or CSS and `pnpm run format:check <paths>` to check formatting. See [source checks](../DELIVERY.md#source-checks) for the other languages.
+- Prepare the pinned FreeMarker tool with `bash .github/run-source-style-freemarker.sh --prefetch`, then run `bash .github/run-source-style-freemarker.sh --write <paths>` to format templates. The `freemarker` source hook checks formatting and directive syntax using the cached release.
+- Run `node .github/run-source-style-dockerfile.mjs --write <paths>` to format Dockerfiles. The `dockerfile-format` source hook checks formatting.
 - Run `bash scripts/test-docker-stack.sh --smoke-model` to check the DEV and smoke Compose models without building images.
   After installing workspace dependencies, build the mailer with `pnpm --filter @wasalx/invitation-mailer... -r build`
   and run `bash scripts/test-docker-stack.sh --preflight` to also check startup against an isolated SMTP sink and webhook
@@ -27,7 +30,53 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - Slice 7 viewport checks use disposable fixtures. The administrator Playwright journeys verify group calendar saves at 390 and 820 px and Managed Groups grants at 820 px. The owner Playwright suite covers public theme and invitation fallback navigation at 820 px. The signed tenant integration suite covers tablet Group Inbox access and settings and mailbox writes against simulated providers in English and Arabic.
 - In browser tests that send consecutive native scroll keys, register the scroll region's `scrollend` listener before the first key and await the event before pressing the next key. The delivery timeline exercises this sequence in English and Arabic at large text sizes.
 - The Zammad mobile compatibility journey waits for the Ticket actions sheet to finish opening before clicking Ticket info. It checks that the sheet closes and the ticket information route commits before opening the WasalX operations tab.
+- The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [compatibility workflow](../.github/workflows/zammad-compatibility.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
+
+## Request limits
+
+The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL user needs access to that prefix. If Redis is unavailable, each replica counts on its own. A limited request gets `429` with the `RATE_LIMITED` code and a `Retry-After` header.
+
+- **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each of its API keys.
+- **Invitation email:** `RATE_LIMIT_INVITATIONS_PER_HOUR` (200) invitations and resends for each workspace.
+- **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
+
+`TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
+
+## Case workspace health
+
+Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often
+it checks each active tenant's working Zammad instance. The default is 300
+seconds. The setting accepts integers from 60 to 3600 seconds and applies to
+the whole installation. In Helm, set `api.zammadHealthCheckIntervalSeconds`.
+Keep the value consistent across control API replicas.
+
+The worker verifies the workspace using the add-on's authenticated service
+readiness endpoint. A successful check refreshes `last_healthy_at`. A failed
+check retains that timestamp and reports `DEGRADED` in the health API while the
+workspace remains eligible for a later check. Changes between `WORKING` and
+`DEGRADED` appear as `workspace.health_changed` in tenant audit history.
+
+When the Helm provisioner is enabled, the chart sets
+`ZAMMAD_HEALTH_SERVICE_SUFFIX` from the release namespace and the cluster DNS
+domain (`managedWaha.clusterDomain`). The worker derives the Service name from
+the tenant UUID. It calls the same-namespace Service on port 80, which forwards
+to the managed nginx pod on TCP 8080 under the existing network policies.
+It never follows redirects or falls back to ingress. Keep the suffix unset for
+external workspaces, which use their registered origin and require HTTPS in
+production. Both paths require an authenticated response with the expected
+tenant ID, instance ID and installed package.
+
+Each API replica selects the most overdue work first and refills up to 16
+concurrent checks as they finish. Every five seconds, an idle scheduler starts
+another sweep of up to 100 tenants, counting any checks still in flight toward
+both limits. PostgreSQL grants a 60-second lease. The worker measures its 30-second outbound budget from before the claim on a
+monotonic clock. A late claim cannot start credential resolution or a request.
+Only the current unexpired lease can finish a check and record a transition.
+
+`GET /v1/health` includes `check_interval_seconds`, `stale_after_seconds`, and
+`stale` in the `zammad` object. A reading more than three intervals old is
+stale. A registered workspace with no successful reading is stale immediately.
 
 ## Synthetic DEV qualification fixtures
 

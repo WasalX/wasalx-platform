@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, Param, Patch, Req, UseGuards } from "@nestjs/common";
 import { requireOperationKey } from "./idempotent-operation.js";
-import { PlatformOperatorGuard, PlatformOperatorOnly, SkipTenantAuthentication } from "./platform-operator-auth.js";
+import { PlatformOperatorGuard, PlatformOperatorOnly, RequiresPlatform, SkipTenantAuthentication } from "./platform-operator-auth.js";
 import { Requires } from "./permission.guard.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
 import type { AuthenticatedRequest } from "./types.js";
@@ -24,7 +24,7 @@ export class TenantWahaOutboundSafetyController{
 export class PlatformWahaOutboundSafetyController{
   constructor(private readonly safety:WahaOutboundSafetyService){}
   @Get() settings(){return this.safety.platformControl()}
-  @Patch() change(@Req() request:PlatformOperatorRequest,@Body() body:unknown){return this.safety.changePlatformControl(parseControl(body),request.platformOperator.subject,String(request.id))}
+  @Patch() @RequiresPlatform("sending:control") change(@Req() request:PlatformOperatorRequest,@Body() body:unknown){return this.safety.changePlatformControl(parseControl(body),request.platformOperator.subject,String(request.id))}
 }
 
 export function parseControl(body:unknown):TenantOutboundControlChange{const value=record(body);return{expectedVersion:integer(value.expectedVersion,"Expected version",1,Number.MAX_SAFE_INTEGER),enabled:boolean(value.enabled,"Enabled"),reason:reason(value.reason)}}

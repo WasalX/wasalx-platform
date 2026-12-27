@@ -5,7 +5,7 @@ ARG TARGETARCH=amd64
 ENV GOPROXY=https://proxy.golang.org,direct
 # The module proxy can reset HTTP/2 streams during a cold build.
 ENV GODEBUG=http2client=0
-RUN apk add --no-cache curl tar
+RUN apk add --no-cache curl=8.23.0-r0 tar=1.35-r5
 COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
 RUN sh /usr/local/bin/fetch-source-archive prometheus/alertmanager cc2a702d3833dcdb115465827b2820cdef8a0a38 \
     2ffef585378c921a682ce2fdc48d1ca0b4692c54f4dc299ff67a653d68ff82d6 /src

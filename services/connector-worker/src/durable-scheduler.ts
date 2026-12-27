@@ -2,7 +2,7 @@ import { signServiceJwt } from "../../../packages/core/src/service-auth.js";
 import type { DrainJob } from "./types.js";
 import { currentTraceCarrier } from "@wasalx/observability";
 
-export type DurableWorkType = "delivery" | "inbound" | "connection" | "privacy" | "routing";
+export type DurableWorkType = "delivery" | "inbound" | "connection" | "privacy" | "routing" | "webhook";
 export type DueTenantWork = { tenantId: string; workType: DurableWorkType; metaTransitionEventIds?: string[] };
 
 export interface DurableSchedulerStore {
@@ -35,6 +35,7 @@ const jobScopes: Record<DurableWorkType, string> = {
   connection: "connection:drain",
   privacy: "privacy:drain",
   routing: "routing:drain",
+  webhook: "webhook:drain",
 };
 
 /**

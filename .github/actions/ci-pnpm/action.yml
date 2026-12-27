@@ -46,6 +46,7 @@ runs:
           services/*/node_modules
           packages/*/node_modules
           ${{ runner.temp }}/ci-pnpm/lockfile-verified.jsonl
+          ${{ runner.temp }}/modules-identity.json
         key: ${{ steps.pnpm.outputs.dependency-key }}
 
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -58,11 +59,20 @@ runs:
         key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'patches/**') }}
         restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
 
+    - name: Verify restored modules
+      id: verified-modules
+      if: inputs.task == 'install'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.modules.outputs.cache-matched-key }}
+        EXPECTED_KEY: ${{ steps.pnpm.outputs.dependency-key }}
+      run: python3 -I -B .github/actions/ci-pnpm/cache.py restore modules
+
     - name: Install workspace dependencies
       if: inputs.task == 'install'
       shell: bash
       env:
-        MODULES_HIT: ${{ steps.modules.outputs.cache-hit }}
+        MODULES_HIT: ${{ steps.verified-modules.outputs.verified }}
         PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
       run: |
         record="$PNPM_CACHE_DIR/lockfile-verified.jsonl"
@@ -82,6 +92,13 @@ runs:
           pnpm install --frozen-lockfile --fetch-retries=2 --cache-dir "$PNPM_CACHE_DIR"
           require_record
         fi
+
+    - name: Seal modules identity
+      if: inputs.task == 'install' && inputs.seed-dependencies == 'true' && steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.pnpm.outputs.dependency-key }}
+      run: python3 -I -B .github/actions/ci-pnpm/cache.py seal modules
 
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: >-
@@ -104,6 +121,7 @@ runs:
           services/*/node_modules
           packages/*/node_modules
           ${{ runner.temp }}/ci-pnpm/lockfile-verified.jsonl
+          ${{ runner.temp }}/modules-identity.json
         key: ${{ steps.pnpm.outputs.dependency-key }}
 
     - name: Report dependency cache hits
@@ -111,7 +129,7 @@ runs:
       shell: bash
       env:
         STORE_HIT: ${{ steps.store.outputs.cache-matched-key != '' }}
-        MODULES_HIT: ${{ steps.modules.outputs.cache-hit == 'true' }}
+        MODULES_HIT: ${{ steps.verified-modules.outputs.verified == 'true' }}
       run: |
         printf 'pnpm store cache-hit: %s\n\nnode_modules cache-hit: %s\n' \
           "$STORE_HIT" "$MODULES_HIT" >> "$GITHUB_STEP_SUMMARY"
@@ -145,15 +163,26 @@ runs:
           services/*/*.tsbuildinfo
           packages/*/*.tsbuildinfo
           packages/core/packages/core/tsconfig.domain.tsbuildinfo
+          ${{ runner.temp }}/services-identity.json
         key: ${{ steps.build-key.outputs.key }}
         # Queue tests consume only outputs built from the exact same inputs.
         restore-keys: ${{ github.event_name == 'pull_request' && steps.build-key.outputs.prefix || '' }}
+
+    - name: Verify restored services
+      id: verified-services
+      if: inputs.task == 'build' && inputs.force-build != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.services.outputs.cache-matched-key }}
+        EXPECTED_KEY: ${{ steps.build-key.outputs.key }}
+        ALLOWED_PREFIX: ${{ github.event_name == 'pull_request' && steps.build-key.outputs.prefix || '' }}
+      run: python3 -I -B .github/actions/ci-pnpm/cache.py restore services
 
     - name: Build services
       if: inputs.task == 'build'
       shell: bash
       env:
-        FORCE_BUILD: ${{ inputs.force-build }}
+        FORCE_BUILD: ${{ inputs.force-build == 'true' || (steps.services.outputs.cache-matched-key != '' && steps.verified-services.outputs.verified != 'true') }}
         EXACT_BUILD: ${{ steps.services.outputs.cache-hit }}
         MATCHED_BUILD: ${{ steps.services.outputs.cache-matched-key }}
       run: |
@@ -178,8 +207,16 @@ runs:
           services/*/*.tsbuildinfo
           packages/*/*.tsbuildinfo
           packages/core/packages/core/tsconfig.domain.tsbuildinfo
+          ${{ runner.temp }}/services-identity.json
         key: ${{ steps.build-key.outputs.key }}
         lookup-only: true
+
+    - name: Seal services identity
+      if: inputs.task == 'save-build'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.build-key.outputs.key }}
+      run: python3 -I -B .github/actions/ci-pnpm/cache.py seal services
 
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: >-
@@ -194,13 +231,14 @@ runs:
           services/*/*.tsbuildinfo
           packages/*/*.tsbuildinfo
           packages/core/packages/core/tsconfig.domain.tsbuildinfo
+          ${{ runner.temp }}/services-identity.json
         key: ${{ steps.build-key.outputs.key }}
 
     - name: Report service build cache hit
       if: always() && inputs.task == 'build'
       shell: bash
       env:
-        SERVICES_HIT: ${{ steps.services.outputs.cache-matched-key != '' }}
+        SERVICES_HIT: ${{ steps.verified-services.outputs.verified == 'true' }}
         FORCED_BUILD: ${{ inputs.force-build == 'true' }}
       run: |
         printf 'Service build cache-hit: %s (forced build: %s)\n' \

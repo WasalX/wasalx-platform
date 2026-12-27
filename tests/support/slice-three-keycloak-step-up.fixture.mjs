@@ -7,6 +7,9 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { addCompanySignIn, companyRealm } from "./company-sign-in.fixture.mjs";
+import { addAccountProvisioner } from "./invited-account.fixture.mjs";
+import { addAccountHolders } from "./own-account.fixture.mjs";
 import { pollFor } from "./poll-for.mjs";
 import {
   storedSession,
@@ -95,17 +98,28 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
       (client) => client.clientId === "wasalx-portal",
     );
     assert.ok(portal);
-    portal.redirectUris = [origin + "/auth/callback"];
+    portal.redirectUris = [
+      origin + "/auth/callback",
+      origin + "/invitations/callback",
+    ];
     portal.webOrigins = [origin];
     portal.attributes = {
       "pkce.code.challenge.method":
         portal.attributes["pkce.code.challenge.method"],
+      "backchannel.logout.url": origin + "/auth/backchannel-logout",
+      "backchannel.logout.session.required": "true",
     };
-    const realmFile = join(scratch, realm.realm + "-realm.json");
-    await writeFile(realmFile, JSON.stringify(realm), {
-      mode: 0o644,
-      flag: "wx",
-    });
+    const provisionerSecret = randomBytes(32).toString("hex");
+    addAccountProvisioner(realm, provisionerSecret);
+    addCompanySignIn(realm);
+    const accountHolders = addAccountHolders(realm);
+    const company = companyRealm(keycloak, issuer);
+    const realms = [realm, company.realm].map((data) => ({
+      data,
+      file: join(scratch, data.realm + "-realm.json"),
+    }));
+    for (const { data, file } of realms)
+      await writeFile(file, JSON.stringify(data), { mode: 0o644, flag: "wx" });
     const theme = "/opt/keycloak/themes/wasalx";
     const mount = (source, target) => [
       "--mount",
@@ -121,11 +135,14 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
         name,
         "--log-driver",
         "local",
-        "--publish",
-        "127.0.0.1:" + keycloakPort + ":8080",
-        ...mount(
-          realmFile,
-          "/opt/keycloak/data/import/" + realm.realm + "-realm.json",
+        // Keycloak calls the company realm and the portal's sign-out address, both on this machine's loopback.
+        "--network",
+        "host",
+        ...realms.flatMap(({ data, file }) =>
+          mount(
+            file,
+            "/opt/keycloak/data/import/" + data.realm + "-realm.json",
+          ),
         ),
         ...mount("infra/docker/full/keycloak/themes/wasalx", theme),
         ...mount("app/fonts", theme + "/login/resources/fonts"),
@@ -135,6 +152,8 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
         "--db=dev-mem",
         "--import-realm",
         "--hostname=" + keycloak,
+        "--http-host=127.0.0.1",
+        "--http-port=" + keycloakPort,
       ],
       { timeout: 60_000 },
     );
@@ -150,8 +169,18 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
       60_000,
       250,
     );
-    stopPortal = await nativeTenantRuntime(issuer, portalPort);
-    return { actors, issuer, origin, close };
+    stopPortal = await nativeTenantRuntime(issuer, portalPort, {
+      IDENTITY_PROVISIONER_CLIENT_SECRET: provisionerSecret,
+    });
+    return {
+      accountHolders,
+      actors,
+      company,
+      issuer,
+      origin,
+      provisionerSecret,
+      close,
+    };
   } catch (error) {
     await close();
     throw error;
@@ -228,16 +257,9 @@ export async function assertNativeStepUpJourneys(
               "wasalx_session",
               sessionPrefix,
             );
-          const row = page.getByRole("row").filter({ hasText: reason });
+          const row = page.getByRole("article").filter({ hasText: reason });
           const approve = async () => {
             await row
-              .getByRole("button", {
-                name: copy["tenant.support.actions.review"],
-                exact: true,
-              })
-              .click();
-            const dialog = page.getByRole("dialog");
-            await dialog
               .getByRole("button", {
                 name: copy["tenant.support.actions.approveEllipsis"],
                 exact: true,
@@ -341,10 +363,13 @@ export async function assertNativeStepUpJourneys(
           assert.equal(await redis.exists(sessionPrefix + initial.id), 0);
 
           assert.equal((await approve()).ok(), true);
+          // The decision closes, and the request offers to end the access it now gives.
+          await expect(page.getByRole("alertdialog")).toHaveCount(0);
           await expect(
-            page
-              .getByRole("dialog")
-              .getByText(copy["tenant.status.approved"], { exact: true }),
+            row.getByRole("button", {
+              name: copy["tenant.support.actions.revokeEllipsis"],
+              exact: true,
+            }),
           ).toBeVisible();
           assert.deepEqual(await read(), [
             {

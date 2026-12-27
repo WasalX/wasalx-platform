@@ -53,6 +53,14 @@ begin
       raise 'Unexpected outbound ticket' unless scope == 'zammad:outbound' && owned_tickets.include?(input[:ticket_id].to_i)
       admissions << input.deep_dup
       { 'id' => SecureRandom.uuid, 'state' => 'QUEUED' }
+    when '/internal/v1/zammad/group-workspace/conversations'
+      raise 'Unexpected conversation scope or actor' unless scope == 'zammad:groups' && actor &&
+        members.values.any? { |row| row.user_id.to_s == actor[:user_id].to_s }
+      { 'items' => [], 'counts' => { 'waiting' => 0, 'mine' => 0, 'all' => 0 }, 'covered' => [], 'connections' => [] }
+    when '/internal/v1/zammad/group-workspace/search'
+      raise 'Unexpected search scope or actor' unless scope == 'zammad:groups' && actor &&
+        members.values.any? { |row| row.user_id.to_s == actor[:user_id].to_s }
+      { 'items' => [], 'files' => [], 'covered' => [] }
     else
       raise "Unexpected synthetic boundary: #{path}"
     end
@@ -70,6 +78,11 @@ begin
       raise source_mapping_error if source_mapping_error
       items = source_contexts.fetch(match[1], {}).values.select { |item| ids.include?(item.fetch('article_id')) }
       next({ 'items' => items, 'truncated' => source_mapping_truncated })
+    end
+    if (match = %r{\A/internal/v1/zammad/tickets/([1-9][0-9]*)/(context|deliveries)\z}.match(uri.path))
+      raise 'Unexpected ticket context' unless scope == 'zammad:context' && owned_tickets.include?(match[1].to_i)
+      next({ 'items' => [] }) if match[2] == 'deliveries'
+      next({ 'connection_id' => Ticket.find(match[1]).wasalx_connection_id, 'connection_name' => 'Synthetic line', 'service_window_expires_at' => nil })
     end
     raise 'Unexpected preflight boundary' unless scope == 'zammad:outbound'  &&
       uri.path == '/internal/v1/zammad/outbound/preflight' && owned_tickets.include?(query['ticket_id'].to_i) &&
@@ -211,6 +224,73 @@ begin
   assert.call(call.call('SHOW', { ticket_id: plain.id.to_s }).last['can_reply'] == false, 'Unsupported channel became email')
   end
 
+  check.call('signed-conversation-list-scope-filters-and-cursor') do
+    pages = []
+    cursor = nil
+    loop do
+      status, page = call.call('CONVERSATION_LIST', { view: 'all', limit: 1, cursor: cursor }.compact)
+      assert.call(status == 200, 'Conversation list is unavailable')
+      pages.concat(page['items'])
+      cursor = page['next_cursor']
+      break if cursor.nil? || pages.length > 200
+    end
+    status, full = call.call('CONVERSATION_LIST', { view: 'all', limit: 100 })
+    ids = full['items'].map { |row| row['id'] }
+    assert.call(status == 200 && ids.include?(ticket.id.to_s) && !ids.include?(hidden.id.to_s), 'Conversation list differs from native ticket scope')
+    assert.call(pages.map { |row| row['id'] } == ids && ids.uniq == ids, 'Conversation cursor repeated or skipped a case')
+    assert.call(full['items'].map { |row| row['last_at'] } == full['items'].map { |row| row['last_at'] }.sort.reverse, 'Conversation order differs from the last message')
+    assert.call(full['counts']['all'] == ids.length, 'Conversation count differs from the list')
+    found = call.call('CONVERSATION_LIST', { view: 'all', query: hidden.number }).last
+    assert.call(found['items'].empty? && found['counts'].values.all?(&:zero?), 'Conversation search disclosed another team')
+    %w[waiting mine].each do |view|
+      status, page = call.call('CONVERSATION_LIST', { view: view })
+      assert.call(status == 200 && (page['items'].map { |row| row['id'] } - ids).empty?, "Conversation view #{view} widened the scope")
+    end
+    # Three waits run against the last messages; an answered case leaves the view, an internal note does not end a wait.
+    agent_sender = Ticket::Article::Sender.find_by!(name: 'Agent')
+    wait_start = Time.utc(2026, 1, 1, 8)
+    run = "wait-#{SecureRandom.hex(6)}"
+    waits = Array.new(5) { make_ticket.call(group, run) }
+    add_message = lambda do |target, sender, minute, internal = false|
+      author = sender == customer_sender ? customer.id : members['agent'].user_id
+      article = UserInfo.with_user_id(author) do
+        Ticket::Article.create!(ticket: target, sender: sender, type: note_type, internal: internal, content_type: 'text/plain',
+          body: 'Synthetic wait', created_by_id: author, updated_by_id: author)
+      end
+      article.update_columns(created_at: wait_start + minute.minutes)
+    end
+    [[0, customer_sender, 1], [0, agent_sender, 2], [0, customer_sender, 30], [0, customer_sender, 31], [1, customer_sender, 10],
+     [1, customer_sender, 50], [2, customer_sender, 20], [2, agent_sender, 40, true], [3, customer_sender, 5], [3, agent_sender, 6],
+     [4, customer_sender, 20]].each { |index, *message| add_message.call(waits[index], *message) }
+    expected = [1, 2, 4, 0].map { |index| waits[index].id.to_s }
+    waiting_pages = []
+    cursor = nil
+    loop do
+      status, page = call.call('CONVERSATION_LIST', { view: 'waiting', query: run, limit: 1, cursor: cursor }.compact)
+      assert.call(status == 200, 'Waiting list is unavailable')
+      waiting_pages.concat(page['items'])
+      cursor = page['next_cursor']
+      break if cursor.nil? || waiting_pages.length > waits.length
+      assert.call(call.call('CONVERSATION_LIST', { view: 'all', cursor: cursor }).first == 400, 'A waiting cursor changed the order of another view')
+    end
+    assert.call(waiting_pages.map { |row| row['id'] } == expected, 'Waiting order or paging differs from the longest wait')
+    assert.call(waiting_pages.map { |row| row['waiting_since'] } == [10, 20, 20, 30].map { |minute| (wait_start + minute.minutes).iso8601(6) },
+      'Waiting time differs from the first unanswered message')
+    whole = call.call('CONVERSATION_LIST', { view: 'waiting', query: run }).last
+    assert.call(whole['items'].map { |row| row['id'] } == expected && whole['counts']['waiting'] == expected.length, 'Waiting pages differ from the whole list')
+
+    { kind: %w[private group email], tag: ['synthetic'], unassigned: [true], closed: [true], team_id: [ticket.group_id.to_s],
+      connection_id: [SecureRandom.uuid] }.each do |key, values|
+      values.each { |value| assert.call(call.call('CONVERSATION_LIST', { view: 'all', key => value }).first == 200, "Conversation filter #{key} failed") }
+    end
+    [{ view: 'other' }, { view: 'all', cursor: 'invalid' }, { view: 'all', limit: 101 }, { view: 'all', actor: '1' }].each do |input|
+      assert.call(call.call('CONVERSATION_LIST', input).first == 400, 'Malformed conversation filter was accepted')
+    end
+    detail = call.call('SHOW', { ticket_id: ticket.id.to_s }).last
+    assert.call(%w[waiting_since window_expires_at connection_id connection_name bot tags customer_phone customer_email].all? { |key| detail.key?(key) },
+      'Conversation details are incomplete')
+  end
+
   check.call('signed-inbox-invalid-cursor-and-limit') do
     assert.call(call.call('LIST', { before: 'invalid', limit: 1 }).first == 400, 'Malformed inbox cursor was accepted')
     assert.call(call.call('LIST', { limit: 101 }).first == 400, 'Inbox list exceeded its maximum page size')
@@ -258,6 +338,29 @@ begin
       agent.update!(portal_role: 'agent') if agent.portal_role != 'agent'
     end
     assert.call(Ticket::Article.where(ticket_id: hidden.id).count == article_count, 'Out-of-scope reply created an article')
+  end
+
+  check.call('search-authorization') do
+    found = lambda do |input|
+      status, rows = call.call('SEARCH', input)
+      assert.call(status == 200, "Search answered #{status}")
+      rows
+    end
+    by_message = found.call({ query: 'customer request' })
+    assert.call(by_message['conversations'].any? { |row| row['id'] == ticket.id.to_s && row['text'].include?('Customer request') },
+      'Search missed a message')
+    by_number = found.call({ query: ticket.number, type: 'cases' })
+    assert.call(by_number['cases'].map { |row| row['ticket_number'] } == [ticket.number] && by_number['conversations'].empty?,
+      'Search missed a case number or answered an unasked type')
+    by_file = found.call({ query: 'request.txt', type: 'files' })
+    assert.call(by_file['files'].any? { |row| row['id'] == ticket.id.to_s && row['filename'] == 'request.txt' }, 'Search missed a file')
+    everything = found.call({ query: 'Portal diagnostic', limit: 100 })
+    assert.call(%w[conversations cases files].none? { |type| everything[type].any? { |row| row['ticket_number'] == hidden.number } },
+      'Search crossed the native team policy')
+    assert.call(found.call({ query: hidden.number, limit: 100 })['cases'].empty?, 'Search found a case of another team by number')
+    [{ query: 'a' }, { query: 'request', days: 3 }, { query: 'request', type: 'people' }, { query: 'request', limit: 101 }].each do |input|
+      assert.call(call.call('SEARCH', input).first == 400, "Malformed search was accepted: #{input.keys.join(',')}")
+    end
   end
 
   check.call('article-and-attachment-authorization') do
@@ -1389,6 +1492,34 @@ begin
     assert.call(http.response.status == 200, 'Initialized native backend did not pass health')
     assert.call(http.response.body.empty?, 'Backend health exposed content')
     assert.call(http.response.headers['Cache-Control'].include?('no-store'), 'Backend health was cacheable')
+  end
+
+  check.call('workspace-time-zone-reaches-native-setting-and-reports') do
+    path = '/api/v1/wasalx/workspace/settings'
+    previous = Setting.get('timezone_default')
+    apply_zone = lambda do |zone, secret = ENV.fetch('WASALX_SERVICE_JWT_SECRET')|
+      body = JSON.generate(tenant_id: ENV.fetch('WASALX_TENANT_ID'), instance_id: ENV.fetch('WASALX_ZAMMAD_INSTANCE_ID'), time_zone: zone)
+      timestamp = Time.now.to_i.to_s
+      http = ActionDispatch::Integration::Session.new(Rails.application)
+      http.host!('localhost')
+      http.post(path, params: body, headers: { 'Authorization' => "Token token=#{runtime.token}", 'Content-Type' => 'application/json',
+        'X-Wasalx-Timestamp' => timestamp, 'X-Wasalx-Signature' => OpenSSL::HMAC.hexdigest('SHA256', secret, "#{timestamp}\n#{body}") })
+      http.response.status
+    end
+    begin
+      %w[Asia/Tokyo America/New_York].each do |zone|
+        assert.call(apply_zone.call(zone) == 200, 'Workspace time zone was refused')
+        assert.call(Setting.get('timezone_default') == zone, 'Native setting did not take the workspace time zone')
+        day = Time.now.in_time_zone(zone).to_date.iso8601
+        status, report = call.call('REPORT_SUMMARY', { from: day, to: day }, members['owner'])
+        assert.call(status == 200 && report['timezone'] == zone, 'Reports did not follow the workspace time zone')
+      end
+      assert.call(apply_zone.call('Mars/Base') == 400, 'Unknown time zone was admitted')
+      assert.call(apply_zone.call('Asia/Tokyo', 'another-secret') == 403, 'Unsigned time zone was admitted')
+      assert.call(Setting.get('timezone_default') == 'America/New_York', 'A refused time zone changed the native setting')
+    ensure
+      Setting.set('timezone_default', previous)
+    end
   end
 
   check.call('wasalx-mail-default-reconciliation-preserves-native-contract') do

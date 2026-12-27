@@ -1,25 +1,37 @@
 "use client";
 import { createReplaceableRequestController } from "../lib/meta-capability-request";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { MetaGroupsCapability } from "../lib/control-plane-data";
-import { ModalDialog } from "./ModalDialog";
+import { ModalDialog, usePreserveSectionFocus } from "./ModalDialog";
+import { guardBusyButton } from "./design-system/primitives";
+import { RecordHead, RecordPage, RecordSheet } from "./RecordPage";
 import { useI18n } from "./I18nProvider";
 import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { isAbortError } from "../lib/bot-conversations";
 import { connectionAuthorizationState, connectionInboundIsReady, connectionTransportIsReady } from "../lib/connection-readiness.ts";
-import { type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, exactTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading } from "./tenant-ui";
+import { type ConnectionDetailRow, type RecordRow, isDuplicateIdentityRejection, RelativeTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, SectionLoading } from "./tenant-ui";
+import { ConnectionModal, metaAccessTokenError } from "./ConnectNumber";
+import { Card, IconButton } from "./design-system/kit";
+import { MarketingIcon } from "./MarketingIcon";
+import { Fold, isNumberTab, NUMBER_TAB_KEY, NumberTabs, type NumberTab, ReadyToUse, RecentChanges, UsedIn } from "./number/NumberSections";
+import { phoneNumberText } from "./number/number-sources";
+import styles from "./number/number.module.css";
 import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
+import { metaAccessTokenProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
 
 const MetaSignup = lazy(async () => ({ default: (await import("./MetaSignup")).MetaSignup }));
 const MetaNumberRelease = lazy(async () => ({ default: (await import("./MetaNumberRelease")).MetaNumberRelease }));
 // Once the Meta section code is cached its slot no longer suspends, so the number-release slot must announce instead (#325).
 let metaSectionLoaded = false;
 const MetaTemplatePreparation = lazy(async () => { const { MetaTemplatePreparation: loaded } = await import("./MetaTemplatePreparation"); metaSectionLoaded = true; return { default: loaded }; });
+const MessageTemplates = lazy(async () => { const { MessageTemplates: loaded } = await import("./MessageTemplates"); metaSectionLoaded = true; return { default: loaded }; });
 const MetaLegacyMigration = lazy(async () => ({ default: (await import("./MetaLegacyMigration")).MetaLegacyMigration }));
 const MetaCoexistence = lazy(async () => ({ default: (await import("./MetaCoexistence")).MetaCoexistence }));
 const MetaBillingDiagnostics = lazy(async () => ({ default: (await import("./MetaBillingDiagnostics")).MetaBillingDiagnostics }));
+const MetaCostUsage = lazy(async () => ({ default: (await import("./MetaCostUsage")).MetaCostUsage }));
 const MetaCustomerPaymentPolicy = lazy(async () => ({ default: (await import("./MetaCustomerPaymentPolicy")).MetaCustomerPaymentPolicy }));
 const MetaRoutingConfiguration = lazy(async () => ({ default: (await import("./MetaRouting")).MetaRoutingConfiguration }));
 const MetaSavedAccessActivation = lazy(async () => ({ default: (await import("./MetaSavedAccessActivation")).MetaSavedAccessActivation }));
@@ -299,6 +311,8 @@ function passkeyAssertionFromUnknown(value: unknown): PasskeyAssertionPayload {
   };
 }
 
+export { ConnectionModal };
+
 export function ConnectionDetail({
   id,
   tenantId,
@@ -307,6 +321,12 @@ export function ConnectionDetail({
   canReadSettings,
   canWriteSettings,
   mutationHeaders,
+  canReadAudit = false,
+  canReadBots = false,
+  canReadCosts = false,
+  canExportCosts = false,
+  groups,
+  openView,
   updated,
   close,
 }: {
@@ -317,6 +337,16 @@ export function ConnectionDetail({
   canReadSettings: boolean;
   canWriteSettings: boolean;
   mutationHeaders: Record<string, string>;
+  /** Shows what people changed on this number. */
+  canReadAudit?: boolean;
+  /** Names the bot that answers private chats. */
+  canReadBots?: boolean;
+  canReadCosts?: boolean;
+  canExportCosts?: boolean;
+  /** The groups the workspace already loaded; only complete lists are counted. */
+  groups?: RecordRow[];
+  /** Opens the bots or groups screen from "Used in". */
+  openView?: (view: "automation" | "groups") => void;
   updated: (detail: ConnectionDetailRow) => void;
   close: () => void;
 }) {
@@ -324,19 +354,67 @@ export function ConnectionDetail({
   const [detail, setDetail] = useState<ConnectionDetailRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Another workspace's connection answers with the same 404 as an unknown one, so both show this one state.
+  const [notFound, setNotFound] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [actionPending, setActionPending] = useState(false);
+  const [pendingAction, setPendingAction] = useState<LifecycleAction | null>(null);
+  const actionPending = pendingAction !== null;
+  const actionTrigger = useRef<HTMLButtonElement | null>(null);
+  const actionResult = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const trigger = actionTrigger.current;
+    if (!trigger) return;
+    if (notice) {
+      actionTrigger.current = null;
+      // The refresh can immediately make Start unavailable or remove Disconnect.
+      // Move on acceptance, before that refresh, unless the operator moved first.
+      if (trigger === document.activeElement || (!trigger.isConnected && document.activeElement === document.body)) {
+        actionResult.current?.focus();
+      }
+      return;
+    }
+    if (!actionPending) actionTrigger.current = null;
+  }, [actionPending, notice]);
   const [disconnecting, setDisconnecting] = useState(false);
+  // A sign-in step leaves this page, so the open tab comes back with it; closing the number forgets it.
+  const [chosenTab, setChosenTab] = useState<NumberTab | null>(() => {
+    try {
+      const stored = sessionStorage.getItem(NUMBER_TAB_KEY);
+      return isNumberTab(stored) ? stored : null;
+    } catch {
+      return null;
+    }
+  });
+  const chooseTab = (next: NumberTab) => {
+    setChosenTab(next);
+    try { sessionStorage.setItem(NUMBER_TAB_KEY, next); } catch { /* The tab just is not remembered. */ }
+  };
+  const [payment, setPayment] = useState<"PRESENT" | "NONE" | null>(null);
   const disconnectTrigger = useRef<HTMLButtonElement>(null);
   const disconnectInput = useRef<HTMLInputElement>(null);
   const restoreDisconnectFocus = useRef(false);
+  const disconnectOpened = useRef(false);
+  const shellRef = useRef<HTMLDivElement>(null);
+  useEffect(() => () => {
+    try { sessionStorage.removeItem(NUMBER_TAB_KEY); } catch { /* Nothing was stored. */ }
+  }, []);
   useEffect(() => {
-    if (disconnecting) disconnectInput.current?.focus();
-    else if (restoreDisconnectFocus.current) {
+    if (disconnecting) {
+      disconnectInput.current?.focus();
+      disconnectOpened.current = true;
+      return;
+    }
+    if (!disconnectOpened.current) return;
+    disconnectOpened.current = false;
+    if (restoreDisconnectFocus.current) {
       restoreDisconnectFocus.current = false;
       disconnectTrigger.current?.focus();
     }
+    // An accepted disconnect disables the button that opened the question, so focus goes to the result or title.
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement)
+      (actionResult.current ?? shellRef.current?.querySelector<HTMLElement>(".modal-head h2"))?.focus({ preventScroll: true });
   }, [disconnecting]);
   const [confirmation, setConfirmation] = useState("");
   const [authorizationPending, setAuthorizationPending] = useState(false);
@@ -407,6 +485,25 @@ export function ConnectionDetail({
           setLoadError(message);
           return;
         }
+        if (response.status === 404) {
+          setDetail(null);
+          setLoadError(null);
+          setNotFound(true);
+          // The record is gone, so nothing in its open forms can be saved: drop them
+          // rather than ask to discard them on close.
+          setDirtyDrafts(new Set());
+          setDisconnecting(false);
+          setConfirmation("");
+          restoreDisconnectFocus.current = false;
+          setPairingOpen(false);
+          setPairingPhone("");
+          setManualAssertion("");
+          setMetaReconnectOpen(false);
+          restoreMetaReconnectFocus.current = false;
+          setMetaGroupsAccepted(false);
+          setRetryIntent(null);
+          return;
+        }
         throw operatorLocalFailure(await apiError(response));
       }
       const nextDetail = (await response.json()) as ConnectionDetailRow;
@@ -420,6 +517,7 @@ export function ConnectionDetail({
       setDetail(nextDetail);
       updated(nextDetail);
       setLoadError(null);
+      setNotFound(false);
       setSessionExpired(false);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -457,10 +555,17 @@ export function ConnectionDetail({
       window.clearTimeout(initial);
     };
   }, [refresh]);
+  const captureAction = (event: React.MouseEvent<HTMLButtonElement>) => {
+    guardBusyButton(event);
+    if (!event.defaultPrevented) {
+      actionTrigger.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
+    }
+  };
   const runAction = async (
     action: LifecycleAction,
     existingIntent?: typeof retryIntent,
   ) => {
+    if (actionPending) return;
     const intent = existingIntent ?? {
       action,
       key: crypto.randomUUID(),
@@ -470,8 +575,8 @@ export function ConnectionDetail({
     };
     if (!intent) return;
     setRetryIntent(intent);
-    setActionPending(true);
-    setActionError(null);
+    setPendingAction(intent.action);
+    if (!existingIntent) setActionError(null);
     setNotice(null);
     const path = intent.action === "sync" ? "groups/sync" : intent.action;
     try {
@@ -498,6 +603,7 @@ export function ConnectionDetail({
         operation?: { type?: string; state?: string };
         duplicate?: boolean;
       };
+      setActionError(null);
       setNotice(t(
         accepted.duplicate
           ? "tenant.connection.lifecycle.alreadyAccepted"
@@ -520,7 +626,7 @@ export function ConnectionDetail({
         operatorFailureMessage(error, t("tenant.connection.errors.lifecycle")),
       );
     } finally {
-      setActionPending(false);
+      setPendingAction(null);
     }
   };
 
@@ -821,6 +927,25 @@ export function ConnectionDetail({
     dirtyDrafts.size > 0,
     dirtyDrafts,
   );
+  // When the body swaps (loading, not found, failed, loaded) and takes the focused
+  // control with it, focus moves to the new content's heading, never the page body.
+  // A loaded record that turns out to be gone always moves focus to the not-found heading.
+  const bodyState = loading ? "loading" : notFound ? "notFound" : loadError && !detail ? "error" : detail ? "loaded" : "empty";
+  // Nested provider panels commit independently. A result can replace its
+  // button (or an intermediate status) without changing the dialog body.
+  usePreserveSectionFocus(shellRef);
+  const previousBodyState = useRef(bodyState);
+  useLayoutEffect(() => {
+    const previous = previousBodyState.current;
+    previousBodyState.current = bodyState;
+    if (previous === bodyState) return;
+    const active = document.activeElement;
+    const focusLost = !active || active === document.body || active === document.documentElement;
+    if (!focusLost && !(bodyState === "notFound" && previous === "loaded")) return;
+    const shell = shellRef.current;
+    (shell?.querySelector<HTMLElement>("[data-connection-body-heading]") ?? shell?.querySelector<HTMLElement>(".modal-head h2"))
+      ?.focus({ preventScroll: true });
+  }, [bodyState]);
   const canStart = ["PAUSED", "FAILED", "ACTION_REQUIRED"].includes(state);
   const canRestart = [
     "AWAITING_AUTH",
@@ -947,33 +1072,106 @@ export function ConnectionDetail({
       ? `tenant.connection.lifecycle.action.${action}`
       : "tenant.connection.lifecycle.action.operation");
   };
+  // One action stands beside the name: the one this number waits for.
+  const nextAction: "start" | "restart" | null = !canConfigure || duplicateIdentity ? null
+    : canStart ? "start" : state === "DEGRADED" ? "restart" : null;
+  const lifecycleButton = (action: "start" | "restart" | "pause", primary = false) => (
+    <button
+      type="button"
+      className={primary ? "button primary" : "button"}
+      disabled={pendingAction !== action && (metaReconnectOpen || operationPending || actionPending || authorizationPending)}
+      aria-busy={(pendingAction === action) || undefined}
+      aria-disabled={(pendingAction === action) || undefined}
+      onClickCapture={captureAction}
+      onClick={() => void runAction(action)}
+    >
+      {t(action === "pause" ? "number.pauseSending" : `tenant.connection.lifecycle.action.${action}`)}
+    </button>
+  );
+  const official = detail?.provider === "META";
+  const receiving = state === "WORKING" && transportReady && !routingHeld;
+  const accountNeeded = ["ACTION_REQUIRED", "REVOKED"].includes(state) || state === "WORKING" && transportReady && routingHeld;
+  const tab: NumberTab = !official ? "overview"
+    : chosenTab && (chosenTab !== "costs" || canReadCosts) ? chosenTab : accountNeeded ? "account" : "overview";
+  const settled = guidanceState === "WORKING" && !duplicateIdentity;
+  const bannerHue = ["FAILED", "ACTION_REQUIRED", "REVOKED"].includes(state) ? "coral"
+    : lifecycleTransitionPending || guidanceState === "VERIFYING" ? "sky" : "amber";
+  const cancelDisconnect = () => {
+    if (actionPending) return;
+    restoreDisconnectFocus.current = true;
+    setDisconnecting(false);
+    setConfirmation("");
+    setDraftDirty("disconnect", false);
+  };
+  const actionErrorNotice = actionError ? (
+      <div className="connection-detail-alert connection-detail-alert-danger" role="alert">
+        <span aria-hidden="true">!</span>
+        <div>
+          <b>{t("tenant.connection.requestFailedTitle")}</b>
+          <p>{actionError}</p>
+          <div className="connection-detail-inline-actions">
+            {requiresPrivilegedReauthentication(actionError) ? (
+              <a className="button small secondary" href={privilegedStepUpHref(`/app?view=connections&connection=${encodeURIComponent(id)}`)}>
+                {t("tenant.connection.reauthenticate")}
+              </a>
+            ) : null}
+            {retryIntent ? (
+              <button
+                type="button"
+                className="button small"
+                aria-busy={actionPending || undefined}
+                aria-disabled={actionPending || undefined}
+                onClickCapture={captureAction}
+                onClick={() => void runAction(retryIntent.action, retryIntent)}
+              >
+                {t("tenant.actions.retrySameRequest")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="text-button"
+              disabled={actionPending}
+              onClick={() => {
+                setActionError(null);
+                setRetryIntent(null);
+              }}
+            >
+              {t("tenant.connection.dismiss")}
+            </button>
+          </div>
+        </div>
+      </div>
+  ) : null;
   const connectionReturnTo = `/app?view=connections&connection=${encodeURIComponent(id)}`;
   const signInHref = `/auth/login?return_to=${encodeURIComponent(connectionReturnTo)}`;
   return (
-    <ModalDialog
+    <RecordPage
       close={closeGuard.requestClose}
-      className="modal-backdrop"
+      returnFocus={() => document.querySelector<HTMLElement>(`[data-connection-action="${CSS.escape(id)}"]`)}
       aria-label={t("tenant.connection.detailsLabel")}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) closeGuard.requestClose();
-      }}
     >
-      <div className="modal connection-detail-shell" data-unsaved={dirtyDrafts.size > 0 || undefined}>
-        <div className="modal-head">
-          <div>
-            <span className="eyebrow">{t("tenant.connection.control")}</span>
-            <h2>{detail?.name ? <bdi dir="auto">{detail.name}</bdi> : t("tenant.connection.detailsLabel")}</h2>
-            <p>
-              {detail
-                ? <>{connectionMethod(detail.provider, t)} · <bdi dir="ltr">{String(detail.phone_e164 ?? detail.phone ?? t("tenant.connection.numberPending"))}</bdi></>
-                : t("tenant.connection.loadingLatestState")}
-            </p>
-          </div>
-          <button type="button" onClick={closeGuard.requestClose} aria-label={t("tenant.connection.closeDetails")}>
-            ×
-          </button>
+      <RecordSheet ref={shellRef} className={`connection-detail-shell ${styles.numberPage}`} data-unsaved={dirtyDrafts.size > 0 || undefined}>
+        <div className={styles.top}>
+          <RecordHead back={t("shell.place.channels")} onBack={closeGuard.requestClose} title={<>
+              <h2 tabIndex={-1}>{detail?.name ? <bdi dir="auto">{detail.name}</bdi> : t("tenant.connection.detailsLabel")}</h2>
+              {detail ? (
+                <p><bdi dir="ltr">{phoneNumberText(detail.phone_e164 ?? detail.phone) || t("tenant.connection.numberPending")}</bdi></p>
+              ) : loading ? (
+                <p>{t("tenant.connection.loadingLatestState")}</p>
+              ) : null}
+            </>}>
+            {detail && !loading ? <Status value={state === "WORKING" && !transportReady ? "CONNECTING" : state} /> : null}
+            {detail && !loading && nextAction ? lifecycleButton(nextAction, true) : null}
+          </RecordHead>
+          <DirtyCloseConfirmation guard={closeGuard} />
+            {notice && detail ? (
+              <div ref={actionResult} tabIndex={-1} className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite">
+                <span aria-hidden="true">✓</span>
+                <p>{notice}</p>
+              </div>
+            ) : null}
+          {disconnecting ? null : detail ? actionErrorNotice : null}
         </div>
-        <DirtyCloseConfirmation guard={closeGuard} />
 
         {loading ? (
           <div className="connection-detail-loading" role="status" aria-live="polite">
@@ -983,11 +1181,22 @@ export function ConnectionDetail({
             <b>{t("tenant.connection.loadingState")}</b>
             <small>{t("tenant.connection.loadingStateBody")}</small>
           </div>
+        ) : notFound ? (
+          <div className="connection-detail-error" role="alert">
+            <span className="warning-box" aria-hidden="true">!</span>
+            <div>
+              <h3 tabIndex={-1} data-connection-body-heading>{t("tenant.connection.notFoundTitle")}</h3>
+              <p>{t("tenant.connection.notFoundBody")}</p>
+              <button type="button" className="button small secondary" onClick={closeGuard.requestClose}>
+                {t("tenant.connection.backToConnections")}
+              </button>
+            </div>
+          </div>
         ) : loadError && !detail ? (
           <div className="connection-detail-error" role="alert">
             <span className="warning-box" aria-hidden="true">!</span>
             <div>
-              <b>{t("tenant.connection.unavailable")}</b>
+              <h3 tabIndex={-1} data-connection-body-heading>{t("tenant.connection.unavailable")}</h3>
               <p>{loadError}</p>
               {sessionExpired ? (
                 <a className="button small secondary" href={signInHref}>{t("tenant.connection.signInAgain")}</a>
@@ -999,7 +1208,7 @@ export function ConnectionDetail({
             </div>
           </div>
         ) : detail ? (
-          <div className="connection-detail-body">
+          <div className={`connection-detail-body ${styles.body}`}>
             {loadError ? (
               <div className="connection-detail-alert connection-detail-alert-warning" role={sessionExpired ? "alert" : "status"}>
                 {sessionExpired
@@ -1012,84 +1221,36 @@ export function ConnectionDetail({
                 )}
               </div>
             ) : null}
-
-            <section className="connection-detail-state" aria-labelledby="connection-state-title">
-              <div>
-                <Status value={state === "WORKING" && !transportReady ? "CONNECTING" : state} />
-                <h3 id="connection-state-title">{t(guidance.titleKey)}</h3>
-                <p>{t(guidance.bodyKey)}</p>
-              </div>
-            </section>
-
-            {detail.provider === "META" && state === "REVOKED" && canConfigure && !sessionExpired ? <Suspense fallback={<SectionLoading quiet={!metaSectionLoaded} />}><MetaNumberRelease
-              tenantId={tenantId} actorId={actorId} connectionId={id} connectionName={String(detail.name ?? "")} mutationHeaders={mutationHeaders} busyChanged={setMetaNumberReleasePending}
-            /></Suspense> : null}
-
-            {detail.action_reason && (detail.state !== "PAUSED" || duplicateIdentity) ? (
+            {settled ? null : (
+              <section className={`connection-detail-state ${styles.banner}`} data-hue={bannerHue} aria-labelledby="connection-state-title">
+                <MarketingIcon name={bannerHue === "sky" ? "clock" : "alert"} />
+                <div>
+                  <h3 id="connection-state-title">{t(guidance.titleKey)}</h3>
+                  <p>{t(guidance.bodyKey)}</p>
+                </div>
+              </section>
+            )}
+            {detail.action_reason && detail.state !== "PAUSED" && !duplicateIdentity ? (
               <div className="connection-detail-alert connection-detail-alert-danger" role="alert">
                 <span aria-hidden="true">!</span>
                 <div>
-                  <b>{t(duplicateIdentity ? "tenant.connection.duplicateDetails" : "tenant.connection.actionReason")}</b>
-                  <p>{t(duplicateIdentity
-                    ? state === "REVOKED"
-                      ? "tenant.connection.guidance.duplicateRemoved.body"
-                      : "tenant.connection.guidance.duplicateDetected.body"
-                    : "tenant.errors.connectionReview")}</p>
+                  <b>{t("tenant.connection.actionReason")}</b>
+                  <p>{t("tenant.errors.connectionReview")}</p>
                 </div>
               </div>
             ) : null}
-
-            <section className="connection-detail-section" aria-labelledby="connection-health-title">
-              <div className="connection-detail-section-head">
-                <div>
-                  <h3 id="connection-health-title">{t("tenant.connection.health.title")}</h3>
-                  <p>{t("tenant.connection.health.body")}</p>
-                </div>
-              </div>
-              <dl className="connection-detail-facts">
-                <div>
-                  <dt>{t(String(detail.provider).toUpperCase()==="META" ? "tenant.connection.health.lastVerification" : "tenant.connection.health.lastHealth")}</dt>
-                  <dd title={exactTime(detail.last_heartbeat_at, locale, t("tenant.time.invalid"))}>
-                    <RelativeTime value={detail.last_heartbeat_at} pastOnly/>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("tenant.connection.health.lastConnection")}</dt>
-                  <dd title={exactTime(detail.last_provider_event_at, locale, t("tenant.time.invalid"))}>
-                    <RelativeTime value={detail.last_provider_event_at} pastOnly/>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("tenant.connection.health.managedGroups")}</dt>
-                  <dd>{formatNumber(Number(detail.group_count ?? 0), locale)}</dd>
-                </div>
-                <div>
-                  <dt>{t("tenant.connection.health.secureRoute")}</dt>
-                  <dd>{String(detail.webhook_state ?? "").toUpperCase() === "ACTIVE" ? t("tenant.connection.protected") : t("tenant.connection.notReported")}</dd>
-                </div>
-                <div>
-                  <dt>{t("tenant.connection.health.authorization")}</dt>
-                  <dd>{authorizationState(authorizationHealthState, t)}</dd>
-                </div>
-                {detail.onboarding_provider_seconds !== null && detail.onboarding_provider_seconds !== undefined ? (
-                  <div>
-                    <dt>{t("tenant.connection.health.connectionTime")}</dt>
-                    <dd>{t("tenant.connection.seconds", { count: formatNumber(Math.round(Number(detail.onboarding_provider_seconds)), locale) })}</dd>
-                  </div>
-                ) : null}
-                <div>
-                  <dt>{t("tenant.connection.health.mode")}</dt>
-                  <dd>{t(String(detail.engine).toUpperCase() === "NOWEB" ? "tenant.connection.mode.compatibility" : "tenant.connection.mode.recommended")}</dd>
-                </div>
-              </dl>
-            </section>
-
+            {official ? <NumberTabs value={tab} canReadCosts={canReadCosts} onChange={chooseTab} /> : null}
+            <div className={styles.columns} data-wide={tab === "templates" || tab === "costs" || undefined}
+              {...(official ? { id: "number-panel", role: "tabpanel", "aria-labelledby": `number-tab-${tab}` } : {})}>
+              <div className={styles.column}>
+            {detail.provider === "META" && state === "REVOKED" && canConfigure && !sessionExpired ? <Suspense fallback={<SectionLoading quiet={!metaSectionLoaded} />}><MetaNumberRelease
+              tenantId={tenantId} actorId={actorId} connectionId={id} connectionName={String(detail.name ?? "")} mutationHeaders={mutationHeaders} busyChanged={setMetaNumberReleasePending}
+            /></Suspense> : null}
             {authorizationNeeded ? (
               <section className="connection-detail-section connection-detail-authorization" aria-labelledby="authorization-title">
                 <div className="connection-detail-section-head">
                   <div>
                     <h3 id="authorization-title">{t("tenant.connection.authorization.title")}</h3>
-                    <p>{t("tenant.connection.authorization.body")}</p>
                   </div>
                   <span className={`status status-${authorizationTone(authorizationHealthState)}`}><i />{authorizationState(authorizationHealthState, t)}</span>
                 </div>
@@ -1109,7 +1270,9 @@ export function ConnectionDetail({
                       <button
                         type="button"
                         className="button small secondary connection-detail-qr-restart"
-                        disabled={authorizationPending}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void recordScanComplete()}
                       >
                         {t("tenant.connection.authorization.scan.finished")}
@@ -1153,7 +1316,10 @@ export function ConnectionDetail({
                           <button
                             type="button"
                             className="button small secondary connection-detail-qr-restart"
-                            disabled={authorizationPending || Boolean(detail.onboarding_scan_acknowledged_at)}
+                            disabled={Boolean(detail.onboarding_scan_acknowledged_at)}
+                            aria-busy={authorizationPending || undefined}
+                            aria-disabled={authorizationPending || undefined}
+                            onClickCapture={guardBusyButton}
                             onClick={() => void recordScanComplete()}
                           >
                             {t(detail.onboarding_scan_acknowledged_at ? "tenant.connection.authorization.scan.acknowledged" : "tenant.connection.authorization.scan.finished")}
@@ -1170,7 +1336,10 @@ export function ConnectionDetail({
                             <button
                               type="button"
                               className="button small secondary connection-detail-qr-restart"
-                              disabled={actionPending || operationPending || sessionExpired}
+                              disabled={pendingAction !== "restart" && (actionPending || operationPending || sessionExpired)}
+                              aria-busy={(pendingAction === "restart") || undefined}
+                              aria-disabled={(pendingAction === "restart") || undefined}
+                              onClickCapture={captureAction}
                               onClick={() => void runAction("restart")}
                             >
                               {t("tenant.connection.authorization.qr.restart")}
@@ -1184,7 +1353,10 @@ export function ConnectionDetail({
                         type="button"
                         className="button"
                         aria-pressed={!pairingOpen}
-                        disabled={!authorizationReady || authorizationPending}
+                        disabled={!authorizationReady}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => {
                           setPairingOpen(false);
                           void loadQr();
@@ -1228,7 +1400,10 @@ export function ConnectionDetail({
                         <button
                           type="button"
                           className="button"
-                          disabled={!pairingPhone.trim() || authorizationPending}
+                          disabled={!pairingPhone.trim()}
+                          aria-busy={authorizationPending || undefined}
+                          aria-disabled={authorizationPending || undefined}
+                          onClickCapture={guardBusyButton}
                           onClick={requestPairingCode}
                         >
                           {t("tenant.connection.authorization.pairing.request")}
@@ -1252,7 +1427,10 @@ export function ConnectionDetail({
                       <button
                         type="button"
                         className="button"
-                        disabled={!authorizationReady || authorizationPending}
+                        disabled={!authorizationReady}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void continuePasskey()}
                       >
                         {t("tenant.connection.authorization.passkey.continueExtension")}
@@ -1344,7 +1522,10 @@ export function ConnectionDetail({
                         <button
                           type="button"
                           className="button"
-                          disabled={!manualAssertion.trim() || authorizationPending}
+                          disabled={!manualAssertion.trim()}
+                          aria-busy={authorizationPending || undefined}
+                          aria-disabled={authorizationPending || undefined}
+                          onClickCapture={guardBusyButton}
                           onClick={submitManualPasskeyAssertion}
                         >
                           {t("tenant.connection.authorization.passkey.submitAssertion")}
@@ -1365,7 +1546,10 @@ export function ConnectionDetail({
                       <button
                         type="button"
                         className="button secondary"
-                        disabled={!authorizationReady || authorizationPending}
+                        disabled={!authorizationReady}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void loadPasskeyConfirmation()}
                       >
                         {t(passkeyConfirmationCode ? "tenant.connection.authorization.passkey.refreshCode" : "tenant.connection.authorization.passkey.showCode")}
@@ -1373,7 +1557,10 @@ export function ConnectionDetail({
                       <button
                         type="button"
                         className="button"
-                        disabled={!authorizationReady || !passkeyConfirmationCode || authorizationPending}
+                        disabled={!authorizationReady || !passkeyConfirmationCode}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void sendPasskeyConfirmation({ kind: "confirm", key: crypto.randomUUID() })}
                       >
                         {t("tenant.connection.authorization.passkey.confirmCode")}
@@ -1409,7 +1596,9 @@ export function ConnectionDetail({
                           <button
                             type="button"
                             className="button small"
-                            disabled={authorizationPending}
+                            aria-busy={authorizationPending || undefined}
+                            aria-disabled={authorizationPending || undefined}
+                            onClickCapture={guardBusyButton}
                             onClick={retryAuthorization}
                           >
                             {t("tenant.actions.retrySameRequest")}
@@ -1436,21 +1625,27 @@ export function ConnectionDetail({
                 ) : null}
               </section>
             ) : null}
-
-            {detail.provider === "WAHA" && canReadSettings ? (
-              <WahaGroupInitiationPolicy
-                connectionId={id}
-                canWrite={canWriteSettings}
-                mutationHeaders={mutationHeaders}
-                draftChanged={setSafetyDraftDirty}
-              />
-            ) : null}
-
-            {detail.provider === "META" ? (
-              <Suspense fallback={<SectionLoading />}>
-                {!sessionExpired ? <MetaTemplatePreparation connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
-                {!sessionExpired ? <MetaLegacyMigration connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
-                {canConfigure && state !== "REVOKED" ? <div className="connection-detail-section">
+                {official ? (
+                  <div hidden={tab !== "overview"}>
+                    <ReadyToUse receiving={receiving} access={authorizationHealthState} accessText={authorizationState(authorizationHealthState, t)} payment={payment} openAccount={() => chooseTab("account")} />
+                  </div>
+                ) : null}
+                <div hidden={tab !== "overview"}>
+                <UsedIn
+                  canReadBots={canReadBots}
+                  connectionId={id}
+                  groupCount={Number(detail.group_count ?? 0)}
+                  groups={groups}
+                  openView={openView}
+                />
+                </div>
+                {official ? (
+                  <div data-number-account hidden={tab !== "account"}>
+                  <Card aria-labelledby="number-official-title" className={styles.list} flush>
+                    <h3 id="number-official-title">{t("number.official.title")}</h3>
+                    <Suspense fallback={<SectionLoading />}>
+                    <Fold id="access" title={t("number.official.access")} attention={state === "ACTION_REQUIRED"}>
+                      {canConfigure && state !== "REVOKED" ? <div className="connection-detail-section">
                   {metaReconnectOpen && !sessionExpired ? null : <div className="connection-detail-section-head"><div>
                     <h3 id="meta-reconnect-title">{t("tenant.metaSignup.reconnect.title")}</h3>
                     <p>{t("tenant.metaSignup.reconnect.body")}</p>
@@ -1477,7 +1672,7 @@ export function ConnectionDetail({
                     {dirtyDrafts.size > 0 ? <p>{t("tenant.metaSignup.reconnect.finishChanges")}</p> : null}
                   </>}
                 </div> : null}
-                {!metaReconnectOpen && state !== "REVOKED" ? <MetaCredentialRotation
+                      {!metaReconnectOpen && state !== "REVOKED" ? <MetaCredentialRotation
                   connectionId={id}
                   canConfigure={canConfigure}
                   mutationHeaders={mutationHeaders}
@@ -1488,13 +1683,18 @@ export function ConnectionDetail({
                     await refresh();
                   }}
                 /> : null}
-                {canConfigure && !sessionExpired ? <MetaCoexistence connectionId={id} mutationHeaders={mutationHeaders} /> : null}
-                <MetaBillingDiagnostics key={id} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} />
-                <MetaCustomerPaymentPolicy key={`policy-${tenantId}-${actorId}-${id}`} tenantId={tenantId} actorId={actorId} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} />
-                {!sessionExpired ? <MetaRoutingConfiguration connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} /> : null}
-                {!metaReconnectOpen ? <MetaSavedAccessActivation connectionId={id} canConfigure={canConfigure} connectionRevoked={state === "REVOKED"}
+                      {!metaReconnectOpen ? <MetaSavedAccessActivation connectionId={id} canConfigure={canConfigure} connectionRevoked={state === "REVOKED"}
                   mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} changed={refresh}/> : null}
-                <MetaOfficialGroups
+                    </Fold>
+                    <Fold id="routing" title={t("number.official.routing")} attention={state === "WORKING" && transportReady && routingHeld}>
+                      {!sessionExpired ? <MetaRoutingConfiguration connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                    </Fold>
+                    <Fold id="payment" title={t("number.official.payment")}>
+                      <MetaBillingDiagnostics key={id} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} observed={setPayment} />
+                      <MetaCustomerPaymentPolicy key={`policy-${tenantId}-${actorId}-${id}`} tenantId={tenantId} actorId={actorId} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} />
+                    </Fold>
+                    <Fold id="groups" title={t("number.official.groups")}>
+                      <MetaOfficialGroups
                   connectionId={id}
                   connectionState={state}
                   canConfigure={canConfigure}
@@ -1503,135 +1703,84 @@ export function ConnectionDetail({
                   draftChanged={(dirty) => setDraftDirty("group", dirty)}
                   committed={() => setDraftDirty("group", false)}
                 />
-              </Suspense>
-            ) : null}
-
-            <section className="connection-detail-section" aria-labelledby="latest-operation-title">
-              <div className="connection-detail-section-head">
-                <div>
-                  <h3 id="latest-operation-title">{t("tenant.connection.latestOperation.title")}</h3>
-                  <p>{t("tenant.connection.latestOperation.body")}</p>
-                </div>
-                {detail.latest_operation_state ? (
-                  <Status value={detail.latest_operation_state} />
-                ) : null}
-              </div>
-              {detail.latest_operation_id ? (
-                <div className="connection-detail-operation">
-                  <span>
-                    <small>{t("tenant.connection.latestOperation.operation")}</small>
-                    <b>{lifecycleActionText(detail.latest_operation_type)}</b>
-                  </span>
-                  <span>
-                    <small>{t("tenant.connection.latestOperation.attempts")}</small>
-                    <b>{formatNumber(Number(detail.latest_operation_attempts ?? 0), locale)}</b>
-                  </span>
-                  <span>
-                    <small>{t("tenant.connection.latestOperation.requested")}</small>
-                    <b><RelativeTime value={detail.latest_operation_created_at} pastOnly/></b>
-                  </span>
-                </div>
-              ) : (
-                <Empty
-                  title={t("tenant.connection.latestOperation.emptyTitle")}
-                  body={t("tenant.connection.latestOperation.emptyBody")}
-                />
-              )}
-              {detail.latest_operation_safe_error ? (
-                <p className="connection-detail-operation-error" role="alert">
-                  {t("tenant.errors.operationUnavailable")}
-                </p>
-              ) : null}
-            </section>
-
-            {notice ? (
-              <div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite">
-                <span aria-hidden="true">✓</span>
-                <p>{notice}</p>
-              </div>
-            ) : null}
-            {actionError ? (
-              <div className="connection-detail-alert connection-detail-alert-danger" role="alert">
-                <span aria-hidden="true">!</span>
-                <div>
-                  <b>{t("tenant.connection.requestFailedTitle")}</b>
-                  <p>{actionError}</p>
-                  <div className="connection-detail-inline-actions">
-                    {requiresPrivilegedReauthentication(actionError) ? (
-                      <a className="button small secondary" href={privilegedStepUpHref(`/app?view=connections&connection=${encodeURIComponent(id)}`)}>
-                        {t("tenant.connection.reauthenticate")}
-                      </a>
-                    ) : null}
-                    {retryIntent ? (
-                      <button
-                        type="button"
-                        className="button small"
-                        disabled={actionPending}
-                        onClick={() => void runAction(retryIntent.action, retryIntent)}
-                      >
-                        {t("tenant.actions.retrySameRequest")}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => {
-                        setActionError(null);
-                        setRetryIntent(null);
-                      }}
-                    >
-                      {t("tenant.connection.dismiss")}
-                    </button>
+                    </Fold>
+                    {canConfigure ? <Fold id="phone-app" title={t("number.official.phoneApp")}>
+                      {canConfigure && !sessionExpired ? <MetaCoexistence connectionId={id} mutationHeaders={mutationHeaders} /> : null}
+                    </Fold> : null}
+                    <Fold id="move" title={t("number.official.move")}>
+                      {!sessionExpired ? <MetaLegacyMigration connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                    </Fold>
+                    </Suspense>
+                  </Card>
                   </div>
+                ) : null}
+                {official ? (
+                  <div className={styles.templates} hidden={tab !== "templates"}>
+                    <Suspense fallback={<SectionLoading />}>
+                      {!sessionExpired ? <MessageTemplates key={`${tenantId}:${id}`} connectionId={id} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                      {!sessionExpired ? <MetaTemplatePreparation connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                    </Suspense>
+                  </div>
+                ) : null}
+                {official && canReadCosts && !sessionExpired ? (
+                  <div className={styles.costs} hidden={tab !== "costs"}>
+                    <Suspense fallback={<SectionLoading />}>
+                      <MetaCostUsage open={tab === "costs"} canExport={canExportCosts} connectionName={String(detail.name ?? "")} />
+                    </Suspense>
+                  </div>
+                ) : null}
+                <div hidden={tab !== "overview"}>
+                <RecentChanges
+                  canReadAudit={canReadAudit}
+                  connectionId={id}
+                  operation={detail.latest_operation_id ? {
+                    label: lifecycleActionText(detail.latest_operation_type),
+                    requestedAt: detail.latest_operation_created_at,
+                    state: detail.latest_operation_state,
+                  } : null}
+                  revision={`${detail.latest_operation_id}:${metaCredentialRevision}`}
+                >
+                  {detail.latest_operation_safe_error ? (
+                    <p className="connection-detail-operation-error" role="alert">{t("tenant.errors.operationUnavailable")}</p>
+                  ) : null}
+                </RecentChanges>
                 </div>
               </div>
+              <div className={styles.column} hidden={tab === "templates" || tab === "costs"}>
+                <Card aria-labelledby="number-sending-title" className={styles.list} flush>
+                  <h3 id="number-sending-title">{t("number.sending")}</h3>
+                  <dl className={styles.facts}>
+                    {settled ? (
+                      <div>
+                        <dt>{t("number.status")}</dt>
+                        <dd id="connection-state-title">{t(String(detail.provider).toUpperCase() === "META" ? guidance.bodyKey : guidance.titleKey)}</dd>
+                      </div>
+                    ) : null}
+                    <div>
+                      <dt>{t("tenant.connection.health.lastConnection")}</dt>
+                      <dd><RelativeTime value={detail.last_provider_event_at} pastOnly /></dd>
+                    </div>
+                  </dl>
+            {detail.provider === "WAHA" && canReadSettings ? (
+              <WahaGroupInitiationPolicy
+                connectionId={id}
+                canWrite={canWriteSettings}
+                mutationHeaders={mutationHeaders}
+                draftChanged={setSafetyDraftDirty}
+              />
             ) : null}
-
-            <section className="connection-detail-section" aria-labelledby="lifecycle-title">
-              <div className="connection-detail-section-head">
-                <div>
-                  <h3 id="lifecycle-title">{t("tenant.connection.lifecycle.title")}</h3>
-                  <p>{t("tenant.connection.lifecycle.body")}</p>
-                  {detail.provider === "WAHA" ? <p>{t("tenant.connection.lifecycle.automaticGroups")}</p> : null}
-                </div>
-              </div>
-              {duplicateIdentity ? (
-                <p className="connection-detail-note">
-                  {t("tenant.connection.lifecycle.duplicateDisabled")}
-                </p>
-              ) : !canConfigure ? (
-                <p className="connection-detail-note">
-                  {t("tenant.connection.lifecycle.readOnly")}
-                </p>
-              ) : (
-                <div className="connection-detail-lifecycle-actions">
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={metaReconnectOpen || !canStart || operationPending || actionPending || authorizationPending}
-                    onClick={() => void runAction("start")}
-                    title={!canStart ? t("tenant.connection.lifecycle.unavailable", { action: t("tenant.connection.lifecycle.action.start"), state: connectionStateText(state, t) }) : undefined}
-                  >
-                    {t("tenant.connection.lifecycle.action.start")}
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={metaReconnectOpen || !canRestart || operationPending || actionPending || authorizationPending}
-                    onClick={() => void runAction("restart")}
-                    title={!canRestart ? t("tenant.connection.lifecycle.unavailable", { action: t("tenant.connection.lifecycle.action.restart"), state: connectionStateText(state, t) }) : undefined}
-                  >
-                    {t("tenant.connection.lifecycle.action.restart")}
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={metaReconnectOpen || !canPause || operationPending || actionPending || authorizationPending}
-                    onClick={() => void runAction("pause")}
-                    title={!canPause ? t("tenant.connection.lifecycle.unavailable", { action: t("tenant.connection.lifecycle.action.pause"), state: connectionStateText(state, t) }) : undefined}
-                  >
-                    {t("tenant.connection.lifecycle.action.pause")}
-                  </button>
+                </Card>
+                {/* A disconnected number has nothing left to do here. */}
+                {state === "REVOKED" && canConfigure && !duplicateIdentity && !operationPending && !canStart && !canDisconnect ? null : <Card aria-labelledby="lifecycle-title" className={styles.actions}>
+                  <h3 id="lifecycle-title">{t("number.connection")}</h3>
+                  {duplicateIdentity ? (
+                    <p className={styles.quiet}>{t("tenant.connection.lifecycle.duplicateDisabled")}</p>
+                  ) : !canConfigure ? (
+                    <p className={styles.quiet}>{t("tenant.connection.lifecycle.readOnly")}</p>
+                  ) : (
+                    <div className={`connection-detail-lifecycle-actions ${styles.buttons}`}>
+                      {canPause ? lifecycleButton("pause") : null}
+                      {canRestart && nextAction !== "restart" ? lifecycleButton("restart") : null}
                   {detail.provider === "META" && !detail.disclosure_version ? (
                     <label className="check">
                       <input type="checkbox" checked={metaGroupsAccepted}
@@ -1644,30 +1793,24 @@ export function ConnectionDetail({
                     <button
                       type="button"
                       className="button"
-                      disabled={metaReconnectOpen || !canSync || operationPending || actionPending || authorizationPending || (detail.provider === "META" && !detail.disclosure_version && !metaGroupsAccepted)}
+                      disabled={pendingAction !== "sync" && (metaReconnectOpen || !canSync || operationPending || actionPending || authorizationPending || (detail.provider === "META" && !detail.disclosure_version && !metaGroupsAccepted))}
+                      aria-busy={(pendingAction === "sync") || undefined}
+                      aria-disabled={(pendingAction === "sync") || undefined}
+                      onClickCapture={captureAction}
                       onClick={() => void runAction("sync")}
                       title={!canSync ? t("tenant.connection.lifecycle.syncUnavailable") : undefined}
                     >
                       {t("tenant.connection.lifecycle.action.sync")}
                     </button>
                   ) : null}
-                </div>
-              )}
-              {operationPending ? (
-                <p className="connection-detail-note" role="status">
-                  {t("tenant.connection.lifecycle.pending", { action: lifecycleActionText(detail.latest_operation_type), state: connectionStateText(operationState, t) })}
-                </p>
-              ) : null}
-            </section>
-
-            {canConfigure && canDisconnect ? (
-              <section className="connection-detail-section connection-detail-danger" aria-labelledby="disconnect-title">
-                <div className="connection-detail-section-head">
-                  <div>
-                    <h3 id="disconnect-title">{t("tenant.connection.disconnect.title")}</h3>
-                    <p>{t("tenant.connection.disconnect.body")}</p>
-                  </div>
-                  {!disconnecting ? (
+                    </div>
+                  )}
+                  {operationPending ? (
+                    <p className={styles.quiet} role="status">
+                      {t("tenant.connection.lifecycle.pending", { action: lifecycleActionText(detail.latest_operation_type), state: connectionStateText(operationState, t) })}
+                    </p>
+                  ) : null}
+                  {canConfigure && canDisconnect ? (
                     <button
                       type="button"
                       className="button connection-detail-danger-button"
@@ -1678,53 +1821,99 @@ export function ConnectionDetail({
                       {t("tenant.connection.disconnect.open")}
                     </button>
                   ) : null}
-                </div>
-                {disconnecting ? (
-                  <div className="connection-detail-disconnect">
-                    <label>
-                      {t("tenant.connection.disconnect.typePrefix")} <code>{t("tenant.connection.disconnect.phrase")}</code> {t("tenant.connection.disconnect.typeSuffix")}
-                      <input
-                        ref={disconnectInput}
-                        dir="ltr"
-                        value={confirmation}
-                        onChange={(event) => {
-                          setConfirmation(event.target.value);
-                          setDraftDirty("disconnect", event.target.value.length > 0);
-                        }}
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                    </label>
+                </Card>}
+                <Fold id="details" title={t("number.details")}>
+                  <h3 id="connection-health-title">{t("tenant.connection.health.title")}</h3>
+                  <dl className={styles.facts} aria-labelledby="connection-health-title">
                     <div>
-                      <button
-                        type="button"
-                        className="button secondary"
-                        onClick={() => {
-                          restoreDisconnectFocus.current = true;
-                          setDisconnecting(false);
-                          setConfirmation("");
-                          setDraftDirty("disconnect", false);
-                        }}
-                      >
-                        {t("common.actions.cancel")}
-                      </button>
-                      <button
-                        type="button"
-                        className="button connection-detail-danger-button"
-                        disabled={metaReconnectOpen || confirmation !== "DISCONNECT" || actionPending || authorizationPending}
-                        onClick={() => void runAction("disconnect")}
-                      >
-                        {t("tenant.connection.disconnect.confirm")}
-                      </button>
+                      <dt>{t("number.connectedThrough")}</dt>
+                      <dd>{connectionMethod(detail.provider, t)}</dd>
                     </div>
+                    <div>
+                      <dt>{t(String(detail.provider).toUpperCase() === "META" ? "tenant.connection.health.lastVerification" : "tenant.connection.health.lastHealth")}</dt>
+                      <dd><RelativeTime value={detail.last_heartbeat_at} pastOnly /></dd>
+                    </div>
+                    <div>
+                      <dt>{t("tenant.connection.health.secureRoute")}</dt>
+                      <dd>{String(detail.webhook_state ?? "").toUpperCase() === "ACTIVE" ? t("tenant.connection.protected") : t("tenant.connection.notReported")}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("tenant.connection.health.authorization")}</dt>
+                      <dd>{authorizationState(authorizationHealthState, t)}</dd>
+                    </div>
+                    {detail.onboarding_provider_seconds !== null && detail.onboarding_provider_seconds !== undefined ? (
+                      <div>
+                        <dt>{t("tenant.connection.health.connectionTime")}</dt>
+                        <dd>{t("tenant.connection.seconds", { count: formatNumber(Math.round(Number(detail.onboarding_provider_seconds)), locale) })}</dd>
+                      </div>
+                    ) : null}
+                    <div>
+                      <dt>{t("tenant.connection.health.mode")}</dt>
+                      <dd>{t(String(detail.engine).toUpperCase() === "NOWEB" ? "tenant.connection.mode.compatibility" : "tenant.connection.mode.recommended")}</dd>
+                    </div>
+                    {detail.latest_operation_id ? (
+                      <div>
+                        <dt>{t("tenant.connection.latestOperation.attempts")}</dt>
+                        <dd>{formatNumber(Number(detail.latest_operation_attempts ?? 0), locale)}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                  {detail.provider === "WAHA" ? <p className={styles.quiet}>{t("tenant.connection.lifecycle.automaticGroups")}</p> : null}
+                </Fold>
+              </div>
+            </div>
+            {disconnecting ? (
+              <ModalDialog
+                close={cancelDisconnect}
+                returnFocus={() => (actionResult.current?.isConnected ? actionResult.current : shellRef.current?.querySelector<HTMLElement>("[data-connection-body-heading], .modal-head h2")) ?? null}
+                className="modal-backdrop"
+                aria-labelledby="disconnect-title"
+              >
+                <div className={`modal connection-detail-disconnect ${styles.disconnect}`}>
+                  <div className="modal-head">
+                    <h2 id="disconnect-title">{t("number.disconnect.title", { name: String(detail.name ?? "") })}</h2>
+                    <IconButton icon="close" label={t("common.actions.close")} disabled={actionPending} onClick={cancelDisconnect} />
                   </div>
-                ) : null}
-              </section>
+                  <p>{t("number.disconnect.body")}</p>
+                  <label>
+                    <span>{t("tenant.connection.disconnect.typePrefix")} <code>{t("tenant.connection.disconnect.phrase")}</code> {t("tenant.connection.disconnect.typeSuffix")}</span>
+                    <input
+                      ref={disconnectInput}
+                      dir="ltr"
+                      data-modal-initial-focus
+                      value={confirmation}
+                      onChange={(event) => {
+                        setConfirmation(event.target.value);
+                        setDraftDirty("disconnect", event.target.value.length > 0);
+                      }}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  {actionErrorNotice}
+                  <div className={styles.choice}>
+                    <button type="button" className="button secondary" disabled={actionPending} onClick={cancelDisconnect}>
+                      {t("number.disconnect.keep")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`button ${styles.danger}`}
+                      disabled={pendingAction !== "disconnect" && (metaReconnectOpen || confirmation !== "DISCONNECT" || actionPending || authorizationPending)}
+                      aria-busy={(pendingAction === "disconnect") || undefined}
+                      aria-disabled={(pendingAction === "disconnect") || undefined}
+                      onClickCapture={captureAction}
+                      onClick={() => void runAction("disconnect")}
+                    >
+                      {t("tenant.connection.disconnect.confirm")}
+                    </button>
+                  </div>
+                </div>
+              </ModalDialog>
             ) : null}
           </div>
         ) : null}
-      </div>
-    </ModalDialog>
+      </RecordSheet>
+    </RecordPage>
   );
 }
 
@@ -1734,8 +1923,21 @@ type WahaOutboundPolicy={
   number_capacity:number;number_refill_tokens:number;number_refill_seconds:number;minimum_spacing_seconds:number;version:number;
 };
 
+/** The slower of the number's two sending limits. */
+function sendingLimit(policy: WahaOutboundPolicy, t: TenantTranslator, locale: Parameters<typeof formatNumber>[1]) {
+  if (!policy.enabled) return t("number.limitOff");
+  const perHour = Math.min(
+    policy.connection_refill_tokens * 3_600 / policy.connection_refill_seconds,
+    policy.number_refill_tokens * 3_600 / policy.number_refill_seconds,
+  );
+  const minutes = perHour >= 60;
+  return t(minutes ? "number.limitMinute" : "number.limitHour", {
+    count: formatNumber(perHour / (minutes ? 60 : 1), locale, { maximumFractionDigits: 1 }),
+  });
+}
+
 function WahaGroupInitiationPolicy({connectionId,canWrite,mutationHeaders,draftChanged}:{connectionId:string;canWrite:boolean;mutationHeaders:Record<string,string>;draftChanged:(dirty:boolean)=>void}){
-  const{t}=useI18n();const[policy,setPolicy]=useState<WahaOutboundPolicy|null>(null);const[enabled,setEnabled]=useState(false);const[reason,setReason]=useState("");const[loading,setLoading]=useState(true);const[pending,setPending]=useState(false);const[error,setError]=useState<string|null>(null);const[notice,setNotice]=useState<string|null>(null);const toggleRef=useRef<HTMLButtonElement>(null);const loadGeneration=useRef(0);const saveAttempt=useRef<{fingerprint:string;key:string}|null>(null);
+  const{t,locale}=useI18n();const[policy,setPolicy]=useState<WahaOutboundPolicy|null>(null);const[enabled,setEnabled]=useState(false);const[reason,setReason]=useState("");const[loading,setLoading]=useState(true);const[pending,setPending]=useState(false);const[error,setError]=useState<string|null>(null);const[notice,setNotice]=useState<string|null>(null);const toggleRef=useRef<HTMLButtonElement>(null);const loadGeneration=useRef(0);const saveAttempt=useRef<{fingerprint:string;key:string}|null>(null);
   const dirty=Boolean(policy&&enabled!==policy.allow_human_group_workspace_initiation);
   const load=useCallback(async(background=false,signal?:AbortSignal)=>{const generation=++loadGeneration.current;if(!background)setLoading(true);try{const response=await fetch("/api/waha-outbound-safety",{cache:"no-store",signal});if(!response.ok)throw operatorLocalFailure(await apiError(response));const body=await response.json() as{policies?:WahaOutboundPolicy[]};const next=body.policies?.find(item=>item.connection_id===connectionId);if(!next)throw operatorLocalFailure(t("tenant.connection.sendPolicy.unavailable"));if(signal?.aborted||generation!==loadGeneration.current)return;setPolicy(next);setEnabled(next.allow_human_group_workspace_initiation);setReason("");setError(null)}catch(loadError){if(isAbortError(loadError)||signal?.aborted||generation!==loadGeneration.current)return;setError(operatorFailureMessage(loadError, t("tenant.connection.sendPolicy.errors.load")))}finally{if(!background&&generation===loadGeneration.current)setLoading(false)}},[connectionId,t]);
   useEffect(()=>{const controller=new AbortController();const timer=window.setTimeout(()=>void load(false,controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer)}},[load]);
@@ -1751,7 +1953,7 @@ function WahaGroupInitiationPolicy({connectionId,canWrite,mutationHeaders,draftC
   const restoreToggleFocus=()=>window.requestAnimationFrame(()=>toggleRef.current?.focus({preventScroll:true}));
   const discard=()=>{setEnabled(policy?.allow_human_group_workspace_initiation??false);setReason("");setError(null);setNotice(null);saveAttempt.current=null;restoreToggleFocus()};
   const save=async(event:React.FormEvent<HTMLFormElement>)=>{event.preventDefault();if(!policy||!dirty||!canWrite||pending||reason.trim().length<3)return;const body={connectionId,expectedVersion:policy.version,enabled:policy.enabled,inboundResponseOnly:policy.inbound_response_only,allowHumanGroupWorkspaceInitiation:enabled,responseWindowSeconds:policy.response_window_seconds,connectionCapacity:policy.connection_capacity,connectionRefillTokens:policy.connection_refill_tokens,connectionRefillSeconds:policy.connection_refill_seconds,numberCapacity:policy.number_capacity,numberRefillTokens:policy.number_refill_tokens,numberRefillSeconds:policy.number_refill_seconds,minimumSpacingSeconds:policy.minimum_spacing_seconds,reason:reason.trim()};const fingerprint=JSON.stringify(body);if(saveAttempt.current?.fingerprint!==fingerprint)saveAttempt.current={fingerprint,key:crypto.randomUUID()};setPending(true);setError(null);setNotice(null);try{const response=await fetch("/api/waha-outbound-safety",{method:"PATCH",headers:{...mutationHeaders,"idempotency-key":saveAttempt.current.key},body:fingerprint});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as WahaOutboundPolicy;saveAttempt.current=null;setPolicy(next);setEnabled(next.allow_human_group_workspace_initiation);setReason("");setNotice(t("tenant.connection.sendPolicy.saved"));focusAfterSave.current=true}catch(saveError){setError(operatorFailureMessage(saveError, t("tenant.connection.sendPolicy.errors.save")))}finally{setPending(false)}};
-  return <section className="connection-detail-section" aria-labelledby="waha-send-policy-title"><div className="connection-detail-section-head"><div><h3 id="waha-send-policy-title">{t("tenant.connection.sendPolicy.title")}</h3><p>{t("tenant.connection.sendPolicy.body")}</p></div></div>{loading?<p className="connection-detail-note" role="status">{t("tenant.connection.sendPolicy.loading")}</p>:policy?<form data-unsaved={dirty||undefined} onSubmit={save}><div className="setting-row"><span><b>{t("tenant.connection.sendPolicy.initiationTitle")}</b><small id="waha-group-initiation-help">{t("tenant.connection.sendPolicy.initiationBody")}</small></span><button ref={toggleRef} type="button" className={`switch ${enabled?"on":""}`} aria-pressed={enabled} aria-expanded={dirty} aria-controls="waha-send-policy-change" aria-describedby="waha-group-initiation-help" aria-label={t("tenant.connection.sendPolicy.initiationToggle")} disabled={!canWrite||pending} onClick={()=>{setEnabled(value=>!value);setReason("");setError(null);setNotice(null)}}><span/></button></div>{dirty?<div id="waha-send-policy-change" role="status" aria-live="polite"><label htmlFor="waha-send-policy-reason">{t("tenant.connection.sendPolicy.reason")}<input id="waha-send-policy-reason" value={reason} minLength={3} maxLength={500} required dir="auto" aria-describedby="waha-send-policy-reason-help" onChange={event=>setReason(event.target.value)}/><small id="waha-send-policy-reason-help">{t("tenant.connection.sendPolicy.reasonHelp")}</small></label></div>:null}{!canWrite?<p className="connection-detail-note">{t("tenant.connection.sendPolicy.readOnly")}</p>:null}{error?<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><p>{error}</p></div>:null}{notice?<div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite"><span aria-hidden="true">✓</span><p>{notice}</p></div>:null}{dirty?<div className="connection-detail-inline-actions"><button type="button" className="button secondary" disabled={pending} onClick={discard}>{t("tenant.settings.actions.discard")}</button><button className="button primary" type="submit" disabled={pending||reason.trim().length<3}>{t(pending?"tenant.settings.actions.saving":"tenant.settings.actions.save")}</button></div>:null}</form>:<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.connection.sendPolicy.unavailableTitle")}</b><p>{error}</p><button type="button" className="button small" onClick={()=>void load()}>{t("common.actions.retry")}</button></div></div>}</section>;
+  return <section className="connection-detail-section" aria-labelledby="waha-send-policy-title"><div className="connection-detail-section-head"><div><h3 id="waha-send-policy-title">{t("tenant.connection.sendPolicy.title")}</h3></div></div>{loading?<p className="connection-detail-note" role="status">{t("tenant.connection.sendPolicy.loading")}</p>:policy?<><dl className={styles.facts}><div><dt>{t("number.limit")}</dt><dd>{sendingLimit(policy,t,locale)}</dd></div></dl><form data-unsaved={dirty||undefined} onSubmit={save}><div className="setting-row"><span><b>{t("tenant.connection.sendPolicy.initiationTitle")}</b><small id="waha-group-initiation-help">{t("tenant.connection.sendPolicy.initiationBody")}</small></span><button ref={toggleRef} type="button" className={`switch ${enabled?"on":""}`} aria-pressed={enabled} aria-expanded={dirty} aria-controls="waha-send-policy-change" aria-describedby="waha-group-initiation-help" aria-label={t("tenant.connection.sendPolicy.initiationToggle")} disabled={!canWrite||pending} onClick={()=>{setEnabled(value=>!value);setReason("");setError(null);setNotice(null)}}><span/></button></div>{dirty?<div id="waha-send-policy-change" role="status" aria-live="polite"><label htmlFor="waha-send-policy-reason">{t("tenant.connection.sendPolicy.reason")}<input id="waha-send-policy-reason" value={reason} minLength={3} maxLength={500} required dir="auto" aria-describedby="waha-send-policy-reason-help" onChange={event=>setReason(event.target.value)}/><small id="waha-send-policy-reason-help">{t("tenant.connection.sendPolicy.reasonHelp")}</small></label></div>:null}{!canWrite?<p className="connection-detail-note">{t("tenant.connection.sendPolicy.readOnly")}</p>:null}{error?<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><p>{error}</p></div>:null}{notice?<div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite"><span aria-hidden="true">✓</span><p>{notice}</p></div>:null}{dirty?<div className="connection-detail-inline-actions"><button type="button" className="button secondary" disabled={pending} onClick={discard}>{t("tenant.settings.actions.discard")}</button><button className="button primary" type="submit" disabled={reason.trim().length < 3} aria-busy={pending || undefined} aria-disabled={pending || undefined} onClickCapture={guardBusyButton}>{t(pending?"tenant.settings.actions.saving":"tenant.settings.actions.save")}</button></div>:null}</form></>:<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.connection.sendPolicy.unavailableTitle")}</b><p>{error}</p><button type="button" className="button small" onClick={()=>void load()}>{t("common.actions.retry")}</button></div></div>}</section>;
 }
 
 function MetaCredentialRotation({
@@ -1767,19 +1969,32 @@ function MetaCredentialRotation({
   draftChanged: (dirty: boolean) => void;
   rotated: () => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [accessToken, setAccessToken] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [attemptToken, setAttemptToken] = useState<string | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  const [showTokenError, setShowTokenError] = useState(false);
+  const tokenInput = useRef<HTMLInputElement>(null);
   const inputId = `meta-access-token-${connectionId}`;
   const helpId = `${inputId}-help`;
+  const errorId = `${inputId}-error`;
+  // A retry resends the stored attempt; only a new token is checked here (WCAG 3.3.1).
+  const tokenError = attemptToken !== null ? null : metaAccessTokenError(accessToken, t, locale);
+  const shownTokenError = showTokenError ? tokenError : null;
 
   const replace = async () => {
+    if (tokenError) {
+      // Render the error and its description before focus lands on the token.
+      flushSync(() => setShowTokenError(true));
+      tokenInput.current?.focus();
+      return;
+    }
     const token = attemptToken ?? accessToken;
-    if (!canConfigure || token.length < 16 || pending) return;
+    if (!canConfigure || metaAccessTokenProblem(token) !== null || pending) return;
+    setShowTokenError(false);
     setAttemptToken(token);
     setPending(true);
     setError(null);
@@ -1815,6 +2030,7 @@ function MetaCredentialRotation({
     setIdempotencyKey(crypto.randomUUID());
     setError(null);
     setNotice(null);
+    setShowTokenError(false);
     draftChanged(false);
   };
 
@@ -1829,15 +2045,17 @@ function MetaCredentialRotation({
       {canConfigure ? (
         <form
           className="meta-credential-grid"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             void replace();
           }}
         >
           <label className="meta-token-field" htmlFor={inputId}>
-            {t("tenant.connection.metaCredential.label")}
+            <span id={`${inputId}-label`}>{t("tenant.connection.metaCredential.label")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
             <small id={helpId}>{t("tenant.connection.metaCredential.help")}</small>
             <input
+              ref={tokenInput}
               id={inputId}
               type="password"
               dir="ltr"
@@ -1846,7 +2064,9 @@ function MetaCredentialRotation({
               required
               minLength={16}
               maxLength={4096}
-              aria-describedby={helpId}
+              aria-labelledby={`${inputId}-label`}
+              aria-invalid={Boolean(shownTokenError) || undefined}
+              aria-describedby={shownTokenError ? `${errorId} ${helpId}` : helpId}
               value={accessToken}
               disabled={pending || attemptToken !== null}
               onChange={(event) => {
@@ -1854,6 +2074,7 @@ function MetaCredentialRotation({
                 draftChanged(event.target.value.length > 0);
               }}
             />
+            {shownTokenError ? <small id={errorId} className="field-error">{shownTokenError}</small> : null}
           </label>
           <div className="connection-detail-inline-actions">
             {attemptToken !== null && !pending ? (
@@ -1864,7 +2085,9 @@ function MetaCredentialRotation({
             <button
               className="button primary"
               type="submit"
-              disabled={pending || accessToken.length < 16}
+              aria-busy={pending || undefined}
+              aria-disabled={pending || undefined}
+              onClickCapture={guardBusyButton}
             >
               {t(pending
                 ? "tenant.connection.metaCredential.replacing"
@@ -1924,7 +2147,22 @@ function MetaOfficialGroups({
   const [loadingCapability, setLoadingCapability] = useState(false);
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
+  const [showGroupErrors, setShowGroupErrors] = useState(false);
+  const subjectInput = useRef<HTMLInputElement>(null);
+  const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const [description, setDescription] = useState("");
+  // The control API's own group-text rule (operator-field-rules) decides each catalogue sentence, on the trimmed text the form sends.
+  const groupTextError = (value: string, maximum: number, allowEmpty: boolean) => {
+    const problem = officialGroupTextProblem(value, maximum, allowEmpty);
+    return problem === "required" ? t("tenant.connection.officialGroups.subjectRequired")
+      : problem === "control" ? t("common.forms.controlCharacters")
+        : problem === "long" ? t("common.forms.tooLong", { max: formatNumber(maximum, locale) })
+          : null;
+  };
+  const subjectProblem = groupTextError(subject.trim(), 128, false);
+  const descriptionProblem = groupTextError(description.trim(), 2048, true);
+  const subjectError = showGroupErrors ? subjectProblem : null;
+  const descriptionError = showGroupErrors ? descriptionProblem : null;
   const [joinApprovalMode, setJoinApprovalMode] = useState<
     "approval_required" | "auto_approve"
   >("approval_required");
@@ -1970,7 +2208,14 @@ function MetaOfficialGroups({
   }, [connectionState, loadCapability, refreshKey, requests]);
 
   const createGroup = async () => {
+    if (subjectProblem || descriptionProblem) {
+      // Render the errors and their descriptions before focus lands on the first rejected field (WCAG 3.3.1).
+      flushSync(() => setShowGroupErrors(true));
+      (subjectProblem ? subjectInput : descriptionInput).current?.focus();
+      return;
+    }
     if (!capability?.eligible || !canConfigure || !subject.trim()) return;
+    setShowGroupErrors(false);
     setCreating(true);
     setCreateError(null);
     setCreateNotice(null);
@@ -2065,11 +2310,16 @@ function MetaOfficialGroups({
           {canConfigure ? (
             <div className="meta-group-form">
               <label>
-                {t("tenant.connection.officialGroups.subject")}
+                <span id="meta-group-subject-label">{t("tenant.connection.officialGroups.subject")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
                 <input
+                  ref={subjectInput}
+                  required
                   dir="auto"
                   value={subject}
                   maxLength={128}
+                  aria-labelledby="meta-group-subject-label"
+                  aria-invalid={Boolean(subjectError) || undefined}
+                  aria-describedby={subjectError ? "meta-group-subject-error" : undefined}
                   onChange={(event) => {
                     const next = event.target.value;
                     setSubject(next);
@@ -2077,6 +2327,7 @@ function MetaOfficialGroups({
                   }}
                   placeholder={t("tenant.connection.officialGroups.subjectPlaceholder")}
                 />
+                {subjectError ? <small id="meta-group-subject-error" className="field-error">{subjectError}</small> : null}
               </label>
               <label>
                 {t("tenant.connection.officialGroups.joinApproval")}
@@ -2095,9 +2346,12 @@ function MetaOfficialGroups({
               <label className="meta-description-field">
                 <span>{t("tenant.connection.officialGroups.description")} <small>{t("tenant.connection.optional")}</small></span>
                 <textarea
+                  ref={descriptionInput}
                   dir="auto"
                   value={description}
                   maxLength={2048}
+                  aria-invalid={Boolean(descriptionError) || undefined}
+                  aria-describedby={descriptionError ? "meta-group-description-error" : undefined}
                   onChange={(event) => {
                     const next = event.target.value;
                     setDescription(next);
@@ -2105,6 +2359,7 @@ function MetaOfficialGroups({
                   }}
                   placeholder={t("tenant.connection.officialGroups.descriptionPlaceholder")}
                 />
+                {descriptionError ? <small id="meta-group-description-error" className="field-error">{descriptionError}</small> : null}
               </label>
               <div className="meta-group-actions">
                 <a href={capability.documentationUrl} target="_blank" rel="noreferrer">
@@ -2113,7 +2368,9 @@ function MetaOfficialGroups({
                 <button
                   type="button"
                   className="button primary"
-                  disabled={creating || !subject.trim()}
+                  aria-busy={creating || undefined}
+                  aria-disabled={creating || undefined}
+                  onClickCapture={guardBusyButton}
                   onClick={() => void createGroup()}
                 >
                   {t(creating ? "tenant.connection.officialGroups.requesting" : "tenant.connection.officialGroups.create")}
@@ -2134,7 +2391,7 @@ function MetaOfficialGroups({
               <div>
                 <b>{t("tenant.connection.officialGroups.requestFailedTitle")}</b>
                 <p>{createError}</p>
-                <button type="button" className="button small" disabled={creating} onClick={() => void createGroup()}>
+                <button type="button" className="button small" aria-busy={creating || undefined} aria-disabled={creating || undefined} onClickCapture={guardBusyButton} onClick={() => void createGroup()}>
                   {t("tenant.actions.retrySameRequest")}
                 </button>
               </div>
@@ -2143,379 +2400,5 @@ function MetaOfficialGroups({
         </>
       ) : null}
     </section>
-  );
-}
-
-export function ConnectionModal({
-  close,
-  mutationHeaders,
-  dashboardChanged,
-  created,
-}: {
-  close: () => void;
-  mutationHeaders: Record<string, string>;
-  dashboardChanged: () => Promise<boolean>;
-  created: (id: string) => void;
-}) {
-  const { locale, t } = useI18n();
-  const [provider, setProvider] = useState<"waha" | "meta">("waha");
-  const [step, setStep] = useState(1);
-  const [creating, setCreating] = useState(false);
-  const [accepted, setAccepted] = useState(false);
-  const [name, setName] = useState(() => t("tenant.setup.defaultName"));
-  const nameValid = Boolean(name.trim()) && (provider !== "meta" || (name.trim().length <= 100 && !/\p{Cc}/u.test(name)));
-  const [metaAccessToken, setMetaAccessToken] = useState("");
-  const [metaManual, setMetaManual] = useState(false);
-  const [metaPurpose, setMetaPurpose] = useState<"NEW_NUMBER" | "ADD_ACCESS">("NEW_NUMBER");
-  const [metaPhoneNumberId, setMetaPhoneNumberId] = useState("");
-  const [metaWabaId, setMetaWabaId] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [assetConflict, setAssetConflict] = useState(false);
-  const [result, setResult] = useState<{
-    id: string;
-    state?: string;
-    operation?: { id?: string; state?: string };
-  } | null>(null);
-  const [idempotencyKey] = useState(() => crypto.randomUUID());
-  const closeGuard = useDialogCloseGuard(close, creating);
-  const metaConfigurationReady =
-    /^\d{5,32}$/u.test(metaPhoneNumberId) &&
-    /^\d{5,32}$/u.test(metaWabaId) &&
-    metaAccessToken.length >= 16;
-  const create = async () => {
-    if (
-      (provider === "waha" && !accepted) ||
-      !nameValid ||
-      (provider === "meta" && !metaConfigurationReady)
-    ) return;
-    setCreating(true);
-    setError(null);
-    setAssetConflict(false);
-    try {
-      const response = await fetch("/api/connections", {
-        method: "POST",
-        headers: {
-          ...mutationHeaders,
-          "idempotency-key": idempotencyKey,
-        },
-        body: JSON.stringify({
-          provider,
-          name: name.trim(),
-          engine: provider === "waha" ? "GOWS" : undefined,
-          disclosureAccepted: provider === "waha" ? accepted : undefined,
-          disclosureVersion: provider === "waha" ? "2026-08-09" : undefined,
-          accessToken: provider === "meta" ? metaAccessToken : undefined,
-          phoneNumberId: provider === "meta" ? metaPhoneNumberId : undefined,
-          wabaId: provider === "meta" ? metaWabaId : undefined,
-          eligibilityAccepted: provider === "meta" && accepted ? true : undefined,
-          eligibilityVersion: provider === "meta" && accepted ? "2026-08-09" : undefined,
-        }),
-      });
-      if (!response.ok) {
-        if (provider === "meta" && response.status === 409) {
-          const failure = (await response.clone().json().catch(() => null)) as { code?: unknown } | null;
-          if (failure?.code === "META_SIGNUP_ASSET_CONFLICT") {
-            setAssetConflict(true);
-            throw operatorLocalFailure(t("tenant.metaSignup.reason.META_SIGNUP_ASSET_CONFLICT"));
-          }
-        }
-        throw operatorLocalFailure(await apiError(response));
-      }
-      const acceptedResult = (await response.json()) as {
-        id: string;
-        state?: string;
-        operation?: { id?: string; state?: string };
-      };
-      setResult(acceptedResult);
-      setStep(4);
-      closeGuard.resetDirty();
-      void dashboardChanged();
-    } catch (requestError) {
-      setError(
-        operatorFailureMessage(requestError, t("tenant.setup.errors.request")),
-      );
-    } finally {
-      // Provider credentials live only in this transient setup form. The
-      // control plane stores the accepted token in the private secret manager.
-      setMetaAccessToken("");
-      setCreating(false);
-    }
-  };
-  return (
-    <ModalDialog
-      close={closeGuard.requestClose}
-      focusVersion={step}
-      className="modal-backdrop"
-      aria-label={t("tenant.setup.ariaLabel")}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) closeGuard.requestClose();
-      }}
-    >
-      <div
-        className="modal connection-modal"
-        data-unsaved={closeGuard.dirty || undefined}
-        onChangeCapture={closeGuard.markDirty}
-      >
-        <div className="modal-head">
-          <div>
-            {provider === "meta" && step === 2 && !metaManual ? null : <span className="eyebrow">
-              {t("tenant.setup.eyebrow", { step: formatNumber(Math.min(step, 3), locale), total: formatNumber(3, locale) })}
-            </span>}
-            <h2 data-modal-initial-focus tabIndex={-1}>
-              {step === 1
-                ? t("tenant.setup.steps.chooseTitle")
-                : step === 2
-                  ? t("tenant.setup.steps.reviewTitle")
-                  : step === 3
-                    ? t("tenant.setup.steps.readyTitle")
-                    : t("tenant.setup.steps.startedTitle")}
-            </h2>
-            <p>
-              {step === 1
-                ? t("tenant.setup.steps.chooseBody")
-                : step === 2
-                  ? t("tenant.setup.steps.reviewBody")
-                  : step === 3
-                    ? t("tenant.setup.steps.readyBody")
-                    : t("tenant.setup.steps.startedBody")}
-            </p>
-          </div>
-          <button type="button" aria-label={t("tenant.setup.actions.close")} onClick={closeGuard.requestClose}>×</button>
-        </div>
-        <DirtyCloseConfirmation guard={closeGuard} />
-        {step === 1 ? (
-          <>
-            <fieldset className="provider-options">
-              <legend className="sr-only">{t("tenant.setup.ariaLabel")}</legend>
-              <label
-                className={provider === "waha" ? "selected" : ""}
-              >
-                <input className="sr-only" type="radio" name="connection-provider" value="waha" checked={provider === "waha"} onChange={() => { setProvider("waha"); setAccepted(false); }} />
-                <span className="provider-big" aria-hidden="true">W</span>
-                <span>
-                  <b>{t("tenant.setup.providers.linkedTitle")}</b>
-                  <small>{t("tenant.setup.providers.linkedBody")}</small>
-                  <em>{t("tenant.setup.providers.linkedMeta")}</em>
-                </span>
-                <i aria-hidden="true">✓</i>
-              </label>
-              <label className={provider === "meta" ? "selected" : ""}>
-                <input className="sr-only" type="radio" name="connection-provider" value="meta" aria-describedby="meta-connector-status" checked={provider === "meta"} onChange={() => { setProvider("meta"); setAccepted(false); }} />
-                <span className="provider-big meta" aria-hidden="true">M</span>
-                <span>
-                  <b>{t("tenant.setup.providers.metaTitle")}</b>
-                  <small>{t("tenant.setup.providers.metaBody")}</small>
-                  <em id="meta-connector-status">
-                    {t("tenant.setup.providers.metaMeta")}
-                  </em>
-                </span>
-                <i aria-hidden="true">✓</i>
-              </label>
-            </fieldset>
-            {provider === "waha" ? (
-              <section className="waha-engine-selector" aria-labelledby="qualified-waha-engine">
-                <h3 id="qualified-waha-engine">{t("tenant.setup.mode.legend")}</h3>
-                <div>
-                  <div className="selected">
-                    <span>
-                      <b>{t("tenant.setup.mode.recommended")}</b>
-                      <em>{t("tenant.setup.mode.default")}</em>
-                      <small>{t("tenant.setup.mode.recommendedBody")}</small>
-                    </span>
-                  </div>
-                </div>
-              </section>
-            ) : null}
-            <label>
-              {t("tenant.setup.name.label")}
-              <input
-                required
-                maxLength={provider === "meta" ? 100 : 160}
-                value={name}
-                dir="auto"
-                aria-invalid={!nameValid || undefined}
-                aria-describedby="connection-name-help"
-                onChange={(event) => setName(event.target.value)}
-                placeholder={t("tenant.setup.name.placeholder")}
-              />
-              <small id="connection-name-help">{t(provider === "meta" ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
-            </label>
-          </>
-        ) : step === 2 && provider === "meta" && !metaManual ? (
-          <>
-          <fieldset className="provider-options" disabled={creating}>
-            <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
-            {(["NEW_NUMBER", "ADD_ACCESS"] as const).map(value => <label key={value} className="check">
-              <input type="radio" name="meta-connection-purpose" value={value} checked={metaPurpose === value} onChange={() => setMetaPurpose(value)} />
-              <span>{t(`tenant.metaSignup.addAccess.purpose.${value}`)}</span>
-            </label>)}
-          </fieldset>
-          <Suspense fallback={<SectionLoading />}><MetaSignup name={name} purpose={metaPurpose} mutationHeaders={mutationHeaders} busyChanged={setCreating}
-            created={(id) => { closeGuard.resetDirty(); void dashboardChanged(); created(id); }}
-            back={() => setStep(1)} manual={() => setMetaManual(true)} /></Suspense>
-          </>
-        ) : step === 2 ? (
-          <div className="meta-setup-step">
-            <div className="disclosure">
-              <span className="warning-box" aria-hidden="true">!</span>
-              <div>
-                <b>
-                  {provider === "waha"
-                    ? t("tenant.setup.review.linkedTitle")
-                    : t("tenant.setup.review.metaTitle")}
-                </b>
-                <p>
-                  {provider === "waha"
-                    ? t("tenant.setup.review.linkedBody")
-                    : t("tenant.setup.review.metaBody")}
-                </p>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={accepted}
-                    onChange={(event) => setAccepted(event.target.checked)}
-                  />{" "}
-                  {t(provider === "meta" ? "tenant.setup.review.metaGroupsAccept" : "tenant.setup.review.accept")}
-                </label>
-              </div>
-            </div>
-            {provider === "meta" ? (
-              <div className="meta-credential-grid">
-                <label>
-                  {t("tenant.setup.meta.phoneId")}
-                  <input
-                    inputMode="numeric"
-                    dir="ltr"
-                    autoComplete="off"
-                    maxLength={32}
-                    value={metaPhoneNumberId}
-                    onChange={(event) => setMetaPhoneNumberId(event.target.value.trim())}
-                    placeholder={t("tenant.setup.meta.phoneIdPlaceholder")}
-                  />
-                </label>
-                <label>
-                  {t("tenant.setup.meta.wabaId")}
-                  <input
-                    inputMode="numeric"
-                    dir="ltr"
-                    autoComplete="off"
-                    maxLength={32}
-                    value={metaWabaId}
-                    onChange={(event) => setMetaWabaId(event.target.value.trim())}
-                    placeholder={t("tenant.setup.meta.wabaIdPlaceholder")}
-                  />
-                </label>
-                <label className="meta-token-field">
-                  {t("tenant.setup.meta.token")}
-                  <input
-                    type="password"
-                    dir="ltr"
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    maxLength={4096}
-                    value={metaAccessToken}
-                    onChange={(event) => setMetaAccessToken(event.target.value)}
-                    placeholder={t("tenant.setup.meta.tokenPlaceholder")}
-                  />
-                  <small>
-                    {t("tenant.setup.meta.tokenHelp")}
-                  </small>
-                </label>
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          <div className="ready-state">
-            <span className={`radar ${step === 4 && result?.state === "WORKING" ? "" : "neutral"}`}>
-              <i />
-            </span>
-            <h3>
-              {step === 4
-                ? t("tenant.setup.ready.requestedTitle")
-                : t("tenant.setup.ready.planTitle")}
-            </h3>
-            <p>
-              {step === 4
-                ? provider === "meta"
-                  ? t("tenant.setup.ready.metaAccepted")
-                  : t("tenant.setup.ready.linkedAccepted")
-                : t("tenant.setup.ready.next")}
-            </p>
-            <div>
-              <span>{t("tenant.setup.ready.mode")}</span>
-              <b>{provider === "waha" ? t("tenant.setup.mode.recommended") : t("tenant.setup.ready.official")}</b>
-            </div>
-            {provider === "waha" ? (
-              <div>
-                <span>{t("tenant.setup.ready.capacity")}</span>
-                <b>{t("tenant.setup.ready.capacityValue")}</b>
-              </div>
-            ) : null}
-            <div>
-              <span>{t("tenant.setup.ready.protection")}</span>
-              <b>{t("tenant.setup.ready.protectionValue")}</b>
-            </div>
-            {result?.operation ? (
-              <div>
-                <span>{t("tenant.setup.ready.status")}</span>
-                <b><Status value={result.operation.state ?? "QUEUED"} /></b>
-              </div>
-            ) : null}
-          </div>
-        )}
-        {error ? (
-          <div className="disclosure" role="alert">
-            <span className="warning-box" aria-hidden="true">!</span>
-            <div>
-              <b>{t("tenant.setup.errors.title")}</b>
-              <p>{error}</p>
-              {!assetConflict && (
-                <small>
-                  {t("tenant.setup.errors.retry")}{provider === "meta" ? ` ${t("tenant.setup.errors.reenterToken")}` : ""}
-                </small>
-              )}
-            </div>
-          </div>
-        ) : null}
-        {step === 2 && provider === "meta" && !metaManual ? null : <div className="modal-actions">
-          {step < 4 && (
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => { if (step === 1) { closeGuard.requestClose(); return; } if (step === 2) setMetaManual(false); setStep(step - 1); }}
-            >
-              {t(step === 1 ? "tenant.setup.actions.cancel" : "tenant.setup.actions.back")}
-            </button>
-          )}
-          <button
-            type="button"
-            className="button primary"
-            disabled={
-              creating ||
-              (step === 1 && !nameValid) ||
-              (step === 2 && ((provider === "waha" && !accepted) || (provider === "meta" && !metaConfigurationReady))) ||
-              (provider === "meta" && step === 3 && !metaConfigurationReady)
-            }
-            onClick={() =>
-              step < 3
-                ? (setError(null), setStep(step + 1))
-                : step === 3
-                  ? create()
-                  : result
-                    ? created(result.id)
-                    : closeGuard.requestClose()
-            }
-          >
-            {step < 3
-              ? t("tenant.setup.actions.continue")
-              : step === 3
-                ? creating
-                  ? t("tenant.setup.actions.creating")
-                  : t("tenant.setup.actions.start")
-                : t("tenant.setup.actions.view")}
-          </button>
-        </div>}
-      </div>
-    </ModalDialog>
   );
 }

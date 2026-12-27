@@ -17,6 +17,7 @@ export type InvitationMailerConfig = {
   providerSecretReference: string;
   sender: string;
   templateId: string;
+  notificationTemplateId?: string;
   testRecipients?: ReadonlySet<string>;
   portalOrigin: string;
 };
@@ -72,6 +73,9 @@ export function loadInvitationMailerConfig(
     ),
     sender: canonicalEmail(required(environment.INVITATION_EMAIL_FROM, "INVITATION_EMAIL_FROM"), "INVITATION_EMAIL_FROM"),
     templateId: boundedToken(required(environment.INVITATION_EMAIL_TEMPLATE_ID, "INVITATION_EMAIL_TEMPLATE_ID"), "INVITATION_EMAIL_TEMPLATE_ID"),
+    notificationTemplateId: environment.NOTIFICATION_EMAIL_TEMPLATE_ID
+      ? boundedToken(environment.NOTIFICATION_EMAIL_TEMPLATE_ID, "NOTIFICATION_EMAIL_TEMPLATE_ID")
+      : undefined,
     testRecipients: parseTestRecipients(environment.WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST),
     portalOrigin: portalUrl.origin,
   };

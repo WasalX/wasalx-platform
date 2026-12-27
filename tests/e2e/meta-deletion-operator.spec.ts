@@ -8,6 +8,7 @@ import {
 } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
+import { openPlatformAccount } from "../support/platform-console.mjs";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 import {
   deletionReviewCaptureTitle,
@@ -52,6 +53,7 @@ async function captureReview(
   const nextTheme = currentTheme === "dark" ? "light" : "dark";
   for (const theme of [currentTheme, nextTheme]) {
     if (theme !== currentTheme) {
+      await openPlatformAccount(page);
       await page
         .getByRole("button", {
           name: copy[
@@ -179,24 +181,25 @@ for (const scenario of [
         name: copy["platform.deletion.refresh"],
         exact: true,
       });
+      // Opening the place reads the list once; Refresh reads it again.
+      await expect(panel.locator("article")).toContainText(
+        copy["operatorTools.deletion.state.SCOPE_REVIEW_REQUIRED"],
+      );
+      expect(reads).toBe(1);
       await refresh.click();
-      await expect(
-        panel.getByText(copy["platform.deletion.state.SCOPE_REVIEW_REQUIRED"], {
-          exact: false,
-        }),
-      ).toBeVisible();
+      await expect.poll(() => reads).toBe(2);
+      await expect(refresh).toBeEnabled();
       const displayTime = new Intl.DateTimeFormat(languageTag(locale), {
         dateStyle: "medium",
         timeStyle: "short",
         timeZone: timezoneId,
       }).format(new Date(original.receivedAt));
       await expect(panel.locator("article")).toContainText(displayTime);
-      expect(reads).toBe(1);
+      expect(reads).toBe(2);
       await panel
-        .getByRole("button", {
-          name: copy["platform.deletion.review"],
-          exact: true,
-        })
+        .locator("article")
+        .getByRole("button")
+        .filter({ hasText: copy["operatorTools.review"] })
         .click();
       const disposition = panel.getByRole("combobox", {
         name: copy["platform.deletion.disposition"],
@@ -221,9 +224,7 @@ for (const scenario of [
           disposition.locator("xpath=ancestor::form[1]"),
           [
             disposition,
-            panel.getByLabel(copy["platform.deletion.evidence"], {
-              exact: true,
-            }),
+            panel.getByText("scope-proof.txt", { exact: true }),
             save,
           ],
           "dark",
@@ -256,9 +257,9 @@ for (const scenario of [
         await expect(save).toHaveCount(0);
         await expect(reconcile).toHaveCount(0);
         await expect(panel.locator("article")).toContainText(
-          copy["platform.deletion.state.NEEDS_INFORMATION"],
+          copy["operatorTools.deletion.state.NEEDS_INFORMATION"],
         );
-        expect(reads).toBe(2);
+        expect(reads).toBe(3);
         expect(writes).toBe(0);
         expect(attempts).toHaveLength(1);
         return;
@@ -272,7 +273,7 @@ for (const scenario of [
           }),
         ).toBeEnabled();
         await expect(panel.locator("article")).toContainText(
-          copy["platform.deletion.state.SCOPE_REVIEW_REQUIRED"],
+          copy["operatorTools.deletion.state.SCOPE_REVIEW_REQUIRED"],
         );
         expect(writes).toBe(0);
         expect(attempts).toHaveLength(1);
@@ -283,7 +284,7 @@ for (const scenario of [
         await expect(reconcile).toBeEnabled();
         await refresh.click();
         await expect(panel.locator("article")).toContainText(
-          copy["platform.deletion.state.HELD"],
+          copy["operatorTools.deletion.state.HELD"],
         );
         expect(attempts).toHaveLength(1);
         expect(writes).toBe(1);
@@ -293,7 +294,7 @@ for (const scenario of [
       }
       await expect(save).toHaveCount(0);
       await expect(panel.locator("article")).toContainText(
-        copy["platform.deletion.state.HELD"],
+        copy["operatorTools.deletion.state.HELD"],
       );
       expect(writes).toBe(1);
 
@@ -305,11 +306,12 @@ for (const scenario of [
           "platform-meta-deletion-after-review",
           row,
           [
-            row.getByText(copy["platform.deletion.state.HELD"]),
-            row.getByRole("button", {
-              name: copy["platform.deletion.review"],
+            row.getByText(copy["operatorTools.deletion.state.HELD"], {
               exact: true,
             }),
+            row
+              .getByRole("button")
+              .filter({ hasText: copy["operatorTools.review"] }),
           ],
           "light",
         );
@@ -355,7 +357,7 @@ for (const scenario of [
           }
           await expect(articles).toHaveCount(201);
           await expect(articles.last()).toContainText(
-            copy["platform.deletion.state.NEEDS_INFORMATION"],
+            copy["operatorTools.deletion.state.NEEDS_INFORMATION"],
           );
           await expect(more).toHaveCount(0);
           expect(cursors).toEqual([null, receipts[99].id, receipts[199].id]);
@@ -376,7 +378,7 @@ test(
     await page.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
     await page.goto(`${origin}/platform#meta-deletion`);
     const panel = page.getByRole("main").locator("#meta-deletion");
-    const button = (key: "refresh" | "review" | "saveReview" | "cancel") =>
+    const button = (key: "refresh" | "saveReview" | "cancel") =>
       panel.getByRole("button", {
         name: copy[`platform.deletion.${key}`],
         exact: true,
@@ -392,7 +394,7 @@ test(
       return (await response.json()).items as (typeof original)[];
     };
     const listed = await list();
-    const heldState = copy["platform.deletion.state.HELD"];
+    const heldState = copy["operatorTools.deletion.state.HELD"];
     const row = panel.locator("article").filter({ hasText: heldState });
     const held = listed.filter(({ state }) => state === "HELD");
     expect(held).toHaveLength(1);
@@ -410,10 +412,8 @@ test(
       }
     });
     await row
-      .getByRole("button", {
-        name: copy["platform.deletion.review"],
-        exact: true,
-      })
+      .getByRole("button")
+      .filter({ hasText: copy["operatorTools.review"] })
       .click();
     await panel
       .getByRole("combobox", { name: copy["platform.deletion.disposition"] })

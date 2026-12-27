@@ -1,3 +1,4 @@
+import { setTheme } from "./shell";
 import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   expect,
@@ -10,27 +11,23 @@ import {
 } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
 import {
+  formatNumber,
   formatPastRelativeTime,
   formatRelativeTime,
 } from "../../lib/i18n/format.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
-import { pluralCategory } from "../../lib/i18n/translate.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
+import { conversationPage } from "./conversation-page";
 import { captureViewport } from "./viewport-capture";
+import { captureTableAtTablet } from "./tablet-table-capture";
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
 
 const now = "2026-11-28T12:00:00.000Z";
 
-// An info mark beside wrapping text stays a circle; a flex row must not squash it.
-async function expectRoundMark(mark: Locator) {
-  await expect(mark).toBeVisible();
-  const box = (await readyBoundingBox(mark))!;
-  expect(box.width).toBeCloseTo(box.height, 0);
-}
 const member = {
   id: "32000000-0000-4000-8000-000000000061",
   user_id: "32000000-0000-4000-8000-000000000062",
@@ -65,11 +62,13 @@ const unknownInvitation = {
 };
 const invitationsPath = "/api/team/invitations";
 const rejectedEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`;
+// #1510: the form checks the server's own rule, so a server rejection needs an address the rule accepts.
+const serverRejectedEmail = "server-rejects@example.test";
 const memberPath = `/api/team/members/${member.id}`;
 
 const groupInboxPrimaryId = "41000000-0000-4000-8000-000000000011";
 const groupInboxSecondaryId = "41000000-0000-4000-8000-000000000012";
-const groupInboxPrimaryName = "Riyadh · Last mile";
+const groupInboxPrimaryName = "Riyadh · Field team";
 const groupInboxLatestMessage =
   "Shipment 1234567890 needs an updated delivery window.";
 const groupInboxMediaCapabilities = {
@@ -274,7 +273,22 @@ export function registerTeamActionJourneys(
   const memberRow = (page: Page) =>
     page.getByRole("row").filter({ hasText: member.email });
   const invitationRow = (page: Page, email: string) =>
-    page.getByRole("article").filter({ hasText: email });
+    page.getByRole("row").filter({ hasText: email });
+  // An invitation opens from its row in the People list; its actions are in the panel.
+  const openInvitation = async (page: Page, email: string) => {
+    await invitationRow(page, email)
+      .getByRole("button", { name: t("tenant.team.actions.manage"), exact: true })
+      .click();
+    const panel = page.getByRole("dialog", { name: t("people.invitation.title"), exact: true });
+    await expect(panel.getByText(email, { exact: true })).toBeVisible();
+    return panel;
+  };
+  const inviteButton = (page: Page) =>
+    page.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true });
+  const toolbarButton = (page: Page, key: "people.accounts") =>
+    page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t(key) });
+  const backToPeople = (page: Page) =>
+    page.locator("#main-content").getByRole("button", { name: t("people.back"), exact: true });
   const notice = (page: Page) => page.locator('.team-feedback[role="status"]');
 
   // A rejected field's border and focus outline both take the theme's danger token (issue 919).
@@ -316,7 +330,7 @@ export function registerTeamActionJourneys(
       })
       .click();
     return page.getByRole("dialog", {
-      name: `${t("tenant.team.member.title")} ${member.display_name}`,
+      name: member.display_name,
       exact: true,
     });
   }
@@ -329,9 +343,13 @@ export function registerTeamActionJourneys(
       data.invitations.push(unknownInvitation);
       const writes = await openTeam(page, data);
       await expect(
-        memberRow(page).getByText(t("tenant.team.readOnly"), { exact: true }),
+        page.locator(".team-layout").getByText(t("tenant.team.readOnly"), { exact: true }),
       ).toBeVisible();
       const team = page.locator(".team-layout");
+      await expect(memberRow(page)).toBeVisible();
+      // Rows a read-only role sees carry no control, and an invitation it may not see is not listed.
+      await expect(team.getByRole("table").getByRole("button")).toHaveCount(0);
+      await expect(invitationRow(page, invitation.email)).toHaveCount(0);
       await expect(
         team.getByText(t("tenant.team.invitations.restrictedBody"), {
           exact: true,
@@ -345,7 +363,7 @@ export function registerTeamActionJourneys(
         "revoke",
       ] as const) {
         await expect(
-          team.getByRole("button", {
+          page.getByRole("button", {
             name: t(`tenant.team.actions.${key}`),
             exact: true,
           }),
@@ -365,7 +383,7 @@ export function registerTeamActionJourneys(
     });
   }
 
-  test("Team tablist with ticket-account attention badge does not overflow the viewport horizontally", async ({
+  test("Team toolbar with the case-account attention count does not overflow the viewport horizontally", async ({
     page,
   }, testInfo) => {
     const data = teamData(true);
@@ -397,25 +415,18 @@ export function registerTeamActionJourneys(
       }),
     );
     await openTeam(page, data);
-    const tablist = page.getByRole("tablist", {
-      name: t("tenant.team.tabs.label"),
-      exact: true,
-    });
-    const accountsTab = tablist.getByRole("tab", {
-      name: t("tenant.team.tabs.accounts"),
-    });
-    await expect(accountsTab.locator(".team-tab-badge .sr-only")).toHaveText(
-      new RegExp(t("tenant.team.tabs.attentionLabel"), "u"),
+    const accountsButton = toolbarButton(page, "people.accounts");
+    await expect(accountsButton.locator(".team-account-attention .sr-only")).toContainText(
+      t("people.accountsAttention"),
     );
+    await expect(accountsButton).toContainText(formatNumber(1, locale));
     const geometry = await page.evaluate(async () => {
       await document.fonts.ready;
       const root = document.documentElement;
-      const tabs = document.querySelector<HTMLElement>(".tabs.team-tabs");
       return {
         innerWidth: window.innerWidth,
         clientWidth: root.clientWidth,
         scrollWidth: root.scrollWidth,
-        tabsPosition: tabs ? getComputedStyle(tabs).position : null,
       };
     });
     if (testInfo.project.name === "mobile-390") {
@@ -423,7 +434,222 @@ export function registerTeamActionJourneys(
       expect(geometry.innerWidth).toBeLessThanOrEqual(390);
     }
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.innerWidth);
-    expect(geometry.tabsPosition).toBe("relative");
+    const box = await readyBoundingBox(toolbarButton(page, "people.accounts"));
+    expect(box !== null && box.x >= 0 && box.x + box.width <= geometry.clientWidth).toBe(true);
+  });
+
+  test("People shows each person's teams and access, matched by account and never in part", async ({ page }) => {
+    const namesake = { ...member, id: "32000000-0000-4000-8000-000000000065", user_id: "32000000-0000-4000-8000-000000000066", email: "namesake@example.test" };
+    const data = teamData(true);
+    data.members.push(namesake);
+    const names = ["Support fixture", "Billing fixture", "Escalations fixture"];
+    // The namesake is only in the first team; the help desk's own name and address for a person are not used.
+    const access: Record<string, string[][]> = {
+      [member.user_id]: [["read", "create", "change", "overview"], ["read", "overview"], []],
+      [namesake.user_id]: [["read"], [], []],
+    };
+    let cutOff = false;
+    const reads: string[] = [];
+    await page.route("**/api/inbox", (route) => {
+      const { operation, input } = route.request().postDataJSON() ?? {};
+      const team = (index: number) => ({ id: String(index + 1), name: names[index]!, note: "", active: true, version: "1" });
+      if (operation === "TEAM_LIST") {
+        reads.push(operation);
+        return route.fulfill({ json: { items: names.map((_, index) => team(index)), next_cursor: cutOff ? "3" : null } });
+      }
+      if (operation !== "TEAM_SHOW") return route.fallback();
+      reads.push(operation);
+      const index = Number(input.team_id) - 1;
+      return route.fulfill({
+        json: {
+          ...team(index), can_manage: true, can_grant: true, members_next_cursor: null,
+          members: Object.entries(access).map(([id, rows]) => ({ id, name: "Another name", email: "another@example.test", version: "1", direct_access: [], effective_access: rows[index], editable: true })),
+        },
+      });
+    });
+    await openTeam(page, data);
+    const two = (messages as Readonly<Record<string, string>>)[`workspaceSetup.targets.teams.${locale === "ar" ? "two" : "other"}`]!
+      .replace("{count}", formatNumber(2, locale));
+    await expect(memberRow(page).getByRole("cell", { name: two, exact: true })).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: namesake.email }).getByRole("cell", { name: names[0]!, exact: true })).toBeVisible();
+    expect(reads.filter((operation) => operation === "TEAM_SHOW").length % names.length, "one read per team, none per person").toBe(0);
+
+    const panel = await manageMember(page);
+    const row = (name: string) => panel.locator("dl > div").filter({ hasText: name });
+    await expect(row(names[0]!)).toContainText(t("people.access.readAndReply"));
+    await expect(row(names[1]!).locator("dd")).toHaveText(t("teams.readShort"));
+    await expect(row(names[2]!)).toHaveCount(0);
+    await panel.getByRole("button", { name: t("people.back"), exact: true }).click();
+
+    cutOff = true;
+    reads.length = 0;
+    await page.reload();
+    await expect(memberRow(page)).toBeVisible();
+    await expect.poll(() => reads).toContain("TEAM_LIST");
+    await expect(page.getByRole("columnheader", { name: t("teamsAdmin.title"), exact: true })).toHaveCount(0);
+    await expect(memberRow(page)).not.toContainText(two);
+    expect(reads).not.toContain("TEAM_SHOW");
+  });
+
+  const REPLY = ["read", "create", "change", "overview"];
+  const teamNames = ["Support fixture", "Billing fixture"];
+  // Two teams; the member is in the first one until a change adds the second.
+  async function helpDeskTeams(page: Page, options: { invitedTeams: boolean }) {
+    const access: string[][] = [REPLY, []];
+    const calls: { operation: string; input: Record<string, unknown> }[] = [];
+    let answer: (route: Route, input: Record<string, unknown>) => Promise<void> | void = (route) =>
+      route.fulfill({ json: { state: "APPLIED" } });
+    await page.route("**/api/inbox", (route) => {
+      const { operation, input } = route.request().postDataJSON() ?? {};
+      const team = (index: number) => ({ id: String(index + 1), name: teamNames[index]!, note: "", active: true, version: "1" });
+      if (operation === "TEAM_LIST") {
+        return route.fulfill({
+          json: { items: teamNames.map((_, index) => team(index)), next_cursor: null, ...(options.invitedTeams ? { invited_teams: true } : {}) },
+        });
+      }
+      if (operation === "TEAM_SHOW") {
+        const index = Number(input.team_id) - 1;
+        const row = { id: member.user_id, name: member.display_name, email: member.email, version: "31", direct_access: access[index], effective_access: access[index], editable: true };
+        return route.fulfill({ json: { ...team(index), can_manage: true, can_grant: true, members_next_cursor: null, members: [row] } });
+      }
+      if (operation === "TEAM_GRANT_SAVE") {
+        calls.push({ operation, input });
+        return answer(route, input);
+      }
+      if (operation === "TEAM_RECEIPT") {
+        calls.push({ operation, input });
+        return route.fulfill({ json: { state: "APPLIED" } });
+      }
+      return route.fallback();
+    });
+    return {
+      access,
+      calls,
+      answerWith: (next: typeof answer) => { answer = next; },
+    };
+  }
+
+  test("An invitation carries its teams, and the People list shows them", async ({ page }) => {
+    await helpDeskTeams(page, { invitedTeams: true });
+    const data = teamData(true);
+    data.capabilities.can_invite_to_teams = true;
+    data.invitations = [];
+    const writes = await openTeam(page, data);
+    await page.route(`**${invitationsPath}`, async (route) => {
+      const { teams } = route.request().postDataJSON();
+      data.invitations = [{ ...invitation, teams }];
+      await route.fulfill({ status: 201, json: data.invitations[0] });
+    });
+    await inviteButton(page).click();
+    const dialog = page.getByRole("dialog", { name: t("tenant.team.invite.title") });
+    await dialog.getByRole("textbox", { name: t("tenant.team.invite.email") }).fill(invitation.email);
+    const field = dialog.getByRole("group", { name: t("teamsAdmin.title") });
+    const teams = field.getByRole("combobox", { name: t("teams.team"), exact: true });
+    const access = (index: number) =>
+      field.getByRole("combobox", { name: t("people.invite.accessIn").replace("{team}", teamNames[index]!), exact: true });
+    await teams.first().selectOption("1");
+    await expect(access(0)).toHaveValue("reply");
+    await field.getByRole("button", { name: t("people.invite.anotherTeam"), exact: true }).click();
+    await expect(teams.nth(1)).toBeFocused();
+    // A team is chosen once.
+    await expect(teams.nth(1).locator('option[value="1"]')).toHaveCount(0);
+    await teams.nth(1).selectOption("2");
+    await access(1).selectOption("read");
+
+    // Administrators manage every team and an auditor has no help desk account.
+    const inviteRole = dialog.getByRole("combobox", { name: t("tenant.team.invite.role") });
+    for (const value of ["auditor", "tenant_admin"]) {
+      await inviteRole.selectOption(value);
+      await expect(field).toHaveCount(0);
+    }
+    await inviteRole.selectOption("agent");
+    await expect(access(1)).toHaveValue("read");
+    await dialog.getByRole("button", { name: t("tenant.team.invite.send") }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.postDataJSON().teams).toEqual([
+      { team_id: "1", access: REPLY },
+      { team_id: "2", access: ["read", "overview"] },
+    ]);
+
+    await expect(invitationRow(page, invitation.email)).toContainText(t("reports.allTeams"));
+    const panel = await openInvitation(page, invitation.email);
+    for (const name of teamNames) await expect(panel.getByText(name, { exact: true })).toBeVisible();
+    await expect(panel).toContainText(t("people.access.readAndReply"));
+  });
+
+  for (const older of ["server", "help desk"] as const) {
+    test(`An older ${older} gets an invitation without the teams field`, async ({ page }) => {
+      await helpDeskTeams(page, { invitedTeams: older === "server" });
+      const data = teamData(true);
+      if (older === "help desk") data.capabilities.can_invite_to_teams = true;
+      const writes = await openTeam(page, data);
+      await page.route(`**${invitationsPath}`, (route) => route.fulfill({ status: 201, json: invitation }));
+      await inviteButton(page).click();
+      const dialog = page.getByRole("dialog", { name: t("tenant.team.invite.title") });
+      await dialog.getByRole("textbox", { name: t("tenant.team.invite.email") }).fill("older@example.test");
+      await expect(dialog.getByRole("group", { name: t("teamsAdmin.title") })).toHaveCount(0);
+      await dialog.getByRole("button", { name: t("tenant.team.invite.send") }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]!.postDataJSON()).not.toHaveProperty("teams");
+    });
+  }
+
+  test("A team is added from the person's panel, and an unknown result is checked before anything else", async ({ page }) => {
+    const helpDesk = await helpDeskTeams(page, { invitedTeams: true });
+    await openTeam(page, teamData(true));
+    const panel = await manageMember(page);
+    const add = panel.getByRole("button", { name: t("people.member.addTeam"), exact: true });
+    const dialog = page.getByRole("dialog", {
+      name: t("people.member.addTeamTo").replace("{name}", isolation(member.display_name)),
+      exact: true,
+    });
+    const team = dialog.getByRole("combobox", { name: t("teams.team"), exact: true });
+    const save = dialog.getByRole("button", { name: t("teams.add"), exact: true });
+    const records = () => page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("wasalx:team-operation:")).length);
+    await add.click();
+    await expect(team.locator('option[value="2"]')).toHaveCount(1);
+    await expect(team.locator('option[value="1"]')).toHaveCount(0);
+
+    // Someone changed the person first: nothing was saved and nothing waits.
+    helpDesk.answerWith((route) => fulfillError(page, route, 409, { code: "CONFLICT" }));
+    await team.selectOption("2");
+    await save.click();
+    await expect(dialog.getByRole("alert")).toContainText(t("teamsAdmin.failed"));
+    expect(await records()).toBe(0);
+
+    helpDesk.answerWith((route) => fulfillError(page, route, 503, { code: "WORKSPACE_OUTCOME_UNKNOWN" }));
+    await save.click();
+    await expect(dialog.getByText(t("teamsAdmin.unknown"), { exact: true })).toBeVisible();
+    await expect(save).toBeDisabled();
+    expect(await records()).toBe(1);
+    const sent = helpDesk.calls.at(-1)!;
+    expect(sent.input).toEqual({
+      operation_id: expect.any(String), team_id: "2", member_id: member.user_id, expected_version: "31", access: REPLY,
+    });
+
+    helpDesk.access[1] = REPLY;
+    await dialog.getByRole("button", { name: t("teamsAdmin.check"), exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(helpDesk.calls.at(-1)).toEqual({
+      operation: "TEAM_RECEIPT",
+      input: { operation_id: sent.input.operation_id, kind: "TEAM_GRANT_SAVE", team_id: "2", member_id: member.user_id, cancel_if_missing: false },
+    });
+    expect(helpDesk.calls.filter(({ operation }) => operation === "TEAM_GRANT_SAVE"), "never sent twice by itself").toHaveLength(2);
+    expect(await records()).toBe(0);
+    await expect(panel.locator("dl > div").filter({ hasText: teamNames[1]! })).toContainText(t("people.access.readAndReply"));
+  });
+
+  test("a link to the roles opens them as their own section, with a way to People", async ({ page }) => {
+    await page.goto("/app?view=team&tab=roles");
+    const main = page.locator("#main-content");
+    await expect(main.getByRole("heading", { level: 1, name: t("shell.settings.roles"), exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tab=roles(?:&|$)/u);
+    await expect(toolbarButton(page, "people.accounts")).toHaveCount(0);
+    await main.getByRole("button", { name: t("people.roles.change"), exact: true }).click();
+    await expect(toolbarButton(page, "people.accounts")).toBeVisible();
+    await expect(page).toHaveURL(/\?view=team$/u);
   });
 
   if (locale === "ar") {
@@ -447,6 +673,12 @@ export function registerTeamActionJourneys(
         });
         await page.route("**/api/inbox", async (route) => {
           const { operation, input } = route.request().postDataJSON() ?? {};
+          if (operation === "TARGET_LIST") {
+            return route.fulfill({ json: { items: [], next_cursor: null, can_manage: true } });
+          }
+          if (operation === "TEAM_SHOW") {
+            return route.fulfill({ json: teams.execute(operation, input) });
+          }
           if (operation !== "TEAM_LIST") return route.fallback();
           await supportRead.promise;
           await route.fulfill({ json: teams.execute(operation, input) });
@@ -454,69 +686,55 @@ export function registerTeamActionJourneys(
 
         const team = page.locator(".team-layout");
         const skeleton = team.locator('.team-skeleton[aria-busy="true"]');
-        const summary = team.getByRole("region", { name: t("tenant.team.summary.label") });
-        const tablist = team.getByRole("tablist", { name: t("tenant.team.tabs.label"), exact: true });
-        const membersTab = tablist.getByRole("tab", { name: t("tenant.team.tabs.members") });
-        const teamsTab = tablist.getByRole("tab", { name: t("tenant.team.tabs.teams") });
-        const accountsTab = tablist.getByRole("tab", { name: t("tenant.team.tabs.accounts") });
-        const members = team.locator(".team-panel").filter({
-          has: page.getByRole("heading", { name: t("tenant.team.members.title"), exact: true }),
-        });
-        const invitations = team.locator(".team-panel").filter({
-          has: page.getByRole("heading", { name: t("tenant.team.invitations.title"), exact: true }),
-        });
+        const people = team.locator(".team-panel");
         const support = team.getByRole("region", { name: t("teamsAdmin.title"), exact: true });
         const accounts = team.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
         const top = (target: Locator) => target.evaluate((element) =>
           element.getBoundingClientRect().top + window.scrollY,
         );
-        const anchors = () => Promise.all([summary, tablist].map(top));
-        const expectAnchored = async (before: number[]) => {
-          const after = await anchors();
-          for (const [index, position] of before.entries()) {
-            expect(Math.abs(after[index]! - position)).toBeLessThanOrEqual(1);
-          }
-        };
-
         try {
           await open(page, "team");
-          await expect(skeleton).toHaveCSS("min-block-size", width === 390 ? "1184px" : "736px");
+          await expect(skeleton).toHaveCSS("min-block-size", "480px");
           await page.evaluate(() => document.fonts.ready);
           const skeletonTop = await top(skeleton);
           teamRead.resolve();
           await expect(skeleton).toHaveCount(0);
           await expect(memberRow(page)).toBeVisible();
           await expect(invitationRow(page, invitation.email)).toBeVisible();
-          await expect(members).toBeVisible();
-          await expect(invitations).toBeVisible();
-          expect(Math.abs(await top(summary) - skeletonTop)).toBeLessThanOrEqual(1);
-          const loading = await anchors();
+          await expect(people).toBeVisible();
+          // The first thing in the layout takes the skeleton's place.
+          expect(
+            Math.abs(await top(team.locator(":scope > *").first()) - skeletonTop),
+          ).toBeLessThanOrEqual(1);
 
-          await teamsTab.click();
+          const panel = await manageMember(page);
+          await panel.getByRole("button", { name: t("people.member.teams"), exact: true }).click();
+          await expect(panel).toHaveCount(0);
+          await expect(people).toHaveCount(0);
           const supportLoading = support.getByRole("status").filter({ hasText: t("teamsAdmin.loading") });
           await expect(supportLoading).toBeVisible();
           const supportTop = await top(support);
           supportRead.resolve();
           await expect(support.getByRole("button", {
-            name: `Synthetic customer support · ${t("teamsAdmin.active")}`,
+            name: "Synthetic customer support",
             exact: true,
           })).toBeVisible();
           await expect(supportLoading).toHaveCount(0);
-          await expectAnchored(loading);
           expect(Math.abs(await top(support) - supportTop)).toBeLessThanOrEqual(1);
 
-          await accountsTab.click();
+          await page.goBack();
+          await expect(people).toBeVisible();
+          await toolbarButton(page, "people.accounts").click();
           const accessLoading = accounts.getByRole("status").filter({ hasText: t("tenant.team.loading") });
           await expect(accessLoading).toHaveCSS("min-block-size", width === 390 ? "120px" : "88px");
           const accountsTop = await top(accounts);
           accessRead.resolve();
           await expect(accounts.getByText(t("tenant.workspaceAccess.disabled"), { exact: true })).toBeVisible();
           await expect(accessLoading).toHaveCount(0);
-          await expectAnchored(loading);
           expect(Math.abs(await top(accounts) - accountsTop)).toBeLessThanOrEqual(1);
-          expect(accountsTop).toBeGreaterThan(loading[1]!);
 
-          await membersTab.click();
+          await backToPeople(page).click();
+          await expect(people).toBeVisible();
         } finally {
           teamRead.resolve();
           supportRead.resolve();
@@ -525,20 +743,26 @@ export function registerTeamActionJourneys(
 
         if (width === 390) {
           await expectArabicMobileFit(team);
-          for (const control of [
-            page.locator('button[aria-controls="primary-navigation"]'),
-            page.locator('button[aria-controls="operational-notifications"]'),
-          ]) {
-            await expectTouchTarget(control);
-            await keyboardFocus(control);
-            await page.keyboard.press("Enter");
-            await expect(control).toHaveAttribute("aria-expanded", "true");
-            await page.keyboard.press("Escape");
-            await expect(control).toHaveAttribute("aria-expanded", "false");
-            await expect(control).toBeFocused();
-          }
+          // The section's back button leads to the Settings list, which carries the shell's own controls.
+          const back = page.getByRole("button", { name: t("shell.back"), exact: true });
+          await expectTouchTarget(back);
+          await keyboardFocus(back);
+          await page.keyboard.press("Enter");
+          const people = page
+            .getByRole("navigation", { name: t("shell.place.settings"), exact: true })
+            .getByRole("link", { name: t("shell.settings.people"), exact: true });
+          await expectTouchTarget(people);
+          const control = page.locator('button[aria-controls="notifications"]');
+          await expectTouchTarget(control);
+          await keyboardFocus(control);
+          await page.keyboard.press("Enter");
+          await expect(control).toHaveAttribute("aria-expanded", "true");
+          await page.keyboard.press("Escape");
+          await expect(control).toHaveAttribute("aria-expanded", "false");
+          await expect(control).toBeFocused();
+          await people.click();
 
-          await team.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true }).click();
+          await inviteButton(page).click();
           const dialog = page.getByRole("dialog");
           const close = dialog.getByRole("button", { name: t("tenant.team.invite.close"), exact: true });
           await expectArabicMobileFit(dialog.locator(".modal"));
@@ -564,7 +788,7 @@ export function registerTeamActionJourneys(
         const rows = (await response.json()) as Record<string, unknown>[];
         await route.fulfill({
           response,
-          json: rows.map((row) => {
+          json: [...rows, { ...rows[0], id: "51000000-0000-4000-8000-0000000000ff", state: "DENIED", access_expires_at: null }].map((row) => {
             const accessExpiresAt = row.access_expires_at ? activeUntil : null;
             const initialState = accessExpiresAt ? "APPROVED" : "PENDING";
             // The backend can expire its synthetic seed rows before this snapshot.
@@ -584,13 +808,51 @@ export function registerTeamActionJourneys(
         if (operation === "TEAM_LIST" || operation === "TEAM_SHOW") {
           return route.fulfill({ json: teams.execute(operation, input) });
         }
+        if (operation === "TARGET_LIST") {
+          return route.fulfill({ json: { items: [], next_cursor: null, can_manage: true } });
+        }
         if (operation === "GROUP_CHECK") {
           return route.fulfill({ json: { allowed: true } });
         }
-        if (operation === "GROUP_LIST") {
+        if (operation === "CONVERSATION_LIST") {
           return route.fulfill({
-            json: { items: groupInboxGroups, next_cursor: null },
+            json: conversationPage(
+              [],
+              null,
+              groupInboxGroups.map((item) => ({
+                kind: "group",
+                id: item.id,
+                ticket_number: null,
+                title: item.name,
+                name: item.name,
+                preview: groupInboxLatestMessage,
+                last_sender: "customer",
+                last_at: new Date(captureTime).toISOString(),
+                waiting_since: null,
+                unread: item.unread_count,
+                state: null,
+                closed: false,
+                team: null,
+                team_id: null,
+                owner: null,
+                owner_id: null,
+                mine: item.access_scope === "MY",
+                bot: false,
+                tags: [],
+                connection_id: null,
+                connection_name: null,
+                delivery_failed: false,
+              })),
+            ),
           });
+        }
+        if (operation === "SAVED_REPLY_LIST") {
+          return route.fulfill({
+            json: { items: [], next_cursor: null, can_manage: false },
+          });
+        }
+        if (operation === "GROUP_PARTICIPANTS") {
+          return route.fulfill({ json: [] });
         }
         if (operation === "GROUP_SHOW") {
           const selectedGroup =
@@ -660,7 +922,7 @@ export function registerTeamActionJourneys(
       });
       await page.route(`**${invitationsPath}`, async (route) => {
         expect(route.request().method()).toBe("POST");
-        expect(route.request().postDataJSON().email).toBe(rejectedEmail);
+        expect(route.request().postDataJSON().email).toBe(serverRejectedEmail);
         await fulfillError(page, route, 400, {
           code: "INVITATION_EMAIL_INVALID",
         });
@@ -678,10 +940,7 @@ export function registerTeamActionJourneys(
         ]),
       );
       if (theme === "light") {
-        await page.getByRole("button", {
-          name: t("tenant.theme.switchLight"),
-          exact: true,
-        }).click();
+        await setTheme(page, "light");
       }
       const application = page.locator('[data-application-ready="true"]');
       const team = application.locator(".team-layout");
@@ -702,10 +961,7 @@ export function registerTeamActionJourneys(
             team.getByText(t("tenant.loading.section"), { exact: true }),
           ).toHaveCount(0);
           if (name !== "support-teams") {
-            await expect(
-              team.locator(`time[datetime="${member.updated_at}"]`),
-            ).toHaveText(formatPastRelativeTime(member.updated_at, locale, captureTime));
-            await expect(team.locator(".team-invite-meta small")).toHaveText(
+            await expect(invitationRow(page, invitation.email).locator("small").last()).toHaveText(
               `${t("tenant.team.invitations.expires")} ${formatRelativeTime(invitation.expires_at, locale, captureTime)}`,
             );
           }
@@ -718,163 +974,105 @@ export function registerTeamActionJourneys(
         });
       };
 
-      const pendingStatus = t("tenant.status.inProgress");
-      const pending = page.getByRole("row").filter({
-        has: page.getByText(pendingStatus, { exact: true }),
-      });
-      const review = pending.getByRole("button", {
-        name: t("tenant.support.actions.review"),
-        exact: true,
-      });
-      const pendingLabel = pending.getByText(pendingStatus, { exact: true });
-      await pendingLabel.scrollIntoViewIfNeeded();
-      const approvedLabel = page
-        .locator(".support-requests")
-        .getByText(t("tenant.status.approved"), { exact: true });
-      await approvedLabel.scrollIntoViewIfNeeded();
-      await expect(pendingLabel).toBeInViewport();
-      await expect(approvedLabel).toBeInViewport();
+      const requests = page.locator(".support-layout").getByRole("article");
+      const pending = requests.filter({ hasText: t("people.support.requestExpires") });
+      const approved = requests.filter({ hasNotText: t("people.support.requestExpires") });
+      await expect(pending).toHaveCount(1);
+      await expect(approved).toHaveCount(1);
+      const pendingLabel = pending.getByRole("heading", { level: 2 });
+      const approvedLabel = approved.getByRole("heading", { level: 2 });
+      await expect(pendingLabel).toContainText("Nora · WasalX Support");
+      await expect(pending.locator(`time[datetime="${new Date(captureTime + 23 * 3_600_000).toISOString()}"]`)).toBeVisible();
+      await expect(approved.locator(`time[datetime="${activeUntil}"]`)).toHaveText(
+        formatRelativeTime(activeUntil, locale, captureTime),
+      );
       // Avatar initials skip the "·" separator in operator names (#920).
-      const supportAvatar = page
-        .locator(".support-requests tr", { hasText: "Nora · WasalX Support" })
-        .locator(".avatar");
+      const earlier = page.getByRole("region", { name: t("people.support.earlier"), exact: true });
+      const supportAvatar = earlier.getByRole("listitem").locator('[aria-hidden="true"]').first();
       await expect(supportAvatar).toHaveText("NW");
       await expect(supportAvatar).not.toContainText("·");
-      // At 390 px the requests table stacks, so operator, status and Review need no sideways scroll (#934).
+      // At 390 px who, why and the time left need no sideways scroll (#934).
       if (testInfo.project.name === "mobile-390") {
         const viewport = page.viewportSize()?.width ?? 0;
-        const supportRow = page.locator(".support-requests tr", { hasText: "Nora · WasalX Support" });
-        expect(
-          await page.locator(".support-requests table").evaluate((table) => (table.parentElement ? table.parentElement.scrollWidth - table.parentElement.clientWidth : -1)),
-        ).toBe(0);
-        for (const target of [
-          supportRow.locator("td").first(),
-          supportRow.locator(".status"),
-          supportRow.getByRole("button", { name: t("tenant.support.actions.review"), exact: true }),
-        ]) {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport);
+        for (const target of [pendingLabel, pending.locator("time"), pending.locator("dl")]) {
           const box = await readyBoundingBox(target);
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
-        await expectRoundMark(page.locator(".support-origin-note > span"));
       }
-      await capture("support-access", "support", pendingLabel, approvedLabel);
-      await review.click();
-      const reviewDialog = page.getByRole("dialog");
-      await expect(
-        reviewDialog.getByText(pendingStatus, { exact: true }),
-      ).toBeVisible();
-      await expect(
-        reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
-      ).toBeVisible();
-      if (testInfo.project.name === "mobile-390") {
-        await expectRoundMark(reviewDialog.locator(".group-config-readonly > span"));
+      await pendingLabel.scrollIntoViewIfNeeded();
+      await capture("support-access", "support", pendingLabel);
+      // Only an owner decides: an administrator reads both requests and gets no decision button.
+      for (const request of [pending, approved]) {
+        await expect(request.getByText(t("people.support.ownerOnly"), { exact: true })).toBeVisible();
+        await expect(request.getByRole("button")).toHaveCount(0);
+        // The privacy boundary is stated on every request.
+        await expect(request.getByText(t("people.support.neverSeesList"), { exact: true })).toBeVisible();
+        await expect(request.getByText(t("people.support.scope.operational_metadata"), { exact: true })).toBeVisible();
       }
-      // Every fact row is full and no cell at the inline end keeps a divider (#920).
-      const facts = await reviewDialog.locator(".support-request-facts").evaluate((list) => {
+      // Every fact row is full width, and the head, facts and note share one inline start (#920, #1040).
+      const card = await approved.evaluate((article) => {
+        const list = article.querySelector("dl")!;
         const box = list.getBoundingClientRect();
-        return Array.from(list.children, (cell) => {
-          const rect = cell.getBoundingClientRect();
-          const style = getComputedStyle(cell);
-          const endGap = style.direction === "rtl" ? rect.left - box.left : box.right - rect.right;
-          return { top: rect.top, full: Math.abs(rect.width - box.width) < 1, atEnd: Math.abs(endGap) < 1, endBorder: style.borderInlineEndWidth };
-        });
+        const start = (element: Element) => {
+          const rect = element.getBoundingClientRect();
+          return Math.round(getComputedStyle(article).direction === "rtl" ? rect.right : rect.left);
+        };
+        return {
+          full: Array.from(list.children, (row) => Math.abs(row.getBoundingClientRect().width - box.width) < 1),
+          starts: Array.from(article.children, start),
+        };
       });
-      expect(facts.length).toBeGreaterThan(0);
-      for (const cell of facts) {
-        expect(cell.full || facts.filter((other) => other.top === cell.top).length > 1).toBe(true);
-        if (cell.atEnd) expect(cell.endBorder).toBe("0px");
-      }
-      // Issue 1040: header, body, section headings and evidence cells share the 16 px inset, in operator language.
-      const insets = await reviewDialog.locator(".operational-drawer").evaluate((panel) => {
-        const start = (element: Element) => getComputedStyle(element).paddingInlineStart;
-        return [
-          ".group-drawer-head",
-          ".operational-drawer-body",
-          ".connection-detail-section-head",
-          ".support-request-facts > div",
-          ".support-metadata-preview > span",
-        ].map((selector) => [selector, Array.from(panel.querySelectorAll(selector), start)] as const);
-      });
-      for (const [selector, values] of insets) {
-        expect(values.length, selector).toBeGreaterThan(0);
-        expect(values, selector).toEqual(values.map(() => "16px"));
-      }
-      await expect(reviewDialog.getByText(t("tenant.support.drawer.deliveryHealthBody"), { exact: true })).toBeVisible();
-      expect(t("tenant.support.drawer.deliveryHealthBody")).not.toMatch(/\bsafe\b|آمن/u);
-      await capture(
-        "support-access-review",
-        "support",
-        reviewDialog.locator(".group-drawer-head"),
-        reviewDialog.locator(".support-request-facts"),
-      );
+      expect(card.full).toEqual([true, true, true]);
+      expect(new Set(card.starts).size).toBe(1);
+      await capture("support-access-review", "support", approvedLabel, approved.locator("dl"));
 
       await open(page, "team");
       expect(await page.evaluate(() => Date.now())).toBe(captureTime);
-      const teamTabs = team.getByRole("tablist", { name: t("tenant.team.tabs.label"), exact: true });
-      await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.accounts") }).click();
+      await toolbarButton(page, "people.accounts").click();
       await expect(accountsReady).toBeVisible();
-      await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.teams") }).click();
+      await backToPeople(page).click();
+      const memberPanel = await manageMember(page);
+      await expect(memberPanel.locator(`time[datetime="${member.updated_at}"]`)).toHaveText(
+        formatPastRelativeTime(member.updated_at, locale, captureTime),
+      );
+      await memberPanel.getByRole("button", { name: t("people.member.teams"), exact: true }).click();
       const supportTeams = page.getByRole("region", {
         name: t("teamsAdmin.title"),
         exact: true,
       });
-      const selected = supportTeams.getByRole("button", {
-        name: /Synthetic customer support/u,
-      });
-      await selected.click();
-      await expect(selected).toHaveAttribute("aria-current", "true");
-      // The edited team carries the accent wash and a full 1 px accent ring (#920).
-      const selection = await selected.evaluate((button) => {
-        const probe = document.createElement("span");
-        probe.style.color = "var(--wx-color-accent)";
-        probe.style.backgroundColor = "var(--wx-color-accent-wash)";
-        button.appendChild(probe);
-        const tokens = getComputedStyle(probe);
-        const accent = tokens.color;
-        const wash = tokens.backgroundColor;
-        probe.remove();
-        const style = getComputedStyle(button);
-        const ring = ["top", "right", "bottom", "left"].map((side) =>
-          ["width", "style", "color"].map((part) => style.getPropertyValue(`border-${side}-${part}`)).join(" "),
-        );
-        return { accent, wash, background: style.backgroundColor, ring };
-      });
-      expect(selection.background).toBe(selection.wash);
-      expect(selection.ring).toEqual(Array(4).fill(`1px solid ${selection.accent}`));
+      const line = supportTeams.getByRole("listitem").filter({ hasText: "Synthetic customer support" });
+      await expect(line.getByText(t("teamsAdmin.active"), { exact: true })).toBeVisible();
+      await line.getByRole("button", { name: "Synthetic customer support", exact: true }).click();
+      // The open team takes the place of the list and focus moves to its name.
+      const openTeam = page.locator("#main-content").getByRole("heading", { name: "Synthetic customer support", exact: true });
+      await expect(openTeam).toBeFocused();
+      await expect(line).toHaveCount(0);
       const teamName = supportTeams.getByRole("textbox", {
         name: t("teamsAdmin.name"),
         exact: true,
       });
       await expect(teamName).toHaveValue("Synthetic customer support");
-      await selected.evaluate((button) =>
-        button.scrollIntoView({ block: "center", behavior: "instant" }),
-      );
-      await expect(selected).toBeInViewport();
+      await openTeam.scrollIntoViewIfNeeded();
       await expect(teamName).toBeInViewport();
-      // Issue 1037: single-line fields keep the control height (the 44 px touch target on coarse pointers) in both scripts.
+      // Issue 1037: single-line fields keep one height in both scripts: 44 px in the team form, the control height (44 px on coarse pointers) elsewhere.
       const controlHeight = await page.evaluate(() => (matchMedia("(any-pointer: coarse)").matches ? 44 : 36));
-      const expectControlHeights = async (scope: Locator) => {
+      const expectControlHeights = async (scope: Locator, height = controlHeight) => {
         const heights = await scope
           .locator('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select')
           .evaluateAll((fields) => fields.map((field) => Math.round(field.getBoundingClientRect().height)));
         expect(heights.length).toBeGreaterThan(0);
-        expect(heights).toEqual(heights.map(() => controlHeight));
+        expect(heights).toEqual(heights.map(() => height));
       };
-      await expectControlHeights(supportTeams.locator("form.settings-form"));
-      // Member access is a panel heading at the panel title and body sizes, and no fieldset draws the browser border.
-      const typeOf = (target: Locator) =>
-        target.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return [style.fontSize, style.fontWeight, style.lineHeight];
-        });
+      await expectControlHeights(supportTeams.locator("form#team-form"), 44);
+      // People is a section heading, and no fieldset draws the browser border.
       const accessHeading = supportTeams.getByRole("heading", { name: t("teamsAdmin.access"), exact: true });
-      await expect(accessHeading.locator("xpath=../..")).toHaveClass(/(^|\s)panel-heading(\s|$)/u);
-      expect(await typeOf(accessHeading)).toEqual(
-        await typeOf(supportTeams.getByRole("heading", { name: t("teamsAdmin.title"), exact: true })),
-      );
-      expect(await typeOf(supportTeams.getByText(t("teamsAdmin.inherited"), { exact: true }))).toEqual(
-        await typeOf(supportTeams.getByText(t("teamsAdmin.body"), { exact: true })),
-      );
+      await expect(accessHeading).toBeVisible();
+      await expect(supportTeams.getByRole("switch", {
+        name: t("teams.accessFor").replace("{name}", "Synthetic agent").replace("{access}", t("teams.replyShort")),
+        exact: true,
+      })).toBeVisible();
+      await supportTeams.getByRole("button", { name: t("teams.exact").replace("{name}", "Synthetic agent"), exact: true }).click();
       const fieldsetBorders = await supportTeams
         .locator("fieldset")
         .evaluateAll((sets) => sets.map((set) => getComputedStyle(set).borderTopWidth));
@@ -883,52 +1081,27 @@ export function registerTeamActionJourneys(
       await capture(
         "support-teams",
         "team",
-        supportTeams.getByRole("heading", { name: t("teamsAdmin.title"), exact: true }),
+        openTeam,
       );
-      await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.members") }).click();
-      // The Members and Invitations panels keep the 16 px section gap.
-      const membersPanel = page.locator("section.panel").filter({
-        has: page.getByRole("heading", {
-          name: t("tenant.team.members.title"),
-          exact: true,
-        }),
-      });
-      const invitations = page.locator("section.panel").filter({
-        has: page.getByRole("heading", {
-          name: t("tenant.team.invitations.title"),
-          exact: true,
-        }),
-      });
-      const membersBox = await readyBoundingBox(membersPanel);
-      const invitationsBox = await readyBoundingBox(invitations);
-      expect(
-        Math.round((invitationsBox?.y ?? 0) - ((membersBox?.y ?? 0) + (membersBox?.height ?? 0))),
-      ).toBe(16);
-
-      const membersHeading = page.getByRole("heading", {
-        name: t("tenant.team.members.title"),
-        exact: true,
-      });
-      await membersHeading.evaluate((heading) =>
-        heading.scrollIntoView({ block: "center", behavior: "instant" }),
+      await page.goBack();
+      // Back leaves Teams entirely: the title names the list below it.
+      await expect(page.getByRole("heading", { level: 1, name: t("shell.settings.people"), exact: true })).toBeVisible();
+      // People and waiting invitations share one list.
+      const membersTable = page.getByRole("table").filter({ has: memberRow(page) });
+      await expect(membersTable).toHaveCount(1);
+      await expect(membersTable.getByRole("row").filter({ hasText: invitation.email })).toHaveCount(1);
+      await memberRow(page).evaluate((row) =>
+        row.scrollIntoView({ block: "center", behavior: "instant" }),
       );
       const memberName = memberRow(page).getByText(member.display_name, {
         exact: true,
       });
-      await expect(membersHeading).toBeInViewport();
       await expect(memberName).toBeInViewport();
-      await expect(
-        page.getByRole("region", { name: t("tenant.team.summary.label") }).getByText(
-          t("tenant.team.summary.identities.one").replace("{count}", new Intl.NumberFormat(languageTag(locale)).format(1)),
-          { exact: true },
-        ),
-      ).toBeVisible();
       await expect(
         invitationRow(page, invitation.email).getByText(t("tenant.role.agent"), { exact: true }),
       ).toHaveCount(1);
       if (testInfo.project.name === "mobile-390") {
         const viewport = page.viewportSize()?.width ?? 0;
-        const membersTable = page.getByRole("table").filter({ has: memberRow(page) });
         expect(
           await membersTable.evaluate((table) => (table.parentElement ? table.parentElement.scrollWidth - table.parentElement.clientWidth : -1)),
         ).toBe(0);
@@ -943,15 +1116,15 @@ export function registerTeamActionJourneys(
       // Issue 1039: an unverified member's badge and note share the warning tone.
       const tones = await memberRow(page).locator("td").nth(2).evaluate((cell) => {
         const probe = document.createElement("span");
-        probe.style.color = "var(--warning)";
+        probe.style.color = "var(--wx-hue-amber-text)";
         cell.appendChild(probe);
         const warning = getComputedStyle(probe).color;
         probe.remove();
         const badge = cell.querySelector(".status");
-        const note = cell.querySelector("[data-native-observation]");
+        const note = cell.querySelector("[data-native-observation] small");
         return {
           warning,
-          state: note?.getAttribute("data-native-observation"),
+          state: cell.querySelector("[data-native-observation]")?.getAttribute("data-native-observation"),
           badge: badge ? getComputedStyle(badge).color : null,
           note: note ? getComputedStyle(note).color : null,
         };
@@ -959,7 +1132,7 @@ export function registerTeamActionJourneys(
       expect(tones.state).toBe("UNVERIFIED");
       expect([tones.badge, tones.note]).toEqual([tones.warning, tones.warning]);
       // Revoke is a danger button as tall as Resend, with a 24 px target (44 px on coarse pointers).
-      const invitationActions = invitationRow(page, invitation.email);
+      const invitationActions = await openInvitation(page, invitation.email);
       const buttonLook = (button: Locator) =>
         button.evaluate((element) => {
           const probe = document.createElement("span");
@@ -976,18 +1149,27 @@ export function registerTeamActionJourneys(
       expect([revokeLook.color, revokeLook.border, revokeLook.height]).toEqual([revokeLook.danger, "solid", resendLook.height]);
       const coarsePointer = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
       expect(Math.min(revokeLook.width, revokeLook.height)).toBeGreaterThanOrEqual(coarsePointer ? 44 : 24);
-      // The outbound mark mirrors in right-to-left.
-      expect(await invitationActions.locator(".team-invite-icon").evaluate((mark) => getComputedStyle(mark).transform)).toBe(
-        locale === "ar" ? "matrix(-1, 0, 0, 1, 0, 0)" : "none",
-      );
+      await invitationActions.getByRole("button", { name: t("people.back"), exact: true }).click();
+      await expect(invitationActions).toHaveCount(0);
+      // The mark that opens a row mirrors in right-to-left.
+      expect(
+        await invitationRow(page, invitation.email)
+          .getByRole("button", { name: t("tenant.team.actions.manage"), exact: true })
+          .locator("svg")
+          .evaluate((mark) => getComputedStyle(mark).transform),
+      ).toBe(locale === "ar" ? "matrix(-1, 0, 0, 1, 0, 0)" : "none");
       await capture(
         "team-access-members",
         "team",
         memberName,
       );
-      await page
-        .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
-        .click();
+      await captureTableAtTablet(page, testInfo, {
+        name: "team-access-members",
+        theme,
+        locale,
+        region: membersTable,
+      });
+      await inviteButton(page).click();
       const invite = page.getByRole("dialog", {
         name: t("tenant.team.invite.title"),
       });
@@ -1026,34 +1208,33 @@ export function registerTeamActionJourneys(
           exact: true,
         }),
       );
-      await email.fill(rejectedEmail);
+      await email.fill(serverRejectedEmail);
       await invite.getByRole("button", {
         name: t("tenant.team.invite.send"),
         exact: true,
       }).click();
-      const alert = invite.getByRole("alert");
-      // Issue 1037: the copy names the field in running text.
-      await expect(alert).toContainText(t("tenant.team.errors.email"));
+      // Issue 1037: the copy names the field in running text. #1510: a named server
+      // rejection shows under its field, is linked to it and takes focus.
+      const alert = invite.locator("#invite-email-error");
+      await expect(alert).toHaveText(t("tenant.team.errors.email"));
+      await expect(alert).toHaveClass(/field-error/u);
       await expect(email).toHaveAttribute("aria-invalid", "true");
-      await expect(email).toHaveAttribute("aria-describedby", "invite-member-error");
+      await expect(email).toHaveAttribute("aria-describedby", "invite-email-error");
+      await expect(email).toBeFocused();
       await expectDangerField(email);
       await alert.scrollIntoViewIfNeeded();
       await expect(email).toBeInViewport();
       await capture("team-access-invite-email-rejected", "team", alert, email);
 
       await open(page, "inbox");
-      const groupConversations = page.getByRole("button", {
-        name: t("inbox.groupConversations"),
-        exact: true,
-      });
-      await groupConversations.click();
-      await expect(groupConversations).toHaveAttribute("aria-pressed", "true");
       const groupInbox = application.locator("section.wx-group");
-      const primaryGroup = groupInbox.getByRole("button", {
-        name: /Riyadh · Last mile/u,
-      });
+      const primaryGroup = application.locator(
+        `[data-conversation="group:${groupInboxPrimaryId}"]`,
+      );
       await expect(primaryGroup).toBeVisible();
+      await expect(primaryGroup).toContainText(groupInboxPrimaryName);
       await primaryGroup.click();
+      await expect(primaryGroup).toHaveAttribute("aria-current", "true");
       await expect(
         groupInbox.getByRole("heading", {
           level: 2,
@@ -1094,7 +1275,7 @@ export function registerTeamActionJourneys(
         }),
       ).toBeVisible();
       await expect(
-        rulesLayout.getByText("Ten-digit shipment ID", { exact: true }),
+        rulesLayout.getByText("Ten-digit reference", { exact: true }),
       ).toBeVisible();
       await expect(
         rulesLayout.getByRole("heading", {
@@ -1119,12 +1300,12 @@ export function registerTeamActionJourneys(
           name: t("tenant.rules.activeSet"),
           exact: true,
         }),
-        rulesLayout.getByText("Ten-digit shipment ID", { exact: true }),
+        rulesLayout.getByText("Ten-digit reference", { exact: true }),
       );
 
       if (testInfo.project.name === "desktop") {
         const quickJumpTrigger = page.getByRole("button", {
-          name: t("tenant.quickJump.triggerLabel"),
+          name: t("shell.search"),
           exact: true,
         });
         await expect(quickJumpTrigger).toBeVisible();
@@ -1164,29 +1345,40 @@ export function registerTeamActionJourneys(
       await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
       const ticketWorkflows = page.locator("#bot-panel-ticket-events");
       await expect(ticketWorkflows).toBeVisible();
+      const rule = ticketWorkflows
+        .getByRole("listitem")
+        .filter({ hasText: ticketEventFlow.name });
       await expect(
-        ticketWorkflows.locator(".bot-version-list").getByRole("button", {
-          name: new RegExp(ticketEventFlow.name, "u"),
+        rule.getByText(t("eventRules.on"), { exact: true }),
+      ).toBeVisible();
+      await rule
+        .getByRole("button", { name: ticketEventFlow.name, exact: true })
+        .click();
+      await expect(
+        ticketWorkflows.getByRole("heading", {
+          name: ticketEventFlow.name,
+          exact: true,
         }),
-      ).toHaveAttribute("aria-pressed", "true");
-      await expect(
-        ticketWorkflows
-          .locator("section.panel.bot-flow-detail")
-          .getByRole("heading", { name: ticketEventFlow.name, exact: true }),
       ).toBeVisible();
       await expect(
         ticketWorkflows.getByRole("region", {
-          name: t("ticketEvent.preview.title"),
+          name: t("eventRules.test"),
           exact: true,
         }),
       ).toBeVisible();
       const ticketBindings = ticketWorkflows.getByRole("region", {
-        name: t("ticketEvent.workspace.bindings"),
+        name: t("eventRules.groups"),
         exact: true,
       });
       await expect(
+        ticketBindings.getByText(t("eventRules.groups.all"), { exact: true }),
+      ).toBeVisible();
+      await ticketBindings
+        .getByRole("button", { name: t("eventRules.groups.change") })
+        .click();
+      await expect(
         ticketBindings.getByRole("combobox", {
-          name: t("ticketEvent.workspace.mode"),
+          name: t("eventRules.groups.mode"),
           exact: true,
         }),
       ).toHaveValue("CUSTOM");
@@ -1201,14 +1393,15 @@ export function registerTeamActionJourneys(
       await capture(
         "tenant-ticket-workflows",
         "surface",
-        ticketWorkflows
-          .locator("section.panel.bot-flow-detail")
-          .getByRole("heading", { name: ticketEventFlow.name, exact: true }),
+        ticketWorkflows.getByRole("heading", {
+          name: ticketEventFlow.name,
+          exact: true,
+        }),
       );
     });
   }
 
-  test("Team shows zero members and the empty invitation state", async ({
+  test("Team shows an empty people list and no invitation history", async ({
     page,
   }) => {
     const data = teamData(true);
@@ -1216,47 +1409,20 @@ export function registerTeamActionJourneys(
     data.invitations = [];
     await openTeam(page, data);
 
-    const summary = page.getByRole("region", {
-      name: t("tenant.team.summary.label"),
-    });
-    const zero = new Intl.NumberFormat(languageTag(locale)).format(0);
-    await expect(
-      summary.getByText(
-        t(`tenant.team.summary.identities.${pluralCategory(locale, 0)}`).replace("{count}", zero),
-        { exact: true },
-      ),
-    ).toBeVisible();
-    const members = page.locator("section").filter({
-      has: page.getByRole("heading", {
-        name: t("tenant.team.members.title"),
-        exact: true,
-      }),
-    });
-    await expect(members.getByRole("table")).toBeVisible();
-    await expect(members.getByRole("row")).toHaveCount(1);
-
-    const invitations = page.locator("section").filter({
-      has: page.getByRole("heading", {
-        name: t("tenant.team.invitations.title"),
-        exact: true,
-      }),
-    });
-    for (const key of [
-      "tenant.team.invitations.emptyTitle",
-      "tenant.team.invitations.emptyBody",
-    ] as const) {
-      await expect(invitations.getByText(t(key), { exact: true })).toBeVisible();
-    }
-    await expect(invitations.getByRole("article")).toHaveCount(0);
+    const people = page.getByRole("region", { name: t("people.list"), exact: true });
+    await expect(people.getByText(t("people.empty"), { exact: true })).toBeVisible();
+    await expect(people.getByRole("row")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: t("tenant.team.search.clear"), exact: true })).toHaveCount(0);
+    await expect(page.getByText(t("people.invited"), { exact: true })).toHaveCount(0);
+    await expect(page.locator(".team-layout details")).toHaveCount(0);
+    await expect(inviteButton(page)).toBeEnabled();
   });
 
   test("Team invitation blocks invalid email in the named field", async ({
     page,
   }) => {
     const writes = await openTeam(page, teamData(true));
-    await page
-      .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
-      .click();
+    await inviteButton(page).click();
     const dialog = page.getByRole("dialog", {
       name: t("tenant.team.invite.title"),
     });
@@ -1267,49 +1433,136 @@ export function registerTeamActionJourneys(
     const send = dialog.getByRole("button", {
       name: t("tenant.team.invite.send"),
     });
+    // #1510: Send stays enabled; pressing it names each rejected field, links the error first and focuses the first one.
+    const expiry = dialog.getByRole("spinbutton", {
+      name: t("tenant.team.invite.expiry"),
+      exact: true,
+    });
+    const emailError = dialog.locator("#invite-email-error");
+    const expiryError = dialog.locator("#invite-expiry-error");
+    const expectFieldError = async (field: Locator, error: Locator, id: string, text: string) => {
+      await expect(error).toHaveText(text);
+      await expect(error).toBeVisible();
+      expect(await error.evaluate((node) => getComputedStyle(node).direction)).toBe(
+        locale === "ar" ? "rtl" : "ltr",
+      );
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(field).toHaveAttribute("aria-describedby", id);
+      await expect(field).toHaveAccessibleDescription(text);
+    };
+    for (const [id, key] of [
+      ["invite-email-label", "tenant.team.invite.email"],
+      ["invite-expiry-label", "tenant.team.invite.expiry"],
+    ] as const) {
+      await expect(dialog.locator(`#${id}`)).toHaveText(`${t(key)} ${t("common.forms.required")}`);
+    }
     await expect(email).toBeFocused();
     expect(
       await email.evaluate((input) => (input as HTMLInputElement).validity.valueMissing),
     ).toBe(true);
-    await expect(send).toBeDisabled();
+    await expect(dialog.locator(".field-error")).toHaveCount(0);
+    await expect(send).toBeEnabled();
     await pressWhenReady(email, "Enter");
+    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailRequired"));
+    await expect(email).toBeFocused();
 
     await email.fill("not-an-email");
     expect(
       await email.evaluate((input) => (input as HTMLInputElement).validity.typeMismatch),
     ).toBe(true);
-    await expect(send).toBeDisabled();
+    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await expiry.fill("31");
+    await expectFieldError(
+      expiry,
+      expiryError,
+      "invite-expiry-error",
+      t("tenant.team.invite.fieldErrors.expiryRange")
+        .replace("{min}", formatNumber(1, locale))
+        .replace("{max}", formatNumber(30, locale)),
+    );
+    // #1510 review: the form rejects what the server rejects, before any request.
+    await email.fill("name@support_team.example");
+    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await email.fill(rejectedEmail);
+    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await expiry.fill("1.5");
+    await expectFieldError(
+      expiry,
+      expiryError,
+      "invite-expiry-error",
+      t("tenant.team.invite.fieldErrors.expiryRange")
+        .replace("{min}", formatNumber(1, locale))
+        .replace("{max}", formatNumber(30, locale)),
+    );
+    // #1510 review: a display name with a tab or another control character, which the server rejects, is named under it.
+    const displayName = dialog.locator("#invite-name");
+    const nameError = dialog.locator("#invite-name-error");
+    for (const typed of locale === "ar" ? ["قائد\tالدعم", "قائد\u0007الدعم"] : ["Support\tlead", "Support\u0007lead"]) {
+      await displayName.fill(typed);
+      await expect(displayName).toHaveValue(typed);
+      await expectFieldError(displayName, nameError, "invite-name-error", t("tenant.team.invite.fieldErrors.nameControl"));
+    }
+    await expiry.focus();
+    await send.click();
+    await expect(email).toBeFocused();
     await pressWhenReady(email, "Enter");
     await expect(dialog).toBeVisible();
     expect(writes).toHaveLength(0);
 
     await email.fill("valid@example.test");
+    await expect(emailError).toHaveCount(0);
+    await expect(email).not.toHaveAttribute("aria-invalid", "true");
+    await send.click();
+    await expect(displayName).toBeFocused();
+    expect(writes).toHaveLength(0);
+    await displayName.fill(locale === "ar" ? "قائد الدعم" : "Support lead");
+    await expect(nameError).toHaveCount(0);
+    await expect(displayName).not.toHaveAttribute("aria-invalid", "true");
+    await send.click();
+    await expect(expiry).toBeFocused();
+    await expiry.fill("7");
+    await expect(expiryError).toHaveCount(0);
+    expect(writes).toHaveLength(0);
     await expect(send).toBeEnabled();
   });
 
-  for (const field of ["email", "role"] as const) {
+  for (const field of ["email", "name", "role", "expiry"] as const) {
     test(`Team server rejection names the ${field} field`, async ({ page }) => {
       await page.route(`**${invitationsPath}`, async (route) => {
         const body = route.request().postDataJSON();
         if (field === "email") {
-          expect(body.email.length).toBeGreaterThan(320);
-        } else {
+          expect(body.email).toBe(serverRejectedEmail);
+        } else if (field === "name") {
+          expect(body.displayName).toBe("Support lead");
+        } else if (field === "role") {
           expect(body.role).toBe("unknown_role");
+        } else {
+          expect(body.expiresInDays).toBe(7);
         }
         await fulfillError(page, route, 400, {
-          code: field === "email" ? "INVITATION_EMAIL_INVALID" : "WORKSPACE_ROLE_INVALID",
+          code: {
+            email: "INVITATION_EMAIL_INVALID",
+            name: "INVITATION_DISPLAY_NAME_INVALID",
+            role: "WORKSPACE_ROLE_INVALID",
+            expiry: "INVITATION_EXPIRY_INVALID",
+          }[field],
         });
       });
       await openTeam(page, teamData(true));
-      await page
-        .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
-        .click();
+      await inviteButton(page).click();
       const dialog = page.getByRole("dialog", { name: t("tenant.team.invite.title") });
       const email = dialog.getByRole("textbox", { name: t("tenant.team.invite.email") });
       const role = dialog.getByRole("combobox", { name: t("tenant.team.invite.role") });
       const send = dialog.getByRole("button", { name: t("tenant.team.invite.send") });
+      const expiry = dialog.getByRole("spinbutton", { name: t("tenant.team.invite.expiry"), exact: true });
+      const displayName = dialog.locator("#invite-name");
       if (field === "email") {
-        await email.fill(rejectedEmail);
+        await email.fill(serverRejectedEmail);
+      } else if (field === "name") {
+        await email.fill("invitee@example.test");
+        await displayName.fill("Support lead");
+      } else if (field === "expiry") {
+        await email.fill("invitee@example.test");
       } else {
         await email.fill("invitee@example.test");
         await role.evaluate((select) => {
@@ -1319,16 +1572,27 @@ export function registerTeamActionJourneys(
         await role.selectOption("unknown_role");
       }
       await send.click();
-      await expect(dialog.getByRole("alert")).toContainText(t(`tenant.team.errors.${field}`));
-      const rejected = field === "email" ? email : role;
-      await expect(rejected).toHaveAttribute("aria-invalid", "true");
-      await expect(rejected).toHaveAttribute(
-        "aria-describedby",
-        (await dialog.getByRole("alert").getAttribute("id")) ?? "missing alert id",
+      // #1510: the named rejection shows under its field, linked first, and takes focus; no generic alert.
+      const fieldError = dialog.locator(`#invite-${field}-error`);
+      await expect(fieldError).toHaveText(
+        field === "expiry"
+          ? t("tenant.team.invite.fieldErrors.expiryRange")
+              .replace("{min}", formatNumber(1, locale))
+              .replace("{max}", formatNumber(30, locale))
+          : t(field === "name" ? "tenant.team.errors.displayName" : `tenant.team.errors.${field}`),
       );
+      await expect(fieldError).toHaveClass(/field-error/u);
+      await expect(dialog.getByRole("alert")).toHaveCount(0);
+      const rejected = { email, name: displayName, role, expiry }[field];
+      await expect(rejected).toHaveAttribute("aria-invalid", "true");
+      await expect(rejected).toHaveAttribute("aria-describedby", `invite-${field}-error`);
+      await expect(rejected).toHaveAccessibleDescription(await fieldError.innerText());
+      await expect(rejected).toBeFocused();
       await expectDangerField(rejected);
       if (field === "email") await email.fill("invitee@example.test");
-      else await role.selectOption("agent");
+      else if (field === "name") await displayName.fill("Support team");
+      else if (field === "role") await role.selectOption("agent");
+      else await expiry.fill("8");
       await expect(rejected).not.toHaveAttribute("aria-invalid");
       await expect(rejected).not.toHaveAttribute("aria-describedby");
     });
@@ -1353,18 +1617,17 @@ export function registerTeamActionJourneys(
       data.invitations = [{ ...invitation, expires_at: expiresAt }];
       await openTeam(page, data);
 
-      for (const [row, instant] of [
-        [memberRow(page), updatedAt],
-        [invitationRow(page, invitation.email), expiresAt],
-      ] as const) {
-        const timestamp = row.locator("time");
+      const expectInstant = async (scope: Locator, instant: string) => {
+        const timestamp = scope.locator("time");
         await expect(timestamp).toBeVisible();
         await expect(timestamp).toHaveAttribute("datetime", instant);
         await expect(timestamp).toHaveAttribute(
           "title",
           format.format(new Date(instant)),
         );
-      }
+      };
+      await expectInstant(invitationRow(page, invitation.email), expiresAt);
+      await expectInstant(await manageMember(page), updatedAt);
     });
   });
 
@@ -1395,12 +1658,13 @@ export function registerTeamActionJourneys(
       await route.fulfill({ json: data.invitations[1] });
     });
     const writes = await openTeam(page, data);
-    const resend = invitationRow(page, invitation.email).getByRole("button", {
+    const panel = await openInvitation(page, invitation.email);
+    const resend = panel.getByRole("button", {
       name: t("tenant.team.actions.resend"),
       exact: true,
     });
     await resend.click();
-    await expect(page.locator('.team-feedback[role="alert"]')).toContainText(
+    await expect(panel.getByRole("alert")).toContainText(
       t("common.errors.unavailable"),
     );
     await expect(notice(page)).toHaveCount(0);
@@ -1424,7 +1688,8 @@ export function registerTeamActionJourneys(
       });
     }
 
-    await invitationRow(page, unknownInvitation.email)
+    await expect(panel).toHaveCount(0);
+    await (await openInvitation(page, unknownInvitation.email))
       .getByRole("button", {
         name: t("tenant.team.actions.reviewResend"),
         exact: true,
@@ -1474,7 +1739,7 @@ export function registerTeamActionJourneys(
     });
     const writes = await openTeam(page, data);
     const row = invitationRow(page, invitation.email);
-    const revoke = row.getByRole("button", {
+    const revoke = (await openInvitation(page, invitation.email)).getByRole("button", {
       name: t("tenant.team.actions.revoke"),
       exact: true,
     });
@@ -1485,16 +1750,14 @@ export function registerTeamActionJourneys(
         isolation(invitation.email),
       ),
     );
+    // It leaves the people list and stays in the history, with nothing left to do on it.
+    await expect(row).toHaveCount(0);
+    await page.locator(".team-layout details summary").click();
     await expect(
       row.getByText(t("tenant.status.revoked"), { exact: true }),
     ).toBeVisible();
     await expect(revoke).toHaveCount(0);
-    await expect(
-      row.getByRole("button", {
-        name: t("tenant.team.actions.resend"),
-        exact: true,
-      }),
-    ).toHaveCount(0);
+    await expect(row.getByRole("button")).toHaveCount(0);
     expect(writes).toHaveLength(1);
     expect(new URL(writes[0].url()).pathname).toBe(revokePath);
     expect(writes[0].method()).toBe("POST");
@@ -1515,7 +1778,16 @@ export function registerTeamActionJourneys(
       display_name: "Team owner fixture",
       role: "tenant_owner",
     };
-    data.members.push(owner);
+    const self = {
+      ...member,
+      id: "32000000-0000-4000-8000-000000000067",
+      user_id: "32000000-0000-4000-8000-000000000068",
+      email: "team-self@example.test",
+      display_name: "Team self fixture",
+      role: "tenant_admin",
+      is_current_user: true,
+    };
+    data.members.push(owner, self);
     const updated = { ...member, role: "supervisor", version: 13 };
     await page.route(`**${memberPath}`, async (route) => {
       if (data.members[0] === updated) return fulfillError(page, route, 409);
@@ -1533,21 +1805,19 @@ export function registerTeamActionJourneys(
         exact: true,
       }),
     ).toHaveCount(0);
-    await page.getByRole("tab", { name: t("tenant.team.tabs.accounts") }).click();
-    const onboardingSize = await page
-      .getByText(t("tenant.workspaceAccess.onboarding"), { exact: true })
-      .evaluate((element) => getComputedStyle(element).fontSize);
-    await page.getByRole("tab", { name: t("tenant.team.tabs.members") }).click();
+    // No one can demote, suspend or remove their own access; the panel says why.
+    await page.getByRole("row").filter({ hasText: self.email })
+      .getByRole("button", { name: t("tenant.team.actions.manage"), exact: true })
+      .click();
+    const own = page.getByRole("dialog", { name: self.display_name, exact: true });
+    await expect(own.getByText(t("people.member.self"), { exact: true })).toBeVisible();
+    await expect(own.locator("#member-role")).toBeDisabled();
+    await expect(own.locator("#member-state")).toBeDisabled();
+    await expect(own.getByRole("button", { name: t("tenant.team.member.remove"), exact: true })).toBeDisabled();
+    await own.getByRole("button", { name: t("people.back"), exact: true }).click();
+    await expect(own).toHaveCount(0);
     const dialog = await manageMember(page);
-    // The protection note matches its sibling notices: a line icon and the notice text size.
-    const note = dialog.locator(".team-access-note");
-    await expect(
-      note.locator('svg.marketing-icon[aria-hidden="true"]'),
-    ).toHaveCount(1);
-    const noteSize = await note
-      .getByText(t("tenant.team.member.protection"), { exact: true })
-      .evaluate((element) => getComputedStyle(element).fontSize);
-    expect(noteSize).toBe(onboardingSize);
+    await expect(dialog.getByText(t("people.member.self"), { exact: true })).toHaveCount(0);
     const roles = dialog.getByRole("combobox", {
       name: t("tenant.team.invite.role"),
     });
@@ -1555,6 +1825,7 @@ export function registerTeamActionJourneys(
     await roles.selectOption({ label: t("tenant.role.supervisor") });
     const save = dialog.getByRole("button", {
       name: t("tenant.team.member.save"),
+      exact: true,
     });
     await save.click();
     const updatedMessage = t("tenant.team.notice.updated").replace(
@@ -1577,10 +1848,13 @@ export function registerTeamActionJourneys(
     // Start a fresh view so any success notice would come from this PATCH.
     await open(page, "team");
     await manageMember(page);
-    await dialog
-      .getByRole("combobox", { name: t("tenant.team.member.state") })
-      .selectOption({ label: t("tenant.team.member.stateSuspended") });
-    await save.click();
+    await dialog.getByRole("button", { name: t("people.member.suspend"), exact: true }).click();
+    const suspension = page.getByRole("alertdialog", { name: t("people.member.suspendTitle") });
+    await expect(suspension).toBeVisible();
+    expect(writes).toHaveLength(1);
+    await suspension
+      .getByRole("button", { name: t("people.member.suspendConfirm"), exact: true })
+      .click();
     await expect(dialog.getByRole("alert")).toContainText(
       t("common.errors.conflict"),
     );

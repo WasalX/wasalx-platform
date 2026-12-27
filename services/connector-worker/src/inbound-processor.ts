@@ -37,6 +37,7 @@ import type { DirectBotContext, InboundContext, InboundEvent, InboundMediaContex
 
 const CALENDAR_TTL_MS = 30_000;
 const MAX_CACHED_CALENDARS = 256;
+const RATING_ANSWER = /^\s*[1-5١-٥۱-۵]\s*$/u;
 
 export class InboundProcessor {
   private readonly calendars = new Map<string, { expiresAt: number; value: BusinessCalendar | null }>();
@@ -238,6 +239,16 @@ export class InboundProcessor {
         const secret=await this.secrets.resolve(context.zammadSecretReference,{kind:"zammad",tenantId:event.tenantId,purpose:"service"});
         if(!secret.token)throw new InboundValidationError("Zammad service token is missing");
         const zammad=new ZammadClient({baseUrl:context.zammadBaseUrl,token:secret.token,...(event.provider==="meta"?{beforeRequest:assertIdentity}:{})});
+        // A lone 1 to 5 right after the rating question is an answer, not a new
+        // conversation: it must neither reopen the case nor start the bot.
+        if(!direct.fromMe&&direct.input.type==="text"&&!direct.media&&RATING_ANSWER.test(direct.input.text)){
+          const question=await this.repository.lastDeliveredTicketArticle(event,canonical);
+          const answer={connection_id:event.connectionId,chat_id:canonical,message_id:direct.messageId,text:direct.input.text,received_at:new Date(direct.timestamp).toISOString()};
+          if(question&&await observeZammad("capture_rating",()=>zammad.captureRating(ticketNumber(question.ticketId),{article_id:question.articleId,...answer}))){
+            await this.repository.complete(event,leaseId,"PROCESSED",true,"CUSTOMER_RATING_RECORDED");
+            return false;
+          }
+        }
         const providerMessage=directAsProviderMessage(direct,context);
         const customerIdentity=direct.fromMe
           ? {...providerMessage,participantName:context.participantName,participantPhone:context.participantPhone}

@@ -1,3 +1,5 @@
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
+import { openNumberSections } from "../helpers/number-sections";
 import { expect, test, type Page } from "@playwright/test";
 import type { MetaGroupsCapability } from "../../lib/control-plane-data";
 import type { Locale } from "../../lib/i18n/locales";
@@ -29,6 +31,105 @@ export function registerConnectionAccessJourneys(
       name: t("tenant.connection.officialGroups.title"),
       exact: true,
     });
+
+  if (role === "tenant_admin") {
+    test("the number page folds Meta setup, marks a hidden problem, and keeps an open section across a reload", async ({
+      page,
+    }) => {
+      await simulateMetaGroups(page, false);
+      await page.route(`**${metaPath}/meta/capabilities`, (route) => {
+        expectFailure(page, `${metaPath}/meta/capabilities`, 503);
+        return route.fulfill({ status: 503, json: {} });
+      });
+      await page.goto(`/app?view=connections&connection=${metaId}`);
+      const fold = dialog(page).locator('[data-number-section="groups"]');
+      const summary = fold.locator("> summary");
+      await expect(fold).not.toHaveAttribute("open");
+      await expect(metaGroups(page)).toBeHidden();
+      // The page opens on its overview, and the tab in front of the problem says so.
+      const account = dialog(page).getByRole("tab", {
+        name: `${t("number.tab.account")} ${t("number.needsAttention")}`,
+        exact: true,
+      });
+      await account.click();
+      await expect(
+        dialog(page).getByRole("tab", {
+          name: t("number.tab.account"),
+          exact: true,
+        }),
+      ).toHaveAttribute("aria-selected", "true");
+      // The check already ran inside the closed section, and its failure shows on the title.
+      await expect(summary).toContainText(t("number.official.groups"));
+      await expect(
+        summary.getByText(t("number.needsAttention"), { exact: true }),
+      ).toBeVisible();
+      await pressWhenReady(summary, "Enter");
+      await expect(metaGroups(page).getByRole("alert")).toBeVisible();
+      await expect(
+        summary.getByText(t("number.needsAttention"), { exact: true }),
+      ).toBeHidden();
+      await page.reload();
+      await expect(metaGroups(page).getByRole("alert")).toBeVisible();
+    });
+
+    test("a refused disconnect explains itself inside the question and keeps the typed word", async ({
+      page,
+    }) => {
+      const path = `/api/connections/${returnsId}/disconnect`;
+      const keys: string[] = [];
+      await page.route(`**${path}`, (route) => {
+        keys.push(route.request().headers()["idempotency-key"]!);
+        expectFailure(page, path, 503);
+        return route.fulfill({ status: 503, json: {} });
+      });
+      await page.goto(`/app?view=connections&connection=${returnsId}`);
+      await dialog(page)
+        .getByRole("button", {
+          name: t("tenant.connection.disconnect.open"),
+          exact: true,
+        })
+        .click();
+      const question = page.getByRole("dialog", {
+        name: t("number.disconnect.title", { name: "Returns desk" }),
+        exact: true,
+      });
+      await question.getByRole("textbox").fill("DISCONNECT");
+      await question
+        .getByRole("button", {
+          name: t("tenant.connection.disconnect.confirm"),
+          exact: true,
+        })
+        .click();
+      const alert = question.getByRole("alert");
+      await expect(alert).toBeVisible();
+      await expect(question.getByRole("textbox")).toHaveValue("DISCONNECT");
+      const retry = alert.getByRole("button", {
+        name: t("tenant.actions.retrySameRequest"),
+        exact: true,
+      });
+      const retryResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes(path) &&
+          response.request().method() === "POST",
+      );
+      await retry.click();
+      await retryResponse;
+      await expect.poll(() => keys.length).toBe(2);
+      expect(keys[1]).toBe(keys[0]);
+      await expect(alert).toBeVisible();
+      await expect(retry).not.toHaveAttribute("aria-busy", "true");
+      // Escape leaves only the question, and nothing asks to discard it.
+      await page.keyboard.press("Escape");
+      await expect(question).toHaveCount(0);
+      await expect(dialog(page)).toBeVisible();
+      await expect(
+        dialog(page).getByRole("button", {
+          name: t("tenant.connection.disconnect.open"),
+          exact: true,
+        }),
+      ).toBeFocused();
+    });
+  }
 
   if (role === "tenant_admin") {
     test("Meta Groups create recovers from a conflict and saves one corrected request", async ({
@@ -66,8 +167,41 @@ export function registerConnectionAccessJourneys(
         name: t("tenant.connection.officialGroups.create"),
         exact: true,
       });
-      await expect(create).toBeDisabled();
+      // #1510: Create stays enabled; pressing it with no subject names the field, links the error first and focuses it.
+      const subjectError = section.locator("#meta-group-subject-error");
+      await expect(section.locator("#meta-group-subject-label")).toHaveText(
+        `${t("tenant.connection.officialGroups.subject")} ${t("common.forms.required")}`,
+      );
+      await expect(subject).toHaveAttribute("required", "");
+      await expect(subjectError).toHaveCount(0);
+      await expect(create).toBeEnabled();
+      await create.click();
+      await expect(subjectError).toHaveText(
+        t("tenant.connection.officialGroups.subjectRequired"),
+      );
+      await expect(subjectError).toBeVisible();
+      expect(
+        await subjectError.evaluate((node) => getComputedStyle(node).direction),
+      ).toBe(locale === "ar" ? "rtl" : "ltr");
+      await expect(subject).toHaveAttribute("aria-invalid", "true");
+      await expect(subject).toHaveAttribute(
+        "aria-describedby",
+        "meta-group-subject-error",
+      );
+      await expect(subject).toHaveAccessibleDescription(
+        t("tenant.connection.officialGroups.subjectRequired"),
+      );
+      await expect(subject).toBeFocused();
+      expect(requests).toHaveLength(0);
+      // The server's group-text rule also rejects a pasted control character; the form names it first.
+      await subject.fill("Simulated\u0007group");
+      await expect(subjectError).toHaveText(t("common.forms.controlCharacters"));
+      await create.click();
+      await expect(subject).toBeFocused();
+      expect(requests).toHaveLength(0);
       await subject.fill("Simulated support group");
+      await expect(subjectError).toHaveCount(0);
+      await expect(subject).not.toHaveAttribute("aria-invalid", "true");
       await create.click();
       await expect(section.getByRole("alert")).toContainText(
         t("common.errors.conflict"),
@@ -129,7 +263,7 @@ export function registerConnectionAccessJourneys(
     for (const key of [
       "tenant.connection.lifecycle.action.start",
       "tenant.connection.lifecycle.action.restart",
-      "tenant.connection.lifecycle.action.pause",
+      "number.pauseSending",
       "tenant.connection.disconnect.open",
       "tenant.connection.authorization.qr.show",
       "tenant.connection.authorization.pairing.useInstead",
@@ -191,7 +325,7 @@ export function registerConnectionAccessJourneys(
       name: t("routing.integrations.title"),
       exact: true,
     });
-    await detail.getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true }).click();
+    await detail.getByRole("button", { name: t("shell.place.channels"), exact: true }).click();
     await expect(services.getByText(t("automation.common.readOnly"), { exact: true })).toBeVisible();
     await expect(services.getByRole("button", { name: t("routing.integrations.addZoho"), exact: true })).toHaveCount(0);
     await expect(services.getByRole("link", { name: t("routing.integrations.reauthenticate"), exact: true })).toHaveCount(0);
@@ -237,7 +371,8 @@ export function registerConnectionAccessJourneys(
   });
 }
 
-async function simulateMetaGroups(page: Page) {
+async function simulateMetaGroups(page: Page, open = true) {
+  if (open) await openNumberSections(page);
   const capability: MetaGroupsCapability = {
     eligible: true,
     state: "AVAILABLE",

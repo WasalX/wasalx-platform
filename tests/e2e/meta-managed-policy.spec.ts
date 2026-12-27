@@ -1,12 +1,18 @@
+import { gotoSettingsList, openAccount } from "./shell";
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import {expect,test} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
+import {englishShellMessages} from '../../lib/i18n/messages/en/shell';
+import {arabicShellMessages} from '../../lib/i18n/messages/ar/shell';
 import {englishCommonMessages} from '../../lib/i18n/messages/en/common';
 import {arabicCommonMessages} from '../../lib/i18n/messages/ar/common';
 test('approved managed terms record intent without a funding or send-ready claim',async({page},testInfo)=>{
+  await openNumberSections(page);
  const locale=process.env.WASALX_E2E_LOCALE??'en',role=process.env.WASALX_E2E_ROLE??'tenant_owner';
  const messages:Record<string,string>=locale==='ar'?{...arabicTenantMessages,...arabicCommonMessages}:{...englishTenantMessages,...englishCommonMessages};
  const t=(key:string)=>messages[key]!,id='12000000-0000-4000-8000-000000000081',choiceId='23000000-0000-4000-8000-000000000081';
@@ -46,6 +52,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await route.continue();
  });
   await installMetaRoutingReadFixture(page);
+  await installWorkspaceReadFixture(page,role);
  await page.goto(`/app?view=connections&connection=${id}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
  const policySelector=`section[aria-labelledby="payment-policy-${id}"]`;
  const section=page.locator(policySelector);
@@ -114,9 +121,10 @@ test('approved managed terms record intent without a funding or send-ready claim
   for(const targetLocale of [locale==='en'?'ar':'en',locale]){
    const currentMessages=targetLocale==='ar'?englishTenantMessages:arabicTenantMessages;
    const details=page.getByRole('dialog',{name:currentMessages['tenant.connection.detailsLabel'],exact:true});
-   await details.getByRole('button',{name:currentMessages['tenant.connection.closeDetails'],exact:true}).click();
+   await details.getByRole('button',{name:(targetLocale==='ar'?englishShellMessages:arabicShellMessages)['shell.place.channels'],exact:true}).click();
    await expect(details).toHaveCount(0);expect(posts).toHaveLength(pendingPosts);
-   await page.locator('.top-locale-switcher button[aria-pressed="false"]').click();
+   if(testInfo.project.name==='mobile-390')await gotoSettingsList(page);
+   await openAccount(page);await page.locator('.top-locale-switcher button[aria-pressed="false"]').click();
    await expect(page.locator('html')).toHaveAttribute('lang',targetLocale);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
    await page.goto(`/app?view=connections&connection=${id}`);
    await expect(page.locator('html')).toHaveAttribute('lang',targetLocale);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();

@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import {
   useCallback,
@@ -30,6 +31,8 @@ import { InlineConfirmation } from "./ModalDialog";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { MetaSignup } from "./MetaSignup";
 import { formatDateTime, formatNumber } from "../lib/i18n/format";
+import { Card, Tag, type Hue } from "./design-system/kit";
+import styles from "./MetaAdmin.module.css";
 
 type Props = {
   connectionId: string;
@@ -37,6 +40,18 @@ type Props = {
   actorId: string;
   canWrite: boolean;
   mutationHeaders: Record<string, string>;
+};
+const stateHue: Record<MetaLegacyMigrationView["state"], Hue> = {
+  REVIEW: "sky",
+  PREREQUISITE_REQUIRED: "amber",
+  AUTHORIZATION_REQUIRED: "amber",
+  READY: "teal",
+  REGISTERING: "amber",
+  OUTCOME_UNKNOWN: "coral",
+  READBACK_REQUIRED: "amber",
+  RECONCILED_PAUSED: "teal",
+  CANCELLED: "gray",
+  HELD: "amber",
 };
 class RequestFailure extends Error {
   constructor(readonly status: number) {
@@ -50,15 +65,13 @@ export function MetaLegacyMigration(props: Props) {
   const titleId = useId(),
     bodyId = useId();
   return (
-    <section
-      className="connection-detail-section meta-legacy-migration"
+    <Card
+      flush
+      className={`meta-legacy-migration ${styles.flushCard}`}
       aria-labelledby={titleId}
     >
-      <div className="connection-detail-section-head">
-        <div>
-          <h3 id={titleId}>{t("tenant.metaLegacy.title")}</h3>
-          <p>{t("tenant.metaLegacy.description")}</p>
-        </div>
+      <div className={styles.head}>
+        <h3 id={titleId}>{t("tenant.metaLegacy.title")}</h3>
         <button
           type="button"
           className="button small secondary"
@@ -82,7 +95,7 @@ export function MetaLegacyMigration(props: Props) {
           />
         ) : null}
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -482,35 +495,66 @@ function LegacySession({
   ) : null;
   return (
     <div className="meta-legacy-body">
-      <p className="connection-detail-note">
-        {t("tenant.metaLegacy.boundary")}
-      </p>
-      {!canWrite ? <p>{t("tenant.metaLegacy.readOnly")}</p> : null}
+      <div className={styles.head}>
+        {view ? (
+          <div role="status">
+            <Tag filled hue={stateHue[view.state]}>
+              {t(`tenant.metaLegacy.state.${view.state}`)}
+            </Tag>
+          </div>
+        ) : (
+          <span />
+        )}
+        <button
+          type="button"
+          className="button small secondary"
+          disabled={writing || authorizationBusy || Boolean(confirmation)}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClickCapture={guardBusyButton}
+          onClick={() => void refresh()}
+        >
+          {t(
+            loading ? "tenant.metaLegacy.loading" : "tenant.metaLegacy.refresh",
+          )}
+        </button>
+      </div>
+      <p>{t("tenant.metaLegacy.boundary")}</p>
+      {!canWrite ? (
+        <p className={styles.note}>{t("tenant.metaLegacy.readOnly")}</p>
+      ) : null}
       {storageReady === false ? (
-        <p role="alert">{t("tenant.metaLegacy.error.storage")}</p>
+        <p role="alert" className={styles.alert}>
+          {t("tenant.metaLegacy.error.storage")}
+        </p>
       ) : null}
       {error ? (
-        <p role="alert">{t(`tenant.metaLegacy.error.${error}`)}</p>
+        <p role="alert" className={styles.alert}>
+          {t(`tenant.metaLegacy.error.${error}`)}
+        </p>
       ) : null}
       {notice ? (
         <p role="status">{t(`tenant.metaLegacy.notice.${notice}`)}</p>
       ) : null}
       {intent ? (
-        <div role="status">
+        <div className={styles.pending} role="status">
           <p>{t("tenant.metaLegacy.pending")}</p>
           <button
             type="button"
             className="button secondary"
             disabled={
-              writing ||
-              loading ||
-              authorizationBusy ||
-              !canWrite ||
-              authorityLost ||
-              !storageReady ||
-              (intent.action === "CANCEL" &&
-                (!canFinishCancel || error !== null))
+              !writing &&
+              (loading ||
+                authorizationBusy ||
+                !canWrite ||
+                authorityLost ||
+                !storageReady ||
+                (intent.action === "CANCEL" &&
+                  (!canFinishCancel || error !== null)))
             }
+            aria-busy={writing || undefined}
+            aria-disabled={writing || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => void run(intent, true)}
           >
             {t(
@@ -521,35 +565,26 @@ function LegacySession({
           </button>
         </div>
       ) : null}
-      <div className="connection-detail-authorization-actions">
-        <button
-          type="button"
-          className="button small secondary"
-          disabled={
-            loading || writing || authorizationBusy || Boolean(confirmation)
-          }
-          onClick={() => void refresh()}
-        >
-          {t(
-            loading ? "tenant.metaLegacy.loading" : "tenant.metaLegacy.refresh",
-          )}
-        </button>
-      </div>
       {canPrepare && canWrite ? (
-        <button
-          type="button"
-          className="button primary"
-          disabled={blocked}
-          onClick={create}
-        >
-          {t("tenant.metaLegacy.prepare")}
-        </button>
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className="button primary"
+            disabled={!writing && blocked}
+            aria-busy={writing || undefined}
+            aria-disabled={writing || undefined}
+            onClickCapture={guardBusyButton}
+            onClick={create}
+          >
+            {t("tenant.metaLegacy.prepare")}
+          </button>
+        </div>
       ) : !view && !loading && !error && canWrite ? (
         <p>{t("tenant.metaLegacy.unavailable")}</p>
       ) : null}
       {view ? (
         <div className="meta-legacy-review">
-          <dl className="meta-legacy-context">
+          <dl className={styles.facts}>
             <div>
               <dt>{t("tenant.metaLegacy.source")}</dt>
               <dd>
@@ -563,26 +598,11 @@ function LegacySession({
               </dd>
             </div>
           </dl>
-          <p role="status">{t(`tenant.metaLegacy.state.${view.state}`)}</p>
-          <p>
-            {t(
-              `tenant.metaLegacy.payment.${view.destinationAccount.paymentResponsibility}`,
-            )}
-          </p>
           {view.capability.qualificationOnly ? (
             <p>{t("tenant.metaLegacy.qualificationOnly")}</p>
           ) : null}
-          {view.expiresAt ? (
-            <p>
-              {t("tenant.metaLegacy.expires")}{" "}
-              <time dateTime={view.expiresAt}>
-                {formatDateTime(view.expiresAt, locale)}
-              </time>
-            </p>
-          ) : null}
-          {impact}
           {view.reasons.length ? (
-            <ul>
+            <ul className={styles.reasons}>
               {view.reasons.map((reason) => (
                 <li key={reason}>{t(`tenant.metaLegacy.reason.${reason}`)}</li>
               ))}
@@ -643,44 +663,79 @@ function LegacySession({
               ) : null}
             </div>
           ) : null}
-          <div className="connection-detail-authorization-actions">
-            <button
-              type="button"
-              className="button secondary"
-              disabled={blocked || !view.actions.observe}
-              onClick={() => action("OBSERVE")}
-            >
-              {t("tenant.metaLegacy.observe")}
-            </button>
-            <button
-              type="button"
-              className="button primary"
-              disabled={!canRegister}
-              onClick={() => action("REGISTER")}
-            >
-              {t("tenant.metaLegacy.reviewRegister")}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={blocked || !view.actions.reconcile}
-              onClick={() => action("RECONCILE")}
-            >
-              {t("tenant.metaLegacy.reconcile")}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={
-                blocked ||
-                !view.actions.cancel ||
-                view.originalRegistration !== null
-              }
-              onClick={() => action("CANCEL")}
-            >
-              {t("tenant.metaLegacy.cancel")}
-            </button>
+          {/* Only what this review allows now is offered. */}
+          <div className={styles.actions}>
+            {view.actions.register ? (
+              <button
+                type="button"
+                className="button primary"
+                disabled={!canRegister}
+                onClick={() => action("REGISTER")}
+              >
+                {t("tenant.metaLegacy.reviewRegister")}
+              </button>
+            ) : null}
+            {view.actions.reconcile ? (
+              <button
+                type="button"
+                className={`button ${view.actions.register ? "secondary" : "primary"}`}
+                disabled={!writing && blocked}
+                aria-busy={writing || undefined}
+                aria-disabled={writing || undefined}
+                onClickCapture={guardBusyButton}
+                onClick={() => action("RECONCILE")}
+              >
+                {t("tenant.metaLegacy.reconcile")}
+              </button>
+            ) : null}
+            {view.actions.observe ? (
+              <button
+                type="button"
+                className={`button ${view.actions.register || view.actions.reconcile ? "secondary" : "primary"}`}
+                disabled={!writing && blocked}
+                aria-busy={writing || undefined}
+                aria-disabled={writing || undefined}
+                onClickCapture={guardBusyButton}
+                onClick={() => action("OBSERVE")}
+              >
+                {t("tenant.metaLegacy.observe")}
+              </button>
+            ) : null}
+            {view.actions.cancel ? (
+              <button
+                type="button"
+                className={`button ${styles.quiet}`}
+                disabled={
+                  !writing && (blocked || view.originalRegistration !== null)
+                }
+                aria-busy={writing || undefined}
+                aria-disabled={writing || undefined}
+                onClickCapture={guardBusyButton}
+                onClick={() => action("CANCEL")}
+              >
+                {t("tenant.metaLegacy.cancel")}
+              </button>
+            ) : null}
           </div>
+          <details className={styles.more}>
+            <summary>{t("officialAdmin.effects")}</summary>
+            <div className={styles.moreBody}>
+              {impact}
+              <p>
+                {t(
+                  `tenant.metaLegacy.payment.${view.destinationAccount.paymentResponsibility}`,
+                )}
+              </p>
+              {view.expiresAt ? (
+                <p>
+                  {t("tenant.metaLegacy.expires")}{" "}
+                  <time dateTime={view.expiresAt}>
+                    {formatDateTime(view.expiresAt, locale)}
+                  </time>
+                </p>
+              ) : null}
+            </div>
+          </details>
           {confirmation ? (
             <InlineConfirmation
               aria-labelledby={confirmationId}
@@ -699,7 +754,7 @@ function LegacySession({
               </p>
               {impact}
               <p>{t("tenant.metaLegacy.confirmBody")}</p>
-              <div className="connection-detail-authorization-actions">
+              <div className={styles.actions}>
                 <button
                   type="button"
                   className="button secondary"
@@ -713,12 +768,16 @@ function LegacySession({
                   type="button"
                   className="button primary"
                   disabled={
-                    !canRegister ||
-                    writing ||
-                    confirmation.action !== "REGISTER" ||
-                    confirmation.body.expectedRevision !== view.revision ||
-                    confirmation.body.expectedReviewSha256 !== view.reviewSha256
+                    !writing &&
+                    (!canRegister ||
+                      confirmation.action !== "REGISTER" ||
+                      confirmation.body.expectedRevision !== view.revision ||
+                      confirmation.body.expectedReviewSha256 !==
+                        view.reviewSha256)
                   }
+                  aria-busy={writing || undefined}
+                  aria-disabled={writing || undefined}
+                  onClickCapture={guardBusyButton}
                   onClick={() => void run(confirmation)}
                 >
                   {t("tenant.metaLegacy.confirmRegister")}

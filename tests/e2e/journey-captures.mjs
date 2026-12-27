@@ -1,10 +1,7 @@
-import { appendFileSync, lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  browserReportPath,
-  browserShard,
-} from "../../scripts/release/browser-shards.mjs";
+import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
 
 const themes = ["light", "dark"];
 const locales = ["en", "ar"];
@@ -40,19 +37,22 @@ const operations = (area) => ({
 const platformCapture = {
   ...standardCapture,
   file: "platform-operations.spec.ts",
-  title: (theme) =>
-    `a stale tenant suspension in ${theme} shows a conflict, reloads and retries under a new key`,
+  title: (theme) => `a stale tenant suspension in ${theme} shows a conflict, reloads and retries under a new key`,
 };
 const adminCapture = {
   ...standardCapture,
   file: "team-actions.fixture.ts",
   title: (theme) => `${adminCaptureTitle} in ${theme}`,
 };
+// One 820 px frame of a table the desktop journey captures (#1493).
+const tablet = (entry) => ({ ...entry, viewports: { desktop: "tablet-820" } });
 const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
+
+// The tablet owner case on shard 3 opens its own desktop and phone pages, so shard 2 gains no work (#527).
 const ownerPrivacyCapture = {
   ...standardCapture,
   project: "tablet-820",
@@ -71,45 +71,48 @@ const deletionReviewCapture = {
   title: () => `Meta deletion review ${deletionReviewCaptureTitle}`,
 };
 
+const publicSiteSpec = "public-site.spec.ts";
+const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
+const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
+
 const applicationCaptures = {
   "workspace-access-ready": {
     ...standardCapture,
-    title: () =>
-      "workspace membership linking preserves explicit review and access boundaries",
+    title: () => "workspace membership linking preserves explicit review and access boundaries",
   },
   "tenant-shell": tenantDesign,
-  "tenant-shell-menu-open": {
-    ...tenantDesign,
-    viewports: { desktop: "mobile-390" },
-  },
-  "tenant-shell-collapsed-rail": {
-    ...tenantDesign,
-    viewports: { desktop: "tablet-820" },
-  },
+  "tenant-shell-menu-open": { ...tenantDesign, viewports: { desktop: "mobile-390" } },
+  "tenant-shell-collapsed-rail": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
   "tenant-inbox": tenantDesign,
   "tenant-cases": tenantDesign,
+  "tenant-cases-narrow": tablet(tenantDesign),
   "tenant-settings": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
+  "tenant-settings-privacy-holds": tenantDesign,
+  "tenant-settings-privacy-requests": tenantDesign,
+  "tenant-settings-privacy-requests-narrow": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
+  "tenant-privacy-hold-expiry": tenantDesign,
   "privacy-deletion-dialog": ownerPrivacyCapture,
   "privacy-legal-hold-dialog": ownerPrivacyCapture,
+  "tenant-audit-export": tenantDesign,
   "tenant-groups": tenantDesign,
-  "tenant-groups-paused": {
-    ...tenantDesign,
-    viewports: { "mobile-390": "mobile-390" },
-  },
+  "tenant-groups-narrow": tablet(tenantDesign),
+  "tenant-groups-paused": { ...tenantDesign, viewports: { "mobile-390": "mobile-390" } },
   "invitation-incomplete": {
     ...standardCapture,
     themes: ["light", "dark-preview"],
-    file: "public-site.spec.ts",
-    title: () =>
-      "public access pages keep safe invitation fallbacks and keyboard navigation",
+    file: publicSiteSpec,
+    title: publicAccessTitle,
   },
+  "auth-error": authErrorCapture,
+  "platform-auth-error": authErrorCapture,
   "workflow-automation-list": operations("workflow-automation"),
   "workflow-automation-edit": operations("workflow-automation"),
   "client-routing-list": operations("client-routing"),
   "client-routing-edit": operations("client-routing"),
   "message-delivery-list": operations("message-delivery"),
   "message-delivery-detail": operations("message-delivery"),
+  "message-delivery-review": operations("message-delivery"),
   "connections-list": connections,
   "connection-detail": connections,
   "connection-authorization": connections,
@@ -118,7 +121,9 @@ const applicationCaptures = {
 };
 const platformCaptures = {
   "platform-console": platformCapture,
+  "platform-console-narrow": tablet(platformCapture),
   "platform-stale-write": platformCapture,
+  "platform-meta-routing": platformCapture,
   "platform-meta-deletion-before-review": deletionReviewCapture,
   "platform-meta-deletion-after-review": deletionReviewCapture,
   "public-deletion-receipt-valid": publicReceiptCapture,
@@ -136,6 +141,8 @@ const adminCaptures = {
   "tenant-rules": adminCapture,
   "tenant-ticket-workflows": adminCapture,
   "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
+  "team-access-members-narrow": tablet(adminCapture),
+  "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
   "privacy-export-dialog": {
@@ -144,11 +151,7 @@ const adminCaptures = {
     title: () => privacyExportCaptureTitle,
   },
 };
-const captures = {
-  ...applicationCaptures,
-  ...platformCaptures,
-  ...adminCaptures,
-};
+const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
   "tenant-owner": applicationCaptures,
   "tenant-admin": adminCaptures,
@@ -156,9 +159,7 @@ const captureSets = {
 };
 
 export function journeyCapturePath(capture, viewport, theme, locale) {
-  const entry = Object.hasOwn(captures, capture)
-    ? captures[capture]
-    : undefined;
+  const entry = Object.hasOwn(captures, capture) ? captures[capture] : undefined;
   if (
     !entry?.themes.includes(theme) ||
     !Object.values(entry.viewports).includes(viewport) ||
@@ -172,8 +173,7 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
 }
 
 export function journeyCaptureProducers(locale, shard) {
-  const applicationSpec =
-    locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
+  const applicationSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
   return Object.entries(captureSets[shard]).flatMap(([capture, entry]) =>
     Object.entries(entry.viewports).flatMap(([project, viewport]) =>
       entry.themes.map((theme) => ({
@@ -208,10 +208,7 @@ export function journeyCapturePaths(locale, shard, cases = []) {
   const platform = shard === "platform";
   const ownerShard = shard === "tenant-owner";
   const ownerViewport = platform || ownerShard ? undefined : shard;
-  if (
-    ownerViewport !== undefined &&
-    !Object.hasOwn(standardViewports, ownerViewport)
-  ) {
+  if (ownerViewport !== undefined && !Object.hasOwn(standardViewports, ownerViewport)) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
@@ -222,10 +219,11 @@ export function journeyCapturePaths(locale, shard, cases = []) {
         cases.some(
           ({ project, file, title }) =>
             project === (entry.project ?? owner) &&
-            (entry.file
-              ? file === entry.file &&
-                entry.themes.some((theme) => title === entry.title(theme))
-              : file === "application.spec.ts" || file === "arabic.spec.ts"),
+            (entry.project
+              ? file === entry.file && title === entry.title()
+              : entry.file === publicSiteSpec
+                ? file === publicSiteSpec
+                : file === "application.spec.ts" || file === "arabic.spec.ts"),
         ))
         ? entry.themes.map((theme) =>
             journeyCapturePath(capture, viewport, theme, locale),
@@ -265,20 +263,5 @@ if (
   } else {
     paths = journeyCapturePaths(locale, part);
   }
-  const missing = paths.filter((path) => {
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    return !file?.isFile() || !file.size;
-  });
-  if (missing.length) {
-    process.stderr.write(
-      `Missing or empty journey captures:\n${missing.join("\n")}\n`,
-    );
-    process.exitCode = 1;
-  } else if (paths.length) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`,
-    );
-    process.stdout.write(`Verified ${paths.length} journey captures.\n`);
-  }
+  if (paths.length) process.stdout.write(paths.join("\n") + "\n");
 }

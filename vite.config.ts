@@ -1,6 +1,7 @@
 import vinext from "vinext";
 import { defineConfig } from "vite";
 import hostingConfig from "./hosting.json" with { type: "json" };
+import { lazyViewStyles } from "./build/lazy-view-styles-vite-plugin.ts";
 import { sites } from "./build/sites-vite-plugin.ts";
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
@@ -58,6 +59,7 @@ export default defineConfig(async () => {
   return {
     plugins: [
       vinext(),
+      lazyViewStyles(),
       sites(),
       cloudflare({
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },

@@ -31,6 +31,9 @@ export type TriggerRule = {
   version: number;
   groupCommand?: GroupCommand;
   teamSenderPolicy?: "include" | "exclude";
+  /** The published rule list this rule is in, when the source knows it. */
+  ruleSetId?: string;
+  ruleSetName?: string;
 };
 
 export type RuleSender = "team" | "customer" | "unknown";

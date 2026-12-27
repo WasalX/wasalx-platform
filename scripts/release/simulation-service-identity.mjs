@@ -46,12 +46,12 @@ async function observeServicePanel(owner,{nativeGroupId}){
  const current=await readPortalServiceAccess(owner,{nativeGroupId});assert.equal(current.status.mode,'FRESH');assert.equal(current.team.enabled,true);
  const panel=await revealPortalServiceTeam(owner,{team:current.team,statusVersion:current.status.status_version});
  await panel.getByRole('heading',{name:'WasalX automation access',exact:true}).waitFor({state:'visible'});
- await panel.getByText('Review the access used by WasalX automations. Staff access is managed separately above.',{exact:true}).waitFor({state:'visible'});
+ await panel.getByText('What WasalX bots and rules may use. People are managed above.',{exact:true}).waitFor({state:'visible'});
  await panel.getByRole('status').filter({hasText:'WasalX access is ready'}).waitFor({state:'visible'});
- await panel.getByText('Automation access enabled for this team',{exact:true}).waitFor({state:'visible'});
+ await panel.getByText('Automation can use this team',{exact:true}).waitFor({state:'visible'});
  await owner.page.reload({waitUntil:'domcontentloaded'});
  // Team selection is deliberately local UI state; restore only this exact owned team after reload.
- await openPortalSupportTeam(owner,{nativeGroupId,navigate:false});await revealPortalServiceTeam(owner,{team:current.team,statusVersion:current.status.status_version});await panel.getByRole('status').filter({hasText:'WasalX access is ready'}).waitFor({state:'visible'});await panel.getByText('Automation access enabled for this team',{exact:true}).waitFor({state:'visible'});
+ await openPortalSupportTeam(owner,{nativeGroupId,navigate:false});await revealPortalServiceTeam(owner,{team:current.team,statusVersion:current.status.status_version});await panel.getByRole('status').filter({hasText:'WasalX access is ready'}).waitFor({state:'visible'});await panel.getByText('Automation can use this team',{exact:true}).waitFor({state:'visible'});
  const reloaded=await readPortalServiceAccess(owner,{nativeGroupId});assert.equal(reloaded.status.status_version,current.status.status_version);assert.deepEqual(reloaded.team,current.team);
  return{rendered:true,reloaded:true,statusVersion:current.status.status_version,teamVersion:current.team.version};
 }

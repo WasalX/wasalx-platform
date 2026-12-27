@@ -1,0 +1,231 @@
+import type { Permission } from "./tenant-permissions.js";
+
+export type NotificationLocale = "en" | "ar";
+export type NotificationParams = Record<string, string | number>;
+type NotificationText = { title: string; body: string };
+
+export type NotificationKindDefinition = {
+  category:
+    | "numbers"
+    | "messages"
+    | "security"
+    | "billing"
+    | "workspace"
+    | "integrations";
+  /** Only people whose role has this permission receive the alert. */
+  permission: Permission;
+  /** Email starts on for people whose role has this permission, and off for everyone else. */
+  emailPermission: Permission | null;
+  /** The workspace screen that helps, as in /app?view=connections. */
+  view: string;
+  /** The section of that screen, as in /app?view=settings&tab=developer. */
+  tab?: string;
+  /** The record that the screen can open: the connection whose ID is the alert key, or the ticket number in params.ticket. */
+  target?: "connection" | "ticket";
+  /** The preference label, then the alert itself. {count} is how often it was raised since it was last read. */
+  label: Record<NotificationLocale, string>;
+  text: Record<NotificationLocale, NotificationText>;
+};
+
+/**
+ * Every alert that WasalX can send. To add one, add an entry here and raise it
+ * with raiseNotification, or app.raise_notification in SQL. The text must never
+ * need message content, customer names, phone numbers or email addresses.
+ */
+export const notificationKinds = {
+  "connection.attention": {
+    category: "numbers",
+    permission: "connection:read",
+    emailPermission: "connection:write",
+    view: "connections",
+    target: "connection",
+    label: {
+      en: "A WhatsApp number stops working",
+      ar: "توقف رقم واتساب عن العمل",
+    },
+    text: {
+      en: {
+        title: "{name} needs attention",
+        body: "This WhatsApp number may not send or receive messages until someone checks it.",
+      },
+      ar: {
+        title: "{name} يحتاج إلى متابعة",
+        body: "قد لا يرسل رقم واتساب هذا الرسائل أو يستقبلها حتى يتحقق منه أحد.",
+      },
+    },
+  },
+  "message.not_sent": {
+    category: "messages",
+    permission: "delivery:read",
+    emailPermission: null,
+    view: "deliveries",
+    label: { en: "A message is not sent", ar: "عدم إرسال رسالة" },
+    text: {
+      en: {
+        title: "Messages not sent: {count}",
+        body: "WhatsApp did not accept them. Open messages to see why and what to do.",
+      },
+      ar: {
+        title: "رسائل لم تُرسل: {count}",
+        body: "لم يقبلها واتساب. افتح الرسائل لمعرفة السبب وما يمكن فعله.",
+      },
+    },
+  },
+  "message.needs_review": {
+    category: "messages",
+    permission: "review:read",
+    emailPermission: null,
+    view: "deliveries",
+    label: { en: "A message needs a review", ar: "حاجة رسالة إلى مراجعة" },
+    text: {
+      en: {
+        title: "Messages to review: {count}",
+        body: "WasalX could not finish handling them on its own.",
+      },
+      ar: {
+        title: "رسائل بانتظار المراجعة: {count}",
+        body: "لم يتمكن WasalX من إكمال معالجتها تلقائيًا.",
+      },
+    },
+  },
+  // People who can open the conversation are named with raiseNotificationOnce.
+  "reply_target.due_soon": {
+    category: "messages",
+    permission: "ticket:read",
+    emailPermission: null,
+    view: "inbox",
+    target: "ticket",
+    label: {
+      en: "Your conversation is close to its reply target",
+      ar: "اقتراب محادثتك من هدف الرد",
+    },
+    text: {
+      en: {
+        title: "Reply soon: conversation {ticket}",
+        body: "The customer is waiting, and the reply target is about to run out.",
+      },
+      ar: {
+        title: "الرد مطلوب قريبًا: المحادثة {ticket}",
+        body: "العميل في الانتظار، ووقت هدف الرد على وشك الانتهاء.",
+      },
+    },
+  },
+  "reply_target.missed": {
+    category: "messages",
+    permission: "ticket:read",
+    emailPermission: "ticket:read",
+    view: "inbox",
+    target: "ticket",
+    label: {
+      en: "A conversation misses its reply target",
+      ar: "تجاوز محادثة هدف الرد",
+    },
+    text: {
+      en: {
+        title: "Reply target missed: conversation {ticket}",
+        body: "The customer is still waiting for a reply.",
+      },
+      ar: {
+        title: "تجاوزت هدف الرد: المحادثة {ticket}",
+        body: "ما زال العميل ينتظر الرد.",
+      },
+    },
+  },
+  "webhook.failing": {
+    category: "integrations",
+    permission: "developer:write",
+    emailPermission: "developer:write",
+    view: "settings",
+    tab: "developer",
+    label: {
+      en: "A webhook keeps failing",
+      ar: "استمرار فشل إشعار آلي",
+    },
+    text: {
+      en: {
+        title: "Events are not reaching {host}",
+        body: "The last tries failed. WasalX keeps trying for about two days. Open the webhook to see why in its log.",
+      },
+      ar: {
+        title: "الأحداث لا تصل إلى {host}",
+        body: "فشلت المحاولات الأخيرة. يستمر WasalX في المحاولة لنحو يومين. افتح الإشعار الآلي لمعرفة السبب من سجل الأحداث.",
+      },
+    },
+  },
+  "support.access_requested": {
+    category: "security",
+    permission: "support:approve",
+    emailPermission: "support:approve",
+    view: "support",
+    label: {
+      en: "WasalX support asks for access",
+      ar: "طلب دعم WasalX الوصول",
+    },
+    text: {
+      en: {
+        title: "WasalX support asks for access",
+        body: "Nobody can see your workspace until you approve the request.",
+      },
+      ar: {
+        title: "يطلب دعم WasalX الوصول",
+        body: "لا يمكن لأحد رؤية مساحة عملك حتى توافق على الطلب.",
+      },
+    },
+  },
+  "workspace.closing": {
+    category: "workspace",
+    permission: "privacy:read",
+    emailPermission: "privacy:export",
+    view: "settings",
+    tab: "privacy",
+    label: {
+      en: "This workspace is being closed",
+      ar: "إغلاق مساحة العمل هذه",
+    },
+    text: {
+      en: {
+        title: "This workspace closes on {date}",
+        body: "Its data is deleted from that day. Download the export under Privacy before then.",
+      },
+      ar: {
+        title: "تُغلق مساحة العمل هذه في {date}",
+        body: "تُحذف بياناتها ابتداءً من ذلك اليوم. نزّل ملف التصدير من صفحة الخصوصية قبل ذلك.",
+      },
+    },
+  },
+} as const satisfies Record<string, NotificationKindDefinition>;
+
+export type NotificationKind = keyof typeof notificationKinds;
+
+export function isNotificationKind(value: unknown): value is NotificationKind {
+  return typeof value === "string" && Object.hasOwn(notificationKinds, value);
+}
+
+export function notificationText(
+  kind: NotificationKind,
+  locale: NotificationLocale,
+  params: NotificationParams,
+  occurrences: number,
+): NotificationText {
+  const values: NotificationParams = { ...params, count: occurrences };
+  const fill = (template: string) =>
+    template.replace(/\{([a-z_]+)\}/gu, (_match, name: string) => {
+      const value = values[name] ?? "";
+      // A day such as 2027-01-08, written the way each language writes it.
+      if (name === "date" && !Number.isNaN(Date.parse(String(value))))
+        return new Intl.DateTimeFormat(
+          locale === "ar" ? "ar-SA-u-ca-gregory-nu-arab" : "en",
+          { dateStyle: "long", timeZone: "UTC" },
+        ).format(new Date(value));
+      return typeof value === "number"
+        ? new Intl.NumberFormat(
+            locale === "ar" ? "ar-SA-u-nu-arab" : "en",
+          ).format(value)
+        : name === "ticket"
+          ? `\u2068#${value}\u2069`
+          : // Isolation marks keep a name in its own direction inside the sentence.
+            `\u2068${value}\u2069`;
+    });
+  const text: NotificationText = notificationKinds[kind].text[locale];
+  return { title: fill(text.title), body: fill(text.body) };
+}

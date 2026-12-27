@@ -39,6 +39,10 @@ const invalidScript = `
 if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1],KEYS[2]) end
 return 0`;
 
+const replaceScript = `
+if redis.call('get',KEYS[1]) == ARGV[1] then redis.call('set',KEYS[1],ARGV[2],'KEEPTTL') return 1 end
+return 0`;
+
 export async function createStoredPortalSession(session: PortalSession) {
   assertPortalSession(session);
   const marker = await bindingKey(session.oidcBinding);
@@ -59,6 +63,14 @@ export async function loadStoredPortalSession(id: string): Promise<PortalSession
     return stored.session;
   }
   throw new PortalSessionError("The portal session changed; sign in again", 503);
+}
+
+/** Best effort: a session that changed meanwhile picks the name up at its next refresh. */
+export async function renameStoredPortalSession(id: string | undefined, displayName: string) {
+  if (!id) return;
+  assertSessionId(id);
+  const { raw, session } = await read(id);
+  await evaluate(replaceScript, [`${sessionPrefix}${id}`], [raw, JSON.stringify({ ...session, displayName })]);
 }
 
 export async function deleteStoredPortalSession(id: string | undefined) {

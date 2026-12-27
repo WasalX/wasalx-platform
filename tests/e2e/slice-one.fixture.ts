@@ -3,6 +3,9 @@ import { formatNumber } from "../../lib/i18n/format";
 import { languageTag, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { expectNameStartsWithLabel } from "./label-in-name";
+import { expectTouchTarget } from "./ui-regression.fixture";
+import { emptyConversationExtras } from "./conversation-page";
 
 const capturedAt = "2026-11-28T18:30:00.000-05:00";
 const clockTime = new Date("2026-11-29T00:00:00.000Z");
@@ -10,14 +13,15 @@ const casesPath = "/api/cases";
 const routingPath = "/api/client-routing";
 const catalogPath = `${routingPath}/catalog`;
 
-async function displayedTime(page: Page, locale: Locale) {
+async function displayedTime(
+  page: Page,
+  locale: Locale,
+  options: Intl.DateTimeFormatOptions,
+) {
   return page.evaluate(
-    ({ instant, tag }) =>
-      new Intl.DateTimeFormat(tag, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(new Date(instant)),
-    { instant: capturedAt, tag: languageTag(locale) },
+    ({ instant, options, tag }) =>
+      new Intl.DateTimeFormat(tag, options).format(new Date(instant)),
+    { instant: capturedAt, options, tag: languageTag(locale) },
   );
 }
 
@@ -28,6 +32,42 @@ export function registerSliceOneJourneys(
   expectFailure: (page: Page, path: string, status: number) => void,
 ) {
   const t = createTranslator(getMessages(locale));
+
+  if (role === "supervisor") {
+    // #1488: the Messages and Cases ticket buttons keep a 44 x 44 px target on a touch phone.
+    test("phone ticket buttons keep 44 px touch targets in both themes", async ({
+      page,
+    }, testInfo) => {
+      test.skip(
+        testInfo.project.name !== "mobile-390",
+        "the 390 px coarse-pointer project owns this check",
+      );
+      await open(page, "overview");
+      expect(
+        await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches),
+      ).toBe(true);
+      for (const theme of ["dark", "light"] as const) {
+        await page.evaluate(
+          (value) => localStorage.setItem("wasalx.theme", value),
+          theme,
+        );
+        for (const view of ["deliveries", "cases"] as const) {
+          await open(page, view);
+          await expect(page.locator("[data-application-ready]")).toHaveClass(
+            `theme-${theme}`,
+          );
+          const tickets = page
+            .locator("button.ticket")
+            .filter({ visible: true });
+          await expect(tickets.first()).toBeVisible();
+          for (const ticket of await tickets.all()) {
+            await ticket.scrollIntoViewIfNeeded();
+            await expectTouchTarget(ticket);
+          }
+        }
+      }
+    });
+  }
 
   if (role === "supervisor" || role === "tenant_admin") {
     test("Cases distinguishes load failure, an empty list, and the last older page", async ({
@@ -141,6 +181,8 @@ export function registerSliceOneJourneys(
           };
           await page.route("**/api/inbox", (route) => {
             const { operation, input } = route.request().postDataJSON();
+            const extras = emptyConversationExtras(operation);
+            if (extras) return route.fulfill({ json: extras });
             if (operation === "LIST" && input.ticket_number === number)
               return route.fulfill({
                 json: { items: [ticket], next_cursor: null },
@@ -173,12 +215,12 @@ export function registerSliceOneJourneys(
             new RegExp(`[?&]view=inbox(?:&|$).*ticket=${number}(?:&|$)`, "u"),
           );
           await expect(
-            page.getByRole("heading", { name: ticket.title, exact: true }),
+            page.getByRole("heading", { name: ticket.customer, exact: true }),
           ).toBeVisible();
           const history = page.locator('[data-article-id="1"]');
           await expect(history).toContainText(article.body);
           await expect(history.locator("time")).toHaveText(
-            await displayedTime(page, locale),
+            await displayedTime(page, locale, { timeStyle: "short" }),
           );
           await expect(history.locator("time")).toHaveAttribute(
             "datetime",
@@ -225,6 +267,7 @@ export function registerSliceOneJourneys(
             name: t("cases.dialog.confirm"),
           });
           await open(page, "cases");
+          await expectNameStartsWithLabel(detach, t("cases.action.start"));
           await detach.click();
           expect(writes).toEqual([]);
           await confirm.click();
@@ -340,7 +383,10 @@ export function registerSliceOneJourneys(
           });
           await expect(
             lastPull.locator("xpath=following-sibling::dd[1]"),
-          ).toHaveText(await displayedTime(page, locale));
+          ).toHaveText(await displayedTime(page, locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }));
         } finally {
           await page.unrouteAll({ behavior: "wait" });
         }
@@ -429,7 +475,7 @@ export function registerSliceOneJourneys(
           versionId: draftId,
         });
         await expect(simulator.locator(".routing-result")).toContainText(
-          t("routing.simulator.matched", { client: "Acme Logistics" }),
+          t("routing.simulator.matched", { client: "Acme Services" }),
         );
 
         const activatePath = `${routingPath}/${draftId}/activate`;
@@ -483,7 +529,7 @@ export function registerSliceOneJourneys(
           page
             .locator(".bot-version-list")
             .getByRole("button", { pressed: true })
-            .getByText(t("automation.status.active"), { exact: true }),
+            .getByText(t("customers.state.live"), { exact: true }),
         ).toBeVisible();
         await expect(page.locator(".routing-detail h2")).toContainText(name);
         expect(writes.map(({ revision }) => revision)).toEqual([2, 1]);

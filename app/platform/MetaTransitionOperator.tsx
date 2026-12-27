@@ -6,15 +6,18 @@ import { isOperatorReview, isOperatorReviewSummary, operatorReviewActions, opera
 import { formatDateTime, formatNumber } from "../../lib/i18n/format.ts";
 import { createLatestRequestFence } from "../../lib/operator-ui.ts";
 import { useI18n } from "../I18nProvider";
+import { Tag } from "../design-system/kit";
 import { MarketingIcon } from "../MarketingIcon";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import styles from "./PlatformConsole.module.css";
+import tools from "./OperatorTools.module.css";
 
 type Request = <T>(path: string, options?: { method?: string; body?: Record<string, unknown>; idempotencyKey?: string; signal?: AbortSignal }) => Promise<T>;
 type Props = { tenantId: string; tenantName: string; recoveryScope: string; request: Request; close: () => void };
 const prefix = "platform.metaTransition.";
 const status = (error: unknown) => error && typeof error === "object" && "status" in error ? Number(error.status) : 0;
+const doneProof = new Set<string>(["CURRENT", "VERIFIED", "CLONE", "FINAL"]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const deadline = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
 
@@ -92,7 +95,7 @@ export function MetaTransitionOperator(props: Props) {
   const close = () => { if (pending.current !== "write") props.close(); };
   return <ModalDialog close={close} className={styles.backdrop} aria-labelledby="transition-operator-title"><section className={styles.dialog}>
     <header><div><p className={styles.eyebrow}><bdi>{props.tenantName}</bdi></p><h2 id="transition-operator-title">{t(`${prefix}title`)}</h2></div><button type="button" disabled={busy} aria-label={t("platform.actions.closeDialog")} onClick={close}>×</button></header>
-    <section className={styles.detailSection}><p>{t(`${prefix}purpose`)}</p><p>{t(`${prefix}simulated`)}</p>
+    <section className={styles.detailSection}><p>{t(`${prefix}purpose`)} {t(`${prefix}simulated`)}</p>
       {loading ? <p role="status">{t(`${prefix}loading`)}</p> : null}{failed ? <p role="alert">{t(`${prefix}unavailable`)}</p> : null}
       <label className={styles.transitionSelect}>{t(`${prefix}plan`)}<select value={selected} disabled={busy || loading} onChange={e => setSelected(e.target.value)}><option value="">{t(`${prefix}choose`)}</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
       {!loading && !failed && !plans.length ? <p>{t(`${prefix}empty`)}</p> : null}
@@ -174,12 +177,11 @@ function ReviewSession({ planId, base, parentLoading, beginWrite, endWrite, auth
     {notice ? <p role="status">{t(`${prefix}result.${notice}`)}</p> : null}
     {held ? <p role="status">{t(`${prefix}held`)}</p> : null}{storageFailed ? <p role="alert">{t(`${prefix}storage`)}</p> : null}
     {view ? <>
-      <h3><bdi>{view.name}</bdi></h3><p>{t(`${prefix}phase.${view.phase}`)}</p>
-      <dl className={styles.detailGrid}><div><dt>{t(`${prefix}mode`)}</dt><dd>{t(`${prefix}mode.${view.requestedMode}`)}</dd></div><div><dt>{t(`${prefix}currencies`)}</dt><dd><bdi>{view.sourceCurrency ?? t(`${prefix}unknown`)}</bdi> <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span> <bdi>{view.targetCurrency}</bdi></dd></div><div><dt>{t(`${prefix}connections`)}</dt><dd>{formatNumber(view.connectionCount, locale)}</dd></div></dl>
-      <ul>{view.connectionNames.map((name, i) => <li key={i}><bdi>{name}</bdi></li>)}</ul>
-      <dl className={styles.detailGrid}>{Object.entries(view.proof).map(([name, value]) => <div key={name}><dt>{t(`${prefix}proof.${name}`)}</dt><dd>{t(`${prefix}proofState.${value}`)}</dd></div>)}</dl>
-      {view.checkpoints.length ? <ul>{view.checkpoints.map(item => <li key={item.stage}>{t(`${prefix}stage.${item.stage}`)}: {t(`${prefix}outcome.${item.outcome}`)}</li>)}</ul> : null}
-      {view.reasons.length ? <ul>{view.reasons.map(reason => <li key={reason}>{t(`${prefix}reason.${reason}`)}</li>)}</ul> : null}
+      <header className={tools.planHead}><h3><bdi>{view.name}</bdi></h3><Tag>{t(`${prefix}phase.${view.phase}`)}</Tag></header>
+      {view.reasons.length ? <ul className={tools.reasons}>{view.reasons.map(reason => <li key={reason}>{t(`${prefix}reason.${reason}`)}</li>)}</ul> : null}
+      <dl className={tools.facts}><div><dt>{t(`${prefix}mode`)}</dt><dd>{t(`${prefix}mode.${view.requestedMode}`)}</dd></div><div><dt>{t(`${prefix}currencies`)}</dt><dd><bdi>{view.sourceCurrency ?? t(`${prefix}unknown`)}</bdi> <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span> <bdi>{view.targetCurrency}</bdi></dd></div><div><dt>{t(`${prefix}connections`)} ({formatNumber(view.connectionCount, locale)})</dt><dd>{view.connectionNames.map((name, i) => <bdi key={i}>{name}</bdi>)}</dd></div></dl>
+      <ol className={`${styles.steps} ${tools.steps}`}>{Object.entries(view.proof).map(([name, value]) => <li key={name} data-progress={doneProof.has(value) ? "done" : "waiting"}><i aria-hidden="true" /><span>{t(`${prefix}proof.${name}`)}</span><small>{t(`${prefix}proofState.${value}`)}</small></li>)}
+        {view.checkpoints.map(item => <li key={item.stage} data-progress={item.outcome === "SUCCEEDED" ? "done" : item.outcome === "REJECTED" ? "failed" : "current"}><i aria-hidden="true" /><span>{t(`${prefix}stage.${item.stage}`)}</span><small>{t(`${prefix}outcome.${item.outcome}`)}</small></li>)}</ol>
       {!held && !storageFailed ? <ReviewForm key={`${view.revision}:${view.reviewSha256}`} view={view} busy={saving || loading || parentLoading} submit={submit} /> : null}
     </> : null}
     <div className={styles.transitionActions}><button type="button" className={styles.secondaryButton} disabled={saving || loading || parentLoading} onClick={() => { setLoading(true); void read(); }}>{t(`${prefix}refresh`)}</button>
@@ -193,8 +195,8 @@ function ReviewForm({ view, busy, submit }: { view: MetaTransitionOperatorReview
   const [payment, setPayment] = useState(view.originalGrant?.sourcePayment ?? ""), [arrangement, setArrangement] = useState(view.originalGrant?.managed?.arrangementVersionId ?? "");
   const [receiver, setReceiver] = useState(view.originalGrant?.managed?.targetReceivingBusinessId ?? ""), [terms, setTerms] = useState(view.originalGrant?.managed?.targetTermsDocumentText ?? ""), [version, setVersion] = useState(view.originalGrant?.managed?.targetTermsVersion ?? "");
   const [accepted, setAccepted] = useState(false), [reviewed, setReviewed] = useState(false), [invalid, setInvalid] = useState(false);
-  const [confirmationError, setConfirmationError] = useState<"acceptTerms" | "reviewed" | null>(null);
-  const termsError = confirmationError === "acceptTerms", evidenceError = confirmationError === "reviewed";
+  const [confirmationError, setConfirmationError] = useState<"acceptTerms" | "reviewed" | "reviewKind" | null>(null);
+  const termsError = confirmationError === "acceptTerms", evidenceError = confirmationError === "reviewed", kindError = confirmationError === "reviewKind";
   const managed = view.requestedMode === "WASALX_MANAGED", fixed = view.originalGrant !== null;
   const selectedArrangement = managed && !fixed && action === "PREREQUISITES"
     ? view.arrangements.find(item => item.id === arrangement)
@@ -202,17 +204,18 @@ function ReviewForm({ view, busy, submit }: { view: MetaTransitionOperatorReview
 
   function showInvalid(event: FormEvent<HTMLFormElement>) {
     const field = event.target;
-    const checkbox = field instanceof HTMLInputElement && field.type === "checkbox";
-    if (checkbox) event.preventDefault();
+    // Checkboxes and the review kind show catalogue errors instead of the browser's bubble (WCAG 3.3.1).
+    const named = (field instanceof HTMLInputElement && field.type === "checkbox") || (field instanceof HTMLSelectElement && field.name === "reviewKind");
+    if (named) event.preventDefault();
     if (field !== event.currentTarget.querySelector(":is(input, select, textarea):invalid")) return;
-    if (!checkbox) {
+    if (!named) {
       setConfirmationError(null);
       return;
     }
-    // Render the associated description before moving focus to the checkbox.
+    // Render the associated description before moving focus to the field.
     flushSync(() => {
       setInvalid(false);
-      setConfirmationError(field.name === "acceptTerms" ? "acceptTerms" : "reviewed");
+      setConfirmationError(field.name === "acceptTerms" ? "acceptTerms" : field.name === "reviewKind" ? "reviewKind" : "reviewed");
     });
     field.focus();
   }
@@ -227,7 +230,7 @@ function ReviewForm({ view, busy, submit }: { view: MetaTransitionOperatorReview
   }
   const changeCommercial = (change: () => void) => { change(); setAccepted(false); setConfirmation(null); };
   return <form onSubmit={prepare} onInvalid={showInvalid} onChangeCapture={() => setConfirmation(null)}>
-    <div className={styles.transitionFields}><label>{t(`${prefix}reviewKind`)}<select required value={action} disabled={busy} onChange={e => { setAction(e.target.value as typeof action); setAccepted(false); setReviewed(false); setInvalid(false); setConfirmationError(null); }}><option value="">{t(`${prefix}choose`)}</option>{operatorReviewActions.filter(a => view.actions[a]).map(a => <option key={a} value={a}>{t(`${prefix}action.${a}`)}</option>)}</select></label>
+    <div className={styles.transitionFields}><label><span id="transition-review-kind-label">{t(`${prefix}reviewKind`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><select name="reviewKind" required value={action} disabled={busy} aria-labelledby="transition-review-kind-label" aria-invalid={kindError || undefined} aria-describedby={kindError ? "transition-review-kind-error" : undefined} onChange={e => { setAction(e.target.value as typeof action); setAccepted(false); setReviewed(false); setInvalid(false); setConfirmationError(null); }}><option value="">{t(`${prefix}choose`)}</option>{operatorReviewActions.filter(a => view.actions[a]).map(a => <option key={a} value={a}>{t(`${prefix}action.${a}`)}</option>)}</select>{kindError ? <small id="transition-review-kind-error" className="field-error">{t(`${prefix}reviewKindRequired`)}</small> : null}</label>
       {action ? <>
         <p>{t(`${prefix}help.${action}`)}</p>
         <label>{t(`${prefix}evidence`)}<input name="evidence" required pattern="[a-f0-9]{64}" minLength={64} maxLength={64} dir="ltr" autoComplete="off" disabled={busy} /></label>
@@ -266,6 +269,6 @@ function ReviewForm({ view, busy, submit }: { view: MetaTransitionOperatorReview
       </> : null}
     </div>
     {invalid ? <p role="alert">{t(`${prefix}invalid`)}</p> : null}
-    {confirmation && action ? <InlineConfirmation className={styles.supportConfirmation} busy={busy} aria-labelledby="transition-review-confirm" cancel={() => setConfirmation(null)}><div><b id="transition-review-confirm">{t(`${prefix}confirmTitle`)}</b><p>{t(`${prefix}confirmBody`)}</p></div><div><button type="button" data-inline-confirm-initial-focus className={styles.secondaryButton} disabled={busy} onClick={() => setConfirmation(null)}>{t("platform.actions.cancel")}</button><button type="button" className={styles.primaryButton} disabled={busy || !view.actions[action]} onClick={() => void submit(action, confirmation)}>{t(`${prefix}record`)}</button></div></InlineConfirmation> : <div className={styles.transitionActions}><button type="submit" className={styles.primaryButton} disabled={busy || !action || !view.actions[action]}>{t(`${prefix}review`)}</button></div>}
+    {confirmation && action ? <InlineConfirmation className={styles.supportConfirmation} busy={busy} aria-labelledby="transition-review-confirm" cancel={() => setConfirmation(null)}><div><b id="transition-review-confirm">{t(`${prefix}confirmTitle`)}</b><p>{t(`${prefix}confirmBody`)}</p></div><div><button type="button" data-inline-confirm-initial-focus className={styles.secondaryButton} disabled={busy} onClick={() => setConfirmation(null)}>{t("platform.actions.cancel")}</button><button type="button" className={styles.primaryButton} disabled={busy || !view.actions[action]} onClick={() => void submit(action, confirmation)}>{t(`${prefix}record`)}</button></div></InlineConfirmation> : <div className={styles.transitionActions}><button type="submit" className={styles.primaryButton} disabled={busy || !operatorReviewActions.some(a => view.actions[a]) || (action !== "" && !view.actions[action])}>{t(`${prefix}review`)}</button></div>}
   </form>;
 }

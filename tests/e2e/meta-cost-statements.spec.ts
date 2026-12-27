@@ -3,7 +3,9 @@ import {expect,test,type Route,type Download} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
-import { waitForTenantView } from "./tenant-view-ready";
+import {englishOfficialAdminMessages} from '../../lib/i18n/messages/en/official-admin';
+import {arabicOfficialAdminMessages} from '../../lib/i18n/messages/ar/official-admin';
+import { waitForConnectionsDataServices, waitForTenantView } from "./tenant-view-ready";
 
 const role=process.env.WASALX_E2E_ROLE??'tenant_owner',locale=process.env.WASALX_E2E_LOCALE??'en';
 const messages:Readonly<Record<string,string>>=locale==='ar'?arabicTenantMessages:englishTenantMessages,t=(key:string)=>messages[key]!;
@@ -64,6 +66,7 @@ test('published statement history preserves exact amounts, unknown quantity and 
  for(const item of adjustments){const row=detail.getByRole('row').filter({hasText:'USD '+item.amount});await expect(row).toContainText(t(`cost.statement.treatment.${item.treatment}`));}
  await expect(detail.getByText(t('cost.statement.source.RETAINED_RESTRICTED'),{exact:true})).toBeVisible();
  for(const raw of [id,statement.predecessorId,...adjustments.map(x=>x.statementVersionId)])await expect(panel.getByText(raw,{exact:false})).toHaveCount(0);
+ await waitForConnectionsDataServices(workspace);
  for(const key of ["cost.statement.history","cost.statement.adjustments"]){
   const tableScroll=panel.getByRole("region",{name:t(key),exact:true});
   await tableScroll.focus();await page.keyboard.press("Shift+Tab");await expect(tableScroll).not.toBeFocused();
@@ -92,6 +95,7 @@ test('published statement history preserves exact amounts, unknown quantity and 
  await accounts.selectOption(accountA);await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
  await oldRoute!.fulfill({json:[]});await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
  delayDetail=false;
+ await disclosure.getByRole('combobox',{name:(locale==='ar'?arabicOfficialAdminMessages:englishOfficialAdminMessages)['officialAdmin.costs.month'],exact:true}).selectOption('custom');
  await disclosure.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');await expect(panel.getByRole('region',{name:t('cost.statement.details'),exact:true})).toHaveCount(0);
  expect(errors).toEqual([]);
  await expect(disclosure).toHaveJSProperty("open", true);

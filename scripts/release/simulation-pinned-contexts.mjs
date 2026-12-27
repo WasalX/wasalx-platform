@@ -26,7 +26,7 @@ export async function observePinnedContexts(s,operator,result){
   await owner.goto(s.portalOrigin+'/app?view=automation');await owner.getByRole('tab',{name:'Conversations',exact:true}).click();await owner.locator('.bot-conversations').waitFor();
   const catalog=await owner.evaluate(async()=>{const response=await fetch('/api/bot-flows/conversations?limit=50',{cache:'no-store'});if(!response.ok)throw Error('Conversation list denied');return response.json();});
   for(const p of result.proofs){const target=catalog.items.find(row=>row.id===p.delivery.conversation_id);assert(target);assert.equal(target.flow_version_id,p.delivery.flow_version_id);
-   const row=owner.locator('.bot-conversation-list article').filter({hasText:String(target.flow_name)}).filter({hasText:new RegExp('#'+target.zammad_ticket_number+'(?:\\D|$)')}).filter({has:owner.locator('header small').filter({hasText:new RegExp('v'+target.version+'$')})});
+   const row=owner.locator('.bot-conversation-list article[data-conversation-id="'+target.id+'"]').filter({hasText:String(target.flow_name)}).filter({hasText:new RegExp('#'+target.zammad_ticket_number+'(?:\\D|$)')});
    assert.equal(await row.count(),1);assert(await row.isVisible());owned.versions.push({conversationId:target.id,flowVersionId:target.flow_version_id,visibleVersion:target.version,assetId:p.asset.id,recipientMediaSha256:p.asset.sha256});}
  }catch(error){owned.result='failed';owned.error={errorClass:error.name,reason:'Pinned conversation UI assertion failed'};}
  await s.verifyOwner(owner);owned.portalBinding=await capturePortalOperatorEvidence(ownerOperator);observations.push(owned);

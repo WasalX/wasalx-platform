@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import * as React from "react";
+import { createLatestRequestFence } from "../lib/operator-ui.ts";
+import { withTeam } from "../app/email-setup/defaults.ts";
+import { parseTeamRecovery } from "../app/teams/recovery.ts";
+import { adminFixture, syntheticCredentials } from "./helpers/admin-bridge-fixture.mjs";
 
 // Execute the source callbacks with controlled request/storage boundaries; browser qualification is separate.
 function source(name) {
@@ -26,10 +31,11 @@ function callback(name, variable, bindings) {
   return new Function(...Object.keys(bindings), `${text}; return target;`)(...Object.values(bindings));
 }
 function parser(name) {
+  if (name === "SupportTeams") return parseTeamRecovery;
   const parsed = sources.get(name);
-  const declarations = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && /^(recoveryIntent|isIntent|parseTeamRecovery|parseMailboxRecovery)$/u.test(node.name?.text ?? "") || ts.isVariableStatement(node) && node.declarationList.declarations.some(value => value.name.getText() === "UUID"));
+  const declarations = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && /^(isIntent|parseMailboxRecovery)$/u.test(node.name?.text ?? "") || ts.isVariableStatement(node) && node.declarationList.declarations.some(value => value.name.getText() === "UUID"));
   const text = ts.transpileModule(declarations.map(node => node.getText().replace(/^export /u, "")).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function(`${text}; return ${name === "SupportTeams" ? "parseTeamRecovery" : "parseMailboxRecovery"};`)();
+  return new Function(`${text}; return parseMailboxRecovery;`)();
 }
 const operationId = "10000000-0000-4000-8000-000000000001";
 const memberId = "20000000-0000-4000-8000-000000000001";
@@ -122,6 +128,138 @@ test("hydration and corrupt receipts block both write entry points", async () =>
       await mutate(name === "SupportTeams" ? "TEAM_CREATE" : "MAILBOX_CREATE", {});
     }
   }
+});
+
+test("corrupt recovery feedback survives a successful list followed by a 503", async () => {
+  for (const [name, corruptAlert, outageAlert] of [
+    ["SupportTeams", "teamsAdmin.corruptRecovery", "teamsAdmin.failed"],
+    ["MailboxSettings", "mailboxes.corruptRecovery", "inbox.serviceUnavailable"],
+  ]) {
+    assert.throws(() => parser(name)("{"));
+    let error = corruptAlert;
+    const bindings = {
+      ...failureFixture(name),
+      listFence: { current: createLatestRequestFence() },
+      request: async () => ({ items: [], next_cursor: null, can_create: true, mail_ready: true }),
+      setTeams: () => {}, setRows: () => {}, setCursor: () => {},
+      setCanCreate: () => {}, setMailReady: () => {},
+      setError: value => { error = value; },
+    };
+    const feedback = (recoveryCorrupt, error) => callback(name, "feedbackError", { recoveryCorrupt, error, t: key => key });
+    assert.equal(feedback(false, null), null);
+    const assertCorruptAlert = render => assert.equal(render(), corruptAlert);
+    await callback(name, "load", bindings)();
+    assertCorruptAlert(() => feedback(true, error));
+    if (name === "SupportTeams") assert.throws(() => assertCorruptAlert(() => error), { name: "AssertionError" });
+    callback(name, "failure", bindings)(Object.assign(new Error(), { status: 503 }));
+    assert.equal(feedback(false, error), outageAlert);
+    // Replay the former shared alert slot after the real error handler runs.
+    assert.throws(() => assertCorruptAlert(() => error), { name: "AssertionError" });
+    assertCorruptAlert(() => feedback(true, error));
+  }
+});
+
+test("a late read cannot restore team detail or a mailbox signature after denial", async () => {
+  for (const [name, action, operation, field, result] of [
+    ["SupportTeams", "open", "TEAM_SHOW", "setDetail", { id: "2", name: "Synthetic team", version: "1" }],
+    ["MailboxSettings", "openSignature", "MAILBOX_SIGNATURE_SHOW", "setSignature", { team_id: "2", body: "Synthetic signature" }],
+  ]) {
+    const assertNoStaleUpdate = async ({ lifetime, selection }) => {
+      const fixture = failureFixture(name);
+      const { calls, inFlight, active } = fixture;
+      inFlight.current = false;
+      active.current = false;
+      const viewFence = createLatestRequestFence();
+      if (!selection) viewFence.isCurrent = () => true;
+      const fence = { current: viewFence };
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      const execute = async (kind, input) => {
+        assert.equal(kind, operation);
+        assert.deepEqual(input, { team_id: "2" });
+        return held;
+      };
+      const bindings = {
+        ...fixture, fence, selectionFence: fence,
+        selected: { config: { team_id: "2" } }, disabled: false, blocked: false, dirty: false,
+        request: lifetime ? callback(name, "request", { ...fixture, execute }) : execute,
+        failure: () => {},
+      };
+      for (const setter of declaration(name, action).getText().match(/\bset[A-Z]\w+/gu)) {
+        bindings[setter] ??= value => calls.push([setter, value]);
+      }
+      const open = callback(name, action, bindings);
+      const pending = open("2");
+      callback(name, "failure", bindings)(Object.assign(new Error(), { status: 403, code: "FORBIDDEN" }));
+      calls.length = 0;
+      release(result);
+      await pending;
+      assert.ok(!calls.some(([kind, value]) => kind === field && value), `${name} restored an old read after denial`);
+    };
+    await assert.rejects(() => assertNoStaleUpdate({ lifetime: false, selection: false }), { name: "AssertionError", message: `${name} restored an old read after denial` });
+    await assertNoStaleUpdate({ lifetime: true, selection: true });
+    await assertNoStaleUpdate({ lifetime: true, selection: false });
+    await assertNoStaleUpdate({ lifetime: false, selection: true });
+  }
+});
+
+function mailboxTeamPicker() {
+  const source = sources.get("MailboxSettings");
+  let element;
+  function visit(node) {
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText() === "select" && node.getText().includes("mailboxes.chooseTeam")) element = node;
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(element);
+  const fields = ["React", "teams", "selected", "config", "setConfig", "t", "withTeam"];
+  const { outputText } = ts.transpileModule(`const picker = (${element.getText()});`, {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  });
+  return new Function(...fields, `${outputText}; return picker;`);
+}
+
+test("the complete mailbox team options preserve order and a non-default choice survives receipt recovery", () => {
+  const fixture = adminFixture();
+  const firstPage = fixture.teams.slice(0, 2);
+  const [defaultTeam, selectedTeam] = firstPage;
+  const legacy = fixture.mailboxes[0];
+  const picker = mailboxTeamPicker();
+  const defaultConfig = { ...structuredClone(legacy.config), email: "created@example.invalid", team_id: defaultTeam.id };
+  let config = defaultConfig;
+  const render = (teams, selected = null) => picker(React, teams, selected, config, update => { config = update(config); }, key => key, withTeam);
+  const placeholder = ["", "mailboxes.chooseTeam"];
+  const teamRows = fixture.teams.map(({ id, name }) => [id, name]);
+  const compare = (element, expected) => assert.deepEqual(
+    React.Children.toArray(element.props.children).map(option => [option.props.value, option.props.children]),
+    expected,
+  );
+  const firstPageOptions = [placeholder, ...teamRows.slice(0, 2)];
+  compare(render(firstPage), firstPageOptions);
+  const legacyOption = [legacy.config.team_id, legacy.team_name];
+  compare(render(firstPage, legacy), [placeholder, legacyOption, ...teamRows.slice(0, 2)]);
+  compare(render(fixture.teams, legacy), [placeholder, legacyOption, ...teamRows]);
+  const extraOption = render([...firstPage, { id: "30", name: defaultTeam.name }]);
+  assert.throws(() => compare(extraOption, firstPageOptions), { name: "AssertionError" });
+
+  assert.equal(render(firstPage).props.value, defaultTeam.id);
+  render(firstPage).props.onChange({ target: { value: selectedTeam.id } });
+  assert.equal(render(firstPage).props.value, selectedTeam.id);
+
+  const saveAndRecover = (submittedConfig, operation_id) => {
+    let applied;
+    callback("MailboxSettings", "submit", {
+      config: submittedConfig, selected: null, passwords: syntheticCredentials,
+      mutate: (kind, input) => { applied = fixture.execute(kind, { ...input, operation_id }); },
+    })({ preventDefault: () => {} });
+    const receipt = fixture.execute("MAILBOX_RECEIPT", { operation_id });
+    assert.deepEqual(receipt, applied);
+    return fixture.execute("MAILBOX_SHOW", { mailbox_id: receipt.mailbox_id });
+  };
+  const assertTeamSaved = row => assert.equal(row.config.team_id, selectedTeam.id);
+  const savedDefault = saveAndRecover(defaultConfig, operationId);
+  assert.throws(() => assertTeamSaved(savedDefault), { name: "AssertionError" });
+  assertTeamSaved(saveAndRecover(config, memberId));
 });
 
 function mutationFixture(name, request, load = async () => undefined) {
