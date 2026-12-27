@@ -92,6 +92,7 @@ import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs"
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
+import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
@@ -543,7 +544,17 @@ try{
     const { rows: [legacyReceipt] } = await admin.query(
       insertWorkerModeReceipt, ["fixture-legacy-worker-mode", "a".repeat(320)],
     );
+    const healthMigrations = ["0260_case_workspace_health.sql", "0261_case_workspace_health_transitions.sql"];
+    for (const file of migrationFiles.filter(file => file > wahaReceiptMigration && file < healthMigrations[0])) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
+    await migrate(protectedPrefix);
+    assert.equal((await admin.query("SELECT max(name) AS latest FROM wasalx_schema_migrations")).rows[0].latest,
+      "0259_invitation_teams.sql");
+    const verifyHealthUpgrade = await rehearseCaseWorkspaceUpgrade(admin,
+      await Promise.all(healthMigrations.map(file => readFile(new URL(file, controlMigrationsUrl), "utf8"))));
     await migrate(controlMigrationsPath);
+    await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
       (await admin.query("SELECT * FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id])).rows,
       [legacyReceipt],
@@ -6163,6 +6174,15 @@ await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 
 // Independent suites own their clients/tenants; prerequisite or cleanup failure never reaches this boundary.
+if (shouldRun("caseWorkspaceHealth")) {
+  try {
+    const result = await runRegisteredScenario("caseWorkspaceHealth", () => verifyCaseWorkspaceHealth(adminUrl, appUrl));
+    console.log(JSON.stringify({ caseWorkspaceHealth: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Case workspace health PostgreSQL failed", error);
+  }
+}
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
 if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeMembership",()=>verifyNativeMembership(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native membership PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
