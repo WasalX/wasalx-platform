@@ -7,6 +7,7 @@ import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { conversationPage, emptyConversationExtras } from "./conversation-page";
 
 const now = "2026-11-25T09:00:00.000Z";
+const customer = "Synthetic customer";
 const ticket: InboxTicket = {
   id: "52",
   number: "1052",
@@ -18,7 +19,7 @@ const ticket: InboxTicket = {
   team_id: "2",
   owner: null,
   owner_id: "1",
-  customer: "Synthetic customer",
+  customer,
   channel: "whatsapp",
 };
 // Long enough to scroll, so a note after the messages is far from the header.
@@ -102,7 +103,7 @@ export function registerInboxReadOnlyNoteJourneys(
       await expect(
         page.getByRole("heading", {
           level: 2,
-          name: ticket.customer,
+          name: customer,
           exact: true,
         }),
       ).toBeVisible();
