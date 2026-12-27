@@ -733,6 +733,10 @@ jobs:
       github.repository == 'WasalX/wasalx-platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 9
+    env:
+      # Pull requests do not run CodeQL, so nothing reuses an overlay base.
+      # Building one on main pushes JavaScript past the job limit.
+      CODEQL_OVERLAY_DATABASE_MODE: none
     permissions:
       contents: read
       security-events: write
