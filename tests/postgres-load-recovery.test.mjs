@@ -176,7 +176,7 @@ test("inbound ingestion keeps its fences with one admission round trip and no re
   const input=name=>admissionInput(route,routeKey,session,`${name}-${suffix}`);
   const accept=name=>api.acceptWebhookEvent(route,input(name));
   const outcome=promise=>promise.then(value=>({value}),error=>({error}));
-  const settled=async(promise,ms)=>{let timer;try{return await Promise.race([promise.then(()=>true),new Promise(done=>{timer=setTimeout(()=>done(false),ms)})])}finally{clearTimeout(timer)}};
+  const waitsForRival=async()=>(await admin.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))) AS waiting",[rival.processID])).rows[0].waiting;
   const stored=async name=>(await admin.query("SELECT count(*)::int AS count FROM event_inbox WHERE tenant_id=$1 AND provider_event_id=$2",[tenantId,`${name}-${suffix}`])).rows[0].count;
   const lockedConnection=client=>withFixtureTenant(client,tenantId,()=>client.query("SELECT 1 FROM connections WHERE id=$1 FOR UPDATE NOWAIT",[connectionId]));
   const heartbeat=async()=>(await admin.query("SELECT xmin::text AS version,last_provider_event_at AS at FROM connections WHERE id=$1",[connectionId])).rows[0];
@@ -219,7 +219,7 @@ test("inbound ingestion keeps its fences with one admission round trip and no re
         await rival.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
         await rival.query(`UPDATE ${table} SET state=$1 WHERE ${column}=$2`,[state,connectionId]);
         const raced=outcome(accept(name));
-        try{assert.equal(await settled(raced,300),false,"Admission must wait for the change in progress")}finally{await rival.query("COMMIT")}
+        try{await pollFor(waitsForRival,"Admission must wait for the change in progress",5_000,25)}finally{await rival.query("COMMIT")}
         assert.equal((await raced).error?.getStatus?.(),404);assert.equal(await stored(name),0);
         await withFixtureTenant(admin,tenantId,()=>admin.query(`UPDATE ${table} SET state=$1 WHERE ${column}=$2`,[before,connectionId]));
       });
@@ -273,7 +273,7 @@ test("inbound ingestion keeps its fences with one admission round trip and no re
         await client.query("BEGIN");
         await client.query("SELECT set_config('app.tenant_id',$1,true),set_config('enable_seqscan','off',true),set_config('enable_bitmapscan','off',true)",[tenantId]);
         const plan=(await client.query("EXPLAIN "+body.replace("worker_lease","gen_random_uuid()").replace("claim_limit","25"))).rows.map(row=>row["QUERY PLAN"]).join("\n");
-        assert.match(plan,/Presorted Key: event_inbox_\d+\.available_at\s+->  Index Scan using event_inbox_pending_idx/u,plan);
+        assert.match(plan,/Presorted Key: event_inbox_\d+\.available_at\s+-> {2}Index Scan using event_inbox_pending_idx/u,plan);
       }finally{await client.query("ROLLBACK");client.release()}
     });
   }finally{
