@@ -56,6 +56,8 @@ const commandButtons = [
   "bot.conversations.retryHandoff",
 ] as const;
 
+const shellReads = ["WAITING_SUMMARY", "AVAILABILITY_SHOW"];
+
 /** Every conversation the server holds, by id, with all recorded fields. */
 async function storedConversations(page: Page) {
   const response = await page.request.get(`${listPath}?limit=100`);
@@ -94,11 +96,18 @@ export function registerBotConversationCommandJourneys(
         chat.getByRole("button", { name: t(button), exact: true }),
       ).toHaveCount(offers.includes(button) ? 1 : 0);
   };
-  const postedCommands = (page: Page) => {
+  const postedWrites = (page: Page) => {
     const posted: string[] = [];
     page.on("request", (request) => {
-      if (request.method() !== "GET")
-        posted.push(new URL(request.url()).pathname);
+      if (request.method() === "GET") return;
+      const path = new URL(request.url()).pathname;
+      // The shell reads its Inbox count and the person's status with POST.
+      if (
+        path === "/api/inbox" &&
+        shellReads.includes(request.postDataJSON()?.operation)
+      )
+        return;
+      posted.push(path);
     });
     return posted;
   };
@@ -110,7 +119,7 @@ export function registerBotConversationCommandJourneys(
     test("confirmed resume, handoff and close of a bot conversation survive a reload @desktop-only", async ({
       page,
     }) => {
-      const posted = postedCommands(page);
+      const posted = postedWrites(page);
       await serveRetiredBotVersion(page);
       const before = await storedConversations(page);
       await openBotConversations(page, locale);
@@ -185,7 +194,7 @@ export function registerBotConversationCommandJourneys(
     test("a stale bot conversation command is refused and changes nothing @desktop-only", async ({
       page,
     }) => {
-      const posted = postedCommands(page);
+      const posted = postedWrites(page);
       await openBotConversations(page, locale);
       const chat = await openConversation(page, resume.id, resume.ticket);
       await chat
@@ -246,7 +255,7 @@ export function registerBotConversationCommandJourneys(
     test("an auditor cannot resume, hand off or close a bot conversation @desktop-only", async ({
       page,
     }) => {
-      const posted = postedCommands(page);
+      const posted = postedWrites(page);
       await serveRetiredBotVersion(page);
       const before = await storedConversations(page);
       await openBotConversations(page, locale);
