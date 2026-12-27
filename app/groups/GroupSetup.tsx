@@ -23,8 +23,10 @@ import {
   Segmented,
   Tag,
 } from "../design-system/kit";
+import { isAbortError } from "../../lib/bot-conversations";
 import { formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
 import {
+  createLatestRequestFence,
   operatorFailureMessage,
   operatorLocalFailure,
 } from "../../lib/operator-ui.ts";
@@ -32,7 +34,7 @@ import { useVisibleRefresh } from "../use-visible-refresh";
 import {
   connectionMethod,
   apiError,
-  Empty,
+  DetailNotFound,
   SectionLoading,
 } from "../tenant-ui";
 import {
@@ -91,6 +93,7 @@ export function GroupConfigurationDrawer({
   );
   const teamFocusPending = useRef(focusTeam);
   const [detail, setDetail] = useState<GroupConfigurationDetail | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [form, setForm] = useState<GroupConfigurationForm | null>(null);
   const [savedForm, setSavedForm] = useState<GroupConfigurationForm | null>(
     null,
@@ -123,10 +126,16 @@ export function GroupConfigurationDrawer({
     null,
   );
   const grantOperationKeys = useRef(new Map<string, string>());
+  const bindingLoadFence = useRef(createLatestRequestFence());
   const load = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
+    async (signal?: AbortSignal, afterSave = false) => {
+      const request = bindingLoadFence.current.begin();
+      const isCurrent = () =>
+        !signal?.aborted && bindingLoadFence.current.isCurrent(request);
+      if (!afterSave) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const response = await fetch(
           `/api/groups/${encodeURIComponent(groupId)}/binding`,
@@ -135,8 +144,21 @@ export function GroupConfigurationDrawer({
             signal,
           },
         );
+        if (!isCurrent()) return;
+        if (response.status === 404) {
+          setNotFound(true);
+          setDetail(null);
+          setForm(null);
+          return;
+        }
         if (!response.ok) throw operatorLocalFailure(await apiError(response));
         const nextDetail = (await response.json()) as GroupConfigurationDetail;
+        if (!isCurrent()) return;
+        if (afterSave) {
+          // Live activation blockers only: the form may hold edits made since the save.
+          setDetail(nextDetail);
+          return;
+        }
         const baseForm = groupFormFromDetail(nextDetail);
         const nextForm = {
           ...baseForm,
@@ -165,8 +187,7 @@ export function GroupConfigurationDrawer({
         setForm(nextForm);
         setSavedForm(nextForm);
       } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError")
-          return;
+        if (!isCurrent() || isAbortError(error) || afterSave) return;
         setLoadError(
           operatorFailureMessage(
             error,
@@ -174,7 +195,7 @@ export function GroupConfigurationDrawer({
           ),
         );
       } finally {
-        setLoading(false);
+        if (!afterSave && isCurrent()) setLoading(false);
       }
     },
     [groupId, t],
@@ -257,6 +278,7 @@ export function GroupConfigurationDrawer({
   );
 
   useEffect(() => {
+    const fence = bindingLoadFence.current;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void load(controller.signal);
@@ -266,6 +288,7 @@ export function GroupConfigurationDrawer({
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      fence.invalidate();
     };
   }, [load, loadCatalog, loadHistory]);
 
@@ -301,7 +324,8 @@ export function GroupConfigurationDrawer({
     savedHistoryForm &&
     JSON.stringify(historyForm) !== JSON.stringify(savedHistoryForm),
   );
-  const dirty = bindingDirty || historyDirty || about.dirty;
+  // A group that is gone has nothing left to save, so closing it never asks to discard.
+  const dirty = !notFound && (bindingDirty || historyDirty || about.dirty);
   useVisibleRefresh((signal) => loadCatalog(signal, true));
   useVisibleRefresh(
     (signal) => loadHistory(true, signal),
@@ -760,17 +784,7 @@ export function GroupConfigurationDrawer({
       );
       setSaveSuccess(t("tenant.group.configuration.saved"));
       onSaved();
-      // Re-read live activation blockers without resetting the form the operator just saved.
-      void fetch(`/api/groups/${encodeURIComponent(groupId)}/binding`, {
-        cache: "no-store",
-      })
-        .then((next) =>
-          next.ok ? (next.json() as Promise<GroupConfigurationDetail>) : null,
-        )
-        .then((next) => {
-          if (next) setDetail(next);
-        })
-        .catch(() => undefined);
+      void load(undefined, true);
       return true;
     } catch (error) {
       setSaveError(
@@ -852,7 +866,9 @@ export function GroupConfigurationDrawer({
     <RecordPage
       close={requestClose}
       aria-labelledby="group-config-title"
-      aria-describedby="group-config-description"
+      aria-describedby={
+        detail || loading ? "group-config-description" : undefined
+      }
     >
       <RecordSheet className={styles.setupPage}>
         <RecordHead
@@ -867,20 +883,22 @@ export function GroupConfigurationDrawer({
                   t("tenant.group.configuration.title")
                 )}
               </h2>
-              <p id="group-config-description">
-                {detail ? (
-                  <>
-                    <bdi dir="auto">
-                      {connectionName ?? connectionMethod(detail.provider, t)}
-                    </bdi>
-                    {connectionName
-                      ? ` · ${connectionMethod(detail.provider, t)}`
-                      : null}
-                  </>
-                ) : (
-                  t("tenant.group.configuration.loadingDescription")
-                )}
-              </p>
+              {detail || loading ? (
+                <p id="group-config-description">
+                  {detail ? (
+                    <>
+                      <bdi dir="auto">
+                        {connectionName ?? connectionMethod(detail.provider, t)}
+                      </bdi>
+                      {connectionName
+                        ? ` · ${connectionMethod(detail.provider, t)}`
+                        : null}
+                    </>
+                  ) : (
+                    t("tenant.group.configuration.loadingDescription")
+                  )}
+                </p>
+              ) : null}
             </>
           }
         >
@@ -916,7 +934,14 @@ export function GroupConfigurationDrawer({
           ) : null}
         </RecordHead>
 
-        {loading ? (
+        {notFound ? (
+          <DetailNotFound
+            title={t("tenant.group.configuration.notFoundTitle")}
+            body={t("tenant.group.configuration.notFoundBody")}
+            backLabel={t("tenant.group.configuration.back")}
+            close={close}
+          />
+        ) : loading ? (
           <div
             className="group-drawer-loading"
             role="status"
@@ -927,12 +952,12 @@ export function GroupConfigurationDrawer({
             <span className="group-skeleton" />
             <b>{t("tenant.group.configuration.loading")}</b>
           </div>
-        ) : loadError ? (
+        ) : loadError || !form || !detail ? (
           <div className="connection-detail-error" role="alert">
             <span>!</span>
             <div>
               <b>{t("tenant.group.configuration.unavailable")}</b>
-              <p>{loadError}</p>
+              <p>{loadError ?? t("tenant.group.configuration.errors.load")}</p>
               <button
                 type="button"
                 className="button small"
@@ -942,11 +967,6 @@ export function GroupConfigurationDrawer({
               </button>
             </div>
           </div>
-        ) : !form || !detail ? (
-          <Empty
-            title={t("tenant.group.configuration.notFoundTitle")}
-            body={t("tenant.group.configuration.notFoundBody")}
-          />
         ) : (
           <>
             <div className={`group-config-form ${styles.body}`}>

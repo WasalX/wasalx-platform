@@ -35,16 +35,17 @@ export function Choices({
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
       root.current?.querySelector("button")?.focus();
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", escape, true);
     return () => {
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", escape, true);
     };
   }, [open]);
   return (
@@ -74,7 +75,8 @@ export function Choices({
               key={option.value}
               onClick={() => {
                 setOpen(false);
-                root.current?.querySelector("button")?.focus();
+                if (root.current?.contains(document.activeElement))
+                  root.current.querySelector("button")?.focus();
                 onChoose(option.value);
               }}
               type="button"

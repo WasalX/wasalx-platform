@@ -12,7 +12,7 @@ import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { isAbortError } from "../lib/bot-conversations";
 import { connectionAuthorizationState, connectionInboundIsReady, connectionTransportIsReady } from "../lib/connection-readiness.ts";
-import { type ConnectionDetailRow, type RecordRow, isDuplicateIdentityRejection, RelativeTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, SectionLoading } from "./tenant-ui";
+import { type ConnectionDetailRow, type RecordRow, isDuplicateIdentityRejection, RelativeTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, DetailNotFound, SectionLoading } from "./tenant-ui";
 import { ConnectionModal, metaAccessTokenError } from "./ConnectNumber";
 import { Card, IconButton } from "./design-system/kit";
 import { MarketingIcon } from "./MarketingIcon";
@@ -929,7 +929,7 @@ export function ConnectionDetail({
   );
   // When the body swaps (loading, not found, failed, loaded) and takes the focused
   // control with it, focus moves to the new content's heading, never the page body.
-  // A loaded record that turns out to be gone always moves focus to the not-found heading.
+  // DetailNotFound takes focus on its own heading.
   const bodyState = loading ? "loading" : notFound ? "notFound" : loadError && !detail ? "error" : detail ? "loaded" : "empty";
   // Nested provider panels commit independently. A result can replace its
   // button (or an intermediate status) without changing the dialog body.
@@ -941,7 +941,7 @@ export function ConnectionDetail({
     if (previous === bodyState) return;
     const active = document.activeElement;
     const focusLost = !active || active === document.body || active === document.documentElement;
-    if (!focusLost && !(bodyState === "notFound" && previous === "loaded")) return;
+    if (!focusLost) return;
     const shell = shellRef.current;
     (shell?.querySelector<HTMLElement>("[data-connection-body-heading]") ?? shell?.querySelector<HTMLElement>(".modal-head h2"))
       ?.focus({ preventScroll: true });
@@ -1182,16 +1182,12 @@ export function ConnectionDetail({
             <small>{t("tenant.connection.loadingStateBody")}</small>
           </div>
         ) : notFound ? (
-          <div className="connection-detail-error" role="alert">
-            <span className="warning-box" aria-hidden="true">!</span>
-            <div>
-              <h3 tabIndex={-1} data-connection-body-heading>{t("tenant.connection.notFoundTitle")}</h3>
-              <p>{t("tenant.connection.notFoundBody")}</p>
-              <button type="button" className="button small secondary" onClick={closeGuard.requestClose}>
-                {t("tenant.connection.backToConnections")}
-              </button>
-            </div>
-          </div>
+          <DetailNotFound
+            title={t("tenant.connection.notFoundTitle")}
+            body={t("tenant.connection.notFoundBody")}
+            backLabel={t("tenant.connection.backToConnections")}
+            close={closeGuard.requestClose}
+          />
         ) : loadError && !detail ? (
           <div className="connection-detail-error" role="alert">
             <span className="warning-box" aria-hidden="true">!</span>

@@ -23,7 +23,11 @@ import {
 import { automationDraftKey } from "../lib/automation-drafts.ts";
 import { formatList, formatNumber } from "../lib/i18n/format.ts";
 import { useI18n } from "./I18nProvider.tsx";
-import { InlineConfirmation } from "./ModalDialog.tsx";
+import {
+  InlineConfirmation,
+  useEditorEscape,
+  useEditorReturnFocus,
+} from "./ModalDialog.tsx";
 import {
   TicketEventEditor,
   TicketEventPreviewPanel,
@@ -128,7 +132,8 @@ export function TicketEventWorkflows({
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [bindingDraft, setBindingDraft] = useState<BindingDraft | null>(null);
   const intents = useRef(new Map<string, string>());
-  const returnFocus = useRef<HTMLElement | null>(null);
+  const rememberEditorFocus = useEditorReturnFocus(draft !== null);
+  const draftRef = useRef<HTMLDivElement>(null);
   const requestBusy = useRef(false);
   const rows = flows.filter(isTicketEventFlowRow);
   const selected = selectedId;
@@ -307,10 +312,9 @@ export function TicketEventWorkflows({
       recoveryWritable = false;
       setNotice(t("eventRules.recoveryUnavailable"));
     }
-    returnFocus.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    rememberEditorFocus(
+      sourceId ? `ticket-event-version-${sourceId}` : undefined,
+    );
     setDraft({
       definition: recovered,
       sourceId,
@@ -330,13 +334,16 @@ export function TicketEventWorkflows({
       }
     setDraft(null);
     setDiscard(false);
-    window.requestAnimationFrame(() =>
-      (returnFocus.current?.isConnected
-        ? returnFocus.current
-        : document.getElementById(`${id}-title`)
-      )?.focus(),
-    );
   }
+  function requestClose() {
+    if (!draft || saving) return;
+    if (draftText === draft.initial) closeDraft();
+    else setDiscard(true);
+  }
+  useEditorEscape(draftRef, requestClose, {
+    active: draft !== null,
+    disabled: saving,
+  });
   function checkMembers(definition: TicketEventDefinition) {
     if (
       definition.permission?.mode === "SPECIFIC" &&
@@ -651,18 +658,13 @@ export function TicketEventWorkflows({
 
   if (draft)
     return (
-      <div className={styles.workspace} data-event-rule-draft="">
+      <div className={styles.workspace} data-event-rule-draft="" ref={draftRef}>
         <header className={styles.head}>
           <h2 id={`${id}-title`} tabIndex={-1}>
             {t(draft.sourceId ? "eventRules.draft.edit" : "eventRules.new")}
           </h2>
           <div className={styles.buttons}>
-            <Button
-              disabled={saving}
-              onClick={() =>
-                draftText === draft.initial ? closeDraft() : setDiscard(true)
-              }
-            >
+            <Button disabled={saving} onClick={requestClose}>
               {t("automation.common.cancel")}
             </Button>
             <Button
@@ -761,6 +763,7 @@ export function TicketEventWorkflows({
             <div className={styles.buttons}>
               <Button
                 disabled={saving || publish}
+                id={`${id}-edit`}
                 onClick={() => openDraft(selectedDefinition, selected)}
               >
                 {t("eventRules.edit")}
@@ -845,6 +848,7 @@ export function TicketEventWorkflows({
                       }
                       className={styles.version}
                       disabled={saving || publish}
+                      id={`ticket-event-version-${String(row.flow_version_id)}`}
                       onClick={() => {
                         setSelectedId(String(row.flow_version_id));
                         setDetailError(false);
@@ -889,6 +893,7 @@ export function TicketEventWorkflows({
           <Choices
             align="end"
             disabled={saving}
+            id={`${id}-new-rule`}
             label={t("eventRules.new")}
             onChoose={(value) =>
               openDraft(ticketEventStarter(value as TicketEvent, t))
