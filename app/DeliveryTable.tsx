@@ -349,6 +349,7 @@ export function DeliveryTable({
                         {inspect ? (
                           <IconButton
                             className={deliveryStyles.open}
+                            data-delivery-action={String(row.id)}
                             icon="chevronend"
                             label={t("tenant.deliveries.actions.inspect")}
                             onClick={() => inspect(String(row.id))}

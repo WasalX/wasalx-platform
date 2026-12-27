@@ -28,6 +28,7 @@ import { ListPagingControl, useListPaging } from "../list-paging";
 import { MarketingIcon } from "../MarketingIcon";
 import { ModalDialog } from "../ModalDialog";
 import {
+  DetailNotFound,
   NativeDateField,
   RelativeTime,
   Status,
@@ -2866,27 +2867,52 @@ function PrivacyRequestDetail({
   const [detail, setDetail] = useState<PrivacyRequest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(
-        `/api/privacy/requests/${encodeURIComponent(id)}`,
-        { cache: "no-store" },
-      );
-      if (!response.ok) throw operatorLocalFailure(await apiError(response));
-      setDetail((await response.json()) as PrivacyRequest);
-    } catch (loadError) {
-      setError(
-        operatorFailureMessage(loadError, t("tenant.privacy.error.loadDetail")),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [id, t]);
+  const [notFound, setNotFound] = useState(false);
+  const loadFence = useRef(createLatestRequestFence());
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      const request = loadFence.current.begin();
+      const isCurrent = () =>
+        !signal?.aborted && loadFence.current.isCurrent(request);
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch(
+          `/api/privacy/requests/${encodeURIComponent(id)}`,
+          { cache: "no-store", signal },
+        );
+        if (!isCurrent()) return;
+        if (response.status === 404) {
+          setDetail(null);
+          setNotFound(true);
+          return;
+        }
+        if (!response.ok) throw operatorLocalFailure(await apiError(response));
+        const next = (await response.json()) as PrivacyRequest;
+        if (isCurrent()) setDetail(next);
+      } catch (loadError) {
+        if (isCurrent() && !isAbortError(loadError))
+          setError(
+            operatorFailureMessage(
+              loadError,
+              t("tenant.privacy.error.loadDetail"),
+            ),
+          );
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [id, t],
+  );
   useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
+    const fence = loadFence.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void load(controller.signal), 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      fence.invalidate();
+    };
   }, [load]);
   const scopeNames: Record<string, string> = {
     TENANT: t("tenant.privacy.scope.tenant"),
@@ -2954,7 +2980,14 @@ function PrivacyRequestDetail({
             ×
           </button>
         </div>
-        {loading ? (
+        {notFound ? (
+          <DetailNotFound
+            title={t("tenant.privacy.detail.notFoundTitle")}
+            body={t("tenant.privacy.detail.notFoundBody")}
+            backLabel={t("tenant.privacy.detail.back")}
+            close={close}
+          />
+        ) : loading ? (
           <div className="privacy-detail-loading" aria-busy="true">
             <p
               className="sr-only"
@@ -3084,11 +3117,13 @@ function PrivacyRequestDetail({
             </div>
           </>
         ) : null}
-        <div className="modal-actions">
-          <button className="button secondary" onClick={close}>
-            {t("tenant.privacy.action.close")}
-          </button>
-        </div>
+        {notFound ? null : (
+          <div className="modal-actions">
+            <button className="button secondary" onClick={close}>
+              {t("tenant.privacy.action.close")}
+            </button>
+          </div>
+        )}
       </div>
     </ModalDialog>
   );

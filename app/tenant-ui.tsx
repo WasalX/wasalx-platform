@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon, type IconName } from "./MarketingIcon";
 import { formatDateTime, formatNativeDateValue, formatPastRelativeTime, formatRelativeTime } from "../lib/i18n/format.ts";
@@ -190,6 +190,36 @@ export function Empty({
       <strong>{title}</strong>
       <p>{body}</p>
       {action}
+    </div>
+  );
+}
+
+/** A record whose detail request answers 404: the way back to its list, never retry. Its heading takes focus. */
+export function DetailNotFound({
+  title,
+  body,
+  backLabel,
+  close,
+}: {
+  title: string;
+  body: string;
+  backLabel: string;
+  close: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div className="connection-detail-error" role="alert">
+      <span className="warning-box" aria-hidden="true">!</span>
+      <div>
+        <h3 ref={heading} tabIndex={-1}>{title}</h3>
+        <p>{body}</p>
+        <button type="button" className="button small secondary" onClick={close}>
+          {backLabel}
+        </button>
+      </div>
     </div>
   );
 }

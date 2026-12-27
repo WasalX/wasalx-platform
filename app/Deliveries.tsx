@@ -11,7 +11,7 @@ import { listAccessDenied } from "../lib/list-page.ts";
 import { MAX_LIST_PAGE_SIZE as DELIVERY_PAGE_SIZE } from "../packages/core/src/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { deliveryRetriesAutomatically, deliveryDestination, deliveryHoldReason, DeliveryTable } from "./DeliveryTable";
-import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, Toolbar, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, safeNavigationTarget } from "./tenant-ui";
+import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, DetailNotFound, Empty, Toolbar, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, safeNavigationTarget } from "./tenant-ui";
 import { MessageStatus, MessageTimeline, messageStatusView } from "./MessageStatus";
 import { Segmented } from "./design-system/kit";
 import { MarketingIcon } from "./MarketingIcon";
@@ -308,18 +308,42 @@ function DeliveryDetailDrawer({id,close,canRetry=false,mutationHeaders={},connec
   const {locale,t}=useI18n();
   const [detail,setDetail]=useState<(RecordRow&{receipts?:RecordRow[];delivery_attempts?:RecordRow[]})|null>(null);
   const [loading,setLoading]=useState(true);const[error,setError]=useState<string|null>(null);
+  const [notFound,setNotFound]=useState(false);
   const [mutationPending,setMutationPending]=useState(false);
   const loadFence=useRef(createLatestRequestFence());
-  const load=useCallback(async(background=false,signal?:AbortSignal)=>{const request=loadFence.current.begin();const isCurrent=()=>!signal?.aborted&&loadFence.current.isCurrent(request);if(!background)setLoading(true);try{const response=await fetch(`/api/deliveries/${encodeURIComponent(id)}`,{cache:"no-store",signal});if(!response.ok)throw operatorLocalFailure(await apiError(response));const value=await response.json() as RecordRow&{receipts?:RecordRow[];delivery_attempts?:RecordRow[]};if(!isCurrent())return;setDetail(value);setError(null)}catch(problem){if(isCurrent()&&!isAbortError(problem)&&!background)setError(operatorFailureMessage(problem, t("tenant.deliveries.errors.details")))}finally{if(!background&&isCurrent())setLoading(false)}},[id,t]);
+  const load = useCallback(async (background = false, signal?: AbortSignal) => {
+    const request = loadFence.current.begin();
+    const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(request);
+    if (!background) setLoading(true);
+    try {
+      const response = await fetch(`/api/deliveries/${encodeURIComponent(id)}`, { cache: "no-store", signal });
+      if (!isCurrent()) return;
+      if (response.status === 404) {
+        setDetail(null);
+        setError(null);
+        setNotFound(true);
+        return;
+      }
+      if (!response.ok) throw operatorLocalFailure(await apiError(response));
+      const value = await response.json() as RecordRow & { receipts?: RecordRow[]; delivery_attempts?: RecordRow[] };
+      if (!isCurrent()) return;
+      setDetail(value);
+      setError(null);
+    } catch (problem) {
+      if (isCurrent() && !isAbortError(problem) && !background) setError(operatorFailureMessage(problem, t("tenant.deliveries.errors.details")));
+    } finally {
+      if (!background && isCurrent()) setLoading(false);
+    }
+  }, [id, t]);
   useEffect(()=>{const fence=loadFence.current;const controller=new AbortController();const timer=window.setTimeout(()=>void load(false,controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer);fence.invalidate()}},[load]);
-  useVisibleRefresh(signal=>load(true,signal));
+  useVisibleRefresh(signal=>load(true,signal),!loading&&!notFound);
   const ticketNumber=typeof detail?.ticket_number==="string"&&detail.ticket_number?detail.ticket_number:null;
   const reviewId=safeNavigationTarget(typeof detail?.outcome_review_id==="string"?detail.outcome_review_id:null,"review");
   const canTryAgain=Boolean(detail)&&canRetry&&!detail?.retry_stopped&&(detail?.state==="FAILED_RETRYABLE"||(detail?.state==="FAILED_TERMINAL"&&detail.manual_retry_allowed===true));
   const showBanner=Boolean(detail)&&(Boolean(detail?.safe_error||detail?.hold_reason||detail?.retry_stopped||detail?.ordering_predecessor_id)||bannerStates.has(String(detail?.state)));
   const ordering=detail?.hold_reason==="WAITING_FOR_EARLIER_DELIVERY";
-return <RecordPage close={mutationPending?()=>{}:close} aria-labelledby="delivery-detail-title"><RecordSheet><RecordHead back={t("shell.view.deliveries")} disabled={mutationPending} onBack={close} title={<h2 id="delivery-detail-title">{t("tenant.deliveries.detail.title")}</h2>}/>
-    {loading?<div className="review-loading" role="status"><span/><span/><b>{t("tenant.deliveries.detail.loading")}</b></div>:error?<div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.deliveries.detail.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void load()}>{t("tenant.deliveries.actions.retry")}</button></div></div>:detail?<ScrollRegion className={`operational-drawer-body ${styles.record}`} aria-labelledby="delivery-detail-title">
+return <RecordPage close={mutationPending?()=>{}:close} returnFocus={()=>document.querySelector<HTMLElement>(`[data-delivery-action="${CSS.escape(id)}"]`)} aria-labelledby="delivery-detail-title"><RecordSheet><RecordHead back={t("shell.view.deliveries")} disabled={mutationPending} onBack={close} title={<h2 id="delivery-detail-title">{t("tenant.deliveries.detail.title")}</h2>}/>
+    {notFound?<DetailNotFound title={t("tenant.deliveries.detail.notFoundTitle")} body={t("tenant.deliveries.detail.notFoundBody")} backLabel={t("tenant.deliveries.detail.back")} close={close}/>:loading?<div className="review-loading" role="status"><span/><span/><b>{t("tenant.deliveries.detail.loading")}</b></div>:error?<div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.deliveries.detail.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void load()}>{t("tenant.deliveries.actions.retry")}</button></div></div>:detail?<ScrollRegion className={`operational-drawer-body ${styles.record}`} aria-labelledby="delivery-detail-title">
       {showBanner?<section className={styles.banner} data-hue={messageStatusView(detail.state).hue} aria-labelledby="delivery-banner-title">
         <MarketingIcon name={messageStatusView(detail.state).icon}/>
         <div className={styles.bannerText}><h3 id="delivery-banner-title">{t(deliveryBanner(detail.state))}</h3>
