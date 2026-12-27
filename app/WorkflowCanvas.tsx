@@ -169,7 +169,9 @@ function StepEdgeLine({
 }: EdgeProps<StepEdge>) {
   const addBetween = useContext(AddBetweenContext);
   // Zoomed out, the button grows back to its 24 px target (WCAG 2.5.8).
-  const buttonScale = useStore(({ transform }) => Math.max(1, 1 / transform[2]));
+  const buttonScale = useStore(({ transform }) =>
+    Math.max(1, 1 / transform[2]),
+  );
   const [path] = getSmoothStepPath({
     sourceX,
     sourceY,
