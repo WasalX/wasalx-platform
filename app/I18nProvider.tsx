@@ -29,9 +29,35 @@ type I18nContextValue = {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 const RelativeClockContext = createContext<number | null>(null);
-const subscribeToTimeZone = () => () => {};
+// The browser's zone can change while the page is open. Consumers render again only when it did.
+const subscribeToTimeZone = (notify: () => void) => {
+  const timer = window.setInterval(notify, 60_000);
+  return () => window.clearInterval(timer);
+};
 const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const unknownTimeZone = () => null;
+
+/** Holds the minute tick, so a tick renders only the components that read the clock. */
+function RelativeClockProvider({
+  renderedAt,
+  children,
+}: {
+  renderedAt: number;
+  children: ReactNode;
+}) {
+  const [relativeClock, setRelativeClock] = useState(renderedAt);
+  useEffect(() => {
+    const update = () => setRelativeClock(Date.now());
+    update();
+    const timer = window.setInterval(update, 60_000);
+    return () => window.clearInterval(timer);
+  }, [renderedAt]);
+  return (
+    <RelativeClockContext.Provider value={relativeClock}>
+      {children}
+    </RelativeClockContext.Provider>
+  );
+}
 
 export function I18nProvider({
   locale,
@@ -46,24 +72,20 @@ export function I18nProvider({
   workspaceTimeZone?: string | null;
   children: ReactNode;
 }) {
-  const [relativeClock, setRelativeClock] = useState(renderedAt);
   // null on the server and during hydration, so SSR HTML never carries the server's zone.
   const [workspaceTimeZone, setWorkspaceTimeZone] = useState(
     initialWorkspaceTimeZone,
   );
+  const currentTimeZone = useCallback(
+    () => workspaceTimeZone ?? browserTimeZone(),
+    [workspaceTimeZone],
+  );
   const timeZone = useSyncExternalStore(
     subscribeToTimeZone,
-    () => workspaceTimeZone ?? browserTimeZone(),
+    currentTimeZone,
     unknownTimeZone,
   );
   setDisplayTimeZone(timeZone);
-
-  useEffect(() => {
-    const update = () => setRelativeClock(Date.now());
-    update();
-    const timer = window.setInterval(update, 60_000);
-    return () => window.clearInterval(timer);
-  }, [renderedAt]);
 
   // Requests depend on `t`, so it must not change when the zone becomes known: each screen would load twice.
   const t = useCallback<I18nContextValue["t"]>(
@@ -82,9 +104,9 @@ export function I18nProvider({
   );
   return (
     <I18nContext.Provider value={value}>
-      <RelativeClockContext.Provider value={relativeClock}>
+      <RelativeClockProvider renderedAt={renderedAt}>
         {children}
-      </RelativeClockContext.Provider>
+      </RelativeClockProvider>
     </I18nContext.Provider>
   );
 }

@@ -102,7 +102,11 @@ test("deploy records only manifests admitted by the selected environment", async
     "cancel-in-progress": false,
     queue: "max",
   });
-  assert.deepEqual(job.permissions, { actions: "read", contents: "read" });
+  assert.deepEqual(job.permissions, {
+    actions: "read",
+    attestations: "read",
+    contents: "read",
+  });
   const receiptJob = workflow.jobs["record-dev-receipt"];
   assert.equal(
     receiptJob.if,
@@ -246,7 +250,13 @@ test("deploy validation executes refusals and records valid manifests", async (t
     writeFile(join(directory, "fixture-env"), 'export PATH="$PWD/bin:$PATH"\n'),
     writeFile(
       join(directory, "manifest.json"),
-      JSON.stringify({ commit, images: { portal: { digest } } }),
+      JSON.stringify({
+        commit,
+        publicationComplete: true,
+        images: {
+          portal: { digest, pullReference: `ghcr.io/wasalx/portal@${digest}` },
+        },
+      }),
     ),
     writeFile(
       join(directory, "bin", "gh"),
@@ -350,6 +360,13 @@ case "$1 $2" in
   'api repos/fixture/deploy-record/deployments/'*'/statuses?per_page=1')
     id=$(basename "$(dirname "$2")")
     jq -cs '.' "status-$id.json"
+    ;;
+  'attestation verify')
+    [[ "$3" == 'oci://ghcr.io/wasalx/portal@${digest}' && "$*" == *'--source-digest ${commit}' ]]
+    if [[ -v PROVENANCE_ERROR && "$*" == *'/provenance/v1 '* ]]; then
+      printf '%s\n' "$PROVENANCE_ERROR" >&2
+      exit 1
+    fi
     ;;
   'run list') echo 123 ;;
   'run view') echo 1 ;;
@@ -510,6 +527,46 @@ esac
       deployed,
     ],
   ];
+
+  for (const [reason, error] of [
+    ["missing", "Error: HTTP 404: Not Found"],
+    [
+      "mismatched",
+      `Error: expected SourceRepositoryDigest to be ${commit}, got ${"b".repeat(40)}`,
+    ],
+  ]) {
+    for (const [environment, ref, dispatchRef] of [
+      ["dev", commit, main],
+      ["stg", rc, tag(rc)],
+      ["prod", release, tag(release)],
+    ]) {
+      await t.test(`${environment} refuses ${reason} provenance`, async () => {
+        await writeFile(summary, "");
+        const result = spawnSync(
+          bash,
+          ["--noprofile", "--norc", "-euo", "pipefail", "validate.sh"],
+          {
+            ...options,
+            env: {
+              ...env,
+              BASH_ENV: "./fixture-env",
+              DEPLOY_ENVIRONMENT: environment,
+              DEPLOY_REF: ref,
+              GITHUB_REF: dispatchRef,
+              GITHUB_REPOSITORY: "fixture/deploy-record",
+              GITHUB_STEP_SUMMARY: "summary",
+              PROVENANCE_ERROR: error,
+              RUNNER_TEMP: ".",
+            },
+          },
+        );
+        assert.ifError(result.error);
+        assert.equal(result.status, 65, result.stdout + result.stderr);
+        assert.ok(result.stderr.includes(error), result.stderr);
+        assert.equal(await readFile(summary, "utf8"), "");
+      });
+    }
+  }
 
   for (const [
     name,
