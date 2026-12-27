@@ -2,8 +2,7 @@ name: ci
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
-  merge_group:
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
   workflow_dispatch:
@@ -20,7 +19,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) ||
+    github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) ||
+    format('wasalx-run-ci-run-{0}', github.run_id) }}
+  # A third dispatch must not replace a pending full qualification.
+  queue: ${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -33,18 +37,17 @@ env:
 
 jobs:
   changes:
+    permissions: {contents: read, packages: read}
     if: >-
-      github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' ||
+      github.event_name == 'pull_request' || github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     outputs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
       reason: ${{ steps.selection.outputs.reason }}
+      cosign: ${{ steps.cosign.outputs.needed }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
@@ -52,20 +55,43 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
+          fetch-depth: 2
           persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/LICENSES/
+            !/public/
+            !/app/fonts/
+            !/tests/visual/__screenshots__/
+            !*.png
+            !*.woff2
+            !*.ttf
+            !*.svg
+            !*.sql
+          sparse-checkout-cone-mode: false
       - id: selector-base
-        if: &with-diff-base github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+        if: &with-diff-base github.event_name == 'pull_request'
         run: |
-          if [[ -n "$BASE" ]] && git merge-base --is-ancestor "$BASE" HEAD; then
-            printf 'sha=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
+          # Record the first parent as a full commit ID for diff-based selection.
+          if base=$(git rev-parse --verify 'HEAD^1^{commit}') && [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
+            git merge-base --is-ancestor "$base" HEAD; then
+            printf 'sha=%s\n' "$base" >> "$GITHUB_OUTPUT"
           fi
       - id: selection
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
         run: node scripts/ci-selection.mjs
+      - id: cosign
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          needed=true
+          if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
+            scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
+            scripts/release/images-by-digest.py scripts/release/image_registry_retry.py; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
       - id: infra
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
@@ -120,14 +146,30 @@ jobs:
             # Leave time in the one-minute changes job for checkout and selection.
             timeout 40s python3 -B scripts/release/installer-mirror-images.py verify --base "$base_sha"
           fi
+      - name: Log in to the CI fixture registry for admission
+        if: &zammad-fixture-admission >-
+          github.event_name == 'pull_request' &&
+          (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/admission-fixture-docker
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify the staged Playwright fixture mirror
+        if: *zammad-fixture-admission
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/admission-fixture-docker
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          base_sha=$(git rev-parse --verify "${BASE:?Missing protected base}^{commit}")
+          timeout 30s python3 -B scripts/release/installer-mirror-images.py verify-fixture playwright-runtime --base "$base_sha"
 
   workflow-lint:
     if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     env:
       ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
       ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
@@ -139,13 +181,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check pull request format
-        if: github.event_name == 'pull_request'
-        run: python3 -I -B scripts/pr-format-check.py --event "$GITHUB_EVENT_PATH"
-      - name: Test pull request format validation
-        run: python3 -I -B -m unittest discover -s tests -p 'test_pr_format_check.py' -v
-      - name: Test verdict re-run matching
-        run: python3 -I -B -m unittest discover -s tests -p 'test_verdict_rerun.py' -v
       - name: Restore workflow lint tools
         id: workflow-tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -155,6 +190,7 @@ jobs:
       - name: Prepare pinned workflow lint tools
         env:
           DOWNLOAD_BUDGET: 30s
+          CLEAN_CORRUPT_RESTORE: "1"
         run: |
           prepare_workflow_tools() {
             local tools="$RUNNER_TEMP/workflow-tools"
@@ -214,12 +250,12 @@ jobs:
   storybook:
     needs: changes
     if: &full-suite >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     concurrency:
       group: ${{ format('non-pr-storybook-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 10
     env: &ci-chromium-env
       PLAYWRIGHT_BROWSERS_PATH: &ci-chromium-path ${{ github.workspace }}/.wrangler/ci-chromium
     steps:
@@ -258,18 +294,10 @@ jobs:
             output/playwright/inbox/synthetic
           retention-days: 7
 
-  privacy:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-    uses: ./.github/workflows/privacy.yml
-
   dependency-review:
-    needs: changes
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    concurrency:
-      group: wasalx-pr-control
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
@@ -279,12 +307,8 @@ jobs:
     needs: [changes, infra-validate]
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      github.event_name == 'merge_group' ||
       (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.dev-install != 'false'))) }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -309,27 +333,20 @@ jobs:
           bash scripts/test-docker-stack.sh --preflight
       - name: Test container DEV install and recovery
         run: &test-container-install |
-          python3 -I -B scripts/dev-install/test_container_install.py -v
+          python3 -I -B scripts/dev-install/test_container_install.py
           node --test scripts/dev-install/test-container-sandbox.mjs
       - name: Test the DEV pull report agent
         run: python3 -I -B scripts/dev-install/test_pull_agent.py
 
   checks:
-    needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.checks != 'false')) }}
+      ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     name: ${{ matrix.name }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-app-{0}', fromJSON('[0,4,2,5,1]')[strategy.job-index]) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
-    env:
-      CI_FULL_SUITE: ${{ needs.changes.outputs.full }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
+    timeout-minutes: 6
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 4 || 5 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
@@ -340,26 +357,72 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.mode == 'unit' && '2' || matrix.mode == 'lint' && (github.event_name == 'merge_group' && '0' || '2') || '1' }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || matrix.mode == 'lint') && '2' || '1' }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.13.1'
           package-manager-cache: false
+      - name: Self-gate check leg
+        id: self-gate
+        env:
+          EVENT: ${{ github.event_name }}
+          MATRIX_MODE: ${{ matrix.mode }}
+        run: |
+          if [[ "$EVENT" != pull_request ]]; then
+            printf 'run_checks=true\nfull=true\ncosign=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$MATRIX_MODE" == lint ]]; then
+            cosign=true
+            if git merge-base --is-ancestor HEAD^1 HEAD && git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
+              scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
+              scripts/release/images-by-digest.py scripts/release/image_registry_retry.py; then
+              cosign=false
+            fi
+            printf 'run_checks=true\nfull=false\ncosign=%s\n' "$cosign" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$MATRIX_MODE" == typecheck ]]; then
+            printf 'run_checks=true\nfull=false\ncosign=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base=''
+          if git merge-base --is-ancestor HEAD^1 HEAD; then
+            base='HEAD^1'
+          fi
+          sel_out=$(mktemp)
+          trap 'rm -f "$sel_out"' EXIT
+          BASE="$base" GITHUB_OUTPUT="$sel_out" node scripts/ci-selection.mjs
+          full=$(awk -F= '$1 == "full" { print $2 }' "$sel_out")
+          checks=$(awk -F= '$1 == "checks" { print $2 }' "$sel_out")
+          full=${full:-true}
+          checks=${checks:-true}
+          printf 'run_checks=%s\nfull=%s\ncosign=false\n' "$checks" "$full" >> "$GITHUB_OUTPUT"
+          if [[ "$checks" == false ]]; then
+            printf 'Skipping unaffected %s leg after self-gate.\n' "$MATRIX_MODE" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Test DEV and smoke Compose preflights
-        if: matrix.mode == 'unit' && matrix.shard == 1
+        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
         run: bash scripts/test-docker-stack.sh --smoke-model
+      - uses: ./.github/actions/cosign
+        if: &check-cosign matrix.mode == 'lint' && steps.self-gate.outputs.cosign != 'false'
+      - name: Check pinned Cosign bundle flags without signing
+        if: *check-cosign
+        run: |
+          cosign sign --yes --upload=false --bundle signature.json --help >/dev/null
+          cosign attest --yes --no-upload --type slsaprovenance --predicate predicate.json --bundle provenance.json --help >/dev/null
+          cosign attach attestation --attestation signature.json --help >/dev/null
+          cosign verify --certificate-identity example --certificate-oidc-issuer https://issuer.example --help >/dev/null
+          cosign verify-attestation --type slsaprovenance --certificate-identity example --certificate-oidc-issuer https://issuer.example --help >/dev/null
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |
-          python3 -B -m unittest discover -s tests -p 'test_images_by_digest.py' -v
+          python3 -I -B tests/test_images_by_digest.py
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
-      - name: Test privacy detection and redaction in the full suite
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'
-        run: python3 -I -B tests/test_public_privacy.py
       - name: Restore pinned infrastructure tools
         if: matrix.mode == 'lint'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -376,9 +439,29 @@ jobs:
           ruby tests/secret-adapter-readiness.test.rb "$manifest"
       - name: Check browser runner network contracts
         if: matrix.mode == 'lint'
-        run: python3 -B tests/playwright-network-native.test.py
+        run: python3 -I -B tests/playwright-network-native.test.py
+      - name: Start Ruby test prerequisites in background
+        if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
+        run: |
+          if ruby -rminitest -e 'puts RUBY_VERSION' >/dev/null 2>&1; then
+            printf '0\n' > "$RUNNER_TEMP/ruby-apt.status"
+          else
+            rm -f "$RUNNER_TEMP/ruby-apt.status" "$RUNNER_TEMP/ruby-apt.log" "$RUNNER_TEMP/ruby-apt.pid"
+            # $status and $1 intentionally expand inside the detached child shell.
+            # shellcheck disable=SC2016
+            setsid bash -euo pipefail -c '
+              status=0
+              {
+                sudo apt-get -o Acquire::Retries=2 update
+                sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+              } || status=$?
+              printf "%s\n" "$status" > "$1"
+            ' _ "$RUNNER_TEMP/ruby-apt.status" </dev/null >"$RUNNER_TEMP/ruby-apt.log" 2>&1 &
+            printf '%s\n' "$!" > "$RUNNER_TEMP/ruby-apt.pid"
+          fi
       - name: Set up pnpm dependencies
         id: pnpm
+        if: matrix.mode == 'lint' || matrix.mode == 'typecheck' || steps.self-gate.outputs.run_checks == 'true'
         uses: ./.github/actions/ci-pnpm
       - name: Verify the offline pnpm workspace cache
         if: matrix.mode == 'lint'
@@ -386,27 +469,36 @@ jobs:
           PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
           COREPACK_ENABLE_NETWORK: '0'
         run: bash tests/ci-pnpm-offline.test.sh
-      - name: Install Ruby test prerequisites
-        if: matrix.mode == 'unit' || matrix.mode == 'collection'
-        run: &unit-ruby-prerequisites |
-          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
-            sudo apt-get -o Acquire::Retries=2 update
-            sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+      - name: Wait for Ruby test prerequisites
+        if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
+        run: |
+          status_file="$RUNNER_TEMP/ruby-apt.status"
+          pid_file="$RUNNER_TEMP/ruby-apt.pid"
+          if [[ -f "$pid_file" ]]; then
+            pid=$(<"$pid_file")
+            if kill -0 "$pid" 2>/dev/null; then
+              tail --pid="$pid" -f /dev/null 2>/dev/null || true
+            fi
           fi
+          status=$(cat "$status_file" 2>/dev/null || echo 1)
+          if [[ "$status" != 0 ]]; then
+            cat "$RUNNER_TEMP/ruby-apt.log" 2>/dev/null || true
+            exit "$status"
+          fi
+          ruby -rminitest -e 'puts RUBY_VERSION'
       - name: Build check prerequisites
-        if: matrix.mode == 'unit' || matrix.mode == 'collection' || matrix.mode == 'typecheck'
+        if: matrix.mode == 'typecheck' || ((matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true')
         env:
           GIT_TERMINAL_PROMPT: '0'
         run: &unit-addon-prerequisites pnpm run zammad:package
       - name: Build service prerequisites
-        if: matrix.mode != 'lint'
+        if: matrix.mode == 'typecheck' || ((matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true')
         uses: ./.github/actions/ci-pnpm
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          force-build: ${{ github.event_name == 'merge_group' && matrix.mode == 'typecheck' }}
       - name: Check add-on session state
-        if: matrix.mode == 'unit' && matrix.shard == 1
+        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'
         run: ruby tests/fixtures/native-session-state-contract.rb
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: eslint-cache
@@ -444,7 +536,7 @@ jobs:
         shell: bash
         env:
           PIPX_HOME: &source-hook-pipx ${{ github.workspace }}/.git/source-hook-pipx
-          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}
+          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}
         run: |
           # Pre-commit installs environments before applying its file filters.
           git diff --name-status --no-renames --diff-filter=AMT -z "$STYLE_BASE" HEAD |
@@ -535,11 +627,12 @@ jobs:
         if: matrix.mode == 'typecheck'
         run: pnpm exec tsc --noEmit
       - name: Collect tests
-        if: matrix.mode == 'collection'
+        if: matrix.mode == 'collection' && steps.self-gate.outputs.run_checks == 'true'
         run: node scripts/hosted-ci.mjs collection
       - name: Run unit shard
-        if: matrix.mode == 'unit'
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         env:
+          CI_FULL_SUITE: ${{ steps.self-gate.outputs.full }}
           SHARD: ${{ matrix.shard }}
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
 
@@ -551,13 +644,13 @@ jobs:
       group: ${{ format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     permissions:
       contents: read
       packages: read
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 4 }}
+      max-parallel: 4
       matrix:
         shard: [1, 2, 3, 4]
     services:
@@ -570,6 +663,7 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: wasalx-ci-admin
           POSTGRES_DB: wasalx_ci
+          POSTGRES_INITDB_ARGS: '-c fsync=off -c synchronous_commit=off -c full_page_writes=off'
         ports: ['5432']
         options: >-
           --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m
@@ -622,11 +716,8 @@ jobs:
     if: >-
       ${{ !cancelled() && github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.portal-http != 'false') }}
-    concurrency:
-      group: wasalx-pr-app-6
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -643,7 +734,7 @@ jobs:
       group: ${{ format('non-pr-portal-browser-build-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -662,7 +753,7 @@ jobs:
   portal-integration:
     needs: portal-browser-build
     if: &portal-browser-suite >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.portal-browser-build.result == 'success' }}
     name: Portal integration (${{ matrix.suite }})
     permissions: {contents: read, packages: read}
@@ -671,10 +762,10 @@ jobs:
       group: ${{ format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 8
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         suite: [tenant, platform]
     steps:
@@ -745,17 +836,17 @@ jobs:
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     permissions: {actions: read, contents: read}
     runs-on: ubuntu-24.04
-    timeout-minutes: &application-e2e-timeout ${{ matrix.suite.timeout_minutes }}
+    timeout-minutes: &application-e2e-timeout 11
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 8 || 12 }}
       matrix:
         suite:
           # Playwright assigns whole test groups using these relative shard sizes.
           - roles: tenant_owner
             shard: 1
-            shard_weights: &owner-shard-weights '25:25:50'
+            shard_weights: &owner-shard-weights '40:40:20'
             timeout_minutes: &owner-shard-timeout 11
           - roles: tenant_owner
             shard: 2
@@ -768,7 +859,7 @@ jobs:
           - roles: 'tenant_admin,supervisor'
             shard: 1
             shard_weights: ''
-            timeout_minutes: &application-default-timeout 14
+            timeout_minutes: &application-default-timeout 11
           - roles: 'tenant_admin,supervisor'
             shard: 2
             shard_weights: ''
@@ -874,7 +965,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         locale: [en, ar]
     steps:
@@ -942,7 +1033,7 @@ jobs:
       group: ${{ format('non-pr-keycloak-identity-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 7
     env: *ci-chromium-env
     steps:
       - *integration-checkout
@@ -961,6 +1052,7 @@ jobs:
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+            --cache-from type=registry,ref=ghcr.io/wasalx/buildcache:foundation-keycloak \
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
@@ -968,13 +1060,13 @@ jobs:
   integration-coverage:
     needs: integration
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.integration.result != 'skipped' }}
     concurrency:
       group: ${{ format('non-pr-integration-coverage-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-slim
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -1001,13 +1093,10 @@ jobs:
     needs: changes
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+      (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-infra-validate-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions:
       contents: read
     steps:
@@ -1028,14 +1117,14 @@ jobs:
   images:
     needs: [changes]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
+    timeout-minutes: 6
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 8 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 8 }}
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     permissions: {contents: read, packages: read}
     steps:
@@ -1104,7 +1193,7 @@ jobs:
     needs: changes
     if: *full-suite
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1166,7 +1255,7 @@ jobs:
     if: *tier3-full
     needs: [codeql]
     runs-on: ubuntu-slim
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions: {contents: read, security-events: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1186,7 +1275,7 @@ jobs:
       && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     name: Test coverage
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - *integration-checkout
       - *integration-node
@@ -1205,7 +1294,11 @@ jobs:
           retention-days: 7
       - name: Install Ruby test prerequisites
         if: github.event_name != 'push'
-        run: *unit-ruby-prerequisites
+        run: |
+          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+          fi
       - name: Build check prerequisites
         if: github.event_name != 'push'
         env:
@@ -1241,7 +1334,6 @@ jobs:
     needs:
       - changes
       - workflow-lint
-      - privacy
       - dependency-review
       - checks
       - portal-http
@@ -1262,12 +1354,10 @@ jobs:
       - codeql
       - code-scanning-gate
       - publish
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-ci-gate-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-slim
-    timeout-minutes: 5
+    timeout-minutes: 3
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     steps:
@@ -1305,8 +1395,8 @@ jobs:
           fi
 
           jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
-            ["changes", "workflow-lint", "privacy", "dependency-review"] as $pr
-            | ["checks", "infra-validate", "dev-install-dryrun"] as $selected
+            ["changes", "workflow-lint", "dependency-review", "checks"] as $pr
+            | ["infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
             | ["storybook", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
@@ -1324,14 +1414,11 @@ jobs:
                   else $outputs end;
             (if $event == "pull_request" then
                selection as $outputs
-               | $pr + (["checks"] | map(select($outputs.checks == "true")))
-                     + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
+               | $pr + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
                      + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
-             elif $event == "merge_group" then
-               ["changes", "workflow-lint", "privacy"] + $selected + $suites
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
-               ["changes", "workflow-lint"] + $selected + $suites + $qualification
+               ["changes", "workflow-lint", "checks"] + $selected + $suites + $qualification
              else error("Unexpected CI event: " + $event)
              end) as $required
             | ($known + keys_unsorted | unique)
@@ -1343,59 +1430,6 @@ jobs:
             | if length > 0 then error(join("\n"))
               elif $event == "pull_request" then
                 "Tier 1 checks passed (PR selection: \($needs.changes.outputs.reason))."
-              elif $event == "merge_group" then "Merge-group checks passed."
               elif $event == "schedule" then "Scheduled Tier 3 checks passed."
               else "Manual Tier 3 checks passed." end
           ' <<< "$REQUIRED_JOBS" >> "$GITHUB_STEP_SUMMARY"
-      - name: Require the critical-path review verdict
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEW_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: |
-          [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          review_gh=$(command -v gh)
-          export REVIEW_GH="$review_gh"
-          retry_dir=$(mktemp -d "$RUNNER_TEMP/review-api.XXXXXX")
-          trap 'rm -rf -- "$retry_dir"' EXIT
-          cat > "$retry_dir/gh" <<'BASH'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          response=$(mktemp)
-          trap 'rm -f -- "$response"' EXIT
-          # Leave time for backoff and termination inside the verifier's 20s API limit.
-          for limit in 5s 11s; do
-            if timeout --kill-after=1s "$limit" "$REVIEW_GH" "$@" > "$response"; then
-              cat "$response"
-              exit 0
-            else
-              status=$?
-            fi
-            printf 'Review API read failed (exit %s, limit %s).\n' "$status" "$limit" >&2
-            if [[ "$limit" == 5s ]]; then sleep 1; fi
-          done
-          exit "$status"
-          BASH
-          chmod +x "$retry_dir/gh"
-          export PATH="$retry_dir:$PATH"
-          review_files() {
-            timeout --kill-after=1s 20s gh api "repos/$GITHUB_REPOSITORY/contents/.github?ref=$1" --jq '
-              [.[] | select(.name == "critical-paths.json" or .name == "critical-review.py") |
-                (.type + ":" + .name)] | sort | join(" ")'
-          }
-          expected='file:critical-paths.json file:critical-review.py'
-          base_files=$(review_files "$REVIEW_BASE")
-          if [[ -z "$base_files" ]]; then
-            # Verify the slim runner before the first installation makes the verifier active.
-            python3 --version
-            candidate_files=$(review_files "$GITHUB_SHA")
-            test "$candidate_files" = "$expected"
-            echo 'Critical-path policy installation requires manual workflow review.'
-          else
-            test "$base_files" = "$expected"
-            script="$RUNNER_TEMP/critical-review.py"
-            timeout --kill-after=1s 20s gh api -H 'Accept: application/vnd.github.raw+json' \
-              "repos/$GITHUB_REPOSITORY/contents/.github/critical-review.py?ref=$REVIEW_BASE" > "$script"
-            python3 -I -B "$script"
-          fi

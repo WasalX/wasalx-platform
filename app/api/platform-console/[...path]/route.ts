@@ -86,7 +86,8 @@ async function proxy(request: Request, context: RouteContext) {
       },
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+      // Connecting ZATCA takes five answers from its service.
+      signal: AbortSignal.timeout(normalizedPath === "billing/zatca" ? 170_000 : 15_000),
     });
     const contentType =
       response.headers.get("content-type") ?? "application/json";
@@ -96,8 +97,10 @@ async function proxy(request: Request, context: RouteContext) {
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/|$)/iu.test(
         normalizedPath,
       );
-    let responseBody: string;
-    if (isCsv || isStatementResponse) {
+    let responseBody: string | ArrayBuffer;
+    if (contentType === "application/pdf") {
+      responseBody = await response.arrayBuffer();
+    } else if (isCsv || isStatementResponse) {
       const bytes = isStatementResponse
         ? await readBoundedBody(response, 10_485_760, 15_000)
         : await response.arrayBuffer();

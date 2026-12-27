@@ -65,7 +65,7 @@ export function registerDialogFocusJourneys(
     ).toBeVisible();
     await dialog
       .getByRole("button", {
-        name: t("tenant.connection.closeDetails"),
+        name: t("shell.place.channels"),
         exact: true,
       })
       .click();
@@ -108,7 +108,7 @@ export function registerDialogFocusJourneys(
     await expect(dialog.getByRole("alert")).toBeVisible();
     await dialog
       .getByRole("button", {
-        name: t("tenant.connection.closeDetails"),
+        name: t("shell.place.channels"),
         exact: true,
       })
       .click();
@@ -117,7 +117,7 @@ export function registerDialogFocusJourneys(
       page,
       page.locator("#main-content").getByRole("heading", {
         level: 1,
-        name: t("tenant.title.connections"),
+        name: t("shell.place.channels"),
         exact: true,
       }),
     );
@@ -145,15 +145,9 @@ export function registerDialogFocusJourneys(
       name: t("tenant.setup.ariaLabel"),
     });
     await expect(dialog).toBeVisible();
-    await dialog
-      .getByText(t("tenant.setup.providers.metaTitle"), { exact: true })
-      .click();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("Manual focus");
     await dialog
-      .getByRole("button", {
-        name: t("tenant.setup.actions.continue"),
-        exact: true,
-      })
+      .getByText(t("tenant.setup.providers.metaTitle"), { exact: true })
       .click();
     const manual = dialog.getByRole("button", {
       name: t("tenant.metaSignup.manual"),

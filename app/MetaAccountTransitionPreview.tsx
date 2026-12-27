@@ -7,6 +7,11 @@ import {
   type FormEvent,
 } from "react";
 import { MetaSignup } from "./MetaSignup";
+import { MetaPanel } from "./MetaPanel";
+import type { IconName } from "./MarketingIcon";
+import { Tag, type Hue } from "./design-system/kit";
+import panel from "./MetaPanel.module.css";
+import styles from "./MetaAccountTransitionPreview.module.css";
 import { useI18n } from "./I18nProvider";
 import { useDeadlineCurrent } from "./use-deadline-current";
 import { useVisibleRefresh } from "./use-visible-refresh";
@@ -36,13 +41,7 @@ type Props = {
   mutationHeaders: Record<string, string>;
   refreshKey: number;
 };
-const executionActions = [
-  "initiate",
-  "complete",
-  "observe",
-  "reconcile",
-] as const;
-type ExecutionAction = (typeof executionActions)[number];
+type ExecutionAction = "initiate" | "complete" | "observe" | "reconcile";
 const executionReasons = new Set([
   "PREREQUISITES_UNVERIFIED",
   "AUTHORIZATION_EXPIRED",
@@ -58,6 +57,23 @@ const executionReasons = new Set([
   "CURRENT_PERMISSION_REQUIRED",
   "STAGE_ALREADY_ATTEMPTED",
 ]);
+const transitionTag = (
+  view: MetaTransitionPreviewView,
+): { hue: Hue; icon?: IconName; key: string } =>
+  view.execution?.state === "RECONCILED_PAUSED"
+    ? { hue: "gray", icon: "pause", key: "savedPaused" }
+    : view.execution?.state === "HELD" || view.state === "BLOCKED"
+      ? { hue: "amber", icon: "alert", key: "actionNeeded" }
+      : view.state === "PENDING" || view.execution?.state === "RESERVED"
+        ? { hue: "sky", icon: "clock", key: "working" }
+        : view.execution && view.execution.state !== "UNPREPARED"
+          ? { hue: "sky", icon: "clock", key: "changing" }
+          : view.state === "PREVIEW"
+            ? { hue: "violet", key: "preview" }
+            : {
+                hue: "gray",
+                key: view.state === "EXPIRED" ? "expired" : "closed",
+              };
 const uuid = (v: unknown): v is string =>
   typeof v === "string" &&
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(v);
@@ -508,20 +524,95 @@ function Preview({
       Boolean(error) ||
       Boolean(hold) ||
       storageBlocked;
+  // The next step Meta or this workspace is ready for; the others wait their turn.
+  const primaryAction = (
+    ["reconcile", "complete", "initiate", "observe"] as const
+  ).find((action) => execution?.actions[action] === true);
   const providerActionExpired = !useDeadlineCurrent(view?.expiresAt);
-  return (
-    <section
-      className="connection-detail-section"
-      aria-labelledby={`account-preview-${connectionId}`}
+  const state = loading && !view ? null : view ? transitionTag(view) : null;
+  const actionButton = (action: ExecutionAction) => (
+    <button
+      type="button"
+      className={
+        action === primaryAction && !hold
+          ? "button primary"
+          : "button secondary"
+      }
+      disabled={
+        mutationDisabled ||
+        pending ||
+        !execution?.previewSha256 ||
+        !execution.actions[action] ||
+        (action === "initiate" &&
+          (providerActionExpired || !managedTermsAccepted))
+      }
+      onClick={() => void execute(action)}
     >
-      <div className="connection-detail-section-head">
-        <div>
-          <h3 id={`account-preview-${connectionId}`}>{label("title")}</h3>
-          <p>{label("body")}</p>
+      {label(`execution.action.${action}`)}
+    </button>
+  );
+  const errorNote = (
+    <>
+      {storageBlocked ? (
+        <div role="alert" className={panel.alert}>
+          <p>{label("execution.storageUnavailable")}</p>
+          <button
+            type="button"
+            className="button small secondary"
+            disabled={disabled}
+            onClick={() => void load(currentPlan.current ?? undefined)}
+          >
+            {label("checkStatus")}
+          </button>
         </div>
-      </div>
-      <p className="connection-detail-note">{label("boundary")}</p>
-      <p role="status" aria-live="polite" className="connection-detail-note">
+      ) : null}
+      {error ? (
+        <div role="alert" className={panel.alert}>
+          <p>{error.message}</p>
+          <p>{label("recover")}</p>
+          <div className={panel.actions}>
+            {error.code === "REAUTHENTICATION_REQUIRED" ? (
+              <a
+                className="button small secondary"
+                href={`/auth/login?step_up=privileged&return_to=${encodeURIComponent(`/app?view=connections&connection=${connectionId}`)}`}
+              >
+                {t("tenant.connection.reauthenticate")}
+              </a>
+            ) : null}
+            <button
+              type="button"
+              className="button small secondary"
+              disabled={disabled}
+              onClick={() => void load(currentPlan.current ?? undefined)}
+            >
+              {label("checkStatus")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+  const affectedFlows =
+    view?.impact && view.impact.affectedFlowVersionCount !== null
+      ? formatNumber(view.impact.affectedFlowVersionCount, locale)
+      : label("unknown");
+  return (
+    <MetaPanel
+      id={`account-preview-${connectionId}`}
+      title={label("title")}
+      tag={
+        state ? (
+          <Tag
+            filled
+            hue={state.hue}
+            {...(state.icon ? { icon: state.icon } : {})}
+          >
+            {t(`officialNumber.state.${state.key}`)}
+          </Tag>
+        ) : null
+      }
+    >
+      <p role="status" aria-live="polite" className={panel.strong}>
         {loading
           ? label("loading")
           : view
@@ -530,102 +621,126 @@ function Preview({
               ? label("empty")
               : null}
       </p>
+      {errorNote}
       {!loading && !page?.prepare && !view && !error ? (
-        <p className="connection-detail-note">{label("enrollFirst")}</p>
+        <p>{label("enrollFirst")}</p>
       ) : null}
       {view ? (
         <>
-          <dl className="connection-detail-note">
-            <dt>{label("current")}</dt>
-            <dd>
-              {label(`mode.${view.current.declaredMode}`)} ·{" "}
-              <bdi>{view.current.currency ?? label("unknown")}</bdi>
-            </dd>
-            <dt>{label("requested")}</dt>
-            <dd>
-              {label(`mode.${view.requestedMode}`)} ·{" "}
-              <bdi>{view.targetCurrency}</bdi>
-            </dd>
-            <dt>{label("actualPayer")}</dt>
-            <dd>{label("unknown")}</dd>
-            <dt>{label("sourceTemplates")}</dt>
-            <dd>
-              <bdi>
-                {view.impact.sourceTemplateCount !== null
-                  ? formatNumber(view.impact.sourceTemplateCount, locale)
-                  : label("unknown")}
-              </bdi>
-            </dd>
-            <dt>{label("affectedFlows")}</dt>
-            <dd>
-              <bdi>
-                {view.impact.affectedFlowVersionCount !== null
-                  ? formatNumber(view.impact.affectedFlowVersionCount, locale)
-                  : label("unknown")}
-              </bdi>
-            </dd>
+          <dl className={panel.facts}>
+            <div>
+              <dt>{label("current")}</dt>
+              <dd>
+                {label(`mode.${view.current.declaredMode}`)} ·{" "}
+                <bdi>{view.current.currency ?? label("unknown")}</bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{label("requested")}</dt>
+              <dd>
+                {label(`mode.${view.requestedMode}`)} ·{" "}
+                <bdi>{view.targetCurrency}</bdi>
+              </dd>
+            </div>
+            <div>
+              <dt>{label("affected")}</dt>
+              <dd>
+                <ul className={styles.names}>
+                  {view.impact.connections.map((connection) => (
+                    <li key={connection.id}>
+                      <bdi>
+                        {connection.name ?? label("unavailableConnection")}
+                      </bdi>
+                    </li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
           </dl>
-          <p className="connection-detail-note">
-            {label("compatibilityNotAssessed")}
-          </p>
-          <h4>{label("affected")}</h4>
-          <ul>
-            {view.impact.connections.map((connection) => (
-              <li key={connection.id}>
-                <bdi>{connection.name ?? label("unavailableConnection")}</bdi>
-              </li>
-            ))}
-          </ul>
-          <p className="connection-detail-note">
-            {label(`inventory.${view.impact.phoneInventory}`)}
-            {view.impact.externalPhoneCount !== null
-              ? ` ${t("tenant.connection.accountPreview.externalCount", { count: formatNumber(view.impact.externalPhoneCount, locale) })}`
-              : ""}
-          </p>
+          <p>{label("compatibilityNotAssessed")}</p>
           {view.reasons.length ? (
-            <>
+            <div className={styles.block}>
               <h4>{label("prerequisites")}</h4>
-              <ul>
+              <ul className={panel.list}>
                 {view.reasons.map((reason) => (
                   <li key={reason}>{label(`reason.${reason}`)}</li>
                 ))}
               </ul>
-            </>
+            </div>
           ) : null}
-          <p className="connection-detail-note">{label("snapshot")}</p>
+          <details className={panel.fold}>
+            <summary>{t("officialNumber.previewDetails")}</summary>
+            <div>
+              <dl className={panel.facts}>
+                <div>
+                  <dt>{label("actualPayer")}</dt>
+                  <dd>{label("unknown")}</dd>
+                </div>
+                <div>
+                  <dt>{label("sourceTemplates")}</dt>
+                  <dd>
+                    <bdi>
+                      {view.impact.sourceTemplateCount !== null
+                        ? formatNumber(view.impact.sourceTemplateCount, locale)
+                        : label("unknown")}
+                    </bdi>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{label("affectedFlows")}</dt>
+                  <dd>
+                    <bdi>{affectedFlows}</bdi>
+                  </dd>
+                </div>
+              </dl>
+              <p>
+                {label(`inventory.${view.impact.phoneInventory}`)}
+                {view.impact.externalPhoneCount !== null
+                  ? ` ${t("tenant.connection.accountPreview.externalCount", { count: formatNumber(view.impact.externalPhoneCount, locale) })}`
+                  : ""}
+              </p>
+              <p>{label("snapshot")}</p>
+            </div>
+          </details>
           {execution ? (
-            <div aria-labelledby={`account-execution-${connectionId}`}>
+            <div
+              className={styles.change}
+              aria-labelledby={`account-execution-${connectionId}`}
+              role="group"
+            >
               <h4 id={`account-execution-${connectionId}`}>
                 {label("execution.title")}
               </h4>
-              <p
-                role="status"
-                aria-live="polite"
-                className="connection-detail-note"
-              >
+              <p role="status" aria-live="polite" className={panel.strong}>
                 {label(`execution.state.${execution.state}`)}
               </p>
-              <p className="connection-detail-note">
-                {label("execution.boundary")}
-              </p>
+              {execution.reasons.length ? (
+                <ul className={panel.list}>
+                  {execution.reasons.map((reason, index) => (
+                    <li key={`${reason}:${index}`}>
+                      {label(
+                        `execution.reason.${executionReasons.has(reason) ? reason : "UNKNOWN"}`,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               {execution.completionApprovalRequired ? (
-                <p className="connection-detail-note">
-                  {label("execution.renewal.approval")}
-                </p>
+                <p>{label("execution.renewal.approval")}</p>
               ) : null}
               {execution.renewals.length ? (
-                <div>
+                <div className={styles.block}>
                   <h4>{label("execution.renewal.title")}</h4>
-                  <p className="connection-detail-note">
-                    {label("execution.renewal.body")}
-                  </p>
-                  <ul>
+                  <p>{label("execution.renewal.body")}</p>
+                  <ul className={styles.renewals}>
                     {execution.renewals.map((source) => (
                       <li key={source.connectionId}>
-                        <bdi>{source.name}</bdi>{" "}
-                        <span>
-                          {label(`execution.renewal.access.${source.access}`)}
-                        </span>{" "}
+                        <div>
+                          <bdi>{source.name}</bdi>
+                          <small>
+                            {label(`execution.renewal.access.${source.access}`)}
+                          </small>
+                        </div>
                         {canConfigure ? (
                           <button
                             type="button"
@@ -675,20 +790,13 @@ function Preview({
               {execution.requestedMode === "WASALX_MANAGED" ? (
                 terms ? (
                   <>
-                    <details className="connection-detail-note" open>
+                    <details className={panel.fold} open>
                       <summary>{label("execution.terms.title")}</summary>
                       <p>
                         {label("execution.terms.version")}:{" "}
                         <bdi>{terms.version}</bdi>
                       </p>
-                      <p
-                        style={{
-                          whiteSpace: "pre-wrap",
-                          overflowWrap: "anywhere",
-                        }}
-                      >
-                        {terms.documentText}
-                      </p>
+                      <p className={styles.terms}>{terms.documentText}</p>
                     </details>
                     {canConfigure && execution.actions.initiate ? (
                       <label className="check">
@@ -713,72 +821,20 @@ function Preview({
                     ) : null}
                   </>
                 ) : (
-                  <p className="connection-detail-note">
-                    {label("execution.terms.unavailable")}
-                  </p>
+                  <p>{label("execution.terms.unavailable")}</p>
                 )
               ) : null}
-              <p className="connection-detail-note">
-                {t("tenant.connection.accountPreview.execution.impact", {
-                  count: formatNumber(execution.impactConnectionCount, locale),
-                })}
-              </p>
-              <dl className="connection-detail-note">
-                <dt>{label("execution.providerStatus")}</dt>
-                <dd>
-                  {execution.providerStatus
-                    ? label(`execution.provider.${execution.providerStatus}`)
-                    : label("unknown")}
-                </dd>
-                <dt>{label("execution.observedAt")}</dt>
-                <dd>
-                  {execution.observedAt
-                    ? formatDateTime(execution.observedAt, locale)
-                    : label("unknown")}
-                </dd>
-              </dl>
-              {execution.reasons.length ? (
-                <ul>
-                  {execution.reasons.map((reason, index) => (
-                    <li key={`${reason}:${index}`}>
-                      {label(
-                        `execution.reason.${executionReasons.has(reason) ? reason : "UNKNOWN"}`,
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {execution.history.length ? (
-                <>
-                  <h4>{label("execution.history")}</h4>
-                  <ul>
-                    {execution.history.map((entry, index) => (
-                      <li key={`${entry.stage}:${entry.attemptedAt}:${index}`}>
-                        {label(`execution.action.${entry.stage.toLowerCase()}`)}{" "}
-                        · {label(`execution.outcome.${entry.outcome}`)} ·{" "}
-                        {formatDateTime(entry.attemptedAt, locale)}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              ) : null}
               {hold ? (
-                <>
-                  <p
-                    role="status"
-                    aria-live="polite"
-                    className="connection-detail-note"
-                  >
+                <div className={styles.held}>
+                  <p role="status" aria-live="polite">
                     {label("execution.heldRequest")}
                   </p>
                   {canConfigure ? (
                     <>
-                      <p className="connection-detail-note">
-                        {label("execution.resolveHelp")}
-                      </p>
+                      <p>{label("execution.resolveHelp")}</p>
                       <button
                         type="button"
-                        className="button secondary"
+                        className="button primary"
                         disabled={
                           disabled ||
                           renewalOpen ||
@@ -791,45 +847,84 @@ function Preview({
                       </button>
                     </>
                   ) : null}
-                </>
-              ) : null}
-              {canConfigure ? (
-                <div className="connection-detail-actions">
-                  {executionActions.map((action) => (
-                    <button
-                      key={action}
-                      type="button"
-                      className="button secondary"
-                      disabled={
-                        mutationDisabled ||
-                        pending ||
-                        !execution.previewSha256 ||
-                        !execution.actions[action] ||
-                        (action === "initiate" &&
-                          (providerActionExpired || !managedTermsAccepted))
-                      }
-                      onClick={() => void execute(action)}
-                    >
-                      {label(`execution.action.${action}`)}
-                    </button>
-                  ))}
                 </div>
               ) : null}
-              <button
-                type="button"
-                className="button small secondary"
-                disabled={disabled}
-                onClick={() => void load(view.id)}
-              >
-                {label("checkStatus")}
-              </button>
+              <p>
+                {t("tenant.connection.accountPreview.execution.impact", {
+                  count: formatNumber(execution.impactConnectionCount, locale),
+                })}
+              </p>
+              {canConfigure ? (
+                <ol className={styles.steps}>
+                  {(["initiate", "complete", "reconcile"] as const).map(
+                    (action) => (
+                      <li key={action}>{actionButton(action)}</li>
+                    ),
+                  )}
+                </ol>
+              ) : null}
+              <div className={panel.actions}>
+                {canConfigure ? actionButton("observe") : null}
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={disabled}
+                  onClick={() => void load(view.id)}
+                >
+                  {label("checkStatus")}
+                </button>
+              </div>
+              <details className={panel.fold}>
+                <summary>{t("officialNumber.changeDetails")}</summary>
+                <div>
+                  <p>{label("execution.boundary")}</p>
+                  <dl className={panel.facts}>
+                    <div>
+                      <dt>{label("execution.providerStatus")}</dt>
+                      <dd>
+                        {execution.providerStatus
+                          ? label(
+                              `execution.provider.${execution.providerStatus}`,
+                            )
+                          : label("unknown")}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{label("execution.observedAt")}</dt>
+                      <dd>
+                        {execution.observedAt
+                          ? formatDateTime(execution.observedAt, locale)
+                          : label("unknown")}
+                      </dd>
+                    </div>
+                  </dl>
+                  {execution.history.length ? (
+                    <div className={styles.block}>
+                      <h4>{label("execution.history")}</h4>
+                      <ul className={panel.list}>
+                        {execution.history.map((entry, index) => (
+                          <li
+                            key={`${entry.stage}:${entry.attemptedAt}:${index}`}
+                          >
+                            {label(
+                              `execution.action.${entry.stage.toLowerCase()}`,
+                            )}{" "}
+                            · {label(`execution.outcome.${entry.outcome}`)} ·{" "}
+                            {formatDateTime(entry.attemptedAt, locale)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              </details>
             </div>
           ) : null}
           {canConfigure ? (
-            <div className="connection-detail-actions">
+            <div className={panel.actions}>
               <button
                 type="button"
-                className="button secondary"
+                className={execution ? "button secondary" : "button primary"}
                 disabled={mutationDisabled || !view.canRefresh}
                 onClick={() => void mutate("refresh")}
               >
@@ -848,7 +943,7 @@ function Preview({
         </>
       ) : null}
       {canConfigure && canPrepare ? (
-        <form onSubmit={submit}>
+        <form className={styles.form} onSubmit={submit}>
           <label className="field">
             <span>{label("payer")}</span>
             <select
@@ -883,62 +978,20 @@ function Preview({
           </label>
           <p
             id={`preview-currency-help-${connectionId}`}
-            className="connection-detail-note"
+            className={styles.help}
           >
             {label("currencyHelp")}
           </p>
           <button
             type="submit"
-            className="button secondary"
+            className="button primary"
             disabled={mutationDisabled || !isMetaTransitionCurrency(currency)}
           >
             {label("prepare")}
           </button>
         </form>
       ) : null}
-      {storageBlocked ? (
-        <div
-          role="alert"
-          className="connection-detail-alert connection-detail-alert-danger"
-        >
-          <p>{label("execution.storageUnavailable")}</p>
-          <button
-            type="button"
-            className="button small secondary"
-            disabled={disabled}
-            onClick={() => void load(currentPlan.current ?? undefined)}
-          >
-            {label("checkStatus")}
-          </button>
-        </div>
-      ) : null}
-      {error ? (
-        <div
-          role="alert"
-          className="connection-detail-alert connection-detail-alert-danger"
-        >
-          <div>
-            <p>{error.message}</p>
-            <p>{label("recover")}</p>
-            {error.code === "REAUTHENTICATION_REQUIRED" ? (
-              <a
-                className="button small secondary"
-                href={`/auth/login?step_up=privileged&return_to=${encodeURIComponent(`/app?view=connections&connection=${connectionId}`)}`}
-              >
-                {t("tenant.connection.reauthenticate")}
-              </a>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="button small secondary"
-            disabled={disabled}
-            onClick={() => void load(currentPlan.current ?? undefined)}
-          >
-            {label("checkStatus")}
-          </button>
-        </div>
-      ) : null}
-    </section>
+      <p>{label("boundary")}</p>
+    </MetaPanel>
   );
 }

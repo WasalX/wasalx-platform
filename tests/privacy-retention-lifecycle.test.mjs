@@ -13,6 +13,10 @@ import {
   shouldAuditPrivacySuccess,
 } from "../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js";
 import {
+  exportPartTickets,
+  exportRows,
+} from "../services/connector-worker/dist/services/connector-worker/src/privacy-export-parts.js";
+import {
   PrivacyZammadClient,
   PrivacyZammadError,
 } from "../services/connector-worker/dist/services/connector-worker/src/privacy-zammad.js";
@@ -182,6 +186,13 @@ test("media download signatures use AWS byte-order when response metadata is sig
       "response-content-disposition",
       "response-content-type",
     ]);
+    const exportKey = `tenants/${tenantId}/privacy-exports/30000000-0000-4000-8000-000000000003.json`;
+    assert.match(await new PrivacyArtifactService().signedDownloadUrl(tenantId, exportKey, 60), /privacy-exports/u);
+    await assert.rejects(
+      () => new PrivacyArtifactService().signedDownloadUrl("20000000-0000-4000-8000-000000000002", exportKey, 60),
+      /artifact reference is invalid/u,
+      "one workspace must not sign another workspace's export",
+    );
   } finally {
     for (const key of keys) {
       if (saved[key] === undefined) delete process.env[key];
@@ -389,10 +400,6 @@ test("privacy repository applies media retention, expires holds with audit, and 
     repository,
     /VALUES \(\$1,'RETENTION_SWEEP','TENANT',\$1::text/,
   );
-  assert.match(repository, /FROM participant_identities[\s\S]*LIMIT 5001/);
-  assert.match(repository, /FROM group_workspace_participants[\s\S]*LIMIT 5001/);
-  assert.match(repository, /participantIdentities\.length > 5_000/);
-  assert.match(repository, /groupWorkspaceParticipants\.length > 5_000/);
   assert.match(repository, /DELETE FROM participant_identities participant WHERE participant\.tenant_id=\$1/);
   assert.match(repository, /DELETE FROM group_workspace_participants WHERE tenant_id=\$1/);
 });
@@ -441,6 +448,36 @@ test("participant exports include only scoped, bounded identity and roster rows"
     assert.match(query.sql, /LIMIT 5001/);
     assert.deepEqual(query.values, [tenantId, [participantId]]);
   }
+});
+
+test("a single-file export refuses a list over the limit, and a part continues after its last row", async () => {
+  const queries = [];
+  let rows = Array.from({ length: 5_001 }, (_, id) => ({ id }));
+  const client = { query: async (sql, values) => { queries.push({ sql, values }); return { rows }; } };
+  const read = (part, next = {}) => exportRows(client, part, next)("messages", ["id"], "SELECT id FROM t WHERE tenant_id=$1", ["tenant"], () => new Error("too large"));
+  await assert.rejects(read(undefined), /too large/);
+  assert.match(queries[0].sql, /LIMIT 5001$/);
+
+  rows = Array.from({ length: 2_000 }, (_, id) => ({ id, export_key: String(id) }));
+  const next = {};
+  const page = await read({ number: 2, cursors: { messages: "before" } }, next);
+  assert.deepEqual(page.at(-1), { id: 1_999 }, "The key stays out of the file");
+  assert.deepEqual(next, { messages: "1999" });
+  assert.deepEqual(queries.at(-1).values, ["tenant", "before"]);
+
+  const asked = queries.length;
+  assert.deepEqual(await read({ number: 3, cursors: { messages: null } }, next), []);
+  assert.deepEqual(next, { messages: null });
+  assert.equal(queries.length, asked, "A finished list is not read again");
+});
+
+test("cases are split into parts in number order", () => {
+  const ids = Array.from({ length: 150 }, (_, index) => String(index + 950)).reverse();
+  const first = exportPartTickets(ids, { number: 1, cursors: {} });
+  assert.deepEqual([first.length, first[0], first.at(-1)], [100, "950", "1049"]);
+  const second = exportPartTickets(ids, { number: 2, cursors: { tickets: first.at(-1) } });
+  assert.deepEqual([second.length, second[0], second.at(-1)], [50, "1050", "1099"]);
+  assert.deepEqual(exportPartTickets(ids, { number: 3, cursors: { tickets: null } }), []);
 });
 
 const nativePrivacyContext = { jobId: '10000000-0000-4000-8000-000000000011', leaseId: '10000000-0000-4000-8000-000000000012', fencingToken: 3 };
@@ -1078,6 +1115,10 @@ test("privacy holds and retry replay when an internal UUID changes letter case",
     }
   }
   const retry = await h.controller.retryRequest(h.request, id, "privacy-retry", {});
+  const audits = JSON.stringify(h.statements.filter(row => /INSERT INTO audit_events/u.test(row.sql)).map(row => row.values));
+  assert.match(audits, /privacy\.request_retry_requested/u);
+  assert.match(audits, /scope_sha256/u);
+  assert.doesNotMatch(audits, /scope_value/u);
   for (const stored of [id, mixed]) {
     h.operations.get("privacy-retry").request_sha256 = digest({ id: stored, confirmation: null });
     assert.deepEqual(await h.controller.retryRequest(h.request, mixed, "privacy-retry", {}), { ...retry, duplicate: true });

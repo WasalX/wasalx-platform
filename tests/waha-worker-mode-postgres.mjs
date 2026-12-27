@@ -11,6 +11,7 @@ import {
   assertPlatformOperatorClaims,
   PlatformOperatorAuthService,
 } from "../services/control-api/dist/platform-operator-auth.js";
+import { PlatformOperationsRepository } from "../services/control-api/dist/platform-operations.repository.js";
 import { WahaWorkersController } from "../services/control-api/dist/waha-workers.controller.js";
 import { WahaWorkersService } from "../services/control-api/dist/waha-workers.service.js";
 
@@ -46,6 +47,10 @@ export async function verifyWahaWorkerModeIdempotency(adminUrl, operatorUrl) {
       Reflector,
       WahaWorkersService,
       { provide: PlatformOperatorAuthService, useValue: auth },
+      {
+        provide: PlatformOperationsRepository,
+        useValue: { resolveOperatorRoles: async () => ["workspace_manager"] },
+      },
     ],
   })(WorkerModeModule);
 

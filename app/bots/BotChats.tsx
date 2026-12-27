@@ -1,0 +1,670 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  appendBotConversationEventPage,
+  botConversationTicketNumber,
+  fetchBotConversationEventPage,
+  isAbortError,
+  refreshBotConversationEventPage,
+  type BotConversationEventPage,
+} from "../../lib/bot-conversations";
+import { formatNumber, formatPastRelativeTime } from "../../lib/i18n/format";
+import { Card, EmptyNote, IconButton, Tag } from "../design-system/kit";
+import { useI18n } from "../I18nProvider";
+import { MarketingIcon } from "../MarketingIcon";
+import { MetaThreadControl } from "../MetaRouting";
+import { ModalDialog } from "../ModalDialog";
+import { useVisibleRefresh } from "../use-visible-refresh";
+import { flowDefinition, workflowEventLabel } from "./bot-text";
+import { workflowStepLabel } from "./editor/flow-model";
+import { formatTime, isolate, type Row } from "./shared";
+import styles from "./bots.module.css";
+
+export type BotCommand =
+  "RESUME_BOT" | "RETRY_ACTION" | "HANDOFF_TO_HUMAN" | "CLOSE";
+
+const failedEvents = new Set(["ACTION_FAILED", "ACTION_OUTCOME_UNKNOWN"]);
+
+/** What an operator may do now; the server fences and checks each command again. */
+export function conversationNeeds(row: Row) {
+  const failed =
+    row.state === "HANDOFF_PENDING" && row.handoff_state === "FAILED_TERMINAL";
+  const retryable =
+    failed ||
+    (row.state === "HANDOFF_PENDING" &&
+      row.handoff_state === "FAILED_RETRYABLE");
+  const unknown =
+    row.state === "ACTION_PENDING" && row.action_state === "OUTCOME_UNKNOWN";
+  const operable = row.state === "HUMAN" || failed || unknown;
+  return { operable, retryable, unknown };
+}
+
+function ConversationState({ row }: { row: Row }) {
+  const { t } = useI18n();
+  const { retryable, unknown } = conversationNeeds(row);
+  if (retryable || unknown)
+    return (
+      <Tag filled hue="coral" icon="alert">
+        {t(
+          retryable
+            ? "botList.chat.state.handoverFailed"
+            : "botList.chat.state.actionUnclear",
+        )}
+      </Tag>
+    );
+  if (row.state === "HUMAN")
+    return <Tag hue="pink">{t("botList.chat.state.person")}</Tag>;
+  if (row.state === "BOT")
+    return (
+      <Tag hue="violet" icon="bot">
+        {t("botList.chat.state.bot")}
+      </Tag>
+    );
+  if (row.state === "HANDOFF_PENDING" || row.state === "ACTION_PENDING")
+    return (
+      <Tag hue="amber">
+        {t(
+          row.state === "HANDOFF_PENDING"
+            ? "botList.chat.state.handingOver"
+            : "botList.chat.state.actionRunning",
+        )}
+      </Tag>
+    );
+  return (
+    <Tag filled hue="gray">
+      {t("botList.chat.state.closed")}
+    </Tag>
+  );
+}
+
+export function BotChats({
+  workspaceId,
+  openTicket,
+  mutationHeaders,
+  rows,
+  flows,
+  now,
+  nextCursor,
+  loadingMore,
+  paginationError,
+  paginationNotice,
+  loadMore,
+  canOperate,
+  saving,
+  mutate,
+  confirm,
+}: {
+  workspaceId: string;
+  openTicket?: (ticket: string) => void;
+  mutationHeaders: Record<string, string>;
+  rows: Row[];
+  flows: Row[];
+  /** When the rows were read; relative times count from here. */
+  now: number;
+  nextCursor: string | null;
+  loadingMore: boolean;
+  paginationError: string | null;
+  paginationNotice: string | null;
+  loadMore: () => Promise<void>;
+  canOperate: boolean;
+  saving: boolean;
+  mutate: (
+    url: string,
+    body: unknown,
+    success: string,
+    idempotent?: boolean,
+  ) => Promise<boolean>;
+  confirm: (target: { row: Row; action: BotCommand }) => void;
+}) {
+  const { locale, t } = useI18n();
+  const [executionTarget, setExecutionTarget] = useState<Row | null>(null);
+  const [eventPage, setEventPage] = useState<BotConversationEventPage>({
+    items: [],
+    next_cursor: null,
+    overlay_events: [],
+  });
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsLoadingMore, setEventsLoadingMore] = useState(false);
+  const [eventsError, setEventsError] = useState(false);
+  const [eventsMoreError, setEventsMoreError] = useState(false);
+  const eventPagesExtended = useRef(false);
+  const eventController = useRef<AbortController | null>(null);
+  const activeExecutionId = useRef("");
+  const activeExecutionVersion = useRef("");
+  const [executionFlow, setExecutionFlow] = useState<Row | null>(null);
+  const executionId = String(executionTarget?.id ?? "");
+  const currentExecutionTarget =
+    rows.find((row) => String(row.id) === executionId) ?? executionTarget;
+  const executionDefinition = currentExecutionTarget
+    ? flowDefinition(
+        executionFlow &&
+          executionFlow.flow_version_id ===
+            currentExecutionTarget.flow_version_id
+          ? executionFlow.definition
+          : flows.find(
+              (flow) =>
+                String(flow.flow_version_id) ===
+                String(currentExecutionTarget.flow_version_id),
+            )?.definition,
+      )
+    : null;
+  const loadEvents = useCallback(
+    async (
+      conversationId: string,
+      cursor?: string,
+      mode: "open" | "refresh" | "append" = "open",
+      signal?: AbortSignal,
+    ) => {
+      if (!conversationId) return;
+      const controller = signal ? null : new AbortController();
+      if (controller) {
+        eventController.current?.abort();
+        eventController.current = controller;
+      }
+      if (mode === "append") setEventsLoadingMore(true);
+      else if (mode === "open") setEventsLoading(true);
+      if (mode === "open") setEventsError(false);
+      if (mode === "append") setEventsMoreError(false);
+      try {
+        const requestSignal = signal ?? controller!.signal;
+        const requestedVersion = activeExecutionVersion.current;
+        const [page, detail] = await Promise.all([
+          fetchBotConversationEventPage({
+            conversationId,
+            cursor,
+            signal: requestSignal,
+          }),
+          mode === "open"
+            ? fetch(`/api/bot-flows/${encodeURIComponent(requestedVersion)}`, {
+                cache: "no-store",
+                signal: requestSignal,
+              }).then(async (response) => {
+                if (!response.ok)
+                  throw new Error("Execution workflow unavailable");
+                const detail = (await response.json()) as Row;
+                if (
+                  String(detail.flow_version_id) !== requestedVersion ||
+                  !flowDefinition(detail.definition)
+                )
+                  throw new Error("Execution workflow unavailable");
+                return detail;
+              })
+            : Promise.resolve(null),
+        ]);
+        if (
+          requestSignal.aborted ||
+          activeExecutionId.current !== conversationId
+        )
+          return;
+        if (detail) setExecutionFlow(detail);
+        setEventPage((current) =>
+          mode === "append"
+            ? appendBotConversationEventPage(current, page)
+            : refreshBotConversationEventPage(
+                current,
+                page,
+                mode === "refresh" && eventPagesExtended.current,
+              ),
+        );
+      } catch (problem) {
+        if (
+          !(signal ?? controller?.signal)?.aborted &&
+          activeExecutionId.current === conversationId &&
+          !isAbortError(problem)
+        ) {
+          if (mode === "open") setEventsError(true);
+          else if (mode === "append") setEventsMoreError(true);
+        }
+      } finally {
+        if (!signal && eventController.current === controller)
+          eventController.current = null;
+        if (
+          !(signal ?? controller?.signal)?.aborted &&
+          activeExecutionId.current === conversationId
+        ) {
+          if (mode === "append") setEventsLoadingMore(false);
+          else if (mode === "open") setEventsLoading(false);
+        }
+      }
+    },
+    [],
+  );
+  useEffect(
+    () => () => {
+      activeExecutionId.current = "";
+      eventController.current?.abort();
+    },
+    [],
+  );
+  useVisibleRefresh(
+    (signal) =>
+      executionId
+        ? loadEvents(executionId, undefined, "refresh", signal)
+        : undefined,
+    Boolean(executionId) && !eventsLoading && !eventsLoadingMore,
+  );
+  const openExecution = (row: Row) => {
+    eventController.current?.abort();
+    activeExecutionId.current = String(row.id);
+    activeExecutionVersion.current = String(row.flow_version_id);
+    setExecutionFlow(null);
+    eventPagesExtended.current = false;
+    setEventPage({ items: [], next_cursor: null, overlay_events: [] });
+    setExecutionTarget(row);
+    setEventsMoreError(false);
+    void loadEvents(String(row.id));
+  };
+  const closeExecution = () => {
+    eventController.current?.abort();
+    eventController.current = null;
+    activeExecutionId.current = "";
+    setExecutionTarget(null);
+    setExecutionFlow(null);
+    setEventsError(false);
+    setEventsMoreError(false);
+  };
+  const caseTitle = (row: Row) =>
+    t("bot.conversations.case", {
+      ticket: isolate(
+        `#${String(row.zammad_ticket_number ?? t("bot.conversations.pending"))}`,
+      ),
+    });
+  const retry = (row: Row) =>
+    void mutate(
+      `/api/bot-flows/conversations/${encodeURIComponent(String(row.id))}/command`,
+      {
+        action: "RETRY_HANDOFF",
+        expectedFencingToken: Number(row.fencing_token),
+      },
+      t("bot.conversations.retryNotice"),
+      true,
+    );
+  const nowAt = (row: Row) => {
+    if (row.state === "HUMAN") return t("botList.chat.handedOver");
+    if (row.state === "RESOLVED" || row.resolved_at)
+      return t("botList.chat.finished");
+    const definition = flowDefinition(
+      flows.find(
+        (flow) => String(flow.flow_version_id) === String(row.flow_version_id),
+      )?.definition,
+    );
+    return definition?.nodes.some((node) => node.id === row.current_node_id)
+      ? workflowStepLabel(row.current_node_id, definition, "start", locale, t)
+      : t(
+          Number(row.step_count) === 1
+            ? "botList.chat.stepsOne"
+            : "botList.chat.steps",
+          { count: formatNumber(Number(row.step_count), locale) },
+        );
+  };
+  const lastMessage = (row: Row) => {
+    const at = new Date(String(row.last_activity_at ?? ""));
+    return Number.isNaN(at.getTime())
+      ? t("automation.common.notRecorded")
+      : formatPastRelativeTime(at, locale, now);
+  };
+  const needs = currentExecutionTarget
+    ? conversationNeeds(currentExecutionTarget)
+    : null;
+  const ticketNumber =
+    currentExecutionTarget && openTicket
+      ? botConversationTicketNumber(currentExecutionTarget.zammad_ticket_number)
+      : null;
+  return (
+    <div className={`bot-conversations ${styles.stack}`}>
+      {canOperate ? null : (
+        <div className={styles.toolbar}>
+          <Tag>{t("automation.common.readOnly")}</Tag>
+        </div>
+      )}
+      <Card
+        aria-label={t("bot.tabs.conversations")}
+        className={`${styles.list} ${styles.chats}`}
+        flush
+      >
+        {rows.length ? (
+          <>
+            <div aria-hidden="true" className={styles.listHead}>
+              <span>{t("botList.chat.case")}</span>
+              <span>{t("botList.chat.nowAt")}</span>
+              <span>{t("botList.column.status")}</span>
+              <span>{t("botList.chat.lastMessage")}</span>
+              <span />
+              <span />
+            </div>
+            <div className="bot-conversation-list">
+              {rows.map((row) => (
+                <article
+                  className={styles.item}
+                  data-conversation-id={String(row.id)}
+                  key={String(row.id)}
+                >
+                  <div className={styles.name}>
+                    <span>
+                      <b>{caseTitle(row)}</b>
+                      <small>
+                        <bdi>{String(row.flow_name)}</bdi> ·{" "}
+                        <bdi>{String(row.connection_name)}</bdi>
+                      </small>
+                    </span>
+                  </div>
+                  <span className={styles.cell}>{nowAt(row)}</span>
+                  <ConversationState row={row} />
+                  <span className={styles.quiet}>{lastMessage(row)}</span>
+                  <span className={styles.above}>
+                    {canOperate && conversationNeeds(row).retryable ? (
+                      <button
+                        className="button secondary small"
+                        disabled={saving}
+                        onClick={() => retry(row)}
+                        type="button"
+                      >
+                        {t("bot.conversations.retryHandoff")}
+                      </button>
+                    ) : null}
+                  </span>
+                  <button
+                    aria-label={t("bot.conversations.viewExecution")}
+                    className={styles.open}
+                    onClick={() => openExecution(row)}
+                    type="button"
+                  >
+                    <MarketingIcon name="chevronend" />
+                  </button>
+                </article>
+              ))}
+            </div>
+          </>
+        ) : (
+          <EmptyNote icon="chat" title={t("bot.conversations.emptyTitle")} />
+        )}
+      </Card>
+      {paginationError ? (
+        <p className="bot-conversation-pagination-error" role="alert">
+          {paginationError}
+        </p>
+      ) : null}
+      {nextCursor ? (
+        <div className={styles.more}>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={loadingMore}
+            onClick={() => void loadMore()}
+          >
+            {t(
+              loadingMore
+                ? "bot.conversations.loadingMore"
+                : "bot.conversations.loadMore",
+            )}
+          </button>
+        </div>
+      ) : null}
+      <p className="sr-only" role="status" aria-live="polite">
+        {paginationNotice}
+      </p>
+      {currentExecutionTarget && needs ? (
+        <ModalDialog
+          close={closeExecution}
+          className="modal-backdrop"
+          aria-labelledby="bot-execution-title"
+        >
+          <div className={`modal ${styles.chat}`}>
+            <header className={styles.chatHead}>
+              <IconButton
+                icon="chevronstart"
+                label={t("bot.conversations.closeExecution")}
+                onClick={closeExecution}
+              />
+              <div>
+                <h2 id="bot-execution-title">
+                  {caseTitle(currentExecutionTarget)}
+                </h2>
+                <small className={styles.quiet}>
+                  <bdi>{String(currentExecutionTarget.flow_name)}</bdi> ·{" "}
+                  {t("bot.versionShort", {
+                    version: formatNumber(
+                      Number(currentExecutionTarget.version),
+                      locale,
+                    ),
+                  })}{" "}
+                  · <bdi>{String(currentExecutionTarget.connection_name)}</bdi>
+                </small>
+              </div>
+              {needs.unknown || needs.retryable ? null : (
+                <ConversationState row={currentExecutionTarget} />
+              )}
+              {ticketNumber ? (
+                <a
+                  className="button secondary small"
+                  href={`/app?view=inbox&ticket=${encodeURIComponent(ticketNumber)}`}
+                  onClick={(event) => {
+                    if (
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    openTicket?.(ticketNumber);
+                  }}
+                >
+                  {t("botList.chat.open")}
+                </a>
+              ) : null}
+            </header>
+            <div className={styles.chatBody}>
+              {needs.unknown ||
+              currentExecutionTarget.handoff_safe_error ||
+              needs.retryable ? (
+                <div className={styles.alert} data-hue="coral">
+                  <MarketingIcon name="alert" />
+                  <span className={styles.rowText}>
+                    <b>
+                      {t(
+                        needs.unknown
+                          ? "botList.chat.state.actionUnclear"
+                          : "botList.chat.state.handoverFailed",
+                      )}
+                    </b>
+                    <small>
+                      {t(
+                        needs.unknown
+                          ? "bot.conversations.unknownAction"
+                          : "bot.conversations.handoffFailed",
+                      )}
+                    </small>
+                  </span>
+                  {canOperate ? (
+                    <span className={styles.actions}>
+                      {needs.unknown ? (
+                        <>
+                          <button
+                            className="button secondary small"
+                            disabled={saving}
+                            onClick={() =>
+                              confirm({
+                                row: currentExecutionTarget,
+                                action: "HANDOFF_TO_HUMAN",
+                              })
+                            }
+                            type="button"
+                          >
+                            {t("bot.command.handoff")}
+                          </button>
+                          <button
+                            className="button primary small"
+                            disabled={saving}
+                            onClick={() =>
+                              confirm({
+                                row: currentExecutionTarget,
+                                action: "RETRY_ACTION",
+                              })
+                            }
+                            type="button"
+                          >
+                            {t("bot.command.retry")}
+                          </button>
+                        </>
+                      ) : null}
+                      {needs.retryable ? (
+                        <button
+                          className="button primary small"
+                          disabled={saving}
+                          onClick={() => retry(currentExecutionTarget)}
+                          type="button"
+                        >
+                          {t("bot.conversations.retryHandoff")}
+                        </button>
+                      ) : null}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              <Card className="bot-history">
+                <h3>{t("botList.chat.happened")}</h3>
+                {eventsLoading ? (
+                  <section className="bot-loading" aria-busy="true">
+                    <p
+                      className="sr-only"
+                      role="status"
+                      aria-label={t("bot.conversations.loadingExecution")}
+                    >
+                      {t("bot.conversations.loadingExecution")}
+                    </p>
+                    <span aria-hidden="true" />
+                    <span aria-hidden="true" />
+                    <span aria-hidden="true" />
+                  </section>
+                ) : eventsError ? (
+                  <div className="settings-feedback error" role="alert">
+                    <span>!</span>
+                    <p>{t("bot.conversations.executionFailed")}</p>
+                    <button
+                      type="button"
+                      className="button small"
+                      onClick={() => void loadEvents(executionId)}
+                    >
+                      {t("automation.common.reload")}
+                    </button>
+                  </div>
+                ) : eventPage.items.length ? (
+                  <ol className={`bot-timeline ${styles.timeline}`}>
+                    {[...eventPage.items].reverse().map((event) => (
+                      <li
+                        data-failed={
+                          failedEvents.has(String(event.kind).toUpperCase()) ||
+                          undefined
+                        }
+                        key={event.id}
+                      >
+                        <span className={styles.rowText}>
+                          <b>{workflowEventLabel(event.kind, t)}</b>
+                          <small>
+                            {workflowStepLabel(
+                              event.from,
+                              executionDefinition,
+                              "start",
+                              locale,
+                              t,
+                            )}{" "}
+                            <span className="reading-arrow" aria-hidden="true">
+                              <MarketingIcon name="arrow" />
+                            </span>{" "}
+                            {workflowStepLabel(
+                              event.to,
+                              executionDefinition,
+                              "end",
+                              locale,
+                              t,
+                            )}
+                          </small>
+                        </span>
+                        <time dateTime={event.at}>
+                          {formatTime(event.at, locale, t)}
+                        </time>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className={styles.blocker}>
+                    {t("bot.conversations.noTimeline")}
+                  </p>
+                )}
+                {eventsMoreError ? (
+                  <p className="bot-inline-error" role="alert">
+                    {t("bot.conversations.olderEventsFailed")}
+                  </p>
+                ) : null}
+                {eventPage.next_cursor ? (
+                  <div className={styles.more}>
+                    <button
+                      type="button"
+                      className="button secondary small"
+                      disabled={eventsLoadingMore}
+                      onClick={() => {
+                        eventPagesExtended.current = true;
+                        void loadEvents(
+                          executionId,
+                          eventPage.next_cursor!,
+                          "append",
+                        );
+                      }}
+                    >
+                      {t(
+                        eventsLoadingMore
+                          ? "bot.conversations.loadingOlderEvents"
+                          : "bot.conversations.loadOlderEvents",
+                      )}
+                    </button>
+                  </div>
+                ) : null}
+              </Card>
+              <div className={styles.actions}>
+                {canOperate && needs.operable && !needs.unknown ? (
+                  <button
+                    className="button primary small"
+                    disabled={saving}
+                    onClick={() =>
+                      confirm({
+                        row: currentExecutionTarget,
+                        action: "RESUME_BOT",
+                      })
+                    }
+                    type="button"
+                  >
+                    {t("bot.command.resume")}
+                  </button>
+                ) : null}
+                {canOperate && needs.operable ? (
+                  <button
+                    className="button secondary small"
+                    disabled={saving}
+                    onClick={() =>
+                      confirm({ row: currentExecutionTarget, action: "CLOSE" })
+                    }
+                    type="button"
+                  >
+                    {t("bot.command.close")}
+                  </button>
+                ) : null}
+                {currentExecutionTarget.connection_provider === "META" ? (
+                  <MetaThreadControl
+                    conversationId={String(currentExecutionTarget.id)}
+                    connectionId={String(currentExecutionTarget.connection_id)}
+                    workspaceId={workspaceId}
+                    label={`${String(currentExecutionTarget.connection_name)} · ${caseTitle(currentExecutionTarget)}`}
+                    mutationHeaders={mutationHeaders}
+                  />
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </ModalDialog>
+      ) : null}
+    </div>
+  );
+}

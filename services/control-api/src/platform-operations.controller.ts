@@ -21,6 +21,7 @@ import { MeteringService } from "./metering.service.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import { PlatformOperationsService } from "./platform-operations.service.js";
@@ -61,11 +62,13 @@ export class PlatformOperationsController {
       query.requestKey===undefined?null:requireUuid(query.requestKey,"Request"),request.platformOperator,String(request.id));
   }
   @Post("tenants/:tenantId/meta/account-transitions/:id/review/:action")
+  @RequiresPlatform("reviews:manage")
   metaTransitionReviewCommand(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string,@Param("id") id:string,
     @Param("action") action:string,@Headers("idempotency-key") key:string|undefined,@Body() body:unknown){
     return this.metaTransitionReviewRequest(request,tenantId,id,action,key,body,false);
   }
   @Post("tenants/:tenantId/meta/account-transitions/:id/review/:action/resolve")
+  @RequiresPlatform("reviews:manage")
   metaTransitionReviewResolution(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string,@Param("id") id:string,
     @Param("action") action:string,@Headers("idempotency-key") key:string|undefined,@Body() body:unknown){
     return this.metaTransitionReviewRequest(request,tenantId,id,action,key,body,true);
@@ -80,6 +83,7 @@ export class PlatformOperationsController {
   }
 
   @Post("meta/account-transitions/:id/prerequisites/simulated")
+  @RequiresPlatform("reviews:manage")
   authorizeMetaTransition(@Req() request:PlatformOperatorRequest,@Param("id") id:string,@Body() body:unknown){
     const v=body as Record<string,unknown>;
     if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==2
@@ -88,6 +92,7 @@ export class PlatformOperationsController {
     return this.operations.authorizeMetaTransition(requireUuid(id,"Transition"),Number(v.expectedRevision),v.proof,request.platformOperator,String(request.id));
   }
   @Post("meta/account-transitions/:id/target-review/simulated")
+  @RequiresPlatform("reviews:manage")
   reviewMetaTransitionTarget(@Req() request:PlatformOperatorRequest,@Param("id") id:string,@Body() body:unknown){
     const v=body as Record<string,unknown>;
     if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).length!==2
@@ -98,6 +103,7 @@ export class PlatformOperationsController {
   // This explicit review is separate from readback-only credential renewal.
   // The route is simulation-scoped until actual provider qualification exists.
   @Post("meta/account-transitions/:id/completion-authority/simulated")
+  @RequiresPlatform("reviews:manage")
   authorizeMetaTransitionCompletion(@Req() request:PlatformOperatorRequest,@Param("id") id:string,@Body() body:unknown){
     const v=body as Record<string,unknown>;
     if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).some(key=>!["expectedRevision","observerOperationId","proof"].includes(key))
@@ -107,35 +113,42 @@ export class PlatformOperationsController {
   }
 
   @Post("meta/funding-arrangements/simulated")
+  @RequiresPlatform("costs:manage")
   approveMetaArrangement(@Req() request:PlatformOperatorRequest,@Body() input:unknown){
     return this.managedApproval.approveSimulated(input,request.platformOperator,String(request.id));
   }
   @Post("meta/funding-arrangements/:id/revoke")
+  @RequiresPlatform("costs:manage")
   revokeMetaArrangement(@Req() request:PlatformOperatorRequest,@Param("id") id:string){
     return this.operations.revokeMetaArrangement(requireUuid(id,"Arrangement"),request.platformOperator,String(request.id));
   }
   @Post("meta/funding-effects/:id/readback")
+  @RequiresPlatform("costs:manage")
   queueMetaReadback(@Req() request:PlatformOperatorRequest,@Param("id") id:string,@Headers("idempotency-key") key:string|undefined,@Body() input:unknown){
     if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).length!==1||!("expectedRevision" in input)
       ||!Number.isSafeInteger(input.expectedRevision)||Number(input.expectedRevision)<1)throw new BadRequestException("Funding admission is invalid.");
     return this.operations.queueMetaFundingReadback(requireUuid(id,"Financial effect"),Number(input.expectedRevision),requireIdempotencyKey(key),request.platformOperator,String(request.id));
   }
   @Post("meta/funding-arrangements/:id/attach")
+  @RequiresPlatform("costs:manage")
   queueMetaAttachment(@Req() request:PlatformOperatorRequest,@Param("id") id:string,@Headers("idempotency-key") key:string|undefined,@Body() input:unknown){
     if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).length!==1||!("expectedRevision" in input)
       ||!Number.isSafeInteger(input.expectedRevision)||Number(input.expectedRevision)<1)throw new BadRequestException("Funding admission is invalid.");
     return this.operations.queueMetaFundingAttachment(requireUuid(id,"Arrangement"),Number(input.expectedRevision),requireIdempotencyKey(key),request.platformOperator,String(request.id));
   }
   @Post("meta/commercial-terms/simulated")
+  @RequiresPlatform("costs:manage")
   registerMetaTerms(@Req() request:PlatformOperatorRequest,@Body() input:unknown){
     return this.operations.registerMetaSimulatedTerms(input,request.platformOperator,String(request.id));
   }
 
   @Post("meta/runtime-evidence")
+  @RequiresPlatform("reviews:manage")
   registerMetaRuntime(@Req() request:PlatformOperatorRequest,@Body() input:unknown){
     return this.operations.registerMetaSimulatedRuntime(input,request.platformOperator,String(request.id));
   }
   @Post("meta/runtime-evidence/:receiptId/withdraw")
+  @RequiresPlatform("reviews:manage")
   withdrawMetaRuntime(@Req() request:PlatformOperatorRequest,@Param("receiptId") receiptId:string){
     return this.operations.withdrawMetaRuntime(requireUuid(receiptId,"Runtime receipt"),request.platformOperator,String(request.id));
   }
@@ -195,6 +208,7 @@ export class PlatformMeteringController {
   }
 
   @Put("tenants/:tenantId/quotas/:meter")
+  @RequiresPlatform("costs:manage")
   setQuota(
     @Req() request: PlatformOperatorRequest,
     @Headers("idempotency-key") rawIdempotencyKey: string | undefined,
@@ -211,6 +225,7 @@ export class PlatformMeteringController {
   }
 
   @Post("rates")
+  @RequiresPlatform("costs:manage")
   setRate(
     @Req() request: PlatformOperatorRequest,
     @Headers("idempotency-key") rawIdempotencyKey: string | undefined,

@@ -1,0 +1,236 @@
+.main {
+  inline-size: min(100%, 48rem);
+  min-block-size: 60dvh;
+  margin-inline: auto;
+  padding: var(--wx-space-12) var(--wx-space-6);
+}
+
+.main h1 {
+  margin: 0 0 var(--wx-space-3);
+  font-size: var(--wx-font-size-7);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.main h2 {
+  margin: 0 0 var(--wx-space-3);
+  font-size: var(--wx-font-size-5);
+  line-height: 1.4;
+}
+
+.main p {
+  margin: 0 0 var(--wx-space-3);
+  text-wrap: pretty;
+}
+
+.links a {
+  display: inline-flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+}
+
+.main a:any-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.header-actions {
+  margin-inline-start: auto;
+}
+
+.lead {
+  color: var(--muted);
+}
+
+.meta {
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.contents {
+  margin-block: var(--wx-space-6) var(--wx-space-12);
+  border-block: 1px solid var(--border);
+  padding-block: var(--wx-space-4);
+}
+
+.contents ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0 var(--wx-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contents a:any-link {
+  display: flex;
+  min-block-size: 2.25rem;
+  align-items: center;
+  font-size: var(--wx-font-size-3);
+  text-decoration: none;
+}
+
+.footer-links {
+  display: flex;
+  flex-flow: row wrap;
+  justify-content: center;
+  gap: 0 var(--wx-space-6);
+  border-block-start: 1px solid var(--border);
+  padding: var(--wx-space-4) var(--wx-space-6);
+}
+
+.footer-links a:any-link {
+  display: inline-flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.contents a:any-link:hover {
+  text-decoration: underline;
+}
+
+.section {
+  margin-block-end: var(--wx-space-8);
+}
+
+.section ul {
+  display: grid;
+  gap: var(--wx-space-2);
+  margin: 0 0 var(--wx-space-3);
+  padding-inline-start: var(--wx-space-6);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-3) var(--wx-space-6);
+}
+
+.status {
+  margin-block: var(--wx-space-8) var(--wx-space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+}
+
+.status h2 {
+  margin: 0;
+  padding: var(--wx-space-4) var(--wx-space-6);
+}
+
+.status h2[data-state="operational"] {
+  color: var(--wx-color-success);
+}
+
+.status h2[data-state="degraded"] {
+  color: var(--wx-color-warning);
+}
+
+.status h2[data-state="outage"] {
+  color: var(--wx-color-danger);
+}
+
+.status ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.status li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-4);
+  border-block-start: 1px solid var(--border);
+  padding: var(--wx-space-3) var(--wx-space-6);
+}
+
+.status li > span:first-child {
+  display: grid;
+}
+
+.status small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.form {
+  display: grid;
+  gap: var(--wx-space-6);
+  margin-block-start: var(--wx-space-8);
+}
+
+.form > div {
+  display: grid;
+  gap: var(--wx-space-2);
+}
+
+.form label {
+  font-weight: var(--wx-weight-medium);
+}
+
+.form :is(input, select, textarea) {
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  font: inherit;
+}
+
+[dir="rtl"] .form input[type="email"] {
+  text-align: end;
+}
+
+.form textarea {
+  resize: vertical;
+}
+
+.form p {
+  margin: 0;
+}
+
+.form > button {
+  justify-self: start;
+}
+
+.form .trap {
+  position: absolute;
+  inline-size: 1px;
+  min-block-size: 0;
+  block-size: 1px;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  clip-path: inset(50%);
+}
+
+.field-error,
+.form-error {
+  color: var(--wx-color-danger);
+  font-size: var(--wx-font-size-3);
+}
+
+.done {
+  margin-block-start: var(--wx-space-8);
+}
+
+.footer-links a:any-link:hover {
+  color: var(--accent);
+}
+
+@media (width <= 40rem) {
+  .main {
+    padding: var(--wx-space-8) var(--wx-space-4);
+  }
+
+  .status li {
+    padding-inline: var(--wx-space-4);
+  }
+}

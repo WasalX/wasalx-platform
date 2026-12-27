@@ -1,4 +1,5 @@
 import { exportAuditCsv } from "../../../../lib/data";
+import { parseAuditFilter } from "../../../../lib/audit-filter";
 import {
   authenticatePortalRequest,
   authErrorResponse,
@@ -47,7 +48,7 @@ function exportQuery(query: URLSearchParams) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
     throw new Error("Audit export limit must be between 1 and 10000");
   }
-  return { from, to, limit, targetId: query.get("targetId") ?? undefined };
+  return { from, to, limit, targetId: query.get("targetId") ?? undefined, filter: parseAuditFilter(query, false) };
 }
 
 function timestamp(value: string, label: string) {

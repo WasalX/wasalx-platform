@@ -63,6 +63,7 @@ RERUN_ALL = {
     "zammad-addon.json",  # Pins the public add-on source passed to image builds.
 }
 CACHED_IMAGES = {
+    "foundation-keycloak",
     "production-alertmanager",
     "production-prometheus",
     "zammad",
@@ -1236,18 +1237,29 @@ def publish(receipt_path, *, report_cosign_failure=False):
         stack_dump_grace=1,
         report_final_failure=report_cosign_failure,
     )
-    registry_output("cosign", "sign", "--yes", reference, **signing_limits)
-    registry_output(
-        "cosign",
-        "attest",
-        "--yes",
-        "--type",
-        "slsaprovenance",
-        "--predicate",
-        predicate_path,
-        reference,
-        **signing_limits,
-    )
+    with tempfile.TemporaryDirectory() as directory:
+        for action, options in (
+            ("sign", ("--upload=false",)),
+            (
+                "attest",
+                (
+                    "--no-upload",
+                    "--type",
+                    "slsaprovenance",
+                    "--predicate",
+                    predicate_path,
+                ),
+            ),
+        ):
+            registry_output(
+                "cosign",
+                action,
+                "--yes",
+                *options,
+                reference,
+                cosign_bundle=Path(directory) / f"{action}.sigstore.json",
+                **signing_limits,
+            )
     verify_signatures(reference, retry_missing_bundle=True)
     pull(reference)
     with tempfile.TemporaryDirectory() as directory:

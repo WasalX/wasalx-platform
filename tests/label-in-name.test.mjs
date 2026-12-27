@@ -175,8 +175,17 @@ async function labelledControls() {
 test("every statically known control name starts with its visible label in English and Arabic", async () => {
   const controls = await labelledControls();
   const checkedKeys = new Set(controls.map((control) => control.labelKey));
+  // A number's card names it at run time, so its messages carry the visible label first themselves.
+  for (const messages of Object.values(catalogs)) {
+    assert.match(messages["tenant.connections.viewNamed"], /^\{name\}/u);
+    for (const action of ["finish", "reconnect"])
+      assert.ok(
+        messages[`channels.action.${action}Named`].startsWith(
+          messages[`channels.action.${action}`],
+        ),
+      );
+  }
   for (const key of [
-    "tenant.connections.viewNamed",
     "cases.action.startFor",
     "bot.entry.removeRow",
   ]) {
@@ -222,62 +231,62 @@ test("every statically known control name starts with its visible label in Engli
   );
 });
 
-test("the Quick Jump trigger takes its name from its visible label", async () => {
+test("the icon-only search button has a name, a tooltip and its shortcut", async () => {
   const shell = await readFile(new URL("app/WasalXApp.tsx", root), "utf8");
   const trigger = shell.match(
     /<button\s[^>]*className=\{quickJumpTriggerStyles\.trigger\}[^]*?<\/button>/u,
   )?.[0];
   assert.ok(trigger, "Quick Jump trigger markup");
-  assert.doesNotMatch(trigger, /aria-label=|\btitle=/u);
+  assert.match(trigger, /aria-label=\{t\("shell\.search"\)\}/u);
+  assert.match(trigger, /title=\{t\("shell\.search"\)\}/u);
   assert.match(trigger, /aria-keyshortcuts="Control\+K Meta\+K"/u);
-  assert.match(
-    trigger,
-    /<span className=\{quickJumpTriggerStyles\.label\}>\{t\("tenant\.quickJump\.trigger"\)\}<\/span>/u,
-  );
-  assert.match(
-    trigger,
-    /<kbd className=\{quickJumpTriggerStyles\.shortcut\} data-shortcut=\{t\("common\.shortcut\.search"\)\} aria-hidden="true" \/>/u,
-  );
+  assert.match(trigger, /<MarketingIcon name="search" \/>/u);
+  for (const messages of Object.values(catalogs)) assert.ok(messages["shell.search"]);
 });
 
-test("the Connections nav name starts with its visible label and count in every plural form", () => {
+const countedPlaces = {
+  inbox: "shell.inboxWaiting",
+  home: "shell.homeAttention",
+  channels: "shell.channelsNeedAction",
+};
+
+test("a counted place's name starts with its visible label and count in every plural form", () => {
   for (const [locale, messages] of Object.entries(catalogs)) {
-    const label = messages["tenant.navigation.connections"];
-    for (const category of ["zero", "one", "two", "few", "many", "other"]) {
-      const name =
-        messages[`tenant.navigation.connectionsNeedAction.${category}`];
-      assert.ok(name, `${locale} ${category} form`);
-      assert.ok(
-        words(name, locale).startsWith(`${words(label, locale)} count `),
-        `${locale} ${category}: "${name}" must start with "${label}" and the count`,
-      );
+    for (const [place, key] of Object.entries(countedPlaces)) {
+      const label = messages[`shell.place.${place}`];
+      for (const category of ["zero", "one", "two", "few", "many", "other"]) {
+        const name = messages[`${key}.${category}`];
+        assert.ok(name, `${locale} ${key} ${category} form`);
+        assert.ok(
+          words(name, locale).startsWith(`${words(label, locale)} count `),
+          `${locale} ${category}: "${name}" must start with "${label}" and the count`,
+        );
+      }
     }
   }
 });
 
-test("the Connections nav name uses the plural form the count needs", async () => {
-  const app = await readFile(new URL("app/WasalXApp.tsx", root), "utf8");
+test("the Channels name uses the plural form the count needs", async () => {
+  const navigation = await readFile(new URL("app/ShellNavigation.tsx", root), "utf8");
+  for (const key of Object.values(countedPlaces)) assert.ok(navigation.includes(`"${key}"`), key);
   assert.match(
-    app,
-    /t\(`tenant\.navigation\.connectionsNeedAction\.\$\{pluralCategory\(locale, connectionActionCount\)\}`, \{ count: formatNumber\(connectionActionCount, locale\) \}\)/u,
+    navigation,
+    /t\(`\$\{countLabel\}\.\$\{pluralCategory\(locale, count\)\}`, \{\s*count: formatNumber\(count, locale\),\s*\}\)/u,
   );
-  assert.match(
-    app,
-    /<em>\{formatNumber\(connectionActionCount, locale\)\}<\/em>/u,
-  );
+  assert.match(navigation, /: formatNumber\(count, locale\)\}\s*<\/em>/u);
   // One count for each category the badge can show; the badge is hidden at zero.
   const expected = {
     en: [
-      [1, "Connections, 1 needs action"],
-      [2, "Connections, 2 need action"],
-      [12, "Connections, 12 need action"],
+      [1, "Channels, 1 needs action"],
+      [2, "Channels, 2 need action"],
+      [12, "Channels, 12 need action"],
     ],
     ar: [
-      [1, "الاتصالات: ١ منها يحتاج إلى إجراء"],
-      [2, "الاتصالات: ٢ منها يحتاجان إلى إجراء"],
-      [3, "الاتصالات: ٣ منها تحتاج إلى إجراء"],
-      [11, "الاتصالات: ١١ منها تحتاج إلى إجراء"],
-      [100, "الاتصالات: ١٠٠ منها تحتاج إلى إجراء"],
+      [1, "القنوات: ١ منها يحتاج إلى إجراء"],
+      [2, "القنوات: ٢ منها يحتاجان إلى إجراء"],
+      [3, "القنوات: ٣ منها تحتاج إلى إجراء"],
+      [11, "القنوات: ١١ منها تحتاج إلى إجراء"],
+      [100, "القنوات: ١٠٠ منها تحتاج إلى إجراء"],
     ],
   };
   for (const [locale, cases] of Object.entries(expected)) {
@@ -288,7 +297,7 @@ test("the Connections nav name uses the plural form the count needs", async () =
       categories.add(category);
       assert.equal(
         interpolateMessage(
-          messages[`tenant.navigation.connectionsNeedAction.${category}`],
+          messages[`shell.channelsNeedAction.${category}`],
           { count: formatNumber(count, locale) },
         ),
         name,

@@ -105,9 +105,8 @@ for (const locale of ['en', 'ar']) {
     await expect(page.locator('html')).toHaveClass(/pf-v5-theme-dark/);
     const appearance = page.locator('#wasalx-auth-theme');
     const appearanceMenu = page.locator('#wasalx-auth-theme-menu');
-    const languageMenu = page.locator('#login-select-toggle-menu');
+    const languageSwitch = page.locator('.wasalx-auth-links .wasalx-language');
     const appearanceToggle = appearanceMenu.locator('summary');
-    const languageToggle = languageMenu.locator('summary');
     const setTheme = async (theme: string) => {
       const label = await appearance.locator(`option[value="${theme}"]`).textContent();
       await appearanceToggle.click();
@@ -118,22 +117,33 @@ for (const locale of ['en', 'ar']) {
     };
     await expect(appearance).toHaveValue('system');
     await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
-    await expect(languageToggle).toHaveText(locale === 'ar' ? 'Ar' : 'En');
-    await expect(languageToggle).toHaveAccessibleName(locale === 'ar' ? 'Ar, اللغة' : 'En, Language');
+    // The card offers the other language by its own name; the native list stays the value source.
+    await expect(languageSwitch).toHaveCount(1);
+    await expect(languageSwitch).toHaveAccessibleName(locale === 'ar' ? 'English' : 'العربية');
+    await expect(languageSwitch).toHaveAttribute('lang', locale === 'ar' ? 'en' : 'ar');
+    await expect(page.locator('#login-select-toggle')).toBeHidden();
+    await expect(page.locator('#kc-page-title')).toHaveText(locale === 'ar' ? 'تسجيل الدخول' : 'Sign in');
+    await expect(page.getByRole('link', { name: locale === 'ar' ? 'الرجوع إلى WasalX' : 'Back to WasalX', exact: true })).toHaveCount(1);
     await page.emulateMedia({ colorScheme: 'light' });
     await expect(page.locator('html')).not.toHaveClass(/pf-v5-theme-dark/);
-    await languageToggle.focus();
+    // Keyboard order follows the card: fields, the one action, then the last row.
+    await page.locator('#username').focus();
+    const order: string[] = [];
+    for (let step = 0; step < 5; step += 1) {
+      await page.keyboard.press('Tab');
+      order.push(await page.evaluate(() => document.activeElement!.id || document.activeElement!.className || document.activeElement!.textContent!.trim()));
+    }
+    expect(order).toEqual(['password', 'password-show-password', 'kc-login', 'wasalx-mark', locale === 'en' ? 'Forgot password?' : 'نسيت كلمة المرور؟']);
+    await page.keyboard.press('Tab');
+    await expect(languageSwitch).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(appearanceToggle).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(page.locator('#username')).toBeFocused();
     await setTheme('dark');
     await page.reload();
     await expect(appearance).toHaveValue('dark');
     await expect(page.locator('html')).toHaveClass(/pf-v5-theme-dark/);
     const switchLocale = async (target: string) => {
-      await languageToggle.click();
-      await languageMenu.getByRole('button', { name: target === 'ar' ? 'العربية' : 'English', exact: true }).click();
+      await page.getByRole('button', { name: target === 'ar' ? 'العربية' : 'English', exact: true }).click();
     };
     await switchLocale(locale === 'en' ? 'ar' : 'en');
     await expect(page.locator('html')).toHaveAttribute('lang', locale === 'en' ? 'ar' : 'en');
@@ -158,15 +168,12 @@ for (const locale of ['en', 'ar']) {
     await expect(appearanceMenu).not.toHaveAttribute('open');
     await expect(appearanceToggle).toBeFocused();
     await appearanceToggle.click();
-    await languageToggle.click();
-    await expect(appearanceMenu).not.toHaveAttribute('open');
-    await expect(languageMenu).toHaveAttribute('open');
     await page.locator('#kc-page-title').click();
-    await expect(languageMenu).not.toHaveAttribute('open');
-    await languageToggle.click();
-    await languageMenu.getByRole('button').last().focus();
-    await page.keyboard.press('Tab');
-    await expect(languageMenu).not.toHaveAttribute('open');
+    await expect(appearanceMenu).not.toHaveAttribute('open');
+    await appearanceToggle.click();
+    await appearanceMenu.getByRole('button').last().focus();
+    await languageSwitch.focus();
+    await expect(appearanceMenu).not.toHaveAttribute('open');
 
     await expect(page.locator('#username')).toHaveAttribute('autocomplete', /\busername\b/);
     await expect(page.locator('#username')).toHaveAttribute('autocapitalize', 'none');
@@ -204,7 +211,7 @@ for (const locale of ['en', 'ar']) {
           const expectedFont = locale === 'ar' ? 'Noto Sans Arabic' : 'Geist Sans';
           expect(await page.locator('#kc-page-title').evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
           expect(await page.evaluate(font => document.fonts.check(`16px "${font}"`), expectedFont)).toBe(true);
-          for (const control of [appearanceToggle, languageToggle]) {
+          for (const control of [appearanceToggle, languageSwitch]) {
             const size = await readyBoundingBox(control);
             expect(size!.width).toBeGreaterThanOrEqual(44);
             expect(size!.height).toBeGreaterThanOrEqual(44);
@@ -215,23 +222,34 @@ for (const locale of ['en', 'ar']) {
           });
           expect(centered).toBeLessThanOrEqual(1);
           if (state === 'signin' || state === 'error') {
-            await expect(page.locator('#kc-page-title .wasalx-brand-accent')).toHaveText('X');
-            const layout = await page.locator('.pf-v5-c-form__group:has([data-password-toggle])').evaluate(group => {
-              const label = group.querySelector('label')!.getBoundingClientRect();
-              const recovery = group.querySelector('a')!.getBoundingClientRect();
-              const field = group.querySelector('input')!.getBoundingClientRect();
-              return { labelY: label.y + label.height / 2, recoveryY: recovery.y + recovery.height / 2, recoveryBottom: recovery.bottom, fieldTop: field.top, fieldWidth: group.getBoundingClientRect().width };
+            const layout = await page.locator('#kc-form-login').evaluate(form => {
+              const field = form.querySelector('#password')!.closest('.pf-v5-c-input-group')!.getBoundingClientRect();
+              const action = form.querySelector('#kc-login')!.getBoundingClientRect();
+              const recovery = document.querySelector('.wasalx-auth-links a')!.getBoundingClientRect();
+              const language = document.querySelector('.wasalx-language')!.getBoundingClientRect();
+              const mark = document.querySelector('.wasalx-mark')!.getBoundingClientRect();
+              const card = document.querySelector('main')!.getBoundingClientRect();
+              const middle = (box: DOMRect) => box.y + box.height / 2;
+              const rtl = document.documentElement.dir === 'rtl';
+              return {
+                actionGap: action.top - field.bottom, actionWidth: Math.abs(action.width - field.width),
+                recoveryBelow: recovery.top - action.bottom, sameRow: Math.abs(middle(recovery) - middle(language)),
+                recoveryEdge: rtl ? Math.abs(recovery.right - field.right) : Math.abs(recovery.left - field.left),
+                recoveryHeight: recovery.height,
+                markCentre: Math.abs(mark.x + mark.width / 2 - card.x - card.width / 2), markAbove: card.top - mark.bottom,
+                fieldWidth: field.width,
+              };
             });
-            expect(Math.abs(layout.labelY - layout.recoveryY)).toBeLessThanOrEqual(3);
-            expect(layout.recoveryBottom).toBeLessThanOrEqual(layout.fieldTop);
-            if (width < 576) {
-              expect(layout.fieldWidth).toBeGreaterThanOrEqual(width - 50);
-              const gutter = await page.locator('#kc-header-wrapper').evaluate(el => {
-                const brand = el.getBoundingClientRect(), form = document.querySelector('#kc-form-login')!.getBoundingClientRect();
-                return document.documentElement.dir === 'rtl' ? Math.abs(brand.right - form.right) : Math.abs(brand.left - form.left);
-              });
-              expect(gutter).toBeLessThanOrEqual(1);
-            }
+            // One action directly under the fields, recovery and language on one row below it, the logo centred above.
+            expect(layout.actionGap).toBeGreaterThan(0);
+            expect(layout.actionWidth).toBeLessThanOrEqual(1);
+            expect(layout.recoveryBelow).toBeGreaterThanOrEqual(0);
+            expect(layout.sameRow).toBeLessThanOrEqual(1);
+            expect(layout.recoveryEdge).toBeLessThanOrEqual(1);
+            expect(layout.recoveryHeight).toBeGreaterThanOrEqual(44);
+            expect(layout.markCentre).toBeLessThanOrEqual(1);
+            expect(layout.markAbove).toBeGreaterThanOrEqual(16);
+            if (width < 576) expect(layout.fieldWidth).toBeGreaterThanOrEqual(width - 50);
           }
           const cdp = await page.context().newCDPSession(page);
           await cdp.send('DOM.enable');
@@ -252,7 +270,8 @@ for (const locale of ['en', 'ar']) {
           expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
           await page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
           if (state === 'signin') {
-            for (const [name, menu] of [['appearance', appearanceMenu], ['language', languageMenu]] as const) {
+            {
+              const menu = appearanceMenu;
               await menu.locator('summary').click();
               const panel = menu.locator('.wasalx-preference-panel');
               await expect(panel).toBeVisible();
@@ -261,19 +280,19 @@ for (const locale of ['en', 'ar']) {
               expect(box!.x + box!.width).toBeLessThanOrEqual(width);
               expect(box!.y + box!.height).toBeLessThanOrEqual(900);
               await expect(menu.locator('button[aria-pressed="true"]')).toHaveCount(1);
-              if (name === 'appearance') await expect(menu.locator('button[aria-pressed="true"]')).toContainText(await appearance.locator(`option[value="${theme}"]`).textContent() || '');
+              await expect(menu.locator('button[aria-pressed="true"]')).toContainText(await appearance.locator(`option[value="${theme}"]`).textContent() || '');
               for (const button of await menu.getByRole('button').all()) {
                 expect((await readyBoundingBox(button))!.height).toBeGreaterThanOrEqual(44);
                 expect(await button.evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
               }
               expect((await (await axeOnReady(page)).options(labelInName).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
-              await page.screenshot({ path: info.outputPath(`${name}-${theme}-${width}.png`), fullPage: true });
+              await page.screenshot({ path: info.outputPath(`appearance-${theme}-${width}.png`), fullPage: true });
               await menu.locator('summary').press('Escape');
             }
           }
         }
       }
-      await verifyForcedColorIcons(page, [appearanceMenu, languageMenu], state);
+      await verifyForcedColorIcons(page, [appearanceMenu], state);
     }
     // Use each fixture identity once for a rejection so rate limiting does not mask the MFA check.
     const otpAt = (step: number) => {

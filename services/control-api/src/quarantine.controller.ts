@@ -16,6 +16,7 @@ import type { FastifyReply } from "fastify";
 import type { PoolClient } from "pg";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
+import { DELIVERY_ATTENTION_STATES_SQL } from "./delivery-presentation.js";
 import { Requires } from "./permission.guard.js";
 import { RuleTestService } from "./rule-test.service.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
@@ -63,7 +64,8 @@ export class QuarantineController{
       LEFT JOIN delivery_outbox d ON d.tenant_id=q.tenant_id AND d.id=q.delivery_id
       LEFT JOIN group_bindings b ON b.tenant_id=q.tenant_id AND b.id=q.group_binding_id
       LEFT JOIN whatsapp_groups g ON g.tenant_id=q.tenant_id
-        AND g.id=COALESCE(d.group_workspace_group_id,b.whatsapp_group_id)
+        -- Row-level security keeps COALESCE out of the index condition; CASE is allowed in it.
+        AND g.id=CASE WHEN d.group_workspace_group_id IS NOT NULL THEN d.group_workspace_group_id ELSE b.whatsapp_group_id END
       LEFT JOIN bot_conversations direct_conversation
         ON direct_conversation.tenant_id=d.tenant_id
        AND direct_conversation.id=d.bot_conversation_id
@@ -99,7 +101,7 @@ export class QuarantineController{
          count(*)::int AS open,
          count(*) FILTER (
            WHERE d.id IS NULL
-              OR d.state NOT IN ('FAILED_RETRYABLE','FAILED_TERMINAL','OUTCOME_UNKNOWN')
+              OR d.state NOT IN ${DELIVERY_ATTENTION_STATES_SQL}
          )::int AS attention
        FROM quarantine_records q
        LEFT JOIN delivery_outbox d

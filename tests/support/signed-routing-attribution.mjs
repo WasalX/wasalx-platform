@@ -194,7 +194,7 @@ export async function assertSignedRoutingAndAttribution(
                   })
                   .click();
                 await workspace
-                  .locator(".bot-assignment-list article")
+                  .locator(".bot-number-list li")
                   .filter({ hasText: before.connection_name })
                   .getByRole("button", {
                     name: copy("bot.assignments.attribution.configure"),

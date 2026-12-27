@@ -297,6 +297,7 @@ variable "tenant_provisioning" {
     redis_image                = string
     memcached_image            = string
     zammad_images              = map(string)
+    regions                    = list(string)
     provisioner_secret_name    = string
     provider_secret_name       = string
     external_secret_store_name = string
@@ -335,6 +336,13 @@ variable "tenant_provisioning" {
       for version in keys(var.tenant_provisioning.zammad_images) : length(version) <= 64 && can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$", version))
     ])
     error_message = "Every provisioning, dependency, and supported Zammad image must be digest-pinned."
+  }
+
+  validation {
+    condition = length(var.tenant_provisioning.regions) > 0 && length(distinct(var.tenant_provisioning.regions)) == length(var.tenant_provisioning.regions) && alltrue([
+      for region in var.tenant_provisioning.regions : can(regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", region))
+    ])
+    error_message = "List at least one workspace region, each once and DNS-label safe."
   }
 
   validation {

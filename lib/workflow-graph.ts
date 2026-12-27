@@ -1,4 +1,5 @@
 import {
+  botFlowEntryRoots,
   parseBotFlow,
   type BotFlowDefinition,
   type BotFlowNode,
@@ -42,14 +43,115 @@ export const emptyWorkflowPresentation = (): WorkflowPresentation => ({
   nodePositions: {},
 });
 
-// Columns leave room for an edge label between neighbours; odd columns drop a row so a
-// link that skips a step passes above the step it skips instead of under it.
-// shortcut: a fixed grid, not a graph layout; upgrade if large flows still overlap.
-export function workflowDefaultPosition(index: number): WorkflowNodePosition {
-  return {
-    x: (index % 4) * 400,
-    y: Math.floor(index / 4) * 380 + (index % 2) * 170,
+export const WORKFLOW_CARD = { width: 252, height: 80 } as const;
+const COLUMN = WORKFLOW_CARD.width + 24;
+const LABEL_ROW = 26;
+
+export type WorkflowOutlineEntry = {
+  /** Branches above this entry; a plain next step stays on the level of its parent. */
+  indent: number;
+  /** The path that leads here, or null for a step the conversation can start with. */
+  via: { source: string; transition: WorkflowTransition } | null;
+} & ({ kind: "step"; nodeId: string } | { kind: "link"; target: string });
+
+/** Each step sits under the shortest path to it, so a step that ends two branches is drawn once. */
+function workflowTree(definition: BotFlowDefinition) {
+  const nodes = new Map(definition.nodes.map((node) => [node.id, node]));
+  const parents = new Map<string, { source: string; handle: string } | null>();
+  const roots: string[] = [];
+  const visit = (root: string) => {
+    if (!nodes.has(root) || parents.has(root)) return;
+    roots.push(root);
+    parents.set(root, null);
+    const queue = [root];
+    while (queue.length) {
+      const source = queue.shift()!;
+      for (const { handle, target } of workflowTransitions(
+        nodes.get(source)!,
+      )) {
+        if (!nodes.has(target) || parents.has(target)) continue;
+        parents.set(target, { source, handle });
+        queue.push(target);
+      }
+    }
   };
+  botFlowEntryRoots(definition).forEach(visit);
+  // A step nothing leads to still needs a place, or it could not be fixed.
+  definition.nodes.forEach((node) => visit(node.id));
+  const children = (nodeId: string) =>
+    workflowTransitions(nodes.get(nodeId)!)
+      .filter(({ handle, target }) => {
+        const parent = parents.get(target);
+        return parent?.source === nodeId && parent.handle === handle;
+      })
+      .map(({ target }) => target);
+  return { nodes, parents, roots, children };
+}
+
+/** The flow as a list for reading order and small screens. */
+export function workflowOutline(
+  definition: BotFlowDefinition,
+): WorkflowOutlineEntry[] {
+  const { nodes, parents, roots } = workflowTree(definition);
+  const entries: WorkflowOutlineEntry[] = [];
+  const add = (
+    nodeId: string,
+    indent: number,
+    via: WorkflowOutlineEntry["via"],
+  ) => {
+    entries.push({ kind: "step", nodeId, indent, via });
+    const transitions = workflowTransitions(nodes.get(nodeId)!);
+    const inner = indent + (transitions.length > 1 ? 1 : 0);
+    for (const transition of transitions) {
+      const next = { source: nodeId, transition };
+      const parent = parents.get(transition.target);
+      if (parent?.source === nodeId && parent.handle === transition.handle)
+        add(transition.target, inner, next);
+      else
+        entries.push({
+          kind: "link",
+          target: transition.target,
+          indent: inner,
+          via: next,
+        });
+    }
+  };
+  roots.forEach((root) => add(root, 0, null));
+  return entries;
+}
+
+/** Top to bottom: a parent is centred over its branches, and rows leave room for the branch labels. */
+export function workflowLayout(
+  definition: BotFlowDefinition,
+): Record<string, WorkflowNodePosition> {
+  const { children, roots } = workflowTree(definition);
+  const labels = new Map<string, number>();
+  for (const node of definition.nodes)
+    for (const { kind, target } of workflowTransitions(node))
+      if (kind !== "next") labels.set(target, (labels.get(target) ?? 0) + 1);
+  const columns = new Map<string, { column: number; depth: number }>();
+  const labelRows: number[] = [];
+  let free = 0;
+  const place = (nodeId: string, depth: number): number => {
+    labelRows[depth] = Math.max(labelRows[depth] ?? 1, labels.get(nodeId) ?? 1);
+    const below = children(nodeId).map((child) => place(child, depth + 1));
+    const column = below.length ? (below[0]! + below.at(-1)!) / 2 : free++;
+    columns.set(nodeId, { column, depth });
+    return column;
+  };
+  roots.forEach((root) => place(root, 0));
+  const tops: number[] = [];
+  labelRows.forEach((rows, depth) => {
+    tops[depth] = depth
+      ? tops[depth - 1]! + WORKFLOW_CARD.height + 34 + rows * LABEL_ROW
+      : 0;
+  });
+  return Object.fromEntries(
+    [...columns].map(([id, { column, depth }]) => [
+      id,
+      { x: column * COLUMN, y: tops[depth]! },
+    ]),
+  );
 }
 
 // Saved positions are left-to-right; the right-to-left canvas mirrors them. Mirroring twice
@@ -334,6 +436,67 @@ export function reconnectWorkflowNode<T extends BotFlowNode>(
   if (handle === "next" && "next" in node)
     return { ...node, next: target } as T;
   throw new Error("Workflow output is invalid");
+}
+
+/** Puts a new step on one path, or before the first step when source is null. */
+export function insertWorkflowStep(
+  definition: BotFlowDefinition,
+  source: string | null,
+  handle: string,
+  step: BotFlowNode,
+): BotFlowDefinition {
+  if (source === null)
+    return {
+      ...definition,
+      start: step.id,
+      nodes: [step, ...definition.nodes],
+    };
+  return {
+    ...definition,
+    nodes: definition.nodes.flatMap((node) =>
+      node.id === source
+        ? [reconnectWorkflowNode(node, handle, step.id), step]
+        : [node],
+    ),
+  };
+}
+
+/** Takes a step out and joins the steps around it. Null when that would leave a path without an end. */
+export function removeWorkflowStep(
+  definition: BotFlowDefinition,
+  nodeId: string,
+): BotFlowDefinition | null {
+  const removed = definition.nodes.find((node) => node.id === nodeId);
+  if (!removed) return null;
+  let current = definition;
+  const targets = new Set(
+    workflowTransitions(removed).map(({ target }) => target),
+  );
+  if (!canRemoveWorkflowNode(definition, nodeId)) {
+    const next = targets.size === 1 ? [...targets][0]! : nodeId;
+    const nodes = definition.nodes.map((node) =>
+      node.id === nodeId
+        ? node
+        : workflowTransitions(node)
+            .filter(({ target }) => target === nodeId)
+            .reduce<BotFlowNode>(
+              (joined, { handle }) =>
+                reconnectWorkflowNode(joined, handle, next),
+              node,
+            ),
+    );
+    const loops = definition.nodes.some(
+      (node) =>
+        node.id === next &&
+        workflowTransitions(node).some(({ target }) => target === nodeId),
+    );
+    current = { ...definition, nodes };
+    if (loops || !canRemoveWorkflowNode(current, nodeId)) return null;
+  }
+  return {
+    ...current,
+    nodes: current.nodes.filter((node) => node.id !== nodeId),
+  };
 }
 
 /** Declarations are references even when an entry command is disabled. */

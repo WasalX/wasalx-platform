@@ -36,9 +36,9 @@ MISSING_BUNDLE = re.compile(
 )
 MISSING_PROVENANCE = re.compile(
     r"(?:[Ee]rror(?: during command execution)?: )?"
-    r"(?:no matching attestations:|"
+    r"(?:no matching attestations: ?|"
     r"none of the attestations matched the predicate type: slsaprovenance, "
-    r"found: https://sigstore\.dev/cosign/sign/v1)"
+    r"found: (?P<sign>https://sigstore\.dev/cosign/sign/v1)(?:,(?P=sign))*)"
 )
 ACTIONS_OIDC_STATUS = re.compile(
     r"\bidentity token request to provider github-actions failed with status ([1-5]\d{2})\b"
@@ -56,11 +56,11 @@ TERMINAL = re.compile(
     HTTP_STATUS + r"(?:400|401|403|404|405|409|422)\b"
     r"|\b(?:unauthorized|denied|forbidden|authentication required|invalid credentials|manifest unknown|"
     r"digest mismatch|checksum mismatch|signature verification failed|no matching signatures|"
-    r"no matching attestations|certificate identity mismatch|invalid provenance|x509|"
+    r"no matching attestations|none of the attestations matched the predicate type|"
+    r"certificate identity mismatch|invalid provenance|x509|"
     r"did not complete successfully: exit code)\b",
     re.IGNORECASE,
 )
-COSIGN_SIGN_PUSH = re.compile(r"\bPushing signature to:")
 COSIGN_SIGNING = re.compile(r"\bSigning artifact\b")
 GO_SIGQUIT_DUMP = b"SIGQUIT: quit\n"
 COSIGN_CLEANUP_RESERVE = 0.5
@@ -313,12 +313,10 @@ def run_with_live_stderr(command, *, stdout, timeout):
 
 def cosign_phase(action, output):
     text = (output or b"").decode("utf-8", errors="replace")
-    if action == "sign" and COSIGN_SIGN_PUSH.search(text):
-        return 'after "Pushing signature to:" (registry write)'
+    if action == "attach":
+        return "attaching signed bundle (registry write)"
     if COSIGN_SIGNING.search(text):
-        if action == "attest":
-            return "after Signing artifact (Sigstore or registry write; attest prints no push marker)"
-        return 'after "Signing artifact" (Fulcio, TSA or Rekor)'
+        return 'after "Signing artifact" (Fulcio, TSA, Rekor or local bundle output)'
     return 'before "Signing artifact" (Sigstore TUF setup, registry read, identity token or key setup)'
 
 
@@ -352,13 +350,19 @@ def wait_for_cosign_attempt(process, writer, quit_at, kill_at, deadline):
         return returncode, quit_offset, grace_used, kill_sent
 
 
-def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window, retry):
+def run_with_stack_dump(
+    command, *, timeout, grace, deadline, retry_window, retry, attempt_deadline=None
+):
     """Stream timestamped Cosign output and request Go stacks at the attempt deadline."""
     quit_offset = None
     kill_sent = False
     startup_cutoff = False
     work_deadline = deadline - COSIGN_CLEANUP_RESERVE
-    launch_deadline = work_deadline - timeout
+    # A second process in the same attempt inherits its absolute cutoff,
+    # including time spent draining the first process and starting this one.
+    launch_deadline = (
+        work_deadline - timeout if attempt_deadline is None else attempt_deadline
+    )
     notice_deadline = deadline - COSIGN_NOTICE_RESERVE
     relay_deadline = notice_deadline - COSIGN_NOTICE_RESERVE
     starting = "Cosign retry started.\n" if retry else ""
@@ -368,7 +372,8 @@ def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window, retr
             writer, captured, start_relay = resources.enter_context(
                 relayed_output(stamp=True, deadline=relay_deadline)
             )
-            if time.monotonic() > launch_deadline:
+            now = time.monotonic()
+            if now > launch_deadline or now == attempt_deadline:
                 if abandoned:
                     write_diagnostic(abandoned, deadline=notice_deadline)
                 raise subprocess.TimeoutExpired(command, timeout)
@@ -385,8 +390,9 @@ def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window, retr
                     "Cosign retry abandoned: startup failed.\n", deadline=notice_deadline
                 )
             raise
-        quit_at = time.monotonic() + timeout
-        if not exec_ready or quit_at > work_deadline:
+        now = time.monotonic()
+        quit_at = now + timeout if attempt_deadline is None else attempt_deadline
+        if not exec_ready or now > launch_deadline or quit_at > work_deadline:
             returncode, stopped = kill_and_reap_cosign(process, deadline)
             startup_cutoff = returncode is None or (stopped and returncode == -signal.SIGKILL)
             if not startup_cutoff and not exec_ready:
@@ -423,7 +429,7 @@ def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window, retr
         error.add_note("Cosign startup left too little time for a full attempt and cleanup.")
         raise error
     if returncode == 0:
-        return subprocess.CompletedProcess(command, 0, stderr=output)
+        return subprocess.CompletedProcess(command, 0, stderr=output), quit_at
     dump_at = output.find(GO_SIGQUIT_DUMP, quit_offset) if quit_offset is not None else -1
     # Go exits with status 2 after its dump, or the wait reports signal termination.
     dumped = (returncode == 2 and dump_at >= 0) or returncode == -signal.SIGQUIT
@@ -471,10 +477,14 @@ def registry_output(
             elif isinstance(error, OSError):
                 reason = f"process or output I/O failed (errno {error.errno})"
             else:
-                reason = "process cleanup or diagnostic output failed"
+                reason = "bundle output, process cleanup or diagnostic output failed"
+            phase = command[1]
+            if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+                if error.cmd[1] == "attach":
+                    phase += " bundle upload"
             try:
                 write_diagnostic(
-                    f"Cosign publication failed ({command[1]}): {reason}.\n",
+                    f"Cosign publication failed ({phase}): {reason}.\n",
                     deadline=deadline,
                 )
             except (OSError, RuntimeError):
@@ -497,16 +507,22 @@ def retry_registry_output(
     retry_actions_oidc=False,
     retry_go_proxy=False,
     stack_dump_grace=None,
+    cosign_bundle=None,
     report_failure=None,
 ):
     """Apply the per-attempt timeout and optional budget across attempts and backoff.
 
     With stack_dump_grace, the command is cosign: its merged output streams with
-    UTC timestamps, and a deadline names the last phase it reached.
+    UTC timestamps, and a deadline names the last phase it reached. With
+    cosign_bundle, creation and attachment share the same retry and attempt clock.
     """
     stack_dump = stack_dump_grace is not None
     if stack_dump and (timeout is None or budget is None):
         raise ValueError("A stack dump needs a per-attempt timeout and a command budget")
+    if cosign_bundle is not None:
+        if not stack_dump or command[:2] not in (("cosign", "sign"), ("cosign", "attest")):
+            raise ValueError("Bundle publication needs a supervised Cosign signing command")
+        command = (*command[:-1], "--bundle", str(cosign_bundle), command[-1])
     streamed = stream_stderr or stack_dump
     retry_minimum = timeout + COSIGN_CLEANUP_RESERVE if stack_dump else 0
     log_deadline = deadline - COSIGN_NOTICE_RESERVE if stack_dump else None
@@ -531,10 +547,28 @@ def retry_registry_output(
             stdout = subprocess.PIPE if capture_stdout else None
             if stack_dump:
                 retry_window = delays[attempt] + retry_minimum if attempt < len(delays) else 0
-                result = run_with_stack_dump(
+                if attempt and cosign_bundle is not None:
+                    # A failed signer may have left partial output.
+                    cosign_bundle.unlink(missing_ok=True)
+                result, quit_at = run_with_stack_dump(
                     command, timeout=timeout, grace=stack_dump_grace,
                     deadline=deadline, retry_window=retry_window, retry=attempt > 0,
                 )
+                if cosign_bundle is not None:
+                    if not cosign_bundle.stat().st_size:
+                        raise RuntimeError("Cosign produced an empty bundle")
+                    # Commit the transition before launching attach. Even a
+                    # startup timeout must retry only this same signed file.
+                    command = (
+                        "cosign", "attach", "attestation", "--attestation",
+                        str(cosign_bundle), command[-1],
+                    )
+                    cosign_bundle = None
+                    result, _ = run_with_stack_dump(
+                        command, timeout=timeout, grace=stack_dump_grace,
+                        deadline=deadline, retry_window=retry_window, retry=False,
+                        attempt_deadline=quit_at,
+                    )
             elif stream_stderr:
                 result = run_with_live_stderr(command, stdout=stdout, timeout=attempt_timeout)
             else:
@@ -581,13 +615,14 @@ def retry_registry_output(
                 )
             )
             missing_bundle = retry_missing_bundle and MISSING_BUNDLE.fullmatch(reason)
-            # After an upload, Cosign can see no candidates or only the image signature.
-            # A nonempty verification reason or any other diagnostic keeps its normal classification.
+            # A lost upload response can leave several referrers for the same
+            # signature. Cosign lists one predicate per verified referrer.
             missing_provenance = (
                 retry_missing_bundle
                 and command[:2] == ("cosign", "verify-attestation")
+                and command[-3:-1] == ("--type", "slsaprovenance")
                 and bool(stripped)
-                and all(MISSING_PROVENANCE.fullmatch(line.strip()) for line in stripped.splitlines())
+                and all(MISSING_PROVENANCE.fullmatch(line) for line in diagnostic.splitlines())
             )
             go_proxy = False
             failed_steps = (

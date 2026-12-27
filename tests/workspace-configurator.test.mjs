@@ -3,15 +3,37 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { loadConfiguratorConfig, ConfiguratorConfigError } from "../services/workspace-configurator/dist/config.js";
-import { createVerifiedBackup, createVerifiedTenantBackup } from "../services/workspace-configurator/dist/backup-runtime.js";
-import { S3BackupStore } from "../services/workspace-configurator/dist/s3-store.js";
-import { startupRequest } from "../services/workspace-configurator/dist/startup-request.js";
 import { assertSecretFree, safeError } from "../services/workspace-configurator/dist/safe-output.js";
-import { runConfigurator } from "../services/workspace-configurator/dist/runtime.js";
-import { ConfiguratorRuntimeError, ZammadAdminClient } from "../services/workspace-configurator/dist/zammad-client.js";
 import { validateBackupManifest } from "../scripts/dr/contracts.mjs";
+
+mock.timers.enable({ apis: ["setTimeout"] });
+const [
+  { createVerifiedBackup, createVerifiedTenantBackup },
+  { S3BackupStore },
+  { startupRequest },
+  { runConfigurator },
+  { ConfiguratorRuntimeError, ZammadAdminClient },
+] = await Promise.all([
+  import("../services/workspace-configurator/dist/backup-runtime.js"),
+  import("../services/workspace-configurator/dist/s3-store.js"),
+  import("../services/workspace-configurator/dist/startup-request.js"),
+  import("../services/workspace-configurator/dist/runtime.js"),
+  import("../services/workspace-configurator/dist/zammad-client.js"),
+]);
+mock.timers.reset();
+
+async function advanceTimersUntilSettled(promise, timers, stepMs, maxTicks = 20) {
+  let settled = false;
+  const tracked = promise.finally(() => { settled = true; });
+  tracked.catch(() => {});
+  for (let tick = 0; tick < maxTicks && !settled; tick += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (!settled) timers.tick(stepMs);
+  }
+  return tracked;
+}
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const compact = tenantId.replaceAll("-", "");
@@ -294,7 +316,9 @@ test("S3 adapter signs requests, requires live protection, and reads the exact o
   assert.equal((await store.protectionEvidence()).versioningState, "Enabled");
 });
 
-test("storage retries refused reads within a bound, never writes or TLS/HTTP failures", async () => {
+test("storage retries refused reads within a bound, never writes or TLS/HTTP failures", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
   const config = { endpoint: new URL("https://s3.example/"), region: "sa-riyadh-1", bucket: "wasalx-backups",
     accessKeyId: credential, secretAccessKey: credential, encryptionMode: "CLIENT_ENVELOPE", ageRecipient,
     lifecycleRuleId: "backup-retention", provider: "minio", prefix: "control-plane" };
@@ -307,11 +331,11 @@ test("storage retries refused reads within a bound, never writes or TLS/HTTP fai
     if (count === 1) throw refusal();
     return xml(key.includes("versioning") ? "<Status>Enabled</Status>" : "<ID>backup-retention</ID>");
   });
-  assert.equal((await recovering.protectionEvidence()).versioningState, "Enabled");
+  assert.equal((await advanceTimersUntilSettled(recovering.protectionEvidence(), mock.timers, 1_000)).versioningState, "Enabled");
   assert.deepEqual([...attempts.values()], [2, 2]);
   let refusedReads = 0;
   const unavailable = new S3BackupStore(config, 5000, async () => { refusedReads += 1; throw refusal(); });
-  await assert.rejects(unavailable.protectionEvidence(), { code: "STORAGE_UNAVAILABLE" });
+  await assert.rejects(advanceTimersUntilSettled(unavailable.protectionEvidence(), mock.timers, 1_000), { code: "STORAGE_UNAVAILABLE" });
   assert.ok(refusedReads >= 7 && refusedReads <= 8); // Two concurrent reads, at most four attempts each.
   for (const failure of [refusal, () => new TypeError("TLS", { cause: { code: "CERT_HAS_EXPIRED" } })]) {
     let calls = 0;
@@ -347,7 +371,9 @@ test("receipt guard permits only the verified disabled-login flag and rejects be
   assert.deepEqual(await readdir(outputDirectory), []);
 });
 
-test("Zammad startup reads recover without replaying configuration writes", async () => {
+test("Zammad startup reads recover without replaying configuration writes", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
   const config = { action: "defaults", tenantId, initialGroup: "Operations", retentionDays: 90, backupPolicy: "daily-encrypted" };
   for (const existing of [true, false, null]) {
     let reads = 0;
@@ -361,8 +387,8 @@ test("Zammad startup reads recover without replaying configuration writes", asyn
       writes.push(init.method);
       throw new TypeError("refused", { cause: { code: "ECONNREFUSED" } });
     });
-    if (existing === true) assert.equal((await client.configureDefaults(config)).status, "SUCCEEDED");
-    else await assert.rejects(client.configureDefaults(config), { code: "DEFAULTS_VERIFY_FAILED" });
+    if (existing === true) assert.equal((await advanceTimersUntilSettled(client.configureDefaults(config), mock.timers, 1_000)).status, "SUCCEEDED");
+    else await assert.rejects(advanceTimersUntilSettled(client.configureDefaults(config), mock.timers, 1_000), { code: "DEFAULTS_VERIFY_FAILED" });
     assert.deepEqual(writes, []);
     assert.equal(reads, 2);
   }

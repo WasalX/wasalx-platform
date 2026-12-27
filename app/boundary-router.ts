@@ -3,7 +3,12 @@
 // The boundary helpers that need the Next router. Storybook has no Next runtime, so no story may reach this module;
 // boundary-preferences.ts stays router-free for the components that stories render.
 import { usePathname, useRouter } from "next/navigation";
-import { createElement, startTransition, type HTMLAttributes } from "react";
+import {
+  createElement,
+  startTransition,
+  type AnchorHTMLAttributes,
+  type HTMLAttributes,
+} from "react";
 import {
   recoverySurface,
   useBoundaryPreferences,
@@ -39,4 +44,14 @@ export function BoundaryThemeScope({
     className: `theme-${surface === "public" ? "light" : theme} ${className}`,
     "data-boundary-recovery": "",
   });
+}
+
+const surfaceHome = { tenant: "/app", platform: "/platform", public: "/" };
+
+// The way out of a missing page: the home of the surface its path belongs to. A plain link, so nothing starts a sign-in early (#1498).
+export function BoundaryHomeLink(
+  props: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">,
+) {
+  const href = surfaceHome[recoverySurface(usePathname())];
+  return createElement("a", { ...props, href });
 }

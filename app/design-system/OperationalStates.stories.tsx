@@ -4,7 +4,7 @@ import { DataPanel, OperationalState, type DataRow } from "./primitives";
 const sparseRows: DataRow[] = [
   {
     reference: "ABC0001245",
-    destination: "Dammam operations",
+    destination: "Dammam support",
     state: "Working",
   },
 ];
@@ -12,26 +12,26 @@ const sparseRows: DataRow[] = [
 const denseRows: DataRow[] = [
   {
     reference: "ABC0001245",
-    destination: "Dammam operations",
+    destination: "Dammam support",
     state: "Working",
   },
   {
     reference: "ABC0001246",
-    destination: "Riyadh dispatch",
+    destination: "Riyadh support",
     state: "Retrying",
   },
   {
     reference: "ABC0001247",
-    destination: "Jeddah returns",
+    destination: "Jeddah support",
     state: "Action required",
   },
   {
     reference: "ABC0001248",
-    destination: "Dammam operations",
+    destination: "Dammam support",
     state: "Working",
   },
-  { reference: "ABC0001249", destination: "Riyadh dispatch", state: "Working" },
-  { reference: "ABC0001250", destination: "Jeddah returns", state: "Retrying" },
+  { reference: "ABC0001249", destination: "Riyadh support", state: "Working" },
+  { reference: "ABC0001250", destination: "Jeddah support", state: "Retrying" },
 ];
 
 function EmptyState() {
@@ -50,10 +50,10 @@ function PartialFailureState() {
   return (
     <OperationalState
       actionLabel="Retry failed records"
-      description="12 deliveries completed and 2 need another attempt. Completed work is preserved."
+      description="12 messages were sent and 2 need another attempt. Completed work is preserved."
       kind="partial"
       onAction={() => undefined}
-      title="Some deliveries need attention"
+      title="Some messages need attention"
     />
   );
 }
@@ -100,11 +100,11 @@ function OperationalStateMatrix() {
           title="Loading workspace"
         />
         <EmptyState />
-        <DataPanel rows={sparseRows} title="Sparse delivery queue" />
+        <DataPanel rows={sparseRows} title="Sparse message queue" />
         <DataPanel
           density="dense"
           rows={denseRows}
-          title="Dense delivery queue"
+          title="Dense message queue"
         />
         <PartialFailureState />
         <FatalErrorState />
@@ -140,11 +140,11 @@ export const Loading: Story = {};
 
 export const Empty: Story = { render: () => <EmptyState /> };
 export const Sparse: Story = {
-  render: () => <DataPanel rows={sparseRows} title="Sparse delivery queue" />,
+  render: () => <DataPanel rows={sparseRows} title="Sparse message queue" />,
 };
 export const Dense: Story = {
   render: () => (
-    <DataPanel density="dense" rows={denseRows} title="Dense delivery queue" />
+    <DataPanel density="dense" rows={denseRows} title="Dense message queue" />
   ),
 };
 export const PartialFailure: Story = { render: () => <PartialFailureState /> };

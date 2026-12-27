@@ -1,0 +1,667 @@
+/* Customers screen. Doubled classes win over the shared .routing-* rules in globals.css. */
+.view {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.view[hidden],
+.step.step[hidden] {
+  display: none;
+}
+
+.detail.detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-4);
+  overflow: visible;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--wx-space-4);
+}
+
+.pair.pair > section {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.head {
+  display: flex;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.head :is(h2, h3) {
+  min-inline-size: 0;
+  flex: 1;
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+  overflow-wrap: anywhere;
+}
+
+.head :global(.button) {
+  flex: none;
+}
+
+.note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.more {
+  align-self: start;
+  min-block-size: 1.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--wx-color-accent-strong);
+  padding: 0;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+}
+
+.search.search {
+  max-inline-size: 22rem;
+  background: var(--surface);
+}
+
+/* The bar above the list: what waits, and the one step that makes it live. */
+.publish {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-3);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-hue-violet-soft);
+  color: var(--wx-hue-violet-text);
+  padding: var(--wx-space-3) var(--wx-space-4);
+}
+
+.publish[data-state="RETIRED"] {
+  background: var(--wx-hue-gray-soft);
+  color: var(--wx-hue-gray-text);
+}
+
+.publish > svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  flex: none;
+}
+
+.publish > div {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.publish b {
+  font-weight: var(--wx-weight-semibold);
+}
+
+.publish small {
+  font-size: var(--wx-font-size-2);
+}
+
+.publish > span {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+}
+
+.publish button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wx-space-3);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-hue-amber-soft);
+  color: var(--wx-hue-amber-text);
+  padding: var(--wx-space-3) var(--wx-space-4);
+  font-size: var(--wx-font-size-3);
+}
+
+.warning > div {
+  min-inline-size: 0;
+}
+
+.warning b {
+  font-weight: var(--wx-weight-semibold);
+}
+
+.warning :is(ul, p) {
+  margin: var(--wx-space-1) 0 0;
+}
+
+.warning ul {
+  padding-inline-start: var(--wx-space-4);
+}
+
+/* Customer list */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-3);
+}
+
+.table.table {
+  margin: 0;
+}
+
+.table.table thead th {
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  padding-block: var(--wx-space-2);
+}
+
+.table.table :is(th, td) {
+  vertical-align: middle;
+}
+
+.table.table tbody tr:last-child > * {
+  border-block-end: 0;
+}
+
+.table.table small {
+  display: block;
+  margin-block-start: var(--wx-space-1);
+  font-size: var(--wx-font-size-2);
+}
+
+.table.table code {
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.table.table tbody tr {
+  position: relative;
+}
+
+.table.table tbody tr:has(.customer button):hover {
+  background: var(--surface-2);
+}
+
+.customer {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.customer.customer :is(b, button) {
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* "Everyone else" sits in the same column as the round customer avatars. */
+.customer > span:first-child {
+  border-radius: 50%;
+}
+
+.customer > svg {
+  display: none;
+}
+
+[dir="rtl"] .customer > svg {
+  transform: scaleX(-1);
+}
+
+/* The name's hit area is the whole row. */
+.customer button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.matches.matches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.matches li {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.matches bdi {
+  white-space: normal;
+}
+
+.matches .more {
+  position: relative;
+  z-index: 1;
+}
+
+/* Sources */
+.sources {
+  min-inline-size: 0;
+}
+
+.sources .copied {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.sources :global(a.button) {
+  text-decoration: none;
+}
+
+.sourceError.sourceError {
+  background: var(--wx-hue-coral-soft);
+}
+
+.sourceList.sourceList > li {
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-4);
+}
+
+.sourceList.sourceList header {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.sourceList.sourceList header > span:first-child {
+  display: grid;
+}
+
+.sourceList.sourceList header > span:nth-child(2) {
+  flex: 1 1 8rem;
+  gap: 0;
+}
+
+.sourceList.sourceList header b {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.sourceList.sourceList :is(small, dt, dd, p) {
+  font-size: var(--wx-font-size-2);
+}
+
+.sourceList.sourceList dt {
+  margin: 0;
+}
+
+.sourceList.sourceList details {
+  border: 0;
+  padding: var(--wx-space-2) 0 0;
+}
+
+.sourceList.sourceList dd {
+  overflow-wrap: anywhere;
+}
+
+/* Try a customer */
+.test {
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-4);
+}
+
+.test.test > div:nth-child(2) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* History */
+.history.history > h2 {
+  margin: 0;
+  padding: var(--wx-space-4);
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.history.history > div {
+  max-block-size: 22rem;
+  overflow: auto;
+}
+
+.history.history .note {
+  padding: 0 var(--wx-space-4) var(--wx-space-4);
+}
+
+/* Editor */
+.editor {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.editorHead {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-3);
+}
+
+.editorHead h2 {
+  margin: 0;
+  font-size: var(--wx-font-size-5);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.editor .field {
+  display: flex;
+  max-inline-size: 30rem;
+  flex-direction: column;
+  gap: var(--wx-space-2);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.steps {
+  margin-block-end: calc(-1 * var(--wx-space-2));
+}
+
+.step,
+.plain {
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.step.step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-3);
+}
+
+.plain > legend {
+  margin-block-end: var(--wx-space-3);
+  padding: 0;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.plain > * + p,
+.plain > p + div {
+  margin-block-start: var(--wx-space-2);
+}
+
+.plain details,
+.sourceFields details,
+.customerFields details {
+  border: 0;
+  padding: var(--wx-space-2) 0 0;
+}
+
+.customers {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: 0;
+  list-style: none;
+}
+
+.customers > li + li {
+  border-block-start: 1px solid var(--border);
+}
+
+.customerToggle {
+  display: flex;
+  inline-size: 100%;
+  min-block-size: 3.75rem;
+  align-items: center;
+  gap: var(--wx-space-3);
+  border: 0;
+  border-radius: var(--wx-radius-panel);
+  background: transparent;
+  color: var(--text);
+  padding: var(--wx-space-2) var(--wx-space-4);
+  text-align: start;
+}
+
+.customerToggle:hover {
+  background: var(--surface-2);
+}
+
+.customerToggle > b {
+  min-inline-size: 0;
+  flex: 1;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.customerToggle > svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  flex: none;
+  color: var(--muted);
+  transition: transform var(--wx-duration-fast);
+}
+
+.customerToggle[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+
+.customerFields,
+.sourceFields {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.customerFields {
+  padding: var(--wx-space-2) var(--wx-space-4) var(--wx-space-4);
+}
+
+.matchers.matchers > legend {
+  margin-block-end: var(--wx-space-2);
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+}
+
+.conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-2);
+}
+
+.conflicts > section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2) var(--wx-space-3);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-hue-amber-soft);
+  color: var(--wx-hue-amber-text);
+  padding: var(--wx-space-3) var(--wx-space-4);
+}
+
+.conflicts svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  flex: none;
+}
+
+.conflicts p {
+  min-inline-size: 12rem;
+  flex: 1;
+  margin: 0;
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.conflicts span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+}
+
+.conflicts :global(.button) {
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.raw.raw {
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-3) var(--wx-space-4);
+}
+
+.raw textarea {
+  inline-size: 100%;
+  min-block-size: 20rem;
+  margin-block: var(--wx-space-2);
+  font-family: var(--wx-font-mono);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+}
+
+.editorBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-3) var(--wx-space-4);
+}
+
+.editorBar > p {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+/* Connected systems, shown with the channels */
+.services header {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.services header > span:nth-child(2) {
+  flex: 1 1 8rem;
+}
+
+@media (width <= 980px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .test.test > div:nth-child(2) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (width <= 760px) {
+  .test.test > div:nth-child(2) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .search.search {
+    max-inline-size: none;
+  }
+
+  /* For people who can open a customer, a row is the name and the team; the rest is one tap away. */
+  .table.table[data-compact] tbody tr {
+    grid-template: "client" "route" / minmax(0, 1fr);
+    row-gap: 0;
+    padding-inline: 0;
+  }
+
+  .table.table[data-compact] tbody tr > td:nth-child(even) {
+    display: none;
+  }
+
+  .table.table[data-compact] tbody tr > td:nth-child(3) {
+    display: flex;
+    align-items: center;
+  }
+
+  .table.table[data-compact] tbody td > small {
+    margin-block: 0;
+    margin-inline-start: var(--wx-space-2);
+  }
+
+  /* Lines the team up with the name, past the avatar. */
+  .table.table[data-compact] tbody tr > td:nth-child(3)::before {
+    inline-size: calc(2.375rem + var(--wx-space-3));
+    flex: none;
+    margin: 0;
+    content: "";
+  }
+
+  .customer.customer button {
+    margin-block: calc(-1 * var(--wx-space-2));
+    flex: 1;
+  }
+
+  .customer > svg {
+    display: block;
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    flex: none;
+    color: var(--muted);
+  }
+
+  .publish {
+    flex-wrap: wrap;
+  }
+
+  .publish > div {
+    flex-basis: 60%;
+  }
+
+  .publish > span {
+    flex: 1 1 100%;
+  }
+
+  .publish > span > :global(.button) {
+    flex: 1;
+  }
+
+  .more {
+    min-block-size: var(--wx-control-height-touch);
+  }
+
+  .editorBar > :global(.button) {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .customerToggle > svg {
+    transition: none;
+  }
+}

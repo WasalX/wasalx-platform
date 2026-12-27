@@ -48,6 +48,7 @@ function Workspace({
         ) : null}
         {mounted ? (
           <InboxWorkspace
+            onSearch={() => undefined}
             mode={mode}
             selectedGroup={group}
             selectedMessage={message}
@@ -62,7 +63,6 @@ function Workspace({
               setTicket(number);
               setMode("tickets");
             }}
-            selectMode={setMode}
             mutationHeaders={headers}
             canWrite={canWrite}
             scope="storybook:group-ui:access-v1"
