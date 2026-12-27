@@ -147,6 +147,7 @@
 .supportList :is(time,small) { font-size: var(--wx-font-size-3); }
 .supportList time { color: var(--wx-color-text-muted); }
 .supportOpen { border: 0; background: transparent; color: var(--wx-color-text); padding: 0; font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); text-align: start; overflow-wrap: anywhere; }
+.supportOpen[aria-busy="true"] { display: inline-flex; align-items: center; gap: var(--wx-space-1); }
 /* The name opens the request; its hit area is the whole row, below the row's own action. */
 .supportOpen::after { content: ""; position: absolute; inset: 0; }
 .supportOpen:hover { color: var(--wx-color-accent-strong); }

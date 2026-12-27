@@ -2422,7 +2422,6 @@ export const englishTenantMessages = {
   "tenant.group.configuration.messages.previewMessage": "Your request is ready.",
   "tenant.group.configuration.messages.maxIdentifiers": "Most references in one message",
   "tenant.group.configuration.messages.mediaBody": "Files from this group are added to its cases.",
-  "tenant.group.configuration.messages.mediaLabel": "Accept files",
   "tenant.group.configuration.messages.mediaTitle": "Accept files",
   "tenant.group.configuration.messages.retentionDays": "Keep case messages for (days)",
   "tenant.group.configuration.noRuleSets":

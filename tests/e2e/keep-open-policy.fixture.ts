@@ -3,6 +3,8 @@ import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { botEditor } from "./bot-editor.fixture";
 import { captureViewport } from "./viewport-capture";
+import { expectAxeClean } from "../helpers/axe";
+import { expectNameStartsWithLabel } from "./label-in-name";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
 import { arabicBotsMessages } from "../../lib/i18n/messages/ar/bots.ts";
@@ -193,7 +195,14 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   await expect(edge).toHaveAccessibleDescription(t("bot.canvas.edgeKeyboardHelp"));
   await edge.focus();
   await expect(edge).toBeFocused();
-  const canvasNode = canvas.getByRole("button", { name: [t("bot.canvas.edit", { name: entryLabels[0]! }), t("bot.entry.point")].join(" · "), exact: true });
+  // WCAG 2.5.3 (#1508): the node's name starts with its step title, then the
+  // rest of its visible text, then the action.
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const separator = t("bot.canvas.textSeparator");
+  const canvasNode = canvas.getByRole("button", { name: new RegExp(`^${escape(entryLabels[0]! + separator)}`, "u") });
+  await expect(canvasNode).toHaveCount(1);
+  await expectNameStartsWithLabel(canvasNode, entryLabels[0]!);
+  await expect(canvasNode).toHaveAccessibleName(new RegExp(`${escape(separator + t("bot.entry.point") + t("bot.canvas.edit", { content: "" }))}$`, "u"));
   await expect(canvasNode).toHaveAccessibleDescription(t("bot.canvas.nodeKeyboardHelp"));
   await expect(canvasNode).toHaveAttribute("aria-roledescription", t("bot.canvas.nodeRole"));
   await pressWhenReady(canvasNode, "Enter");
@@ -215,6 +224,8 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   }
   await canvasNode.press("Escape");
   await expect(canvasNode).not.toHaveClass(/selected/u);
+  // Audits the editor with its workflow canvas, Label in Name included (#1508).
+  await expectAxeClean(page);
   }
   await bot.openStep(entryTargets[0]!);
   const nextOptions = await editor.locator(`#bot-node-${entryTargets[0]} select[id$="-next"] option`).evaluateAll(items => items.map(item => ({ value: item.getAttribute("value"), label: item.textContent?.trim() })));

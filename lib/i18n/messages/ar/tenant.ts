@@ -2310,7 +2310,6 @@ export const arabicTenantMessages = {
   "tenant.group.configuration.messages.previewMessage": "طلبك جاهز.",
   "tenant.group.configuration.messages.maxIdentifiers": "الحد الأقصى للمراجع في رسالة واحدة",
   "tenant.group.configuration.messages.mediaBody": "تُضاف ملفات هذه المجموعة إلى حالاتها.",
-  "tenant.group.configuration.messages.mediaLabel": "قبول الملفات",
   "tenant.group.configuration.messages.mediaTitle": "قبول الملفات",
   "tenant.group.configuration.messages.retentionDays": "الاحتفاظ برسائل الحالات (أيام)",
   "tenant.group.configuration.noRuleSets":

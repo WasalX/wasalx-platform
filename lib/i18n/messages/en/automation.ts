@@ -411,7 +411,8 @@ export const englishAutomationMessages = {
     "The bot does not return on its own. Main menu: {menu}. Customer can close: {resolution}.",
   "bot.comparison.setting.keepOpenPolicy": "Open cases",
   "bot.editor.title": "Bot draft",
-  "bot.canvas.edit": "Edit {name} step",
+  "bot.canvas.edit": "{content}, edit step",
+  "bot.canvas.textSeparator": ", ",
   "bot.canvas.edge": "From {from} to {to}: {transition}",
   "bot.canvas.edgeRole": "link between steps",
   "bot.canvas.nodeKeyboardHelp":

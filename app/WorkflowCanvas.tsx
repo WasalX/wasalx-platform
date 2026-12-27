@@ -91,6 +91,9 @@ const AddBetweenContext = createContext<
   (source: string | null, handle: string) => void
 >(() => {});
 
+// axe's label-in-name check reads the node's texts as one string, trimming
+// each element's text, and needs it inside the node's name (#1508). The spaces
+// between the elements keep their words apart; flex layout does not render them.
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<StepNode>) {
   return (
     <div
@@ -101,14 +104,14 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<StepNode>) {
       <Handle position={Position.Top} type="target" />
       <IconTile hue={data.hue} icon={data.icon} />
       <span className={styles.cardText}>
-        <b>{data.title}</b>
+        <b>{data.title}</b>{" "}
         <small>
           <bdi>{data.problem ?? data.description}</bdi>
         </small>
-      </span>
+      </span>{" "}
       {data.entryLabel ? (
         <small className={styles.cardMark}>{data.entryLabel}</small>
-      ) : null}
+      ) : null}{" "}
       {data.overlay ? (
         <small
           className={`workflow-node-overlay status status-${overlayTone(data.overlay.state)} ${styles.cardOverlay}`}
@@ -143,8 +146,7 @@ const TriggerCard = memo(function TriggerCard({
     <div className={styles.card} data-open={data.open || undefined}>
       <IconTile hue="coral" icon="chat" />
       <span className={styles.cardText}>
-        <b>{data.title}</b>
-        <small>{data.description}</small>
+        <b>{data.title}</b> <small>{data.description}</small>
       </span>
       <Handle
         id="start"
@@ -259,6 +261,18 @@ export function WorkflowCanvas({
       const overlay = overlayState
         ? { state: overlayState, label: overlayLabel(overlayState, t) }
         : undefined;
+      const title = stepLabel(node.id);
+      const description = describeNode(node);
+      const problem = problems[node.id];
+      // WCAG 2.5.3 Label in Name (#1508): the name starts with the step title,
+      // carries the rest of its visible text in reading order, and ends with
+      // the action, so speech input and axe find what the node shows.
+      const visibleText = [
+        title,
+        problem ?? description,
+        entryLabel,
+        overlay?.label,
+      ];
       return {
         id: node.id,
         type: "workflow",
@@ -266,7 +280,7 @@ export function WorkflowCanvas({
         ...WORKFLOW_CARD,
         data: {
           ...STEP_LOOK[node.type],
-          description: describeNode(node),
+          description,
           entryLabel,
           open: node.id === openNodeId,
           outputs: workflowTransitions(node).map((transition) => ({
@@ -274,18 +288,15 @@ export function WorkflowCanvas({
             label: transition.label ?? t(`bot.canvas.${transition.kind}`),
           })),
           overlay,
-          problem: problems[node.id],
+          problem,
           rtl: direction === "rtl",
-          title: stepLabel(node.id),
+          title,
         },
-        ariaLabel: [
-          t("bot.canvas.edit", { name: stepLabel(node.id) }),
-          entryLabel,
-          overlay?.label,
-          problems[node.id],
-        ]
-          .filter(Boolean)
-          .join(" · "),
+        ariaLabel: t("bot.canvas.edit", {
+          content: visibleText
+            .filter(Boolean)
+            .join(t("bot.canvas.textSeparator")),
+        }),
         ariaRole: "button",
         domAttributes: { "aria-roledescription": t("bot.canvas.nodeRole") },
       };
@@ -307,7 +318,11 @@ export function WorkflowCanvas({
           description: t("bots.trigger.detail"),
           open: triggerOpen,
         },
-        ariaLabel: `${t("bots.trigger.title")} · ${t("bot.editor.settings")}`,
+        ariaLabel: [
+          t("bots.trigger.title"),
+          t("bots.trigger.detail"),
+          t("bot.editor.settings"),
+        ].join(t("bot.canvas.textSeparator")),
         ariaRole: "button",
         draggable: false,
         connectable: false,

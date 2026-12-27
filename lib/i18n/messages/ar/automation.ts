@@ -397,7 +397,8 @@ export const arabicAutomationMessages = {
     "لا يعود البوت تلقائيًا. القائمة الرئيسية: {menu}. إغلاق العميل للحالة: {resolution}.",
   "bot.comparison.setting.keepOpenPolicy": "الحالات المفتوحة",
   "bot.editor.title": "مسودة البوت",
-  "bot.canvas.edit": "تعديل خطوة {name}",
+  "bot.canvas.edit": "{content}، تعديل الخطوة",
+  "bot.canvas.textSeparator": " - ",
   "bot.canvas.edge": "من {from} إلى {to}: {transition}",
   "bot.canvas.edgeRole": "رابط بين خطوتين",
   "bot.canvas.nodeKeyboardHelp":

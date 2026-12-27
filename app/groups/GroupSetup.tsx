@@ -1378,9 +1378,6 @@ export function GroupConfigurationDrawer({
                       <label
                         className="group-config-check group-config-wide"
                         htmlFor="group-media"
-                        aria-label={t(
-                          "tenant.group.configuration.messages.mediaLabel",
-                        )}
                       >
                         <input
                           id="group-media"

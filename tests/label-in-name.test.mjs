@@ -175,9 +175,10 @@ async function labelledControls() {
 test("every statically known control name starts with its visible label in English and Arabic", async () => {
   const controls = await labelledControls();
   const checkedKeys = new Set(controls.map((control) => control.labelKey));
-  // A number's card names it at run time, so its messages carry the visible label first themselves.
+  // A number's card and a support request name themselves at run time, so their messages carry the visible label first.
   for (const messages of Object.values(catalogs)) {
     assert.match(messages["tenant.connections.viewNamed"], /^\{name\}/u);
+    assert.match(messages["platform.support.inspectLabel"], /^\{tenant\}/u);
     for (const action of ["finish", "reconnect"])
       assert.ok(
         messages[`channels.action.${action}Named`].startsWith(
@@ -264,6 +265,75 @@ test("a counted place's name starts with its visible label and count in every pl
       }
     }
   }
+});
+
+// axe compares names and visible text after removing ASCII and General
+// Punctuation marks, but not the Arabic comma, so the canvas node joins its
+// visible texts only with spaces and such marks (#1508).
+const axeStrippedPunctuation =
+  /^[\s\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&\xa3\xa2\xa5\xa7\u20ac()*+,\-./:;<=>?@[\]^_`{|}~\xb1]+$/u;
+
+test("the workflow canvas node name starts with its step title and keeps its visible text in order", async () => {
+  const canvas = await readFile(
+    new URL("app/WorkflowCanvas.tsx", root),
+    "utf8",
+  );
+  assert.match(
+    canvas,
+    /const visibleText = \[\s*title,\s*problem \?\? description,\s*entryLabel,\s*overlay\?\.label,\s*\];/u,
+  );
+  assert.match(
+    canvas,
+    /ariaLabel: t\("bot\.canvas\.edit", \{\s*content: visibleText\s*\.filter\(Boolean\)\s*\.join\(t\("bot\.canvas\.textSeparator"\)\),\s*\}\),/u,
+  );
+  assert.match(
+    canvas,
+    /ariaLabel: \[\s*t\("bots\.trigger\.title"\),\s*t\("bots\.trigger\.detail"\),\s*t\("bot\.editor\.settings"\),\s*\]\.join\(t\("bot\.canvas\.textSeparator"\)\),/u,
+  );
+  for (const [locale, messages] of Object.entries(catalogs)) {
+    const separator = messages["bot.canvas.textSeparator"];
+    assert.match(
+      separator,
+      axeStrippedPunctuation,
+      `${locale} separator "${separator}" must be spaces or punctuation axe ignores`,
+    );
+    assert.ok(
+      messages["bot.canvas.edit"].startsWith("{content}"),
+      `${locale} canvas node name must start with the node's visible text`,
+    );
+  }
+});
+
+test("no label element carries an aria-label, which does not name its control", async () => {
+  const offenders = [];
+  for (const path of await sourceFiles("app/")) {
+    const source = await readFile(new URL(path, root), "utf8");
+    const file = ts.createSourceFile(
+      path,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    const visit = (node) => {
+      const opening = ts.isJsxElement(node)
+        ? node.openingElement
+        : ts.isJsxSelfClosingElement(node)
+          ? node
+          : undefined;
+      if (
+        opening?.tagName.getText(file) === "label" &&
+        attribute(opening, "aria-label")
+      ) {
+        const line =
+          file.getLineAndCharacterOfPosition(opening.getStart(file)).line + 1;
+        offenders.push(`${path}:${line}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  assert.deepEqual(offenders, []);
 });
 
 test("the Channels name uses the plural form the count needs", async () => {
