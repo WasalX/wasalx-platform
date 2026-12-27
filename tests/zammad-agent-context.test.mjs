@@ -1606,6 +1606,45 @@ test('held quoted command blocks native delivery retry before update audit or wo
   assert.equal(mutations,0);assert.equal(wakes,0);assert.equal(queries.some(q=>q.sql.includes('INSERT INTO audit_events')),false);
 });
 
+test("service auth keeps membership and replay admission in one transaction", async () => {
+  const request = { method: "POST", url: "/internal/v1/zammad/test", rawBody: Buffer.from('{"ok":true}'), headers: {} };
+  request.bodySha256 = createHash("sha256").update(request.rawBody).digest("hex");
+  const transactions = [];
+  const consumed = new Set();
+  const database = {
+    rows: async (_tenant, sql) => {
+      assert.match(sql, /FROM zammad_instances/u);
+      return [{ id: instanceA, tenant_id: tenantA, service_secret_reference: referenceA }];
+    },
+    withTenant: async (tenant, operation) => {
+      assert.equal(tenant, tenantA);
+      const queries = [];
+      transactions.push(queries);
+      return operation({ query: async (sql, values = []) => {
+        queries.push(sql);
+        if (sql.includes("native_membership_projections")) return { rows: [{ allowed: true, revision: 4, role: "agent" }] };
+        if (sql.includes("zammad_service_assertion_jtis")) {
+          if (consumed.has(values[2])) return { rows: [] };
+          consumed.add(values[2]);
+          return { rows: [{ jti: values[2] }] };
+        }
+        throw new Error(`Unexpected auth query: ${sql}`);
+      } });
+    },
+  };
+  const auth = new ServiceAuthService(database, { resolveSigningSecret: async () => secretA });
+  const authorization = `Bearer ${await serviceToken({ scope: "zammad:test", claims: {
+    zammad_user_id: "17", zammad_membership_revision: 4,
+    http_method: request.method, http_target: request.url, http_body_sha256: request.bodySha256,
+  } })}`;
+  await auth.verify(authorization, "zammad:test", request);
+  assert.equal(transactions.length, 1);
+  assert.equal(transactions[0].length, 2);
+  assert.match(transactions[0][0], /native_membership_projections/u);
+  assert.match(transactions[0][1], /zammad_service_assertion_jtis/u);
+  await assert.rejects(() => auth.verify(authorization, "zammad:test", request), UnauthorizedException);
+});
+
 function groupAdmissionPrerequisite(sql){
   if(sql.includes("SELECT g.id FROM whatsapp_groups g"))return{rows:[{id:"12000000-0000-4000-8000-000000000001"}]};
   if(sql.includes("SELECT id,idempotency_key FROM delivery_outbox")||sql.includes("pg_advisory_xact_lock")||sql.includes("FROM native_membership_projections p")

@@ -1,7 +1,7 @@
 import { Controller, Get, Header, Req } from "@nestjs/common";
 import {
   PRODUCT_FEATURES,
-  productFeatureEnabled,
+  productFeatureDefault,
   type ProductFeature,
 } from "@wasalx/core/product-features";
 import { DatabaseService } from "./database.service.js";
@@ -20,12 +20,15 @@ export class FeaturesController {
     return this.database.withTenant(
       request.principal.tenantId,
       async (client) => {
-        const features: Record<string, boolean> = {};
-        for (const key of PRODUCT_FEATURES.keys())
-          features[key] = await productFeatureEnabled(
-            client,
-            key as ProductFeature,
-          );
+        const keys = [...PRODUCT_FEATURES.keys()] as ProductFeature[];
+        const result = await client.query<{ key: string; enabled: boolean }>(
+          `SELECT feature.key,app.feature_enabled(feature.key,feature.fallback) AS enabled
+             FROM unnest($1::text[],$2::boolean[]) AS feature(key,fallback)`,
+          [keys, keys.map((key) => productFeatureDefault(key))],
+        );
+        const features: Record<string, boolean> = Object.fromEntries(
+          result.rows.map((row) => [row.key, row.enabled === true]),
+        );
         return { features };
       },
     );

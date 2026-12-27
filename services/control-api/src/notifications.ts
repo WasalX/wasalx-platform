@@ -225,15 +225,35 @@ export class NotificationDispatchService
     recipients: Recipient[],
   ) {
     if (recipients.length === 0) return;
-    const alerts = (
-      await client.query<{ id: string; user_id: string }>(
-        `INSERT INTO notifications (tenant_id,user_id,kind,dedupe_key,params,in_app)
-         SELECT $1,person.user_id,$2,$3,$4::jsonb,person.in_app
-           FROM unnest($5::uuid[],$6::boolean[]) AS person(user_id,in_app)
-         ON CONFLICT (tenant_id,user_id,kind,dedupe_key) WHERE resolved_at IS NULL
-         DO UPDATE SET params=EXCLUDED.params,in_app=EXCLUDED.in_app,raised_at=now(),read_at=NULL,
-           occurrences=CASE WHEN notifications.read_at IS NULL THEN notifications.occurrences+1 ELSE 1 END
-         RETURNING id,user_id`,
+    const emailRecipients = recipients
+      .filter((recipient) => recipient.email)
+      .map(({ userId }) => userId);
+    // Two minutes let a short outage end without an email. A problem that keeps
+    // coming back sends one email an hour at most, however often it is resolved.
+    await client.query<{ id: string; user_id: string }>(
+        `WITH alerts AS (
+           INSERT INTO notifications (tenant_id,user_id,kind,dedupe_key,params,in_app)
+           SELECT $1,person.user_id,$2,$3,$4::jsonb,person.in_app
+             FROM unnest($5::uuid[],$6::boolean[]) AS person(user_id,in_app)
+           ON CONFLICT (tenant_id,user_id,kind,dedupe_key) WHERE resolved_at IS NULL
+           DO UPDATE SET params=EXCLUDED.params,in_app=EXCLUDED.in_app,raised_at=now(),read_at=NULL,
+             occurrences=CASE WHEN notifications.read_at IS NULL THEN notifications.occurrences+1 ELSE 1 END
+           RETURNING id,tenant_id,user_id
+         ), email_jobs AS (
+           INSERT INTO notification_emails (tenant_id,notification_id,available_at)
+           SELECT alert.tenant_id,alert.id,greatest(now()+interval '2 minutes',(
+                    SELECT max(email.created_at)+interval '1 hour'
+                      FROM notification_emails email
+                      JOIN notifications earlier
+                        ON earlier.tenant_id=email.tenant_id AND earlier.id=email.notification_id
+                     WHERE earlier.tenant_id=alert.tenant_id AND earlier.user_id=alert.user_id
+                       AND earlier.kind=$2 AND earlier.dedupe_key=$3
+                       AND email.state<>'CANCELLED'))
+             FROM alerts alert
+            WHERE alert.user_id=ANY($7::uuid[])
+           ON CONFLICT DO NOTHING
+         )
+         SELECT id,user_id FROM alerts`,
         [
           tenantId,
           event.kind,
@@ -241,35 +261,8 @@ export class NotificationDispatchService
           JSON.stringify(event.params),
           recipients.map((recipient) => recipient.userId),
           recipients.map((recipient) => recipient.inApp),
+          emailRecipients,
         ],
-      )
-    ).rows;
-    const wantsEmail = new Set(
-      recipients
-        .filter((recipient) => recipient.email)
-        .map(({ userId }) => userId),
-    );
-    // Two minutes let a short outage end without an email. A problem that keeps
-    // coming back sends one email an hour at most, however often it is resolved.
-    await client.query(
-      `INSERT INTO notification_emails (tenant_id,notification_id,available_at)
-       SELECT alert.tenant_id,alert.id,greatest(now()+interval '2 minutes',(
-                SELECT max(email.created_at)+interval '1 hour'
-                  FROM notification_emails email
-                  JOIN notifications earlier
-                    ON earlier.tenant_id=email.tenant_id AND earlier.id=email.notification_id
-                 WHERE earlier.tenant_id=alert.tenant_id AND earlier.user_id=alert.user_id
-                   AND earlier.kind=alert.kind AND earlier.dedupe_key=alert.dedupe_key
-                   AND email.state<>'CANCELLED'))
-         FROM notifications alert
-        WHERE alert.tenant_id=$1 AND alert.id=ANY($2::uuid[])
-       ON CONFLICT DO NOTHING`,
-      [
-        tenantId,
-        alerts
-          .filter((alert) => wantsEmail.has(alert.user_id))
-          .map((alert) => alert.id),
-      ],
-    );
+      );
   }
 }

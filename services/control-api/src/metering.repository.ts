@@ -38,23 +38,41 @@ export class MeteringRepository implements OnModuleDestroy {
     const client = await this.requiredPool().connect();
     try {
       await client.query("BEGIN");
+      const response = await client.query<{ result: unknown }>(
+        `WITH RECURSIVE observations AS (
+           SELECT input.position,input.event_id,input.meter,input.quantity,
+                  input.period_start,input.period_end,input.resource_id
+             FROM unnest($4::text[],$5::text[],$6::numeric[],$7::timestamptz[],$8::timestamptz[],$9::text[])
+                  WITH ORDINALITY AS input(event_id,meter,quantity,period_start,period_end,resource_id,position)
+         ), processed AS (
+           SELECT observation.position,
+                  app.ingest_usage_meter_event($1,$2,$3,observation.event_id,observation.meter,
+                    observation.quantity,observation.period_start,observation.period_end,observation.resource_id) AS result
+             FROM observations observation
+            WHERE observation.position=1
+           UNION ALL
+           SELECT next_observation.position,
+                  app.ingest_usage_meter_event($1,$2,$3,next_observation.event_id,next_observation.meter,
+                    next_observation.quantity,next_observation.period_start,next_observation.period_end,next_observation.resource_id) AS result
+             FROM processed previous
+             JOIN observations next_observation ON next_observation.position=previous.position+1
+         )
+         SELECT result FROM processed ORDER BY position`,
+        [
+          principal.tenantId,
+          principal.source,
+          principal.subject,
+          observations.map((observation) => observation.eventId),
+          observations.map((observation) => observation.meter),
+          observations.map((observation) => observation.quantity),
+          observations.map((observation) => observation.periodStart),
+          observations.map((observation) => observation.periodEnd),
+          observations.map((observation) => observation.resourceId ?? null),
+        ],
+      );
       const results: Array<Record<string, unknown>> = [];
-      for (const observation of observations) {
-        const response = await client.query<{ result: unknown }>(
-          "SELECT app.ingest_usage_meter_event($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",
-          [
-            principal.tenantId,
-            principal.source,
-            principal.subject,
-            observation.eventId,
-            observation.meter,
-            observation.quantity,
-            observation.periodStart,
-            observation.periodEnd,
-            observation.resourceId ?? null,
-          ],
-        );
-        const value = response.rows[0]?.result;
+      for (const row of response.rows) {
+        const value = row.result;
         if (!value || typeof value !== "object" || Array.isArray(value)) {
           throw new Error("Metering ingestion returned no result");
         }
