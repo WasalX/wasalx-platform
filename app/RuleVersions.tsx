@@ -6,6 +6,7 @@ import { ruleSetFamily, type RuleSetVersion } from "../lib/rule-editing";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { formatNumber } from "../lib/i18n/format.ts";
+import { pluralCategory } from "../lib/i18n/translate.ts";
 import {
   operatorFailureMessage,
   operatorLocalFailure,
@@ -451,14 +452,13 @@ export function RuleGovernanceDialog({
                       <bdi>{item.name}</bdi>
                     </b>
                     <small>
-                      <bdi>
-                        {formatNumber(
-                          Array.isArray(item.rules) ? item.rules.length : 0,
-                          locale,
-                        )}
-                      </bdi>{" "}
-                      {t("tenant.rules.rulesCountLabel")} ·{" "}
-                      {t("tenant.rules.revision")}{" "}
+                      {t(
+                        `tenant.rules.ruleCount.${pluralCategory(locale, item.rules?.length ?? 0)}`,
+                        {
+                          count: formatNumber(item.rules?.length ?? 0, locale),
+                        },
+                      )}{" "}
+                      · {t("tenant.rules.revision")}{" "}
                       <bdi>{formatNumber(item.revision, locale)}</bdi>
                     </small>
                   </span>
