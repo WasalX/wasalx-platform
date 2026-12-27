@@ -104,6 +104,19 @@ test("files read as text select their reader and not the reader of an importer",
     assert.deepEqual(selected(files, changed), expected, changed);
 });
 
+test("a test that follows imports itself depends on everything below its entry", () => {
+  const files = {
+    ...workspace,
+    "app/leaf.ts": "export const leaf = 1;",
+    "app/page.tsx": 'import "./leaf.ts";',
+    "tests/crawl.test.mjs": String.raw`import { readFileSync } from "node:fs";
+const queue = ["app/page.tsx"];
+for (const file of queue)
+  for (const [, next] of readFileSync(file, "utf8").matchAll(/\bfrom\s*["']([^"']+)["']/gu)) queue.push(next);`,
+  };
+  assert.deepEqual(selected(files, "app/leaf.ts"), ["crawl"]);
+});
+
 test("tests with loads that the graph cannot see always run", () => {
   const always = {
     evaluated: "eval(source);",
@@ -112,6 +125,7 @@ test("tests with loads that the graph cannot see always run", () => {
     composed: "await import(`../lib/${name}.ts`);",
     required: "require(path);",
     resolved: "import.meta.resolve(name);",
+    bundled: "await server.ssrLoadModule(`/app/${name}.tsx`);",
     missing: 'import "../lib/generated.ts";',
     subpath: 'import "#private";',
     package: 'import "@wasalx/core/unknown";',

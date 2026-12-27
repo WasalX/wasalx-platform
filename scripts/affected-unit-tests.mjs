@@ -37,11 +37,12 @@ const namesOnly = new Set([
 
 // The graph cannot see what these load.
 const indirectLoader =
-  /\bnew\s+Function\b|\bFunction\s*\(|(?<![.\w"'\x60-])eval\s*\(|\b(?:globalThis|window)\.eval\b|\(\s*0\s*,\s*eval\s*\)|\b(?:_load|_resolveFilename|dlopen|getBuiltinModule|mainModule|runMain)\b|\brequire(?:\.resolve)?\s*\(\s*(?!["')])|\bimport\.meta\.resolve\s*\(\s*(?!["')])/u;
+  /\bnew\s+Function\b|\bFunction\s*\(|(?<![.\w"'\x60-])eval\s*\(|\b(?:globalThis|window)\.eval\b|\(\s*0\s*,\s*eval\s*\)|\b(?:_load|_resolveFilename|dlopen|getBuiltinModule|mainModule|runMain)\b|\brequire(?:\.resolve)?\s*\(\s*(?!["')])|\b(?:import\.meta\.resolve|ssrLoadModule)\s*\(\s*(?!["')])/u;
 // A plain search rules out most files before the pattern runs.
 const loaderNames = [
   ...["Function", "eval", "_load", "_resolveFilename", "dlopen"],
   ...["getBuiltinModule", "mainModule", "runMain", "require", "meta.resolve"],
+  "ssrLoadModule",
 ];
 const moduleSpecifier =
   /\b(?:from|import|require(?:\.resolve)?|import\.meta\.resolve)\s*\(?\s*(["'])([^"'\n]+)\1/gu;
@@ -72,10 +73,13 @@ const programCall =
   /(?<![.\w])(?:exec|execFile|fork|spawn)(?:Sync)?\s*(?:\((?!\s*["']git["'])|[),;:}\]])/u;
 const execution =
   /\b(?:from|import|require)\s*\(?\s*["'](?:(?:node:)?(?:cluster|module|vm|worker_threads)|@vitejs\/[^"']*|esbuild|rolldown|vinext|vite)["']/u;
+// A file that parses imports can follow them from each path that it names.
+const importCrawl =
+  /\b(?:moduleSpecifier|preProcessFile|importedFiles)\b|(?:\b|\\b)(?:from|import)\\[sb(]/u;
 const fileAccess =
   /\b(?:from|import|require)\s*\(?\s*["'](?:node:)?fs(?:\/promises)?["']/u;
 const programFolder =
-  /^[./]*(?:scripts|services|packages|tools|infra)\/(?!.*\bmigrations\/$)/u;
+  /^[./]*(?:app|lib|scripts|services|packages|tools|infra)\/(?!.*\bmigrations\/$)/u;
 // A compared name or a data key is not a path.
 const bareName =
   /(?<!(?:[=!]=|\.(?:fetch|get|has)\()\s*)(["'\x60])([\w.-]+)\1/gu;
@@ -246,7 +250,8 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
       sources.add(target);
   };
   const refer = (file, contents) => {
-    const executes = scriptFile.test(file) || runsPrograms(contents);
+    const programs = scriptFile.test(file) || runsPrograms(contents);
+    const follows = programs || importCrawl.test(contents);
     const folders = folderAccess.test(contents);
     const complete = new Set();
     const open = new Set();
@@ -269,7 +274,7 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
       // The value can name a program that nothing else names.
       const extension = /^\$\{[^}]*\}(\.\w+)/u.exec(rest)?.[1];
       if (
-        executes &&
+        programs &&
         programFolder.test(token) &&
         (!extension || moduleFile.test(extension) || scriptFile.test(extension))
       )
@@ -288,8 +293,7 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
           if (folder && !folders && !token.includes("/", 1)) continue;
           addEdge(readers, target, file);
           // Only a test runner runs a test file. Other files read it as text.
-          if (executes && !folder && !testModule.test(target))
-            run(file, target);
+          if (follows && !folder && !testModule.test(target)) run(file, target);
         }
   };
 
