@@ -1,19 +1,33 @@
 import { botEditor } from "./bot-editor.fixture";
 import { openBot } from "./bot-navigation.fixture";
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { captureViewport } from "./viewport-capture";
 import type { DepartmentDefaultPolicy, NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../../packages/core/src/native-routing-contract.ts";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
 import type { BotFlowDefinition } from "../../packages/core/src/bot-flow.ts";
 
+async function expectFocusOn(page: Page, target: Locator) {
+  await expect(target).toBeFocused();
+  await expect(target).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body && document.activeElement !== document.documentElement)).toBe(true);
+}
+
 /** Provider-contract fixture only. The installed owner Chrome and native workspace are never used. */
-export async function nativeRoutingSyncJourney(page: Page, testInfo: TestInfo, locale: "en" | "ar", role: string) {
+export async function nativeRoutingSyncJourney(
+  page: Page,
+  testInfo: TestInfo,
+  locale: "en" | "ar",
+  role: string,
+  expectFailure: (page: Page, path: string, status: number) => void,
+) {
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicAutomationMessages : englishAutomationMessages;
   const t = (key: string) => messages[key]!;
   const canWrite = ["tenant_owner", "tenant_admin"].includes(role);
   const writes: NativeRoutingSyncCommand[] = [];
   let holdRead: { started: () => void; release: Promise<void> } | null = null;
+  let failNextRead = false;
   let status: NativeRoutingSyncStatus = {
     state: "SYNCED", desiredRevision: 1, appliedRevision: 1, desiredSha256: "a".repeat(64), observedSha256: "a".repeat(64),
     lastCheckedAt: "2026-10-16T10:00:00Z", errorCode: null, safeRetry: false, departmentDefaults: [],
@@ -49,6 +63,11 @@ export async function nativeRoutingSyncJourney(page: Page, testInfo: TestInfo, l
         expect(status.safeRetry).toBe(true);
         status = { ...status, state: "APPLYING", safeRetry: false };
       }
+    } else if (failNextRead) {
+      failNextRead = false;
+      expectFailure(page, "/api/zammad/routing-sync", 503);
+      await route.fulfill({ status: 503, json: { error: "PRIVATE_TEST_SENTINEL" } });
+      return;
     }
     await route.fulfill({ json: status });
   });
@@ -87,8 +106,14 @@ export async function nativeRoutingSyncJourney(page: Page, testInfo: TestInfo, l
   }
   status = { ...status, state: "FAILED", safeRetry: true };
   await refresh.click();
+  const editButton = panel.getByRole("button", { name: t("nativeRouting.defaults.edit"), exact: true });
+  const panelHeading = panel.getByRole("heading", { level: 2, name: t("nativeRouting.title"), exact: true });
+  const editorHeading = panel.getByRole("heading", { level: 3, name: t("nativeRouting.defaults.title"), exact: true });
+  const cancelButton = panel.getByRole("button", { name: t("automation.common.cancel"), exact: true });
+  const saveButton = panel.getByRole("button", { name: t("nativeRouting.defaults.save"), exact: true });
   if (!canWrite) {
-    await expect(panel.getByRole("button", { name: t("nativeRouting.defaults.edit"), exact: true })).toHaveCount(0);
+    await expect(editButton).toHaveCount(0);
+    await expect(editorHeading).toHaveCount(0);
     await expect(panel.getByRole("button", { name: t("nativeRouting.check"), exact: true })).toHaveCount(0);
     await expect(panel.getByRole("button", { name: t("nativeRouting.retry"), exact: true })).toHaveCount(0);
     expect(writes).toEqual([]);
@@ -100,14 +125,25 @@ export async function nativeRoutingSyncJourney(page: Page, testInfo: TestInfo, l
   await panel.getByRole("button", { name: t("nativeRouting.check"), exact: true }).click();
   await expect(panel.getByText(t("nativeRouting.state.SYNCED"), { exact: true })).toBeVisible();
 
-  const edit = () => panel.getByRole("button", { name: t("nativeRouting.defaults.edit"), exact: true }).click();
+  const edit = async (alreadyFocused = false) => {
+    await pressWhenReady(editButton, "Enter", { alreadyFocused });
+    await expectFocusOn(page, editorHeading);
+  };
+  const cancel = async () => {
+    await pressWhenReady(cancelButton, "Enter");
+    await expectFocusOn(page, editButton);
+  };
   const save = async () => {
-    await panel.getByRole("button", { name: t("nativeRouting.defaults.save"), exact: true }).click();
-    await expect(panel.getByRole("button", { name: t("nativeRouting.defaults.edit"), exact: true })).toBeVisible();
+    await pressWhenReady(saveButton, "Enter");
+    await expect(editButton).toBeVisible();
     await expect(panel.getByText(t("nativeRouting.state.PENDING"), { exact: true })).toBeVisible();
     await expect(panel.getByText(t("nativeRouting.state.SYNCED"), { exact: true })).toHaveCount(0);
+    await expectFocusOn(page, editButton);
   };
+  // Issue 1531: opening, cancelling and saving by keyboard never drops focus to document.body.
   await edit();
+  await cancel();
+  await edit(true);
   await expect(panel.getByText(t("nativeRouting.defaults.empty"), { exact: true })).toBeVisible();
   await panel.getByRole("button", { name: t("nativeRouting.defaults.add"), exact: true }).click();
   await expect(panel.getByRole("combobox", { name: t("nativeRouting.defaults.queue"), exact: true })).toHaveValue("");
@@ -138,15 +174,15 @@ export async function nativeRoutingSyncJourney(page: Page, testInfo: TestInfo, l
   status = { ...status, desiredRevision: status.desiredRevision + 1 };
   await refresh.click();
   await expect(panel.getByText(t("nativeRouting.defaults.stale"), { exact: true })).toBeVisible();
-  await expect(panel.getByRole("button", { name: t("nativeRouting.defaults.save"), exact: true })).toBeDisabled();
-  await panel.getByRole("button", { name: t("automation.common.cancel"), exact: true }).click();
-  await edit();
+  await expect(saveButton).toBeDisabled();
+  await cancel();
+  await edit(true);
   await panel.getByRole("combobox", { name: t("nativeRouting.defaults.owner"), exact: true }).selectOption("8");
   await save();
-  await edit();
+  await edit(true);
   await panel.getByLabel(t("nativeRouting.defaults.enabled"), { exact: true }).uncheck();
   await save();
-  await edit();
+  await edit(true);
   await panel.getByRole("button", { name: t("nativeRouting.defaults.remove"), exact: true }).click();
   await save();
   const policies = writes.filter((write): write is Extract<NativeRoutingSyncCommand, { action: "SAVE_DEFAULTS" }> => write.action === "SAVE_DEFAULTS").map(write => write.departmentDefaults);
@@ -155,6 +191,15 @@ export async function nativeRoutingSyncJourney(page: Page, testInfo: TestInfo, l
     [{ id: savedId, zammadGroupId: "5", zammadOwnerId: "8", enabled: true }],
     [{ id: savedId, zammadGroupId: "5", zammadOwnerId: "8", enabled: false }], [],
   ] satisfies DepartmentDefaultPolicy[][]);
+  // A save whose readback fails hides the edit button, so focus moves to the panel heading.
+  await edit(true);
+  failNextRead = true;
+  await pressWhenReady(saveButton, "Enter");
+  await expect(panel.locator('[role="status"] b')).toHaveText(t("nativeRouting.unavailable"));
+  await expect(editButton).toHaveCount(0);
+  await expect(panel.getByText("PRIVATE_TEST_SENTINEL")).toHaveCount(0);
+  await expectFocusOn(page, panelHeading);
+  expect(failNextRead).toBe(false);
   await page.goto("/app?view=automation");
   await page.getByRole("tab", { name: t("bot.tabs.assignments"), exact: true }).click();
   await expect(panel).toBeVisible();

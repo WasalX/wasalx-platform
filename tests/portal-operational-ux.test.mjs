@@ -1107,6 +1107,15 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   assert.match(skeletons, /aria-labelledby=\{titleId\}>/u);
   assert.doesNotMatch(await read("app/NativeRoutingSync.tsx"), /aria-busy/u, "NativeRoutingSync announces via role=status without wrapping it in aria-busy");
   assert.match(skeletons, /<div role="status">\s*<b>\{t\(displayState \? `nativeRouting\.state/u);
+  // Queue defaults inline editor preserves WCAG 2.4.3 focus on open, cancel, and save (#1531).
+  const nativeRoutingSource = await read("app/NativeRoutingSync.tsx");
+  assert.match(nativeRoutingSource, /<h2 id=\{titleId\} ref=\{heading\} tabIndex=\{-1\}>/u);
+  assert.match(nativeRoutingSource, /<h3 ref=\{editorHeading\} tabIndex=\{-1\}>/u);
+  assert.match(nativeRoutingSource, /ref=\{editButton\}/u);
+  assert.match(nativeRoutingSource, /if \(editorOpen\) editorHeading\.current\?\.focus\(\);/u);
+  assert.match(nativeRoutingSource, /\(editButton\.current \?\? heading\.current\)\?\.focus\(\);/u);
+  assert.match(nativeRoutingSource, /if \(input\.action === "SAVE_DEFAULTS"\) closeEditor\(\);/u);
+  assert.match(nativeRoutingSource, /onClick=\{closeEditor\}>\{t\("automation\.common\.cancel"\)\}/u);
   // Release simulations wait for the busy container, never a busy live region (#338).
   for (const simulation of ["simulation-remaining-quality", "simulation-shared-readonly", "simulation-routing-quality"]) {
     const script = await read(`scripts/release/${simulation}.mjs`);
