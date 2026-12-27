@@ -11,6 +11,7 @@ import { waitForTenantView } from "./tenant-view-ready";
 
 const returnsConnectionId = "12000000-0000-4000-8000-000000000002";
 const unknownConnectionId = "12000000-0000-4000-8000-0000000014a5";
+const customerCareBotId = "81000000-0000-4000-8000-000000000001";
 
 export function registerDialogFocusJourneys(
   locale: Locale,
@@ -32,6 +33,136 @@ export function registerDialogFocusJourneys(
           document.activeElement !== document.documentElement,
       ),
     ).toBe(true);
+  }
+
+  // #1517. Links select a view, bot or tab. Opening a draft is a separate action.
+  for (const editor of [
+    {
+      name: "routing",
+      view: "routing",
+      url: "/app?view=routing",
+      open: t("routing.versions.new"),
+      panelSelector: "form.routing-editor",
+      fallbackSelector: ".bot-version-list",
+      title: t("routing.editor.title"),
+      field: t("routing.editor.versionName"),
+      close: t("automation.common.cancel"),
+      discard: t("routing.editor.discard"),
+    },
+    {
+      name: "bot flow",
+      view: "automation",
+      url: `/app?view=automation&bot=${customerCareBotId}&tab=versions`,
+      open: t("bot.flow.clone"),
+      panelSelector: "form.bot-flow-editor",
+      fallbackSelector: ".bot-versions",
+      title: t("bot.editor.title"),
+      field: t("bot.editor.name"),
+      close: t("bot.editor.close"),
+      discard: t("bot.editor.discard"),
+    },
+    {
+      name: "ticket workflow",
+      view: "automation",
+      url: "/app?view=automation&tab=ticket-events",
+      ticket: true,
+      open: t("eventRules.new"),
+      choice: t("eventRules.event.reference_received"),
+      panelSelector: "[data-event-rule-draft]",
+      title: t("eventRules.new"),
+      field: t("eventRules.name"),
+      close: t("automation.common.cancel"),
+      discard: t("bot.editor.discard"),
+    },
+  ]) {
+    test(`${editor.name} editor returns focus after a link, reload and keyboard open`, async ({
+      page,
+    }) => {
+      if (editor.ticket) {
+        await page.route("**/api/bot-flows/ticket-events", (route) =>
+          route.fulfill({ json: { bindings: [], groups: [], members: [] } }),
+        );
+      }
+      await page.goto(editor.url);
+      const workspace = await waitForTenantView(page, editor.view);
+      const trigger = workspace.getByRole("button", {
+        name: editor.open,
+        exact: true,
+      });
+      const choice = editor.choice
+        ? workspace
+            .getByRole("group", { name: editor.open, exact: true })
+            .getByRole("button", { name: editor.choice, exact: true })
+        : null;
+      const heading = page.getByRole("heading", {
+        name: editor.title,
+        exact: true,
+      });
+      const panel = workspace.locator(editor.panelSelector);
+      const fallback = editor.fallbackSelector
+        ? workspace
+            .locator(editor.fallbackSelector)
+            .getByRole("button", { pressed: true })
+        : workspace.getByRole("heading", { level: 1 });
+
+      for (const reload of [false, true]) {
+        if (reload) {
+          await page.reload();
+          await waitForTenantView(page, editor.view);
+        }
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(trigger).toBeVisible();
+        await expect(trigger).toBeEnabled();
+        if (choice) {
+          await trigger.click();
+          await expect(choice).toBeVisible();
+        }
+        // Dispatch without a pointer focus transfer to exercise the missing origin.
+        await page.evaluate(() => {
+          if (document.activeElement instanceof HTMLElement)
+            document.activeElement.blur();
+        });
+        await expect(page.locator("body")).toBeFocused();
+        await (choice ?? trigger).dispatchEvent("click");
+        await expect(heading).toBeFocused();
+        if (reload) await page.keyboard.press("Escape");
+        else
+          await panel
+            .getByRole("button", { name: editor.close, exact: true })
+            .click();
+        await expect(heading).toHaveCount(0);
+        await expectFocusOn(page, fallback);
+        await expect(fallback).toBeInViewport();
+      }
+
+      await pressWhenReady(trigger, "Enter");
+      if (choice) {
+        await expect(choice).toBeVisible();
+        await pressWhenReady(choice, "Enter");
+      }
+      await expect(heading).toBeFocused();
+      const field = panel.getByRole("textbox", {
+        name: editor.field,
+        exact: true,
+      });
+      await field.fill("Synthetic draft");
+      await page.keyboard.press("Escape");
+      const confirmation = page.getByRole(
+        editor.ticket ? "alertdialog" : "dialog",
+      );
+      await expect(confirmation).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(confirmation).toHaveCount(0);
+      await expect(field).toHaveValue("Synthetic draft");
+      await expectFocusOn(page, field);
+      await page.keyboard.press("Escape");
+      await confirmation
+        .getByRole("button", { name: editor.discard, exact: true })
+        .click();
+      await expect(heading).toHaveCount(0);
+      await expectFocusOn(page, trigger);
+      await expect(trigger).toBeInViewport();
+    });
   }
 
   async function openConnectionLink(page: Page, id: string, reload = false) {

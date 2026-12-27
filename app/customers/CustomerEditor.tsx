@@ -17,7 +17,7 @@ import { Card, hueFor, Segmented, Tag } from "../design-system/kit";
 import { EditorField, EditorForm } from "../EditorForm";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
-import { ModalDialog } from "../ModalDialog";
+import { ModalDialog, useEditorEscape } from "../ModalDialog";
 import { CustomerAvatar, RoutingQueueWarnings } from "./CustomerList";
 import {
   groupLabel,
@@ -101,6 +101,7 @@ export function RoutingDraftEditor({
 }) {
   const { locale, t } = useI18n();
   const [step, setStep] = useState<Step>("customers");
+  const form = useRef<HTMLFormElement>(null);
   const canonicalRaw = useMemo(() => JSON.stringify(value, null, 2), [value]);
   const [rawDraft, setRawDraft] = useState(() => {
     const text = JSON.stringify(value, null, 2);
@@ -110,6 +111,8 @@ export function RoutingDraftEditor({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const dirty =
     canonicalRaw !== rawDraft.initial || rawDraft.text !== rawDraft.base;
+  const requestClose = () => (dirty ? setConfirmDiscard(true) : cancel());
+  useEditorEscape(form, requestClose, { disabled: busy });
   const updateValue = (next: ClientRoutingDefinition) => {
     const nextRaw = JSON.stringify(next, null, 2);
     setRawDraft((current) =>
@@ -186,6 +189,7 @@ export function RoutingDraftEditor({
   ];
   return (
     <EditorForm
+      ref={form}
       className={`routing-editor ${styles.editor}`}
       data-unsaved={dirty || undefined}
       onRevealInvalid={revealInvalid}
@@ -310,7 +314,7 @@ export function RoutingDraftEditor({
         <button
           type="button"
           className="button secondary"
-          onClick={() => (dirty ? setConfirmDiscard(true) : cancel())}
+          onClick={requestClose}
         >
           {t("automation.common.cancel")}
         </button>

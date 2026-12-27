@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type SetStateAction,
@@ -35,7 +36,7 @@ import {
 } from "../../EditorForm";
 import { useI18n } from "../../I18nProvider";
 import { MarketingIcon } from "../../MarketingIcon";
-import { ModalDialog } from "../../ModalDialog";
+import { ModalDialog, useEditorEscape } from "../../ModalDialog";
 import {
   formatTime,
   isolate,
@@ -146,8 +147,16 @@ export function FlowEditor({
   const [direction, setDirection] = useState<EditingDirection>("auto");
   const [savedSnapshot, setSavedSnapshot] = useState("");
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const serializedValue = serializeWorkflowDraftRecovery(value, presentation);
   const dirty = serializedValue !== initialSnapshot;
+  const requestClose = () => (dirty ? setConfirmDiscard(true) : cancel());
+  useEditorEscape(formRef, requestClose, {
+    disabled: saving,
+    // The graph uses Escape to clear its selection.
+    ignore: (target) =>
+      target instanceof Element && Boolean(target.closest(".workflow-graph")),
+  });
   const problems = useMemo(() => stepProblems(value), [value]);
   let parsed: BotFlowDefinition | null = null;
   let error = "";
@@ -437,6 +446,7 @@ export function FlowEditor({
   };
   return (
     <EditorForm
+      ref={formRef}
       className={`panel bot-flow-editor ${styles.editor}`}
       onSubmit={(event) => {
         // The list of problems says what to fix; the first one opens.
@@ -455,7 +465,7 @@ export function FlowEditor({
           className={styles.back}
           icon="chevronstart"
           label={t("bot.editor.close")}
-          onClick={() => (dirty ? setConfirmDiscard(true) : cancel())}
+          onClick={requestClose}
         />
         <span className={styles.headTile}>
           <IconTile hue="violet" icon="bot" />
