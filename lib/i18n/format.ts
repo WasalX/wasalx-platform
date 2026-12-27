@@ -2,6 +2,89 @@ import { languageTag, type Locale } from "./locales.ts";
 
 export type DateValue = Date | number | string;
 
+/** Formatters kept per type. Zones and currencies come from tenants, so the number of keys has to be bounded. */
+export const FORMATTER_CACHE_LIMIT = 128;
+
+type FormatterOptions = Readonly<
+  Record<string, string | number | boolean | undefined>
+>;
+
+// Equal options give one key whatever their order. The type and length keep a value from passing for another
+// option, so an invalid zone still throws instead of finding a cached formatter.
+function optionsKey(options: FormatterOptions) {
+  const names = Object.keys(options);
+  if (names.length > 1) names.sort();
+  let key = "";
+  for (const name of names) {
+    const value = options[name];
+    if (value === undefined) continue;
+    const text = String(value);
+    key += `|${name}:${typeof value}:${text.length}:${text}`;
+  }
+  return key;
+}
+
+/**
+ * Building an Intl formatter costs far more than using one. Formatters hold no state between calls, so equal
+ * locales and options share one. The oldest leaves first when the cache is full.
+ */
+function cached<Formatter>(
+  formatters: Map<string, Formatter>,
+  key: string,
+  create: () => Formatter,
+) {
+  let formatter = formatters.get(key);
+  if (formatter === undefined) {
+    formatter = create();
+    if (formatters.size >= FORMATTER_CACHE_LIMIT)
+      formatters.delete(formatters.keys().next().value!);
+    formatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+const numberFormatters = new Map<string, Intl.NumberFormat>();
+const listFormatters = new Map<string, Intl.ListFormat>();
+const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+
+const defaultDateTime = { dateStyle: "medium", timeStyle: "short" } as const;
+const defaultDateTimeKey = optionsKey(defaultDateTime);
+
+function dateTimeFormatter(
+  tag: string,
+  options: Intl.DateTimeFormatOptions,
+  timeZone: string,
+) {
+  const key =
+    options === defaultDateTime
+      ? defaultDateTimeKey
+      : optionsKey(options as FormatterOptions);
+  return cached(
+    dateTimeFormatters,
+    `${tag}|${timeZone.length}:${timeZone}${key}`,
+    () => new Intl.DateTimeFormat(tag, { ...options, timeZone }),
+  );
+}
+
+function numberFormatter(locale: Locale, options?: Intl.NumberFormatOptions) {
+  const tag = languageTag(locale);
+  return cached(
+    numberFormatters,
+    options ? tag + optionsKey(options as FormatterOptions) : tag,
+    () => new Intl.NumberFormat(tag, options),
+  );
+}
+
+function relativeTimeFormatter(locale: Locale) {
+  const tag = languageTag(locale);
+  return cached(
+    relativeTimeFormatters,
+    tag,
+    () => new Intl.RelativeTimeFormat(tag, { numeric: "auto" }),
+  );
+}
+
 function dateValue(value: DateValue) {
   const result = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(result.getTime()))
@@ -23,27 +106,28 @@ export function formatDateTime(
   options?: Intl.DateTimeFormatOptions,
 ) {
   const date = dateValue(value);
-  const selectedOptions = options ?? {
-    dateStyle: "medium",
-    timeStyle: "short",
-  };
-  const timeZone = selectedOptions.timeZone ?? displayTimeZone;
+  const selectedOptions = options ?? defaultDateTime;
+  const timeZone = options?.timeZone ?? displayTimeZone;
   // Render nothing rather than a time in a zone that is not the user's.
   if (timeZone === null) return "";
-  return new Intl.DateTimeFormat(languageTag(locale), {
-    ...selectedOptions,
-    timeZone,
-  }).format(date);
+  const tag = languageTag(locale);
+  // The runtime's own zone can change while the page is open, so a formatter that follows it is not kept.
+  return (
+    timeZone === undefined
+      ? new Intl.DateTimeFormat(tag, selectedOptions)
+      : dateTimeFormatter(tag, selectedOptions, timeZone)
+  ).format(date);
 }
 
 /** The name of a zone in the page language, such as "Saudi Arabia Time". */
 export function formatTimeZone(timeZone: string, locale: Locale) {
   try {
     return (
-      new Intl.DateTimeFormat(languageTag(locale), {
+      dateTimeFormatter(
+        languageTag(locale),
+        { timeZoneName: "shortGeneric" },
         timeZone,
-        timeZoneName: "shortGeneric",
-      })
+      )
         .formatToParts(0)
         .find((part) => part.type === "timeZoneName")?.value ?? timeZone
     );
@@ -55,11 +139,14 @@ export function formatTimeZone(timeZone: string, locale: Locale) {
 /** For calculations, never for display: the local time in a zone as YYYY-MM-DDTHH:MM. "" for an unknown zone. */
 export function wallClock(value: DateValue, timeZone: string) {
   try {
-    return new Intl.DateTimeFormat("sv-SE", {
+    return dateTimeFormatter(
+      "sv-SE",
+      {
+        dateStyle: "short",
+        timeStyle: "short",
+      },
       timeZone,
-      dateStyle: "short",
-      timeStyle: "short",
-    })
+    )
       .format(dateValue(value))
       .replace(" ", "T");
   } catch {
@@ -93,7 +180,7 @@ export function formatNumber(
   locale: Locale,
   options?: Intl.NumberFormatOptions,
 ) {
-  return new Intl.NumberFormat(languageTag(locale), options).format(value);
+  return numberFormatter(locale, options).format(value);
 }
 
 export function formatCurrency(
@@ -109,10 +196,12 @@ export function formatCurrency(
 }
 
 export function formatList(values: readonly string[], locale: Locale) {
-  return new Intl.ListFormat(languageTag(locale), {
-    style: "long",
-    type: "conjunction",
-  }).format(values);
+  const tag = languageTag(locale);
+  return cached(
+    listFormatters,
+    tag,
+    () => new Intl.ListFormat(tag, { style: "long", type: "conjunction" }),
+  ).format(values);
 }
 
 export function formatRelativeTime(
@@ -124,9 +213,7 @@ export function formatRelativeTime(
     (dateValue(value).getTime() - dateValue(relativeTo).getTime()) / 1_000;
   const absolute = Math.abs(seconds);
   if (absolute < 30) {
-    return new Intl.RelativeTimeFormat(languageTag(locale), {
-      numeric: "auto",
-    }).format(0, "second");
+    return relativeTimeFormatter(locale).format(0, "second");
   }
   const [divisor, unit]: [number, Intl.RelativeTimeFormatUnit] =
     absolute < 60
@@ -142,9 +229,10 @@ export function formatRelativeTime(
               : absolute < 31_557_600
                 ? [2_629_800, "month"]
                 : [31_557_600, "year"];
-  return new Intl.RelativeTimeFormat(languageTag(locale), {
-    numeric: "auto",
-  }).format(Math.round(seconds / divisor), unit);
+  return relativeTimeFormatter(locale).format(
+    Math.round(seconds / divisor),
+    unit,
+  );
 }
 
 export function formatPastRelativeTime(
@@ -179,7 +267,7 @@ export function formatDuration(totalSeconds: number, locale: Locale) {
     if (!amount && parts.length === 0 && seconds !== 1) continue;
     if (amount || (seconds === 1 && parts.length === 0)) {
       parts.push(
-        new Intl.NumberFormat(languageTag(locale), {
+        numberFormatter(locale, {
           style: "unit",
           unit,
           unitDisplay: "long",
@@ -225,7 +313,7 @@ export function formatBytes(bytes: number, locale: Locale) {
       ? 0
       : Math.min(Math.floor(Math.log(bytes) / Math.log(1_024)), 4);
   const value = bytes / 1_024 ** unitIndex;
-  return new Intl.NumberFormat(languageTag(locale), {
+  return numberFormatter(locale, {
     style: "unit",
     unit: units[unitIndex],
     unitDisplay: "short",
