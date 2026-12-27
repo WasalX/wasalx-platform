@@ -24,6 +24,7 @@ import {
   ReactFlow,
   getSmoothStepPath,
   useNodesState,
+  useStore,
   type AriaLabelConfig,
   type Connection,
   type Edge,
@@ -84,6 +85,8 @@ type StepEdge = Edge<
 
 /** Room between the first step and the "Customer writes" card above it. */
 const TRIGGER_GAP = 72;
+/** WCAG 2.5.8: the add button keeps this size on screen when the canvas zooms out. */
+const ADD_TARGET = 24;
 /** Not a step id: those have no colon. */
 const TRIGGER_ID = "trigger:start";
 
@@ -167,6 +170,9 @@ function StepEdgeLine({
   targetY,
 }: EdgeProps<StepEdge>) {
   const addBetween = useContext(AddBetweenContext);
+  const addSize = useStore(({ transform }) =>
+    Math.max(ADD_TARGET, ADD_TARGET / transform[2]),
+  );
   const [path] = getSmoothStepPath({
     sourceX,
     sourceY,
@@ -189,8 +195,8 @@ function StepEdgeLine({
             // A branch is named over the step it leads to; a plain path keeps its button under its own step.
             transform: `translate(-50%, -50%) translate(${
               data.label
-                ? `${targetX}px, ${targetY - 26 - data.row * 26}px`
-                : `${sourceX}px, ${sourceY + 24}px`
+                ? `${targetX}px, ${targetY - 26 - data.row * (addSize + 2)}px`
+                : `${sourceX}px, ${sourceY + Math.max(24, addSize / 2 + 1)}px`
             })`,
           }}
         >
@@ -198,6 +204,7 @@ function StepEdgeLine({
           <button
             aria-label={data.addLabel}
             onClick={() => addBetween(data.source, data.handle)}
+            style={{ inlineSize: addSize, blockSize: addSize }}
             title={data.addLabel}
             type="button"
           >

@@ -127,10 +127,8 @@ export async function assertSystemShellPaint(
             }
             // The system is light now. A chosen dark theme outlives system changes and a reload.
             await shell
-              .getByRole("button", {
-                name: messages[names.account],
-                exact: true,
-              })
+              // On a wide screen the operator's button also names the operator.
+              .getByRole("button", { name: messages[names.account] })
               .click();
             await shell
               .getByRole("button", {

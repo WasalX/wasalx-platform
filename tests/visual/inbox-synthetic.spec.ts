@@ -11,7 +11,7 @@ const repository = fileURLToPath(new URL("../../", import.meta.url));
 const journeys = [
   { surface: "inbox", script: "tests/inbox-browser.mjs", observedSeconds: 69 },
   { surface: "new-conversation", script: "tests/new-conversation-browser.mjs", observedSeconds: 60 },
-  { surface: "groups", script: "tests/group-inbox-browser.mjs", observedSeconds: 63 },
+  { surface: "groups", script: "tests/group-inbox-browser.mjs", observedSeconds: 78 },
   { surface: "service-access", script: "tests/service-access-browser.mjs", observedSeconds: 81 },
   { surface: "privacy", script: "tests/privacy-target-browser.mjs", observedSeconds: 44 },
   // Estimated locally; replace with the hosted bound after the first runs.

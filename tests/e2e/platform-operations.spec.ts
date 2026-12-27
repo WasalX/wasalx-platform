@@ -1017,7 +1017,7 @@ async function verifyStaleSuspension(
     }),
     "brand mark": sidebar.getByText("W", { exact: true }),
     places: sidebar.locator("#platform-navigation a"),
-    avatar: page.locator('[aria-controls="platform-account"] > span'),
+    avatar: page.locator('[aria-controls="platform-account"] > span[aria-hidden]'),
   });
   await page.keyboard.press("Escape");
   await capture(
