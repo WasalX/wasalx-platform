@@ -38,6 +38,11 @@ const namesOnly = new Set([
 // The graph cannot see what these load.
 const indirectLoader =
   /\bnew\s+Function\b|\bFunction\s*\(|(?<![.\w"'\x60-])eval\s*\(|\b(?:globalThis|window)\.eval\b|\(\s*0\s*,\s*eval\s*\)|\b(?:_load|_resolveFilename|dlopen|getBuiltinModule|mainModule|runMain)\b|\brequire(?:\.resolve)?\s*\(\s*(?!["')])|\bimport\.meta\.resolve\s*\(\s*(?!["')])/u;
+// A plain search rules out most files before the pattern runs.
+const loaderNames = [
+  ...["Function", "eval", "_load", "_resolveFilename", "dlopen"],
+  ...["getBuiltinModule", "mainModule", "runMain", "require", "meta.resolve"],
+];
 const moduleSpecifier =
   /\b(?:from|import|require(?:\.resolve)?|import\.meta\.resolve)\s*\(?\s*(["'])([^"'\n]+)\1/gu;
 const dynamicImport =
@@ -119,14 +124,15 @@ function scansRepository(contents) {
   return false;
 }
 
-function parseImports(file, contents) {
-  const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest);
-  return {
-    valid: source.parseDiagnostics.length === 0,
-    imports: ts
-      .preProcessFile(contents, true, true)
-      .importedFiles.map(({ fileName }) => fileName),
-  };
+function parses(file, contents) {
+  return !ts.createSourceFile(file, contents, ts.ScriptTarget.Latest)
+    .parseDiagnostics.length;
+}
+
+function parsedImports(contents) {
+  return ts
+    .preProcessFile(contents, true, true)
+    .importedFiles.map(({ fileName }) => fileName);
 }
 
 function createResolver(paths, read) {
@@ -155,6 +161,10 @@ function createResolver(paths, read) {
   };
   const locate = (path, imported) => {
     if (paths.has(path)) return path;
+    // Most text that looks like a path names no tracked folder.
+    const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    if (folder && !directories.has(folder) && !path.includes("/dist"))
+      return null;
     for (const variant of variants(path)) {
       if (paths.has(variant)) return variant;
       const compiled = /^(.*)\.([cm]?)js(x?)$/u.exec(variant);
@@ -298,7 +308,11 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
     for (const [, , specifier] of contents.matchAll(moduleSpecifier))
       specifiers.add(specifier);
     if (!namesOnly.has(file)) {
-      if (indirectLoader.test(contents)) opaque.set(file, "indirect loader");
+      if (
+        loaderNames.some((name) => contents.includes(name)) &&
+        indirectLoader.test(contents)
+      )
+        opaque.set(file, "indirect loader");
       for (const [, , argument] of contents.matchAll(dynamicImport)) {
         const literal = literalModule.exec(argument);
         if (literal) specifiers.add(literal[1] ?? literal[2]);
@@ -307,10 +321,10 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
       if (scansRepository(contents)) opaque.set(file, "repository scan");
     }
     let parsed;
-    if (changed.has(file) && contents) {
-      parsed = parseImports(file, contents);
-      if (!parsed.valid) opaque.set(file, "parse diagnostics");
-      for (const specifier of parsed.imports) specifiers.add(specifier);
+    if (changed.has(file)) {
+      if (!parses(file, contents)) opaque.set(file, "parse diagnostics");
+      parsed = parsedImports(contents);
+      for (const specifier of parsed) specifiers.add(specifier);
     }
     for (const specifier of specifiers) {
       const target = resolveImport(file, specifier.split("?")[0]);
@@ -319,8 +333,8 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
         run(file, target);
         continue;
       }
-      parsed ??= parseImports(file, contents);
-      if (parsed.imports.includes(specifier))
+      parsed ??= parsedImports(contents);
+      if (parsed.includes(specifier))
         opaque.set(file, `unresolved import (${specifier})`);
     }
     if (
