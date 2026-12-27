@@ -26,7 +26,7 @@ test("retryable human handoff has a fenced operator retry without resume or clos
 test("native routing sync keeps explicit queue policies separate from native readback", async ({
   page,
 }, testInfo) => {
-  await nativeRoutingSyncJourney(page, testInfo, "en", role);
+  await nativeRoutingSyncJourney(page, testInfo, "en", role, expectPathFailure);
 });
 
 test("fixed handoff agent selection preserves explicit and omitted immutable draft behavior", async ({
