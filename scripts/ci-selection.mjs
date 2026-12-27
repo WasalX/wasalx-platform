@@ -7,8 +7,7 @@ const fullInput =
   /(?:^\.github\/|^patches\/|^scripts\/(?:ci-selection(?:\.test)?|check-changed)\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
 const documentation = /^docs\/.*\.md$/u;
 const pureTypeScriptFile = /\.(?:[cm]?ts|tsx)$/u;
-const rubyOrZammadFile =
-  /\.rb$|(?:^|\/)(?:[^/]*zammad[^/]*|[^/]*ruby[^/]*|test-unit\.mjs)$/iu;
+const rubyOrZammadFile = /\.rb$|(?:^|\/)test-unit\.mjs$|zammad|ruby/iu;
 const moduleExtensions = [
   "",
   ".js",
@@ -715,12 +714,16 @@ export function requiresRubyToolchain(selection, changes = []) {
   if (!selection?.checks) return false;
   if (selection.full) return true;
   const files = changes.map((entry) =>
-    typeof entry === "string" ? entry : entry.file,
+    typeof entry === "string" ? entry : entry?.file,
   );
   if (files.length === 0) return true;
-  return !files.every(
-    (file) => pureTypeScriptFile.test(file) && !rubyOrZammadFile.test(file),
-  );
+  return !files.every((file) => {
+    if (typeof file !== "string") return false;
+    const normalized = file.replace(/\\/gu, "/");
+    return (
+      pureTypeScriptFile.test(normalized) && !rubyOrZammadFile.test(normalized)
+    );
+  });
 }
 
 // The caller supplies one fixed checkout for the lifetime of this planner.

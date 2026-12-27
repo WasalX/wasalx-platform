@@ -1213,9 +1213,10 @@ concurrentTest(
       "services/example/package.json": '{"name":"@wasalx/example"}',
       "services/example/src/query.ts": "export const query = 1;",
       "scripts/test-postgres-integration.mjs": 'import "@wasalx/example";',
+      "packages/zammad/src/client.ts": "export const zammadClient = true;",
       "tests/domain.test.ts": "export const ok = true;",
       "tests/zammad-integration-contract.test.ts":
-        "export const zammad = true;",
+        'import "../packages/zammad/src/client.ts";\nexport const zammad = true;',
       "tests/native-close-rails-scenario.rb": "require 'minitest/autorun'\n",
     };
     for (const [file, contents] of Object.entries(fixtures))
@@ -1313,6 +1314,21 @@ concurrentTest(
       ["pnpm", "run", "test:unit"],
     ]);
 
+    const zammadDirTs = runDry(
+      ["--json"],
+      [{ status: "M", file: "packages/zammad/src/client.ts" }],
+    );
+    assert.equal(zammadDirTs.code, 0, zammadDirTs.err);
+    const zammadDirTsPlan = JSON.parse(zammadDirTs.out);
+    assert.equal(zammadDirTsPlan.full, false);
+    assert.equal(zammadDirTsPlan.checks, true);
+    assert.equal(zammadDirTsPlan.requiresRuby, true);
+    assert.deepEqual(zammadDirTsPlan.commands, [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
+      ["pnpm", "run", "test:unit"],
+    ]);
+
     const rubyChange = runDry(
       ["--json"],
       [{ status: "M", file: "tests/native-close-rails-scenario.rb" }],
@@ -1333,6 +1349,20 @@ concurrentTest(
       ),
       false,
     );
+    for (const file of [
+      "packages/zammad/src/client.ts",
+      "app/api/zammad/routing-sync/route.ts",
+      "packages\\zammad\\src\\client.ts",
+      "services/ruby-bridge/src/index.ts",
+    ]) {
+      assert.equal(
+        requiresRubyToolchain({ full: false, checks: true, lanes: {} }, [
+          { status: "M", file },
+        ]),
+        true,
+        file,
+      );
+    }
     assert.equal(
       requiresRubyToolchain({ full: false, checks: true, lanes: {} }, [
         { status: "M", file: "app/Groups.tsx" },
