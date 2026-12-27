@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { I18nProvider } from "../I18nProvider";
+import { SupportAccess } from "../people/SupportAccess";
 import { SupportTeams } from "../SupportTeams";
 import { MailboxSettings } from "../MailboxSettings";
 import { MailboxAdministration } from "../MailboxAdministration";
@@ -11,12 +12,13 @@ const teams = [
   { id: "2", name: "Synthetic customer support" },
   { id: "3", name: "Synthetic accounts" },
 ];
+const mutationHeaders = { "content-type": "application/json" };
 function Administration({
   locale = "en",
   surface = "teams",
 }: {
   locale?: "en" | "ar";
-  surface?: "teams" | "settings" | "administration";
+  surface?: "teams" | "settings" | "administration" | "support";
 }) {
   const [settledRead, setSettledRead] = useState<string>();
   const execute = useCallback(
@@ -82,6 +84,8 @@ function Administration({
             scope="storybook:synthetic-admin-settings"
             teams={teams}
           />
+        ) : surface === "support" ? (
+          <SupportAccess canApprove mutationHeaders={mutationHeaders} />
         ) : (
           <MailboxAdministration
             execute={execute}
@@ -125,4 +129,10 @@ export const MailboxAdministrationEnglish: Story = {
 };
 export const MailboxAdministrationArabic: Story = {
   args: { surface: "administration", locale: "ar" },
+};
+export const SupportAccessEnglish: Story = {
+  args: { surface: "support", locale: "en" },
+};
+export const SupportAccessArabic: Story = {
+  args: { surface: "support", locale: "ar" },
 };
