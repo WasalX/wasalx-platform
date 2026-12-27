@@ -48,6 +48,8 @@ jobs:
       reason: ${{ steps.selection.outputs.reason }}
       cosign: ${{ steps.cosign.outputs.needed }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      pr-images: ${{ steps.matrix.outputs.pr-images }}
+      clamav: ${{ steps.clamav.outputs.needed }}
       workflow-lint: ${{ (steps.selection.outputs.full == 'true') && 'true' || steps.workflow-lint.outputs.needed }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
@@ -116,11 +118,43 @@ jobs:
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
-      - id: matrix
-        if: github.event_name != 'pull_request'
+      - id: clamav
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
         run: |
-          matrix=$(python3 scripts/release/images-by-digest.py matrix --ci)
-          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+          needed=false
+          if [[ -n "$BASE" ]] && ! git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
+            compose.yaml compose.full.yaml infra/docker/full/clamav/ tests/ci-clamav-runtime.py; then
+            needed=true
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - id: matrix
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            matrix=$(python3 scripts/release/images-by-digest.py matrix --ci)
+            printf 'matrix=%s\npr-images=false\n' "$matrix" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$BASE" ]]; then
+            changed_dockerfiles=$(git diff --name-only --no-ext-diff --no-renames "$BASE" HEAD -- ':(glob)**/Dockerfile*')
+            if [[ -n "$changed_dockerfiles" ]]; then
+              full_matrix=$(python3 scripts/release/images-by-digest.py matrix --ci)
+              filtered=$(jq -c --arg changed "$changed_dockerfiles" '
+                ($changed | split("\n") | map(select(length > 0))) as $files |
+                {include: [.include[] | select(.dockerfile as $d | $files | index($d))]}
+              ' <<< "$full_matrix")
+              if jq -e '(.include | length) > 0' <<< "$filtered" >/dev/null; then
+                printf 'matrix=%s\npr-images=true\n' "$filtered" >> "$GITHUB_OUTPUT"
+              else
+                printf 'matrix={"include":[]}\npr-images=false\n' >> "$GITHUB_OUTPUT"
+              fi
+            else
+              printf 'matrix={"include":[]}\npr-images=false\n' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            matrix=$(python3 scripts/release/images-by-digest.py matrix --ci)
+            printf 'matrix=%s\npr-images=true\n' "$matrix" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Check fail-safe test selection
         if: steps.selection.outputs.full == 'true'
@@ -150,7 +184,7 @@ jobs:
           DOCKER_CONFIG: ${{ runner.temp }}/public-mirror-docker
         run: |
           if [[ -z "$BASE" ]] || ! git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
-            compose.full.yaml .github/workflows/ci.yml .github/workflows/mirror-images.yml \
+            compose.full.yaml .github/workflows/ci.yml .github/workflows/scheduled.yml \
             scripts/release/installer-mirror-images.py scripts/release/image_registry_retry.py \
             scripts/release/installer-nightly.sh scripts/release/installer-nightly.compose.yaml; then
             base_sha=$(git rev-parse --verify "$BASE^{commit}")
@@ -361,13 +395,15 @@ jobs:
     timeout-minutes: 6
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 4 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 7 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
-          - {name: Unit 1/2, mode: unit, shard: 1}
+          - {name: Unit 1/4, mode: unit, shard: 1}
+          - {name: Unit 2/4, mode: unit, shard: 2}
           - {name: Typecheck, mode: typecheck}
-          - {name: Unit 2/2, mode: unit, shard: 2}
+          - {name: Unit 3/4, mode: unit, shard: 3}
+          - {name: Unit 4/4, mode: unit, shard: 4}
           - {name: Collection, mode: collection}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -411,12 +447,12 @@ jobs:
               scripts/release/playwright-network-native.py scripts/release/playwright-runner.py \
               ':(glob)scripts/release/ci-browser-runtime*' scripts/release/ci-phase-guard.py \
               scripts/release/browser-shards.mjs ':(glob)playwright.*.config.ts' .github/workflows/ci.yml)
-            pnpm_offline=$(diff_needs .github/actions/ci-pnpm .github/workflows/ci.yml .github/workflows/cache-seed.yml \
+            pnpm_offline=$(diff_needs .github/actions/ci-pnpm .github/workflows/ci.yml .github/workflows/scheduled.yml \
               tests/ci-pnpm-offline.test.sh pnpm-lock.yaml pnpm-workspace.yaml ':(glob)**/package.json' .npmrc patches/)
             source_hook_proof=$(diff_needs .pre-commit-config.yaml .rubocop.yml ':(glob).github/run-source-style-*' \
               .github/checkstyle.xml .github/freemarker-tool.json package.json \
               scripts/filter-source-files.rb scripts/release/fetch-verified-asset.sh \
-              tests/fixtures/source-style/ .github/workflows/ci.yml .github/workflows/cache-seed.yml)
+              tests/fixtures/source-style/ .github/workflows/ci.yml .github/workflows/scheduled.yml)
             freemarker=$source_hook_proof
             if [[ "$freemarker" == false ]]; then
               freemarker=$(diff_needs ':(glob)**/*.ftl')
@@ -683,7 +719,7 @@ jobs:
         env:
           CI_FULL_SUITE: ${{ steps.self-gate.outputs.full }}
           SHARD: ${{ matrix.shard }}
-        run: node scripts/hosted-ci.mjs unit "$SHARD" 2
+        run: node scripts/hosted-ci.mjs unit "$SHARD" 4
 
   integration:
     needs: changes
@@ -1166,7 +1202,8 @@ jobs:
   images:
     needs: [changes]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && ((github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.pr-images == 'true')) &&
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
@@ -1287,21 +1324,214 @@ jobs:
     needs: changes
     if: *full-suite
     permissions: {actions: read, contents: read, packages: read}
-    uses: ./.github/workflows/zammad-compatibility.yml
+    name: Zammad compatibility (${{ matrix.part }})
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [browser-1, browser-2, native]
+    concurrency:
+      group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: &zammad-compatibility-timeout 31
+    steps: &zammad-compatibility-steps
+      - &zammad-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the browser job start time
+        id: evidence-clock
+        continue-on-error: true
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --kill-after=1s 5s python3 -I -B scripts/ci-browser-evidence.py clock
+      - &zammad-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - &zammad-pnpm
+        id: pnpm
+        uses: ./.github/actions/ci-pnpm
+      - &zammad-service-build
+        name: Build service prerequisites
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          # The add-on harness needs this Node version, and no job saves a service build under it.
+          force-build: 'true'
+      - &zammad-fetch-addon
+        name: Fetch the pinned add-on
+        run: pnpm run zammad:fetch
+      - name: Log in to the fixture registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Prepare pinned Zammad Chromium runtime
+        if: matrix.part == 'browser-1' || matrix.part == 'browser-2'
+        timeout-minutes: 7
+        run: |
+          playwright_image=$(python3 -B scripts/release/installer-mirror-images.py fixture playwright-runtime --pull)
+          printf 'WASALX_CI_PLAYWRIGHT_IMAGE=%s\n' "$playwright_image" >> "$GITHUB_ENV"
+      - name: Preload the pinned mailbox fixture image
+        run: |
+          # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.
+          mailbox_image=$(python3 -B scripts/release/installer-mirror-images.py fixture zammad-mailbox --pull)
+          echo "WASALX_CI_MAILBOX_IMAGE=$mailbox_image" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/zammad-compat-image
+      - name: Run the Zammad compatibility part
+        id: compatibility-tests
+        env:
+          WASALX_ZAMMAD_COMPATIBILITY_PART: ${{ matrix.part }}
+          WASALX_ZAMMAD_PINNED_BROWSER: ${{ (matrix.part == 'browser-1' || matrix.part == 'browser-2') && '1' || '' }}
+          WASALX_IMAGE_CATALOG: release/installer-images.json
+          WASALX_ZAMMAD_CAPTURE_MANIFEST: &zammad-capture-manifest ${{ runner.temp }}/zammad-agent-panel-paths
+        run: exec node --experimental-test-isolation=none --test tests/zammad-image-browser-compat.test.mjs
+      - name: Verify and stage Zammad agent panel captures
+        id: journey-captures
+        if: success() && matrix.part == 'browser-2'
+        env:
+          CAPTURE_NAME: zammad-agent-panel-captures
+          WASALX_ZAMMAD_CAPTURE_MANIFEST: *zammad-capture-manifest
+        run: python3 -I -B "$GITHUB_WORKSPACE/scripts/ci-browser-evidence.py" stage "$WASALX_ZAMMAD_CAPTURE_MANIFEST" --require
+      - name: Plan browser evidence delivery
+        id: browser-evidence
+        if: always() && steps.compatibility-tests.outcome != 'skipped'
+        env:
+          JOB_MINUTES: *zammad-compatibility-timeout
+          JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
+          JOB_STATUS: ${{ job.status }}
+          TEST_OUTCOME: ${{ steps.compatibility-tests.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          CAPTURE_ARCHIVE: ${{ steps.journey-captures.outputs.archive }}
+          DIAGNOSTIC_NAME: zammad-compatibility-failure-${{ matrix.part }}
+          DIAGNOSTIC_PATHS: |
+            output/zammad-compat/*/native-*-failure.json
+            output/zammad-compat/*/native-*-failure.png
+            output/zammad-compat/*/cleanup-diagnostics.json
+        run: python3 -I -B scripts/ci-browser-evidence.py plan
+      - name: Upload browser evidence
+        id: upload-browser-evidence
+        if: always() && steps.browser-evidence.outputs.path != ''
+        timeout-minutes: ${{ fromJSON(steps.browser-evidence.outputs.timeout_minutes) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.browser-evidence.outputs.name }}
+          path: ${{ steps.browser-evidence.outputs.path }}
+          archive: ${{ steps.browser-evidence.outputs.archive }}
+          if-no-files-found: ${{ steps.browser-evidence.outputs.archive == 'true' && 'warn' || 'error' }}
+          retention-days: 7
+      - name: Report browser evidence delivery failure
+        if: >-
+          always() && (steps.upload-browser-evidence.outcome == 'failure' ||
+          steps.upload-browser-evidence.outcome == 'cancelled')
+        env:
+          TEST_OUTCOME: ${{ steps.compatibility-tests.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
+          UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
+        run: python3 -I -B scripts/ci-browser-evidence.py report
+
+  zammad-source-checks:
+    needs: changes
+    if: *full-suite
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+    concurrency:
+      group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - *zammad-checkout
+      - *zammad-node
+      - *zammad-pnpm
+      - *zammad-service-build
+      - name: Verify control API accepts attachment-only outbound articles
+        run: node --import ./tests/helpers/operator-input-fixtures.mjs --test tests/outbound-media.test.mjs
+      - *zammad-fetch-addon
+      - name: Install pinned sidebar harness dependencies
+        working-directory: .zammad-addon/tests/zammad-sidebar-component
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
+          COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile
+      - name: Test the mounted Zammad sidebar
+        run: node --test tests/zammad-sidebar-component-harness.test.mjs
+
+  zammad-database-upgrade:
+    permissions: {actions: read, contents: read, packages: read}
+    name: Zammad compatibility (${{ matrix.part }})
+    needs: [changes, zammad-source-checks]
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      needs.zammad-source-checks.result == 'success' }}
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+    strategy:
+      matrix:
+        part: [upgrade]
+    concurrency:
+      group: ${{ format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: *zammad-compatibility-timeout
+    steps: *zammad-compatibility-steps
 
   clamav-runtime:
-    if: &tier3-full ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) }}
-    uses: ./.github/workflows/clamav-runtime.yml
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
+      (github.event_name == 'pull_request' && needs.changes.outputs.clamav == 'true')) }}
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-clamav' || format('non-pr-clamav-{0}', github.run_id) }}
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure two ClamAV starts and refreshes
+        env:
+          HOSTED_KIND: ${{ runner.environment }}
+        run: |
+          test "$HOSTED_KIND" = github-hosted
+          sudo -n python3 -B tests/ci-clamav-runtime.py
 
   codeql:
-    if: *tier3-full
+    if: *full-suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
     permissions:
       contents: read
       security-events: write
-    uses: ./.github/workflows/codeql.yml
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 5 }}
+      matrix:
+        language: [actions, java-kotlin, javascript-typescript, python, ruby]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
 
   code-scanning-gate:
-    if: *tier3-full
+    if: &tier3-full ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) }}
     needs: [codeql]
     runs-on: ubuntu-slim
     timeout-minutes: 3
@@ -1320,7 +1550,7 @@ jobs:
 
   test-coverage:
     if: >-
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))
+      (github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
       && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     name: Test coverage
     runs-on: ubuntu-24.04
@@ -1329,38 +1559,22 @@ jobs:
       - *integration-checkout
       - *integration-node
       - *integration-pnpm
-      - name: Map UI screen and control coverage
-        if: github.event_name == 'push'
-        run: |
-          mkdir -p "$RUNNER_TEMP/test-coverage"
-          node scripts/ui-coverage.mjs | tee "$RUNNER_TEMP/test-coverage/ui-coverage.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
-        with:
-          name: ui-coverage
-          path: ${{ runner.temp }}/test-coverage/ui-coverage.md
-          if-no-files-found: error
-          retention-days: 7
       - name: Install Ruby test prerequisites
-        if: github.event_name != 'push'
         run: |
           if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
             sudo apt-get -o Acquire::Retries=2 update
             sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
           fi
       - name: Build check prerequisites
-        if: github.event_name != 'push'
         env:
           GIT_TERMINAL_PROMPT: '0'
         run: *unit-addon-prerequisites
       - name: Build service prerequisites
-        if: github.event_name != 'push'
         uses: ./.github/actions/ci-pnpm
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - name: Measure unit coverage
-        if: github.event_name != 'push'
         env:
           WASALX_UNIT_COVERAGE_DIR: ${{ runner.temp }}/test-coverage
         run: |
@@ -1369,7 +1583,6 @@ jobs:
           test -s "$WASALX_UNIT_COVERAGE_DIR/lcov.info"
           tee -a "$GITHUB_STEP_SUMMARY" < "$WASALX_UNIT_COVERAGE_DIR/unit-coverage.md"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'push'
         with:
           name: unit-coverage
           path: |
@@ -1399,6 +1612,8 @@ jobs:
       - images
       - installer-portal
       - zammad-compatibility
+      - zammad-source-checks
+      - zammad-database-upgrade
       - clamav-runtime
       - codeql
       - code-scanning-gate
@@ -1419,8 +1634,8 @@ jobs:
           REQUIRED_JOBS: ${{ toJSON(needs) }}
         run: |
           if [[ "$EVENT" == push ]]; then
-            if ! jq -e '."code-scanning-gate".result == "skipped"' <<< "$REQUIRED_JOBS" >/dev/null; then
-              echo '::error::code-scanning-gate: expected skipped on push' >&2
+            if ! jq -e '.codeql.result == "skipped" and ."code-scanning-gate".result == "skipped"' <<< "$REQUIRED_JOBS" >/dev/null; then
+              echo '::error::codeql and code-scanning-gate: expected skipped on push' >&2
               exit 1
             fi
             case "$PUBLICATION_EXPECTED:$PUBLICATION" in
@@ -1449,7 +1664,8 @@ jobs:
             | ["portal-http"] as $prSelected
             | ["storybook", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
-               "images", "installer-portal", "zammad-compatibility"] as $suites
+               "images", "installer-portal", "zammad-compatibility", "zammad-source-checks",
+               "zammad-database-upgrade"] as $suites
             | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
             | ($pr + $selected + $prSelected + $suites + $qualification + ["publish"]) as $known
             | . as $needs
@@ -1458,7 +1674,7 @@ jobs:
                 | if ($outputs.reason // "") == "" then error("Missing PR selection reason.")
                   elif $outputs.full == "true" and ($outputs.checks != "true" or $outputs["workflow-lint"] != "true" or $outputs.infra != "true" or $outputs["portal-http"] != "true" or $outputs["dev-install"] != "true")
                     then error("Full PR selection must include checks, workflow lint, portal HTTP, dev install, and infrastructure.")
-                  elif ([$outputs.full, $outputs.checks, $outputs["workflow-lint"], $outputs.infra, $outputs["portal-http"], $outputs["dev-install"]] | any(. != "true" and . != "false"))
+                  elif ([$outputs.full, $outputs.checks, $outputs["workflow-lint"], $outputs.infra, $outputs["portal-http"], $outputs["dev-install"], $outputs.clamav, $outputs["pr-images"]] | any(. != "true" and . != "false"))
                     then error("Missing or invalid PR selection.")
                   else $outputs end;
             (if $event == "pull_request" then
@@ -1467,6 +1683,8 @@ jobs:
                      + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
                      + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
+                     + (["clamav-runtime"] | map(select($outputs.clamav == "true")))
+                     + (["images"] | map(select($outputs["pr-images"] == "true")))
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
                ["changes", "checks"] + $selected + $suites + $qualification
              else error("Unexpected CI event: " + $event)

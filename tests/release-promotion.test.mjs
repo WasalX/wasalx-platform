@@ -336,11 +336,19 @@ test("release promotion uses existing tags and the intended environment protecti
     readFile(new URL("../scripts/release/image-manifest.sh", import.meta.url), "utf8"),
   ]);
   const workflow = parse(source);
-  assert.deepEqual(workflow.on, { push: { tags: ["v*"] } });
+  assert.deepEqual(Object.keys(workflow.on).sort(), ["push", "workflow_dispatch"]);
+  assert.deepEqual(workflow.on.push, { tags: ["v*"] });
   assert.deepEqual(workflow.permissions, { contents: "read" });
   const { jobs } = workflow;
   const preflight = jobs["stable-preflight"];
-  assert.deepEqual(Object.keys(jobs).sort(), ["prod", "stable-preflight", "stg"]);
+  assert.deepEqual(Object.keys(jobs).sort(), [
+    "prod",
+    "record",
+    "record-dev-manifest",
+    "record-dev-receipt",
+    "stable-preflight",
+    "stg",
+  ]);
   assert(!Object.hasOwn(preflight, "environment"));
   assert.deepEqual(preflight.permissions, { actions: "read", contents: "read" });
   assert.equal(jobs.prod.needs, "stable-preflight");
@@ -371,11 +379,17 @@ test("release promotion uses existing tags and the intended environment protecti
   assert(lines.includes('download_main_image_manifest "$commit" "$directory"'));
   assert.match(helper, /--workflow ci\.yml --branch main[^\n]*\n\s*--event push --commit "\$commit" --status success/u);
   assert(lines.includes('  if [[ "$GITHUB_REF_NAME" == v*-rc.* ]]; then flags+=(--prerelease); fi'));
-  assert.equal(jobs.stg.if, "${{ github.repository == 'WasalX/wasalx-platform' && contains(github.ref_name, '-rc.') }}");
+  assert.equal(
+    jobs.stg.if,
+    "${{ github.event_name == 'push' && github.repository == 'WasalX/wasalx-platform' && contains(github.ref_name, '-rc.') }}",
+  );
   assert.equal(jobs.stg.steps[0].run, '[[ "$GITHUB_REF_NAME" == v*-rc.* ]]');
-  assert.equal(jobs.prod.if, "${{ !contains(github.ref_name, '-rc.') }}");
+  assert.equal(jobs.prod.if, "${{ github.event_name == 'push' && !contains(github.ref_name, '-rc.') }}");
   assert.equal(preflight.if, jobs.prod.if);
   assert.match(preflight.steps[0].run, /^\[\[ "\$\{GITHUB_REF_NAME,,\}" != \*-rc\.\* \]\] \|\| \{ [^\n]*; exit 1; \}$/mu);
+  for (const name of ["record", "record-dev-manifest", "record-dev-receipt"]) {
+    assert.match(jobs[name].if, /^\$\{\{ github\.event_name == 'workflow_dispatch' && /u, name);
+  }
 });
 
 test("workflows and scripts never request GitHub-generated release notes", () => {

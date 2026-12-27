@@ -1,0 +1,781 @@
+name: Scheduled rehearsals & maintenance
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*-rc.*"]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "17 2 * * *"
+    - cron: "43 3 * * 0"
+    - cron: "17 4 1 1,4,7,10 *"
+  pull_request:
+    paths:
+      - ".github/workflows/scheduled.yml"
+      - "scripts/dr/**"
+      - "services/control-api/migrations/**"
+      - "services/control-api/src/migrate.ts"
+      - "services/control-api/package.json"
+      - "pnpm-lock.yaml"
+      - ".github/actions/ci-pnpm/**"
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Scheduled job group to run
+        type: choice
+        options: [nightly, restore, cache-seed, all]
+        default: nightly
+      commit:
+        description: Exact published main commit SHA (optional)
+        type: string
+        required: false
+      full_nightly:
+        description: Run the full nightly suite, including Docker smoke
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasalx-run-scheduled-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+  PRE_COMMIT_VERSION: "4.6.2"
+
+jobs:
+  nightly-guard:
+    if: >-
+      github.repository == 'WasalX/wasalx-platform' &&
+      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.full_nightly && (inputs.job == 'nightly' || inputs.job == 'all')))
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    concurrency:
+      group: nightly-install-admission
+      queue: max
+    permissions:
+      actions: read
+    outputs:
+      skip: ${{ steps.recent.outputs.skip }}
+    steps:
+      - name: Check recent nightly runs
+        id: recent
+        if: github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_WINDOW_HOURS: "19"
+        run: |
+          api() {
+            timeout --kill-after=1s 5s gh api --paginate --slurp "$1" |
+              jq -ce --arg field "$2" '
+                .[0].total_count as $count
+                | all(.[]; .total_count == $count) as $counts_match
+                | [.[] | .[$field][]] | unique_by(.id)
+                | if $counts_match and length == $count then . else error("Incomplete nightly history") end
+              '
+          }
+          recent_nightly() {
+            [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || return 1
+            local now cutoff created_after runs run_id event run_succeeded jobs winner
+            local results=()
+            now=$(date -u +%s) || return 2
+            cutoff=$((now - NIGHTLY_WINDOW_HOURS * 3600))
+            # Include runs created up to GitHub's 30-day re-run limit before the installer window.
+            created_after=$(date -u -d "@$((cutoff - 30 * 86400))" +%Y-%m-%dT%H:%M:%SZ) || return 2
+            runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/scheduled.yml/runs?branch=main&created=%3E%3D$created_after&per_page=100" workflow_runs |
+              jq -r --arg current "$GITHUB_RUN_ID" --argjson cutoff "$cutoff" '
+                .[]
+                | select((.id | tostring) != $current)
+                | select(.event == "schedule" or .event == "workflow_dispatch")
+                # A finished run last updated before the window cannot have an installer result in it.
+                | select(.status != "completed" or (.updated_at | fromdateiso8601) >= $cutoff)
+                | [.id, .event, (.status == "completed" and .conclusion == "success")] | @tsv
+              ') || return 2
+            [[ -n "$runs" ]] || return 1
+            while IFS=$'\t' read -r run_id event run_succeeded; do
+              jobs=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=all&per_page=100" jobs |
+                jq -c --arg event "$event" --argjson run "$run_id" --argjson run_succeeded "$run_succeeded" '
+                  # A full dispatch keeps its admission when only its installer is re-run.
+                  ($event == "schedule" or any(.[];
+                    .name == "nightly-guard" and .conclusion == "success" and
+                    any(.steps[]?; .name == "Admit full nightly" and .conclusion == "success"))) as $full
+                  | [.[] | select(.name == "nightly-install" and .status == "completed")
+                     | {run: $run, job: .id, ended: (.completed_at | fromdateiso8601),
+                        eligible: ($run_succeeded and $full and .conclusion == "success")}]
+                ') || return 2
+              results+=("$jobs")
+            done <<< "$runs"
+            now=$(date -u +%s) || return 2
+            cutoff=$((now - NIGHTLY_WINDOW_HOURS * 3600))
+            winner=$(printf '%s\n' "${results[@]}" |
+              jq -sr --argjson cutoff "$cutoff" '
+                add | map(select(.ended >= $cutoff))
+                | max_by(.ended, (.eligible | not), .job) | select(.eligible) | .run
+              ') || return 2
+            [[ -n "$winner" ]] || return 1
+            printf '## Nightly skipped (no install result)\n\nThe latest completed installer and its [full nightly run](%s/%s/actions/runs/%s) both succeeded.\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$winner" >> "$GITHUB_STEP_SUMMARY" || return 2
+            echo "::notice::Nightly skipped (no install result). Successful installer run: $winner."
+          }
+          status=0
+          recent_nightly || status=$?
+          case "$status" in
+            0) echo 'skip=true' >> "$GITHUB_OUTPUT" ;;
+            2) echo '::warning::Nightly history could not be verified. Running the full nightly.' ;;
+          esac
+      - name: Admit full nightly
+        if: steps.recent.outputs.skip != 'true'
+        run: echo 'Running the full nightly suite.'
+
+  docker-smoke:
+    needs: nightly-guard
+    if: >-
+      !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
+      github.repository == 'WasalX/wasalx-platform' &&
+      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.full_nightly && (inputs.job == 'nightly' || inputs.job == 'all')))
+    name: Docker smoke runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.13.1"
+          package-manager-cache: false
+      - name: Run Docker smoke with disposable keys
+        env:
+          WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
+        run: |
+          export DEV_SECRET_STORE_ENCRYPTION_KEY
+          DEV_SECRET_STORE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+          export INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY
+          INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY=$(
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null |
+              openssl pkey -pubout -outform DER | openssl base64 -A
+          )
+          bash scripts/test-docker-stack.sh
+
+  nightly-install:
+    needs: nightly-guard
+    if: >-
+      !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
+      github.repository == 'WasalX/wasalx-platform' &&
+      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * *') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.job == 'nightly' || inputs.job == 'all')) ||
+      (github.event_name == 'push' && github.ref_type == 'tag'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: &nightly-install-timeout 48
+    # The job token reads main CI artifacts and private fixture packages.
+    permissions: { contents: read, actions: read, packages: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the nightly job start time
+        id: evidence-clock
+        continue-on-error: true
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The next step may check out an older published revision for the rehearsal.
+          helper="$RUNNER_TEMP/ci-browser-evidence.py"
+          install -m 0600 scripts/ci-browser-evidence.py "$helper"
+          timeout --kill-after=1s 5s python3 -I -B "$helper" clock
+      - name: Resolve published images for qualification
+        id: publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_COMMIT: ${{ inputs.commit }}
+        run: |
+          work="$RUNNER_TEMP/wasalx-nightly"
+          install -d -m 0700 "$work/diagnostics"
+          source scripts/release/image-manifest.sh
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            commit=$(git rev-parse HEAD)
+            require_tag_commit "$GITHUB_REF" "$commit"
+            download_main_image_manifest "$commit" "$work"
+          else
+            if [[ -n "$DISPATCH_COMMIT" ]]; then
+              commit=$(download_nightly_image_manifest "$DISPATCH_COMMIT" "$work")
+            else
+              commit=$(download_nightly_image_manifest main "$work" latest)
+            fi
+            git checkout --detach "$commit"
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.23.4
+      - name: Test the DEV pull report agent
+        run: |
+          python3 -I -B scripts/dev-install/test_pull_agent.py
+          node --test tests/pull-verify.test.mjs
+      - uses: ./.github/actions/cosign
+      - name: Initialize pinned Sigstore trust
+        id: trust
+        run: |
+          export TUF_ROOT="$RUNNER_TEMP/wasalx-nightly/tuf"
+          cosign initialize
+          root="$TUF_ROOT/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json"
+          test -f "$root"
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+      - name: Stage published manifests and Sigstore bundles
+        run: bash scripts/release/installer-nightly.sh stage-bundles
+      - name: Test the installer Grafana probe
+        run: node --test tests/installer-nightly-grafana.test.mjs
+      - name: Log in to the fixture registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKER_CONFIG: &fixture-docker-config ${{ runner.temp }}/nightly-fixture-docker
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Rehearse full installation and controlled recreation
+        timeout-minutes: 47
+        env:
+          MAIN_SHA: ${{ steps.publication.outputs.commit }}
+          TRUSTED_ROOT: ${{ steps.trust.outputs.root }}
+          DOCKER_CONFIG: *fixture-docker-config
+        run: bash scripts/release/installer-nightly.sh
+      - name: Rehearse fresh held services in an isolated DEV project
+        timeout-minutes: 15
+        env:
+          TRUSTED_ROOT: ${{ steps.trust.outputs.root }}
+        run: bash scripts/release/installer-nightly.sh fresh-held
+      - name: Rehearse installer rollback across all three databases
+        timeout-minutes: 8
+        run: |
+          work="$RUNNER_TEMP/wasalx-nightly"
+          python3 -I -B scripts/dev-install/test-container-rollback.py "$work" > "$work/rollback.raw" 2>&1 || {
+            status=$?
+            report="$work/diagnostics/rollback-failure.log"
+            # Publish the test report with credentials and rehearsal secrets removed.
+            if node --input-type=module -e '
+              import { existsSync, readFileSync } from "node:fs";
+              import { parseEnv } from "node:util";
+              import { redactDiagnosticLog } from "./scripts/release/installer-stages.mjs";
+              const files = process.argv.slice(1).filter(file => existsSync(file));
+              const settings = [process.env, ...files.map(file => parseEnv(readFileSync(file, "utf8")))].flatMap(Object.entries);
+              process.stdout.write(redactDiagnosticLog(readFileSync(0, "utf8"), settings));
+            ' "$work/full.env" "$work/held.env" < "$work/rollback.raw" > "$report"; then
+              tail -n 120 "$report"
+            else
+              rm -f "$report"
+              echo '::warning::Container rollback output could not be redacted.'
+            fi
+            echo "::error::Container rollback proof failed (exit $status)."
+            exit "$status"
+          }
+          jq -er 'select(.status == "RESTORED" and .candidatePhase == "replacing" and .restoredHealth == "HEALTHY"
+            and (.databases | length) == 3 and all(.databases[]; .baselinePresent and .candidateAbsent)
+            and (.baselineDigests | length) > 0 and .restoredDigests == .baselineDigests)
+            | "Container rollback: RESTORED databases=\(.databases | length) digests=PASS health=\(.restoredHealth)"' \
+            "$work/diagnostics/container-rollback.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Tear down the disposable stack and volumes
+        if: always()
+        timeout-minutes: 4
+        run: bash scripts/release/installer-nightly.sh cleanup
+      - name: Record the workload outcome and budget nightly evidence delivery
+        id: evidence-budget
+        if: (success() || failure()) && steps.evidence-clock.outcome != 'skipped'
+        env:
+          JOB_STATUS: ${{ job.status }}
+          JOB_MINUTES: *nightly-install-timeout
+          JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
+        run: python3 -I -B "$RUNNER_TEMP/ci-browser-evidence.py" nightly
+      - name: Upload required nightly container proofs
+        if: success() && steps.evidence-budget.outputs.workload_outcome == 'success'
+        timeout-minutes: ${{ fromJSON(steps.evidence-budget.outputs.timeout_minutes) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-container-proofs
+          path: |
+            ${{ runner.temp }}/wasalx-nightly/diagnostics/held-services.json
+            ${{ runner.temp }}/wasalx-nightly/diagnostics/container-rollback.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload nightly rehearsal or cleanup diagnostics
+        if: failure() && steps.evidence-budget.outputs.workload_outcome == 'failure' && steps.evidence-budget.outputs.timeout_minutes != ''
+        timeout-minutes: ${{ fromJSON(steps.evidence-budget.outputs.timeout_minutes) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-install-diagnostics
+          path: ${{ runner.temp }}/wasalx-nightly/diagnostics/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  rehearse:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'schedule' && github.event.schedule == '17 4 1 1,4,7,10 *') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.job == 'restore' || inputs.job == 'all'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+      - name: Rehearse PostgreSQL recovery with a synthetic archive
+        run: node scripts/dr/rehearse-postgres-restore-ci.mjs
+
+  seed-selection:
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'schedule' && github.event.schedule == '43 3 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.job == 'cache-seed' || inputs.job == 'all')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      seed-caches: ${{ steps.select.outputs.seed-caches }}
+      seed-zammad-cache: ${{ steps.select.outputs.seed-zammad-cache }}
+      mirror-images: ${{ steps.select.outputs.mirror-images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select caches whose key inputs changed
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          # Every file each seed job's cache keys hash or are defined in, as hashFiles patterns.
+          SEED_CACHES_INPUTS: |
+            .github/workflows/scheduled.yml
+            .github/actions/ci-pnpm/**
+            .github/actions/ci-chromium/**
+            .pre-commit-config.yaml
+            .rubocop.yml
+            .github/run-source-style-shellcheck.sh
+            .github/run-source-style-shfmt.sh
+            .github/run-source-style-freemarker.sh
+            .github/freemarker-tool.json
+            eslint.config.*
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            package.json
+            **/package.json
+            patches/**
+            .npmrc
+            tsconfig.json
+            services/*/tsconfig*.json
+            packages/*/tsconfig*.json
+            scripts/build-services.mjs
+            .gitattributes
+          SEED_ZAMMAD_CACHE_INPUTS: |
+            .github/workflows/scheduled.yml
+            .github/actions/ci-buildx/**
+            .github/actions/ci-pnpm/**
+            .github/actions/zammad-compat-image/**
+            scripts/validate-infra.sh
+            scripts/release/fetch-verified-asset.sh
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            package.json
+            **/package.json
+            patches/**
+            .npmrc
+            tsconfig.json
+            services/*/tsconfig*.json
+            packages/*/tsconfig*.json
+            scripts/build-services.mjs
+            .gitattributes
+            compose.full.yaml
+            scripts/zammad-compat-image.mjs
+            .dockerignore
+            infra/docker/fetch-source-archive.sh
+            infra/docker/Dockerfile.zammad
+            infra/docker/full/keycloak/apk-add-with-retry.sh
+            infra/docker/full/zammad/*.rb
+            infra/docker/full/zammad/*.sh
+            infra/docker/full/zammad/typecheck-upstream.json
+            infra/docker/full/zammad/unpack-zpm.mjs
+            scripts/build-zammad-package.mjs
+            scripts/prepare-zammad-typecheck.mjs
+            public/fonts/**
+            tests/zammad-database-entrypoint.test.rb
+            tests/zammad-redis-tls.test.rb
+            tests/zammad-mailbox-inflection.test.rb
+          MIRROR_IMAGES_INPUTS: |
+            compose.yaml
+            compose.full.yaml
+            .github/workflows/scheduled.yml
+            scripts/release/installer-mirror-images.py
+            scripts/release/image_registry_retry.py
+        run: |
+          # Maintenance runs always seed. A main push seeds a cache or publishes mirrors
+          # only when its inputs changed, and runs when it cannot compare against the previous main commit.
+          previous=$(git rev-parse --verify --quiet 'HEAD^' || true)
+          select_seed() {
+            local job=$1 seed=true
+            local -a inputs
+            mapfile -t inputs <<< "${2%$'\n'}"
+            if [[ "$EVENT" == push && "$BEFORE" =~ ^[0-9a-f]{40}$ && "$previous" == "$BEFORE" ]] &&
+              git diff --quiet --no-ext-diff --no-renames "$BEFORE" HEAD -- "${inputs[@]/#/:(glob)}"; then
+              seed=false
+            fi
+            echo "$job: seed=$seed"
+            printf '%s=%s\n' "$job" "$seed" >> "$GITHUB_OUTPUT"
+          }
+          select_seed seed-caches "$SEED_CACHES_INPUTS"
+          select_seed seed-zammad-cache "$SEED_ZAMMAD_CACHE_INPUTS"
+          select_seed mirror-images "$MIRROR_IMAGES_INPUTS"
+
+  seed-caches:
+    needs: seed-selection
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      needs.seed-selection.outputs.seed-caches == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
+      ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
+      SHELLCHECK_URL: https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
+      SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+      PYFLAKES_URL: https://files.pythonhosted.org/packages/c2/2f/81d580a0fb83baeb066698975cb14a618bdbed7720678566f1b046a95fe8/pyflakes-3.4.0-py2.py3-none-any.whl
+      PYFLAKES_SHA256: f742a7dbd0d9cb9ea41e9a24a918996e8170c799fa528688d40dd582c8265f4f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore workflow lint tools
+        id: workflow-tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &workflow-tool-path ${{ runner.temp }}/workflow-tools
+          key: workflow-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.SHELLCHECK_SHA256 }}-${{ env.PYFLAKES_SHA256 }}
+      - name: Prepare pinned workflow lint tools
+        env:
+          DOWNLOAD_BUDGET: 30s
+          CLEAN_CORRUPT_RESTORE: "1"
+        run: |
+          prepare_workflow_tools() {
+            local tools="$RUNNER_TEMP/workflow-tools"
+            mkdir -p "$tools"
+            bash scripts/release/fetch-verified-asset.sh --cache "$ACTIONLINT_URL" "$tools/actionlint.tar.gz" "$ACTIONLINT_SHA256"
+            bash scripts/release/fetch-verified-asset.sh --cache "$SHELLCHECK_URL" "$tools/shellcheck.tar.gz" "$SHELLCHECK_SHA256"
+            bash scripts/release/fetch-verified-asset.sh --cache "$PYFLAKES_URL" "$tools/${PYFLAKES_URL##*/}" "$PYFLAKES_SHA256"
+          }
+          export -f prepare_workflow_tools
+          timeout --verbose --kill-after=2s "$DOWNLOAD_BUDGET" bash -e -c prepare_workflow_tools
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.workflow-tool-cache.outputs.cache-hit != 'true'
+        with:
+          path: *workflow-tool-path
+          key: ${{ steps.workflow-tool-cache.outputs.cache-primary-key }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.13.1"
+          package-manager-cache: false
+      # A cold hook install must finish before the service cache uses the remaining job budget.
+      - name: Resolve source hook runtime versions
+        id: source-hook-runtime
+        run: |
+          node_version=$(node --version)
+          python_version=$(python3 -c 'import platform; print(platform.python_version())')
+          ruby_version=$(ruby -e 'print RUBY_VERSION')
+          printf 'versions=node-%s-python-%s-ruby-%s\n' \
+            "$node_version" "$python_version" "$ruby_version" >> "$GITHUB_OUTPUT"
+      - name: Restore source hook environments
+        id: source-hooks-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &source-hook-cache-path |
+            ~/.cache/pre-commit
+            .git/source-hook-pipx
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
+      - name: Install source hook environments
+        if: steps.source-hooks-cache.outputs.cache-hit != 'true'
+        env:
+          PIPX_HOME: ${{ github.workspace }}/.git/source-hook-pipx
+        run: pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit install-hooks
+      - name: Prepare pinned source-hook tools
+        run: |
+          pins=$(ruby -ryaml -e '
+            hooks = YAML.safe_load_file(".pre-commit-config.yaml", aliases: true).fetch("repos").flat_map { |repo| repo.fetch("hooks") }
+            java = hooks.select { |hook| hook.fetch("entry", nil) == "bash .github/run-source-style-java.sh" }
+            abort "Missing Java source-hook pins" if java.empty?
+            java.each { |hook| puts hook.fetch("args").first(2).join("\t") }
+          ')
+          while IFS=$'\t' read -r url digest; do
+            bash .github/run-source-style-java.sh "$url" "$digest" --prefetch
+          done <<< "$pins"
+          bash .github/run-source-style-shellcheck.sh --prefetch
+          bash .github/run-source-style-shfmt.sh --prefetch
+          bash .github/run-source-style-freemarker.sh --prefetch
+      - name: Save source hook environments
+        if: steps.source-hooks-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *source-hook-cache-path
+          key: ${{ steps.source-hooks-cache.outputs.cache-primary-key }}
+      - name: Seed pnpm dependency caches
+        id: pnpm
+        uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: "true"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: eslint-cache
+        with:
+          path: .git/hosted-eslint-cache
+          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
+      - name: Populate ESLint cache
+        run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.eslint-cache.outputs.cache-hit != 'true'
+        with:
+          path: .git/hosted-eslint-cache
+          key: ${{ steps.eslint-cache.outputs.cache-primary-key }}
+      - name: Build service cache outputs
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          force-build: "true"
+      - name: Save service build cache
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: save-build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - uses: ./.github/actions/ci-chromium
+        with:
+          seed: "true"
+
+  seed-zammad-cache:
+    needs: seed-selection
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      needs.seed-selection.outputs.seed-zammad-cache == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore pinned infrastructure tools
+        id: infra-tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &infra-tool-path .wasalx-infra-tool-cache
+          key: infra-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/validate-infra.sh', 'scripts/release/fetch-verified-asset.sh') }}
+      - name: Prepare pinned infrastructure tools
+        run: bash scripts/validate-infra.sh --prepare-tools-only
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.infra-tool-cache.outputs.cache-hit != 'true'
+        with:
+          path: *infra-tool-path
+          key: ${{ steps.infra-tool-cache.outputs.cache-primary-key }}
+      - uses: ./.github/actions/ci-buildx
+        with:
+          seed: "true"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: "true"
+      - name: Fetch the pinned add-on
+        run: pnpm run zammad:fetch
+      - uses: ./.github/actions/zammad-compat-image
+        with:
+          seed: "true"
+
+  mirror-images:
+    needs: seed-selection
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.repository == 'WasalX/wasalx-platform' &&
+      github.ref == 'refs/heads/main' && needs.seed-selection.outputs.mirror-images == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: wasalx-mirror-images
+      queue: max
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.30.1
+          cache-binary: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish and verify pinned image mirrors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/release/installer-mirror-images.py publish
+
+  aliases:
+    name: Advance main image aliases
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.repository == 'WasalX/wasalx-platform' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Keep the registry check and update together, including across the rollout.
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - name: Require GitHub-hosted execution
+        env:
+          HOSTED_KIND: ${{ runner.environment }}
+        run: test "$HOSTED_KIND" = github-hosted
+      - name: Record source publication
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          printf 'Alias trigger for %s, CI run %s attempt %s\n' \
+            "$SOURCE_SHA" "$SOURCE_RUN" "$SOURCE_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the immutable publication artifact ID
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?name=images-manifest")
+          artifact_id=$(jq -r 'select(.total_count == 1 and (.artifacts | length) == 1) | .artifacts[0] |
+            select(.name == "images-manifest" and .expired == false) | .id' <<< "$artifacts")
+          if ! [[ "$artifact_id" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::Expected one available immutable image manifest artifact for this CI run.'
+            exit 1
+          fi
+          echo "id=$artifact_id" >> "$GITHUB_OUTPUT"
+          printf "Candidate manifest artifact \`%s\`\n" "$artifact_id" >> "$GITHUB_STEP_SUMMARY"
+      - name: Download image manifest artifact
+        id: download-images-manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 1
+        continue-on-error: true
+        with: &download-images-manifest-inputs
+          artifact-ids: ${{ steps.artifact.outputs.id }}
+          path: ${{ runner.temp }}/publication
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Retry image manifest artifact download
+        if: steps.download-images-manifest.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 1
+        with: *download-images-manifest-inputs
+      - name: Validate the publishing attempt and full source receipt
+        id: publication
+        run: python3 scripts/release/advance-main-image-aliases.py --validate-only "$RUNNER_TEMP/publication/images-manifest.json"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.publication.outputs.ready == 'true'
+        with:
+          version: v0.30.1
+          driver: docker
+          cache-binary: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.publication.outputs.ready == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/cosign
+        if: steps.publication.outputs.ready == 'true'
+      - name: Move only fast-forward aliases
+        if: steps.publication.outputs.ready == 'true'
+        run: python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"
+
+  codeql:
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'WasalX/wasalx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        language: [actions, java-kotlin, javascript-typescript, python, ruby]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  ui-coverage:
+    name: UI coverage
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'WasalX/wasalx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.13.1"
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+      - name: Map UI screen and control coverage
+        run: |
+          mkdir -p "$RUNNER_TEMP/test-coverage"
+          node scripts/ui-coverage.mjs | tee "$RUNNER_TEMP/test-coverage/ui-coverage.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-coverage
+          path: ${{ runner.temp }}/test-coverage/ui-coverage.md
+          if-no-files-found: error
+          retention-days: 7

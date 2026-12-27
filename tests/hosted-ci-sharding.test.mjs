@@ -248,8 +248,10 @@ test("PR unit selection catches a hidden transitive regression and falls back on
   assert.deepEqual(
     jobs.checks.strategy.matrix.include.filter((row) => row.mode === "unit"),
     [
-      { name: "Unit 1/2", mode: "unit", shard: 1 },
-      { name: "Unit 2/2", mode: "unit", shard: 2 },
+      { name: "Unit 1/4", mode: "unit", shard: 1 },
+      { name: "Unit 2/4", mode: "unit", shard: 2 },
+      { name: "Unit 3/4", mode: "unit", shard: 3 },
+      { name: "Unit 4/4", mode: "unit", shard: 4 },
     ],
   );
   assert.match(
@@ -823,11 +825,11 @@ test("covers a source module", () => assert.equal(covered, true));
 });
 
 test("full unit shards cover the unit inventory, including the add-on fixture consumers", () => {
-  const shards = [1, 2].map((shard) => shardFiles(unitFiles, shard, 2));
+  const shards = [1, 2, 3, 4].map((shard) => shardFiles(unitFiles, shard, 4));
   const covered = shards.flat();
   assert.deepEqual(covered.toSorted(), unitFiles.toSorted());
   assert.deepEqual(
-    [1, 2].map((shard) => shardFiles(unitFiles.toReversed(), shard, 2)),
+    [1, 2, 3, 4].map((shard) => shardFiles(unitFiles.toReversed(), shard, 4)),
     shards,
   );
   for (const file of [

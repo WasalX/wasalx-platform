@@ -77,10 +77,7 @@ async function addonFixture(file, job) {
 }
 
 test("a workspace reinstall cannot replace the sidebar add-on checkout", async () => {
-  const { steps, check } = await addonFixture(
-    "zammad-compatibility.yml",
-    "source-checks",
-  );
+  const { steps, check } = await addonFixture("ci.yml", "zammad-source-checks");
   const fetch = steps.find((step) => step.run === "pnpm run zammad:fetch");
   const index = steps.indexOf(fetch) + 1;
   steps.splice(index, 0, structuredClone(steps[0]), {
@@ -92,10 +89,7 @@ test("a workspace reinstall cannot replace the sidebar add-on checkout", async (
 });
 
 test("the sidebar harness needs its own install even after a successful refetch", async () => {
-  const { steps, check } = await addonFixture(
-    "zammad-compatibility.yml",
-    "source-checks",
-  );
+  const { steps, check } = await addonFixture("ci.yml", "zammad-source-checks");
   const install = steps.find((step) =>
     step["working-directory"]?.startsWith(".zammad-addon/"),
   );
@@ -184,7 +178,7 @@ test("only a reachable clean overlapping the cache invalidates a reader download
 });
 
 test("selector directory precedence allows an explicit checkout root", async () => {
-  const workflow = parse(await read(".github/workflows/cache-seed.yml"));
+  const workflow = parse(await read(".github/workflows/scheduled.yml"));
   const job = workflow.jobs["seed-selection"];
   workflow.defaults.run["working-directory"] = "scripts";
   job.defaults = { run: { "working-directory": "./" } };
@@ -385,16 +379,15 @@ test("browser jobs share the pinned Chromium archive installer and only main see
     assert.deepEqual(install.with, { "browsers-path": path }, id);
     assert.equal(job.env.PLAYWRIGHT_BROWSERS_PATH, path, id);
   }
-  const { jobs: seeds } = parse(await read(".github/workflows/cache-seed.yml"));
+  const seeds = parse(await read(".github/workflows/scheduled.yml")).jobs;
   assert.deepEqual(
     seeds["seed-caches"].steps.find((step) => step.uses === action).with,
     { seed: "true" },
   );
 
-  const { jobs: zammadJobs } = parse(
-    await read(".github/workflows/zammad-compatibility.yml"),
+  assert(
+    !jobs["zammad-compatibility"].steps.some((step) => step.uses === action),
   );
-  assert(!zammadJobs.compatibility.steps.some((step) => step.uses === action));
   assert(
     !seeds["seed-zammad-cache"].steps.some((step) => step.uses === action),
   );
@@ -434,7 +427,7 @@ test("browser jobs share the pinned Chromium archive installer and only main see
     key: "${{ steps.chromium-cache.outputs.cache-primary-key }}",
   });
 
-  for (const job of [...Object.values(jobs), zammadJobs.compatibility]) {
+  for (const job of Object.values(jobs)) {
     for (const step of job.steps ?? []) {
       assert(
         !/pnpm exec playwright install (?:--only-shell|--no-shell) chromium/u.test(

@@ -298,12 +298,8 @@ concurrentTest(
       "services/identity-policy-activator/src/attestation.ts";
     const packageSource = "packages/core/src/policy.ts";
     const manifest = ".github/actions/ci-pnpm/action.yml";
-    const nested = ".github/actions/zammad-compat-image/action.yaml";
+    const nested = ".github/actions/zammad-compat-image/action.yml";
     const fixtures = {
-      ".github/workflows/zammad-compatibility.yml": `
-      steps:
-        - uses: ./.github/actions/ci-pnpm
-    `,
       [manifest]: `
       steps:
         - uses: './.github/actions/zammad-compat-image'
@@ -1123,25 +1119,26 @@ concurrentTest(
         Object.hasOwn(timings.filesMs, file)
           ? timings.filesMs[file]
           : timings.defaultMs;
-      const shards = [
-        { files: [], duration: BigInt(timings.firstShardSetupMs * 4) },
-        { files: [], duration: 0n },
-      ];
+      const shards = Array.from({ length: 4 }, (_, index) => ({
+        files: [],
+        duration: index === 0 ? BigInt(timings.firstShardSetupMs * 4) : 0n,
+      }));
       for (const file of [...unitSet].sort(
         (a, b) => weight(b) - weight(a) || a.localeCompare(b, "en"),
       )) {
-        const next =
-          shards[1].duration < shards[0].duration ? shards[1] : shards[0];
+        const next = shards.reduce((lightest, candidate) =>
+          candidate.duration < lightest.duration ? candidate : lightest,
+        );
         next.files.push(file);
         next.duration += BigInt(weight(file));
       }
-      assert(shards[0].files.length > 0 && shards[1].files.length > 0);
-      const combined = [...shards[0].files, ...shards[1].files];
+      assert(shards.every((shard) => shard.files.length > 0));
+      const combined = shards.flatMap((shard) => shard.files);
       assert.equal(new Set(combined).size, combined.length);
       assert.deepEqual(
         combined.sort(),
         [...unitSet].sort(),
-        "unit shards 1/2 + 2/2 must provide 100% coverage of unitFiles",
+        "unit shards 1/4 through 4/4 must provide 100% coverage of unitFiles",
       );
       const config = JSON.parse(
         readFileSync(join(cwd, "scripts/hosted-ci-config.json"), "utf8"),
