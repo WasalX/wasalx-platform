@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { CaseWorkspaceHealthConfig } from "../services/control-api/dist/case-workspace-health.config.js";
 import { DeliveriesController } from "../services/control-api/dist/deliveries.controller.js";
 import { TenantHealthController } from "../services/control-api/dist/tenant-health.controller.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
@@ -59,7 +60,10 @@ export async function verifyReviewSummary(f, review, database) {
   assert.deepEqual(otherSummary, { open: 0, attention: 0 }, otherMsg);
 
   // Health reads every delivery state in one pass, so each count must still match its own state.
-  const health = new TenantHealthController(database);
+  const health = new TenantHealthController(
+    database,
+    new CaseWorkspaceHealthConfig(),
+  );
   const states = (
     await f.admin.query(
       `SELECT count(*)::int AS total,
