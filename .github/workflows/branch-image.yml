@@ -321,6 +321,22 @@ jobs:
           jq -e --arg commit "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" \
             '.commit == $commit and .tree == $tree' images-manifest.json >/dev/null
           node scripts/dev-install/container-stack.mjs publish images-manifest.json > dev-compose.json
+      - name: List the published image digests
+        run: >-
+          jq -er '.images[] | "\(.digest | ltrimstr("sha256:"))  \(.pullReference | split("@")[0])"'
+          images-manifest.json > image-subjects.txt
+      - name: Attest every published image digest
+        id: attest-images
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: image-subjects.txt
+      - name: Verify the image provenance before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION_BUNDLE: ${{ steps.attest-images.outputs.bundle-path }}
+        run: |
+          source scripts/release/image-manifest.sh
+          verify_image_provenance_bundle images-manifest.json "$GITHUB_SHA" "$ATTESTATION_BUNDLE"
       - name: Attest the complete DEV Compose model
         id: attest-compose
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
