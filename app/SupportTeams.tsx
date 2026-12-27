@@ -1,6 +1,9 @@
 "use client";
 
+import { flushSync } from "react-dom";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { formatNumber } from "../lib/i18n/format.ts";
+import { boundedTextProblem } from "../packages/core/src/operator-field-rules.ts";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { createLatestRequestFence } from "../lib/operator-ui";
@@ -20,13 +23,15 @@ import { ServiceAccess } from "./ServiceAccess";
 import type { IdentityOperation } from "../lib/service-access-contract";
 
 export type TeamOperation = Intent["kind"] | "TEAM_LIST" | "TEAM_SHOW" | "TEAM_RECEIPT" | IdentityOperation;
+const teamNameMaxLength = 160;
 export function SupportTeams({ execute, scope, owner = false, onCountChange }: { execute: <T>(operation: TeamOperation, input: Record<string, unknown>, signal?: AbortSignal) => Promise<T>; scope: string; owner?: boolean; onCountChange?: (summary: { count: number; hasMore: boolean } | null) => void }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [draft, setDraft] = useState({ name: "", note: "", active: true });
+  const [showNameError, setShowNameError] = useState(false);
   const [grants, setGrants] = useState<Record<string, Access[]>>({});
   const [grantVersions, setGrantVersions] = useState<Record<string, string>>({});
   const [draftVersion, setDraftVersion] = useState<string | null>(null);
@@ -61,6 +66,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
   const [automationOpen, setAutomationOpen] = useState(false);
   const { facts, remember } = useTeamFacts({ execute: execute as Parameters<typeof useTeamFacts>[0]["execute"], owner, teams });
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
   const returnTo = useRef<string | null>(null);
   const storageKey = teamRecoveryKey(scope);
   const dirty = selected === "new" ? Boolean(draft.name || draft.note) : Boolean(detail && (draft.name !== detail.name || draft.note !== detail.note || draft.active !== detail.active || Object.keys(grants).length));
@@ -148,6 +154,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     const execution = fence.current.begin();
     inFlight.current = true;
     setSelected(id); setDetail(null); setGrants({}); setGrantVersions({}); setDraftVersion(null); setError(null); setNotice(null);
+    setShowNameError(false);
     if (id === "new") { inFlight.current = false; setDraft({ name: "", note: "", active: true }); return; }
     setBusy(true);
     try {
@@ -221,17 +228,29 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
 
   const settle = (cancel: boolean) => { setChecking(true); void reconcile(cancel).finally(() => setChecking(false)); };
   const detailsChanged = (active: boolean) => Boolean(detail && (draft.name !== detail.name || draft.note !== detail.note || active !== detail.active));
+  const nameProblem = boundedTextProblem(draft.name.trim(), teamNameMaxLength);
+  const nameError = !showNameError || !nameProblem ? null
+    : nameProblem === "required" ? t("teamsAdmin.nameRequired")
+    : nameProblem === "long" ? t("common.forms.tooLong", { max: formatNumber(teamNameMaxLength, locale) })
+    : t("common.forms.controlCharacters");
   // Access goes first: saving the team itself gives every person a new version. Each change keeps its own receipt,
   // and the first one that is not confirmed stops the rest, which stay on the page unsaved.
   const saveAll = async (active: boolean) => {
-    if (!detail) { await mutate("TEAM_CREATE", { name: draft.name, note: draft.note }); return; }
+    if (!detail) { await mutate("TEAM_CREATE", { name: draft.name.trim(), note: draft.note }); return; }
     for (const member of detail.members) {
       const access = grants[member.id];
       if (access && !(await mutate("TEAM_GRANT_SAVE", { team_id: detail.id, member_id: member.id, expected_version: grantVersions[member.id] ?? member.version, access }))) return;
     }
-    if (detailsChanged(active)) await mutate("TEAM_SAVE", { name: draft.name, note: draft.note, team_id: detail.id, expected_version: draftVersion, active });
+    if (detailsChanged(active)) await mutate("TEAM_SAVE", { name: draft.name.trim(), note: draft.note, team_id: detail.id, expected_version: draftVersion, active });
   };
-  const save = (event: FormEvent) => { event.preventDefault(); void saveAll(draft.active); };
+  const rejectName = () => { flushSync(() => setShowNameError(true)); nameInput.current?.focus(); };
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    // The name is checked only when it is sent, so someone who changes only access is never stopped by it.
+    if (nameProblem && (!detail || detailsChanged(draft.active))) { rejectName(); return; }
+    setShowNameError(false);
+    void saveAll(draft.active);
+  };
   const updateGrant = (member: TeamMember, access: Access[]) => {
     if (sameAccess(access, member.direct_access)) {
       setGrants(current => { const remaining = { ...current }; delete remaining[member.id]; return remaining; });
@@ -262,7 +281,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
   return <section className={styles.page} aria-labelledby="support-teams-heading" data-unsaved={dirty || undefined}>
     <h2 id="support-teams-heading" className="sr-only">{t("teamsAdmin.title")}</h2>
     <PageActions>{selected !== null
-      ? editing ? <Button form="team-form" type="submit" variant="primary" loading={busy} disabled={blocked || !draft.name.trim() || !dirty}>{t("teamsAdmin.save")}</Button> : null
+      ? editing ? <Button form="team-form" type="submit" variant="primary" loading={busy} disabled={blocked || Boolean(detail) && !dirty}>{t("teamsAdmin.save")}</Button> : null
       : teams !== null || loading || denied ? <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={blocked || teams === null && !denied} onClick={() => void open("new")}><MarketingIcon name="plus" /><span>{t("teamsAdmin.createTeam")}</span></button> : null}</PageActions>
     {selected !== null ? <PageRecord back={t("teamsAdmin.title")} disabled={busy} onBack={close} title={detail?.name ?? (selected === "new" ? t("teamsAdmin.createTeam") : teams?.find(team => team.id === selected)?.name ?? "")} titleRef={headingRef} /> : null}
     {feedbackError && !(pending && feedbackError === t("teamsAdmin.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}>
@@ -278,12 +297,19 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
       {cursor ? <Button className={styles.more} disabled={blocked} onClick={() => void reload(cursor)}>{t("teamsAdmin.more")}</Button> : null}
     </> : null}
     {editing ? <>
-      <form id="team-form" className={styles.form} onSubmit={save}><fieldset disabled={blocked || !canManage}><Card as="div">
+      <form id="team-form" className={styles.form} noValidate onSubmit={save}><fieldset disabled={blocked || !canManage}><Card as="div">
         <div className={styles.fields}>
-          <Field label={t("teamsAdmin.name")}><input required maxLength={160} value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/></Field>
+          <label className={styles.field} htmlFor="support-team-name">
+            <span id="support-team-name-label">{t("teamsAdmin.name")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
+            <input ref={nameInput} id="support-team-name" required maxLength={teamNameMaxLength}
+              aria-labelledby="support-team-name-label" aria-invalid={Boolean(nameError) || undefined}
+              aria-describedby={nameError ? "support-team-name-error" : undefined}
+              value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/>
+            {nameError ? <small id="support-team-name-error" className="field-error">{nameError}</small> : null}
+          </label>
           <Field label={t("teamsAdmin.note")}><input maxLength={250} value={draft.note} onChange={event => setDraft(current => ({ ...current, note: event.target.value }))}/></Field>
         </div>
-        {detail ? <div className={styles.setting}><span aria-hidden="true">{t("teamsAdmin.active")}</span><Switch checked={draft.active} disabled={blocked || !canManage} label={t("teamsAdmin.active")} onChange={active => { if (!active && detail.active) setTurningOff(true); else setDraft(current => ({ ...current, active })); }} /></div> : null}
+        {detail ? <div className={styles.setting}><span aria-hidden="true">{t("teamsAdmin.active")}</span><Switch checked={draft.active} disabled={blocked || !canManage} label={t("teamsAdmin.active")} onChange={active => { if (!active && detail.active) { if (nameProblem) rejectName(); else setTurningOff(true); } else setDraft(current => ({ ...current, active })); }} /></div> : null}
       </Card></fieldset></form>
       {detail ? <TeamPeople detail={detail} disabled={blocked} grants={grants} onChange={updateGrant} onMore={() => void moreMembers()} /> : null}
     </> : null}

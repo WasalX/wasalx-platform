@@ -208,6 +208,7 @@ export const englishCaseMessages = {
   "teamsAdmin.title": "Teams",
   "teamsAdmin.createTeam": "New team",
   "teamsAdmin.name": "Name",
+  "teamsAdmin.nameRequired": "Enter a team name.",
   "teamsAdmin.note": "Description",
   "teamsAdmin.active": "Active",
   "teamsAdmin.archived": "Off",

@@ -59,7 +59,7 @@ for (const { surface, script, observedSeconds } of journeys) {
   });
 }
 
-for (const phase of ["verification-time", "teams-list-recovery", "teams", "mailbox-settings", "mailbox-administration"]) {
+for (const phase of ["verification-time", "teams-list-recovery", "teams", "support-decisions", "mailbox-settings", "mailbox-administration"]) {
   for (const locale of ["en", "ar"]) {
     test(`synthetic administration ${phase} (${locale})`, async ({ baseURL }, testInfo) => {
       // Inherit the Storybook suite's 60 s case cap, including child teardown.

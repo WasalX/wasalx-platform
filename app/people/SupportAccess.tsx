@@ -1,8 +1,14 @@
 "use client";
+import { flushSync } from "react-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isAbortError } from "../../lib/bot-conversations";
-import { formatDuration, formatInitials } from "../../lib/i18n/format.ts";
+import {
+  formatDuration,
+  formatInitials,
+  formatNumber,
+} from "../../lib/i18n/format.ts";
 import { listAccessDenied } from "../../lib/list-page.ts";
+import { hasControlCharacters } from "../../packages/core/src/operator-field-rules.ts";
 import {
   createLatestRequestFence,
   operatorFailureMessage,
@@ -247,6 +253,10 @@ function EarlierRequest({ request }: { request: SupportAccessRequest }) {
   );
 }
 
+// The control API's own limits for a decision (support-access.controller.ts).
+const decisionMinutes = { min: 5, max: 60 } as const;
+const decisionReasonLength = { min: 3, max: 500 } as const;
+
 function SupportRequestCard({
   request,
   canApprove,
@@ -267,17 +277,55 @@ function SupportRequestCard({
   const [action, setActionState] = useState<
     "approve" | "deny" | "revoke" | null
   >(null);
-  const [minutes, setMinutes] = useState(String(Math.max(5, requestedMinutes)));
+  const [minutes, setMinutes] = useState(
+    String(Math.max(decisionMinutes.min, requestedMinutes)),
+  );
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showFieldError, setShowFieldError] = useState(false);
+  const minutesInput = useRef<HTMLInputElement>(null);
+  const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const approving = action === "approve";
+  const maximumMinutes = Math.min(requestedMinutes, decisionMinutes.max);
+  const grantedMinutes = Number(minutes);
+  const decisionReason = reason.trim();
+  const fieldProblem = () => {
+    if (approving)
+      return Number.isInteger(grantedMinutes) &&
+        grantedMinutes >= decisionMinutes.min &&
+        grantedMinutes <= maximumMinutes
+        ? null
+        : t("tenant.support.drawer.minutesRange", {
+            min: formatNumber(decisionMinutes.min, locale),
+            max: formatNumber(maximumMinutes, locale),
+          });
+    if (decisionReason.length < decisionReasonLength.min)
+      return t("tenant.support.drawer.reasonShort", {
+        min: formatNumber(decisionReasonLength.min, locale),
+      });
+    if (decisionReason.length > decisionReasonLength.max)
+      return t("common.forms.tooLong", {
+        max: formatNumber(decisionReasonLength.max, locale),
+      });
+    return hasControlCharacters(decisionReason)
+      ? t("tenant.support.drawer.reasonControl")
+      : null;
+  };
+  const fieldError = showFieldError ? fieldProblem() : null;
   const setAction = (next: typeof action) => {
     setActionState(next);
     setError(null);
+    setShowFieldError(false);
     setDeciding(next !== null);
   };
   const decide = async () => {
     if (!action || pending) return;
+    if (fieldProblem()) {
+      flushSync(() => setShowFieldError(true));
+      (approving ? minutesInput : reasonInput).current?.focus();
+      return;
+    }
     setPending(true);
     setError(null);
     try {
@@ -288,9 +336,9 @@ function SupportRequestCard({
           headers: mutationHeaders,
           body: JSON.stringify({
             expectedVersion: Number(request.version),
-            ...(action === "approve"
-              ? { durationSeconds: Number(minutes) * 60 }
-              : { reason: reason.trim() }),
+            ...(approving
+              ? { durationSeconds: grantedMinutes * 60 }
+              : { reason: decisionReason }),
           }),
         },
       );
@@ -308,6 +356,14 @@ function SupportRequestCard({
   };
   const active = request.state === "APPROVED";
   const titleId = `support-request-${request.id}`;
+  const fieldId = `${titleId}-field`;
+  const field = {
+    id: fieldId,
+    required: true,
+    "aria-labelledby": `${fieldId}-label`,
+    "aria-invalid": Boolean(fieldError) || undefined,
+    "aria-describedby": `${fieldError ? `${fieldId}-error ` : ""}${fieldId}-help`,
+  };
   return (
     <Card aria-labelledby={titleId} as="article">
       <div className={styles.requestHead}>
@@ -361,7 +417,7 @@ function SupportRequestCard({
           aria-labelledby={`${titleId}-decision`}
           busy={pending}
           cancel={() => setAction(null)}
-          className={`${styles.confirm} ${action === "approve" ? styles.calm : ""}`}
+          className={`${styles.confirm} ${approving ? styles.calm : ""}`}
         >
           <h3 id={`${titleId}-decision`}>
             {t(
@@ -372,35 +428,48 @@ function SupportRequestCard({
                   : "tenant.support.drawer.revokeTitle",
             )}
           </h3>
-          <p>
+          <p id={`${fieldId}-help`}>
             {t(
               action === "approve"
                 ? "tenant.support.drawer.approveBody"
                 : "tenant.support.drawer.reasonBody",
             )}
           </p>
-          {action === "approve" ? (
-            <label>
-              <span>{t("tenant.support.drawer.grantedMinutes")}</span>
+          <label htmlFor={fieldId}>
+            <span id={`${fieldId}-label`}>
+              {t(
+                approving
+                  ? "tenant.support.drawer.grantedMinutes"
+                  : "tenant.support.drawer.decisionReason",
+              )}{" "}
+              <small aria-hidden="true">{t("common.forms.required")}</small>
+            </span>
+            {approving ? (
               <input
-                max={requestedMinutes}
-                min={5}
+                {...field}
+                max={maximumMinutes}
+                min={decisionMinutes.min}
                 onChange={(event) => setMinutes(event.target.value)}
+                ref={minutesInput}
                 type="number"
                 value={minutes}
               />
-            </label>
-          ) : (
-            <label>
-              <span>{t("tenant.support.drawer.decisionReason")}</span>
+            ) : (
               <textarea
-                maxLength={500}
+                {...field}
+                maxLength={decisionReasonLength.max}
                 onChange={(event) => setReason(event.target.value)}
                 placeholder={t("tenant.support.drawer.reasonPlaceholder")}
+                ref={reasonInput}
                 value={reason}
               />
-            </label>
-          )}
+            )}
+            {fieldError ? (
+              <small className="field-error" id={`${fieldId}-error`}>
+                {fieldError}
+              </small>
+            ) : null}
+          </label>
           {error ? <DecisionError error={error} /> : null}
           <div className={styles.actions}>
             <Button
@@ -411,14 +480,7 @@ function SupportRequestCard({
               {t("tenant.support.actions.cancel")}
             </Button>
             <Button
-              disabled={
-                pending ||
-                (action !== "approve" && reason.trim().length < 3) ||
-                (action === "approve" &&
-                  (Number(minutes) < 5 ||
-                    Number(minutes) * 60 >
-                      Number(request.requested_duration_seconds)))
-              }
+              disabled={pending}
               loading={pending}
               onClick={() => void decide()}
               variant={action === "approve" ? "primary" : "danger"}
