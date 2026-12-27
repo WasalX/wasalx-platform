@@ -64,6 +64,9 @@ async function captureReview(
           exact: true,
         })
         .click();
+      // The open account menu would cover the subject, which an in-viewport check cannot see.
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#platform-account")).toBeHidden();
     }
     await expect(page.locator("#platform-main")).toHaveCSS(
       "color-scheme",
