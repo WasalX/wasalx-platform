@@ -97,6 +97,7 @@
     "stylelint-config-standard": "41.1.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.77.0",
+    "undici": "7.30.2",
     "wrangler": "4.177.0",
     "yaml": "2.9.1"
   },
