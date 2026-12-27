@@ -58,6 +58,11 @@
   max-inline-size: calc(var(--wx-content-max) + 2 * var(--wx-space-8));
 }
 
+/* This card has a margin, so a full width would push its end off the page. */
+.sheet > :global(.connection-detail-error) {
+  inline-size: auto;
+}
+
 .head.head {
   flex: none;
   flex-wrap: wrap;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 type Props = Omit<React.ComponentPropsWithoutRef<"dialog">, "open"> & {
   close: () => void;
@@ -39,6 +39,94 @@ function focusOrigin() {
     active !== document.documentElement
     ? active
     : null;
+}
+
+// Inline drafts can close together with a discard dialog. Restore focus after
+// its cleanup, skipping controls that are still disabled during a save.
+export function useEditorReturnFocus(open: boolean) {
+  const pending = useRef<{
+    origin: HTMLElement | null;
+    originId?: string;
+    rowId?: string;
+  } | null>(null);
+  const wasOpen = useRef(open);
+  useLayoutEffect(() => {
+    const closing = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (!closing || !pending.current) return;
+    const { origin, originId, rowId } = pending.current;
+    const frame = window.requestAnimationFrame(() => {
+      pending.current = null;
+      const liveOrigin = origin?.isConnected
+        ? origin
+        : originId
+          ? document.getElementById(originId)
+          : null;
+      const row = rowId ? document.getElementById(rowId) : null;
+      const heading =
+        document.querySelector<HTMLElement>("#page-record h2[tabindex]") ??
+        document.querySelector<HTMLElement>("main h1");
+      for (const target of [liveOrigin, row, heading]) {
+        if (!target?.isConnected) continue;
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) {
+          target.scrollIntoView({ block: "nearest", inline: "nearest" });
+          break;
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+  return useCallback((rowId?: string) => {
+    const origin = focusOrigin();
+    pending.current = {
+      origin,
+      originId: origin?.id || undefined,
+      rowId,
+    };
+  }, []);
+}
+
+export function useEditorEscape(
+  containerRef: React.RefObject<HTMLElement | null>,
+  requestClose: () => void,
+  options?: {
+    active?: boolean;
+    disabled?: boolean;
+    ignore?: (target: EventTarget | null) => boolean;
+  },
+) {
+  const active = options?.active ?? true;
+  const requestCloseRef = useRef(requestClose);
+  const disabledRef = useRef(Boolean(options?.disabled));
+  const ignoreRef = useRef(options?.ignore);
+  useLayoutEffect(() => {
+    requestCloseRef.current = requestClose;
+    disabledRef.current = Boolean(options?.disabled);
+    ignoreRef.current = options?.ignore;
+  }, [requestClose, options?.disabled, options?.ignore]);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const container = containerRef.current;
+    if (!container) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        disabledRef.current ||
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        ignoreRef.current?.(event.target)
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      requestCloseRef.current();
+    };
+    container.addEventListener("keydown", onKeyDown);
+    return () => container.removeEventListener("keydown", onKeyDown);
+  }, [active, containerRef]);
 }
 
 function isolateSiblings(target: HTMLElement, boundary: HTMLElement) {

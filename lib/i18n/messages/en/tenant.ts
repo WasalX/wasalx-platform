@@ -1314,6 +1314,10 @@ export const englishTenantMessages = {
   "tenant.privacy.detail.title": "Data request",
   "tenant.privacy.detail.type": "Type",
   "tenant.privacy.detail.unavailable": "Request detail unavailable",
+  "tenant.privacy.detail.notFoundTitle": "This privacy request was not found",
+  "tenant.privacy.detail.notFoundBody":
+    "It may have been removed, or it may belong to another workspace.",
+  "tenant.privacy.detail.back": "Back to privacy requests",
   "tenant.privacy.download.body":
     "The link works for {seconds} seconds. The file itself is deleted later, by your privacy settings.",
   "tenant.privacy.download.previewVerified": "Sample link verified",
@@ -1738,6 +1742,10 @@ export const englishTenantMessages = {
   "tenant.deliveries.detail.title": "Message details",
   "tenant.deliveries.detail.loading": "Loading…",
   "tenant.deliveries.detail.unavailable": "The details are not available",
+  "tenant.deliveries.detail.notFoundTitle": "This message was not found",
+  "tenant.deliveries.detail.notFoundBody":
+    "It may have been removed, or it may belong to another workspace.",
+  "tenant.deliveries.detail.back": "Back to messages",
   "tenant.deliveries.detail.currentState": "Details",
   "tenant.deliveries.detail.channel": "Channel",
   "tenant.deliveries.detail.attempts": "Tries",
@@ -2436,6 +2444,7 @@ export const englishTenantMessages = {
   "tenant.group.configuration.notFoundBody":
     "It may have been removed, or it may belong to another workspace.",
   "tenant.group.configuration.notFoundTitle": "Group not found",
+  "tenant.group.configuration.back": "Back to groups",
   "tenant.group.configuration.readOnlyBody":
     " You can look but not change anything.",
   "tenant.group.configuration.readOnlyTitle": "Read-only.",

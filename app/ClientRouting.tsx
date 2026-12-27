@@ -45,7 +45,7 @@ import { changeLabel, PublishBar } from "./customers/PublishBar";
 import { SourceList } from "./customers/SourceList";
 import styles from "./customers/customers.module.css";
 import { Card, EmptyNote } from "./design-system/kit";
-import { ModalDialog } from "./ModalDialog";
+import { ModalDialog, useEditorReturnFocus } from "./ModalDialog";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { NativeRoutingSync } from "./NativeRoutingSync";
@@ -127,7 +127,7 @@ export function ClientRouting({
   const [notice, setNotice] = useState<string | null>(null);
   const [editor, setEditor] = useState<ClientRoutingDefinition | null>(null);
   const [editorStart, setEditorStart] = useState<EditorStart | null>(null);
-  const editorReturnFocus = useRef<HTMLElement | null>(null);
+  const rememberEditorFocus = useEditorReturnFocus(editor !== null);
   const [activationTarget, setActivationTarget] = useState<{
     row: Row;
     definition: ClientRoutingDefinition;
@@ -151,10 +151,6 @@ export function ClientRouting({
       origin: SupportQueueOrigin = null,
       start: EditorStart = { initial: definition, openCustomer: null },
     ) => {
-      editorReturnFocus.current =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
       setError(null);
       setSupportOrigin(origin);
       setEditorStart(start);
@@ -164,9 +160,6 @@ export function ClientRouting({
   );
   const closeEditor = useCallback(() => {
     setEditor(null);
-    window.requestAnimationFrame(() =>
-      editorReturnFocus.current?.focus({ preventScroll: true }),
-    );
   }, []);
   const editorOpen = editor !== null;
   useEffect(() => {
@@ -489,6 +482,10 @@ export function ClientRouting({
     }
   }, [active, compared, versionCursor]);
   const newDraft = async (customer?: { id: string } | "new") => {
+    // Capture before loading the active version can disable the trigger.
+    rememberEditorFocus(
+      selected ? `routing-version-${String(selected.id)}` : undefined,
+    );
     setBusy(true);
     setError(null);
     try {
@@ -955,6 +952,7 @@ export function ClientRouting({
                 versions.map((row) => (
                   <button
                     key={String(row.id)}
+                    id={`routing-version-${String(row.id)}`}
                     className={String(row.id) === selectedId ? "selected" : ""}
                     aria-pressed={String(row.id) === selectedId}
                     onClick={() => setSelectedId(String(row.id))}
