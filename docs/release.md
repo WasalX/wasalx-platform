@@ -9,10 +9,14 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
 1. **Published by CI.** The successful `main` push builds and inspects the
    21 catalog images from the admitted commit, signs them with keyless
    Cosign, and [verifies each digest's SLSA provenance in the registry](runbooks/images-by-digest.md)
-   before recording the published digests.
+   before recording the published digests. One native GitHub build provenance
+   attestation covers the complete digest set.
    [`release.yml`](../.github/workflows/release.yml) calls
    [`promote-tag.sh`](../scripts/release/promote-tag.sh) to verify and retag
-   those digests without rebuilding them. Promotion hashes each alias's raw
+   those digests without rebuilding them. RC and stable promotion both require
+   the native attestation and the Cosign provenance for every digest. The job
+   summary linked from the environment's deployment lists the admitted digests.
+   Promotion hashes each alias's raw
    registry manifest and checks it against the verified digest before publishing.
 2. **Fully tested.** Publication verifies a successful merge-queue `ci-gate`
    for the main commit when a matching queue run exists. With no matching

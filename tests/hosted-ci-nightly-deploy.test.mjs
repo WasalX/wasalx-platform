@@ -3176,6 +3176,34 @@ test("main alias updates report independently and use the exact successful CI at
   const proof = manifest.steps.find(
     (step) => step.with?.name === "dev-compose-attestation",
   );
+  const attestImages = manifest.steps.find(
+    (step) => step.id === "attest-images",
+  );
+  const verifyImages = manifest.steps.find(
+    (step) => step.name === "Verify the image provenance before publication",
+  );
+  const subjects =
+    manifest.steps[manifest.steps.indexOf(attestImages) - 1].run;
+  assert.equal(attestImages.uses, attest.uses);
+  assert.deepEqual(attestImages.with, {
+    "subject-checksums": "image-subjects.txt",
+  });
+  assert.equal(
+    verifyImages.env.ATTESTATION_BUNDLE,
+    "${{ steps.attest-images.outputs.bundle-path }}",
+  );
+  assert.match(
+    verifyImages.run,
+    /^verify_image_provenance_bundle images-manifest\.json "\$GITHUB_SHA" "\$ATTESTATION_BUNDLE"$/mu,
+  );
+  assert(
+    manifest.steps.indexOf(attestImages) < manifest.steps.indexOf(verifyImages),
+  );
+  assert(manifest.steps.indexOf(verifyImages) < manifest.steps.indexOf(upload));
+  for (const step of [attestImages, verifyImages]) {
+    assert.equal(step.if, undefined);
+    assert.equal(step["continue-on-error"], undefined);
+  }
   assert.deepEqual(attest.with, { "subject-path": "dev-compose.json" });
   assert.equal(
     verify.env.ATTESTATION_BUNDLE,
@@ -3201,6 +3229,24 @@ test("main alias updates report independently and use the exact successful CI at
   );
   t.after(() => rm(directory, { recursive: true, force: true }));
   const commit = "a".repeat(40);
+  const digest = "b".repeat(64);
+  await writeFile(
+    join(directory, "images-manifest.json"),
+    JSON.stringify({
+      images: {
+        portal: {
+          digest: `sha256:${digest}`,
+          pullReference: `ghcr.io/wasalx/portal@sha256:${digest}`,
+        },
+      },
+    }),
+  );
+  const listed = runWorkflowScript(subjects, {}, directory);
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(
+    await readFile(join(directory, "image-subjects.txt"), "utf8"),
+    `${digest}  ghcr.io/wasalx/portal\n`,
+  );
   for (const publicationComplete of [true, false]) {
     const summary = join(directory, String(publicationComplete));
     const output = summary + ".output";
