@@ -25,6 +25,7 @@ import { formatNumber } from "../../../lib/i18n/format";
 import { operatorFailureMessage } from "../../../lib/operator-ui";
 import { replaceWorkflowHandoffTarget } from "../../../lib/workflow-graph";
 import { IconButton, Tag } from "../../design-system/kit";
+import { EditorField } from "../../EditorForm";
 import { MarketingIcon } from "../../MarketingIcon";
 import styles from "./editor.module.css";
 import { type BotFlowNode } from "../../../packages/core/src/bot-flow";
@@ -129,8 +130,7 @@ export function BotNodeEditor({
         </label>
         {node.type === "send_text" ? (
           <>
-            <label htmlFor={`${id}-text`}>
-              {t("bot.node.message")}
+            <EditorField label={t("bot.node.message")}>
               <textarea
                 id={`${id}-text`}
                 required
@@ -141,7 +141,7 @@ export function BotNodeEditor({
                   replace({ ...node, text: event.target.value })
                 }
               />
-            </label>
+            </EditorField>
             <NextNodeSelect
               id={`${id}-next`}
               value={node.next}
@@ -152,8 +152,7 @@ export function BotNodeEditor({
         ) : null}
         {node.type === "send_media" ? (
           <>
-            <label htmlFor={`${id}-asset`}>
-              {t("bot.media.file")}
+            <EditorField label={t("bot.media.file")}>
               <select
                 id={`${id}-asset`}
                 required
@@ -169,7 +168,7 @@ export function BotNodeEditor({
                   </option>
                 ))}
               </select>
-            </label>
+            </EditorField>
             <label htmlFor={`${id}-upload`}>
               {t("bot.media.upload")}
               <input
@@ -235,8 +234,10 @@ export function BotNodeEditor({
         ) : null}
         {node.type === "choice" ? (
           <>
-            <label className="bot-form-wide" htmlFor={`${id}-prompt`}>
-              {t("bot.node.question")}
+            <EditorField
+              className="bot-form-wide"
+              label={t("bot.node.question")}
+            >
               <textarea
                 id={`${id}-prompt`}
                 required
@@ -247,15 +248,16 @@ export function BotNodeEditor({
                   replace({ ...node, prompt: event.target.value })
                 }
               />
-            </label>
+            </EditorField>
             <fieldset className={`bot-choice-editor ${styles.choices}`}>
               <legend>{t("bot.node.options")}</legend>
               {node.options.map((option, index) => (
                 <div className={`bot-choice-row ${styles.choice}`} key={index}>
-                  <label htmlFor={`${id}-choice-${index}-label`}>
-                    {t("bots.choice.label", {
+                  <EditorField
+                    label={t("bots.choice.label", {
                       number: formatNumber(index + 1, locale),
                     })}
+                  >
                     <input
                       id={`${id}-choice-${index}-label`}
                       required
@@ -268,7 +270,7 @@ export function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
+                  </EditorField>
                   <NextNodeSelect
                     id={`${id}-choice-${index}-next`}
                     label={t("bots.choice.then")}
@@ -319,8 +321,7 @@ export function BotNodeEditor({
         ) : null}
         {node.type === "request_location" ? (
           <>
-            <label htmlFor={`${id}-prompt`}>
-              {t("bot.node.requestMessage")}
+            <EditorField label={t("bot.node.requestMessage")}>
               <textarea
                 id={`${id}-prompt`}
                 required
@@ -331,7 +332,7 @@ export function BotNodeEditor({
                   replace({ ...node, prompt: event.target.value })
                 }
               />
-            </label>
+            </EditorField>
             <NextNodeSelect
               id={`${id}-next`}
               value={node.next}
@@ -342,8 +343,7 @@ export function BotNodeEditor({
         ) : null}
         {node.type === "send_location" ? (
           <>
-            <label htmlFor={`${id}-latitude`}>
-              {t("bot.node.latitude")}
+            <EditorField label={t("bot.node.latitude")}>
               <input
                 id={`${id}-latitude`}
                 required
@@ -357,9 +357,8 @@ export function BotNodeEditor({
                   replace({ ...node, latitude: Number(event.target.value) })
                 }
               />
-            </label>
-            <label htmlFor={`${id}-longitude`}>
-              {t("bot.node.longitude")}
+            </EditorField>
+            <EditorField label={t("bot.node.longitude")}>
               <input
                 id={`${id}-longitude`}
                 required
@@ -373,7 +372,7 @@ export function BotNodeEditor({
                   replace({ ...node, longitude: Number(event.target.value) })
                 }
               />
-            </label>
+            </EditorField>
             <label htmlFor={`${id}-name`}>
               {t("bot.node.locationName")}
               <input
@@ -408,8 +407,10 @@ export function BotNodeEditor({
         ) : null}
         {node.type === "send_template" ? (
           <>
-            <label htmlFor={`${id}-template-name`}>
-              {t("bot.node.templateName")}
+            <EditorField
+              label={t("bot.node.templateName")}
+              formatError={t("automation.fields.templateName")}
+            >
               <input
                 id={`${id}-template-name`}
                 required
@@ -421,9 +422,11 @@ export function BotNodeEditor({
                   replace({ ...node, templateName: event.target.value })
                 }
               />
-            </label>
-            <label htmlFor={`${id}-template-language`}>
-              {t("bot.node.templateLanguage")}
+            </EditorField>
+            <EditorField
+              label={t("bot.node.templateLanguage")}
+              formatError={t("automation.fields.templateLanguage")}
+            >
               <input
                 id={`${id}-template-language`}
                 required
@@ -435,12 +438,12 @@ export function BotNodeEditor({
                   replace({ ...node, languageCode: event.target.value })
                 }
               />
-            </label>
-            <label
+            </EditorField>
+            <EditorField
               className="bot-form-wide"
-              htmlFor={`${id}-template-transcript`}
+              label={t("bot.node.templateTranscript")}
+              help={t("bot.node.templateTranscriptHelp")}
             >
-              {t("bot.node.templateTranscript")}
               <textarea
                 id={`${id}-template-transcript`}
                 required
@@ -451,16 +454,16 @@ export function BotNodeEditor({
                   replace({ ...node, transcriptText: event.target.value })
                 }
               />
-              <small>{t("bot.node.templateTranscriptHelp")}</small>
-            </label>
+            </EditorField>
             <fieldset className="bot-action-inputs">
               <legend>{t("bot.node.templateParameters")}</legend>
               {node.bodyParameters.map((parameter, index) => (
                 <div key={index}>
-                  <label htmlFor={`${id}-template-parameter-${index}`}>
-                    {t("bot.node.templateParameter", {
+                  <EditorField
+                    label={t("bot.node.templateParameter", {
                       number: formatNumber(index + 1, locale),
                     })}
+                  >
                     <input
                       id={`${id}-template-parameter-${index}`}
                       required
@@ -477,7 +480,7 @@ export function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
+                  </EditorField>
                   <button
                     type="button"
                     className="button secondary small"
@@ -522,8 +525,10 @@ export function BotNodeEditor({
         ) : null}
         {node.type === "whatsapp_flow" ? (
           <>
-            <label htmlFor={`${id}-flow-id`}>
-              {t("bot.node.flowId")}
+            <EditorField
+              label={t("bot.node.flowId")}
+              formatError={t("automation.fields.flowId")}
+            >
               <input
                 id={`${id}-flow-id`}
                 required
@@ -536,9 +541,11 @@ export function BotNodeEditor({
                   replace({ ...node, flowId: event.target.value })
                 }
               />
-            </label>
-            <label htmlFor={`${id}-flow-screen`}>
-              {t("bot.node.flowScreen")}
+            </EditorField>
+            <EditorField
+              label={t("bot.node.flowScreen")}
+              formatError={t("automation.fields.flowScreen")}
+            >
               <input
                 id={`${id}-flow-screen`}
                 pattern="[A-Za-z][A-Za-z0-9_]{0,63}"
@@ -549,9 +556,11 @@ export function BotNodeEditor({
                   replace({ ...node, screen: event.target.value || undefined })
                 }
               />
-            </label>
-            <label className="bot-form-wide" htmlFor={`${id}-flow-prompt`}>
-              {t("bot.node.flowPrompt")}
+            </EditorField>
+            <EditorField
+              className="bot-form-wide"
+              label={t("bot.node.flowPrompt")}
+            >
               <textarea
                 id={`${id}-flow-prompt`}
                 required
@@ -562,9 +571,8 @@ export function BotNodeEditor({
                   replace({ ...node, prompt: event.target.value })
                 }
               />
-            </label>
-            <label htmlFor={`${id}-flow-button`}>
-              {t("bot.node.flowButton")}
+            </EditorField>
+            <EditorField label={t("bot.node.flowButton")}>
               <input
                 id={`${id}-flow-button`}
                 required
@@ -575,7 +583,7 @@ export function BotNodeEditor({
                   replace({ ...node, buttonLabel: event.target.value })
                 }
               />
-            </label>
+            </EditorField>
             <NextNodeSelect
               id={`${id}-next`}
               value={node.next}
@@ -586,8 +594,7 @@ export function BotNodeEditor({
               <legend>{t("bot.node.flowData")}</legend>
               {Object.entries(node.data).map(([key, inputValue], index) => (
                 <div key={index}>
-                  <label htmlFor={`${id}-flow-data-${index}-key`}>
-                    {t("bot.node.field")}
+                  <EditorField label={t("bot.node.field")}>
                     <input
                       id={`${id}-flow-data-${index}-key`}
                       required
@@ -605,9 +612,8 @@ export function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
-                  <label htmlFor={`${id}-flow-data-${index}-value`}>
-                    {t("bot.node.template")}
+                  </EditorField>
+                  <EditorField label={t("bot.node.template")}>
                     <input
                       id={`${id}-flow-data-${index}-value`}
                       required
@@ -621,7 +627,7 @@ export function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
+                  </EditorField>
                   <button
                     type="button"
                     className="button secondary small"
@@ -660,8 +666,7 @@ export function BotNodeEditor({
         ) : null}
         {node.type === "action" ? (
           <>
-            <label htmlFor={`${id}-action`}>
-              {t("bot.node.action")}
+            <EditorField label={t("bot.node.action")}>
               <select
                 id={`${id}-action`}
                 required
@@ -692,7 +697,7 @@ export function BotNodeEditor({
                   </optgroup>
                 ))}
               </select>
-            </label>
+            </EditorField>
             <NextNodeSelect
               id={`${id}-success`}
               label={t("bot.node.onSuccess")}
@@ -711,8 +716,7 @@ export function BotNodeEditor({
               <legend>{t("bot.node.requestValues")}</legend>
               {Object.entries(node.input).map(([key, inputValue], index) => (
                 <div key={index}>
-                  <label htmlFor={`${id}-input-${index}-key`}>
-                    {t("bot.node.field")}
+                  <EditorField label={t("bot.node.field")}>
                     <input
                       id={`${id}-input-${index}-key`}
                       required
@@ -730,9 +734,8 @@ export function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
-                  <label htmlFor={`${id}-input-${index}-value`}>
-                    {t("bot.node.template")}
+                  </EditorField>
+                  <EditorField label={t("bot.node.template")}>
                     <input
                       id={`${id}-input-${index}-value`}
                       required
@@ -746,7 +749,7 @@ export function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
+                  </EditorField>
                   <button
                     type="button"
                     className="button secondary small"
@@ -816,8 +819,7 @@ export function BotNodeEditor({
             </label>
             {node.target === "FIXED" ? (
               <>
-                <label htmlFor={`${id}-group`}>
-                  {t("bot.node.teamReference")}
+                <EditorField label={t("bot.node.teamReference")}>
                   <select
                     id={`${id}-group`}
                     required
@@ -841,7 +843,7 @@ export function BotNodeEditor({
                       </option>
                     ))}
                   </select>
-                </label>
+                </EditorField>
                 <label htmlFor={`${id}-owner`}>
                   {t("bot.node.fixedOwner")}
                   <select
@@ -928,11 +930,14 @@ export function BotNodeEditor({
               </small>
             </label>
             {node.mainMenuReturn ? (
-              <label
+              <EditorField
                 className="bot-form-wide"
-                htmlFor={`${id}-main-menu-label`}
+                label={t("bot.mainMenu.label")}
+                help={t("bot.mainMenu.labelError", {
+                  min: formatNumber(1, locale),
+                  max: formatNumber(20, locale),
+                })}
               >
-                {t("bot.mainMenu.label")}
                 <input
                   id={`${id}-main-menu-label`}
                   name={`${node.id}_main_menu_label`}
@@ -946,7 +951,6 @@ export function BotNodeEditor({
                       node.mainMenuReturn.label.trim() ||
                     [...node.mainMenuReturn.label].length > 20
                   }
-                  aria-describedby={`${id}-main-menu-label-help`}
                   onChange={(event) =>
                     replace({
                       ...node,
@@ -954,13 +958,7 @@ export function BotNodeEditor({
                     })
                   }
                 />
-                <small id={`${id}-main-menu-label-help`}>
-                  {t("bot.mainMenu.labelError", {
-                    min: formatNumber(1, locale),
-                    max: formatNumber(20, locale),
-                  })}
-                </small>
-              </label>
+              </EditorField>
             ) : null}
             <label htmlFor={`${id}-priority`}>
               {t("bot.node.priority")}
@@ -1024,10 +1022,13 @@ export function BotNodeEditor({
                 </small>
               </label>
               {node.options.map((option, index) => (
-                <label key={index} htmlFor={`${id}-choice-${index}-id`}>
-                  {t("bots.choice.id", {
+                <EditorField
+                  key={index}
+                  label={t("bots.choice.id", {
                     number: formatNumber(index + 1, locale),
                   })}
+                  formatError={t("automation.fields.key")}
+                >
                   <input
                     id={`${id}-choice-${index}-id`}
                     required
@@ -1038,7 +1039,7 @@ export function BotNodeEditor({
                       replaceOption(node, index, { id: event.target.value })
                     }
                   />
-                </label>
+                </EditorField>
               ))}
             </>
           ) : null}
@@ -1093,8 +1094,7 @@ export function NextNodeSelect({
 }) {
   const { locale, t } = useI18n();
   return (
-    <label htmlFor={id}>
-      {label ?? t("bot.node.next")}
+    <EditorField label={label ?? t("bot.node.next")}>
       <select
         id={id}
         required
@@ -1107,6 +1107,6 @@ export function NextNodeSelect({
           </option>
         ))}
       </select>
-    </label>
+    </EditorField>
   );
 }
