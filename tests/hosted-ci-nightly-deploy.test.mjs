@@ -9,9 +9,10 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join, posix } from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
 import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
@@ -2235,6 +2236,66 @@ test("signing, promotion and nightly workflows use the same Cosign pin", async (
     await read("scripts/dev-install/pull-verify.mjs"),
     /assert\.equal\(hash\.digest\("hex"\), cosignPin\.linuxAmd64Sha256/u,
   );
+});
+
+test("a stalled Cosign download leaves time for the installer to retry", async (t) => {
+  // Run 49920052450: one release request hung for 120 s and returned 504. That
+  // spent the installer's --retry-max-time, so none of its six retries ran.
+  const scale = 15;
+  const budget = 120 / scale;
+  const { runs } = parse(await read(`${cosignAction}/action.yml`));
+  const install = runs.steps.find((step) =>
+    step.uses?.startsWith("sigstore/cosign-installer@"),
+  );
+  const home = await mkdtemp(join(tmpdir(), "ci-cosign-curl-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  if (install.env?.CURL_HOME) {
+    assert.equal(install.env.CURL_HOME, "${{ github.action_path }}");
+    const config = await read(`${cosignAction}/.curlrc`);
+    await writeFile(
+      join(home, ".curlrc"),
+      config.replace(
+        /^((?:speed-time|connect-timeout) = )(\d+)$/gmu,
+        (_, option, seconds) => option + Math.ceil(Number(seconds) / scale),
+      ),
+    );
+  }
+  let requests = 0;
+  const server = createServer((_request, response) => {
+    requests += 1;
+    if (requests > 2) return response.end("cosign");
+    const stall = setTimeout(
+      () => response.writeHead(504).end(),
+      budget * 1_000,
+    );
+    response.on("close", () => clearTimeout(stall));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const output = join(home, "cosign");
+  // The pinned installer's own options, with its times scaled down.
+  const { error, stderr } = await new Promise((resolve) => {
+    execFile(
+      "curl",
+      [
+        ...["--retry", "6", "--retry-delay", "1", "--retry-all-errors"],
+        ...["--retry-max-time", String(budget), "-fsSL"],
+        `http://127.0.0.1:${server.address().port}/cosign-linux-amd64`,
+        ...["-o", output],
+      ],
+      {
+        env: { ...process.env, CURL_HOME: home, no_proxy: "127.0.0.1" },
+        timeout: 30_000,
+      },
+      (error, _stdout, stderr) => resolve({ error, stderr }),
+    );
+  });
+  assert.ifError(error);
+  assert.equal(requests, 3, stderr);
+  assert.equal(await readFile(output, "utf8"), "cosign");
 });
 
 test("the full image matrix and main publication share pinned build tools", async () => {

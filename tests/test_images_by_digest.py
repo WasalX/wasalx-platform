@@ -1065,7 +1065,24 @@ apk() {
             ;;
         missing)
             printf '%s\n' 'ERROR: unable to select packages:' >&2
+            printf '%s\n' '  example-1.2.4:' '    breaks: world[example=1.2.3]' >&2
             return 6
+            ;;
+        fetch)
+            # apk exits with the number of packages that failed to install.
+            if [ "$(wc -l < "$calls")" -gt 1 ]; then return 0; fi
+            printf 'ERROR: example-1.2.3: %s\n' "$message" >&2
+            return 1
+            ;;
+        index)
+            if [ "$(wc -l < "$calls")" -gt 1 ]; then return 0; fi
+            printf 'WARNING: fetching https://user:hidden@internal-registry.invalid/os: %s\n' "$message" >&2
+            printf '%s\n' 'ERROR: unable to select packages:' '  example (no such package):' >&2
+            return 1
+            ;;
+        unknown)
+            printf '%s\n' 'ERROR: example-1.2.3: No space left on device' >&2
+            return 1
             ;;
     esac
     if [ "$scenario" = temporary ]; then
@@ -1084,17 +1101,36 @@ set -- 'example=1.2.3'
 . "$helper"
 """
         apk_call = "timeout -s KILL 120 apk add --no-cache example=1.2.3"
+        temporary = "temporary fetch error or network timeout"
         cases = [
-            ("clean", 0, 1, ""),
-            ("temporary", 0, 2, "temporary fetch error or network timeout"),
-            ("network-timeout", 0, 2, "temporary fetch error or network timeout"),
-            ("exhausted", 3, 2, "temporary fetch error or network timeout"),
-            ("deadline", 137, 2, "attempt exceeded 120s or was killed"),
-            ("signature", 7, 1, "package or repository verification failed"),
-            ("missing", 6, 1, "install failed"),
+            ("clean", "", 0, 1, []),
+            ("temporary", "", 0, 2, [temporary]),
+            ("network-timeout", "", 0, 2, [temporary]),
+            ("exhausted", "", 3, 2, [temporary, "attempt 2/2"]),
+            ("deadline", "", 137, 2, ["attempt exceeded 120s or was killed"]),
+            ("signature", "", 7, 1, ["package or repository verification failed", "Not retrying"]),
+            ("missing", "", 6, 1, ["a requested package version is not available; update its pin",
+                                   "breaks: world[example=1.2.3]", "Not retrying"]),
+            ("unknown", "", 1, 1, ["install failed", "ERROR: example-1.2.3: No space left on device",
+                                   "Not retrying"]),
         ]
-        for scenario, status, attempts, diagnostic in cases:
-            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+        # Run 49403387648 exited 1 on its first attempt because the helper knew
+        # only two of the messages apk prints for a failed fetch.
+        for message in [
+            "temporary error (try again later)",
+            "operation timed out",
+            "network connection aborted",
+            "could not connect to server (check repositories file)",
+            "network error (check Internet connection and firewall)",
+            "DNS lookup error",
+            "remote server returned error (try 'apk update')",
+            "package mentioned in index not found (try 'apk update')",
+            "IO ERROR",
+        ]:
+            cases.append(("fetch", message, 0, 2, [temporary, f"ERROR: example-1.2.3: {message}"]))
+            cases.append(("index", message, 0, 2, [temporary, f"WARNING: fetching <repository>: {message}"]))
+        for scenario, message, status, attempts, diagnostics in cases:
+            with self.subTest(scenario=scenario, message=message), tempfile.TemporaryDirectory() as directory:
                 calls = Path(directory) / "calls"
                 backoff = Path(directory) / "backoff"
                 result = subprocess.run(
@@ -1103,7 +1139,7 @@ set -- 'example=1.2.3'
                     text=True,
                     timeout=10,
                     env={**os.environ, "helper": str(ROOT / APK_RETRY_HELPER), "scenario": scenario,
-                         "calls": str(calls), "backoff": str(backoff)},
+                         "message": message, "calls": str(calls), "backoff": str(backoff)},
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual(calls.read_text().splitlines(), [apk_call] * attempts)
@@ -1111,11 +1147,12 @@ set -- 'example=1.2.3'
                     self.assertEqual(backoff.read_text(), "sleep 2\n")
                 else:
                     self.assertFalse(backoff.exists())
-                if diagnostic:
+                for diagnostic in diagnostics:
                     self.assertIn(diagnostic, result.stderr)
-                else:
+                if not diagnostics:
                     self.assertEqual(result.stderr, "")
-                self.assertNotIn("internal-registry", result.stdout + result.stderr)
+                for private in ["internal-registry", "hidden"]:
+                    self.assertNotIn(private, result.stdout + result.stderr)
 
     def test_pull_request_matrix_selects_union_of_literal_context_inputs(self):
         rows = images.matrix()["include"]
