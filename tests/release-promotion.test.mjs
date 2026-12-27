@@ -354,7 +354,7 @@ test("release promotion uses existing tags and the intended environment protecti
   assert.equal(jobs.prod.needs, "stable-preflight");
   assert(!Object.hasOwn(jobs.stg, "needs"));
   const commands = [script, helper, ...preflight.steps.map(step => step.run ?? "")];
-  const promotionPermissions = { actions: "read", contents: "write", packages: "write" };
+  const promotionPermissions = { actions: "read", attestations: "read", contents: "write", packages: "write" };
   assert.deepEqual(jobs.prod.permissions, promotionPermissions);
   assert.deepEqual(jobs.stg.permissions, { ...promotionPermissions, "security-events": "read" });
   for (const name of ["prod", "stg"]) {
@@ -475,7 +475,7 @@ generate_release_notes "$manifest" "$FIXTURE_TAG" "$FIXTURE_COMMIT" "$GITHUB_REP
   }
 });
 
-test("release promotion gates the exact RC commit and verifies the registry's manifest bytes", () => {
+test("release promotion gates the exact RC commit, provenance and the registry's manifest bytes", () => {
   const image = "registry.example/fixture/worker";
   const rc = "v1.2.3-rc.1";
   const stable = "v1.2.3";
@@ -493,7 +493,10 @@ require_tier3_lkgr() {
   return "$FIXTURE_TIER3_STATUS"
 }
 download_main_image_manifest() { [[ "$1" == "$FIXTURE_COMMIT" && -d "$2" ]]; }
-attest_release_manifest() { [[ "$2" == "$FIXTURE_COMMIT" ]]; }
+attest_release_manifest() {
+  [[ "$1" == "$directory/images-manifest.json" && "$2" == "$FIXTURE_COMMIT" ]] || return 2
+  return "$FIXTURE_PROVENANCE_STATUS"
+}
 generate_release_notes() { printf 'Fixture release notes\n'; }
 cosign() { :; }
 python3() { :; }
@@ -501,6 +504,7 @@ jq() {
   case "$2" in
     '.linuxAmd64Sha256') printf 'fixture-pin\n' ;;
     '.images[].pullReference') printf '%s@%s\n' "$FIXTURE_IMAGE" "$FIXTURE_DIGEST" ;;
+    --arg) printf 'admitted %s@%s\n' "$FIXTURE_IMAGE" "$FIXTURE_DIGEST" ;;
     *) return 2 ;;
   esac
 }
@@ -533,16 +537,21 @@ gh() {
     *) return 2 ;;
   esac
 }
+GITHUB_STEP_SUMMARY=$(mktemp)
+trap 'cat -- "$GITHUB_STEP_SUMMARY"; rm -f -- "$GITHUB_STEP_SUMMARY"' EXIT
 builtin source scripts/release/promote-tag.sh
 `;
   const tier3 = `Tier 3 lookup for ${commit}`;
   const changedBytes = `${manifest}\n`;
   const actual = `sha256:${createHash("sha256").update(changedBytes).digest("hex")}`;
-  for (const [tag, bytes, tier3Status, status, output] of [
-    [rc, manifest, 0, 0, [tier3, "release created"]],
+  const admitted = `admitted ${image}@${digest}`;
+  for (const [tag, bytes, tier3Status, status, output, provenanceStatus = 0] of [
+    [rc, manifest, 0, 0, [tier3, "release created", admitted]],
     [rc, manifest, 1, 1, [tier3]],
+    [rc, manifest, 0, 65, [tier3], 65],
+    [stable, manifest, 1, 65, [""], 65],
     [rc, changedBytes, 0, 1, [tier3, `::error::Digest mismatch for ${image}:${rc} (expected ${digest}, got ${actual})`]],
-    [stable, manifest, 1, 0, ["release created"]],
+    [stable, manifest, 1, 0, ["release created", admitted]],
   ]) {
     const result = spawnSync(bash, ["--noprofile", "--norc", "-c", fixture], {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -558,6 +567,7 @@ builtin source scripts/release/promote-tag.sh
         RUNNER_TEMP: "/tmp",
         FIXTURE_COMMIT: commit,
         FIXTURE_TIER3_STATUS: String(tier3Status),
+        FIXTURE_PROVENANCE_STATUS: String(provenanceStatus),
         FIXTURE_IMAGE: image,
         FIXTURE_DIGEST: digest,
         FIXTURE_MANIFEST: bytes,
@@ -569,7 +579,7 @@ builtin source scripts/release/promote-tag.sh
   }
 });
 
-test("RC promotion requires hosted provenance for every canonical digest", () => {
+test("deploy gates require native and Cosign provenance for every canonical digest", () => {
   const commit = "a".repeat(40);
   const digests = ["sha256:" + "b".repeat(64), "sha256:" + "c".repeat(64)];
   const data = JSON.stringify({ commit, publicationComplete: true, images: Object.fromEntries(
@@ -587,9 +597,14 @@ timeout() {
   shift 4
   local ref=$1
   shift
-  [[ "$*" == "--repo $GITHUB_REPOSITORY --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 --signer-workflow $GITHUB_REPOSITORY/.github/workflows/branch-image.yml --source-ref refs/heads/main --source-digest $FIXTURE_COMMIT" ]] || return 3
-  printf '%s\n' "$ref" >&2
-  if [[ "$ref" == *"$REJECT_SUFFIX" ]]; then
+  local kind identity="--signer-workflow $GITHUB_REPOSITORY/.github/workflows/branch-image.yml --source-ref refs/heads/main --source-digest $FIXTURE_COMMIT"
+  case "$*" in
+    "--repo $GITHUB_REPOSITORY --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners $identity") kind=native ;;
+    "--repo $GITHUB_REPOSITORY --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 $identity") kind=cosign ;;
+    *) return 3 ;;
+  esac
+  printf '%s %s\n' "$kind" "$ref" >&2
+  if [[ "$kind $ref" == "$REJECT_KIND "*"$REJECT_SUFFIX" ]]; then
     printf '%s\n' "$VERIFY_DIAGNOSTIC" >&2
     return "$VERIFY_STATUS"
   fi
@@ -601,29 +616,82 @@ attest_release_manifest "$manifest" "$FIXTURE_COMMIT"
   const cases = [
     { manifest: data, diagnostic: "", status: 0, expected: 0 },
     { manifest: data, diagnostic: "no attestations matched the source digest", status: 1, expected: 65 },
+    // Missing: GitHub holds no attestation for the digest.
+    { kind: "native", manifest: data, diagnostic: `Error: HTTP 404: Not Found (https://api.github.com/repos/WasalX/wasalx-platform/attestations/${digests[1]}?per_page=30)`, status: 1, expected: 65 },
+    // Mismatched: the attestation belongs to another source commit.
+    { kind: "native", manifest: data, diagnostic: `Error: expected SourceRepositoryDigest to be ${commit}, got ${"d".repeat(40)}`, status: 1, expected: 65 },
+    { kind: "native", manifest: data, diagnostic: "Error: HTTP 503: Service Unavailable", status: 1, expected: 1 },
     { manifest: data, diagnostic: "error from registry: unexpected status code 502", status: 1, expected: 1 },
     { manifest: data, diagnostic: "GET: dial tcp: i/o timeout", status: 1, expected: 1 },
     { manifest: data, diagnostic: "Get: EOF", status: 1, expected: 1 },
     { manifest: data, diagnostic: "", status: 124, expected: 124 },
     { manifest: JSON.stringify(invalid), diagnostic: "", status: 0, expected: 65 },
   ];
-  for (const { manifest, diagnostic, status, expected } of cases) {
+  for (const { kind = "cosign", manifest, diagnostic, status, expected } of cases) {
     const result = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", fixture], {
       cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8", timeout: 10_000, windowsHide: true,
       env: { ...process.env, GITHUB_REPOSITORY: "WasalX/wasalx-platform", FIXTURE_COMMIT: commit,
-        FIXTURE_MANIFEST: manifest, REJECT_SUFFIX: status ? digests[1] : "unmatched",
+        FIXTURE_MANIFEST: manifest, REJECT_KIND: kind, REJECT_SUFFIX: status ? digests[1] : "unmatched",
         VERIFY_DIAGNOSTIC: diagnostic, VERIFY_STATUS: String(status) },
     });
     assert.ifError(result.error);
     assert.equal(result.status, expected, result.stderr);
-    const refs = result.stderr.trim().split(/\r?\n/u).filter(line => line.startsWith("oci://"));
+    const refs = result.stderr.trim().split(/\r?\n/u).filter(line => / oci:\/\//u.test(line));
     if (manifest !== data) {
       assert.deepEqual(refs, []);
       assert.match(result.stderr, /invalid image reference/u);
-    } else assert.deepEqual(refs,
-      ["oci://ghcr.io/wasalx/control-api@" + digests[0], "oci://ghcr.io/wasalx/portal@" + digests[1]]);
+    } else {
+      const checks = ["control-api@" + digests[0], "portal@" + digests[1]].flatMap(image =>
+        ["native", "cosign"].map(check => `${check} oci://ghcr.io/wasalx/${image}`));
+      assert.deepEqual(refs, status && kind === "native" ? checks.slice(0, 3) : checks);
+    }
     if (expected) assert.equal(result.stdout, "");
     else assert.deepEqual(JSON.parse(result.stdout).verifiedProvenance, digests);
+  }
+});
+
+test("publication accepts only an image bundle that covers the exact published digests", () => {
+  const commit = "a".repeat(40);
+  const image = (name, byte) => {
+    const digest = "sha256:" + byte.repeat(64);
+    return [name, { digest, pullReference: `ghcr.io/wasalx/${name}@${digest}` }];
+  };
+  const published = [image("control-api", "b"), image("portal", "c")];
+  const bundle = images => JSON.stringify({ dsseEnvelope: { payload: Buffer.from(JSON.stringify({
+    subject: images.map(([name, { digest }]) => ({ name: `ghcr.io/wasalx/${name}`, digest: { sha256: digest.slice(7) } })),
+  })).toString("base64") } });
+  const fixture = String.raw`
+source scripts/release/image-manifest.sh
+timeout() {
+  local expected="30s gh attestation verify oci://$FIXTURE_REF --repo $GITHUB_REPOSITORY --bundle $directory/bundle.json --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners --signer-workflow $GITHUB_REPOSITORY/.github/workflows/branch-image.yml --source-ref refs/heads/main --source-digest $FIXTURE_COMMIT"
+  [[ "$*" == "$expected" ]] || return 3
+  if [[ "$VERIFY_STATUS" != 0 ]]; then printf 'Error: verifying with issuer failed\n'; fi
+  return "$VERIFY_STATUS"
+}
+directory=$(mktemp -d)
+trap 'rm -rf "$directory"' EXIT
+printf '%s' "$FIXTURE_MANIFEST" > "$directory/manifest.json"
+printf '%s\n' "$FIXTURE_BUNDLE" > "$directory/bundle.json"
+verify_image_provenance_bundle "$directory/manifest.json" "$FIXTURE_COMMIT" "$directory/bundle.json"
+`;
+  for (const [label, signed, verifyStatus, expected] of [
+    ["exact set in any order", bundle([...published].reverse()), 0, 0],
+    ["missing digest", bundle(published.slice(0, 1)), 0, 65],
+    ["mismatched digest", bundle([published[0], image("portal", "d")]), 0, 65],
+    ["digest signed for another image", bundle([published[0], image("worker", "c")]), 0, 65],
+    ["extra digest", bundle([...published, image("worker", "d")]), 0, 65],
+    ["more than one bundle", bundle(published) + "\n" + bundle(published), 0, 65],
+    ["unverified signature", bundle(published), 1, 65],
+  ]) {
+    const result = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", fixture], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8", timeout: 10_000, windowsHide: true,
+      env: { ...process.env, GITHUB_REPOSITORY: "WasalX/wasalx-platform", FIXTURE_COMMIT: commit,
+        FIXTURE_REF: published[0][1].pullReference, FIXTURE_BUNDLE: signed, VERIFY_STATUS: String(verifyStatus),
+        FIXTURE_MANIFEST: JSON.stringify({ commit, images: Object.fromEntries(published) }) },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, `${label}\n${result.stderr}`);
+    if (expected && !verifyStatus) assert.match(result.stderr, /does not cover the exact published digests/u, label);
   }
 });
 

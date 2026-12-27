@@ -63,3 +63,36 @@ export async function closeBot(page: Page, locale: Locale) {
     .click();
   await expect(page.locator(".bot-list")).toBeVisible();
 }
+
+/** The conversation of case #10422 runs a bot version outside the catalog. */
+export async function serveRetiredBotVersion(page: Page) {
+  await page.route(
+    "**/api/bot-flows/82000000-0000-4000-8000-000000000099",
+    async (route) => {
+      expect(route.request().method()).toBe("GET");
+      await route.fulfill({
+        json: {
+          flow_version_id: "82000000-0000-4000-8000-000000000099",
+          name: "Request status",
+          state: "RETIRED",
+          version: 1,
+          definition: {
+            schemaVersion: 1,
+            startNodeId: "lookup",
+            nodes: [
+              {
+                id: "lookup",
+                type: "action",
+                actionId: "order_lookup",
+                input: {},
+                onSuccess: "handoff",
+                onFailure: "handoff",
+              },
+              { id: "handoff", type: "handoff", priority: "2 normal" },
+            ],
+          },
+        },
+      });
+    },
+  );
+}

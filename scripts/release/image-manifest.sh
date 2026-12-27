@@ -588,7 +588,24 @@ generate_release_notes() {
   fi
 }
 
-# Verify the canonical publication, then bind a complete list to the RC manifest.
+# One signature covers every subject, so a single verification binds the whole digest set.
+verify_image_provenance_bundle() {
+  local manifest=$1 commit=$2 bundle=$3 ref
+  ref=$(jq -er 'first(.images[].pullReference)' "$manifest") || return
+  verify_published_subject "oci://$ref" "$commit" --bundle "$bundle" \
+    --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners || return
+  jq -es --slurpfile manifest "$manifest" '
+    length == 1 and (.[0].dsseEnvelope.payload | @base64d | fromjson
+      | [.subject[] | .name + "@sha256:" + .digest.sha256] | sort)
+      == ([$manifest[0].images[].pullReference] | sort)
+  ' "$bundle" >/dev/null || {
+    echo '::error::Image provenance does not cover the exact published digests' >&2
+    return 65
+  }
+}
+
+# Require GitHub's native attestation and Cosign's registry bundle for every digest,
+# then bind the complete verified list to the manifest.
 attest_release_manifest() {
   local manifest=$1 commit=$2 refs ref status
   refs=$(release_manifest_references "$manifest" "$commit") || {
@@ -599,6 +616,8 @@ attest_release_manifest() {
     esac
   }
   while IFS= read -r ref; do
+    verify_published_subject "oci://$ref" "$commit" \
+      --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners || return "$?"
     verify_published_subject "oci://$ref" "$commit" \
       --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 || return "$?"
   done <<< "$refs"
