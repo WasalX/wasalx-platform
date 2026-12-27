@@ -12,6 +12,7 @@ import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import {
   gotoWithClientChunksHeld,
+  tenantWorkspace,
   waitForTenantView,
 } from "./tenant-view-ready";
 
@@ -21,6 +22,29 @@ const attentionDeliveryId = "16000000-0000-4000-8000-000000000002";
 
 const tabletOnly = { tag: ["@tablet", "@tablet-only"] };
 const withTablet = { tag: ["@tablet"] };
+
+/** Ids that more than one element of the live page carries; React's hidden server copy is not live. */
+function repeatedIds(page: Page) {
+  return page.evaluate(() => {
+    const ids = [
+      ...document.querySelectorAll('[id]:not([hidden][id^="S:"] *)'),
+    ].map(({ id }) => id);
+    return ids.filter((id, index) => ids.indexOf(id) !== index);
+  });
+}
+
+/** Keeps the server's copy of the shell under `body`, as React does until it reveals a streamed page. */
+function keepHiddenServerCopy(page: Page) {
+  return page.locator('[data-application-ready="true"]').evaluate((shell) => {
+    const streamed = document.createElement("div");
+    streamed.hidden = true;
+    streamed.id = "S:1482";
+    const copy = shell.cloneNode(true) as HTMLElement;
+    copy.dataset.applicationReady = "false";
+    streamed.append(copy);
+    document.body.append(streamed);
+  });
+}
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -41,10 +65,15 @@ export function registerSliceThreeUiRegressions(
 
   async function verifyOverviewAttention(page: Page) {
     await open(page, "overview");
-    const attention = page.getByRole("region", {
+    // #1482: one live element per id, and a leftover hidden copy never becomes a second match.
+    expect(await repeatedIds(page)).toEqual([]);
+    await keepHiddenServerCopy(page);
+    await waitForTenantView(page, "overview");
+    const attention = tenantWorkspace(page).getByRole("region", {
       name: t("home.needs"),
       exact: true,
     });
+    await expect(attention.locator("h2")).toHaveText(t("home.needs"));
     const showAll = async () => {
       const toggle = attention.locator("button[aria-expanded]");
       await expect(attention.getByRole("listitem")).toHaveCount(3);

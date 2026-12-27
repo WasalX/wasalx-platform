@@ -1,5 +1,5 @@
 import { gotoSettingsList, openAccount } from "./shell";
-import { openSettingsSection } from "./tenant-view-ready";
+import { openSettingsSection, tenantWorkspace } from "./tenant-view-ready";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   auditWorkspaceJourney,
@@ -44,7 +44,7 @@ test(
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "settings");
-    const workspaceName = page.getByLabel("Name", { exact: true });
+    const workspaceName = tenantWorkspace(page).getByRole("region", { name: "General", exact: true }).getByRole("textbox", { name: "Name", exact: true });
     await workspaceName.fill("Northstar Services draft");
 
     const stayClick = navigationLink(page, "Home").click();
