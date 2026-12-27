@@ -151,10 +151,7 @@ test("token source defines the complete WasalX foundation and theme aliases", as
 test("semantic text and solid-action pairs meet WCAG AA contrast", async () => {
   const tokens = await read("app/design-system/tokens.css");
   for (const theme of ["dark", "light"]) {
-    const block = tokens.match(new RegExp(`\\.theme-${theme} \\{([\\s\\S]*?)\\n\\}`, "u"))?.[1] ?? "";
-    const values = Object.fromEntries(
-      [...block.matchAll(/(--wx-color-[\w-]+):\s*(#[\da-f]{6});/giu)].map((match) => [match[1], match[2]]),
-    );
+    const values = themeColors(tokens, theme);
     const pairs = [
       ["--wx-color-text", "--wx-color-surface"],
       ["--wx-color-text-muted", "--wx-color-surface"],
@@ -214,8 +211,10 @@ test("a rejected Settings field's focus outline uses the danger token: no screen
 });
 
 function themeColors(tokens, theme) {
-  const block = tokens.match(new RegExp(`\\.theme-${theme} \\{([\\s\\S]*?)\\n\\}`, "u"))?.[1] ?? "";
-  return Object.fromEntries([...block.matchAll(/(--wx-(?:color|hue)-[\w-]+):\s*(#[\da-f]{6});/giu)].map((match) => [match[1], match[2]]));
+  const palette = tokens.match(/\.theme-dark,\s*\.theme-light,\s*\.theme-system \{([^}]*--wx-color-page:[^}]*)\}/u);
+  assert.ok(palette, "dark, light and system share one palette");
+  const colors = /(--wx-(?:color|hue)-[\w-]+):\s*(?:(#[\da-f]{6})|light-dark\((#[\da-f]{6}), (#[\da-f]{6})\));/giu;
+  return Object.fromEntries([...palette[1].matchAll(colors)].map(([, name, both, light, dark]) => [name, both ?? (theme === "light" ? light : dark)]));
 }
 
 test("every tag hue meets WCAG AA in both themes: text on its fill, and text, icon and dot on every surface", async () => {
@@ -366,7 +365,7 @@ test("the production portal consumes governed tokens without duplicate theme val
   assert.match(layout, /src:\s*"\.\/fonts\/GeistMono-Variable\.woff2"/u);
   assert.doesNotMatch(layout, /next\/font\/google/u);
   assert.doesNotMatch(globals, /\.theme-(?:dark|light)\s*\{\s*--bg:/u);
-  assert.doesNotMatch(globals, /\.theme-dark,\.theme-light\s*\{[^}]*transition:/u, "theme changes must not animate through inaccessible contrast states");
+  assert.doesNotMatch(globals, /\.theme-(?:system|dark|light)\b[^{]*\{[^}]*transition:/u, "theme changes must not animate through inaccessible contrast states");
   const shell = await read("app/Shell.module.css");
   assert.match(shell, /padding-inline-start:\s*var\(--wx-sidebar-width\)/u);
   assert.match(shell, /inline-size:\s*var\(--wx-sidebar-width\)/u);

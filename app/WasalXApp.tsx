@@ -1,5 +1,4 @@
 "use client";
-import type { ThemeChoice } from "./AccountPanel";
 import {
   type ReactNode,
   lazy,
@@ -35,7 +34,7 @@ import { listPagePath } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/abort-error.ts";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
-import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
+import { useShellTheme, type ThemeMode } from "./boundary-preferences.ts";
 import { BoundaryThemeScope } from "./boundary-router.ts";
 import { canAccessTenantView, hasOpenModalDialog, type TenantViewId } from "./quick-jump-access.ts";
 import { canAccessSettingsTab, landingView, placeOf, settingsSectionOf, visiblePlaces, visibleSettingsGroups, type SettingsTab } from "./places.ts";
@@ -195,7 +194,7 @@ function SessionExpired({
   theme,
 }: {
   returnTo: string;
-  theme: "light" | "dark";
+  theme: ThemeMode;
 }) {
   const { direction, locale, t } = useI18n();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -331,11 +330,10 @@ function TenantWasalXApp({
   const [waitingCount, setWaitingCount] = useState<number | null>(null);
   const [available, setAvailable] = useState(false);
   const tenantTheme = String(initialData.tenant.default_theme ?? "SYSTEM").toUpperCase();
-  // Start from the theme last resolved for this browser (cookie seed) so light-mode users do not see a dark first paint.
-  const seededTheme = useBoundaryPreferences("tenant").theme;
-  const [theme, setTheme] = useState<"light" | "dark">(seededTheme);
-  const [themeChoice, setThemeChoice] = useState<ThemeChoice | null>(null);
-  const pickedTheme = useRef<ThemeChoice | null>(null);
+  const { mode: themeMode, theme, chooseTheme } = useShellTheme(
+    "tenant",
+    tenantTheme === "LIGHT" ? "light" : tenantTheme === "DARK" ? "dark" : undefined,
+  );
   const applicationRootRef = useRef<HTMLDivElement>(null);
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
   const shellRetryRef = useRef<HTMLButtonElement>(null);
@@ -962,32 +960,6 @@ function TenantWasalXApp({
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
   }, []);
-  useEffect(() => {
-    let stored: string | null = null;
-    try { stored = window.localStorage.getItem("wasalx.theme"); } catch { stored = null; }
-    const choice = pickedTheme.current ?? (stored === "light" || stored === "dark" || stored === "system" ? stored
-      : tenantTheme === "LIGHT" ? "light" : tenantTheme === "DARK" ? "dark" : "system");
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const next = choice === "system" ? media.matches ? "dark" : "light" : choice;
-      setThemeChoice(choice);
-      setTheme(next);
-      rememberBoundaryTheme("tenant",next,false);
-    };
-    apply();
-    if (choice === "system") media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, [tenantTheme, themeChoice]);
-  const chooseTheme = (choice: ThemeChoice) => {
-    pickedTheme.current = choice;
-    if (choice === "system") {
-      try { window.localStorage.setItem("wasalx.theme", choice); } catch { /* Browser storage can be unavailable. */ }
-    } else {
-      setTheme(choice);
-      rememberBoundaryTheme("tenant", choice);
-    }
-    setThemeChoice(choice);
-  };
   const switchWorkspace = (tenantId: string) => {
     if (!workspacePage || !workspaceLoadFence.current.isCurrent(workspacePage.request) || !shellVerified.current ||
       accessCheck.current || leavingConfirmed.current || !workspaces.some(workspace => workspace.id === tenantId && !workspace.current)) return;
@@ -1110,7 +1082,7 @@ function TenantWasalXApp({
     <>
       <div
         ref={applicationRootRef}
-        className={theme === "dark" ? "theme-dark" : "theme-light"}
+        className={`theme-${theme}`}
         data-application-ready={
           shellHydrated && shellValidationState === "ready" ? "true" : "false"
         }
@@ -1167,7 +1139,7 @@ function TenantWasalXApp({
                   person={{ name: user.displayName, email: user.email, role: t(`tenant.role.${role}`), initials: userInitials }}
                   workspace={workspaceSwitcher}
                   language={<LanguageControl ready={shellValidationState === "ready"} />}
-                  theme={themeChoice ?? theme}
+                  theme={themeMode}
                   onThemeChange={chooseTheme}
                   availability={canAnswer ? executeAvailability : undefined}
                   contactEmail={typeof liveData.tenant.contact_email === "string" ? liveData.tenant.contact_email : null}

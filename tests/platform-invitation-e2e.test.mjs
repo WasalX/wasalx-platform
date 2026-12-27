@@ -15,6 +15,7 @@ import { openPlatformAccount } from "./support/platform-console.mjs";
 import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
 import { assertAuthErrorPagesStartNoSignIn } from "./support/signed-auth-error-pages.fixture.mjs";
 import { assertPlatformLoadingFollowsStoredTheme } from "./support/signed-platform-loading-theme.fixture.mjs";
+import { assertSystemShellPaint } from "./support/signed-system-theme.fixture.mjs";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
@@ -74,6 +75,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
 
     const firstPlatform = await signIn(context, page);
     await assertBasicAxe(page);
+    await assertSystemShellPaint(t, { resources, portalOrigin, signedIn: context }, "platform");
     await page.setViewportSize({ width: 390, height: 844 });
     const mobileGeometry = await page.evaluate(() => ({ viewport: window.innerWidth, root: document.documentElement.scrollWidth }));
     assert.ok(mobileGeometry.root <= mobileGeometry.viewport, `platform root overflows mobile viewport: ${JSON.stringify(mobileGeometry)}`);
@@ -164,6 +166,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     const tenantSession = await storedSession(context, resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
     assert.equal(tenantSession.value.tenantId, tenantId);
     assert.equal(tenantSession.value.subject, "valid-invitee-subject");
+    await assertSystemShellPaint(t, { resources, portalOrigin, signedIn: context }, "tenant");
 
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/invitations/result?state=expired_or_used");

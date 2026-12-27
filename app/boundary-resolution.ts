@@ -3,6 +3,15 @@ import { localeFromLanguageTag, type Locale } from "../lib/i18n/locales.ts";
 
 export type BoundarySurface = "public" | "tenant" | "platform";
 export type BoundaryTheme = "dark" | "light";
+export type ThemeMode = BoundaryTheme | "system";
+
+// The first valid saved mode, or undefined when nothing was saved.
+export function savedThemeMode(...values: Array<string | null | undefined>) {
+  return values.find(
+    (value): value is ThemeMode =>
+      value === "dark" || value === "light" || value === "system",
+  );
+}
 
 // A surface is a whole first path segment (exact, or followed by "/", "?" or "#"), so a look-alike such as /apps is public.
 // Invitation pages are public too: an invitee opens them before signing in, and they stay light like the public site.

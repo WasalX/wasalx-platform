@@ -13,7 +13,7 @@ import { PlatformAudit } from "./PlatformAudit";
 import { MetaDeletionReview } from "./MetaDeletionReview";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { useVisibleRefresh } from "../use-visible-refresh";
-import { rememberBoundaryTheme } from "../boundary-preferences.ts";
+import { useShellTheme, type ThemeMode } from "../boundary-preferences.ts";
 import { MetaTransitionOperator } from "./MetaTransitionOperator";
 import { OwnerInvitation } from "./OwnerInvitation";
 import { platformFailureCode, platformRequest } from "../../lib/platform-client";
@@ -43,7 +43,6 @@ type Modal =
   | { kind: "worker"; worker: PlatformOverview["workers"][number] }
   | null;
 
-const PLATFORM_THEME_KEY = "wasalx-platform-theme";
 const PLATFORM_PLACES = [
   { id: "tenants", icon: "box", label: "platform.navigation.tenants" },
   { id: "capacity", icon: "chart", label: "platform.navigation.capacity" },
@@ -94,7 +93,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [stateFilter, setStateFilter] = useState("");
   const [loadingTenants, setLoadingTenants] = useState(false);
   const [tenantFailure, setTenantFailure] = useState(false);
-  const [theme, setTheme] = useState<"dark" | "light">(initialTheme ?? "dark");
+  const { theme, chooseTheme } = useShellTheme("platform", initialTheme);
   const [requestedView, setView] = useState<PlatformView>({ place: "tenants" });
   // Keeps an open workspace when the list filter no longer includes it.
   const [openedTenant, setOpenedTenant] = useState<TenantOperation>();
@@ -122,21 +121,6 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     { id: "earlier", items: overview.support_requests.filter(({ state }) => state !== "APPROVED" && state !== "PENDING") },
   ] as const;
   const title = view.place === "tenants" ? workspace?.name ?? t("platform.navigation.tenants") : t(PLACE_TITLES[view.place]);
-
-  useLayoutEffect(() => {
-    let active = true;
-    queueMicrotask(() => {
-      if (!active) return;
-      let next=initialTheme??"dark";
-      try {
-        const saved = window.localStorage.getItem(PLATFORM_THEME_KEY);
-        if (saved === "dark" || saved === "light") next=saved;
-      } catch { /* Blocked browser storage leaves the server-provided preferences intact. */ }
-      setTheme(next);
-      rememberBoundaryTheme("platform",next,false);
-    });
-    return () => { active = false; };
-  }, [initialTheme]);
 
   useEffect(() => {
     const syncView = () => {
@@ -377,11 +361,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
         signingOut={signingOut}
         signOut={signOut}
         theme={theme}
-        toggleTheme={() => {
-          const next = theme === "dark" ? "light" : "dark";
-          setTheme(next);
-          rememberBoundaryTheme("platform",next);
-        }}
+        toggleTheme={() => chooseTheme(theme === "dark" ? "light" : "dark")}
       />
 
       <main className={styles.main} id="platform-main" tabIndex={-1}>
@@ -682,7 +662,7 @@ const PLACE_TITLES = {
   releases: "operator.navigation.releases",
 } as const satisfies Record<PlatformPlace, string>;
 
-function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { operator: Operator; signingOut: boolean; signOut: () => Promise<void>; theme: "dark" | "light"; toggleTheme: () => void }) {
+function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { operator: Operator; signingOut: boolean; signOut: () => Promise<void>; theme: ThemeMode; toggleTheme: () => void }) {
   const { locale, t } = useI18n();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
