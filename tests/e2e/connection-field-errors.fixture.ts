@@ -1,17 +1,15 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
+import { expectFieldError as sharedFieldError } from "./field-errors";
 
 // Issue 1494 (WCAG 2.2 SC 3.3.1, 1.4.1): Connect number names what blocks a choice.
 // The choices stay enabled; pressing one shows catalogue error text under each rejected field,
 // links it with aria-describedby and moves focus to the first rejected field.
 // Portal fixture responses only: this is browser behavior, never live Meta proof.
-const escapeRegExp = (value: string) =>
-  value.replace(/[.*+?^$|()[\]{}\\]/gu, "\\$&");
-
 export function registerConnectionFieldErrorJourneys(
   locale: Locale,
   role: string,
@@ -25,27 +23,7 @@ export function registerConnectionFieldErrorJourneys(
   );
   const required = t("common.forms.required");
 
-  async function expectFieldError(
-    dialog: Locator,
-    field: Locator,
-    errorId: string,
-    text: string,
-    describedBy = errorId,
-  ) {
-    const error = dialog.locator(`#${errorId}`);
-    await expect(error).toHaveText(text);
-    await expect(error).toBeVisible();
-    await expect(field).toHaveAttribute("aria-invalid", "true");
-    await expect(field).toHaveAttribute("aria-describedby", describedBy);
-    // The error comes first in the description, before any help text.
-    await expect(field).toHaveAccessibleDescription(
-      new RegExp(`^${escapeRegExp(text)}`, "u"),
-    );
-    // The error reads in the page direction, not only by color.
-    expect(
-      await error.evaluate((node) => getComputedStyle(node).direction),
-    ).toBe(locale === "ar" ? "rtl" : "ltr");
-  }
+  const expectFieldError = sharedFieldError.bind(null, locale);
 
   test(`Connect number names each missing field, links it and focuses the first one (${locale})`, async ({
     page,

@@ -144,16 +144,20 @@ export function InvitationPanel({
               <b id="invitation-resend-title">
                 {t("tenant.team.resendConfirmation.title")}
               </b>
-              <p>{t("tenant.team.resendConfirmation.body")}</p>
-              <label htmlFor="invitation-resend-confirmation">
-                <span>
+              <p>
+                {t("tenant.team.resendConfirmation.body")}{" "}
+                <span id="invitation-resend-instruction">
                   {t("tenant.team.resendConfirmation.type")}{" "}
                   <code dir="ltr">
                     {t("tenant.team.resendConfirmation.token")}
                   </code>
                 </span>
+              </p>
+              <label htmlFor="invitation-resend-confirmation">
+                <span>{t("tenant.team.resendConfirmation.label")}</span>
                 <input
                   autoComplete="off"
+                  aria-describedby="invitation-resend-instruction"
                   data-inline-confirm-initial-focus
                   dir="ltr"
                   id="invitation-resend-confirmation"

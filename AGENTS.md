@@ -32,7 +32,7 @@ See [docs/development.md](docs/development.md) for full setup and runner details
 ## Hard limits
 
 1. **Tenant isolation:** Keep tenant data isolated under RLS. For cross-tenant needs, use shared non-tenant tables or a platform-scoped API. Run admin writes to tenant tables inside a transaction after `SELECT set_config('app.tenant_id', $1, true)`. Verify with `pnpm run test:postgres`.
-2. **Zammad core untouched:** Extend Zammad only through package-owned code at verified extension points ([Zammad compatibility](.github/workflows/zammad-compatibility.yml)).
+2. **Zammad core untouched:** Extend Zammad only through package-owned code at verified extension points ([Zammad compatibility](.github/workflows/ci.yml)).
 3. **No secrets or real data in Git:** Keep personal names, private hosts/paths, credentials, secrets, and real customer or staff data out of commits. Use synthetic fixtures and config.
 4. **Additive migrations:** Never edit applied service migrations. Add new consecutively numbered migrations and use expand/contract for destructive changes; update [scripts/release/migration-reviewed.json](scripts/release/migration-reviewed.json).
 5. **No weakened tests:** Never skip, quarantine, retry, or weaken tests to go green. Use controlled clocks without sleeps and keep Playwright `retries: 0`.

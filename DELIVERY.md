@@ -14,18 +14,16 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 ## Checks
 
 - [CI](.github/workflows/ci.yml) runs `ci-gate` on every PR, `main` push, scheduled qualification, and manual dispatch.
-- The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/2 on affected PRs, the daily [main CI schedule](#cicd-tiers), and full manual CI runs.
+- The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/4 on affected PRs, the daily [main CI schedule](#cicd-tiers), and full manual CI runs.
 - [`dev-install-dryrun`](.github/workflows/ci.yml) runs the installer in a disposable container on affected PRs, the daily [main CI schedule](#cicd-tiers), and full manual CI runs.
-- [Main image publication](.github/workflows/branch-image.yml) publishes and signs candidate image digests on `main` pushes in parallel (`max-parallel: 21`, without cache imports to preserve SLSA hermiticity); [main image aliases](.github/workflows/main-image-aliases.yml) updates discovery aliases.
-- [Nightly install](.github/workflows/nightly-install.yml) rehearses installation, Docker smoke, and recreation from published images once daily (`17 2 * * *`) and on RC tags.
-- [Control-plane restore](.github/workflows/control-plane-restore.yml) rehearses PostgreSQL recovery quarterly and on affected PRs.
-- [Cache seed](.github/workflows/cache-seed.yml) warms CI tool, pnpm, ESLint, service-build, Chromium, and Zammad caches on `main` pushes, a weekly schedule (`43 3 * * 0`), and manual dispatches without blocking `ci.yml`.
+- [Main image publication](.github/workflows/branch-image.yml) (called by `ci.yml`) publishes and signs candidate image digests on `main` pushes in parallel (`max-parallel: 21`, without cache imports to preserve SLSA hermiticity). On `push` to `main`, [ci.yml](.github/workflows/ci.yml) runs only `publish` and `ci-gate` so non-publication jobs cannot affect its run conclusion.
+- [Scheduled rehearsals & maintenance](.github/workflows/scheduled.yml) runs `main` push cache warming (`seed-selection`, `seed-caches`, `seed-zammad-cache`), pinned mirror publishing (`mirror-images`), push-time `codeql`, `ui-coverage`, discovery alias updates (`aliases`, triggered by `workflow_run` on completed `ci.yml` `main` pushes), the daily nightly install rehearsal (`17 2 * * *`, plus `v*-rc.*` tags and manual dispatch), quarterly control-plane PostgreSQL recovery rehearsal (`17 4 1 1,4,7,10 *`, plus affected PRs), and weekly cache seeding (`43 3 * * 0`).
 
 ### CI/CD tiers
 
-- **PR gate (`ci-gate`):** Runs `changes` ([ci-selection.mjs](scripts/ci-selection.mjs)), `dependency-review` (`ubuntu-slim`), `checks` (Lint, Typecheck, Collection, Unit 1/2, Unit 2/2 — gating heavy self-proof steps and Ruby/Zammad setup to affected changes), plus affected `workflow-lint`, `portal-http`, `infra-validate`, and `dev-install-dryrun`.
-- **Main push:** Publishes signed image digests (`publish`, `max-parallel: 21`, cache-free build with `--cache write` export for SLSA hermiticity) and uploads UI coverage (`test-coverage`). [CodeQL](.github/workflows/codeql.yml) scans independently.
-- **Full qualification (`43 23 * * *` daily and manual dispatch with `maintenance_only: false`):** Runs all PR checks and self-proofs plus PostgreSQL integration shards, Storybook visual/a11y checks, Portal/Application/Platform Operator/Keycloak E2E, full image matrix, `installer-portal`, `zammad-compatibility`, `clamav-runtime`, `codeql`, and `code-scanning-gate`.
+- **PR gate (`ci-gate`):** Runs `changes` ([ci-selection.mjs](scripts/ci-selection.mjs)), `dependency-review` (`ubuntu-slim`), `checks` (Lint, Typecheck, Collection, Unit 1/4–4/4 — gating heavy self-proof steps and Ruby/Zammad setup to affected changes), plus affected `workflow-lint`, `portal-http`, `infra-validate`, `dev-install-dryrun`, `clamav-runtime`, and `images` (for directly modified catalog Dockerfiles).
+- **Main push:** [ci.yml](.github/workflows/ci.yml) runs only signed image publication (`publish`, `max-parallel: 21`, cache-free build with `--cache write` export for SLSA hermiticity) and `ci-gate`. [scheduled.yml](.github/workflows/scheduled.yml) independently runs push-time `codeql`, `ui-coverage`, changed cache warming (`seed-caches`, `seed-zammad-cache`), pinned mirrors (`mirror-images`) when Compose inputs change, and discovery aliases (`aliases`) via `workflow_run` after `ci.yml` succeeds.
+- **Full qualification (`43 23 * * *` daily and manual dispatch with `maintenance_only: false`):** Runs all PR checks and self-proofs plus PostgreSQL integration shards, Storybook visual/a11y checks, Portal/Application/Platform Operator/Keycloak E2E, full image matrix, `installer-portal`, inline `zammad-compatibility` / `zammad-source-checks` / `zammad-database-upgrade`, `clamav-runtime`, `codeql`, and `code-scanning-gate`.
 
 ### Source checks
 
@@ -52,12 +50,12 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
   1. **Automatic self-healing and fail-closed guards (primary):** Automatically migrate or re-evaluate on upgrade, or fail closed with an inline explanation when pre-upgrade drafts, approvals, workflows, or cached outputs become stale.
   2. **Targeted in-app actionable notices (when operator action is genuinely needed):** Detect affected records automatically and surface a compact, auto-clearing in-app prompt or fix-list item with a 1-click deep link only to affected tenants/records (zero banner fatigue for unaffected users).
   3. **Release notes and in-app "What's New" (backup and audit trail only):** Never treat release-note caveats as the primary safety net.
-- Stage an object-storage update by setting the service's `staged` reference in the [full Compose inventory](compose.full.yaml) to its configured fallback image at the new digest, letting [mirror-images.yml](.github/workflows/mirror-images.yml) verify it, then switching the active reference in a follow-up PR.
+- Stage an object-storage update by setting the service's `staged` reference in the [full Compose inventory](compose.full.yaml) to its configured fallback image at the new digest, letting the `mirror-images` job in [scheduled.yml](.github/workflows/scheduled.yml) verify and publish it, then switching the active reference in a follow-up PR.
 
 ## Deploys
 
 - Unattended DEV promotion ([scripts/dev-install/README.md](scripts/dev-install/README.md)) selects a `main` SHA with published images and a passing full `ci-gate` + `code-scanning-gate`, verifying image provenance and [migration-reviewed.json](scripts/release/migration-reviewed.json).
-- [deploy.yml](.github/workflows/deploy.yml) records commit, image digests, and deploy outcomes. Production deploys require owner approval, a verified restorable backup, and post-deploy health checks.
+- [release.yml](.github/workflows/release.yml) (`workflow_dispatch`) records commit, image digests, and deploy outcomes for `dev`, `stg`, and `prod`. Production deploys require explicit owner approval, a verified restorable backup, and post-deploy health checks.
 - If Keycloak reaches the help desk over HTTPS at a private address, set `WASALX_KEYCLOAK_PRIVATE_HTTPS_HOSTS` on Keycloak before the upgrade, or its sign-out calls are refused. See [Keycloak prerequisites](docs/runbooks/held-oneshot-prereqs.md).
 
 ### First platform owner
@@ -82,7 +80,7 @@ An ordinary replay checks the entire status history of the matching deployment. 
 
 1. Acquire an exclusive `flock` on the DEV agent's `$STATE_DIRECTORY/tick.lock` and hold it across verification, dispatch and GitHub readback. Use the agent's state directory and keep the locked descriptor open throughout. An overlapping scheduled tick exits before discovery and writes no receipt. Resolve any unfinished install or recovery before proceeding.
 2. Leave the installer's configured `lock_file` to the installer. Run its `verify` action on the running candidate directory with `--target dev` and require `DEV_DEPLOY_HEALTHY`. Compare the commit and image digests with the active Compose model and the retained successful record for that cutover. After recovery, use the verified restored build's record. Stop if the running build or publication attempt is ambiguous.
-3. Use the verified `DEPLOYED` record from `records/` as `$record`. Set `ref` to its `commit` and `dev_receipt_id` to its `id`. For `dev_receipt`, supply only the JSON emitted by `jq -c '{run, attempt, result, images}' "$record"`. This keeps local record metadata out of the workflow input. Start a fresh [deployment workflow](.github/workflows/deploy.yml) dispatch from `main` with environment `dev` and `dev_current` enabled. The shared DEV queue serializes receipts and cutovers. The receiver retires superseded successes and marks only the verified deployment successful.
+3. Use the verified `DEPLOYED` record from `records/` as `$record`. Set `ref` to its `commit` and `dev_receipt_id` to its `id`. For `dev_receipt`, supply only the JSON emitted by `jq -c '{run, attempt, result, images}' "$record"`. This keeps local record metadata out of the workflow input. Start a fresh [release and deployment workflow](.github/workflows/release.yml) dispatch from `main` with environment `dev` and `dev_current` enabled. The shared DEV queue serializes receipts and cutovers. The receiver retires superseded successes and marks only the verified deployment successful.
 4. Before releasing `tick.lock`, check workflow completion, confirm the verified deployment is the sole unattended DEV deployment whose latest status is `success`, and compare its payload with the verified commit and digests. If recording stops partway, reverify under the same lock and send a fresh dispatch. Completed writes are reused. GitHub's rerun action cannot reuse an earlier cutover attestation.
 
 ### Production backup and restore evidence
@@ -92,9 +90,15 @@ Before first production start, verify automatic backups and prove one restore us
 ### Rollback
 
 - **DEV:** The installer restores the last good build on failure and verifies health.
-- **Production:** Redeploy the previous stable release's recorded digests via [deploy.yml](.github/workflows/deploy.yml) (restoring the pre-upgrade Redis backup if an incompatible RDB format was written).
+- **Production:** Redeploy the previous stable release's recorded digests via [release.yml](.github/workflows/release.yml) (restoring the pre-upgrade Redis backup if an incompatible RDB format was written).
 
 ## Hotfixes
 
 - **Roll-forward (default):** Land the smallest safe fix on `main`, run full qualification, cut an RC if needed, and promote with owner approval. Use feature flags/kill switches (`@wasalx/core/feature-flags`) for immediate mitigation.
 - **Release-branch backport (fallback):** Only when `main` cannot safely ship; backport via PR, qualify, promote, and delete the release branch afterward.
+
+## Deviations
+
+| Rule | Deviation | Reason | Review date | Cutover |
+| --- | --- | --- | --- | --- |
+| Max 3 workflows per repository | Keep [`.github/workflows/branch-image.yml`](.github/workflows/branch-image.yml) as a temporary 4th workflow alongside `ci.yml`, `scheduled.yml`, and `release.yml`. | The DEV host cryptographically pins Sigstore/Cosign OIDC signer `WasalX/wasalx-platform/.github/workflows/branch-image.yml@refs/heads/main`; `wasalx-ops#80` dual-signer support is merged on `main` but not yet deployed to the DEV host. | 2027-01-15 | Inline `branch-image.yml` into `ci.yml` to reach 3 workflows once the DEV host deploys `wasalx-ops#80` and `scripts/release/installer-hosted-images.mjs` and `scripts/release/images-by-digest.py` expand to dual-signer verification. |

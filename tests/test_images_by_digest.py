@@ -682,7 +682,8 @@ python3() {
                          "TEST_PYTHON": sys.executable, "GITHUB_OUTPUT": output.as_posix()},
                 )
                 values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-                self.assertEqual(set(values), {"matrix"})
+                self.assertEqual(set(values), {"matrix", "pr-images"})
+                self.assertEqual(values["pr-images"], "false")
                 selected = json.loads(values["matrix"])["include"]
                 self.assertEqual(len(selected), 22)
                 self.assertIn("production-secret-sidecar", [row["image"] for row in selected])
@@ -4171,24 +4172,31 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
 
     def test_workflow_restricts_publication_permissions_and_actions(self):
         text = (ROOT / ".github/workflows/branch-image.yml").read_text()
-        alias_workflow = (ROOT / ".github/workflows/main-image-aliases.yml").read_text()
+        scheduled_workflow = (ROOT / ".github/workflows/scheduled.yml").read_text()
         self.assertEqual(text.count("driver-opts: image=moby/buildkit:v0.26.3"), 1)
-        self.assertNotIn("pull_request_target", text + alias_workflow)
+        self.assertNotIn("pull_request_target", text + scheduled_workflow)
         self.assertEqual(text.count("packages: write"), 1)
-        self.assertEqual(alias_workflow.count("packages: write"), 1)
         self.assertEqual(text.count("id-token: write"), 2)
-        self.assertNotIn("id-token: write", alias_workflow)
         self.assertEqual(text.count("attestations: write"), 1)
-        self.assertNotIn("attestations: write", alias_workflow)
         bodies = {}
-        for workflow in (text, alias_workflow):
-            header, jobs = workflow.split("jobs:\n", 1)
-            self.assertEqual(
-                re.findall(r"(?m)^permissions:(?:\n  [^\n]+)+", header),
-                ["permissions:\n  contents: read"],
-            )
-            blocks = re.split(r"(?m)^  ([\w-]+):\n", jobs)
-            bodies.update(zip(blocks[1::2], blocks[2::2]))
+        header, jobs = text.split("jobs:\n", 1)
+        self.assertEqual(
+            re.findall(r"(?m)^permissions:(?:\n  [^\n]+)+", header),
+            ["permissions:\n  contents: read"],
+        )
+        blocks = re.split(r"(?m)^  ([\w-]+):\n", jobs)
+        bodies.update(zip(blocks[1::2], blocks[2::2]))
+        sched_header, sched_jobs = scheduled_workflow.split("jobs:\n", 1)
+        self.assertEqual(
+            re.findall(r"(?m)^permissions:(?:\n  [^\n]+)+", sched_header),
+            ["permissions:\n  contents: read"],
+        )
+        sched_blocks = dict(zip(*[iter(re.split(r"(?m)^  ([\w-]+):\n", sched_jobs)[1:])] * 2))
+        alias_body = sched_blocks["aliases"]
+        self.assertEqual(alias_body.count("packages: write"), 1)
+        self.assertNotIn("id-token: write", alias_body)
+        self.assertNotIn("attestations: write", alias_body)
+        bodies["aliases"] = alias_body
         grants = {
             "queue": ["actions: read", "contents: read", "pull-requests: read"],
             "publish": ["contents: read", "packages: write", "id-token: write"],
@@ -4229,11 +4237,11 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         allowed = {"actions/attest-build-provenance", "actions/checkout", "actions/setup-node",
                    "actions/upload-artifact", "actions/download-artifact",
                    "docker/setup-buildx-action", "docker/login-action", "sigstore/cosign-installer"}
-        actions = re.findall(r"uses: (\S+)", text + alias_workflow)
+        actions = re.findall(r"uses: (\S+)", text + alias_body)
         cosign_action = "./.github/actions/cosign"
         self.assertEqual(actions.count(cosign_action), 2)
         self.assertEqual(text.count(f"uses: {cosign_action}"), 1)
-        self.assertEqual(alias_workflow.count(f"uses: {cosign_action}"), 1)
+        self.assertEqual(alias_body.count(f"uses: {cosign_action}"), 1)
         actions = [action for action in actions if action != cosign_action]
         install = (ROOT / cosign_action / "action.yml").read_text()
         nested = re.findall(r"uses: (\S+)", install)

@@ -376,7 +376,7 @@ def changed_images(rows, paths, *, pull_request=False):
 
     ignored = (
         "docs/*",
-        ".github/workflows/deploy.yml",
+        ".github/workflows/release.yml",
         ".github/dependabot.yml",
         "scripts/hosted-ci*.mjs",
         "scripts/hosted-ci*.json",

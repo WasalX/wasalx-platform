@@ -1113,6 +1113,7 @@ export const arabicTenantMessages = {
   "tenant.team.resendConfirmation.body":
     "ربما وصل البريد الأول. اطلب من الشخص البحث عنه حتى لا تصله دعوتان.",
   "tenant.team.resendConfirmation.type": "بعد التحقق، اكتب",
+  "tenant.team.resendConfirmation.label": "عبارة التأكيد",
   "tenant.team.resendConfirmation.token": "RESEND",
   "tenant.team.actions.cancel": "إلغاء",
   "tenant.team.actions.saving": "جارٍ الحفظ…",
@@ -1694,6 +1695,12 @@ export const arabicTenantMessages = {
   "tenant.support.drawer.reasonBody":
     "اكتب سببًا موجزًا. يُحفظ في سجل التدقيق ولا يمكن تغييره لاحقًا.",
   "tenant.support.drawer.grantedMinutes": "الدقائق",
+  "tenant.support.drawer.minutesRange":
+    "أدخل عددًا صحيحًا من الدقائق من {min} إلى {max}.",
+  "tenant.support.drawer.reasonShort":
+    "اكتب سببًا من {min} أحرف على الأقل.",
+  "tenant.support.drawer.reasonControl":
+    "اكتب السبب في سطر واحد دون علامات جدولة أو أحرف تحكم.",
   "tenant.support.drawer.reasonPlaceholder":
     "سبب عدم الحاجة إلى الوصول أو ضرورة إنهائه",
   "tenant.audit.actor.automation": "WasalX",

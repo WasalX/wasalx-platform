@@ -382,7 +382,7 @@ test("Compose services only set TZ to UTC", async () => {
 
 test("full Compose Zammad backup starts outside the nightly install window", async () => {
   const [full, source] = await Promise.all([
-    readComposeEnvironments("compose.full.yaml"), read(".github/workflows/nightly-install.yml"),
+    readComposeEnvironments("compose.full.yaml"), read(".github/workflows/scheduled.yml"),
   ]);
   const backup = full["zammad-backup"];
   assert.equal(backup.TZ, "UTC");
@@ -393,7 +393,11 @@ test("full Compose Zammad backup starts outside the nightly install window", asy
   const workflow = parseYaml(source);
   const duration = workflow.jobs["nightly-install"]["timeout-minutes"];
   assert.ok(Number.isInteger(duration) && duration > 0, "expected a nightly install job timeout");
-  for (const { cron, timezone } of workflow.on.schedule) {
+  const dailySchedules = (
+    workflow.on.schedule as Array<{ cron: string; timezone?: string }>
+  ).filter(({ cron }) => /^([0-5]?\d) ([01]?\d|2[0-3]) \* \* \*$/u.test(cron));
+  assert.ok(dailySchedules.length > 0, "expected a daily nightly install schedule");
+  for (const { cron, timezone } of dailySchedules) {
     assert.equal(timezone ?? "UTC", "UTC");
     const start = /^([0-5]?\d) ([01]?\d|2[0-3]) \* \* \*$/u.exec(cron);
     assert.ok(start, "expected a daily nightly install schedule");

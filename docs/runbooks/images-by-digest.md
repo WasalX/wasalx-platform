@@ -135,7 +135,7 @@ against its existing fixture manifest. Verification failures stop before
 the downloaded bytes are used.
 
 Each package is `ghcr.io/wasalx/<image>`, tagged with the full public commit SHA.
-Each main commit publishes independently. The [main image aliases workflow](../../.github/workflows/main-image-aliases.yml)
+Each main commit publishes independently. The [main image aliases job in scheduled.yml](../../.github/workflows/scheduled.yml)
 resolves the triggering successful CI run's manifest by immutable artifact ID.
 The artifact includes `images-manifest-attempt.json`, which records the producing
 run ID, attempt and SHA-256 of the unchanged `images-manifest.json` bytes. The
