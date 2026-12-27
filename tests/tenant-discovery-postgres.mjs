@@ -40,9 +40,9 @@ INSERT INTO retention_policies(tenant_id,resolved_case_days,media_days)
 -- Two numbers in each account; number 7 does not name its account yet.
 INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
   SELECT id,tenant_id,'Number','META','CLOUD_API','WORKING','secret://'||tenant_id||'/connections/'||id||'/meta'
-    FROM (SELECT ${fixture("connection", "i")} AS id,${fixture("tenant", "1+i%150")} AS tenant_id FROM generate_series(1,1500) i) number;
+    FROM (SELECT ${fixture("connection", "i")} AS id,${fixture("tenant", "1+i%150")} AS tenant_id FROM generate_series(1,9000) i) number;
 INSERT INTO webhook_routes(tenant_id,connection_id,provider,external_key,hmac_secret_reference)
-  SELECT ${fixture("tenant", "1+i%150")},${fixture("connection", "i")},'META',(7100000000+i)::text,'${metaSecret}' FROM generate_series(1,1500) i;
+  SELECT ${fixture("tenant", "1+i%150")},${fixture("connection", "i")},'META',(7100000000+i)::text,'${metaSecret}' FROM generate_series(1,9000) i;
 INSERT INTO provider_sessions(id,tenant_id,connection_id,opaque_session_id,state,session_storage_reference,ownership_state,retired_at,created_at,provider_state_data)
   SELECT id,tenant_id,connection_id,phone,'WORKING','synthetic',CASE WHEN retired THEN 'RETIRED' ELSE 'ACTIVE' END,CASE WHEN retired THEN now() END,
          now()-CASE WHEN retired THEN interval '1 day' ELSE interval '0' END,
@@ -53,7 +53,7 @@ INSERT INTO provider_sessions(id,tenant_id,connection_id,opaque_session_id,state
                  ${fixture("connection", "i")} AS connection_id,(7100000000+i)::text AS phone,
                  -- Number 20 moved here from account 7200000005.
                  CASE WHEN retired THEN '7200000005' ELSE (7200000000+i/2)::text END AS account
-            FROM generate_series(1,1500) i CROSS JOIN (VALUES(false),(true)) generation(retired) WHERE NOT retired OR i=20) session;
+            FROM generate_series(1,9000) i CROSS JOIN (VALUES(false),(true)) generation(retired) WHERE NOT retired OR i=20) session;
 INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status,received_at,processed_at,provider_event_id_sha256)
   SELECT ${fixture("event", "i")},${fixture("tenant", "CASE WHEN i<=5000 THEN 3 ELSE 4 END")},${fixture("connection", "1")},'WAHA','discovery-'||i,'message','{}',md5('h'||i)||md5('h'||i),
          CASE WHEN i%10=0 THEN 'IGNORED' ELSE 'PROCESSED' END,
@@ -384,8 +384,14 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
     assert.deepEqual(purge.rows, [{ count: 2 }]);
     assertIndexed(
       purge,
-      ["event_inbox_unmatched_retention_idx", "normalized_messages_event_idx"],
+      ["event_inbox_unmatched_retention_idx"],
       ["event_inbox", "normalized_messages"],
+    );
+    assert.ok(
+      purge.nodes.some((node) =>
+        /\bevent_inbox_id = /u.test(node["Index Cond"] ?? ""),
+      ),
+      "An event's messages must be found by index, whatever its name",
     );
     const retention = purge.nodes.find(
       (node) => node["Index Name"] === "event_inbox_unmatched_retention_idx",
@@ -404,7 +410,10 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
       WHERE c.contype='f' AND c.confrelid='event_inbox'::regclass
         AND c.conrelid=ANY(ARRAY['normalized_messages','delivery_receipts','delivery_outbox','bot_action_jobs']::regclass[])
         AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=c.conrelid AND i.indisvalid
-          AND (i.indkey::int2[])[0:cardinality(c.conkey)-1] @> c.conkey)`);
+          AND ((i.indkey::int2[])[0:cardinality(c.conkey)-1] @> c.conkey
+            -- The event alone is selective enough; the workspace alone is not.
+            OR i.indkey[0]=ANY(ARRAY(SELECT a.attnum FROM pg_attribute a
+              WHERE a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey) AND a.attname<>'tenant_id'))))`);
     assert.deepEqual(
       unindexed.rows,
       [],

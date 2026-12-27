@@ -43,11 +43,6 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS event_inbox_unmatched_retention_idx
   WHERE status IN ('UNMATCHED','IGNORED','DUPLICATE','REDACTED');
 
 -- wasalx:statement-break
--- app.purge_expired_unmatched_events, and the foreign key check for each deleted event.
-CREATE INDEX CONCURRENTLY IF NOT EXISTS normalized_messages_event_idx
-  ON normalized_messages (tenant_id, event_inbox_id);
-
--- wasalx:statement-break
 -- The foreign key check for each deleted event.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS delivery_receipts_event_idx
   ON delivery_receipts (tenant_id, event_inbox_id);

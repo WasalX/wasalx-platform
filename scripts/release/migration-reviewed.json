@@ -260,6 +260,6 @@
   {"file": "0259_invitation_teams.sql", "sha256": "69dcfe0adcfcd81b7c8d5ed30e2839274ced8fc58a8ef96972e196dbdfd3d9de", "destructive": false},
   {"file": "0260_case_workspace_health.sql", "sha256": "2e7071c21dd1b98c7124184ba89cdad87a88c46019eaa4befc9851016127c127", "destructive": false},
   {"file": "0261_case_workspace_health_transitions.sql", "sha256": "173825a8736c1bd3ea43f1d6468d681f4ac76116ab90cf8d80edb55246805879", "destructive": false},
-  {"file": "0262_tenant_discovery_indexes.sql", "sha256": "bf297d03e556136c1cc73015788dfebe0a7f8d9a73a143f73d8b6d3145c39176", "destructive": false},
+  {"file": "0262_tenant_discovery_indexes.sql", "sha256": "dd806d57f862a26b70e4b5b8f9a2ff2802b31941859b7b65e42927e4c52f26c2", "destructive": false},
   {"file": "0263_tenant_discovery_functions.sql", "sha256": "c66cd0fdfa65d33453e73db9eb5c64dfdedadb64b8eb61e44c2ccbad4cdff005", "destructive": false}
 ]
