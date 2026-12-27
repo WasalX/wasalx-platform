@@ -103,6 +103,17 @@ PostgreSQL integration verifies platform operator retries for provisioning, supp
 
 PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
 
+## PostgreSQL scale and query-plan checks
+
+The [PostgreSQL scale scenario](../tests/database-scale-postgres.mjs) (seeded by [database-scale-seed-postgres.mjs](../tests/database-scale-seed-postgres.mjs) and registered as `databaseScale` in shard 4 of [postgres-scenario-registry.mjs](../scripts/postgres-scenario-registry.mjs)) loads a deterministic multi-tenant dataset using set-based `INSERT ... SELECT generate_series` with fixed identifiers and timestamps, calls the real control API controllers, repositories and `DatabaseService` methods under the application role with row-level security active, and cleans up every seeded row afterwards.
+
+- **Profiles:** CI defaults to `WASALX_PG_SCALE_SIZE=ci` (120 tenants, one large tenant, tens of thousands of rows). Set `WASALX_PG_SCALE_SIZE=large` for the larger opt-in dataset (200 tenants, 100k+ conversations, messages, deliveries, receipts and audit events):
+  ```sh
+  WASALX_PG_SCALE_SIZE=large node tests/database-scale-postgres.mjs
+  ```
+- **Assertions:** The scenario captures the SQL executed by each real product function and runs `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` inside a rolled-back transaction as `wasalx_app`. It asserts zero sequential scans on guarded large tables, caps shared buffers and leaf rows examined per page, verifies that small-tenant work stays bounded independent of the large tenant's volume, and checks tenant isolation (including rejecting unset `app.tenant_id` with SQLSTATE `42501`). Wall-clock `p50`/`p95` latencies and webhook ingestion events/sec are logged as diagnostic telemetry only and are never pass/fail gates.
+- **Adding a case:** Append an entry to `SCALE_CASES` in [database-scale-postgres.mjs](../tests/database-scale-postgres.mjs) with the product call, tenant tier, guarded tables, buffer/row limits and isolation assertion.
+
 ### Keyboard focus during requests
 
 The [connection journeys](../tests/e2e/connection-not-found.fixture.ts) use a held clock and simulated responses in the English and Arabic administrator runs at desktop and 390 px. Hold Start and Disconnect open, repeat Enter, Space and a click, and check for exactly one request. The trigger keeps focus until acceptance. The result then takes focus, including when the confirmation disappears. On failure, Start keeps focus. Retry uses the same request key and leaves focus on the back button if the operator moved there.
