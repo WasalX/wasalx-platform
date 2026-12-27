@@ -1,5 +1,5 @@
 name: deploy
-run-name: ${{ inputs.dev_receipt_id && format('dev receipt {0}', inputs.dev_receipt_id) || github.workflow }}
+run-name: ${{ inputs.dev_current && format('dev reconciliation {0}', inputs.dev_receipt_id) || inputs.dev_receipt_id && format('dev receipt {0}', inputs.dev_receipt_id) || github.workflow }}
 
 on:
   workflow_dispatch:
@@ -14,29 +14,34 @@ on:
         required: true
         type: string
       dev_receipt_id:
-        description: Unique unattended dev deployment receipt
+        description: Unattended dev CI attempt ID shared by its receipts
         required: false
         type: string
       dev_receipt:
         description: Sanitized unattended dev deployment result and verified digests
         required: false
         type: string
+      dev_current:
+        description: Reconcile DEV while holding the agent tick.lock from verification through readback
+        type: boolean
+        default: false
 
 permissions: {contents: read}
 
 concurrency:
-  group: deploy-${{ inputs.dev_receipt_id || inputs.environment }}
+  # Reconciliation and receipt recording share the DEV queue across attempts.
+  group: deploy-${{ inputs.environment }}
   cancel-in-progress: false
   queue: max
 
 jobs:
   record:
-    if: ${{ !inputs.dev_receipt_id && !inputs.dev_receipt }}
+    if: ${{ inputs.environment != 'dev' && !inputs.dev_receipt_id && !inputs.dev_receipt && !inputs.dev_current }}
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {actions: read, contents: read}
-    steps:
+    permissions: &manifest-permissions {actions: read, contents: read}
+    steps: &manifest-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -80,8 +85,15 @@ jobs:
           printf "### Image digests for \`%s\` (%s)\n\nSource commit \`%s\`\n\n%s\n" \
             "$DEPLOY_REF" "$DEPLOY_ENVIRONMENT" "$commit" "$digests" >> "$GITHUB_STEP_SUMMARY"
 
+  record-dev-manifest:
+    if: ${{ inputs.environment == 'dev' && !inputs.dev_receipt_id && !inputs.dev_receipt && !inputs.dev_current }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: *manifest-permissions
+    steps: *manifest-steps
+
   record-dev-receipt:
-    if: ${{ inputs.dev_receipt_id || inputs.dev_receipt }}
+    if: ${{ inputs.dev_receipt_id || inputs.dev_receipt || inputs.dev_current }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {actions: read, contents: read, deployments: write}
@@ -97,10 +109,11 @@ jobs:
           DEPLOY_REF: ${{ inputs.ref }}
           DEV_RECEIPT_ID: ${{ inputs.dev_receipt_id }}
           DEV_RECEIPT: ${{ inputs.dev_receipt }}
+          DEV_CURRENT: ${{ inputs.dev_current }}
         run: |
           if [[ "$DEPLOY_ENVIRONMENT" != dev || "$GITHUB_REF" != refs/heads/main ]]; then
             echo '::error::Unattended receipts require a dev dispatch from main'
             exit 1
           fi
           source scripts/release/image-manifest.sh
-          record_dev_receipt "$DEPLOY_REF" "$DEV_RECEIPT_ID" "$DEV_RECEIPT" >> "$GITHUB_STEP_SUMMARY"
+          record_dev_receipt "$DEPLOY_REF" "$DEV_RECEIPT_ID" "$DEV_RECEIPT" "$DEV_CURRENT" >> "$GITHUB_STEP_SUMMARY"
