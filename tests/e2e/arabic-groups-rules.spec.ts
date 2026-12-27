@@ -9,6 +9,7 @@ import {
 } from "./arabic-spec.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
@@ -115,3 +116,4 @@ registerSliceSixJourneys("ar", role, open, expectBackendError);
 registerUrlStateJourneys("ar", role, open);
 registerInboxUrlStateJourneys("ar", role, open);
 registerSearchPageJourneys("ar", role, open);
+registerDetailNotFoundJourneys("ar", role, open, expectBackendError);

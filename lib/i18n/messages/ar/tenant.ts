@@ -1260,6 +1260,10 @@ export const arabicTenantMessages = {
   "tenant.privacy.detail.title": "طلب بيانات",
   "tenant.privacy.detail.type": "النوع",
   "tenant.privacy.detail.unavailable": "تفاصيل الطلب غير متاحة",
+  "tenant.privacy.detail.notFoundTitle": "لم يُعثر على طلب الخصوصية هذا",
+  "tenant.privacy.detail.notFoundBody":
+    "ربما حُذف، أو ربما يتبع مساحة عمل أخرى.",
+  "tenant.privacy.detail.back": "العودة إلى طلبات الخصوصية",
   "tenant.privacy.download.body":
     "يعمل الرابط لمدة {seconds} ثانية. يُحذف الملف نفسه لاحقًا وفق إعدادات الخصوصية.",
   "tenant.privacy.download.previewVerified": "تم التحقق من الرابط النموذجي",
@@ -1667,6 +1671,10 @@ export const arabicTenantMessages = {
   "tenant.deliveries.detail.title": "تفاصيل الرسالة",
   "tenant.deliveries.detail.loading": "جارٍ التحميل…",
   "tenant.deliveries.detail.unavailable": "التفاصيل غير متاحة",
+  "tenant.deliveries.detail.notFoundTitle": "لم يُعثر على هذه الرسالة",
+  "tenant.deliveries.detail.notFoundBody":
+    "ربما حُذفت، أو ربما تتبع مساحة عمل أخرى.",
+  "tenant.deliveries.detail.back": "العودة إلى الرسائل",
   "tenant.deliveries.detail.currentState": "التفاصيل",
   "tenant.deliveries.detail.channel": "القناة",
   "tenant.deliveries.detail.attempts": "المحاولات",
@@ -2324,6 +2332,7 @@ export const arabicTenantMessages = {
   "tenant.group.configuration.notFoundBody":
     "ربما أُزيلت أو أنها تتبع مساحة عمل أخرى.",
   "tenant.group.configuration.notFoundTitle": "المجموعة غير موجودة",
+  "tenant.group.configuration.back": "العودة إلى المجموعات",
   "tenant.group.configuration.readOnlyBody": " يمكنك الاطلاع دون تغيير أي شيء.",
   "tenant.group.configuration.readOnlyTitle": "للقراءة فقط.",
   "tenant.group.configuration.readiness.blockedBody": "أكمل ما يلي قبل تشغيل المجموعة:",

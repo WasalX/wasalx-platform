@@ -10,6 +10,7 @@ import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSearchPageJourneys } from "./search-page.fixture";
 import { registerInboxUrlStateJourneys } from "./inbox-url-state.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
+import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
 import {
   expectNetworkFailure,
   expectPathFailure,
@@ -488,3 +489,4 @@ registerUrlStateJourneys("en", role, open);
 registerInboxUrlStateJourneys("en", role, open);
 registerSearchPageJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, expectPathFailure);
+registerDetailNotFoundJourneys("en", role, open, expectPathFailure);
