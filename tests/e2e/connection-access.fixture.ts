@@ -103,15 +103,21 @@ export function registerConnectionAccessJourneys(
       const alert = question.getByRole("alert");
       await expect(alert).toBeVisible();
       await expect(question.getByRole("textbox")).toHaveValue("DISCONNECT");
-      await alert
-        .getByRole("button", {
-          name: t("tenant.actions.retrySameRequest"),
-          exact: true,
-        })
-        .click();
+      const retry = alert.getByRole("button", {
+        name: t("tenant.actions.retrySameRequest"),
+        exact: true,
+      });
+      const retryResponse = page.waitForResponse(
+        (response) =>
+          response.url().includes(path) &&
+          response.request().method() === "POST",
+      );
+      await retry.click();
+      await retryResponse;
       await expect.poll(() => keys.length).toBe(2);
       expect(keys[1]).toBe(keys[0]);
       await expect(alert).toBeVisible();
+      await expect(retry).not.toHaveAttribute("aria-busy", "true");
       // Escape leaves only the question, and nothing asks to discard it.
       await page.keyboard.press("Escape");
       await expect(question).toHaveCount(0);

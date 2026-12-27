@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import {
   useCallback,
@@ -546,7 +547,10 @@ function TemplateSession({
         <button
           type="button"
           className="button small secondary"
-          disabled={loading || writing || Boolean(confirmation)}
+          disabled={writing || Boolean(confirmation)}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClickCapture={guardBusyButton}
           onClick={() => void refresh()}
         >
           {t(
@@ -579,14 +583,17 @@ function TemplateSession({
             type="button"
             className="button secondary"
             disabled={
-              writing ||
-              loading ||
-              !canWrite ||
-              authorityLost ||
-              !storageReady ||
-              (intent.action === "CANCEL" &&
-                (!canFinishCancel || error !== null))
+              !writing &&
+              (loading ||
+                !canWrite ||
+                authorityLost ||
+                !storageReady ||
+                (intent.action === "CANCEL" &&
+                  (!canFinishCancel || error !== null)))
             }
+            aria-busy={writing || undefined}
+            aria-disabled={writing || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => void run(intent, true)}
           >
             {t(
@@ -623,10 +630,14 @@ function TemplateSession({
                 type="button"
                 className="button primary"
                 disabled={
-                  blocked ||
-                  !target ||
-                  !page.prepare.targets.some((item) => item.id === target)
+                  !writing &&
+                  (blocked ||
+                    !target ||
+                    !page.prepare.targets.some((item) => item.id === target))
                 }
+                aria-busy={writing || undefined}
+                aria-disabled={writing || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={create}
               >
                 {t("tenant.metaTemplates.prepare")}
@@ -742,7 +753,10 @@ function TemplateSession({
               <button
                 type="button"
                 className={`button ${view.actions.copy || view.actions.reconcile ? "secondary" : "primary"}`}
-                disabled={blocked}
+                disabled={!writing && blocked}
+                aria-busy={writing || undefined}
+                aria-disabled={writing || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => action("OBSERVE")}
               >
                 {t("tenant.metaTemplates.observe")}
@@ -752,7 +766,10 @@ function TemplateSession({
               <button
                 type="button"
                 className={`button ${view.actions.copy ? "secondary" : "primary"}`}
-                disabled={blocked}
+                disabled={!writing && blocked}
+                aria-busy={writing || undefined}
+                aria-disabled={writing || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => action("RECONCILE")}
               >
                 {t("tenant.metaTemplates.reconcile")}
@@ -762,7 +779,10 @@ function TemplateSession({
               <button
                 type="button"
                 className={`button ${styles.quiet}`}
-                disabled={blocked || copyUnresolved}
+                disabled={!writing && (blocked || copyUnresolved)}
+                aria-busy={writing || undefined}
+                aria-disabled={writing || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => action("CANCEL")}
               >
                 {t("tenant.metaTemplates.cancelPlan")}
@@ -825,7 +845,10 @@ function TemplateSession({
                 <button
                   type="button"
                   className="button primary"
-                  disabled={!canCopy || writing}
+                  disabled={!writing && !canCopy}
+                  aria-busy={writing || undefined}
+                  aria-disabled={writing || undefined}
+                  onClickCapture={guardBusyButton}
                   onClick={() => void run(confirmation)}
                 >
                   {t("tenant.metaTemplates.confirmCopy")}

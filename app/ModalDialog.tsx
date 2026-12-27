@@ -289,3 +289,58 @@ export function InlineConfirmation({
     </div>
   );
 }
+
+/**
+ * Nested panels inside a record or dialog commit independently. When a result
+ * removes or disables the focused button/status without changing the enclosing
+ * frame, move focus to the section's result or heading instead of letting it
+ * fall to document.body.
+ */
+export function usePreserveSectionFocus(
+  shellRef: React.RefObject<HTMLElement | null>,
+) {
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    let origin: HTMLElement | null = null;
+    let section: HTMLElement | null = null;
+    const remember = (event: FocusEvent) => {
+      const target = event.target;
+      origin =
+        target instanceof HTMLElement &&
+        target.matches('button, [role="status"], [role="alert"]')
+          ? target
+          : null;
+      section = origin?.closest<HTMLElement>("section, dialog") ?? null;
+    };
+    const observer = new MutationObserver(() => {
+      if (!origin || (origin.isConnected && !origin.matches(":disabled")))
+        return;
+      origin = null;
+      if (document.activeElement !== document.body || !shell.isConnected)
+        return;
+      const result =
+        section?.isConnected && section !== shell.closest("dialog")
+          ? (section.querySelector<HTMLElement>('[role="alert"]') ??
+            section.querySelector<HTMLElement>('[role="status"]') ??
+            section.querySelector<HTMLElement>("h2, h3"))
+          : null;
+      const target =
+        result ?? shell.querySelector<HTMLElement>(".modal-head h2");
+      if (target) {
+        target.tabIndex = -1;
+        target.focus();
+      }
+    });
+    shell.addEventListener("focusin", remember);
+    observer.observe(shell, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["disabled"],
+    });
+    return () => {
+      observer.disconnect();
+      shell.removeEventListener("focusin", remember);
+    };
+  }, [shellRef]);
+}

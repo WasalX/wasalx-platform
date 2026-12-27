@@ -2,6 +2,7 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ModalDialog } from "./ModalDialog";
+import { guardBusyButton } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { ConnectPhone, type PhoneLinkPhase } from "./ConnectPhone";
@@ -641,7 +642,9 @@ export function ConnectionModal({
               <button
                 type="button"
                 className={`button ${step === 3 && provider === "waha" && phase !== "connected" && phase !== "help" ? "secondary" : "primary"}`}
-                disabled={creating}
+                aria-busy={creating || undefined}
+                aria-disabled={creating || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() =>
                   step === 2
                     ? start()
