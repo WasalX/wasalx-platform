@@ -11,10 +11,12 @@ import {
   journeyCapturePath,
   metaCostCaptureTitle,
 } from "./journey-captures.mjs";
-import { waitForTenantView } from "./tenant-view-ready";
+import {
+  waitForConnectionsDataServices,
+  waitForTenantView,
+} from "./tenant-view-ready";
 import { captureViewport } from "./viewport-capture";
 import { frameDateFields } from "./native-date-frame";
-import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
 const account = "31000000-0000-4000-8000-000000000001";
 const statement: MetaCostStatementSummary = {
@@ -97,11 +99,27 @@ export function registerMetaCostCaptures(
         }
       });
 
-      await page.goto("/app?view=connections");
-      const main = await waitForTenantView(page, "connections");
       if (theme === "light") {
+        // Switch theme before holding the Connections chunk so setTheme's networkidle wait cannot deadlock.
+        await page.goto("/app");
+        await expect(
+          page.locator('[data-application-ready="true"]'),
+        ).toBeVisible();
         await setTheme(page, "light");
       }
+      // Exercise the ordering where Meta costs renders before the lazy panel above it (#1469).
+      const dataServicesChunk = Promise.withResolvers<void>();
+      let dataServicesChunkHeld = false;
+      await page.route(
+        /\/(?:ClientRouting|ConnectedDataServices)-[^/]+\.js$/,
+        async (route) => {
+          dataServicesChunkHeld = true;
+          await dataServicesChunk.promise;
+          await route.continue();
+        },
+      );
+      await page.goto("/app?view=connections");
+      const main = await waitForTenantView(page, "connections");
       const application = page.locator('[data-application-ready="true"]');
       await expect(application).toHaveAttribute("data-locale", locale);
       await expect(application).toHaveCSS("color-scheme", theme);
@@ -109,47 +127,60 @@ export function registerMetaCostCaptures(
       const summary = main
         .locator("summary")
         .filter({ hasText: t("cost.title") });
-      await summary.click();
+      try {
+        await summary.click();
+        const cost = summary.locator("..");
+        await expect(
+          cost.getByText(t("cost.empty"), { exact: true }),
+        ).toBeVisible();
+        await cost
+          .getByRole("combobox", { name: t("cost.account"), exact: true })
+          .selectOption(account);
+        const table = cost.getByRole("table", {
+          name: t("cost.tableCaption"),
+          exact: true,
+        });
+        await expect(table.locator("tbody").getByRole("row")).toHaveCount(3);
+        const history = cost.getByRole("region", {
+          name: t("cost.statement.title"),
+          exact: true,
+        });
+        await expect(
+          history.getByText(`USD ${statement.amount}`, { exact: true }),
+        ).toBeVisible();
+        await expect(cost.getByRole("status")).toHaveCount(0);
+        await expect
+          .poll(() => dataServicesChunkHeld, {
+            message: "Data services chunk is held while Meta costs are visible",
+          })
+          .toBe(true);
+      } finally {
+        dataServicesChunk.resolve();
+      }
+      await waitForConnectionsDataServices(main);
       const cost = summary.locator("..");
-      await expect(
-        cost.getByText(t("cost.empty"), { exact: true }),
-      ).toBeVisible();
-      await cost
-        .getByRole("combobox", { name: t("cost.account"), exact: true })
-        .selectOption(account);
       const table = cost.getByRole("table", {
         name: t("cost.tableCaption"),
         exact: true,
       });
-      await expect(table.locator("tbody").getByRole("row")).toHaveCount(3);
       const history = cost.getByRole("region", {
         name: t("cost.statement.title"),
         exact: true,
       });
-      await expect(
-        history.getByText(`USD ${statement.amount}`, { exact: true }),
-      ).toBeVisible();
-      await expect(cost.getByRole("status")).toHaveCount(0);
-      // captureViewport scrolls to each frame's subject and proves it and its
-      // details are on screen. Each amount must also be wholly on screen
-      // (#1453): a table that scrolls it sideways out of a 390 px frame fails.
-      const capture = async (
+      // Require every detail marked as fully visible to fit in the same frame (#1453).
+      const capture = (
         name: string,
         subject: Locator,
         details: Locator[],
-        amounts: Locator[],
-      ) => {
-        await readyBoundingBox(subject);
-        await subject.scrollIntoViewIfNeeded();
-        for (const amount of amounts)
-          await expect(amount, `${name} amount`).toBeInViewport({ ratio: 1 });
-        await captureViewport(page, subject, details, {
+        fullyVisible: Locator[],
+      ) =>
+        captureViewport(page, subject, details, {
+          fullyVisible,
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
           scale: "css",
         });
-      };
 
       // #1445: the period fields show their values in the page locale below them.
       await cost

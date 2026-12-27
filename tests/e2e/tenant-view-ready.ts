@@ -1,4 +1,4 @@
-import { expect, type Page, type Route } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
 export async function waitForTenantView(page: Page, view: string) {
   const shell = page.locator('[data-application-ready="true"]');
@@ -44,4 +44,13 @@ export async function gotoWithClientChunksHeld(
 export async function openSettingsSection(page: Page, section: string) {
   await page.goto(`/app?view=settings&tab=${section}`);
   return (await waitForTenantView(page, "settings")).locator("#settings-panel");
+}
+
+// The seeded Data services row renders after the Connections view is ready.
+// Until then the panel above Meta costs can still change the frame's layout.
+export async function waitForConnectionsDataServices(workspace: Locator) {
+  const dataServices = workspace.locator(
+    'section[aria-labelledby="data-connections-title"]',
+  );
+  await expect(dataServices.getByRole("listitem").first()).toBeVisible();
 }

@@ -4,6 +4,55 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { captureViewport } from "./e2e/viewport-capture.ts";
+
+test("viewport capture enforces ratio 1 for fullyVisible details after scrolling", async () => {
+  const steps = [];
+  const page = {
+    evaluate: async () => true,
+    locator: () => ({ evaluateAll: async () => [] }),
+    screenshot: async () => {
+      steps.push("screenshot");
+      return Buffer.from("frame");
+    },
+  };
+  const locator = (name, onExpect) => ({
+    _apiName: "Locator",
+    _expect: async (expression, options) => {
+      steps.push([name, expression, options?.expectedNumber]);
+      return onExpect ? onExpect(options) : { matches: true };
+    },
+    page: () => page,
+    boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
+    scrollIntoViewIfNeeded: async () => {
+      steps.push(`scroll:${name}`);
+    },
+  });
+  const subject = locator("subject");
+  const detail = locator("detail");
+  const amount = locator("amount");
+  const frame = await captureViewport(page, subject, [detail], {
+    fullyVisible: [amount],
+  });
+  assert.equal(frame.toString(), "frame");
+  assert.deepEqual(steps, [
+    ["subject", "to.be.visible", undefined],
+    "scroll:subject",
+    ["subject", "to.be.in.viewport", undefined],
+    ["detail", "to.be.in.viewport", undefined],
+    ["amount", "to.be.in.viewport", 1],
+    "screenshot",
+  ]);
+
+  const clipped = locator("clipped", () => ({ matches: false, received: "outside" }));
+  await assert.rejects(
+    () =>
+      captureViewport(page, subject, [], {
+        fullyVisible: [clipped],
+      }),
+    /capture fully visible detail 1/u,
+  );
+});
 
 function member(node) {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
