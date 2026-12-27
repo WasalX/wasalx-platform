@@ -220,8 +220,8 @@ test("giving, changing and removing workspace access needs a fresh sign-in", asy
     if (sql.includes("INSERT INTO audit_events")) return { rows: [] };
     assert.fail(`Unexpected SQL ${sql}`);
   } }) }, { issue: () => assert.fail("no invitation token before a fresh sign-in") }, {});
-  const passwordOnly = { ...ownerRequest, principal: { ...ownerRequest.principal, authenticationMethods: ["pwd"] } };
-  for (const request of [staleOwnerRequest, passwordOnly]) {
+  const singleFactorOwnerRequest = { ...ownerRequest, principal: { ...ownerRequest.principal, authenticationMethods: ["pwd"] } };
+  for (const request of [staleOwnerRequest, singleFactorOwnerRequest]) {
     await assert.rejects(() => controller.invite(request, "stale-invite", { email: "next@example.test", role: "agent", expiresInDays: 7 }), needsReauthentication);
     await assert.rejects(() => controller.resend(request, member.id, "stale-resend", { expiresInDays: 7 }), needsReauthentication);
     await assert.rejects(() => controller.updateMember(request, member.id, { role: "tenant_owner", state: "ACTIVE", expectedVersion: 1 }), needsReauthentication);

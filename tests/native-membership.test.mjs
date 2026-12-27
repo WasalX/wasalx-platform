@@ -37,7 +37,7 @@ function worker(row,reply,{instance=instanceId,failResultCommit=false,tenantActi
   const fetch=async(url,options)=>{
     calls++;assert.equal(String(url),"https://native.example.test/api/v1/wasalx/membership");
     assert.equal(options.headers["x-wasalx-signature"],createHmac("sha256",secret).update(`${options.headers["x-wasalx-timestamp"]}\n${options.body}`).digest("hex"));
-    const sent=JSON.parse(options.body);assert.equal(sent.subject,row.oidc_subject);assert.equal(sent.tenant_id,row.tenant_id);assert.equal(sent.revision,row.revision);
+    const sent=JSON.parse(options.body);assert.deepEqual(Object.keys(sent).sort(),["action","adopt_user_id","email","instance_id","name","native_user_id","revision","role","state","subject","tenant_id","user_id"].sort());assert.equal(sent.subject,row.oidc_subject);assert.equal(sent.tenant_id,row.tenant_id);assert.equal(sent.revision,row.revision);
     if(reply instanceof Error)throw reply;
     return new Response(JSON.stringify(reply),{status:200,headers:{"content-type":"application/json"}});
   };

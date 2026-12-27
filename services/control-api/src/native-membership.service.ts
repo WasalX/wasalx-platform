@@ -10,6 +10,9 @@ export type NativeMembership = {tenant_id:string;user_id:string;oidc_subject:str
 type Instance={id:string;base_url:string;service_secret_reference:string};
 type InvitedTeam={team_id:string;access:string[]};
 type NativeResult={state:string;native_user_id?:string;revision?:number;team_ids?:unknown[];candidates?:Array<{id:string;name:string;email:string;active:boolean}>};
+type MembershipPayload={action:"APPLY"|"DISCOVER";tenant_id:string;instance_id:string;user_id:string;subject:string;email:string;name:string;role:string;state:string;revision:number;native_user_id:string|null;adopt_user_id:string|null};
+type GrantTeamsPayload={action:"GRANT_TEAMS";tenant_id:string;instance_id:string;user_id:string;native_user_id:string|null;revision:number;invitation_id:string;teams:InvitedTeam[]};
+type NativePayload=MembershipPayload|GrantTeamsPayload;
 const TERMINAL=new Set(["ADOPTION_REQUIRED","CONFLICT","PROTECTED"]);
 
 @Injectable()
@@ -148,15 +151,15 @@ export class NativeMembershipService implements OnApplicationBootstrap,OnModuleD
     if(result.candidates!==undefined&&(!Array.isArray(result.candidates)||result.candidates.length>21||result.candidates.some(candidate=>!candidate||typeof candidate.id!=="string"||!/^[1-9][0-9]{0,15}$/u.test(candidate.id)||typeof candidate.name!=="string"||candidate.name.length>400||typeof candidate.email!=="string"||candidate.email.length>320||typeof candidate.active!=="boolean")))throw new Error("Invalid account candidates");
     return result;
   }
-  private async send(tenantId:string,instance:Instance,payload:Record<string,unknown>,signal?:AbortSignal):Promise<NativeResult>{
-    const credentials=await this.secrets.resolveCredentials(instance.service_secret_reference,{tenantId,instanceId:instance.id});
+  private async send(tenantId:string,instance:Instance,payload:NativePayload,signal?:AbortSignal):Promise<NativeResult>{
+    const {jwtSecret:signingSecret,apiToken}=await this.secrets.resolveCredentials(instance.service_secret_reference,{tenantId,instanceId:instance.id});
     signal?.throwIfAborted();
     const target=new URL("/api/v1/wasalx/membership",instance.base_url);
     if(target.username||target.password||target.hash||(target.protocol!=="https:"&&process.env.NODE_ENV==="production"))throw new ServiceUnavailableException("The workspace identity service is unavailable");
     const body=JSON.stringify(payload);
     const timestamp=String(Math.floor(Date.now()/1000));
-    const signature=createHmac("sha256",credentials.jwtSecret).update(`${timestamp}\n${body}`).digest("hex");
-    const response=await fetch(target,{method:"POST",headers:{authorization:`Token token=${credentials.apiToken}`,"content-type":"application/json","x-wasalx-timestamp":timestamp,"x-wasalx-signature":signature},body,redirect:"error",signal:signal??AbortSignal.timeout(8_000)});
+    const signature=createHmac("sha256",signingSecret).update(`${timestamp}\n${body}`).digest("hex");
+    const response=await fetch(target,{method:"POST",headers:{authorization:`Token token=${apiToken}`,"content-type":"application/json","x-wasalx-timestamp":timestamp,"x-wasalx-signature":signature},body,redirect:"error",signal:signal??AbortSignal.timeout(8_000)});
     if(!response.ok)throw new ServiceUnavailableException("The workspace identity service is unavailable");
     const reader=response.body?.getReader();if(!reader)throw new Error("Empty native response");
     let text="";let length=0;const decoder=new TextDecoder();
