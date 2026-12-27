@@ -995,6 +995,7 @@ function TenantWasalXApp({
     leavingConfirmed.current = true;
     maskShell();
     const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Full navigation to OIDC login route handler, not a Next.js page.
     window.location.assign(`/auth/login?tenant_id=${encodeURIComponent(tenantId)}&return_to=${encodeURIComponent(returnTo)}`);
   };
 

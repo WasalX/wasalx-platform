@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { boundedTextProblem } from "../../packages/core/src/operator-field-rules.ts";
+import { EditorField, EditorForm } from "../EditorForm";
 import { type Row, State, isolate, actionParts } from "./shared";
 import { useI18n } from "../I18nProvider";
 import { Card } from "../design-system/kit";
@@ -472,19 +474,6 @@ export function ToolForm({
       if (!uniqueKeys(headerRows) || !uniqueKeys(mappingRows))
         throw new Error();
       setError(null);
-      if (!row.id && `${pluginKey}.${actionKey}`.length > 128) {
-        setError(t("plugins.form.keyTooLong"));
-        return;
-      }
-      if (
-        auth === "BEARER" &&
-        !integrationReference &&
-        !existingSecretReference &&
-        !credential
-      ) {
-        setError(t("plugins.form.credentialRequired"));
-        return;
-      }
       void save(
         {
           actionKey: row.id ? originalKey : `${pluginKey}.${actionKey}`,
@@ -504,7 +493,7 @@ export function ToolForm({
           state,
           expectedRevision: row.revision == null ? null : Number(row.revision),
         },
-        credential,
+        auth === "BEARER" && !integrationReference ? credential : "",
       );
     } catch {
       setError(t("bot.actionForm.jsonError"));
@@ -516,9 +505,12 @@ export function ToolForm({
       close={requestClose}
       aria-labelledby="plugin-action-dialog-title"
     >
-      <form
+      <EditorForm
         className={`modal plugin-action-form bot-action-form ${styles.tool}`}
         data-unsaved={dirty || undefined}
+        onRevealInvalid={(field) => {
+          if (field.closest("details")) setAdvanced(true);
+        }}
         onSubmit={submit}
       >
         <div className="modal-head">
@@ -597,8 +589,14 @@ export function ToolForm({
               <div className={styles.stack}>
                 <Card>
                   <div className="bot-form-grid">
-                    <label htmlFor="bot-action-name">
-                      {t("bot.actionForm.name")}
+                    <EditorField
+                      label={t("bot.actionForm.name")}
+                      problem={
+                        boundedTextProblem(name, 160) === "control"
+                          ? t("common.forms.controlCharacters")
+                          : null
+                      }
+                    >
                       <input
                         id="bot-action-name"
                         required
@@ -606,7 +604,7 @@ export function ToolForm({
                         value={name}
                         onChange={(event) => setName(event.target.value)}
                       />
-                    </label>
+                    </EditorField>
                     <label htmlFor="bot-action-kind">
                       {t("bot.actionForm.connector")}
                       <select
@@ -631,50 +629,59 @@ export function ToolForm({
                         </option>
                       </select>
                     </label>
-                    <label htmlFor="bot-plugin-key">
-                      {t("plugins.form.pluginKey")}
+                    <EditorField
+                      label={t("plugins.form.pluginKey")}
+                      help={t("plugins.form.pluginKeyHelp")}
+                      formatError={t("automation.fields.key")}
+                    >
                       <input
                         id="bot-plugin-key"
                         data-modal-initial-focus
                         required
+                        dir="ltr"
                         pattern={"[a-z][a-z0-9_\\-]{0,63}"}
                         value={pluginKey}
                         readOnly={Boolean(row.id)}
                         onChange={(event) => setPluginKey(event.target.value)}
                       />
-                      <small>{t("plugins.form.pluginKeyHelp")}</small>
-                    </label>
-                    <label htmlFor="bot-action-key">
-                      {t("plugins.form.actionKey")}
+                    </EditorField>
+                    <EditorField
+                      label={t("plugins.form.actionKey")}
+                      help={t("plugins.form.actionKeyHelp", {
+                        key: `${pluginKey || "plugin"}.${actionKey || "action"}`,
+                      })}
+                      formatError={t("automation.fields.actionKey")}
+                      problem={
+                        !row.id && `${pluginKey}.${actionKey}`.length > 128
+                          ? t("plugins.form.keyTooLong")
+                          : null
+                      }
+                    >
                       <input
                         id="bot-action-key"
                         required
+                        dir="ltr"
                         pattern={"[a-z][a-z0-9_.\\-]{0,63}"}
                         value={actionKey}
                         readOnly={Boolean(row.id)}
                         onChange={(event) => setActionKey(event.target.value)}
                       />
-                      <small>
-                        {t("plugins.form.actionKeyHelp", {
-                          key: `${pluginKey || "plugin"}.${actionKey || "action"}`,
-                        })}
-                      </small>
-                    </label>
-                    <label
+                    </EditorField>
+                    <EditorField
                       className="bot-form-wide"
-                      htmlFor="bot-action-endpoint"
+                      label={t("bot.actionForm.endpoint")}
                     >
-                      {t("bot.actionForm.endpoint")}
                       <input
                         id="bot-action-endpoint"
                         required
                         type="url"
+                        dir="ltr"
                         pattern="https://.*"
                         value={endpoint}
                         readOnly={kind === "NOTION_CREATE_PAGE"}
                         onChange={(event) => setEndpoint(event.target.value)}
                       />
-                    </label>
+                    </EditorField>
                     <label htmlFor="bot-action-method">
                       {t("bot.actionForm.method")}
                       <select
@@ -743,8 +750,23 @@ export function ToolForm({
                       </label>
                     ) : null}
                     {auth === "BEARER" && !integrationReference ? (
-                      <label htmlFor="bot-action-credential">
-                        {t("plugins.form.credential")}
+                      <EditorField
+                        label={t("plugins.form.credential")}
+                        help={t(
+                          existingSecretReference
+                            ? "plugins.form.credentialRotateHelp"
+                            : "plugins.form.credentialHelp",
+                        )}
+                        problem={
+                          !credential && !existingSecretReference
+                            ? t("plugins.form.credentialRequired")
+                            : credential &&
+                                (credential.length < 16 ||
+                                  boundedTextProblem(credential, 4096))
+                              ? t("automation.fields.credential")
+                              : null
+                        }
+                      >
                         <input
                           id="bot-action-credential"
                           type="password"
@@ -760,14 +782,7 @@ export function ToolForm({
                             setCredential(event.target.value)
                           }
                         />
-                        <small>
-                          {t(
-                            existingSecretReference
-                              ? "plugins.form.credentialRotateHelp"
-                              : "plugins.form.credentialHelp",
-                          )}
-                        </small>
-                      </label>
+                      </EditorField>
                     ) : null}
                     <label htmlFor="bot-action-state">
                       {t("bot.actionForm.availability")}
@@ -786,12 +801,11 @@ export function ToolForm({
                     </label>
                   </div>
                 </Card>
-                {/* A field the browser rejects must be on screen, so an invalid one opens the section. */}
+                {/* A rejected field opens this section so focus can reach it. */}
                 <details
                   className={styles.moreOptions}
                   open={advanced}
                   onToggle={(event) => setAdvanced(event.currentTarget.open)}
-                  onInvalidCapture={() => setAdvanced(true)}
                 >
                   <summary>{t("botList.tool.more")}</summary>
                   <div className="bot-form-grid">
@@ -806,8 +820,7 @@ export function ToolForm({
                         removeLabel={t("plugins.form.removeField")}
                       />
                     </fieldset>
-                    <label htmlFor="bot-action-timeout">
-                      {t("bot.actionForm.timeout")}
+                    <EditorField label={t("bot.actionForm.timeout")}>
                       <input
                         id="bot-action-timeout"
                         required
@@ -820,9 +833,8 @@ export function ToolForm({
                           setTimeoutMs(Number(event.target.value))
                         }
                       />
-                    </label>
-                    <label htmlFor="bot-action-response-limit">
-                      {t("bot.actionForm.responseLimit")}
+                    </EditorField>
+                    <EditorField label={t("bot.actionForm.responseLimit")}>
                       <input
                         id="bot-action-response-limit"
                         required
@@ -835,7 +847,7 @@ export function ToolForm({
                           setMaxResponseBytes(Number(event.target.value))
                         }
                       />
-                    </label>
+                    </EditorField>
                   </div>
                 </details>
                 <Card>
@@ -1074,7 +1086,7 @@ export function ToolForm({
             </div>
           </>
         )}
-      </form>
+      </EditorForm>
     </ModalDialog>
   );
 }

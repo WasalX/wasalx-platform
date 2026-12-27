@@ -1,6 +1,7 @@
 "use client";
 
 import { type SetStateAction } from "react";
+import { EditorField } from "../../EditorForm";
 import { workflowStepLabel } from "./flow-model";
 import { useI18n } from "../../I18nProvider";
 import { formatNumber } from "../../../lib/i18n/format";
@@ -33,8 +34,7 @@ export function BotFlowSettings({
   return (
     <div className={styles.settings}>
       <div className={styles.fields}>
-        <label htmlFor="bot-flow-start">
-          {t("bot.editor.firstStep")}
+        <EditorField label={t("bot.editor.firstStep")}>
           <select
             id="bot-flow-start"
             name="flow_start"
@@ -50,7 +50,7 @@ export function BotFlowSettings({
               </option>
             ))}
           </select>
-        </label>
+        </EditorField>
       </div>
       <BotFlowEntrySettings
         value={value}
@@ -125,8 +125,20 @@ export function BotFlowSettings({
                 </small>
               </label>
               {value.keepOpenPolicy.humanReplyPauseMinutes !== null ? (
-                <label htmlFor="bot-keep-open-minutes">
-                  {t("bot.keepOpen.minutes")}
+                <EditorField
+                  label={t("bot.keepOpen.minutes")}
+                  help={t("bot.keepOpen.minutesHelp", {
+                    min: formatNumber(1, locale),
+                    max: formatNumber(
+                      MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES,
+                      locale,
+                    ),
+                    default: formatNumber(
+                      defaultBotKeepOpenPolicy().humanReplyPauseMinutes!,
+                      locale,
+                    ),
+                  })}
+                >
                   <input
                     id="bot-keep-open-minutes"
                     name="human_reply_pause_minutes"
@@ -136,7 +148,6 @@ export function BotFlowSettings({
                     max={MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES}
                     step={1}
                     required
-                    aria-describedby="bot-keep-open-minutes-help"
                     value={value.keepOpenPolicy.humanReplyPauseMinutes || ""}
                     onChange={(event) =>
                       setValue({
@@ -148,20 +159,7 @@ export function BotFlowSettings({
                       })
                     }
                   />
-                  <small id="bot-keep-open-minutes-help">
-                    {t("bot.keepOpen.minutesHelp", {
-                      min: formatNumber(1, locale),
-                      max: formatNumber(
-                        MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES,
-                        locale,
-                      ),
-                      default: formatNumber(
-                        defaultBotKeepOpenPolicy().humanReplyPauseMinutes!,
-                        locale,
-                      ),
-                    })}
-                  </small>
-                </label>
+                </EditorField>
               ) : null}
               <label htmlFor="bot-keep-open-menu">
                 {t("bot.keepOpen.mainMenu")}
@@ -219,8 +217,10 @@ export function BotFlowSettings({
       <details className={styles.advanced}>
         <summary>{t("bots.step.advanced")}</summary>
         <div className={styles.fields}>
-          <label htmlFor="bot-flow-max-steps">
-            {t("bot.editor.maxSteps")}
+          <EditorField
+            label={t("bot.editor.maxSteps")}
+            help={t("bot.editor.maxStepsHelp")}
+          >
             <input
               id="bot-flow-max-steps"
               name="max_steps"
@@ -234,8 +234,7 @@ export function BotFlowSettings({
                 setValue({ ...value, maxSteps: Number(event.target.value) })
               }
             />
-            <small>{t("bot.editor.maxStepsHelp")}</small>
-          </label>
+          </EditorField>
           <label htmlFor="bot-flow-direction">
             {t("bot.editor.direction")}
             <select
@@ -318,8 +317,14 @@ function BotFlowEntrySettings({
             </small>
           </label>
           {resend != null ? (
-            <label htmlFor="bot-welcome-minutes">
-              {t("bot.welcome.minutes")}
+            <EditorField
+              label={t("bot.welcome.minutes")}
+              problem={!choiceStart ? t("bot.welcome.choiceRequired") : null}
+              help={t("bot.welcome.minutesError", {
+                min: formatNumber(1, locale),
+                max: formatNumber(1440, locale),
+              })}
+            >
               <input
                 id="bot-welcome-minutes"
                 name="welcome_resend_minutes"
@@ -331,7 +336,6 @@ function BotFlowEntrySettings({
                 required
                 value={resend || ""}
                 aria-invalid={invalidMinutes || !choiceStart}
-                aria-describedby="bot-welcome-minutes-help"
                 onChange={(event) =>
                   setValue({
                     ...value,
@@ -339,13 +343,7 @@ function BotFlowEntrySettings({
                   })
                 }
               />
-              <small id="bot-welcome-minutes-help">
-                {t("bot.welcome.minutesError", {
-                  min: formatNumber(1, locale),
-                  max: formatNumber(1440, locale),
-                })}
-              </small>
-            </label>
+            </EditorField>
           ) : null}
           <label className="bot-form-wide" htmlFor="bot-main-menu-node">
             {t("bot.mainMenu.destination")}
@@ -398,11 +396,19 @@ function BotFlowEntrySettings({
               {t("bot.entry.row", { number: formatNumber(index + 1, locale) })}
             </legend>
             <div className="bot-form-grid">
-              <label
+              <EditorField
                 className="bot-form-wide"
-                htmlFor={`bot-entry-${entry.id}-aliases`}
+                label={t("bot.entry.aliases")}
+                problem={
+                  entryError
+                    ? t("bot.entry.invalid", {
+                        min: formatNumber(1, locale),
+                        max: formatNumber(10, locale),
+                        length: formatNumber(80, locale),
+                      })
+                    : null
+                }
               >
-                {t("bot.entry.aliases")}
                 <textarea
                   id={`bot-entry-${entry.id}-aliases`}
                   name={`${entry.id}_aliases`}
@@ -411,20 +417,15 @@ function BotFlowEntrySettings({
                   rows={2}
                   value={entry.aliases.join("\n")}
                   aria-invalid={entryError}
-                  aria-describedby={
-                    entryError
-                      ? "bot-entry-help bot-flow-error"
-                      : "bot-entry-help"
-                  }
+                  aria-describedby="bot-entry-help"
                   onChange={(event) =>
                     updateEntry(entry.id, {
                       aliases: event.target.value.split("\n"),
                     })
                   }
                 />
-              </label>
-              <label htmlFor={`bot-entry-${entry.id}-target`}>
-                {t("bot.entry.target")}
+              </EditorField>
+              <EditorField label={t("bot.entry.target")}>
                 <select
                   id={`bot-entry-${entry.id}-target`}
                   name={`${entry.id}_target`}
@@ -440,7 +441,7 @@ function BotFlowEntrySettings({
                     </option>
                   ))}
                 </select>
-              </label>
+              </EditorField>
               <label htmlFor={`bot-entry-${entry.id}-enabled`}>
                 {t("bot.entry.status")}
                 <select

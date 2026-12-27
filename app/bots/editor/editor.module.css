@@ -30,6 +30,13 @@
   gap: 0;
 }
 
+.head .name label {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+}
+
 .head .name input {
   min-block-size: 0;
   block-size: 1.75rem;
@@ -65,7 +72,7 @@
 }
 
 /* Outside the heading, so its name stays clean. */
-.head .name small::before {
+.head .name > span small::before {
   content: "· ";
 }
 
@@ -875,7 +882,7 @@
     flex: 1 1 8rem;
   }
 
-  .head .name small::before {
+  .head .name > span small::before {
     content: none;
   }
 

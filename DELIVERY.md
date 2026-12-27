@@ -2,11 +2,14 @@
 
 Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents and [docs/release.md](docs/release.md) for release acceptance criteria.
 
-## Branching and merging
+## Branching, reviews, and merging
 
-- Open one focused PR from a short-lived branch targeting `main`, using the [PR template](.github/pull_request_template.md).
-- Squash-merge to `main` when the required `ci-gate` status check is green.
-- If `main` turns red, revert first via a PR, then land a forward fix with regression tests.
+- **Trunk-based PRs:** Open one focused, single-purpose PR from a short-lived branch targeting `main` (target `p50 <= 200`, `p95 <= 1,000` non-generated lines), using the [PR template](.github/pull_request_template.md) with `Closes #N`, `Refs #N`, or `No issue: <reason>`, plus `What`, `Why`, `Test`, and `Changelog`. Sync with `origin/main` before opening and before merge if needed.
+- **Draft vs. Ready discipline:** Keep WIP, lower-priority, and new side-feature PRs Draft until ready to merge so they stay on fast selective CI without starving priority runners or reviewers. Do not add manual `full-ci` labels to ordinary PRs, and never use S/M/L/XL size labels or Merge Queue.
+- **GitHub-native tracking:** Keep roadmaps, milestones, issues, decisions, and status on GitHub — never commit `ROADMAP.md`, TODO trackers, or status logs into the repo. Use standard `gh` flags (`--milestone`, `kind:*`, and `release:blocker` for stop-the-line P0s only) and built-in GitHub Project workflows (no manual worker Project GraphQL calls or custom governance scripts).
+- **Critical reviews (Class 1–6, P0-only):** Non-critical PRs merge on green `ci-gate` with zero review ceremony. Exactly one independent full-diff review (preferring a different provider from the author) is required only when a change touches one of the 6 strict classes: (1) production config, deploys, or data; (2) secrets or credentials; (3) real/customer data loss or exposure (migrations, deletes, retention, audit, backups/restore, auth/permissions, PII boundaries) or safety-critical domain rules until E2E covers them; (4) making anything public; (5) production/real-data hosts, VMs, or external access rules; or (6) repo settings, branch protection, CI/deploy/release gates, or weakening tests. Reviews separate blocking `P0-Blocker`s from non-blocking `P1/P2` notes, keep re-checks scope-locked, cap loops at 3 `NO_GO` rounds (or 2 consecutive repeats), and post `VERDICT: GO (<short-sha>)` when `review-gate` applies.
+- **Merging and native `allow_auto_merge`:** Squash-merge Ready PRs to `main` when `ci-gate` (and any required Class 1–6 review) is green. On Ready PRs where `allow_auto_merge: true`, use native `gh pr merge <N> --auto --squash --match-head-commit <sha>` after open or critical `VERDICT: GO` (disabling auto-merge before pushing new commits outside critical review-gated paths). Never use a `GITHUB_TOKEN` auto-merge bot that suppresses downstream `push` CI/deploy.
+- **Broken `main`:** If `main` turns red, revert first via a PR, then land a forward fix with regression tests.
 
 ## Checks
 
@@ -41,10 +44,14 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 | `stg`       | GitHub environment used to publish verified RC digests.                             |
 | `prod`      | Reserved for owner-approved live workloads and tenant data.                         |
 
-## Releases
+## Releases and upgrade hygiene
 
-- Cut from a qualified `main` commit using immutable `vMAJOR.MINOR.PATCH-rc.N` and `vMAJOR.MINOR.PATCH` tags.
-- Publishable images are listed in [product-images.json](scripts/release/product-images.json) and promoted by digest in [release.yml](.github/workflows/release.yml) with Cosign/provenance verification (see [docs/runbooks/images-by-digest.md](docs/runbooks/images-by-digest.md)).
+- **Continuous `dev -> stg -> prod` trains:** Milestones are coarse roadmap planning buckets (e.g., `v0.2.0`), never `main`-freezing patch gates. Patch changes ride continuous timed `dev -> stg -> prod` trains (prioritizing `release:blocker` or red `main`, then earliest open Milestone `due_on`, then free flow); named releases (`vMAJOR.MINOR.PATCH-rc.N` and `vMAJOR.MINOR.PATCH`) tag already-verified commits as post-live snapshots.
+- **Build-once immutable digest promotion:** Build one deployable artifact per commit and promote it by immutable digest across environments (never rebuild per environment). Inject config and secrets at runtime, enforce container resource limits and health checks, and run zero-downtime deploys with post-deploy smoke checks and rollback on breach. Publishable images are listed in [product-images.json](scripts/release/product-images.json) and promoted by digest in [release.yml](.github/workflows/release.yml) with Cosign/provenance verification (see [docs/runbooks/images-by-digest.md](docs/runbooks/images-by-digest.md)).
+- **3-layer upgrade hygiene:** Never rely on release notes alone for user-impacting upgrades:
+  1. **Automatic self-healing and fail-closed guards (primary):** Automatically migrate or re-evaluate on upgrade, or fail closed with an inline explanation when pre-upgrade drafts, approvals, workflows, or cached outputs become stale.
+  2. **Targeted in-app actionable notices (when operator action is genuinely needed):** Detect affected records automatically and surface a compact, auto-clearing in-app prompt or fix-list item with a 1-click deep link only to affected tenants/records (zero banner fatigue for unaffected users).
+  3. **Release notes and in-app "What's New" (backup and audit trail only):** Never treat release-note caveats as the primary safety net.
 - Stage an object-storage update by setting the service's `staged` reference in the [full Compose inventory](compose.full.yaml) to its configured fallback image at the new digest, letting [mirror-images.yml](.github/workflows/mirror-images.yml) verify it, then switching the active reference in a follow-up PR.
 
 ## Deploys
