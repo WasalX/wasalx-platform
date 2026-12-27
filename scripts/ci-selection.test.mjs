@@ -249,6 +249,45 @@ concurrentTest(
 );
 
 concurrentTest(
+  "Storybook selection follows browser journeys with and without arguments",
+  (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "ci-selection-journeys-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const helper = "tests/helpers/journey-fixture.mjs";
+    const spec = "tests/visual/journeys.spec.ts";
+    const fixtures = {
+      "package.json": "{}",
+      "playwright.storybook.config.ts":
+        'export default { testDir: "./tests/visual" };',
+      "tests/admin-browser.mjs": 'import "./helpers/journey-fixture.mjs";',
+      [helper]: "export const fixture = true;",
+      [spec]: "",
+    };
+    for (const [file, contents] of Object.entries(fixtures))
+      write(join(cwd, file), contents);
+    const lanes = (launch) => {
+      write(
+        join(cwd, spec),
+        `const script = "tests/admin-browser.mjs";\n${launch}\n`,
+      );
+      const plan = createSelectionPlanner(new Set(Object.keys(fixtures)), cwd);
+      return selectedLanes(plan([{ status: "M", file: helper }]));
+    };
+    for (const launch of [
+      "spawn(process.execPath, [script], {});",
+      "spawn(process.execPath, [script, ...args], {});",
+      "spawn(\n  process.execPath,\n  [\n    script,\n    phase,\n  ],\n);",
+    ])
+      assert.deepEqual(lanes(launch), ["storybook"], launch);
+    assert.deepEqual(
+      lanes("spawn(process.execPath, [scriptName]);"),
+      [],
+      "a spec that launches something else does not run the named journey",
+    );
+  },
+);
+
+concurrentTest(
   "Zammad selection follows composite build actions and their inputs",
   (t) => {
     const cwd = mkdtempSync(join(tmpdir(), "ci-selection-zammad-"));

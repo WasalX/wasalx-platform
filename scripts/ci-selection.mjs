@@ -210,6 +210,9 @@ function extractTokens(
 const staticImportPattern =
   /^[ \t]*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?:\*|\{)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu;
 const dynamicImportPattern = /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu;
+// The script can be followed by its own arguments, such as a phase and locale.
+const journeyLaunch =
+  /\bspawn\(\s*process\.execPath\s*,\s*\[\s*script\s*[,\]]/u;
 
 function sourceImports(contents) {
   const imports = new Set();
@@ -506,10 +509,7 @@ function dependencyGraph(present, cwd, deleted = new Set()) {
           ? sourceImports(contents)
           : new Set();
         // The visual spec delegates each browser journey to a child Node process.
-        if (
-          tests.has(file) &&
-          contents.includes("spawn(process.execPath, [script]")
-        ) {
+        if (tests.has(file) && journeyLaunch.test(contents)) {
           for (const token of tokens)
             if (token.endsWith("-browser.mjs")) imports.add(token);
         }
