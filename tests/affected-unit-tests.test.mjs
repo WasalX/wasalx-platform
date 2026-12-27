@@ -117,6 +117,20 @@ for (const file of queue)
   assert.deepEqual(selected(files, "app/leaf.ts"), ["crawl"]);
 });
 
+test("a module loaded through a server from a helper brings its imports", () => {
+  const files = {
+    ...workspace,
+    "app/leaf.ts": "export const leaf = 1;",
+    "app/page.tsx": 'import "./leaf.ts";',
+    "tests/helpers/server.mjs":
+      'import { createServer } from "vite"; export const server = await createServer();',
+    "tests/bundled.test.mjs":
+      'import { server } from "./helpers/server.mjs"; await server.ssrLoadModule("/app/page.tsx");',
+  };
+  for (const changed of ["app/page.tsx", "app/leaf.ts"])
+    assert.deepEqual(selected(files, changed), ["bundled"], changed);
+});
+
 test("tests with loads that the graph cannot see always run", () => {
   const always = {
     evaluated: "eval(source);",
@@ -126,7 +140,16 @@ test("tests with loads that the graph cannot see always run", () => {
     required: "require(path);",
     resolved: "import.meta.resolve(name);",
     bundled: "await server.ssrLoadModule(`/app/${name}.tsx`);",
+    requiredSuffix: 'require("../app/entry" + suffix);',
+    requireResolvedSuffix: 'require.resolve("../app/entry" + suffix);',
+    resolvedSuffix: 'import.meta.resolve("../app/entry" + suffix);',
+    bundledSuffix: 'await server.ssrLoadModule("/app/page.tsx" + suffix);',
     missing: 'import "../lib/generated.ts";',
+    missingFresh: "await import(`../lib/generated.ts?fresh=${Date.now()}`);",
+    missingUrl:
+      'await import(new URL("../lib/generated.ts", import.meta.url));',
+    missingBareUrl:
+      'await import(new URL("generated.mjs", import.meta.url).href);',
     subpath: 'import "#private";',
     package: 'import "@wasalx/core/unknown";',
     tracked: 'execFileSync("git", ["ls-files", "-z"]);',
@@ -136,6 +159,7 @@ test("tests with loads that the graph cannot see always run", () => {
   };
   const files = {
     ...workspace,
+    "app/entry.ts": "",
     "lib/leaf.ts": "export const leaf = 1;",
     "scripts/tools/one.mjs": "",
     "tests/leaf.test.mjs": 'import "../lib/leaf.ts";',
@@ -151,6 +175,8 @@ test("tests with loads that the graph cannot see always run", () => {
     'test("requires require and import text", () => {});',
     "await page.waitForFunction(() => true);",
     "await redis.eval(script, 1);",
+    'require("node:fs"); require.resolve("pg", options);',
+    'await import(new URL("./helpers/tracked.mjs", import.meta.url));',
     'import pg from "../services/api/node_modules/pg/lib/index.js";',
     'execFileSync("git", ["ls-files", "--", "*.sh", ":(glob)**/Dockerfile*"]);',
     "const fixture = 'import \"./not-tracked.mjs\";';",
@@ -159,6 +185,7 @@ test("tests with loads that the graph cannot see always run", () => {
       selected(
         {
           "lib/leaf.ts": "",
+          "tests/helpers/tracked.mjs": "",
           "tests/leaf.test.mjs": 'import "../lib/leaf.ts";',
           "tests/other.test.mjs": source,
         },

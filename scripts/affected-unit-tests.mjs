@@ -37,7 +37,7 @@ const namesOnly = new Set([
 
 // The graph cannot see what these load.
 const indirectLoader =
-  /\bnew\s+Function\b|\bFunction\s*\(|(?<![.\w"'\x60-])eval\s*\(|\b(?:globalThis|window)\.eval\b|\(\s*0\s*,\s*eval\s*\)|\b(?:_load|_resolveFilename|dlopen|getBuiltinModule|mainModule|runMain)\b|\brequire(?:\.resolve)?\s*\(\s*(?!["')])|\b(?:import\.meta\.resolve|ssrLoadModule)\s*\(\s*(?!["')])/u;
+  /\bnew\s+Function\b|\bFunction\s*\(|(?<![.\w"'\x60-])eval\s*\(|\b(?:globalThis|window)\.eval\b|\(\s*0\s*,\s*eval\s*\)|\b(?:_load|_resolveFilename|dlopen|getBuiltinModule|mainModule|runMain)\b|\b(?:require(?:\.resolve)?|import\.meta\.resolve|ssrLoadModule)\s*\(\s*(?!\)|["'][^"'\n]+["']\s*[,)])/u;
 // A plain search rules out most files before the pattern runs.
 const loaderNames = [
   ...["Function", "eval", "_load", "_resolveFilename", "dlopen"],
@@ -71,8 +71,9 @@ const childProcessImport =
 // Any use other than a direct git command, including a callback.
 const programCall =
   /(?<![.\w])(?:exec|execFile|fork|spawn)(?:Sync)?\s*(?:\((?!\s*["']git["'])|[),;:}\]])/u;
+// A helper can create the server that a test loads modules with.
 const execution =
-  /\b(?:from|import|require)\s*\(?\s*["'](?:(?:node:)?(?:cluster|module|vm|worker_threads)|@vitejs\/[^"']*|esbuild|rolldown|vinext|vite)["']/u;
+  /\b(?:from|import|require)\s*\(?\s*["'](?:(?:node:)?(?:cluster|module|vm|worker_threads)|@vitejs\/[^"']*|esbuild|rolldown|vinext|vite)["']|\bssrLoadModule\s*\(/u;
 // A file that parses imports can follow them from each path that it names.
 const importCrawl =
   /\b(?:moduleSpecifier|preProcessFile|importedFiles)\b|(?:\b|\\b)(?:from|import)\\[sb(]/u;
@@ -309,6 +310,8 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
       continue;
     }
     const specifiers = new Set();
+    // The parser does not report these imports.
+    const literals = new Set();
     for (const [, , specifier] of contents.matchAll(moduleSpecifier))
       specifiers.add(specifier);
     if (!namesOnly.has(file)) {
@@ -319,7 +322,8 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
         opaque.set(file, "indirect loader");
       for (const [, , argument] of contents.matchAll(dynamicImport)) {
         const literal = literalModule.exec(argument);
-        if (literal) specifiers.add(literal[1] ?? literal[2]);
+        // A URL without a leading dot is still relative to the file.
+        if (literal) literals.add(literal[1] ?? `./${literal[2]}`);
         else opaque.set(file, "dynamic import");
       }
       if (scansRepository(contents)) opaque.set(file, "repository scan");
@@ -330,15 +334,17 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
       parsed = parsedImports(contents);
       for (const specifier of parsed) specifiers.add(specifier);
     }
-    for (const specifier of specifiers) {
+    for (const specifier of new Set([...specifiers, ...literals])) {
       const target = resolveImport(file, specifier.split("?")[0]);
       if (target === true) continue;
       if (target) {
         run(file, target);
         continue;
       }
-      parsed ??= parsedImports(contents);
-      if (parsed.includes(specifier))
+      if (
+        literals.has(specifier) ||
+        (parsed ??= parsedImports(contents)).includes(specifier)
+      )
         opaque.set(file, `unresolved import (${specifier})`);
     }
     if (
