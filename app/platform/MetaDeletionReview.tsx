@@ -16,7 +16,10 @@ export function MetaDeletionReview({csrfToken,active}:{csrfToken:string;active:b
   const [code,setCode]=useState("");
   async function request(path:string,options:{body?:Record<string,unknown>;key?:string}={}){
     const response=await fetch(`/api/platform-console/meta-deletion${path}`,{method:options.body?"POST":"GET",headers:{"content-type":"application/json","x-wasalx-platform-csrf":csrfToken,...(options.key?{"idempotency-key":options.key}:{})},body:options.body?JSON.stringify(options.body):undefined,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)});
-    if(response.status===401)window.location.assign("/platform/auth/login?return_to=/platform%23meta-deletion");
+    if (response.status === 401) {
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Full navigation to OIDC login route handler, not a Next.js page.
+      window.location.assign("/platform/auth/login?return_to=/platform%23meta-deletion");
+    }
     if(!response.ok)throw Object.assign(new Error("Review unavailable"),{status:response.status});return response.json();
   }
   async function load(more=false){setBusy(true);setFeedback(undefined);try{const value=readPage(await request(more&&page?.nextCursor?`?cursor=${page.nextCursor}`:""));setPage({items:more?[...(page?.items??[]),...value.items]:value.items,nextCursor:value.nextCursor,refusalAvailable:value.refusalAvailable});}catch{setFeedback(t("platform.deletion.error"));}finally{setBusy(false);}}

@@ -15,6 +15,7 @@ import {
   createSelectionPlanner,
   planSelection,
   readPrDiff,
+  requiresRubyToolchain,
   selectionRecord,
 } from "./ci-selection.mjs";
 import { planLocalChecks, runCheckChanged } from "./check-changed.mjs";
@@ -243,6 +244,45 @@ concurrentTest(
     assert.match(
       graphError.reason,
       /^selection unavailable \(missing local action manifest/u,
+    );
+  },
+);
+
+concurrentTest(
+  "Storybook selection follows browser journeys with and without arguments",
+  (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "ci-selection-journeys-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const helper = "tests/helpers/journey-fixture.mjs";
+    const spec = "tests/visual/journeys.spec.ts";
+    const fixtures = {
+      "package.json": "{}",
+      "playwright.storybook.config.ts":
+        'export default { testDir: "./tests/visual" };',
+      "tests/admin-browser.mjs": 'import "./helpers/journey-fixture.mjs";',
+      [helper]: "export const fixture = true;",
+      [spec]: "",
+    };
+    for (const [file, contents] of Object.entries(fixtures))
+      write(join(cwd, file), contents);
+    const lanes = (launch) => {
+      write(
+        join(cwd, spec),
+        `const script = "tests/admin-browser.mjs";\n${launch}\n`,
+      );
+      const plan = createSelectionPlanner(new Set(Object.keys(fixtures)), cwd);
+      return selectedLanes(plan([{ status: "M", file: helper }]));
+    };
+    for (const launch of [
+      "spawn(process.execPath, [script], {});",
+      "spawn(process.execPath, [script, ...args], {});",
+      "spawn(\n  process.execPath,\n  [\n    script,\n    phase,\n  ],\n);",
+    ])
+      assert.deepEqual(lanes(launch), ["storybook"], launch);
+    assert.deepEqual(
+      lanes("spawn(process.execPath, [scriptName]);"),
+      [],
+      "a spec that launches something else does not run the named journey",
     );
   },
 );
@@ -1212,6 +1252,66 @@ concurrentTest(
       "services/example/package.json": '{"name":"@wasalx/example"}',
       "services/example/src/query.ts": "export const query = 1;",
       "scripts/test-postgres-integration.mjs": 'import "@wasalx/example";',
+      "packages/zammad/src/client.ts": "export const zammadClient = true;",
+      "lib/orphan.ts": "export const orphan = 1;",
+      "lib/format.ts": 'export { pad } from "./pad.ts";',
+      "lib/pad.ts": "export const pad = 1;",
+      "app/listed/panel.tsx": "export const panel = 1;",
+      "app/listed/unread.tsx": "export const unread = 1;",
+      // Another runner reaches these files, so only the unit graph can miss them.
+      "tests/other-runner.test.mjs":
+        'import "../lib/orphan.ts";\nimport "../app/listed/unread.tsx";\nimport "../app/composed/Home.tsx";\nimport "../app/composed/Report.tsx";\nimport "../app/composed/Rooted.tsx";\nimport "../app/api/items/route.ts";\nimport "../lib/widgets/index.ts";\nimport "../app/widgets/index.tsx";\nimport "../app/other/Home.tsx";',
+      "tests/domain.test.ts": "export const ok = true;",
+      "tests/query.test.mjs":
+        'import "../services/example/dist/query.js";\nimport "../services/example/src/query.ts";',
+      "tests/format.test.ts": 'import "../lib/format.ts";',
+      "tests/panel.test.ts": 'import "../app/listed/panel.tsx";',
+      "tests/listing.test.mjs":
+        'import { readdir } from "node:fs/promises";\nawait readdir(new URL("../app/listed/", import.meta.url));',
+      "tests/ruby-names.test.mjs":
+        'execFileSync("git", ["ls-files", "-z", "--", "tests"]);\nspawnSync("ruby", ["-c"]);',
+      "tests/ruby-backed.test.mjs":
+        'import "./helpers/run-ruby.mjs";\nimport "../lib/render.ts";',
+      "tests/addon.test.mjs":
+        'import "../lib/addon.ts";\nreadFile(new URL("../.zammad-addon/pin.json", import.meta.url));',
+      "lib/addon.ts": "export const addon = 1;",
+      "app/composed/Home.tsx": "export const home = 1;",
+      "app/composed/Report.tsx": "export const report = 1;",
+      "app/composed/Rooted.tsx": "export const rooted = 1;",
+      // These share only a file name with the paths that the tests below quote.
+      "app/api/items/route.ts": "export const items = 1;",
+      "lib/widgets/index.ts": "export const widgets = 1;",
+      "app/widgets/index.tsx": "export const widget = 1;",
+      "app/other/Home.tsx": "export const other = 1;",
+      "app/api/known/route.ts": "export const known = 1;",
+      "tests/basenames.test.mjs":
+        'load("../route.ts");\nload("./index.ts");\nload("/index.tsx");\nload(`../app/unrelated/${name}`);',
+      "tests/known-route.test.mjs": 'import "../app/api/known/route.ts";',
+      "tests/rooted.test.mjs": 'load("/app/composed/Rooted.tsx");',
+      "tests/composed.test.mjs":
+        'for (const file of ["Home.tsx"]) load(`/app/composed/${file}`);\nread(`../app/composed/${"Report"}.tsx`);',
+      "tests/helpers/run-ruby.mjs":
+        'spawnSync("python3", ["scripts/render.py"]);',
+      "scripts/render.py": 'run(["ruby", "-rjson"])',
+      "lib/render.ts": "export const backed = 1;",
+      "scripts/test-unit.mjs": `export const unitFiles = ${JSON.stringify([
+        "tests/domain.test.ts",
+        "tests/query.test.mjs",
+        "tests/format.test.ts",
+        "tests/panel.test.ts",
+        "tests/listing.test.mjs",
+        "tests/ruby-names.test.mjs",
+        "tests/ruby-backed.test.mjs",
+        "tests/addon.test.mjs",
+        "tests/composed.test.mjs",
+        "tests/basenames.test.mjs",
+        "tests/known-route.test.mjs",
+        "tests/rooted.test.mjs",
+        "tests/zammad-integration-contract.test.ts",
+      ])};`,
+      "tests/zammad-integration-contract.test.ts":
+        'import "../packages/zammad/src/client.ts";\nexport const zammad = true;',
+      "tests/native-close-rails-scenario.rb": "require 'minitest/autorun'\n",
     };
     for (const [file, contents] of Object.entries(fixtures))
       write(join(cwd, file), contents);
@@ -1266,12 +1366,202 @@ concurrentTest(
     const affectedPlan = JSON.parse(affected.out);
     assert.equal(affectedPlan.full, false);
     assert.equal(affectedPlan.checks, true);
+    assert.equal(affectedPlan.requiresRuby, false);
     assert.deepEqual(affectedPlan.lanes, ["integration"]);
-    assert.deepEqual(affectedPlan.commands, [
+    const unitRun = (...files) => [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
+      [
+        "node",
+        "--experimental-strip-types",
+        "--import",
+        "./tests/helpers/operator-input-fixtures.mjs",
+        "--test",
+        "--test-concurrency=4",
+        ...files,
+      ],
+    ];
+    const fullRun = [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
+      ["pnpm", "run", "test:unit"],
+    ];
+    assert.deepEqual(affectedPlan.commands, unitRun("tests/query.test.mjs"));
+
+    // A TypeScript source edit runs its unit tests, or all of them, never none.
+    const planFor = (...files) => {
+      const run = runDry(
+        ["--json"],
+        files.map((file) => ({ status: "M", file })),
+      );
+      assert.equal(run.code, 0, run.err);
+      const plan = JSON.parse(run.out);
+      assert.equal(plan.full, false, plan.reason);
+      return plan;
+    };
+    for (const [files, tests] of [
+      [["lib/pad.ts"], ["tests/format.test.ts"]],
+      [["app/composed/Home.tsx"], ["tests/composed.test.mjs"]],
+      [["app/composed/Report.tsx"], ["tests/composed.test.mjs"]],
+      [["app/composed/Rooted.tsx"], ["tests/rooted.test.mjs"]],
+      // A shared file name still adds its test when another test proves coverage.
+      [
+        ["app/api/known/route.ts"],
+        ["tests/basenames.test.mjs", "tests/known-route.test.mjs"],
+      ],
+      [
+        ["app/listed/panel.tsx"],
+        ["tests/listing.test.mjs", "tests/panel.test.ts"],
+      ],
+      [
+        ["lib/pad.ts", "services/example/src/query.ts"],
+        ["tests/format.test.ts", "tests/query.test.mjs"],
+      ],
+    ]) {
+      const plan = planFor(...files);
+      assert.equal(plan.requiresRuby, false, plan.unitReason);
+      assert.deepEqual(plan.commands, unitRun(...tests), files.join());
+    }
+    for (const [files, reason] of [
+      [["lib/orphan.ts"], /^no proven unit test/u],
+      [["lib/pad.ts", "lib/orphan.ts"], /^no proven unit/u],
+      // A test that only lists the directory does not prove coverage.
+      [["app/listed/unread.tsx"], /^no proven unit test/u],
+      // Nor does a test that only quotes the same file name.
+      [["app/api/items/route.ts"], /^no proven unit test/u],
+      [["lib/widgets/index.ts"], /^no proven unit test/u],
+      [["app/widgets/index.tsx"], /^no proven unit test/u],
+      [["app/other/Home.tsx"], /^no proven unit test/u],
+      [["app/composed/Home.tsx", "app/other/Home.tsx"], /^no proven unit/u],
+      [["lib/render.ts"], /needs Ruby .*\(tests\/ruby-backed\.test\.mjs\)/u],
+      [["lib/addon.ts"], /add-on \(tests\/addon\.test\.mjs\)/u],
+    ]) {
+      const plan = planFor(...files);
+      assert.equal(plan.requiresRuby, true, files.join());
+      assert.match(plan.unitReason, reason);
+      assert.deepEqual(plan.commands, fullRun, files.join());
+    }
+
+    for (const status of ["A", "D"]) {
+      const { files, reason } = planner.unitTests([
+        { status: "M", file: "lib/pad.ts" },
+        { status, file: "lib/format.ts" },
+      ]);
+      assert.equal(files, null, status);
+      assert.match(reason, /^added or deleted file/u);
+    }
+
+    // Without a usable graph or test list, the whole unit suite runs.
+    const change = [{ status: "M", file: "lib/pad.ts" }];
+    const noGraph = planLocalChecks({
+      cwd,
+      changes: change,
+      tracked,
+      planner: (changes) => planner(changes),
+    });
+    assert.deepEqual(noGraph.commands, fullRun);
+    const listFile = join(cwd, "scripts/test-unit.mjs");
+    const list = readFileSync(listFile, "utf8");
+    for (const broken of ["export const unitFiles = [];", "", null]) {
+      if (broken === null) rmSync(listFile);
+      else writeFileSync(listFile, broken);
+      const { files, reason } = planner.unitTests(change);
+      assert.equal(files, null, reason);
+    }
+    writeFileSync(listFile, list);
+
+    const pureTsTest = runDry(
+      ["--json"],
+      [{ status: "M", file: "tests/domain.test.ts" }],
+    );
+    assert.equal(pureTsTest.code, 0, pureTsTest.err);
+    const pureTsTestPlan = JSON.parse(pureTsTest.out);
+    assert.equal(pureTsTestPlan.full, false);
+    assert.equal(pureTsTestPlan.checks, true);
+    assert.equal(pureTsTestPlan.requiresRuby, false);
+    assert.deepEqual(pureTsTestPlan.commands, unitRun("tests/domain.test.ts"));
+
+    const zammadTs = runDry(
+      ["--json"],
+      [{ status: "M", file: "tests/zammad-integration-contract.test.ts" }],
+    );
+    assert.equal(zammadTs.code, 0, zammadTs.err);
+    const zammadTsPlan = JSON.parse(zammadTs.out);
+    assert.equal(zammadTsPlan.requiresRuby, true);
+    assert.deepEqual(zammadTsPlan.commands, [
       ["pnpm", "run", "lint"],
       ["pnpm", "run", "typecheck"],
       ["pnpm", "run", "test:unit"],
     ]);
+
+    const zammadDirTs = runDry(
+      ["--json"],
+      [{ status: "M", file: "packages/zammad/src/client.ts" }],
+    );
+    assert.equal(zammadDirTs.code, 0, zammadDirTs.err);
+    const zammadDirTsPlan = JSON.parse(zammadDirTs.out);
+    assert.equal(zammadDirTsPlan.full, false);
+    assert.equal(zammadDirTsPlan.checks, true);
+    assert.equal(zammadDirTsPlan.requiresRuby, true);
+    assert.deepEqual(zammadDirTsPlan.commands, [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
+      ["pnpm", "run", "test:unit"],
+    ]);
+
+    const rubyChange = runDry(
+      ["--json"],
+      [{ status: "M", file: "tests/native-close-rails-scenario.rb" }],
+    );
+    assert.equal(rubyChange.code, 0, rubyChange.err);
+    const rubyChangePlan = JSON.parse(rubyChange.out);
+    assert.equal(rubyChangePlan.requiresRuby, true);
+    assert.deepEqual(rubyChangePlan.commands, [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
+      ["pnpm", "run", "test:unit"],
+    ]);
+
+    assert.equal(
+      requiresRubyToolchain(
+        { full: false, checks: true, lanes: { zammad: true } },
+        [{ status: "M", file: "services/control-api/src/audit.ts" }],
+      ),
+      false,
+    );
+    for (const file of [
+      "packages/zammad/src/client.ts",
+      "app/api/zammad/routing-sync/route.ts",
+      "packages\\zammad\\src\\client.ts",
+      "services/ruby-bridge/src/index.ts",
+    ]) {
+      assert.equal(
+        requiresRubyToolchain({ full: false, checks: true, lanes: {} }, [
+          { status: "M", file },
+        ]),
+        true,
+        file,
+      );
+    }
+    assert.equal(
+      requiresRubyToolchain({ full: false, checks: true, lanes: {} }, [
+        { status: "M", file: "app/Groups.tsx" },
+        { status: "M", file: "tests/native-close-rails-scenario.rb" },
+      ]),
+      true,
+    );
+    assert.equal(
+      requiresRubyToolchain({ full: true, checks: true, lanes: {} }, [
+        { status: "M", file: "app/Groups.tsx" },
+      ]),
+      true,
+    );
+    assert.equal(
+      requiresRubyToolchain({ full: false, checks: false, lanes: {} }, [
+        { status: "M", file: "docs/guide.md" },
+      ]),
+      false,
+    );
 
     const globalTrigger = runDry(
       ["--dry-run"],
