@@ -11,6 +11,7 @@ import { registerTeamActionJourneys } from "./team-actions.fixture";
 import { registerTeamFieldErrorJourneys } from "./team-field-errors.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerStoredAlertJourney } from "./stored-alerts.fixture";
+import { registerHelpDeskHealthJourney } from "./help-desk-health.fixture";
 import {
   installApplicationHooks,
   navigationLink,
@@ -21,6 +22,8 @@ import { expect, test } from "@playwright/test";
 
 installApplicationHooks();
 if (role === "tenant_admin") registerStoredAlertJourney("en", open);
+// Owner shards have no spare time (#527); an administrator sees the same Home.
+if (role === "tenant_admin") registerHelpDeskHealthJourney("en", open);
 registerPrivacySettingsJourneys("en", role);
 registerAuditPagingJourney("en", role);
 
