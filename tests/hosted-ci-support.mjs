@@ -45,6 +45,8 @@ const fullSuiteJobs = [
   "images",
   "installer-portal",
   "zammad-compatibility",
+  "zammad-source-checks",
+  "zammad-database-upgrade",
 ];
 const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
 const gateJobs = [
@@ -2019,8 +2021,8 @@ function selectionContext(workflow, event) {
 }
 
 function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
-  const seed = workflows["cache-seed.yml"];
-  for (const event of Object.keys(seed.on)) selectionContext(seed, event);
+  const seed = workflows["ci.yml"];
+  selectionContext(seed, "push");
   const legs = cacheLegs(workflows, actions, checkedInStoreSettings(configs));
   const packageScripts = JSON.parse(configs["package.json"]).scripts;
   const writers = [];
@@ -2053,7 +2055,9 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
             restore.step.id === "existing-build")
         : restore.call
           ? values["inputs.seed"] === "true"
-          : leg.workflow === seed;
+          : leg.workflow === seed &&
+            (leg.job === seed.jobs["seed-caches"] ||
+              leg.job === seed.jobs["seed-zammad-cache"]);
       if (
         values[hitKey(restore)] === "true" ||
         (pnpm &&

@@ -1,20 +1,38 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 
-const workflowFile = new URL("../.github/workflows/deploy.yml", import.meta.url);
-const manifestHelper = new URL("../scripts/release/image-manifest.sh", import.meta.url);
+const workflowFile = new URL(
+  "../.github/workflows/release.yml",
+  import.meta.url,
+);
+const manifestHelper = new URL(
+  "../scripts/release/image-manifest.sh",
+  import.meta.url,
+);
 const deliveryFile = new URL("../DELIVERY.md", import.meta.url);
 
 test("DEV reconciliation holds the agent tick lock through readback and leaves the installer lock available", async () => {
   const delivery = await readFile(deliveryFile, "utf8");
-  const procedure = delivery.split("### Reconcile the current DEV deployment")[1].split("\n### ")[0];
-  assert.match(procedure, /\$STATE_DIRECTORY\/tick\.lock.*verification.*dispatch.*readback/u);
+  const procedure = delivery
+    .split("### Reconcile the current DEV deployment")[1]
+    .split("\n### ")[0];
+  assert.match(
+    procedure,
+    /\$STATE_DIRECTORY\/tick\.lock.*verification.*dispatch.*readback/u,
+  );
   assert.match(procedure, /installer.*`lock_file`.*`verify`/u);
 });
 
@@ -24,10 +42,25 @@ test("deploy records only manifests admitted by the selected environment", async
     readFile(manifestHelper, "utf8"),
   ]);
   const workflow = parse(source);
-  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-  assert.equal(workflow["run-name"], "${{ inputs.dev_current && format('dev reconciliation {0}', inputs.dev_receipt_id) || inputs.dev_receipt_id && format('dev receipt {0}', inputs.dev_receipt_id) || github.workflow }}");
-  const { environment, ref, dev_receipt: devReceipt, dev_receipt_id: receiptId, dev_current: current } = workflow.on.workflow_dispatch.inputs;
-  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["environment", "ref", "dev_receipt_id", "dev_receipt", "dev_current"]);
+  assert.deepEqual(Object.keys(workflow.on), ["push", "workflow_dispatch"]);
+  assert.equal(
+    workflow["run-name"].trim(),
+    "${{ github.event_name == 'workflow_dispatch' && (inputs.dev_current && format('dev reconciliation {0}', inputs.dev_receipt_id) || inputs.dev_receipt_id && format('dev receipt {0}', inputs.dev_receipt_id) || format('deploy {0}', inputs.environment)) || github.workflow }}",
+  );
+  const {
+    environment,
+    ref,
+    dev_receipt: devReceipt,
+    dev_receipt_id: receiptId,
+    dev_current: current,
+  } = workflow.on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), [
+    "environment",
+    "ref",
+    "dev_receipt_id",
+    "dev_receipt",
+    "dev_current",
+  ]);
   assert.equal(current.type, "boolean");
   assert.equal(current.default, false);
   assert.equal(environment.type, "choice");
@@ -41,26 +74,47 @@ test("deploy records only manifests admitted by the selected environment", async
   assert.equal(receiptId.required, false);
 
   assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(workflow.jobs), ["record", "record-dev-manifest", "record-dev-receipt"]);
+  assert.deepEqual(Object.keys(workflow.jobs), [
+    "stg",
+    "stable-preflight",
+    "prod",
+    "record",
+    "record-dev-manifest",
+    "record-dev-receipt",
+  ]);
   const job = workflow.jobs.record;
   assert.equal(job.environment, "${{ inputs.environment }}");
-  assert.equal(job.if, "${{ inputs.environment != 'dev' && !inputs.dev_receipt_id && !inputs.dev_receipt && !inputs.dev_current }}");
+  assert.equal(
+    job.if,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.environment != 'dev' && !inputs.dev_receipt_id && !inputs.dev_receipt && !inputs.dev_current }}",
+  );
   const devManifest = workflow.jobs["record-dev-manifest"];
-  assert.equal(devManifest.if, "${{ inputs.environment == 'dev' && !inputs.dev_receipt_id && !inputs.dev_receipt && !inputs.dev_current }}");
+  assert.equal(
+    devManifest.if,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.environment == 'dev' && !inputs.dev_receipt_id && !inputs.dev_receipt && !inputs.dev_current }}",
+  );
   assert.equal(devManifest.environment, undefined);
   assert.deepEqual(devManifest.permissions, job.permissions);
   assert.deepEqual(devManifest.steps, job.steps);
   assert.deepEqual(workflow.concurrency, {
-    group: "deploy-${{ inputs.environment }}",
+    group:
+      "${{ github.event_name == 'workflow_dispatch' && format('deploy-{0}', inputs.environment) || format('release-{0}', github.ref) }}",
     "cancel-in-progress": false,
     queue: "max",
   });
   assert.deepEqual(job.permissions, { actions: "read", contents: "read" });
   const receiptJob = workflow.jobs["record-dev-receipt"];
-  assert.equal(receiptJob.if, "${{ inputs.dev_receipt_id || inputs.dev_receipt || inputs.dev_current }}");
+  assert.equal(
+    receiptJob.if,
+    "${{ github.event_name == 'workflow_dispatch' && (inputs.dev_receipt_id || inputs.dev_receipt || inputs.dev_current) }}",
+  );
   assert.equal(receiptJob.environment, undefined);
   assert.equal(receiptJob.concurrency, undefined);
-  assert.deepEqual(receiptJob.permissions, { actions: "read", contents: "read", deployments: "write" });
+  assert.deepEqual(receiptJob.permissions, {
+    actions: "read",
+    contents: "read",
+    deployments: "write",
+  });
   assert.doesNotMatch(source, /\benvironment_url\b/u);
 
   const [step] = job.steps.filter(({ run }) => run);
@@ -78,30 +132,68 @@ test("deploy records only manifests admitted by the selected environment", async
   });
   assert.doesNotMatch(step.run, /\$\{\{/u);
   assert.doesNotMatch(receiptStep.run, /\$\{\{/u);
-  assert.match(step.run, /dev\)\s+\[\[ "\$DEPLOY_REF" =~ \^\[0-9a-fA-F\]\{40\}\$ \]\]/u);
-  assert.match(step.run, /stg\|prod\)\s+\[\[ "\$DEPLOY_REF" =~ \^v\[A-Za-z0-9_\.-\]\{0,127\}\$ \]\]/u);
-  assert.match(step.run, /if \[\[ "\$DEPLOY_ENVIRONMENT" == stg \]\]; then\s+\[\[ "\$DEPLOY_REF" == v\*-rc\.\* \]\]/u);
-  assert.match(step.run, /else\s+\[\[ "\$\{DEPLOY_REF,,\}" != \*-rc\.\* \]\].*exit 1/u);
-  assert.match(step.run, /\[\[ "\$GITHUB_REF" == "refs\/tags\/\$DEPLOY_REF" \]\]/u);
-  assert.match(step.run, /require_tag_commit "\$GITHUB_REF" "\$commit"\s+gh release download "\$DEPLOY_REF" .*--pattern images-manifest\.json/u);
-  assert.match(step.run, /download_main_image_manifest "\$commit" "\$directory"/u);
+  assert.match(
+    step.run,
+    /dev\)\s+\[\[ "\$DEPLOY_REF" =~ \^\[0-9a-fA-F\]\{40\}\$ \]\]/u,
+  );
+  assert.match(
+    step.run,
+    /stg\|prod\)\s+\[\[ "\$DEPLOY_REF" =~ \^v\[A-Za-z0-9_\.-\]\{0,127\}\$ \]\]/u,
+  );
+  assert.match(
+    step.run,
+    /if \[\[ "\$DEPLOY_ENVIRONMENT" == stg \]\]; then\s+\[\[ "\$DEPLOY_REF" == v\*-rc\.\* \]\]/u,
+  );
+  assert.match(
+    step.run,
+    /else\s+\[\[ "\$\{DEPLOY_REF,,\}" != \*-rc\.\* \]\].*exit 1/u,
+  );
+  assert.match(
+    step.run,
+    /\[\[ "\$GITHUB_REF" == "refs\/tags\/\$DEPLOY_REF" \]\]/u,
+  );
+  assert.match(
+    step.run,
+    /require_tag_commit "\$GITHUB_REF" "\$commit"\s+gh release download "\$DEPLOY_REF" .*--pattern images-manifest\.json/u,
+  );
+  assert.match(
+    step.run,
+    /download_main_image_manifest "\$commit" "\$directory"/u,
+  );
   assert.match(helper, /compare\/\$commit\.\.\.main/u);
-  assert.match(helper, /^# WasalX DEV receipt protocol: attempt-outcome\/sorted-images-v1$/mu);
-  assert.match(helper, /--workflow ci\.yml --branch main[^\n]*\n\s*--event push --commit "\$commit" --status success/u);
-  assert.match(helper, /\.name == "publish \/ Image digest manifest" and \.conclusion == "success"/u);
+  assert.match(
+    helper,
+    /^# WasalX DEV receipt protocol: attempt-outcome\/sorted-images-v1$/mu,
+  );
+  assert.match(
+    helper,
+    /--workflow ci\.yml --branch main[^\n]*\n\s*--event push --commit "\$commit" --status success/u,
+  );
+  assert.match(
+    helper,
+    /\.name == "publish \/ Image digest manifest" and \.conclusion == "success"/u,
+  );
   assert.match(helper, /gh run download "\$run" .*--name images-manifest/u);
-  assert.match(step.run, /select\(\.commit == \$commit\) \| \.images \| to_entries\[\]/u);
+  assert.match(
+    step.run,
+    /select\(\.commit == \$commit\) \| \.images \| to_entries\[\]/u,
+  );
   assert.match(step.run, />> "\$GITHUB_STEP_SUMMARY"/u);
 });
 
-test("deploy validation executes refusals and records valid manifests", async t => {
+test("deploy validation executes refusals and records valid manifests", async (t) => {
   const workflow = parse(await readFile(workflowFile, "utf8"));
-  const step = workflow.jobs.record.steps.find(({ name }) => name === "Validate ref and record image digests");
-  const receiptStep = workflow.jobs["record-dev-receipt"].steps.find(({ run }) => run);
+  const step = workflow.jobs.record.steps.find(
+    ({ name }) => name === "Validate ref and record image digests",
+  );
+  const receiptStep = workflow.jobs["record-dev-receipt"].steps.find(
+    ({ run }) => run,
+  );
   const directory = await mkdtemp(join(tmpdir(), "wasalx-deploy-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
-  const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
+  const bash =
+    process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
   const env = {
     PATH: process.env.PATH,
     SystemRoot: process.env.SystemRoot,
@@ -109,7 +201,13 @@ test("deploy validation executes refusals and records valid manifests", async t 
     GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
   };
-  const options = { cwd: directory, env, encoding: "utf8", timeout: 10_000, windowsHide: true };
+  const options = {
+    cwd: directory,
+    env,
+    encoding: "utf8",
+    timeout: 10_000,
+    windowsHide: true,
+  };
   const git = (...args) => {
     const result = spawnSync("git", args, options);
     assert.ifError(result.error);
@@ -119,7 +217,17 @@ test("deploy validation executes refusals and records valid manifests", async t 
   const release = "v1.2.3";
   const rc = "v1.2.3-rc.1";
   git("init", "--quiet", "--template=");
-  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "fixture");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "--quiet",
+    "--allow-empty",
+    "-m",
+    "fixture",
+  );
   const commit = git("rev-parse", "HEAD");
   git("tag", release);
   git("tag", rc);
@@ -129,12 +237,20 @@ test("deploy validation executes refusals and records valid manifests", async t 
   await mkdir(join(directory, "bin"));
   await mkdir(join(directory, "scripts", "release"), { recursive: true });
   await Promise.all([
-    copyFile(manifestHelper, join(directory, "scripts", "release", "image-manifest.sh")),
+    copyFile(
+      manifestHelper,
+      join(directory, "scripts", "release", "image-manifest.sh"),
+    ),
     writeFile(join(directory, "validate.sh"), step.run),
     writeFile(join(directory, "receipt.sh"), receiptStep.run),
     writeFile(join(directory, "fixture-env"), 'export PATH="$PWD/bin:$PATH"\n'),
-    writeFile(join(directory, "manifest.json"), JSON.stringify({ commit, images: { portal: { digest } } })),
-    writeFile(join(directory, "bin", "gh"), String.raw`#!/usr/bin/env bash
+    writeFile(
+      join(directory, "manifest.json"),
+      JSON.stringify({ commit, images: { portal: { digest } } }),
+    ),
+    writeFile(
+      join(directory, "bin", "gh"),
+      String.raw`#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> gh-calls
 case "$1 $2" in
@@ -243,7 +359,9 @@ case "$1 $2" in
     ;;
   *) echo 'Unexpected gh call' >&2; exit 2 ;;
 esac
-`, { mode: 0o755 }),
+`,
+      { mode: 0o755 },
+    ),
   ]);
 
   const summary = join(directory, "summary");
@@ -252,40 +370,164 @@ esac
   const firstStatus = join(directory, "status-41.json");
   const secondStatus = join(directory, "status-42.json");
   const main = "refs/heads/main";
-  const tag = ref => `refs/tags/${ref}`;
+  const tag = (ref) => `refs/tags/${ref}`;
   const semicolon = "v1;touch semicolon-marker";
   const substitution = "v1$(touch substitution-marker)";
   const image = "ghcr.io/wasalx/portal@" + digest;
   const deployed = { run: 17, attempt: 2, result: "DEPLOYED", images: [image] };
-  const greenRun = { id: 17, run_attempt: 2, status: "completed", conclusion: "success", head_sha: commit,
-    head_repository: { full_name: "fixture/deploy-record" }, head_branch: "main", event: "push", path: ".github/workflows/ci.yml" };
+  const greenRun = {
+    id: 17,
+    run_attempt: 2,
+    status: "completed",
+    conclusion: "success",
+    head_sha: commit,
+    head_repository: { full_name: "fixture/deploy-record" },
+    head_branch: "main",
+    event: "push",
+    path: ".github/workflows/ci.yml",
+  };
   const scenarios = [
-    ["prod refuses an RC tag", "prod", rc, tag(rc), "Production refuses release candidate tags"],
-    ["prod refuses an uppercase RC tag", "prod", "v1.2.3-RC.1", tag("v1.2.3-RC.1"), "Production refuses release candidate tags"],
-    ["prod refuses dispatch from main", "prod", release, main, "Dispatch from the requested tag"],
-    ["prod refuses a mismatched dispatch tag", "prod", release, tag(rc), "Dispatch from the requested tag"],
-    ["stg refuses a final release tag", "stg", release, tag(release), "Staging requires a release candidate tag"],
-    ["prod refuses a shell separator in the ref", "prod", semicolon, tag(semicolon), "Expected a release tag"],
-    ["prod refuses command substitution in the ref", "prod", substitution, tag(substitution), "Expected a release tag"],
-    ["dev refuses a non-hex SHA", "dev", "g".repeat(40), main, "DEV requires a 40-hex commit SHA"],
-    ["dev refuses dispatch from a feature branch", "dev", commit, "refs/heads/feature", "Dispatch DEV from main"],
-    ["deploy refuses an empty environment", "", commit, main, "Unknown deployment environment"],
-    ["deploy refuses an unknown environment", "qa", commit, main, "Unknown deployment environment"],
+    [
+      "prod refuses an RC tag",
+      "prod",
+      rc,
+      tag(rc),
+      "Production refuses release candidate tags",
+    ],
+    [
+      "prod refuses an uppercase RC tag",
+      "prod",
+      "v1.2.3-RC.1",
+      tag("v1.2.3-RC.1"),
+      "Production refuses release candidate tags",
+    ],
+    [
+      "prod refuses dispatch from main",
+      "prod",
+      release,
+      main,
+      "Dispatch from the requested tag",
+    ],
+    [
+      "prod refuses a mismatched dispatch tag",
+      "prod",
+      release,
+      tag(rc),
+      "Dispatch from the requested tag",
+    ],
+    [
+      "stg refuses a final release tag",
+      "stg",
+      release,
+      tag(release),
+      "Staging requires a release candidate tag",
+    ],
+    [
+      "prod refuses a shell separator in the ref",
+      "prod",
+      semicolon,
+      tag(semicolon),
+      "Expected a release tag",
+    ],
+    [
+      "prod refuses command substitution in the ref",
+      "prod",
+      substitution,
+      tag(substitution),
+      "Expected a release tag",
+    ],
+    [
+      "dev refuses a non-hex SHA",
+      "dev",
+      "g".repeat(40),
+      main,
+      "DEV requires a 40-hex commit SHA",
+    ],
+    [
+      "dev refuses dispatch from a feature branch",
+      "dev",
+      commit,
+      "refs/heads/feature",
+      "Dispatch DEV from main",
+    ],
+    [
+      "deploy refuses an empty environment",
+      "",
+      commit,
+      main,
+      "Unknown deployment environment",
+    ],
+    [
+      "deploy refuses an unknown environment",
+      "qa",
+      commit,
+      main,
+      "Unknown deployment environment",
+    ],
     ["dev records a main commit", "dev", commit.toUpperCase(), main],
     ["stg records a release candidate", "stg", rc, tag(rc)],
     ["prod records a final release", "prod", release, tag(release)],
-    ["dev records an unattended deployment", "dev", commit, main, null, deployed],
-    ["dev records a failed deployment without deactivating the healthy one", "dev", commit, main, null, { ...deployed, result: "ROLLED_BACK" }],
-    ["dev refuses a mismatched publication attempt", "dev", commit, main, null, deployed, { ...greenRun, run_attempt: 1 }, 1],
-    ["stg refuses an unattended receipt", "stg", rc, tag(rc), "Unattended receipts require a dev dispatch from main", deployed],
-    ["dev refuses an unattended receipt dispatched from a feature branch", "dev", commit, "refs/heads/feature", "Unattended receipts require a dev dispatch from main", deployed],
+    [
+      "dev records an unattended deployment",
+      "dev",
+      commit,
+      main,
+      null,
+      deployed,
+    ],
+    [
+      "dev records a failed deployment without deactivating the healthy one",
+      "dev",
+      commit,
+      main,
+      null,
+      { ...deployed, result: "ROLLED_BACK" },
+    ],
+    [
+      "dev refuses a mismatched publication attempt",
+      "dev",
+      commit,
+      main,
+      null,
+      deployed,
+      { ...greenRun, run_attempt: 1 },
+      1,
+    ],
+    [
+      "stg refuses an unattended receipt",
+      "stg",
+      rc,
+      tag(rc),
+      "Unattended receipts require a dev dispatch from main",
+      deployed,
+    ],
+    [
+      "dev refuses an unattended receipt dispatched from a feature branch",
+      "dev",
+      commit,
+      "refs/heads/feature",
+      "Unattended receipts require a dev dispatch from main",
+      deployed,
+    ],
   ];
 
-  for (const [name, environment, ref, dispatchRef, refusal, receipt, sourceRun = greenRun, status = 0] of scenarios) {
-    await t.test(name, async scenario => {
+  for (const [
+    name,
+    environment,
+    ref,
+    dispatchRef,
+    refusal,
+    receipt,
+    sourceRun = greenRun,
+    status = 0,
+  ] of scenarios) {
+    await t.test(name, async (scenario) => {
       await Promise.all([
-        writeFile(summary, ""), writeFile(ghCalls, ""), writeFile(deployments, ""),
-        writeFile(firstStatus, ""), writeFile(secondStatus, ""),
+        writeFile(summary, ""),
+        writeFile(ghCalls, ""),
+        writeFile(deployments, ""),
+        writeFile(firstStatus, ""),
+        writeFile(secondStatus, ""),
         writeFile(join(directory, "run.json"), JSON.stringify(sourceRun)),
       ]);
       const script = receipt ? "receipt.sh" : "validate.sh";
@@ -297,7 +539,10 @@ esac
           BASH_ENV: "./fixture-env",
           DEPLOY_ENVIRONMENT: environment,
           DEPLOY_REF: ref,
-          ...(receipt && { DEV_RECEIPT_ID: commit + "-17-2", DEV_RECEIPT: JSON.stringify(receipt) }),
+          ...(receipt && {
+            DEV_RECEIPT_ID: commit + "-17-2",
+            DEV_RECEIPT: JSON.stringify(receipt),
+          }),
           DEV_CURRENT: "false",
           GITHUB_REF: dispatchRef,
           GITHUB_REPOSITORY: "fixture/deploy-record",
@@ -315,9 +560,16 @@ esac
       const recorded = await readFile(summary, "utf8");
       if (refusal) {
         assert.ok(result.status > 0, diagnostic);
-        assert.ok(diagnostic.split(/\r?\n/u).includes(`::error::${refusal}`), diagnostic);
+        assert.ok(
+          diagnostic.split(/\r?\n/u).includes(`::error::${refusal}`),
+          diagnostic,
+        );
         assert.equal(await readFile(ghCalls, "utf8"), "");
-        assert.doesNotMatch(result.stderr, /\btrace: /u, "Git must not run before refusal");
+        assert.doesNotMatch(
+          result.stderr,
+          /\btrace: /u,
+          "Git must not run before refusal",
+        );
         assert.equal(recorded, "");
         assert.equal(existsSync(join(directory, "semicolon-marker")), false);
         assert.equal(existsSync(join(directory, "substitution-marker")), false);
@@ -336,274 +588,556 @@ esac
           assert.ok(recorded.includes(commit));
           const original = {
             id: 41,
-            ref: commit, environment: "dev", task: "deploy:unattended", auto_merge: false,
-            required_contexts: [], production_environment: false, payload: { ...receipt, receipt_id: `${commit}-17-2` },
+            ref: commit,
+            environment: "dev",
+            task: "deploy:unattended",
+            auto_merge: false,
+            required_contexts: [],
+            production_environment: false,
+            payload: { ...receipt, receipt_id: `${commit}-17-2` },
           };
-          assert.deepEqual(JSON.parse(await readFile(deployments, "utf8")), original);
+          assert.deepEqual(
+            JSON.parse(await readFile(deployments, "utf8")),
+            original,
+          );
           const healthy = receipt.result === "DEPLOYED";
           const originalStatus = {
-            state: healthy ? "inactive" : "failure", description: receipt.result,
-            log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/31", auto_inactive: false,
+            state: healthy ? "inactive" : "failure",
+            description: receipt.result,
+            log_url:
+              "https://github.example.invalid/fixture/deploy-record/actions/runs/31",
+            auto_inactive: false,
           };
-          assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
+          assert.deepEqual(
+            JSON.parse(await readFile(firstStatus, "utf8")),
+            originalStatus,
+          );
           await writeFile(ghCalls, "");
           const replay = spawnSync(bash, args, runOptions);
           assert.ifError(replay.error);
           assert.equal(replay.status, 0, replay.stderr);
-          assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+          assert.doesNotMatch(
+            await readFile(ghCalls, "utf8"),
+            /--method POST/u,
+          );
           await writeFile(ghCalls, "");
           const conflict = spawnSync(bash, args, {
             ...runOptions,
-            env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify({ ...receipt, images: [image.replace(/a{64}$/u, "b".repeat(64))] }) },
+            env: {
+              ...runOptions.env,
+              DEV_RECEIPT: JSON.stringify({
+                ...receipt,
+                images: [image.replace(/a{64}$/u, "b".repeat(64))],
+              }),
+            },
           });
           assert.ifError(conflict.error);
           assert.ok(conflict.status > 0, conflict.stderr);
           assert.match(conflict.stderr, /conflicting dev deployment receipt/u);
-          assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-          const replayPages = pages => spawnSync(bash, args, {
-            ...runOptions, env: { ...runOptions.env, STATUS_PAGES: typeof pages === "string" ? pages : JSON.stringify(pages) },
-          });
-          const badHistories = healthy ? [
-            ["missing response", ""],
-            ["multiple responses", "[[]]\n[[]]"],
-            ["no pages", []],
-            ["non-array page", [{}]],
-            ["oversized page", [Array(101).fill(originalStatus)]],
-            ["empty later page", [[originalStatus], []]],
-            ["null row", [[null]]],
-            ["scalar row", [["success"]]],
-            ["missing state", [[{}]]],
-            ["unknown state", [[{ state: "other" }]]],
-            ["pending state", [[{ state: "pending" }]]],
-            ["contradictory failure", [[{ state: "failure" }]]],
-            ["invalid description", [[{ state: "success", description: 1 }]]],
-            ["invalid status ID", [[{ id: 0, state: "success" }]]],
-            ["malformed later row", [[originalStatus], [{}]]],
-            ["repeated status ID", [[{ id: 7, ...originalStatus }], [{ id: 7, state: "success" }]]],
-          ] : [
-            ["success on a rollback", [[{ state: "success" }]]],
-            ["conflicting failure outcome", [[{ state: "failure", description: "DEPLOY_FAILED" }]]],
-            ["malformed rollback history", [[originalStatus], [{}]]],
-          ];
+          assert.doesNotMatch(
+            await readFile(ghCalls, "utf8"),
+            /--method POST/u,
+          );
+          const replayPages = (pages) =>
+            spawnSync(bash, args, {
+              ...runOptions,
+              env: {
+                ...runOptions.env,
+                STATUS_PAGES:
+                  typeof pages === "string" ? pages : JSON.stringify(pages),
+              },
+            });
+          const badHistories = healthy
+            ? [
+                ["missing response", ""],
+                ["multiple responses", "[[]]\n[[]]"],
+                ["no pages", []],
+                ["non-array page", [{}]],
+                ["oversized page", [Array(101).fill(originalStatus)]],
+                ["empty later page", [[originalStatus], []]],
+                ["null row", [[null]]],
+                ["scalar row", [["success"]]],
+                ["missing state", [[{}]]],
+                ["unknown state", [[{ state: "other" }]]],
+                ["pending state", [[{ state: "pending" }]]],
+                ["contradictory failure", [[{ state: "failure" }]]],
+                [
+                  "invalid description",
+                  [[{ state: "success", description: 1 }]],
+                ],
+                ["invalid status ID", [[{ id: 0, state: "success" }]]],
+                ["malformed later row", [[originalStatus], [{}]]],
+                [
+                  "repeated status ID",
+                  [
+                    [{ id: 7, ...originalStatus }],
+                    [{ id: 7, state: "success" }],
+                  ],
+                ],
+              ]
+            : [
+                ["success on a rollback", [[{ state: "success" }]]],
+                [
+                  "conflicting failure outcome",
+                  [[{ state: "failure", description: "DEPLOY_FAILED" }]],
+                ],
+                ["malformed rollback history", [[originalStatus], [{}]]],
+              ];
           for (const [label, pages] of badHistories) {
-            await scenario.test(`rejects ambiguous status history before writing: ${label}`, async () => {
-              await Promise.all([writeFile(ghCalls, ""), writeFile(summary, "")]);
-              const invalid = replayPages(pages);
-              assert.ifError(invalid.error);
-              const calls = await readFile(ghCalls, "utf8");
-              assert.match(calls, /deployments\/41\/statuses/u);
-              assert.doesNotMatch(calls, /--method POST/u);
-              assert.ok(invalid.status > 0, invalid.stderr);
-              assert.match(invalid.stderr, /invalid DEV deployment status history/u);
-              assert.equal(await readFile(summary, "utf8"), "");
-            });
+            await scenario.test(
+              `rejects ambiguous status history before writing: ${label}`,
+              async () => {
+                await Promise.all([
+                  writeFile(ghCalls, ""),
+                  writeFile(summary, ""),
+                ]);
+                const invalid = replayPages(pages);
+                assert.ifError(invalid.error);
+                const calls = await readFile(ghCalls, "utf8");
+                assert.match(calls, /deployments\/41\/statuses/u);
+                assert.doesNotMatch(calls, /--method POST/u);
+                assert.ok(invalid.status > 0, invalid.stderr);
+                assert.match(
+                  invalid.stderr,
+                  /invalid DEV deployment status history/u,
+                );
+                assert.equal(await readFile(summary, "utf8"), "");
+              },
+            );
           }
-          await scenario.test(`completes a genuinely statusless ${receipt.result} receipt exactly once`, async () => {
-            await Promise.all([writeFile(ghCalls, ""), writeFile(firstStatus, "")]);
-            for (let index = 0; index < 2; index++) {
-              const attempt = spawnSync(bash, args, runOptions);
-              assert.ifError(attempt.error);
-              assert.equal(attempt.status, 0, attempt.stderr);
-            }
-            const calls = await readFile(ghCalls, "utf8");
-            assert.deepEqual(calls.match(/--method POST .+/gu), ["--method POST repos/fixture/deploy-record/deployments/41/statuses --input -"]);
-            assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
-          });
+          await scenario.test(
+            `completes a genuinely statusless ${receipt.result} receipt exactly once`,
+            async () => {
+              await Promise.all([
+                writeFile(ghCalls, ""),
+                writeFile(firstStatus, ""),
+              ]);
+              for (let index = 0; index < 2; index++) {
+                const attempt = spawnSync(bash, args, runOptions);
+                assert.ifError(attempt.error);
+                assert.equal(attempt.status, 0, attempt.stderr);
+              }
+              const calls = await readFile(ghCalls, "utf8");
+              assert.deepEqual(calls.match(/--method POST .+/gu), [
+                "--method POST repos/fixture/deploy-record/deployments/41/statuses --input -",
+              ]);
+              assert.deepEqual(
+                JSON.parse(await readFile(firstStatus, "utf8")),
+                originalStatus,
+              );
+            },
+          );
           if (healthy) {
-            await scenario.test("replays valid status pages across verified cutovers without writing", async () => {
-              await writeFile(ghCalls, "");
-              const attempt = replayPages([[{ state: "inactive", id: 8 }], [{ state: "success", id: 7 }]]);
-              assert.ifError(attempt.error);
-              assert.equal(attempt.status, 0, attempt.stderr);
-              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-            });
+            await scenario.test(
+              "replays valid status pages across verified cutovers without writing",
+              async () => {
+                await writeFile(ghCalls, "");
+                const attempt = replayPages([
+                  [{ state: "inactive", id: 8 }],
+                  [{ state: "success", id: 7 }],
+                ]);
+                assert.ifError(attempt.error);
+                assert.equal(attempt.status, 0, attempt.stderr);
+                assert.doesNotMatch(
+                  await readFile(ghCalls, "utf8"),
+                  /--method POST/u,
+                );
+              },
+            );
             const invalidPayloads = [
-              ["missing outcome", { result: undefined }, /invalid stored dev deployment receipt outcome/u],
-              ["unknown outcome", { result: "UNRECOGNIZED" }, /invalid stored dev deployment receipt outcome/u],
-              ["wrong run", { result: "ROLLED_BACK", run: 18 }, /invalid stored dev deployment receipt/u],
-              ["wrong attempt", { result: "ROLLED_BACK", attempt: 1 }, /invalid stored dev deployment receipt/u],
-              ["invalid digest", { result: "ROLLED_BACK", images: ["invalid"] }, /invalid stored dev deployment receipt/u],
-              ["two digests for one image", {
-                result: "ROLLED_BACK", images: [image, image.replace(/a{64}$/u, "b".repeat(64))],
-              }, /invalid stored dev deployment receipt/u],
+              [
+                "missing outcome",
+                { result: undefined },
+                /invalid stored dev deployment receipt outcome/u,
+              ],
+              [
+                "unknown outcome",
+                { result: "UNRECOGNIZED" },
+                /invalid stored dev deployment receipt outcome/u,
+              ],
+              [
+                "wrong run",
+                { result: "ROLLED_BACK", run: 18 },
+                /invalid stored dev deployment receipt/u,
+              ],
+              [
+                "wrong attempt",
+                { result: "ROLLED_BACK", attempt: 1 },
+                /invalid stored dev deployment receipt/u,
+              ],
+              [
+                "invalid digest",
+                { result: "ROLLED_BACK", images: ["invalid"] },
+                /invalid stored dev deployment receipt/u,
+              ],
+              [
+                "two digests for one image",
+                {
+                  result: "ROLLED_BACK",
+                  images: [image, image.replace(/a{64}$/u, "b".repeat(64))],
+                },
+                /invalid stored dev deployment receipt/u,
+              ],
             ];
             for (const [label, changes, diagnostic] of invalidPayloads) {
               for (const hasExactReceipt of [false, true]) {
-                const suffix = hasExactReceipt ? " alongside an exact replay" : " before creating a deployment";
-                await scenario.test(`rejects stored receipt with ${label}${suffix}`, async () => {
-                  const invalid = { id: 40, payload: { ...original.payload, ...changes } };
-                  const rows = hasExactReceipt ? [{ ...invalid, payload: JSON.stringify(invalid.payload) }, original] : [invalid];
-                  const history = rows.map(row => JSON.stringify(row)).join("\n") + "\n";
-                  await Promise.all([
-                    writeFile(deployments, history), writeFile(ghCalls, ""), writeFile(summary, ""),
-                    writeFile(firstStatus, JSON.stringify(originalStatus)),
-                  ]);
-                  const refusal = spawnSync(bash, args, runOptions);
-                  assert.ifError(refusal.error);
-                  const calls = await readFile(ghCalls, "utf8");
-                  assert.match(calls, /--method GET .*\/deployments/u);
-                  assert.doesNotMatch(calls, /--method POST/u);
-                  assert.ok(refusal.status > 0, refusal.stderr);
-                  assert.match(refusal.stderr, diagnostic);
-                  assert.equal(await readFile(deployments, "utf8"), history);
-                  assert.equal(await readFile(summary, "utf8"), "");
-                });
+                const suffix = hasExactReceipt
+                  ? " alongside an exact replay"
+                  : " before creating a deployment";
+                await scenario.test(
+                  `rejects stored receipt with ${label}${suffix}`,
+                  async () => {
+                    const invalid = {
+                      id: 40,
+                      payload: { ...original.payload, ...changes },
+                    };
+                    const rows = hasExactReceipt
+                      ? [
+                          {
+                            ...invalid,
+                            payload: JSON.stringify(invalid.payload),
+                          },
+                          original,
+                        ]
+                      : [invalid];
+                    const history =
+                      rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+                    await Promise.all([
+                      writeFile(deployments, history),
+                      writeFile(ghCalls, ""),
+                      writeFile(summary, ""),
+                      writeFile(firstStatus, JSON.stringify(originalStatus)),
+                    ]);
+                    const refusal = spawnSync(bash, args, runOptions);
+                    assert.ifError(refusal.error);
+                    const calls = await readFile(ghCalls, "utf8");
+                    assert.match(calls, /--method GET .*\/deployments/u);
+                    assert.doesNotMatch(calls, /--method POST/u);
+                    assert.ok(refusal.status > 0, refusal.stderr);
+                    assert.match(refusal.stderr, diagnostic);
+                    assert.equal(await readFile(deployments, "utf8"), history);
+                    assert.equal(await readFile(summary, "utf8"), "");
+                  },
+                );
               }
             }
             for (const samePayload of [true, false]) {
               for (const hasExactReceipt of [false, true]) {
                 const kind = samePayload ? "identical" : "conflicting";
-                const context = hasExactReceipt ? "alongside an exact replay" : "before a new outcome";
-                await scenario.test(`rejects ${kind} duplicate rollbacks ${context}`, async () => {
-                  const rollback = { ...original.payload, result: "ROLLED_BACK" };
-                  const other = samePayload ? rollback : { ...rollback, images: [image.replace(/a{64}$/u, "b".repeat(64))] };
-                  const rows = [{ id: 39, payload: rollback }, { id: 40, payload: JSON.stringify(other) }];
-                  if (hasExactReceipt) rows.push(original);
-                  const history = rows.map(row => JSON.stringify(row)).join("\n") + "\n";
-                  await Promise.all([
-                    writeFile(deployments, history), writeFile(ghCalls, ""), writeFile(summary, ""),
-                    writeFile(firstStatus, JSON.stringify(originalStatus)),
-                  ]);
-                  const refusal = spawnSync(bash, args, runOptions);
-                  assert.ifError(refusal.error);
-                  const calls = await readFile(ghCalls, "utf8");
-                  assert.match(calls, /--method GET .*\/deployments/u);
-                  assert.doesNotMatch(calls, /--method POST/u);
-                  assert.ok(refusal.status > 0, refusal.stderr);
-                  assert.match(refusal.stderr, /duplicate stored dev deployment receipt outcome/u);
-                  assert.equal(await readFile(deployments, "utf8"), history);
-                });
+                const context = hasExactReceipt
+                  ? "alongside an exact replay"
+                  : "before a new outcome";
+                await scenario.test(
+                  `rejects ${kind} duplicate rollbacks ${context}`,
+                  async () => {
+                    const rollback = {
+                      ...original.payload,
+                      result: "ROLLED_BACK",
+                    };
+                    const other = samePayload
+                      ? rollback
+                      : {
+                          ...rollback,
+                          images: [image.replace(/a{64}$/u, "b".repeat(64))],
+                        };
+                    const rows = [
+                      { id: 39, payload: rollback },
+                      { id: 40, payload: JSON.stringify(other) },
+                    ];
+                    if (hasExactReceipt) rows.push(original);
+                    const history =
+                      rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
+                    await Promise.all([
+                      writeFile(deployments, history),
+                      writeFile(ghCalls, ""),
+                      writeFile(summary, ""),
+                      writeFile(firstStatus, JSON.stringify(originalStatus)),
+                    ]);
+                    const refusal = spawnSync(bash, args, runOptions);
+                    assert.ifError(refusal.error);
+                    const calls = await readFile(ghCalls, "utf8");
+                    assert.match(calls, /--method GET .*\/deployments/u);
+                    assert.doesNotMatch(calls, /--method POST/u);
+                    assert.ok(refusal.status > 0, refusal.stderr);
+                    assert.match(
+                      refusal.stderr,
+                      /duplicate stored dev deployment receipt outcome/u,
+                    );
+                    assert.equal(await readFile(deployments, "utf8"), history);
+                  },
+                );
               }
             }
           }
           if (receipt.result === "ROLLED_BACK") {
-            const legacyImages = ["zammad", "zammad-nginx"].map(name => `ghcr.io/wasalx/${name}@${digest}`);
+            const legacyImages = ["zammad", "zammad-nginx"].map(
+              (name) => `ghcr.io/wasalx/${name}@${digest}`,
+            );
             const canonicalImages = [...legacyImages].sort();
-            const withImages = images => spawnSync(bash, args, {
-              ...runOptions, env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify({ ...receipt, images }) },
-            });
-            await scenario.test("replays legacy image reference order without writes", async () => {
-              const legacy = { ...original, payload: { ...original.payload, images: legacyImages } };
-              const history = JSON.stringify(legacy) + "\n";
-              const status = JSON.stringify(originalStatus);
-              try {
-                await Promise.all([writeFile(deployments, history), writeFile(ghCalls, ""), writeFile(firstStatus, status)]);
-                const replay = withImages(canonicalImages);
-                assert.ifError(replay.error);
-                assert.equal(replay.status, 0, replay.stderr);
-                for (const differentImages of [
-                  [canonicalImages[0], canonicalImages[1].replace(/a{64}$/u, "b".repeat(64))],
-                  [canonicalImages[0], canonicalImages[0], canonicalImages[1]],
-                ]) {
-                  const conflict = withImages(differentImages);
-                  assert.ifError(conflict.error);
-                  assert.ok(conflict.status > 0, conflict.stderr);
-                  assert.match(conflict.stderr, /conflicting dev deployment receipt/u);
-                }
-                assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-                assert.equal(await readFile(deployments, "utf8"), history);
-                assert.equal(await readFile(firstStatus, "utf8"), status);
-              } finally {
-                await writeFile(deployments, JSON.stringify(original) + "\n");
-              }
-            });
-            await scenario.test("stores new receipts in complete image reference order", async () => {
-              try {
-                await Promise.all([writeFile(deployments, ""), writeFile(firstStatus, "")]);
-                const fresh = withImages(legacyImages);
-                assert.ifError(fresh.error);
-                assert.equal(fresh.status, 0, fresh.stderr);
-                const stored = JSON.parse(await readFile(deployments, "utf8"));
-                assert.deepEqual(stored.payload.images, canonicalImages);
-              } finally {
-                await Promise.all([writeFile(deployments, JSON.stringify(original) + "\n"), writeFile(firstStatus, JSON.stringify(originalStatus))]);
-              }
-            });
-            await scenario.test("records a later DEPLOYED result for the same CI attempt", async () => {
-              const laterOptions = {
+            const withImages = (images) =>
+              spawnSync(bash, args, {
                 ...runOptions,
-                env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify(deployed), GITHUB_RUN_ID: "32" },
-              };
-              await writeFile(summary, "");
-              const later = spawnSync(bash, args, laterOptions);
-              assert.ifError(later.error);
-              assert.equal(later.status, 0, later.stderr);
-              assert.match(await readFile(summary, "utf8"), /dev deployment DEPLOYED[\s\S]*Deployment 42/u);
-              const rows = (await readFile(deployments, "utf8")).trimEnd().split("\n").map(row => JSON.parse(row));
-              assert.deepEqual(rows, [original, { ...original, id: 42, payload: { ...original.payload, result: "DEPLOYED" } }]);
-              assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
-              assert.deepEqual(JSON.parse(await readFile(secondStatus, "utf8")), {
-                state: "inactive", description: "DEPLOYED",
-                log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/32", auto_inactive: false,
+                env: {
+                  ...runOptions.env,
+                  DEV_RECEIPT: JSON.stringify({ ...receipt, images }),
+                },
               });
-              await writeFile(ghCalls, "");
-              for (const receiptOptions of [runOptions, laterOptions]) {
-                const duplicate = spawnSync(bash, args, receiptOptions);
-                assert.ifError(duplicate.error);
-                assert.equal(duplicate.status, 0, duplicate.stderr);
-              }
-              const calls = await readFile(ghCalls, "utf8");
-              assert.doesNotMatch(calls, /--method POST/u);
-              assert.deepEqual(calls.match(/deployments\/\d+\/statuses/gu), ["deployments/41/statuses", "deployments/42/statuses"]);
-            });
+            await scenario.test(
+              "replays legacy image reference order without writes",
+              async () => {
+                const legacy = {
+                  ...original,
+                  payload: { ...original.payload, images: legacyImages },
+                };
+                const history = JSON.stringify(legacy) + "\n";
+                const status = JSON.stringify(originalStatus);
+                try {
+                  await Promise.all([
+                    writeFile(deployments, history),
+                    writeFile(ghCalls, ""),
+                    writeFile(firstStatus, status),
+                  ]);
+                  const replay = withImages(canonicalImages);
+                  assert.ifError(replay.error);
+                  assert.equal(replay.status, 0, replay.stderr);
+                  for (const differentImages of [
+                    [
+                      canonicalImages[0],
+                      canonicalImages[1].replace(/a{64}$/u, "b".repeat(64)),
+                    ],
+                    [
+                      canonicalImages[0],
+                      canonicalImages[0],
+                      canonicalImages[1],
+                    ],
+                  ]) {
+                    const conflict = withImages(differentImages);
+                    assert.ifError(conflict.error);
+                    assert.ok(conflict.status > 0, conflict.stderr);
+                    assert.match(
+                      conflict.stderr,
+                      /conflicting dev deployment receipt/u,
+                    );
+                  }
+                  assert.doesNotMatch(
+                    await readFile(ghCalls, "utf8"),
+                    /--method POST/u,
+                  );
+                  assert.equal(await readFile(deployments, "utf8"), history);
+                  assert.equal(await readFile(firstStatus, "utf8"), status);
+                } finally {
+                  await writeFile(deployments, JSON.stringify(original) + "\n");
+                }
+              },
+            );
+            await scenario.test(
+              "stores new receipts in complete image reference order",
+              async () => {
+                try {
+                  await Promise.all([
+                    writeFile(deployments, ""),
+                    writeFile(firstStatus, ""),
+                  ]);
+                  const fresh = withImages(legacyImages);
+                  assert.ifError(fresh.error);
+                  assert.equal(fresh.status, 0, fresh.stderr);
+                  const stored = JSON.parse(
+                    await readFile(deployments, "utf8"),
+                  );
+                  assert.deepEqual(stored.payload.images, canonicalImages);
+                } finally {
+                  await Promise.all([
+                    writeFile(deployments, JSON.stringify(original) + "\n"),
+                    writeFile(firstStatus, JSON.stringify(originalStatus)),
+                  ]);
+                }
+              },
+            );
+            await scenario.test(
+              "records a later DEPLOYED result for the same CI attempt",
+              async () => {
+                const laterOptions = {
+                  ...runOptions,
+                  env: {
+                    ...runOptions.env,
+                    DEV_RECEIPT: JSON.stringify(deployed),
+                    GITHUB_RUN_ID: "32",
+                  },
+                };
+                await writeFile(summary, "");
+                const later = spawnSync(bash, args, laterOptions);
+                assert.ifError(later.error);
+                assert.equal(later.status, 0, later.stderr);
+                assert.match(
+                  await readFile(summary, "utf8"),
+                  /dev deployment DEPLOYED[\s\S]*Deployment 42/u,
+                );
+                const rows = (await readFile(deployments, "utf8"))
+                  .trimEnd()
+                  .split("\n")
+                  .map((row) => JSON.parse(row));
+                assert.deepEqual(rows, [
+                  original,
+                  {
+                    ...original,
+                    id: 42,
+                    payload: { ...original.payload, result: "DEPLOYED" },
+                  },
+                ]);
+                assert.deepEqual(
+                  JSON.parse(await readFile(firstStatus, "utf8")),
+                  originalStatus,
+                );
+                assert.deepEqual(
+                  JSON.parse(await readFile(secondStatus, "utf8")),
+                  {
+                    state: "inactive",
+                    description: "DEPLOYED",
+                    log_url:
+                      "https://github.example.invalid/fixture/deploy-record/actions/runs/32",
+                    auto_inactive: false,
+                  },
+                );
+                await writeFile(ghCalls, "");
+                for (const receiptOptions of [runOptions, laterOptions]) {
+                  const duplicate = spawnSync(bash, args, receiptOptions);
+                  assert.ifError(duplicate.error);
+                  assert.equal(duplicate.status, 0, duplicate.stderr);
+                }
+                const calls = await readFile(ghCalls, "utf8");
+                assert.doesNotMatch(calls, /--method POST/u);
+                assert.deepEqual(calls.match(/deployments\/\d+\/statuses/gu), [
+                  "deployments/41/statuses",
+                  "deployments/42/statuses",
+                ]);
+              },
+            );
             const newer = { ...deployed, run: 18, attempt: 1 };
             const newerOptions = {
               ...runOptions,
-              env: { ...runOptions.env, DEV_RECEIPT_ID: `${commit}-18-1`, DEV_RECEIPT: JSON.stringify(newer), GITHUB_RUN_ID: "33" },
+              env: {
+                ...runOptions.env,
+                DEV_RECEIPT_ID: `${commit}-18-1`,
+                DEV_RECEIPT: JSON.stringify(newer),
+                GITHUB_RUN_ID: "33",
+              },
             };
-            const markCurrent = ({ env: receiptEnv, ...receiptOptions }, extraEnv = {}) => spawnSync(bash, args, {
-              ...receiptOptions, env: { ...receiptEnv, DEV_CURRENT: "true", GITHUB_RUN_ATTEMPT: "1", ...extraEnv },
-            });
-            await scenario.test("dispatches only the documented projection of a retained DEV record", async () => {
-              const retained = {
-                version: 1, id: `${commit}-17-2`, commit, previousCommit: "b".repeat(40), tree: "c".repeat(40),
-                manifestDigest: digest, ...deployed, observedAt: "2026-01-01T00:00:00Z",
-              };
-              await Promise.all([writeFile(ghCalls, ""), writeFile(deployments, ""), writeFile(firstStatus, "")]);
-              const full = markCurrent(runOptions, { DEV_RECEIPT: JSON.stringify(retained) });
-              assert.ifError(full.error);
-              assert.ok(full.status > 0);
-              assert.match(full.stderr, /invalid dev receipt/u);
-              assert.equal(await readFile(ghCalls, "utf8"), "");
-              const delivery = await readFile(deliveryFile, "utf8");
-              const filter = delivery.match(/jq -c '(\{[a-z, ]+\})' "\$record"/u)?.[1];
-              assert.ok(filter, "missing retained record projection");
-              const projected = spawnSync("jq", ["-c", filter], { ...options, input: JSON.stringify(retained) });
-              assert.ifError(projected.error);
-              assert.equal(projected.status, 0, projected.stderr);
-              assert.deepEqual(JSON.parse(projected.stdout), deployed);
-              const accepted = markCurrent(runOptions, {
-                DEPLOY_REF: retained.commit, DEV_RECEIPT_ID: retained.id, DEV_RECEIPT: projected.stdout.trim(),
+            const markCurrent = (
+              { env: receiptEnv, ...receiptOptions },
+              extraEnv = {},
+            ) =>
+              spawnSync(bash, args, {
+                ...receiptOptions,
+                env: {
+                  ...receiptEnv,
+                  DEV_CURRENT: "true",
+                  GITHUB_RUN_ATTEMPT: "1",
+                  ...extraEnv,
+                },
               });
-              assert.ifError(accepted.error);
-              assert.equal(accepted.status, 0, accepted.stderr);
-              assert.deepEqual(JSON.parse(await readFile(deployments, "utf8")).payload, { ...deployed, receipt_id: retained.id });
-            });
-            for (const interrupted of [false, true]) {
-              const name = interrupted ? "recovers a partially recorded verified cutover" : "keeps one active deployment across verified cutovers";
-              await scenario.test(name, async () => {
-                const first = { ...runOptions, env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify(deployed) } };
+            await scenario.test(
+              "dispatches only the documented projection of a retained DEV record",
+              async () => {
+                const retained = {
+                  version: 1,
+                  id: `${commit}-17-2`,
+                  commit,
+                  previousCommit: "b".repeat(40),
+                  tree: "c".repeat(40),
+                  manifestDigest: digest,
+                  ...deployed,
+                  observedAt: "2026-01-01T00:00:00Z",
+                };
                 await Promise.all([
-                  writeFile(deployments, ""), writeFile(firstStatus, ""), writeFile(secondStatus, ""),
+                  writeFile(ghCalls, ""),
+                  writeFile(deployments, ""),
+                  writeFile(firstStatus, ""),
+                ]);
+                const full = markCurrent(runOptions, {
+                  DEV_RECEIPT: JSON.stringify(retained),
+                });
+                assert.ifError(full.error);
+                assert.ok(full.status > 0);
+                assert.match(full.stderr, /invalid dev receipt/u);
+                assert.equal(await readFile(ghCalls, "utf8"), "");
+                const delivery = await readFile(deliveryFile, "utf8");
+                const filter = delivery.match(
+                  /jq -c '(\{[a-z, ]+\})' "\$record"/u,
+                )?.[1];
+                assert.ok(filter, "missing retained record projection");
+                const projected = spawnSync("jq", ["-c", filter], {
+                  ...options,
+                  input: JSON.stringify(retained),
+                });
+                assert.ifError(projected.error);
+                assert.equal(projected.status, 0, projected.stderr);
+                assert.deepEqual(JSON.parse(projected.stdout), deployed);
+                const accepted = markCurrent(runOptions, {
+                  DEPLOY_REF: retained.commit,
+                  DEV_RECEIPT_ID: retained.id,
+                  DEV_RECEIPT: projected.stdout.trim(),
+                });
+                assert.ifError(accepted.error);
+                assert.equal(accepted.status, 0, accepted.stderr);
+                assert.deepEqual(
+                  JSON.parse(await readFile(deployments, "utf8")).payload,
+                  { ...deployed, receipt_id: retained.id },
+                );
+              },
+            );
+            for (const interrupted of [false, true]) {
+              const name = interrupted
+                ? "recovers a partially recorded verified cutover"
+                : "keeps one active deployment across verified cutovers";
+              await scenario.test(name, async () => {
+                const first = {
+                  ...runOptions,
+                  env: {
+                    ...runOptions.env,
+                    DEV_RECEIPT: JSON.stringify(deployed),
+                  },
+                };
+                await Promise.all([
+                  writeFile(deployments, ""),
+                  writeFile(firstStatus, ""),
+                  writeFile(secondStatus, ""),
                   writeFile(join(directory, "status-history-41.jsonl"), ""),
-                  writeFile(join(directory, "newer-run.json"), JSON.stringify({ ...greenRun, id: 18, run_attempt: 1 })),
+                  writeFile(
+                    join(directory, "newer-run.json"),
+                    JSON.stringify({ ...greenRun, id: 18, run_attempt: 1 }),
+                  ),
                 ]);
                 const current = markCurrent(first);
                 assert.ifError(current.error);
                 assert.equal(current.status, 0, current.stderr);
-                assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "success");
+                assert.equal(
+                  JSON.parse(await readFile(firstStatus, "utf8")).state,
+                  "success",
+                );
                 if (interrupted) {
-                  await Promise.all([writeFile(ghCalls, ""), writeFile(summary, "")]);
-                  const failed = markCurrent(newerOptions, { FAIL_CURRENT_STATUS: "yes" });
+                  await Promise.all([
+                    writeFile(ghCalls, ""),
+                    writeFile(summary, ""),
+                  ]);
+                  const failed = markCurrent(newerOptions, {
+                    FAIL_CURRENT_STATUS: "yes",
+                  });
                   assert.ifError(failed.error);
                   assert.ok(failed.status > 0, failed.stderr);
-                  assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
+                  assert.equal(
+                    JSON.parse(await readFile(firstStatus, "utf8")).state,
+                    "inactive",
+                  );
                   assert.equal(await readFile(secondStatus, "utf8"), "");
                   assert.equal(await readFile(summary, "utf8"), "");
                   const calls = await readFile(ghCalls, "utf8");
-                  assert.deepEqual(calls.match(/deployments\/\d+\/statuses --input -/gu), [
-                    "deployments/41/statuses --input -", "deployments/42/statuses --input -",
-                  ]);
+                  assert.deepEqual(
+                    calls.match(/deployments\/\d+\/statuses --input -/gu),
+                    [
+                      "deployments/41/statuses --input -",
+                      "deployments/42/statuses --input -",
+                    ],
+                  );
                   await writeFile(ghCalls, "");
                 }
                 const next = markCurrent(newerOptions);
@@ -611,66 +1145,140 @@ esac
                 assert.equal(next.status, 0, next.stderr);
                 if (interrupted) {
                   const calls = await readFile(ghCalls, "utf8");
-                  assert.doesNotMatch(calls, /--method POST .*\/deployments --input/u);
-                  assert.deepEqual(calls.match(/deployments\/\d+\/statuses --input -/gu), ["deployments/42/statuses --input -"]);
+                  assert.doesNotMatch(
+                    calls,
+                    /--method POST .*\/deployments --input/u,
+                  );
+                  assert.deepEqual(
+                    calls.match(/deployments\/\d+\/statuses --input -/gu),
+                    ["deployments/42/statuses --input -"],
+                  );
                 }
-                assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
-                assert.equal(JSON.parse(await readFile(secondStatus, "utf8")).state, "success");
-                const statusHistory = (await readFile(join(directory, "status-history-41.jsonl"), "utf8"))
-                  .trim().split("\n").map(row => JSON.parse(row));
-                assert.deepEqual(statusHistory.map(({ state }) => state), ["success", "inactive"]);
+                assert.equal(
+                  JSON.parse(await readFile(firstStatus, "utf8")).state,
+                  "inactive",
+                );
+                assert.equal(
+                  JSON.parse(await readFile(secondStatus, "utf8")).state,
+                  "success",
+                );
+                const statusHistory = (
+                  await readFile(
+                    join(directory, "status-history-41.jsonl"),
+                    "utf8",
+                  )
+                )
+                  .trim()
+                  .split("\n")
+                  .map((row) => JSON.parse(row));
+                assert.deepEqual(
+                  statusHistory.map(({ state }) => state),
+                  ["success", "inactive"],
+                );
                 await writeFile(ghCalls, "");
                 const replay = markCurrent(newerOptions);
                 assert.ifError(replay.error);
                 assert.equal(replay.status, 0, replay.stderr);
-                assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+                assert.doesNotMatch(
+                  await readFile(ghCalls, "utf8"),
+                  /--method POST/u,
+                );
                 const restored = markCurrent(first, { GITHUB_RUN_ID: "34" });
                 assert.ifError(restored.error);
                 assert.equal(restored.status, 0, restored.stderr);
-                assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "success");
-                assert.equal(JSON.parse(await readFile(secondStatus, "utf8")).state, "inactive");
+                assert.equal(
+                  JSON.parse(await readFile(firstStatus, "utf8")).state,
+                  "success",
+                );
+                assert.equal(
+                  JSON.parse(await readFile(secondStatus, "utf8")).state,
+                  "inactive",
+                );
               });
             }
-            await scenario.test("refuses ambiguous deployment pages and a stale cutover dispatch", async () => {
-              await writeFile(ghCalls, "");
-              const ambiguous = markCurrent(newerOptions, { DUPLICATE_DEPLOYMENT_PAGE: "yes" });
-              assert.ifError(ambiguous.error);
-              assert.ok(ambiguous.status > 0, ambiguous.stderr);
-              assert.match(ambiguous.stderr, /ambiguous DEV deployment history/u);
-              const stale = markCurrent(newerOptions, { GITHUB_RUN_ATTEMPT: "2" });
-              assert.ifError(stale.error);
-              assert.ok(stale.status > 0, stale.stderr);
-              assert.match(stale.stderr, /requires a fresh dispatch/u);
-              const rollback = markCurrent(runOptions);
-              assert.ifError(rollback.error);
-              assert.ok(rollback.status > 0, rollback.stderr);
-              assert.match(rollback.stderr, /requires a fresh dispatch/u);
-              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-            });
+            await scenario.test(
+              "refuses ambiguous deployment pages and a stale cutover dispatch",
+              async () => {
+                await writeFile(ghCalls, "");
+                const ambiguous = markCurrent(newerOptions, {
+                  DUPLICATE_DEPLOYMENT_PAGE: "yes",
+                });
+                assert.ifError(ambiguous.error);
+                assert.ok(ambiguous.status > 0, ambiguous.stderr);
+                assert.match(
+                  ambiguous.stderr,
+                  /ambiguous DEV deployment history/u,
+                );
+                const stale = markCurrent(newerOptions, {
+                  GITHUB_RUN_ATTEMPT: "2",
+                });
+                assert.ifError(stale.error);
+                assert.ok(stale.status > 0, stale.stderr);
+                assert.match(stale.stderr, /requires a fresh dispatch/u);
+                const rollback = markCurrent(runOptions);
+                assert.ifError(rollback.error);
+                assert.ok(rollback.status > 0, rollback.stderr);
+                assert.match(rollback.stderr, /requires a fresh dispatch/u);
+                assert.doesNotMatch(
+                  await readFile(ghCalls, "utf8"),
+                  /--method POST/u,
+                );
+              },
+            );
             const batchLog = join(directory, "status-batches.jsonl");
             const history = Array.from({ length: 102 }, (_, index) => ({
-              ...original, id: 41 + index,
-              payload: index === 101 ? { ...newer, receipt_id: `${commit}-18-1` }
-                : { ...deployed, run: 100 + index, receipt_id: `${commit}-${100 + index}-2` },
+              ...original,
+              id: 41 + index,
+              payload:
+                index === 101
+                  ? { ...newer, receipt_id: `${commit}-18-1` }
+                  : {
+                      ...deployed,
+                      run: 100 + index,
+                      receipt_id: `${commit}-${100 + index}-2`,
+                    },
             }));
-            const seedHistory = async rows => {
+            const seedHistory = async (rows) => {
               await Promise.all([
-                writeFile(deployments, rows.map(row => JSON.stringify(row)).join("\n") + "\n"),
-                writeFile(ghCalls, ""), writeFile(batchLog, ""),
-                ...rows.map(({ id }) => writeFile(join(directory, `status-${id}.json`),
-                  JSON.stringify({ state: id === 41 || id === 43 ? "success" : "inactive" }))),
+                writeFile(
+                  deployments,
+                  rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
+                ),
+                writeFile(ghCalls, ""),
+                writeFile(batchLog, ""),
+                ...rows.map(({ id }) =>
+                  writeFile(
+                    join(directory, `status-${id}.json`),
+                    JSON.stringify({
+                      state: id === 41 || id === 43 ? "success" : "inactive",
+                    }),
+                  ),
+                ),
               ]);
             };
             const submitOutcome = (result, images, current = false) => {
               const options = {
                 ...runOptions,
-                env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify({ ...receipt, result, images }) },
+                env: {
+                  ...runOptions.env,
+                  DEV_RECEIPT: JSON.stringify({ ...receipt, result, images }),
+                },
               };
-              return current ? markCurrent(options) : spawnSync(bash, args, options);
+              return current
+                ? markCurrent(options)
+                : spawnSync(bash, args, options);
             };
-            const rejectImageConflict = async (rows, result, images, current = false) => {
+            const rejectImageConflict = async (
+              rows,
+              result,
+              images,
+              current = false,
+            ) => {
               await seedHistory(rows);
-              await Promise.all([writeFile(firstStatus, JSON.stringify(originalStatus)), writeFile(summary, "")]);
+              await Promise.all([
+                writeFile(firstStatus, JSON.stringify(originalStatus)),
+                writeFile(summary, ""),
+              ]);
               const before = await readFile(deployments, "utf8");
               const invalid = submitOutcome(result, images, current);
               assert.ifError(invalid.error);
@@ -678,237 +1286,505 @@ esac
               assert.match(calls, /--method GET .*\/deployments/u);
               assert.doesNotMatch(calls, /--method POST/u);
               assert.ok(invalid.status > 0, invalid.stderr);
-              assert.match(invalid.stderr, /conflicting dev deployment receipt images/u);
+              assert.match(
+                invalid.stderr,
+                /conflicting dev deployment receipt images/u,
+              );
               assert.equal(await readFile(deployments, "utf8"), before);
               assert.equal(await readFile(summary, "utf8"), "");
             };
             const changed = [image.replace(/a{64}$/u, "b".repeat(64))];
-            await scenario.test("only a gate failure may omit verified images", async () => {
-              await Promise.all([writeFile(deployments, ""), writeFile(ghCalls, ""), writeFile(summary, "")]);
-              for (const outcome of ["DEPLOYED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED"]) {
-                const invalid = submitOutcome(outcome, []);
-                assert.ifError(invalid.error);
-                assert.ok(invalid.status > 0, invalid.stderr);
-                assert.match(invalid.stderr, /invalid dev receipt/u);
-              }
-              assert.equal(await readFile(ghCalls, "utf8"), "");
-              assert.equal(await readFile(summary, "utf8"), "");
-            });
+            await scenario.test(
+              "only a gate failure may omit verified images",
+              async () => {
+                await Promise.all([
+                  writeFile(deployments, ""),
+                  writeFile(ghCalls, ""),
+                  writeFile(summary, ""),
+                ]);
+                for (const outcome of [
+                  "DEPLOYED",
+                  "DEPLOY_FAILED",
+                  "ROLLED_BACK",
+                  "RECOVERY_REQUIRED",
+                ]) {
+                  const invalid = submitOutcome(outcome, []);
+                  assert.ifError(invalid.error);
+                  assert.ok(invalid.status > 0, invalid.stderr);
+                  assert.match(invalid.stderr, /invalid dev receipt/u);
+                }
+                assert.equal(await readFile(ghCalls, "utf8"), "");
+                assert.equal(await readFile(summary, "utf8"), "");
+              },
+            );
             for (const current of [false, true]) {
               const action = current ? "reconciliation" : "ordinary recording";
-              await scenario.test(`${action} rejects two digests for one image on first receipt`, async () => {
-                await Promise.all([writeFile(deployments, ""), writeFile(ghCalls, ""), writeFile(summary, "")]);
-                const images = current ? [...changed, image] : [image, ...changed];
-                const invalid = submitOutcome("DEPLOYED", images, current);
-                assert.ifError(invalid.error);
-                assert.ok(invalid.status > 0, invalid.stderr);
-                assert.match(invalid.stderr, /invalid dev receipt/u);
-                assert.equal(await readFile(ghCalls, "utf8"), "");
-                assert.equal(await readFile(deployments, "utf8"), "");
-                assert.equal(await readFile(summary, "utf8"), "");
-              });
+              await scenario.test(
+                `${action} rejects two digests for one image on first receipt`,
+                async () => {
+                  await Promise.all([
+                    writeFile(deployments, ""),
+                    writeFile(ghCalls, ""),
+                    writeFile(summary, ""),
+                  ]);
+                  const images = current
+                    ? [...changed, image]
+                    : [image, ...changed];
+                  const invalid = submitOutcome("DEPLOYED", images, current);
+                  assert.ifError(invalid.error);
+                  assert.ok(invalid.status > 0, invalid.stderr);
+                  assert.match(invalid.stderr, /invalid dev receipt/u);
+                  assert.equal(await readFile(ghCalls, "utf8"), "");
+                  assert.equal(await readFile(deployments, "utf8"), "");
+                  assert.equal(await readFile(summary, "utf8"), "");
+                },
+              );
             }
             for (const current of [false, true]) {
               for (const exact of [false, true]) {
-                const action = current ? "reconciliation" : "ordinary recording";
-                const context = exact ? "alongside an exact success" : "before a new success";
-                await scenario.test(`${action} rejects later-page rollback image conflict ${context}`, async () => {
-                  const rows = history.slice(0, current ? 101 : 2);
-                  // The newest-first API returns this rollback on the last page.
-                  rows[0] = { ...original, payload: exact ? JSON.stringify(original.payload) : original.payload };
-                  if (exact) rows[1] = { ...rows[1], payload: { ...original.payload, result: "DEPLOYED", images: changed } };
-                  await rejectImageConflict(rows, "DEPLOYED", changed, current);
-                });
+                const action = current
+                  ? "reconciliation"
+                  : "ordinary recording";
+                const context = exact
+                  ? "alongside an exact success"
+                  : "before a new success";
+                await scenario.test(
+                  `${action} rejects later-page rollback image conflict ${context}`,
+                  async () => {
+                    const rows = history.slice(0, current ? 101 : 2);
+                    // The newest-first API returns this rollback on the last page.
+                    rows[0] = {
+                      ...original,
+                      payload: exact
+                        ? JSON.stringify(original.payload)
+                        : original.payload,
+                    };
+                    if (exact)
+                      rows[1] = {
+                        ...rows[1],
+                        payload: {
+                          ...original.payload,
+                          result: "DEPLOYED",
+                          images: changed,
+                        },
+                      };
+                    await rejectImageConflict(
+                      rows,
+                      "DEPLOYED",
+                      changed,
+                      current,
+                    );
+                  },
+                );
               }
             }
-            await scenario.test("rejects inconsistent stored images even when the incoming gate has no images", async () => {
-              const failure = { ...original, id: 42, payload: { ...original.payload, result: "DEPLOY_FAILED", images: changed } };
-              await rejectImageConflict([original, failure], "GATE_FAILED", []);
-            });
-            await scenario.test("rejects changed image multiplicity across outcomes", async () => {
-              await rejectImageConflict([original], "RECOVERY_REQUIRED", [image, image]);
-            });
-            await scenario.test("rejects a different image name with the same digest across outcomes", async () => {
-              await rejectImageConflict([original], "DEPLOYED", [legacyImages[0]]);
-            });
-            await scenario.test("rejects different verified images on a gate failure", async () => {
-              await rejectImageConflict([original], "GATE_FAILED", changed);
-            });
-            await scenario.test("accepts an empty gate and reordered equivalent images across rollback and success", async () => {
-              const rollback = { ...original, payload: { ...original.payload, images: legacyImages } };
-              await seedHistory([rollback]);
-              const thirdStatus = join(directory, "status-43.json");
-              await Promise.all([writeFile(firstStatus, JSON.stringify(originalStatus)), writeFile(secondStatus, ""), writeFile(thirdStatus, "")]);
-              const gate = submitOutcome("GATE_FAILED", []);
-              assert.ifError(gate.error);
-              assert.equal(gate.status, 0, gate.stderr);
-              const success = submitOutcome("DEPLOYED", canonicalImages);
-              assert.ifError(success.error);
-              assert.equal(success.status, 0, success.stderr);
-              const current = submitOutcome("DEPLOYED", legacyImages, true);
-              assert.ifError(current.error);
-              assert.equal(current.status, 0, current.stderr);
-              const stored = (await readFile(deployments, "utf8")).trim().split("\n").map(row => JSON.parse(row).payload);
-              assert.deepEqual(stored, [
-                rollback.payload, { ...original.payload, result: "GATE_FAILED", images: [] },
-                { ...original.payload, result: "DEPLOYED", images: canonicalImages },
-              ]);
-              assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
-              assert.equal(JSON.parse(await readFile(thirdStatus, "utf8")).state, "success");
-              await writeFile(ghCalls, "");
-              const replay = submitOutcome("GATE_FAILED", []);
-              assert.ifError(replay.error);
-              assert.equal(replay.status, 0, replay.stderr);
-              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-            });
+            await scenario.test(
+              "rejects inconsistent stored images even when the incoming gate has no images",
+              async () => {
+                const failure = {
+                  ...original,
+                  id: 42,
+                  payload: {
+                    ...original.payload,
+                    result: "DEPLOY_FAILED",
+                    images: changed,
+                  },
+                };
+                await rejectImageConflict(
+                  [original, failure],
+                  "GATE_FAILED",
+                  [],
+                );
+              },
+            );
+            await scenario.test(
+              "rejects changed image multiplicity across outcomes",
+              async () => {
+                await rejectImageConflict([original], "RECOVERY_REQUIRED", [
+                  image,
+                  image,
+                ]);
+              },
+            );
+            await scenario.test(
+              "rejects a different image name with the same digest across outcomes",
+              async () => {
+                await rejectImageConflict([original], "DEPLOYED", [
+                  legacyImages[0],
+                ]);
+              },
+            );
+            await scenario.test(
+              "rejects different verified images on a gate failure",
+              async () => {
+                await rejectImageConflict([original], "GATE_FAILED", changed);
+              },
+            );
+            await scenario.test(
+              "accepts an empty gate and reordered equivalent images across rollback and success",
+              async () => {
+                const rollback = {
+                  ...original,
+                  payload: { ...original.payload, images: legacyImages },
+                };
+                await seedHistory([rollback]);
+                const thirdStatus = join(directory, "status-43.json");
+                await Promise.all([
+                  writeFile(firstStatus, JSON.stringify(originalStatus)),
+                  writeFile(secondStatus, ""),
+                  writeFile(thirdStatus, ""),
+                ]);
+                const gate = submitOutcome("GATE_FAILED", []);
+                assert.ifError(gate.error);
+                assert.equal(gate.status, 0, gate.stderr);
+                const success = submitOutcome("DEPLOYED", canonicalImages);
+                assert.ifError(success.error);
+                assert.equal(success.status, 0, success.stderr);
+                const current = submitOutcome("DEPLOYED", legacyImages, true);
+                assert.ifError(current.error);
+                assert.equal(current.status, 0, current.stderr);
+                const stored = (await readFile(deployments, "utf8"))
+                  .trim()
+                  .split("\n")
+                  .map((row) => JSON.parse(row).payload);
+                assert.deepEqual(stored, [
+                  rollback.payload,
+                  { ...original.payload, result: "GATE_FAILED", images: [] },
+                  {
+                    ...original.payload,
+                    result: "DEPLOYED",
+                    images: canonicalImages,
+                  },
+                ]);
+                assert.deepEqual(
+                  JSON.parse(await readFile(firstStatus, "utf8")),
+                  originalStatus,
+                );
+                assert.equal(
+                  JSON.parse(await readFile(thirdStatus, "utf8")).state,
+                  "success",
+                );
+                await writeFile(ghCalls, "");
+                const replay = submitOutcome("GATE_FAILED", []);
+                assert.ifError(replay.error);
+                assert.equal(replay.status, 0, replay.stderr);
+                assert.doesNotMatch(
+                  await readFile(ghCalls, "utf8"),
+                  /--method POST/u,
+                );
+              },
+            );
             for (const current of [false, true]) {
               for (const exact of [false, true]) {
-                const action = current ? "reconciliation" : "ordinary recording";
-                const context = exact ? "alongside an exact match" : "without an exact match";
+                const action = current
+                  ? "reconciliation"
+                  : "ordinary recording";
+                const context = exact
+                  ? "alongside an exact match"
+                  : "without an exact match";
                 const target = history.at(-1).payload;
-                for (const [field, change] of [["receipt ID", { receipt_id: original.payload.receipt_id }], ["attempt", { attempt: 2 }]]) {
-                  await scenario.test(`${action} rejects a later-page mismatched ${field} ${context}`, async () => {
-                    // The first stored row is on the last page in reverse chronological order.
-                    const rows = history.slice(0, current ? 101 : 2);
-                    const mismatch = { ...target, ...change, result: exact ? "ROLLED_BACK" : "DEPLOYED" };
-                    rows[0] = { ...rows[0], payload: exact ? JSON.stringify(mismatch) : mismatch };
-                    if (exact) rows[1] = { ...rows[1], payload: target };
-                    await seedHistory(rows);
-                    const invalid = current ? markCurrent(newerOptions) : spawnSync(bash, args, newerOptions);
-                    assert.ifError(invalid.error);
-                    assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-                    assert.ok(invalid.status > 0, invalid.stderr);
-                    assert.match(invalid.stderr, /invalid stored dev deployment receipt/u);
-                  });
+                for (const [field, change] of [
+                  ["receipt ID", { receipt_id: original.payload.receipt_id }],
+                  ["attempt", { attempt: 2 }],
+                ]) {
+                  await scenario.test(
+                    `${action} rejects a later-page mismatched ${field} ${context}`,
+                    async () => {
+                      // The first stored row is on the last page in reverse chronological order.
+                      const rows = history.slice(0, current ? 101 : 2);
+                      const mismatch = {
+                        ...target,
+                        ...change,
+                        result: exact ? "ROLLED_BACK" : "DEPLOYED",
+                      };
+                      rows[0] = {
+                        ...rows[0],
+                        payload: exact ? JSON.stringify(mismatch) : mismatch,
+                      };
+                      if (exact) rows[1] = { ...rows[1], payload: target };
+                      await seedHistory(rows);
+                      const invalid = current
+                        ? markCurrent(newerOptions)
+                        : spawnSync(bash, args, newerOptions);
+                      assert.ifError(invalid.error);
+                      assert.doesNotMatch(
+                        await readFile(ghCalls, "utf8"),
+                        /--method POST/u,
+                      );
+                      assert.ok(invalid.status > 0, invalid.stderr);
+                      assert.match(
+                        invalid.stderr,
+                        /invalid stored dev deployment receipt/u,
+                      );
+                    },
+                  );
                 }
               }
             }
             for (const description of [undefined, null, "Verified cutover"]) {
-              await scenario.test(`ordinary replay preserves reconciled success with description ${description}`, async () => {
-                await seedHistory([{ ...history.at(-1), id: 41 }]);
-                const success = JSON.stringify({ state: "success", description });
-                await writeFile(firstStatus, success);
+              await scenario.test(
+                `ordinary replay preserves reconciled success with description ${description}`,
+                async () => {
+                  await seedHistory([{ ...history.at(-1), id: 41 }]);
+                  const success = JSON.stringify({
+                    state: "success",
+                    description,
+                  });
+                  await writeFile(firstStatus, success);
+                  const current = markCurrent(newerOptions);
+                  assert.ifError(current.error);
+                  assert.equal(current.status, 0, current.stderr);
+                  const ordinary = spawnSync(bash, args, newerOptions);
+                  assert.ifError(ordinary.error);
+                  assert.equal(ordinary.status, 0, ordinary.stderr);
+                  const calls = await readFile(ghCalls, "utf8");
+                  assert.match(calls, /api graphql/u);
+                  assert.match(calls, /deployments\/41\/statuses/u);
+                  assert.doesNotMatch(calls, /--method POST/u);
+                  assert.equal(await readFile(firstStatus, "utf8"), success);
+                },
+              );
+            }
+            await scenario.test(
+              "recovers a statusless target on a later page when a SHA lookup would omit it",
+              async () => {
+                const rows = history.slice(0, -1);
+                rows[0] = {
+                  ...rows[0],
+                  payload: JSON.stringify(history.at(-1).payload),
+                };
+                await seedHistory(rows);
+                await writeFile(firstStatus, "");
+                const before = await readFile(deployments, "utf8");
+                const current = markCurrent(newerOptions, {
+                  INCOMPLETE_SHA: "yes",
+                });
+                assert.ifError(current.error);
+                assert.equal(current.status, 0, current.stderr);
+                const calls = await readFile(ghCalls, "utf8");
+                assert.doesNotMatch(
+                  calls,
+                  /--method POST .*\/deployments --input/u,
+                );
+                assert.equal(await readFile(deployments, "utf8"), before);
+                assert.equal(
+                  JSON.parse(await readFile(firstStatus, "utf8")).state,
+                  "success",
+                );
+                assert.equal(
+                  calls.match(/--method GET .*\/deployments /gu)?.length,
+                  1,
+                );
+              },
+            );
+            for (const result of ["DEPLOYED", "ROLLED_BACK"]) {
+              await scenario.test(
+                `rejects later-page duplicate ${result} outcomes omitted by a SHA lookup`,
+                async () => {
+                  const rows = [...history];
+                  const duplicate = { ...rows.at(-1).payload, result };
+                  rows[0] = { ...rows[0], payload: duplicate };
+                  if (result === "ROLLED_BACK")
+                    rows[1] = {
+                      ...rows[1],
+                      payload: JSON.stringify(duplicate),
+                    };
+                  await seedHistory(rows);
+                  const invalid = markCurrent(newerOptions, {
+                    INCOMPLETE_SHA: "yes",
+                  });
+                  assert.ifError(invalid.error);
+                  assert.ok(invalid.status > 0, invalid.stderr);
+                  assert.match(
+                    invalid.stderr,
+                    /duplicate stored dev deployment receipt outcome/u,
+                  );
+                  assert.doesNotMatch(
+                    await readFile(ghCalls, "utf8"),
+                    /--method POST/u,
+                  );
+                },
+              );
+            }
+            await scenario.test(
+              "refuses an exact receipt attached to a different deployment commit",
+              async () => {
+                await seedHistory([{ ...history.at(-1), sha: "b".repeat(40) }]);
+                const invalid = markCurrent(newerOptions);
+                assert.ifError(invalid.error);
+                assert.ok(invalid.status > 0, invalid.stderr);
+                assert.match(
+                  invalid.stderr,
+                  /invalid stored dev deployment receipt/u,
+                );
+                assert.doesNotMatch(
+                  await readFile(ghCalls, "utf8"),
+                  /--method POST/u,
+                );
+              },
+            );
+            await scenario.test(
+              "bounds latest status reads by page and retires a later-page success",
+              async () => {
+                await seedHistory(history);
                 const current = markCurrent(newerOptions);
                 assert.ifError(current.error);
                 assert.equal(current.status, 0, current.stderr);
-                const ordinary = spawnSync(bash, args, newerOptions);
-                assert.ifError(ordinary.error);
-                assert.equal(ordinary.status, 0, ordinary.stderr);
                 const calls = await readFile(ghCalls, "utf8");
-                assert.match(calls, /api graphql/u);
-                assert.match(calls, /deployments\/41\/statuses/u);
-                assert.doesNotMatch(calls, /--method POST/u);
-                assert.equal(await readFile(firstStatus, "utf8"), success);
-              });
-            }
-            await scenario.test("recovers a statusless target on a later page when a SHA lookup would omit it", async () => {
-              const rows = history.slice(0, -1);
-              rows[0] = { ...rows[0], payload: JSON.stringify(history.at(-1).payload) };
-              await seedHistory(rows);
-              await writeFile(firstStatus, "");
-              const before = await readFile(deployments, "utf8");
-              const current = markCurrent(newerOptions, { INCOMPLETE_SHA: "yes" });
-              assert.ifError(current.error);
-              assert.equal(current.status, 0, current.stderr);
-              const calls = await readFile(ghCalls, "utf8");
-              assert.doesNotMatch(calls, /--method POST .*\/deployments --input/u);
-              assert.equal(await readFile(deployments, "utf8"), before);
-              assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "success");
-              assert.equal(calls.match(/--method GET .*\/deployments /gu)?.length, 1);
-            });
-            for (const result of ["DEPLOYED", "ROLLED_BACK"]) {
-              await scenario.test(`rejects later-page duplicate ${result} outcomes omitted by a SHA lookup`, async () => {
-                const rows = [...history];
-                const duplicate = { ...rows.at(-1).payload, result };
-                rows[0] = { ...rows[0], payload: duplicate };
-                if (result === "ROLLED_BACK") rows[1] = { ...rows[1], payload: JSON.stringify(duplicate) };
-                await seedHistory(rows);
-                const invalid = markCurrent(newerOptions, { INCOMPLETE_SHA: "yes" });
-                assert.ifError(invalid.error);
-                assert.ok(invalid.status > 0, invalid.stderr);
-                assert.match(invalid.stderr, /duplicate stored dev deployment receipt outcome/u);
-                assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-              });
-            }
-            await scenario.test("refuses an exact receipt attached to a different deployment commit", async () => {
-              await seedHistory([{ ...history.at(-1), sha: "b".repeat(40) }]);
-              const invalid = markCurrent(newerOptions);
-              assert.ifError(invalid.error);
-              assert.ok(invalid.status > 0, invalid.stderr);
-              assert.match(invalid.stderr, /invalid stored dev deployment receipt/u);
-              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-            });
-            await scenario.test("bounds latest status reads by page and retires a later-page success", async () => {
-              await seedHistory(history);
-              const current = markCurrent(newerOptions);
-              assert.ifError(current.error);
-              assert.equal(current.status, 0, current.stderr);
-              const calls = await readFile(ghCalls, "utf8");
-              assert.deepEqual(calls.match(/deployments\/\d+\/statuses --input -/gu), [
-                "deployments/43/statuses --input -", "deployments/41/statuses --input -", "deployments/142/statuses --input -",
-              ]);
-              assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
-              assert.equal(JSON.parse(await readFile(join(directory, "status-142.json"), "utf8")).state, "success");
-              assert.equal(calls.match(/statuses\?per_page=1/gu)?.length ?? 0, 0);
-              const batches = (await readFile(batchLog, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-              const ids = history.map(({ id }) => `node-${id}`).reverse();
-              assert.deepEqual(batches, [ids.slice(0, 100), ids.slice(100)]);
-              await Promise.all([writeFile(ghCalls, ""), writeFile(batchLog, "")]);
-              const replay = markCurrent(newerOptions);
-              assert.ifError(replay.error);
-              assert.equal(replay.status, 0, replay.stderr);
-              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST|statuses\?per_page=1/u);
-              assert.equal((await readFile(batchLog, "utf8")).trim().split("\n").length, 2);
-            });
-            for (const fault of ["partial", "missing", "null", "duplicate", "omitted", "unknown", "scope"]) {
-              await scenario.test(`rejects ${fault} deployment batch data before any writes`, async () => {
-                await seedHistory(history.slice(0, fault === "partial" ? 101 : 3));
-                const invalid = markCurrent(newerOptions, { BAD_BATCH: fault });
-                assert.ifError(invalid.error);
-                assert.ok(invalid.status > 0, invalid.stderr);
-                assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
-              });
+                assert.deepEqual(
+                  calls.match(/deployments\/\d+\/statuses --input -/gu),
+                  [
+                    "deployments/43/statuses --input -",
+                    "deployments/41/statuses --input -",
+                    "deployments/142/statuses --input -",
+                  ],
+                );
+                assert.equal(
+                  JSON.parse(await readFile(firstStatus, "utf8")).state,
+                  "inactive",
+                );
+                assert.equal(
+                  JSON.parse(
+                    await readFile(join(directory, "status-142.json"), "utf8"),
+                  ).state,
+                  "success",
+                );
+                assert.equal(
+                  calls.match(/statuses\?per_page=1/gu)?.length ?? 0,
+                  0,
+                );
+                const batches = (await readFile(batchLog, "utf8"))
+                  .trim()
+                  .split("\n")
+                  .map((line) => JSON.parse(line));
+                const ids = history.map(({ id }) => `node-${id}`).reverse();
+                assert.deepEqual(batches, [ids.slice(0, 100), ids.slice(100)]);
+                await Promise.all([
+                  writeFile(ghCalls, ""),
+                  writeFile(batchLog, ""),
+                ]);
+                const replay = markCurrent(newerOptions);
+                assert.ifError(replay.error);
+                assert.equal(replay.status, 0, replay.stderr);
+                assert.doesNotMatch(
+                  await readFile(ghCalls, "utf8"),
+                  /--method POST|statuses\?per_page=1/u,
+                );
+                assert.equal(
+                  (await readFile(batchLog, "utf8")).trim().split("\n").length,
+                  2,
+                );
+              },
+            );
+            for (const fault of [
+              "partial",
+              "missing",
+              "null",
+              "duplicate",
+              "omitted",
+              "unknown",
+              "scope",
+            ]) {
+              await scenario.test(
+                `rejects ${fault} deployment batch data before any writes`,
+                async () => {
+                  await seedHistory(
+                    history.slice(0, fault === "partial" ? 101 : 3),
+                  );
+                  const invalid = markCurrent(newerOptions, {
+                    BAD_BATCH: fault,
+                  });
+                  assert.ifError(invalid.error);
+                  assert.ok(invalid.status > 0, invalid.stderr);
+                  assert.doesNotMatch(
+                    await readFile(ghCalls, "utf8"),
+                    /--method POST/u,
+                  );
+                },
+              );
             }
             for (const overlap of [false, true]) {
-              const order = overlap ? "with overlapping receipt workflows" : "after the newer receipt is recorded";
-              await scenario.test(`preserves the newer success ${order}`, async () => {
-                const historicalStatus = join(directory, "status-43.json");
-                await Promise.all([
-                  writeFile(deployments, JSON.stringify(original) + "\n"),
-                  writeFile(firstStatus, JSON.stringify(originalStatus)), writeFile(secondStatus, ""),
-                  writeFile(historicalStatus, ""), writeFile(ghCalls, ""),
-                  writeFile(join(directory, "newer-run.json"), JSON.stringify({ ...greenRun, id: 18, run_attempt: 1 })),
-                ]);
-                if (!overlap) {
-                  const latest = markCurrent(newerOptions);
-                  assert.ifError(latest.error);
-                  assert.equal(latest.status, 0, latest.stderr);
-                }
-                const historical = spawnSync(bash, args, {
-                  ...runOptions,
-                  env: {
-                    ...runOptions.env, DEV_RECEIPT: JSON.stringify(deployed), GITHUB_RUN_ID: "32",
-                    ...(overlap && { OVERLAP_NEWER_RECEIPT: JSON.stringify(newer) }),
-                  },
-                });
-                assert.ifError(historical.error);
-                assert.equal(historical.status, 0, historical.stderr);
-                assert.equal(JSON.parse(await readFile(secondStatus, "utf8")).state, "success", "The newer success must stay active");
-                assert.deepEqual(JSON.parse(await readFile(historicalStatus, "utf8")), {
-                  state: "inactive", description: "DEPLOYED",
-                  log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/32", auto_inactive: false,
-                });
-                const rows = (await readFile(deployments, "utf8")).trimEnd().split("\n").map(row => JSON.parse(row));
-                assert.deepEqual(rows.map(({ id, payload }) => [id, payload.receipt_id, payload.result]), [
-                  [41, `${commit}-17-2`, "ROLLED_BACK"], [42, `${commit}-18-1`, "DEPLOYED"], [43, `${commit}-17-2`, "DEPLOYED"],
-                ]);
-                assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
-              });
+              const order = overlap
+                ? "with overlapping receipt workflows"
+                : "after the newer receipt is recorded";
+              await scenario.test(
+                `preserves the newer success ${order}`,
+                async () => {
+                  const historicalStatus = join(directory, "status-43.json");
+                  await Promise.all([
+                    writeFile(deployments, JSON.stringify(original) + "\n"),
+                    writeFile(firstStatus, JSON.stringify(originalStatus)),
+                    writeFile(secondStatus, ""),
+                    writeFile(historicalStatus, ""),
+                    writeFile(ghCalls, ""),
+                    writeFile(
+                      join(directory, "newer-run.json"),
+                      JSON.stringify({ ...greenRun, id: 18, run_attempt: 1 }),
+                    ),
+                  ]);
+                  if (!overlap) {
+                    const latest = markCurrent(newerOptions);
+                    assert.ifError(latest.error);
+                    assert.equal(latest.status, 0, latest.stderr);
+                  }
+                  const historical = spawnSync(bash, args, {
+                    ...runOptions,
+                    env: {
+                      ...runOptions.env,
+                      DEV_RECEIPT: JSON.stringify(deployed),
+                      GITHUB_RUN_ID: "32",
+                      ...(overlap && {
+                        OVERLAP_NEWER_RECEIPT: JSON.stringify(newer),
+                      }),
+                    },
+                  });
+                  assert.ifError(historical.error);
+                  assert.equal(historical.status, 0, historical.stderr);
+                  assert.equal(
+                    JSON.parse(await readFile(secondStatus, "utf8")).state,
+                    "success",
+                    "The newer success must stay active",
+                  );
+                  assert.deepEqual(
+                    JSON.parse(await readFile(historicalStatus, "utf8")),
+                    {
+                      state: "inactive",
+                      description: "DEPLOYED",
+                      log_url:
+                        "https://github.example.invalid/fixture/deploy-record/actions/runs/32",
+                      auto_inactive: false,
+                    },
+                  );
+                  const rows = (await readFile(deployments, "utf8"))
+                    .trimEnd()
+                    .split("\n")
+                    .map((row) => JSON.parse(row));
+                  assert.deepEqual(
+                    rows.map(({ id, payload }) => [
+                      id,
+                      payload.receipt_id,
+                      payload.result,
+                    ]),
+                    [
+                      [41, `${commit}-17-2`, "ROLLED_BACK"],
+                      [42, `${commit}-18-1`, "DEPLOYED"],
+                      [43, `${commit}-17-2`, "DEPLOYED"],
+                    ],
+                  );
+                  assert.deepEqual(
+                    JSON.parse(await readFile(firstStatus, "utf8")),
+                    originalStatus,
+                  );
+                },
+              );
             }
           }
           return;
         }
-        assert.equal(recorded, `### Image digests for \`${ref}\` (${environment})\n\nSource commit \`${commit}\`\n\n- \`portal\` \`${digest}\`\n`);
+        assert.equal(
+          recorded,
+          `### Image digests for \`${ref}\` (${environment})\n\nSource commit \`${commit}\`\n\n- \`portal\` \`${digest}\`\n`,
+        );
       }
     });
   }

@@ -99,9 +99,7 @@ function readZipMembers(buffer) {
 test("workflow lint requires verified tools, both embedded diagnostics, and clean workflows", async (t) => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["workflow-lint"];
-  const seed = parse(await read(".github/workflows/cache-seed.yml")).jobs[
-    "seed-caches"
-  ];
+  const seed = jobs["seed-caches"];
   const cache = job.steps.find((step) => step.id === "workflow-tool-cache");
   const prepare = job.steps.find(
     (step) => step.name === "Prepare pinned workflow lint tools",
@@ -725,10 +723,8 @@ test("Hosted Keycloak cleanup verifies the prebuilt tag and attempts other resou
 
 test("Browser capture jobs make only bounded artifact delivery advisory", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const zammad = parse(
-    await read(".github/workflows/zammad-compatibility.yml"),
-  );
   assert.equal(jobs["zammad-compatibility"].permissions.actions, "read");
+  assert.equal(jobs["zammad-database-upgrade"].permissions.actions, "read");
 
   const cases = [
     [
@@ -752,7 +748,7 @@ test("Browser capture jobs make only bounded artifact delivery advisory", async 
         "${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip",
       ],
     ],
-    ...[zammad.jobs.compatibility, zammad.jobs["database-upgrade"]].map(
+    ...[jobs["zammad-compatibility"], jobs["zammad-database-upgrade"]].map(
       (job) => [
         job,
         "compatibility-tests",
@@ -898,10 +894,10 @@ test("Browser capture jobs make only bounded artifact delivery advisory", async 
     );
   }
 
-  const zammadRun = zammad.jobs.compatibility.steps.find(
+  const zammadRun = jobs["zammad-compatibility"].steps.find(
     (step) => step.id === "compatibility-tests",
   );
-  const zammadStage = zammad.jobs.compatibility.steps.find(
+  const zammadStage = jobs["zammad-compatibility"].steps.find(
     (step) => step.id === "journey-captures",
   );
   assert.equal(zammadStage.if, "success() && matrix.part == 'browser-2'");
@@ -1181,10 +1177,7 @@ test("Successful owner, administrator and platform fixture shards retain every n
   const platformVerify = jobs["platform-operator-e2e"].steps.find(
     (step) => step.id === "journey-captures",
   );
-  const zammad = parse(
-    await read(".github/workflows/zammad-compatibility.yml"),
-  );
-  const zammadVerify = zammad.jobs.compatibility.steps.find(
+  const zammadVerify = jobs["zammad-compatibility"].steps.find(
     (step) => step.id === "journey-captures",
   );
   assert.equal(platformVerify.env.CAPTURE_LOCALE, "${{ matrix.locale }}");
@@ -1770,14 +1763,13 @@ test("source style checks additions, rename destinations, and modified Java, Fre
 
 test("source hook environments use the same runtime-specific key and save only on main", async (t) => {
   const { env, jobs } = parse(await read(".github/workflows/ci.yml"));
-  const seedWorkflow = parse(await read(".github/workflows/cache-seed.yml"));
-  // The hook key hashes env.PRE_COMMIT_VERSION, so the seed must run with the same workflow env as Lint.
-  assert.deepEqual(seedWorkflow.env, env);
-  const actions = await readLocalActions();
-  const seedEntries = expandedSteps(
-    seedWorkflow.jobs["seed-caches"].steps,
-    actions,
+  const scheduledWorkflow = parse(
+    await read(".github/workflows/scheduled.yml"),
   );
+  // The hook key hashes env.PRE_COMMIT_VERSION, so weekly seeds must run with the same workflow env as Lint.
+  assert.deepEqual(scheduledWorkflow.env, env);
+  const actions = await readLocalActions();
+  const seedEntries = expandedSteps(jobs["seed-caches"].steps, actions);
   const checkEntries = expandedSteps(jobs.checks.steps, actions);
   const leafSteps = (entries) =>
     entries.filter((entry) => !entry.localCall).map(({ step }) => step);

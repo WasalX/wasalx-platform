@@ -75,7 +75,12 @@ const runners = {
     "tests/storybook-static-contract.test.mjs",
   ],
   zammad: [
-    ".github/workflows/zammad-compatibility.yml",
+    ".github/actions/ci-pnpm/action.yml",
+    ".github/actions/zammad-compat-image/action.yml",
+    "tests/helpers/operator-input-fixtures.mjs",
+    "scripts/ci-browser-evidence.py",
+    "scripts/release/installer-mirror-images.py",
+    "release/installer-images.json",
     "infra/docker/Dockerfile.zammad",
     "compose.full.yaml",
     "scripts/release/image_registry_retry.py",
@@ -695,13 +700,25 @@ function reach(seeds, { dependencies, directories, owned, tests }, built) {
 
 const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
 
+const zammadTestEntries = [
+  "tests/zammad-image-browser-compat.test.mjs",
+  "tests/outbound-media.test.mjs",
+  "tests/zammad-sidebar-component-harness.test.mjs",
+  "scripts/fetch-zammad-addon.mjs",
+];
+
 function selectionInputs(tracked, cwd, deleted) {
   const graph = dependencyGraph(tracked, cwd, deleted);
   const jobInputs = Object.entries(runners).map(([job, seeds]) => {
-    const inputs = seeds.flatMap((seed) => [
-      seed,
-      ...(graph.runnerInputs.get(seed) ?? []),
-    ]);
+    const inputs = [
+      ...seeds.flatMap((seed) => [
+        seed,
+        ...(graph.runnerInputs.get(seed) ?? []),
+      ]),
+      ...(job === "zammad"
+        ? zammadTestEntries.filter((entry) => tracked.has(entry))
+        : []),
+    ];
     const built = builtOnlyLanes.has(job)
       ? builtWorkspaces(inputs, graph)
       : null;

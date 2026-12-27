@@ -44,7 +44,7 @@ digest references, and the outcome. The custody process passes unacknowledged
 files from `records/` to the App relay in observation order. The relay requests
 workflow recording and opens a private Bug for Delivery when it processes a failure.
 
-For receipts that reach the [deployment workflow](../../.github/workflows/deploy.yml),
+For receipts that reach the [release and deployment workflow](../../.github/workflows/release.yml),
 the receiver records each distinct terminal outcome for a CI attempt as a
 separate GitHub deployment. A `DEPLOYED` receipt after a `ROLLED_BACK` receipt
 preserves both outcomes in the deployment history. Each outcome records the

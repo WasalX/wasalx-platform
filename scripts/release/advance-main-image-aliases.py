@@ -155,6 +155,21 @@ def publication_event():
         os.environ.get(key)
         for key in ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_REPOSITORY")
     )
+    if source == ("push", "refs/heads/main", images.REPOSITORY):
+        workflow_ref = os.environ.get("GITHUB_WORKFLOW_REF") or ""
+        if not workflow_ref.startswith(
+            f"{images.REPOSITORY}/.github/workflows/ci.yml@"
+        ):
+            raise ValueError("Discovery alias updates require a completed main CI push")
+        run_id_raw = os.environ.get("GITHUB_RUN_ID") or ""
+        attempt_raw = os.environ.get("GITHUB_RUN_ATTEMPT") or ""
+        return {
+            "id": int(run_id_raw) if POSITIVE_INTEGER.fullmatch(run_id_raw) else 0,
+            "run_attempt": (
+                int(attempt_raw) if POSITIVE_INTEGER.fullmatch(attempt_raw) else 0
+            ),
+            "head_sha": os.environ.get("GITHUB_SHA"),
+        }
     if source != ("workflow_run", "refs/heads/main", images.REPOSITORY):
         raise ValueError("Discovery alias updates require a completed main CI push")
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())

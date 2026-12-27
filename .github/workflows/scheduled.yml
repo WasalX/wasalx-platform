@@ -1,10 +1,28 @@
-name: nightly-install
+name: Scheduled rehearsals & maintenance
 
 on:
   schedule:
-    - cron: '17 2 * * *'
+    - cron: "17 2 * * *"
+    - cron: "43 3 * * 0"
+    - cron: "17 4 1 1,4,7,10 *"
+  push:
+    tags: ["v*-rc.*"]
+  pull_request:
+    paths:
+      - ".github/workflows/scheduled.yml"
+      - "scripts/dr/**"
+      - "services/control-api/migrations/**"
+      - "services/control-api/src/migrate.ts"
+      - "services/control-api/package.json"
+      - "pnpm-lock.yaml"
+      - ".github/actions/ci-pnpm/**"
   workflow_dispatch:
     inputs:
+      job:
+        description: Scheduled job group to run
+        type: choice
+        options: [nightly, restore, cache-seed, all]
+        default: nightly
       commit:
         description: Exact published main commit SHA (optional)
         type: string
@@ -13,21 +31,28 @@ on:
         description: Run the full nightly suite, including Docker smoke
         type: boolean
         default: false
-  push:
-    tags: ['v*-rc.*']
 
 permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-nightly-install-run-${{ github.run_id }}
-  cancel-in-progress: false
+  group: wasalx-run-scheduled-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+  PRE_COMMIT_VERSION: "4.6.2"
 
 jobs:
   nightly-guard:
     if: >-
       github.repository == 'WasalX/wasalx-platform' &&
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
+      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.full_nightly && (inputs.job == 'nightly' || inputs.job == 'all')))
     runs-on: ubuntu-slim
     timeout-minutes: 3
     concurrency:
@@ -44,7 +69,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NIGHTLY_WINDOW_HOURS: '19'
+          NIGHTLY_WINDOW_HOURS: "19"
         run: |
           api() {
             timeout --kill-after=1s 5s gh api --paginate --slurp "$1" |
@@ -63,7 +88,7 @@ jobs:
             cutoff=$((now - NIGHTLY_WINDOW_HOURS * 3600))
             # Include runs created up to GitHub's 30-day re-run limit before the installer window.
             created_after=$(date -u -d "@$((cutoff - 30 * 86400))" +%Y-%m-%dT%H:%M:%SZ) || return 2
-            runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&created=%3E%3D$created_after&per_page=100" workflow_runs |
+            runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/scheduled.yml/runs?branch=main&created=%3E%3D$created_after&per_page=100" workflow_runs |
               jq -r --arg current "$GITHUB_RUN_ID" --argjson cutoff "$cutoff" '
                 .[]
                 | select((.id | tostring) != $current)
@@ -113,20 +138,18 @@ jobs:
     if: >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
       github.repository == 'WasalX/wasalx-platform' &&
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
+      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.full_nightly && (inputs.job == 'nightly' || inputs.job == 'all')))
     name: Docker smoke runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 13
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
           package-manager-cache: false
       - name: Run Docker smoke with disposable keys
         env:
@@ -146,16 +169,13 @@ jobs:
     if: >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
       github.repository == 'WasalX/wasalx-platform' &&
-      (github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
+      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * *') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.job == 'nightly' || inputs.job == 'all')) ||
       (github.event_name == 'push' && github.ref_type == 'tag'))
     runs-on: ubuntu-24.04
     timeout-minutes: &nightly-install-timeout 48
     # The job token reads main CI artifacts and private fixture packages.
-    permissions: {contents: read, actions: read, packages: read}
-    defaults:
-      run:
-        shell: bash
+    permissions: { contents: read, actions: read, packages: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -294,3 +314,183 @@ jobs:
           path: ${{ runner.temp }}/wasalx-nightly/diagnostics/
           retention-days: 7
           if-no-files-found: ignore
+
+  rehearse:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'schedule' && github.event.schedule == '17 4 1 1,4,7,10 *') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.job == 'restore' || inputs.job == 'all'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+      - name: Rehearse PostgreSQL recovery with a synthetic archive
+        run: node scripts/dr/rehearse-postgres-restore-ci.mjs
+
+  weekly-seed-caches:
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' &&
+      ((github.event_name == 'schedule' && github.event.schedule == '43 3 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.job == 'cache-seed' || inputs.job == 'all')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
+      ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
+      SHELLCHECK_URL: https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
+      SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+      PYFLAKES_URL: https://files.pythonhosted.org/packages/c2/2f/81d580a0fb83baeb066698975cb14a618bdbed7720678566f1b046a95fe8/pyflakes-3.4.0-py2.py3-none-any.whl
+      PYFLAKES_SHA256: f742a7dbd0d9cb9ea41e9a24a918996e8170c799fa528688d40dd582c8265f4f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore workflow lint tools
+        id: workflow-tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &workflow-tool-path ${{ runner.temp }}/workflow-tools
+          key: workflow-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.SHELLCHECK_SHA256 }}-${{ env.PYFLAKES_SHA256 }}
+      - name: Prepare pinned workflow lint tools
+        env:
+          DOWNLOAD_BUDGET: 30s
+          CLEAN_CORRUPT_RESTORE: "1"
+        run: |
+          prepare_workflow_tools() {
+            local tools="$RUNNER_TEMP/workflow-tools"
+            mkdir -p "$tools"
+            bash scripts/release/fetch-verified-asset.sh --cache "$ACTIONLINT_URL" "$tools/actionlint.tar.gz" "$ACTIONLINT_SHA256"
+            bash scripts/release/fetch-verified-asset.sh --cache "$SHELLCHECK_URL" "$tools/shellcheck.tar.gz" "$SHELLCHECK_SHA256"
+            bash scripts/release/fetch-verified-asset.sh --cache "$PYFLAKES_URL" "$tools/${PYFLAKES_URL##*/}" "$PYFLAKES_SHA256"
+          }
+          export -f prepare_workflow_tools
+          timeout --verbose --kill-after=2s "$DOWNLOAD_BUDGET" bash -e -c prepare_workflow_tools
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.workflow-tool-cache.outputs.cache-hit != 'true'
+        with:
+          path: *workflow-tool-path
+          key: ${{ steps.workflow-tool-cache.outputs.cache-primary-key }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.13.1"
+          package-manager-cache: false
+      - name: Resolve source hook runtime versions
+        id: source-hook-runtime
+        run: |
+          node_version=$(node --version)
+          python_version=$(python3 -c 'import platform; print(platform.python_version())')
+          ruby_version=$(ruby -e 'print RUBY_VERSION')
+          printf 'versions=node-%s-python-%s-ruby-%s\n' \
+            "$node_version" "$python_version" "$ruby_version" >> "$GITHUB_OUTPUT"
+      - name: Restore source hook environments
+        id: source-hooks-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &source-hook-cache-path |
+            ~/.cache/pre-commit
+            .git/source-hook-pipx
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
+      - name: Install source hook environments
+        if: steps.source-hooks-cache.outputs.cache-hit != 'true'
+        env:
+          PIPX_HOME: ${{ github.workspace }}/.git/source-hook-pipx
+        run: pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit install-hooks
+      - name: Prepare pinned source-hook tools
+        run: |
+          pins=$(ruby -ryaml -e '
+            hooks = YAML.safe_load_file(".pre-commit-config.yaml", aliases: true).fetch("repos").flat_map { |repo| repo.fetch("hooks") }
+            java = hooks.select { |hook| hook.fetch("entry", nil) == "bash .github/run-source-style-java.sh" }
+            abort "Missing Java source-hook pins" if java.empty?
+            java.each { |hook| puts hook.fetch("args").first(2).join("\t") }
+          ')
+          while IFS=$'\t' read -r url digest; do
+            bash .github/run-source-style-java.sh "$url" "$digest" --prefetch
+          done <<< "$pins"
+          bash .github/run-source-style-shellcheck.sh --prefetch
+          bash .github/run-source-style-shfmt.sh --prefetch
+          bash .github/run-source-style-freemarker.sh --prefetch
+      - name: Save source hook environments
+        if: steps.source-hooks-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *source-hook-cache-path
+          key: ${{ steps.source-hooks-cache.outputs.cache-primary-key }}
+      - name: Seed pnpm dependency caches
+        id: pnpm
+        uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: "true"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: eslint-cache
+        with:
+          path: .git/hosted-eslint-cache
+          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
+      - name: Populate ESLint cache
+        run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.eslint-cache.outputs.cache-hit != 'true'
+        with:
+          path: .git/hosted-eslint-cache
+          key: ${{ steps.eslint-cache.outputs.cache-primary-key }}
+      - name: Build service cache outputs
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          force-build: "true"
+      - name: Save service build cache
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: save-build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - uses: ./.github/actions/ci-chromium
+        with:
+          seed: "true"
+
+  weekly-seed-zammad-cache:
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' &&
+      ((github.event_name == 'schedule' && github.event.schedule == '43 3 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.job == 'cache-seed' || inputs.job == 'all')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore pinned infrastructure tools
+        id: infra-tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &infra-tool-path .wasalx-infra-tool-cache
+          key: infra-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/validate-infra.sh', 'scripts/release/fetch-verified-asset.sh') }}
+      - name: Prepare pinned infrastructure tools
+        run: bash scripts/validate-infra.sh --prepare-tools-only
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.infra-tool-cache.outputs.cache-hit != 'true'
+        with:
+          path: *infra-tool-path
+          key: ${{ steps.infra-tool-cache.outputs.cache-primary-key }}
+      - uses: ./.github/actions/ci-buildx
+        with:
+          seed: "true"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: "true"
+      - name: Fetch the pinned add-on
+        run: pnpm run zammad:fetch
+      - uses: ./.github/actions/zammad-compat-image
+        with:
+          seed: "true"
