@@ -17,7 +17,6 @@ import { parse } from "yaml";
 import { zammadBuildConfig } from "../scripts/zammad-compat-image.mjs";
 import {
   assertWorkflowCacheContracts,
-  cacheRestore,
   cacheSave,
   cacheScenarios,
   conditionResult,
@@ -45,28 +44,7 @@ test("a workspace reinstall after checkout supplies subsequent seed readers", as
     uses: steps[install].uses,
     id: "reinstall",
   });
-  const comparison =
-    workflows["typescript-comparison.yml"].jobs["typescript-comparison"].steps;
-  comparison.splice(
-    comparison.findIndex(cacheRestore),
-    0,
-    {
-      if: "github.event_name == 'push'",
-      run: 'echo "PNPM_STORE_PATH=elsewhere" >> "$GITHUB_ENV"',
-    },
-    { run: 'echo "UNRELATED=ok" >> "$GITHUB_ENV"' },
-  );
   assertWorkflowCacheContracts(workflows, actions, scripts, configs);
-});
-
-test("a repository-relative pnpm store differs across checkout locations", async () => {
-  const [workflows, actions, scripts, configs] =
-    await readCacheContractInputs();
-  configs["pnpm-workspace.yaml"] += "\nstoreDir: .pnpm-store\n";
-  assert.throws(
-    () => assertWorkflowCacheContracts(workflows, actions, scripts, configs),
-    /typescript-comparison.*main writer.*cache path/u,
-  );
 });
 
 test("a conditional cache lookup does not supply files on a reader miss", async () => {
@@ -475,14 +453,12 @@ test("cache seeds run in their own workflow, outside ci.yml and every release an
   assert.deepEqual(Object.keys(seedWorkflow.jobs), seedJobs);
   assert.deepEqual(seedWorkflow.on, {
     push: { branches: ["main"] },
-    schedule: [{ cron: "43 */6 * * *" }],
+    schedule: [{ cron: "43 3 * * 0" }],
     workflow_dispatch: null,
   });
   assert.deepEqual(
-    ci.on.schedule
-      .map(({ cron }) => cron)
-      .filter((cron) => cron === "43 */6 * * *"),
-    ["43 */6 * * *"],
+    ci.on.schedule.map(({ cron }) => cron),
+    ["43 23 * * *"],
   );
   assert.notEqual(seedWorkflow.name, ci.name);
   // A failed or cut-off seed must turn its own run red.
@@ -537,9 +513,6 @@ test("cache seeds run in their own workflow, outside ci.yml and every release an
 
 test("CI restores pnpm caches and builds cleanly in the merge queue", async (t) => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const { jobs: comparison } = parse(
-    await read(".github/workflows/typescript-comparison.yml"),
-  );
   const actionPath = "./.github/actions/ci-pnpm";
   const action = parse(await read(".github/actions/ci-pnpm/action.yml"));
 
@@ -571,10 +544,7 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async (t) 
       ")",
   );
   const store = action.runs.steps.find((step) => step.id === "store");
-  const comparisonStore = comparison["typescript-comparison"].steps.find(
-    (step) => step.with?.path === "${{ env.PNPM_STORE_PATH }}",
-  );
-  for (const step of [modules, store, comparisonStore]) {
+  for (const step of [modules, store]) {
     assert.match(step.uses, /^actions\/cache\/restore@/u);
     assert.equal(
       step.env?.SEGMENT_DOWNLOAD_TIMEOUT_MINS,
@@ -598,7 +568,10 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async (t) 
   const proof = jobs.checks.steps.find(
     (step) => step.name === "Verify the offline pnpm workspace cache",
   );
-  assert.equal(proof.if, "matrix.mode == 'lint'");
+  assert.equal(
+    proof.if,
+    "matrix.mode == 'lint' && steps.self-gate.outputs.pnpm_offline != 'false'",
+  );
   assert.equal(proof.run, "bash tests/ci-pnpm-offline.test.sh");
   assert.deepEqual(proof.env, {
     PNPM_CACHE_DIR: cacheDir,

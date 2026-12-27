@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -29,12 +30,14 @@ import {
   fullDispatch,
   fullSuiteCondition,
   fullSuiteEvents,
+  mapWithConcurrency,
   matrixRows,
   positiveSafeInteger,
   read,
   repository,
   runsFile,
   runWorkflowScript,
+  runWorkflowScriptAsync,
   words,
   zammadBrowserSpec,
 } from "./hosted-ci-support.mjs";
@@ -45,7 +48,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   const job = jobs["nightly-install"];
   assert.equal(job["continue-on-error"], undefined);
   assert.deepEqual(on, {
-    schedule: [2, 8, 14, 20].map((hour) => ({ cron: `17 ${hour} * * *` })),
+    schedule: [{ cron: "17 2 * * *" }],
     workflow_dispatch: {
       inputs: {
         commit: {
@@ -54,8 +57,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
           required: false,
         },
         full_nightly: {
-          description:
-            "Run the full nightly suite, including Zammad compatibility",
+          description: "Run the full nightly suite, including Docker smoke",
           type: "boolean",
           default: false,
         },
@@ -63,17 +65,15 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
     },
     push: { tags: ["v*-rc.*"] },
   });
+  assert.equal(jobs["nightly-guard"]["runs-on"], "ubuntu-slim");
   assert.deepEqual(jobs["nightly-guard"].permissions, { actions: "read" });
   assert.deepEqual(jobs["nightly-guard"].concurrency, {
     group: "nightly-install-admission",
     queue: "max",
   });
   assert.equal(jobs["frozen-disk-qemu"], undefined);
-  for (const name of [
-    "nightly-install",
-    "zammad-compatibility",
-    "docker-smoke",
-  ]) {
+  assert.equal(jobs["zammad-compatibility"], undefined);
+  for (const name of ["nightly-install", "docker-smoke"]) {
     assert.equal(jobs[name].needs, "nightly-guard", name);
     assert.match(
       jobs[name].if,
@@ -81,12 +81,11 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
       name,
     );
   }
+  const smokeRuntime = jobs["docker-smoke"];
   assert.match(
-    jobs["zammad-compatibility"].if,
+    smokeRuntime.if,
     /github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.full_nightly\)/u,
   );
-  const smokeRuntime = jobs["docker-smoke"];
-  assert.equal(smokeRuntime.if, jobs["zammad-compatibility"].if);
   const runtimeStep = smokeRuntime.steps.find((step) =>
     runsFile(step.run ?? "", "scripts/test-docker-stack.sh"),
   );
@@ -141,16 +140,13 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   }
 });
 
-test("the latest ended installer decides whether to skip the nightly", async (t) => {
+test("the latest ended installer decides whether to skip the nightly", async () => {
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const {
     run: script,
     env: { NIGHTLY_WINDOW_HOURS },
   } = jobs["nightly-guard"].steps.find((step) => step.id === "recent");
   const directory = await mkdtemp(join(tmpdir(), "nightly-guard-"));
-  const output = join(directory, "output").replaceAll("\\", "/");
-  const calls = join(directory, "calls").replaceAll("\\", "/");
-  const summary = join(directory, "summary").replaceAll("\\", "/");
   const schedule = {
     id: 1,
     event: "schedule",
@@ -217,15 +213,7 @@ timeout() {
 }
 `;
   try {
-    for (const [
-      name,
-      runs,
-      runJobs,
-      skip,
-      requests,
-      warn = false,
-      options = {},
-    ] of [
+    const nightlyGuardCases = [
       [
         "old and current runs outside the decision",
         [
@@ -492,11 +480,31 @@ timeout() {
         3,
         true,
       ],
-    ]) {
-      await t.test(name, async () => {
-        await writeFile(output, "");
-        await writeFile(calls, "");
-        await writeFile(summary, "");
+    ];
+    await mapWithConcurrency(
+      nightlyGuardCases,
+      8,
+      async (
+        [name, runs, runJobs, skip, requests, warn = false, options = {}],
+        index,
+      ) => {
+        const caseOutput = join(directory, `output-${index}`).replaceAll(
+          "\\",
+          "/",
+        );
+        const caseCalls = join(directory, `calls-${index}`).replaceAll(
+          "\\",
+          "/",
+        );
+        const caseSummary = join(directory, `summary-${index}`).replaceAll(
+          "\\",
+          "/",
+        );
+        await Promise.all([
+          writeFile(caseOutput, ""),
+          writeFile(caseCalls, ""),
+          writeFile(caseSummary, ""),
+        ]);
         const runPages =
           options.runPages ?? (runs && pages("workflow_runs", runs));
         const responses = { [runsPath]: runPages, [boundedRunsPath]: runPages };
@@ -504,17 +512,17 @@ timeout() {
           responses[api + "runs/" + id + "/jobs?filter=all&per_page=100"] =
             results && pages("jobs", results);
         }
-        const result = runWorkflowScript(
+        const result = await runWorkflowScriptAsync(
           fixture + script,
           {
             NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000),
             GITHUB_REPOSITORY: "example/repo",
             GITHUB_RUN_ID: "2",
             GITHUB_RUN_ATTEMPT: String(options.attempt ?? 1),
-            GITHUB_OUTPUT: output,
-            CALLS: calls,
+            GITHUB_OUTPUT: caseOutput,
+            CALLS: caseCalls,
             NIGHTLY_WINDOW_HOURS,
-            GITHUB_STEP_SUMMARY: summary,
+            GITHUB_STEP_SUMMARY: caseSummary,
             GITHUB_SERVER_URL: "https://github.com",
             RESPONSES: JSON.stringify(responses),
           },
@@ -522,11 +530,11 @@ timeout() {
         );
         assert.equal(result.status, 0, name + " — " + result.stderr);
         assert.equal(
-          (await readFile(output, "utf8")).trim(),
+          (await readFile(caseOutput, "utf8")).trim(),
           skip ? "skip=true" : "",
           name,
         );
-        const runSummary = await readFile(summary, "utf8");
+        const runSummary = await readFile(caseSummary, "utf8");
         if (skip) {
           assert.match(
             runSummary,
@@ -544,18 +552,18 @@ timeout() {
         }
         assert.equal(result.stdout.includes("::notice::"), Boolean(skip), name);
         assert.equal(result.stdout.includes("::warning::"), warn, name);
-        const requestLog = (await readFile(calls, "utf8")).trim();
+        const requestLog = (await readFile(caseCalls, "utf8")).trim();
         const requested = requestLog ? requestLog.split("\n") : [];
         assert.equal(requested.length, requests, name);
         if (options.bounded) assert.equal(requested[0], boundedRunsPath, name);
-      });
-    }
+      },
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
 
-test("the nightly guard leaves a trigger within 25 hours before scheduler delay", async () => {
+test("the nightly guard leaves consecutive daily triggers unskipped", async () => {
   const { on, jobs } = parse(
     await read(".github/workflows/nightly-install.yml"),
   );
@@ -572,8 +580,12 @@ test("the nightly guard leaves a trigger within 25 hours before scheduler delay"
   const longestInterval = Math.max(
     ...slots.map((slot, index) => nextSlots[index] - slot),
   );
-  // A trigger at the exact cutoff skips, so the next nominal trigger is the worst case.
-  assert(Number(env.NIGHTLY_WINDOW_HOURS) * 60 + longestInterval <= 25 * 60);
+  // Leave at least 5 hours between the dedup window and the daily interval for run time and scheduler jitter.
+  assert(
+    Number(env.NIGHTLY_WINDOW_HOURS) * 60 +
+      jobs["nightly-install"]["timeout-minutes"] <
+      longestInterval,
+  );
 });
 
 test("nightly registry probe reports blocked only for a TCP rejection", async () => {
@@ -1429,51 +1441,47 @@ gh() {
       reason: "No green main CI push run for the commit",
     },
   ];
-  const bash =
-    process.platform === "win32"
-      ? ["C:", "Program Files", "Git", "bin", "bash.exe"].join("/")
-      : "bash";
-  for (const {
-    ready,
-    selected,
-    incomplete = "",
-    expired = "",
-    noJob = "",
-    lookupError = "",
-    invalid = false,
-    event,
-    clock = now,
-    input = "",
-    lookups,
-    status = selected ? 0 : 1,
-    reason,
-    summary = "",
-  } of cases) {
-    const head = event === "workflow_dispatch" ? dispatchHead : base;
-    const tagPush = event === "push";
-    git("checkout", "--quiet", "--detach", head);
-    await rm(join(directory, "wasalx-nightly"), {
-      recursive: true,
-      force: true,
-    });
-    await writeFile(join(directory, "lookups"), "");
-    await writeFile(join(directory, "publication-output"), "");
-    await writeFile(join(directory, "publication-summary"), "");
-    const result = spawnSync(
-      bash,
-      [
-        "--noprofile",
-        "--norc",
-        "-euo",
-        "pipefail",
-        "-c",
-        ghFixture + publication.run,
-      ],
+  const workerRoot = await mkdtemp(join(tmpdir(), "nightly-pub-workers-"));
+  t.after(() => rm(workerRoot, { recursive: true, force: true }));
+  await mapWithConcurrency(
+    cases,
+    8,
+    async (
       {
-        ...options,
-        timeout: 10_000,
-        env: {
-          ...process.env,
+        ready,
+        selected,
+        incomplete = "",
+        expired = "",
+        noJob = "",
+        lookupError = "",
+        invalid = false,
+        event,
+        clock = now,
+        input = "",
+        lookups,
+        status = selected ? 0 : 1,
+        reason,
+        summary = "",
+      },
+      index,
+    ) => {
+      const caseDir = join(workerRoot, `case-${index}`);
+      await cp(directory, caseDir, { recursive: true });
+      const head = event === "workflow_dispatch" ? dispatchHead : base;
+      const tagPush = event === "push";
+      execFileSync("git", ["checkout", "--quiet", "--detach", head], {
+        cwd: caseDir,
+        encoding: "utf8",
+        windowsHide: true,
+      });
+      await Promise.all([
+        writeFile(join(caseDir, "lookups"), ""),
+        writeFile(join(caseDir, "publication-output"), ""),
+        writeFile(join(caseDir, "publication-summary"), ""),
+      ]);
+      const result = await runWorkflowScriptAsync(
+        "set -u\n" + ghFixture + publication.run,
+        {
           GITHUB_REPOSITORY: "fixture/nightly",
           BASE: base,
           SIDE: side,
@@ -1496,57 +1504,63 @@ gh() {
           GITHUB_STEP_SUMMARY: "publication-summary",
           RUNNER_TEMP: ".",
         },
-      },
-    );
-    assert.ifError(result.error);
-    assert.equal(
-      result.status,
-      status,
-      `${event}\n${result.stdout}${result.stderr}`,
-    );
-    assert.equal(git("rev-parse", "HEAD"), selected ?? head);
-    assert.equal(
-      (await readFile(join(directory, "publication-output"), "utf8")).trim(),
-      selected ? `commit=${selected}` : "",
-    );
-    if (reason)
-      assert.ok(
-        (result.stdout + result.stderr).includes(reason),
-        result.stderr,
+        caseDir,
       );
-    assert.equal(
-      (await readFile(join(directory, "publication-summary"), "utf8")).trim(),
-      summary,
-    );
-    if (summary.startsWith("BLOCKED"))
-      assert.ok(result.stderr.includes(`::error::${summary}`), result.stderr);
-    if (selected) {
-      const manifest = join(
-        directory,
-        "wasalx-nightly",
-        "images-manifest.json",
-      );
+      assert.ifError(result.error);
       assert.equal(
-        JSON.parse(await readFile(manifest, "utf8")).commit,
-        selected,
+        result.status,
+        status,
+        `${event}\n${result.stdout}${result.stderr}`,
       );
+      const actualHead = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: caseDir,
+        encoding: "utf8",
+        windowsHide: true,
+      }).trim();
+      assert.equal(actualHead, selected ?? head);
       assert.equal(
-        (
-          await readFile(
-            join(directory, "wasalx-nightly", "images-manifest-attempt.json"),
-            "utf8",
-          )
-        ).trim(),
-        "101",
+        (await readFile(join(caseDir, "publication-output"), "utf8")).trim(),
+        selected ? `commit=${selected}` : "",
       );
-    }
-    assert.deepEqual(
-      (await readFile(join(directory, "lookups"), "utf8"))
-        .trim()
-        .split(/\r?\n/u),
-      lookups,
-    );
-  }
+      if (reason)
+        assert.ok(
+          (result.stdout + result.stderr).includes(reason),
+          result.stderr,
+        );
+      assert.equal(
+        (await readFile(join(caseDir, "publication-summary"), "utf8")).trim(),
+        summary,
+      );
+      if (summary.startsWith("BLOCKED"))
+        assert.ok(result.stderr.includes(`::error::${summary}`), result.stderr);
+      if (selected) {
+        const manifest = join(
+          caseDir,
+          "wasalx-nightly",
+          "images-manifest.json",
+        );
+        assert.equal(
+          JSON.parse(await readFile(manifest, "utf8")).commit,
+          selected,
+        );
+        assert.equal(
+          (
+            await readFile(
+              join(caseDir, "wasalx-nightly", "images-manifest-attempt.json"),
+              "utf8",
+            )
+          ).trim(),
+          "101",
+        );
+      }
+      assert.deepEqual(
+        (await readFile(join(caseDir, "lookups"), "utf8"))
+          .trim()
+          .split(/\r?\n/u),
+        lookups,
+      );
+    },
+  );
 });
 
 test("the mailbox mirror and local TLS fixture use the same upstream Node pin", async () => {
@@ -2322,7 +2336,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
     group: "release-${{ github.sha }}",
     "cancel-in-progress": false,
   });
-  assert.equal(branch.publish.strategy["max-parallel"], 8);
+  assert.equal(branch.publish.strategy["max-parallel"], 21);
   assert.equal(branch.manifest.needs, "publish");
   assert.equal(branch.manifest.concurrency, undefined);
   assert.equal(branch.aliases, undefined);
@@ -2444,8 +2458,6 @@ test("main publication requires a successful queue or merged PR gate bound to th
   const script = jobs.queue.steps.find((step) => step.id === "source").run;
   const directory = await mkdtemp(join(tmpdir(), "ci-main-publication-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const summary = join(directory, "summary.md").replaceAll("\\", "/");
-  const callLog = join(directory, "calls").replaceAll("\\", "/");
   const sha = "a".repeat(40);
   const head = "b".repeat(40);
   const repo = "WasalX/wasalx-platform";
@@ -2546,7 +2558,14 @@ gh() {
     JSON.stringify({ total_count: count, workflow_runs: runs });
   const jobPages = (pages, count = pages.flat().length) =>
     JSON.stringify(pages.map((jobs) => ({ total_count: count, jobs })));
+  let admissionIndex = 0;
   async function runAdmission(overrides, failureEnv = {}) {
+    const id = admissionIndex++;
+    const caseSummary = join(directory, `summary-${id}.md`).replaceAll(
+      "\\",
+      "/",
+    );
+    const caseCallLog = join(directory, `calls-${id}`).replaceAll("\\", "/");
     const {
       queueRuns = [],
       queueJobs = [[gate]],
@@ -2561,21 +2580,20 @@ gh() {
       ref = "refs/heads/main",
       event = "push",
     } = overrides;
-    await writeFile(summary, "");
-    await writeFile(callLog, "");
-    const result = runWorkflowScript(mock + script, {
+    await Promise.all([writeFile(caseSummary, ""), writeFile(caseCallLog, "")]);
+    const result = await runWorkflowScriptAsync(mock + script, {
       GITHUB_SHA: sha,
       GITHUB_REPOSITORY: repository,
       GITHUB_REF: ref,
       GITHUB_EVENT_NAME: event,
-      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_STEP_SUMMARY: caseSummary,
       PR_HEAD: head,
       QUEUE_RUNS: runList(queueRuns, queueRunCount),
       QUEUE_JOBS: jobPages(queueJobs, queueJobCount),
       PR_PAGES: prs === null ? "" : JSON.stringify(prs),
       PR_RUNS: runList(prRuns, prRunCount),
       PR_JOBS: jobPages(prJobs, prJobCount),
-      CALL_LOG: callLog,
+      CALL_LOG: caseCallLog,
       TIMED: "",
       FAILURE_ENDPOINT: "",
       FAKE_BACKOFF_OVERRUN: "0",
@@ -2584,14 +2602,14 @@ gh() {
     assert.ifError(result.error);
     return {
       ...result,
-      writtenSummary: await readFile(summary, "utf8"),
-      calls: (await readFile(callLog, "utf8"))
+      writtenSummary: await readFile(caseSummary, "utf8"),
+      calls: (await readFile(caseCallLog, "utf8"))
         .trim()
         .split("\n")
         .filter(Boolean),
     };
   }
-  for (const [label, overrides, expected = ""] of [
+  const admissionCases = [
     [
       "queue qualifies without a PR lookup",
       { queueRuns: [queueRun], prs: null },
@@ -2820,19 +2838,24 @@ gh() {
     ],
     ["non-main push", { ...successfulPr, ref: "refs/heads/dev" }],
     ["non-push event", { ...successfulPr, event: "workflow_dispatch" }],
-  ]) {
-    const result = await runAdmission(overrides);
-    assert.equal(
-      result.status === 0,
-      expected !== "",
-      `${label}: ${result.stderr}`,
-    );
-    if (overrides.noPrLookup)
-      assert(!result.calls.includes("associated-prs"), label);
-    if (overrides.invalidPr)
-      assert.match(result.stderr, /Invalid merged main PR metadata/u, label);
-    assert.equal(result.writtenSummary, expected, label);
-  }
+  ];
+  await mapWithConcurrency(
+    admissionCases,
+    8,
+    async ([label, overrides, expected = ""]) => {
+      const result = await runAdmission(overrides);
+      assert.equal(
+        result.status === 0,
+        expected !== "",
+        `${label}: ${result.stderr}`,
+      );
+      if (overrides.noPrLookup)
+        assert(!result.calls.includes("associated-prs"), label);
+      if (overrides.invalidPr)
+        assert.match(result.stderr, /Invalid merged main PR metadata/u, label);
+      assert.equal(result.writtenSummary, expected, label);
+    },
+  );
 
   const serverError = "gh: Server Error (HTTP 502)";
   const transportError =
@@ -2844,39 +2867,41 @@ gh() {
     "queue-runs",
     ...backoffs.flatMap((delay) => [`sleep ${delay}`, "queue-runs"]),
   ];
-  for (const [endpoint, diagnostic, overrides, path, expected] of [
+  const transientCases = [
     ["queue-runs", serverError, queueWithPr, queuePath, queuePassed],
     ["queue-jobs", serverError, queueWithPr, queuePath, queuePassed],
     ["associated-prs", serverError, successfulPr, prPath, prPassed],
     ["pr-runs", transportError, successfulPr, prPath, prPassed],
     ["pr-jobs", serverError, successfulPr, prPath, prPassed],
-  ]) {
-    await t.test(`recovers from a transient error on ${endpoint}`, async () => {
-      const result = await runAdmission(overrides, {
-        FAILURE_ENDPOINT: endpoint,
-        FAILURE_STATUS: "1",
-        FAILURE_COUNT: "1",
-        FAILURE_DIAGNOSTIC: diagnostic,
-        FAILURE_BODY: "synthetic failed response body",
-      });
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.writtenSummary, expected);
-      assert.deepEqual(
-        result.calls,
-        path.flatMap((call) =>
-          call === endpoint ? [call, "sleep 2", call] : [call],
-        ),
-      );
-      assert.doesNotMatch(
-        result.stdout + result.stderr,
-        /synthetic failed response body|Server Error|api\.github\.com/u,
-      );
-    });
-  }
+  ];
+  await Promise.all(
+    transientCases.map(
+      async ([endpoint, diagnostic, overrides, path, expected]) => {
+        const result = await runAdmission(overrides, {
+          FAILURE_ENDPOINT: endpoint,
+          FAILURE_STATUS: "1",
+          FAILURE_COUNT: "1",
+          FAILURE_DIAGNOSTIC: diagnostic,
+          FAILURE_BODY: "synthetic failed response body",
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.writtenSummary, expected);
+        assert.deepEqual(
+          result.calls,
+          path.flatMap((call) =>
+            call === endpoint ? [call, "sleep 2", call] : [call],
+          ),
+        );
+        assert.doesNotMatch(
+          result.stdout + result.stderr,
+          /synthetic failed response body|Server Error|api\.github\.com/u,
+        );
+      },
+    ),
+  );
 
-  await t.test(
-    "recovers on the fifth attempt after four HTTP 502 responses",
-    async () => {
+  await Promise.all([
+    (async () => {
       const result = await runAdmission(queueWithPr, {
         FAILURE_ENDPOINT: "queue-runs",
         FAILURE_STATUS: "1",
@@ -2893,12 +2918,8 @@ gh() {
         result.stderr,
         /GitHub API attempt 4\/5 failed \(HTTP 502\)/u,
       );
-    },
-  );
-
-  await t.test(
-    "stops before a retry that cannot fit the delay, timeout and kill grace",
-    async () => {
+    })(),
+    (async () => {
       const result = await runAdmission(queueWithPr, {
         FAILURE_ENDPOINT: "queue-runs",
         FAILURE_STATUS: "124",
@@ -2915,25 +2936,22 @@ gh() {
         result.stderr,
         /GitHub API read stopped before the admission deadline/u,
       );
-    },
-  );
-
-  for (const [label, status, diagnostic, backoffs, body] of [
-    ["five consecutive HTTP 502 responses", "1", serverError, retryBackoffs],
-    ["exhausted timeouts", "124", "", retryBackoffs],
-    [
-      "HTTP 403 even with a transport diagnostic",
-      "1",
-      `gh: Forbidden (HTTP 403)\n${transportError}`,
-      [],
-    ],
-    ["HTTP 404", "1", "gh: Not Found (HTTP 404)", []],
-    ["HTTP 302", "1", "gh: Found (HTTP 302)", []],
-    ["unknown CLI error", "1", "gh: invalid option", []],
-    ["invalid JSON", "0", "", [], "{invalid"],
-    ["incomplete JSON evidence", "0", "", [], runList([], 1)],
-  ]) {
-    await t.test(`fails closed on ${label}`, async () => {
+    })(),
+    ...[
+      ["five consecutive HTTP 502 responses", "1", serverError, retryBackoffs],
+      ["exhausted timeouts", "124", "", retryBackoffs],
+      [
+        "HTTP 403 even with a transport diagnostic",
+        "1",
+        `gh: Forbidden (HTTP 403)\n${transportError}`,
+        [],
+      ],
+      ["HTTP 404", "1", "gh: Not Found (HTTP 404)", []],
+      ["HTTP 302", "1", "gh: Found (HTTP 302)", []],
+      ["unknown CLI error", "1", "gh: invalid option", []],
+      ["invalid JSON", "0", "", [], "{invalid"],
+      ["incomplete JSON evidence", "0", "", [], runList([], 1)],
+    ].map(async ([label, status, diagnostic, backoffs, body]) => {
       const result = await runAdmission(queueWithPr, {
         FAILURE_ENDPOINT: "queue-runs",
         FAILURE_STATUS: status,
@@ -2941,11 +2959,11 @@ gh() {
         FAILURE_DIAGNOSTIC: diagnostic,
         FAILURE_BODY: body ?? "",
       });
-      assert.notEqual(result.status, 0);
-      assert.equal(result.writtenSummary, "");
-      assert.deepEqual(result.calls, queueRetryCalls(backoffs));
-    });
-  }
+      assert.notEqual(result.status, 0, label);
+      assert.equal(result.writtenSummary, "", label);
+      assert.deepEqual(result.calls, queueRetryCalls(backoffs), label);
+    }),
+  ]);
 });
 
 test("main alias updates report independently and use the exact successful CI attempt's manifest", async (t) => {
@@ -3180,7 +3198,7 @@ test("Zammad sidebar harness guard rejects skip and error-suppression directives
   );
 });
 
-test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async (t) => {
+test("Zammad compatibility gates daily CI without duplicating nightly-install", async (t) => {
   const workflow = ".github/workflows/zammad-compatibility.yml";
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const nightly = parse(await read(".github/workflows/nightly-install.yml"));
@@ -3191,11 +3209,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert.equal(job.uses, `./${workflow}`);
   assert(jobs["ci-gate"].needs.includes("zammad-compatibility"));
   assert(nightly.on.schedule.length > 0);
-  assert.equal(nightly.jobs["zammad-compatibility"].uses, job.uses);
-  assert.match(
-    nightly.jobs["zammad-compatibility"].if,
-    /github\.event_name == 'schedule'/u,
-  );
+  assert.equal(nightly.jobs["zammad-compatibility"], undefined);
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
   const {
@@ -3412,44 +3426,6 @@ pnpm() {
     typecheck,
     /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u,
   );
-});
-
-test("advisory Zammad browser evidence uses verified selection and the measured compatibility leg", async () => {
-  const { on, jobs } = parse(
-    await read(".github/workflows/zammad-browser-evidence.yml"),
-  );
-  const { jobs: tierOne } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(on, {
-    pull_request: { types: ["opened", "synchronize", "reopened", "closed"] },
-  });
-  const select = jobs["select-zammad-browser"];
-  assert.equal(select.if, "github.event.action != 'closed'");
-  assert.deepEqual(select.steps[0].with, {
-    "fetch-depth": 2,
-    "persist-credentials": false,
-  });
-  assert.deepEqual(select.steps[1], {
-    id: "selection",
-    env: { BASE: "HEAD^1" },
-    run: "node scripts/ci-selection.mjs",
-  });
-  assert.equal(
-    select.outputs.needed,
-    "${{ steps.selection.outputs.full == 'false' && steps.selection.outputs.zammad == 'false' && 'false' || 'true' }}",
-  );
-  const browser = jobs["zammad-browser"];
-  assert.equal(browser.needs, "select-zammad-browser");
-  assert.equal(
-    browser.if,
-    "${{ !cancelled() && github.event.action != 'closed' && needs.select-zammad-browser.outputs.needed != 'false' }}",
-  );
-  assert.equal(browser.uses, tierOne["zammad-compatibility"].uses);
-  assert.deepEqual(
-    browser.permissions,
-    tierOne["zammad-compatibility"].permissions,
-  );
-  assert.deepEqual(browser.with, { "browser-only": true });
-  assert(!Object.hasOwn(tierOne, "zammad-browser"));
 });
 
 test("Zammad browser compatibility prepares Chromium without Ubuntu package downloads", async (t) => {
