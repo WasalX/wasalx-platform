@@ -1120,6 +1120,35 @@ const botConversations: Array<Record<string, unknown>> = [
       },
     ],
   },
+  {
+    id: "85000000-0000-4000-8000-000000000003",
+    flow_version_id: "82000000-0000-4000-8000-000000000001",
+    state: "HUMAN",
+    current_node_id: "handoff",
+    step_count: 3,
+    fencing_token: 6,
+    zammad_ticket_number: "10423",
+    last_activity_at: ago(14),
+    resolved_at: null,
+    connection_name: "Operations line",
+    flow_name: "Customer care",
+    version: 1,
+    handoff_state: "SUCCEEDED",
+    handoff_attempts: 1,
+    handoff_safe_error: null,
+    action_node_id: null,
+    action_state: null,
+    action_safe_error: null,
+    timeline: [
+      {
+        kind: "HANDOFF_COMPLETED",
+        from: "handoff",
+        to: "handoff",
+        metadata: { zammad_ticket: true },
+        at: ago(14),
+      },
+    ],
+  },
 ];
 const clientRoutingVersions: Array<Record<string, unknown>> = [
   {

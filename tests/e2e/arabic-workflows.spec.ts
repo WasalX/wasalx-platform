@@ -9,6 +9,7 @@ import {
   open,
   role,
 } from "./arabic-spec.fixture";
+import { registerBotConversationCommandJourneys } from "./bot-conversation-commands.fixture";
 import { botEditor } from "./bot-editor.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { registerSliceFourRegressionJourneys } from "./slice-four-regressions.fixture";
@@ -124,7 +125,7 @@ test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({
   );
   await history
     .getByRole("button", {
-      name: arabicMessages["bot.conversations.closeExecution"],
+      name: arabicMessages["bot.tabs.conversations"],
     })
     .click();
   await expect(historyButton).toBeFocused();
@@ -167,3 +168,4 @@ registerWorkflowOutputJourneys("ar", role, open, expectBackendError);
 registerSliceFourJourneys("ar", role, open, expectBackendError);
 registerSliceFourRegressionJourneys("ar", role, open);
 registerSliceFourTabletJourneys("ar", role, open, expectBackendError);
+registerBotConversationCommandJourneys("ar", role, expectBackendError);

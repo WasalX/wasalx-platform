@@ -187,7 +187,6 @@ export const arabicAutomationMessages = {
     "تعذر تسليم المحادثة إلى شخص. تحقق من أن نظام الدعم يعمل، ثم حاول مجددًا.",
   "bot.conversations.retryHandoff": "إعادة محاولة التسليم",
   "bot.conversations.viewExecution": "فتح المحادثة",
-  "bot.conversations.closeExecution": "العودة إلى المحادثات",
   "bot.conversations.close": "إغلاق",
   "bot.conversations.loadingExecution": "جارٍ تحميل ما حدث",
   "bot.conversations.executionFailed": "تعذر تحميل ما حدث. حاول مجددًا.",

@@ -484,6 +484,7 @@ test("CodeQL covers main pushes and Tier 3 within its measured budget", async ()
   for (const job of [tier3Codeql, pushCodeql]) {
     assert.deepEqual(job.strategy.matrix.language, expectedLanguages);
     assert.equal(job["timeout-minutes"], expectedTimeout);
+    assert.equal(job.env.CODEQL_OVERLAY_DATABASE_MODE, "none");
   }
 });
 

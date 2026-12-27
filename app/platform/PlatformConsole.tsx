@@ -677,9 +677,9 @@ function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { op
   }, [open]);
   const clock = { hour: "2-digit", minute: "2-digit" } as const;
   return <div className={styles.account} ref={root}>
-    <button ref={trigger} type="button" className={styles.accountButton} aria-label={t("operator.account.open")} aria-expanded={open} aria-controls="platform-account" onClick={() => setOpen((current) => !current)}>
+    <button ref={trigger} type="button" className={styles.accountButton} aria-expanded={open} aria-controls="platform-account" onClick={() => setOpen((current) => !current)}>
       <span className={styles.avatar} aria-hidden="true">{formatInitials(operator.displayName, locale) || "OP"}</span>
-      <bdi className={styles.accountName}>{operator.displayName}</bdi>
+      <bdi className={styles.accountName}>{operator.displayName}</bdi> <span className="sr-only">{t("operator.account.open")}</span>
     </button>
     <div className={styles.operatorCard} id="platform-account" hidden={!open}>
       <b dir="auto">{operator.displayName}</b>

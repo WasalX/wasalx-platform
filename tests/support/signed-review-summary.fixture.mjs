@@ -8,13 +8,18 @@ import { withFixtureTenant } from "../meta-routing-fixture.mjs";
 
 const seeded = 101;
 
-// The bell names every problem that Home lists, also when three or fewer fit without "See all".
+// The Home link names every problem that Home lists, also when three or fewer fit without "See all".
+// The bell counts stored alerts, which the control API raises on its own schedule.
 export async function readOverviewAttention(page) {
   await waitForTenantView(page, "overview");
   const text = await page
-    .locator('[data-application-ready="true"] .notification-center > button')
+    .locator(
+      '[data-application-ready="true"] #primary-navigation a[href="/app?view=overview"]',
+    )
     .getAttribute("aria-label");
-  const count = Number(/^[\d,]+/u.exec(text ?? "")?.[0].replaceAll(",", ""));
+  // The link has a label of its own only while something needs attention.
+  if (text === null) return 0;
+  const count = Number(/\d[\d,]*/u.exec(text)?.[0].replaceAll(",", ""));
   assert.ok(Number.isSafeInteger(count), `unexpected count: ${text}`);
   return count;
 }
