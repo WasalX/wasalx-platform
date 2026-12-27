@@ -4,12 +4,14 @@ import {
   chooseBotVersion,
   closeBot,
   openBot,
+  serveRetiredBotVersion,
 } from "./bot-navigation.fixture";
 import {
   pressWhenReady,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
+import { registerBotConversationCommandJourneys } from "./bot-conversation-commands.fixture";
 import { botEditor } from "./bot-editor.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { ticketEventWorkflowJourney } from "./ticket-event-workflows.fixture";
@@ -211,36 +213,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     expect(route.request().method()).toBe("GET");
     await route.fulfill({ json: { bindings: [], groups: [], members: [] } });
   });
-  // The conversation of case #10422 runs a bot version outside the catalog.
-  await page.route(
-    "**/api/bot-flows/82000000-0000-4000-8000-000000000099",
-    async (route) => {
-      expect(route.request().method()).toBe("GET");
-      await route.fulfill({
-        json: {
-          flow_version_id: "82000000-0000-4000-8000-000000000099",
-          name: "Request status",
-          state: "RETIRED",
-          version: 1,
-          definition: {
-            schemaVersion: 1,
-            startNodeId: "lookup",
-            nodes: [
-              {
-                id: "lookup",
-                type: "action",
-                actionId: "order_lookup",
-                input: {},
-                onSuccess: "handoff",
-                onFailure: "handoff",
-              },
-              { id: "handoff", type: "handoff", priority: "2 normal" },
-            ],
-          },
-        },
-      });
-    },
-  );
+  await serveRetiredBotVersion(page);
   await open(page, "automation");
   const canWrite = ["tenant_owner", "tenant_admin"].includes(role);
 
@@ -1123,3 +1096,4 @@ registerWorkflowOutputJourneys("en", role, open, expectPathFailure);
 registerSliceFourJourneys("en", role, open, expectPathFailure);
 registerSliceFourRegressionJourneys("en", role, open);
 registerSliceFourTabletJourneys("en", role, open, expectPathFailure);
+registerBotConversationCommandJourneys("en", role, expectPathFailure);
