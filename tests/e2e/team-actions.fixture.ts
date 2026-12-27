@@ -23,6 +23,7 @@ import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 import { conversationPage } from "./conversation-page";
 import { captureViewport } from "./viewport-capture";
+import { captureTableAtTablet } from "./tablet-table-capture";
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
 
 const now = "2026-11-28T12:00:00.000Z";
@@ -1162,6 +1163,12 @@ export function registerTeamActionJourneys(
         "team",
         memberName,
       );
+      await captureTableAtTablet(page, testInfo, {
+        name: "team-access-members",
+        theme,
+        locale,
+        region: membersTable,
+      });
       await inviteButton(page).click();
       const invite = page.getByRole("dialog", {
         name: t("tenant.team.invite.title"),

@@ -1230,6 +1230,11 @@ with ZipFile(sys.argv[1]) as archive:
         ),
       ),
     );
+    for (const theme of ["light", "dark"]) {
+      platformPaths.push(
+        `output/playwright/journey-captures/platform-console-narrow-tablet-820-${theme}-${locale}.png`,
+      );
+    }
     assert(!platformPaths.some((path) => allPaths.includes(path)));
     for (const shard of [...viewports, "platform"]) {
       const paths = journeyCapturePaths(locale, shard);
@@ -1295,12 +1300,17 @@ with ZipFile(sys.argv[1]) as archive:
       const screens =
         project === "desktop" ? desktopAdminScreens : adminScreens;
       const paths = project
-        ? ["light", "dark"].flatMap((theme) =>
-            screens.map(
+        ? ["light", "dark"].flatMap((theme) => [
+            ...screens.map(
               (screen) =>
                 `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
             ),
-          )
+            ...(project === "desktop"
+              ? [
+                  `output/playwright/journey-captures/team-access-members-narrow-tablet-820-${theme}-${locale}.png`,
+                ]
+              : []),
+          ])
         : [];
       for (const path of paths) {
         assert(!allPaths.includes(path) && !platformPaths.includes(path));

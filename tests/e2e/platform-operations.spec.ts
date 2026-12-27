@@ -17,6 +17,7 @@ import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
+import { captureTableAtTablet } from "./tablet-table-capture";
 import { frameDateFields } from "./native-date-frame";
 import {
   openPlatformAccount,
@@ -966,6 +967,12 @@ async function verifyStaleSuspension(
     }),
     sidebar,
   );
+  await captureTableAtTablet(page, testInfo, {
+    name: "platform-console",
+    theme,
+    locale,
+    region: main.locator("#tenants").getByRole("table"),
+  });
   await verifyConsolePolish(page);
 
   const tenant: TenantOperation = {

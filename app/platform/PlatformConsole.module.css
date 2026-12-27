@@ -83,7 +83,6 @@
 /* The name opens the workspace; its hit area is the whole row. */
 .opens td button::after { content: ""; position: absolute; inset: 0; }
 .identifier { direction: ltr; unicode-bidi: isolate; }
-.tableScroll td time { white-space: nowrap; }
 .tableScroll td bdi { overflow-wrap: break-word; }
 .tableScroll .numbers { white-space: nowrap; }
 .progress { min-width: 8rem; }
