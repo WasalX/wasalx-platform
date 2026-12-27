@@ -119,6 +119,9 @@ const connectionProcessor = new ConnectionOperationProcessor(
     metaAppId: process.env.META_APP_ID,
     publicWebhookBaseUrl: required("PUBLIC_WEBHOOK_BASE_URL"),
     workerIdentity: process.env.WORKER_IDENTITY,
+    claimLimit: Number(process.env.CONNECTION_OPERATION_CLAIM_LIMIT ?? 5),
+    concurrency: Number(process.env.CONNECTION_OPERATION_CONCURRENCY ?? 5),
+    maxBatches: Number(process.env.CONNECTION_OPERATION_MAX_BATCHES ?? 5),
     allowInsecureWebhookUrl:
       process.env.NODE_ENV !== "production" &&
       process.env.ALLOW_INSECURE_WEBHOOK_URL === "true",
@@ -212,6 +215,8 @@ const durableScheduler = new DurableWorkScheduler(
   {
     intervalMs: Number(process.env.WORK_SCHEDULER_INTERVAL_MS ?? 15_000),
     scanLimit: Number(process.env.WORK_SCHEDULER_SCAN_LIMIT ?? 200),
+    saturatedIntervalMs: Number(process.env.WORK_SCHEDULER_SATURATED_INTERVAL_MS ?? 1_000),
+    jitterRatio: Number(process.env.WORK_SCHEDULER_JITTER_RATIO ?? 0.15),
     onError: (error) => logError("durable-scheduler.tick.failed", error),
   },
 );
