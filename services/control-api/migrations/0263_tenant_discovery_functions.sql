@@ -1,5 +1,42 @@
--- These read the same rows through an index instead of every member, session or event.
--- Results are unchanged, and CREATE OR REPLACE keeps each owner and its grants.
+-- CREATE OR REPLACE keeps each function's owner and its grants.
+
+-- The two pages below were not in waiting order, so workspaces that fail or refill could
+-- hold every place. The longest waiting workspace now comes first.
+CREATE OR REPLACE FUNCTION app.pending_native_membership_tenants()
+ RETURNS SETOF uuid
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT tenant_id FROM native_membership_projections
+   WHERE sync_state='PENDING' GROUP BY tenant_id ORDER BY min(updated_at),tenant_id LIMIT 25
+$function$;
+
+CREATE OR REPLACE FUNCTION app.pending_notification_tenants()
+ RETURNS SETOF uuid
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+AS $function$
+  -- Steps through notification_events_tenant_idx: the first event of each workspace.
+  WITH RECURSIVE queued AS (
+    (SELECT event.tenant_id,event.created_at FROM public.notification_events event
+      ORDER BY event.tenant_id,event.id LIMIT 1)
+    UNION ALL
+    SELECT following.tenant_id,following.created_at FROM queued
+     CROSS JOIN LATERAL (SELECT event.tenant_id,event.created_at FROM public.notification_events event
+       WHERE event.tenant_id>queued.tenant_id ORDER BY event.tenant_id,event.id LIMIT 1) following
+  )
+  SELECT pending.tenant_id FROM (
+    SELECT queued.tenant_id,queued.created_at AS waiting_since FROM queued
+    UNION ALL
+    SELECT old.tenant_id,min(old.raised_at)+interval '90 days' FROM public.notifications old
+     WHERE old.raised_at < now()-interval '90 days' GROUP BY old.tenant_id
+  ) pending GROUP BY pending.tenant_id ORDER BY min(pending.waiting_since),pending.tenant_id LIMIT 100;
+$function$;
+
+-- The rest return the same rows as before, read through an index instead of every
+-- member, session or event.
 CREATE OR REPLACE FUNCTION app.waiting_invitation_teams()
  RETURNS TABLE(tenant_id uuid, invitation_id uuid, attempted_at timestamp with time zone)
  LANGUAGE sql

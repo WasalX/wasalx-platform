@@ -190,6 +190,85 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
     );
     assert.deepEqual(waiting.rows, []);
 
+    // Workspaces served first get new work at once, and one always fails. The rest still get a turn.
+    const assertEveryoneServed = async (discovery, waiting, serve, rounds) => {
+      const unserved = new Set(waiting);
+      await admin.query("SAVEPOINT fairness");
+      for (let round = 0; round < rounds; round += 1) {
+        const page = (await admin.query(`SELECT ${discovery} AS id`)).rows.map(
+          (row) => row.id,
+        );
+        assert.equal(new Set(page).size, page.length);
+        const served = page.filter((tenantId) => tenantId !== waiting[0]);
+        await admin.query(serve, [served]);
+        for (const tenantId of page) unserved.delete(tenantId);
+      }
+      await admin.query("ROLLBACK TO fairness");
+      assert.deepEqual([...unserved], [], `${discovery} passed over tenants`);
+    };
+    const waitingTenants = (
+      await admin.query(
+        `SELECT ${fixture("tenant", "i")} AS id FROM generate_series(1,130) i ORDER BY 1`,
+      )
+    ).rows.map((row) => row.id);
+    await admin.query("DELETE FROM notification_events");
+    await admin.query(
+      "DELETE FROM notifications WHERE raised_at<now()-interval '90 days'",
+    );
+    await admin.query(
+      `INSERT INTO notification_events(tenant_id,action,kind,dedupe_key,created_at)
+       SELECT tenant_id,'RAISE','connection.attention','discovery-'||event,now()-interval '1 hour'
+         FROM unnest($1::uuid[]) tenant_id,generate_series(1,20) event ORDER BY event,tenant_id`,
+      [waitingTenants],
+    );
+    await admin.query("ANALYZE notification_events");
+    const alerts = await call(
+      "wasalx_app",
+      "SELECT app.pending_notification_tenants() AS id",
+    );
+    assert.deepEqual(
+      alerts.rows.map((row) => row.id),
+      waitingTenants.slice(0, 100),
+    );
+    assertIndexed(
+      alerts,
+      ["notification_events_tenant_idx"],
+      ["notification_events"],
+    );
+    await assertEveryoneServed(
+      "app.pending_notification_tenants()",
+      waitingTenants,
+      `WITH served AS (DELETE FROM notification_events WHERE tenant_id=ANY($1::uuid[]))
+       INSERT INTO notification_events(tenant_id,action,kind,dedupe_key,created_at)
+       SELECT tenant_id,'RAISE','connection.attention','refill',clock_timestamp() FROM unnest($1::uuid[]) tenant_id`,
+      2,
+    );
+    // An alert that has reached its age limit also waits its turn.
+    await admin.query("SAVEPOINT aged");
+    await admin.query(
+      `INSERT INTO notifications(tenant_id,user_id,kind,dedupe_key,raised_at)
+       VALUES(${fixture("tenant", 140)},${fixture("user", 139)},'connection.attention','aged',now()-interval '91 days')`,
+    );
+    assert.equal(
+      (await admin.query("SELECT app.pending_notification_tenants() AS id"))
+        .rows[0].id,
+      await id("tenant", 140),
+    );
+    await admin.query("ROLLBACK TO aged");
+    await admin.query("SAVEPOINT pending");
+    await admin.query("SET LOCAL session_replication_role=replica");
+    await admin.query(
+      "UPDATE native_membership_projections SET sync_state='PENDING',applied_revision=0,updated_at=now()-interval '1 hour' WHERE tenant_id=ANY($1::uuid[])",
+      [waitingTenants],
+    );
+    await assertEveryoneServed(
+      "app.pending_native_membership_tenants()",
+      waitingTenants,
+      "UPDATE native_membership_projections SET updated_at=clock_timestamp() WHERE tenant_id=ANY($1::uuid[])",
+      6,
+    );
+    await admin.query("ROLLBACK TO pending");
+
     const memberships = await call(
       "wasalx_app",
       "SELECT tenant_id,tenant_state FROM app.resolve_oidc_memberships('discovery-10',NULL,NULL,NULL,NULL)",
@@ -337,7 +416,7 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
       await admin.query(`SELECT p.proname AS name,p.prosecdef AS definer,
         has_function_privilege('wasalx_app',p.oid,'EXECUTE') AS app,
         EXISTS(SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) grant_row WHERE grant_row.grantee=0) AS everyone
-      FROM pg_proc p WHERE p.oid=ANY(ARRAY['app.waiting_invitation_teams()','app.resolve_meta_lifecycle_routes(text,text)',
+      FROM pg_proc p WHERE p.oid=ANY(ARRAY['app.pending_native_membership_tenants()','app.pending_notification_tenants()','app.waiting_invitation_teams()','app.resolve_meta_lifecycle_routes(text,text)',
         'app.resolve_meta_routing_routes(text,text,text,text)','app.purge_expired_unmatched_events(interval,timestamptz)']::regprocedure[])
       ORDER BY 1`);
     assert.deepEqual(
@@ -348,6 +427,8 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
         row.everyone,
       ]),
       [
+        ["pending_native_membership_tenants", true, true, false],
+        ["pending_notification_tenants", true, true, false],
         ["purge_expired_unmatched_events", true, true, false],
         ["resolve_meta_lifecycle_routes", true, true, false],
         ["resolve_meta_routing_routes", true, true, false],
@@ -380,7 +461,7 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
       assert.ok(seen.rows[0].own > 0, `${table} has no row to protect`);
       assert.equal(seen.rows[0].foreign, 0, `${table} exposed another tenant`);
     }
-    return { functions: 7, workspaces: 150 };
+    return { functions: 8, workspaces: 150 };
   } finally {
     await admin.query("ROLLBACK").catch(() => undefined);
     await Promise.all([admin.end(), app.end()]);

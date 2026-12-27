@@ -4,9 +4,9 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS tenant_memberships_user_idx
   ON tenant_memberships (user_id);
 
 -- wasalx:statement-break
--- app.pending_native_membership_tenants
+-- app.pending_native_membership_tenants: how long each workspace has waited.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS native_membership_projections_pending_idx
-  ON native_membership_projections (tenant_id)
+  ON native_membership_projections (tenant_id, updated_at)
   WHERE sync_state='PENDING';
 
 -- wasalx:statement-break
