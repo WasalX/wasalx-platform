@@ -650,7 +650,7 @@ async function activationReadiness(client: PoolClient, tenantId: string, groupId
 const ACTIVATION_READINESS_SQL=`WITH target_groups AS (
   SELECT g.id AS group_id,g.tenant_id,g.connection_id,g.external_group_id,
          g.sync_state,g.last_synced_at,c.provider,c.state AS connection_state,
-         b.id AS binding_id,b.rule_set_id,b.zammad_group_id,b.assignment_mode,
+         b.id AS binding_id,r.id AS rule_set_id,b.zammad_group_id,b.assignment_mode,
          b.fixed_owner_id,b.sla_policy_id,b.business_hours_mode,
          b.business_hours_calendar_id,b.after_hours_zammad_group_id,
          r.state AS rule_set_state,z.state AS zammad_state,route.state AS webhook_route_state
@@ -664,8 +664,8 @@ const ACTIVATION_READINESS_SQL=`WITH target_groups AS (
   SELECT DISTINCT tenant_id,connection_id,provider FROM target_groups
 ), session_stats AS (
   SELECT ci.connection_id,
-         count(session.id) AS working_session_count,
-         count(session.id) FILTER (
+         count(DISTINCT session.id) AS working_session_count,
+         count(DISTINCT session.id) FILTER (
            WHERE ci.provider='WAHA'
              AND runtime.health_state='HEALTHY' AND runtime.lifecycle_state IN ('ACTIVE','DRAINING')
              AND runtime.last_heartbeat_at>=now()-make_interval(secs=>runtime.heartbeat_ttl_seconds)
@@ -674,7 +674,7 @@ const ACTIVATION_READINESS_SQL=`WITH target_groups AS (
          ) AS waha_worker_ready_count
     FROM connection_ids ci
     JOIN provider_sessions session
-      ON session.tenant_id=ci.tenant_id AND session.connection_id=ci.connection_id
+      ON session.tenant_id=$1 AND session.tenant_id=ci.tenant_id AND session.connection_id=ci.connection_id
      AND session.ownership_state='ACTIVE' AND session.state='WORKING'
     LEFT JOIN LATERAL (
       SELECT * FROM app.current_waha_session_runtime(session.id) WHERE ci.provider='WAHA'
@@ -684,7 +684,7 @@ const ACTIVATION_READINESS_SQL=`WITH target_groups AS (
   SELECT ci.connection_id,count(*) AS pending_operation_count
     FROM connection_ids ci
     JOIN connection_operations operation
-      ON operation.tenant_id=ci.tenant_id AND operation.connection_id=ci.connection_id
+      ON operation.tenant_id=$1 AND operation.tenant_id=ci.tenant_id AND operation.connection_id=ci.connection_id
      AND operation.state IN ('QUEUED','RUNNING','FAILED_RETRYABLE')
    GROUP BY ci.connection_id
 ), rule_set_ids AS (
@@ -693,7 +693,7 @@ const ACTIVATION_READINESS_SQL=`WITH target_groups AS (
   SELECT rs.rule_set_id,count(*) AS enabled_rule_count
     FROM rule_set_ids rs
     JOIN trigger_rules rule
-      ON rule.tenant_id=rs.tenant_id AND rule.rule_set_id=rs.rule_set_id AND rule.enabled
+      ON rule.tenant_id=$1 AND rule.tenant_id=rs.tenant_id AND rule.rule_set_id=rs.rule_set_id AND rule.enabled
    GROUP BY rs.rule_set_id
 )
 SELECT tg.group_id,tg.binding_id,tg.provider,tg.connection_state,
@@ -701,7 +701,7 @@ SELECT tg.group_id,tg.binding_id,tg.provider,tg.connection_state,
        tg.rule_set_state,tg.zammad_group_id,tg.assignment_mode,tg.fixed_owner_id,tg.sla_policy_id,
        tg.business_hours_mode,tg.business_hours_calendar_id,tg.after_hours_zammad_group_id,
        (SELECT count(*) FROM group_bindings designated
-         WHERE designated.tenant_id=tg.tenant_id AND designated.state='ACTIVE'
+         WHERE designated.tenant_id=$1 AND designated.tenant_id=tg.tenant_id AND designated.state='ACTIVE'
            AND designated.routing_provider=tg.provider AND designated.routing_group_id=tg.external_group_id
            AND designated.whatsapp_group_id<>tg.group_id) AS designated_binding_conflicts,
        COALESCE(rs.enabled_rule_count,0) AS enabled_rule_count,

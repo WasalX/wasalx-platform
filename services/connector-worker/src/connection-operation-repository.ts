@@ -1341,17 +1341,26 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
   const captureGroupByExternalId = new Map(captureGroups.map(group => [group.external_group_id, group.id]));
   const incomingGroupIds = uniqueGroups.map(group => group.id);
   await client.query(
-    `UPDATE whatsapp_groups
+    `WITH stale_targets AS (
+       SELECT id
+         FROM whatsapp_groups
+        WHERE tenant_id = $1
+          AND connection_id = $2
+          AND sync_state <> 'STALE'
+          ${scopedGroupIds === undefined ? "" : "AND external_group_id=ANY($4::text[])"}
+          AND NOT EXISTS (
+            SELECT 1
+              FROM unnest($3::text[]) AS incoming(external_group_id)
+             WHERE incoming.external_group_id = whatsapp_groups.external_group_id
+          )
+        ORDER BY id
+        FOR UPDATE
+     )
+     UPDATE whatsapp_groups
         SET sync_state = 'STALE', updated_at = now()
-      WHERE tenant_id = $1
-        AND connection_id = $2
-        AND sync_state <> 'STALE'
-        ${scopedGroupIds === undefined ? "" : "AND external_group_id=ANY($4::text[])"}
-        AND NOT EXISTS (
-          SELECT 1
-            FROM unnest($3::text[]) AS incoming(external_group_id)
-           WHERE incoming.external_group_id = whatsapp_groups.external_group_id
-        )`,
+       FROM stale_targets
+      WHERE whatsapp_groups.tenant_id = $1
+        AND whatsapp_groups.id = stale_targets.id`,
     [job.tenantId, job.connectionId, incomingGroupIds, ...(scopedGroupIds === undefined ? [] : [scopedGroupIds])],
   );
   const participantCountKnown = scopedGroupIds === undefined;
