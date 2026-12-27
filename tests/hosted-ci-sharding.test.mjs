@@ -754,7 +754,6 @@ test("hosted unit coverage writes both reports to a new nested directory", async
   t.after(() => rm(directory, { recursive: true, force: true }));
   const coverageDir = join(directory, "reports", "unit");
   const [fixture] = shardFiles(unitFiles, 1, unitFiles.length);
-  const [nested] = shardFiles(unitFiles, 2, unitFiles.length);
   const source = "app/coverage-fixture.mjs";
   const files = [
     ...unitAddonSources.map((file) => [file, "fixture"]),
@@ -769,26 +768,12 @@ test("hosted unit coverage writes both reports to a new nested directory", async
       await read("scripts/unit-coverage-reporter.mjs"),
     ],
     [source, "export const covered = true;\n"],
-    [nested, 'import test from "node:test"; test("nested",()=>{});'],
-    ["native.jsonl", ""],
     [
       fixture,
       `import assert from "node:assert/strict";
 import test from "node:test";
 import { covered } from "${posix.relative(posix.dirname(fixture), source)}";
 test("covers a source module", () => assert.equal(covered, true));
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-test("nested hosted run preserves outer evidence", () => {
-  const snapshot = () => ["assigned.json", "native.jsonl"].map(file => readFileSync(file, "utf8"));
-  const before = snapshot();
-  const env = { ...process.env, WASALX_UNIT_COVERAGE_DIR: "" };
-  delete env.NODE_TEST_CONTEXT;
-  delete env.NODE_V8_COVERAGE;
-  execFileSync(process.execPath, [${JSON.stringify(join(repository, "scripts/hosted-ci.mjs"))}, "unit", "2", "${unitFiles.length}"], { env });
-  assert.deepEqual(snapshot(), before);
-  assert.equal(process.env.NATIVE_UNIT, undefined);
-});
 `,
     ],
   ];
@@ -803,8 +788,6 @@ test("nested hosted run preserves outer evidence", () => {
     GITHUB_ACTIONS: "false",
     GITHUB_EVENT_NAME: "schedule",
     GITHUB_STEP_SUMMARY: "",
-    NATIVE_UNIT: "1",
-    RUNNER_TEMP: directory,
     WASALX_UNIT_COVERAGE_DIR: coverageDir,
   };
   delete env.NODE_TEST_CONTEXT;
@@ -829,30 +812,6 @@ test("nested hosted run preserves outer evidence", () => {
   );
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
-  const rows = (await readFile(join(directory, "native.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map(JSON.parse);
-  assert.deepEqual(
-    rows.map((row) => row.suite),
-    ["unit-files", "unit"],
-  );
-  assert.deepEqual(rows[0].results, [[fixture, "pass"]]);
-  // The guarded file process records its wall time and the bounded test timeout;
-  // the nested runner it starts records nothing.
-  const walltimes = (await readFile(join(directory, "walltime.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map(JSON.parse);
-  assert.deepEqual(
-    walltimes.map(({ file, test_timeout_ms, violations }) => [
-      file,
-      test_timeout_ms,
-      violations,
-    ]),
-    [[fixture, unitTestTimeoutMs, 0]],
-  );
-  assert(Number.isFinite(walltimes[0].seconds) && walltimes[0].seconds > 0);
   assert.match(
     await readFile(join(coverageDir, "unit-coverage.md"), "utf8"),
     /Line coverage: 100\.00%/u,

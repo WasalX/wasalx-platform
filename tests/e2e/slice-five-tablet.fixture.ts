@@ -142,6 +142,12 @@ export function registerSliceFiveTabletJourney(
         name: t("cost.export"),
         exact: true,
       });
+      await panel
+        .getByRole("combobox", {
+          name: t("officialAdmin.costs.month"),
+          exact: true,
+        })
+        .selectOption("custom");
       const before = reads.length;
       await end.fill("2026-09-30T23:59");
       await expect(panel.getByRole("alert")).toHaveText(

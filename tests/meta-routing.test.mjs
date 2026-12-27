@@ -37,7 +37,7 @@ test('actual routing controllers retain tenant permissions and the separate oper
   assert.equal(reflector.getAllAndOverride('wasalx:public',[PlatformMetaRoutingController]),true);
   assert.equal(reflector.getAllAndOverride('wasalx:platform-operator',[PlatformMetaRoutingController]),true);
   assert.ok(Reflect.getMetadata('__guards__',PlatformMetaRoutingController).includes(PlatformOperatorGuard));
-  let verified=0;const operator=new PlatformOperatorGuard({authenticate:async header=>{assert.equal(header,'Bearer synthetic-platform');verified++;return{subject:'synthetic-operator'}}},reflector);
+  let verified=0;const operator=new PlatformOperatorGuard({authenticate:async header=>{assert.equal(header,'Bearer synthetic-platform');verified++;return{subject:'synthetic-operator'}}},reflector,{resolveOperatorRoles:async()=>['reviewer']});
   await assert.rejects(()=>operator.canActivate(context(PlatformMetaRoutingController,'review',{headers:{authorization:'Bearer synthetic-platform','x-wasalx-tenant-id':operation}})),/tenant-session/);
   assert.equal(verified,0);
   const request={headers:{authorization:'Bearer synthetic-platform'}};

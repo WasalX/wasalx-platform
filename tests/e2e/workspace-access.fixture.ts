@@ -1,10 +1,15 @@
+import { setTheme } from "./shell";
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
+import { englishPeopleMessages } from "../../lib/i18n/messages/en/people.ts";
+import { arabicPeopleMessages } from "../../lib/i18n/messages/ar/people.ts";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
+import { englishCustomersMessages } from "../../lib/i18n/messages/en/customers.ts";
+import { arabicCustomersMessages } from "../../lib/i18n/messages/ar/customers.ts";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import type { NativeAccountObservation, TeamAccessData } from "../../lib/control-plane-data.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -22,7 +27,9 @@ export function consumeExpectedObservationFailure(page: Page, message: ConsoleMe
 }
 
 export async function accountObservationJourney(page: Page, testInfo: TestInfo, locale: "en" | "ar") {
-  const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
+  const messages: Readonly<Record<string, string>> = locale === "ar"
+    ? { ...arabicTenantMessages, ...arabicPeopleMessages }
+    : { ...englishTenantMessages, ...englishPeopleMessages };
   const t = (key: string) => messages[key]!;
   const userId = "32000000-0000-4000-8000-000000000005";
   let observation: NativeAccountObservation | undefined = { state: "VERIFIED", checkedAt: "2026-10-16T10:00:00Z", revision: 7, nativeUserId: "21" };
@@ -60,25 +67,28 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
     expect(Number.parseFloat(await skeleton.evaluate((node) => getComputedStyle(node).minHeight))).toBeGreaterThan(0);
   });
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  const membersTab = page.getByRole("tab", { name: t("tenant.team.tabs.members") });
-  const accountsTab = page.getByRole("tab", { name: t("tenant.team.tabs.accounts") });
+  const accountsButton = page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t("people.accounts") });
+  const back = page.locator("#main-content").getByRole("button", { name: t("people.back"), exact: true });
+  const people = page.locator(".team-panel");
   const workspace = page.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
   const member = page.locator(".team-panel tbody tr").filter({ hasText: "amal@northstar.example" });
   const workspaceMember = workspace.locator(".team-invite").filter({ hasText: "amal@northstar.example" });
-  const openMembersTab = async () => {
-    if ((await membersTab.getAttribute("aria-selected")) !== "true") await membersTab.click();
+  const openPeople = async () => {
+    await expect(people.or(workspace)).toBeVisible();
+    if (await back.isVisible()) await back.click();
   };
-  const openAccountsTab = async () => {
-    if ((await accountsTab.getAttribute("aria-selected")) !== "true") await accountsTab.click();
+  const openAccounts = async () => {
+    await expect(people.or(workspace)).toBeVisible();
+    if (await accountsButton.isVisible()) await accountsButton.click();
   };
   const verifyWorkspace = async (state: NativeAccountObservation["state"]) => {
-    await openAccountsTab();
+    await openAccounts();
     await expect(workspaceMember.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", state);
     await expect(workspace.getByRole("button", { name: t("tenant.workspaceAccess.review"), exact: true })).toHaveCount(0);
   };
   const verify = async (state: NativeAccountObservation["state"]) => {
     await verifyWorkspace(state);
-    await openMembersTab();
+    await openPeople();
     await expect(member.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", state);
     await expect(member.locator(".status")).toHaveCount(1);
   };
@@ -89,7 +99,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
     await page.reload();
     await verify(state);
     await expect(member.locator(".status")).toHaveText(sourceState);
-    await openAccountsTab();
+    await openAccounts();
     await expect(workspace).toContainText(t("tenant.workspaceAccess.state.READY"));
   }
   observation = undefined;
@@ -98,7 +108,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   observation = { state: "VERIFIED", checkedAt: "2026-10-16T10:02:00Z", revision: 7, nativeUserId: "21" };
   await page.reload();
   await verify("VERIFIED");
-  // Opening Ticket accounts remounts the panel and starts its own read. Wait for that read to
+  // Opening Case accounts remounts the panel and starts its own read. Wait for that read to
   // render before holding or failing the next one, so the mocked response targets Reload.
   // The older successful status response must not replace a later drift result.
   await verifyWorkspace("VERIFIED");
@@ -119,16 +129,16 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   await reload.click();
   await verify("UNAVAILABLE");
   failWorkspace = false;
-  await openAccountsTab();
+  await openAccounts();
   await reload.click();
   await verify("DRIFT");
   // A new native revision for suspended Source membership must not turn the stale ACTIVE Team row green.
   sourceMemberState = "SUSPENDED";
   observation = { ...observation, state: "VERIFIED", revision: 8 };
-  await openAccountsTab();
+  await openAccounts();
   await reload.click();
   await expect(workspaceMember.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", "VERIFIED");
-  await openMembersTab();
+  await openPeople();
   await expect(member.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", "UNVERIFIED");
   await expect(member.locator(".status")).toHaveText(sourceState);
   await page.reload();
@@ -142,8 +152,8 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
 /** Local portal UI contract; no external identity, invitation or ticket effects. */
 export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, locale: "en" | "ar", owner: boolean) {
   const messages: Readonly<Record<string, string>> = locale === "ar"
-    ? { ...arabicTenantMessages, ...arabicAutomationMessages }
-    : { ...englishTenantMessages, ...englishAutomationMessages };
+    ? { ...arabicTenantMessages, ...arabicPeopleMessages, ...arabicAutomationMessages }
+    : { ...englishTenantMessages, ...englishPeopleMessages, ...englishAutomationMessages };
   const t = (key: string) => messages[key]!;
   const member = { user_id: "32000000-0000-4000-8000-000000000005", revision: 1, applied_revision: 0, native_user_id: null as string | null, member_state: "ACTIVE", sync_state: "ADOPTION_REQUIRED", nativeObservation: undefined as NativeAccountObservation | undefined };
   let enabled = false;
@@ -170,7 +180,7 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   });
   await page.goto("/app?view=team");
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  await page.getByRole("tab", { name: t("tenant.team.tabs.accounts") }).click();
+  await page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t("people.accounts") }).click();
   await expect(page).toHaveURL(/[?&]view=team&tab=accounts(?:&|$)/u);
   const section = page.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
   await expect(section).toContainText(t("tenant.workspaceAccess.onboarding"));
@@ -269,13 +279,19 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
     expect(fit.withinHeader).toBe(true);
     if (testInfo.project.name === "desktop") expect(fit.sharesHeaderRow).toBe(true);
   };
+  // The onboarding note is set at the same size as the sibling notice text.
+  const [noteSize, noticeSize] = await Promise.all(
+    [section.getByText(t("tenant.workspaceAccess.onboarding"), { exact: true }), section.locator(".settings-feedback.success p")]
+      .map(target => target.evaluate(element => getComputedStyle(element).fontSize)),
+  );
+  expect(noteSize).toBe(noticeSize);
   await expect(appShell).toHaveClass("theme-dark");
   await expectReloadLabelToFit();
-  await page.getByRole("button", { name: t("tenant.theme.switchLight"), exact: true }).click();
+  await setTheme(page, "light");
   await expect(appShell).toHaveClass("theme-light");
   await expectReloadLabelToFit();
   await testInfo.attach(`workspace-access-light-${locale}`, { body: await section.screenshot(), contentType: "image/png" });
-  await page.getByRole("button", { name: t("tenant.theme.switchDark"), exact: true }).click();
+  await setTheme(page, "dark");
   await expect(appShell).toHaveClass("theme-dark");
   await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
   const readyMember = section.locator(".team-invite").filter({ hasText: "Amal Rahman" });
@@ -308,15 +324,9 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
     return screenshot;
   };
   await expect(application).toHaveClass("theme-dark");
-  // The onboarding note is set at the same size as the sibling notice text.
-  const [noteSize, noticeSize] = await Promise.all(
-    [section.getByText(t("tenant.workspaceAccess.onboarding"), { exact: true }), section.locator(".settings-feedback.success p")]
-      .map(target => target.evaluate(element => getComputedStyle(element).fontSize)),
-  );
-  expect(noteSize).toBe(noticeSize);
   const dark = await capture("dark");
   await testInfo.attach(`workspace-access-${locale}`, { body: dark, contentType: "image/png" });
-  await page.getByRole("button", { name: t("tenant.theme.switchLight"), exact: true }).click();
+  await setTheme(page, "light");
   await expect(application).toHaveClass("theme-light");
   await capture("light");
 }
@@ -379,6 +389,9 @@ export async function supportScopeJourney(page: Page, testInfo: TestInfo, locale
   expect(await rawDefinition.textContent()).toBe(originalDefinition);
   await newDraft.click();
   const editor = page.locator("form.routing-editor");
+  const customers = locale === "ar" ? arabicCustomersMessages : englishCustomersMessages;
+  await editor.getByRole("group", { name: customers["customers.step.label"], exact: true })
+    .getByRole("button", { name: customers["customers.everyone"], exact: true }).click();
   // A new draft carries the active version's support queues forward and says so.
   await expect(editor.getByText(t("routing.editor.supportFromActive"), { exact: true })).toBeVisible();
   const name = `Support scope ${locale} ${testInfo.project.name}`;

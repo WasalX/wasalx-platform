@@ -18,8 +18,8 @@ test('retained execution observer is GET-only, finds the exact conversation row 
  const target={id:'conv',flow_name:'Synthetic flow',zammad_ticket_number:'1042',version:3},events={items:[{id:'other'},{id:'exec'}]};
  const leaf={waitFor:async()=>{},first(){return this},count:async()=>events.items.length};
  const button={click:async()=>{calls.push('open');await routeHandler({request:()=>({url:()=>origin+'/api/bot-flows/conversations/conv/command',method:()=>'POST'}),abort:async()=>calls.push('aborted'),fallback:async()=>{}});}};
- const row={filter(){return this},count:async()=>1,isVisible:async()=>true,getByRole:(role,options)=>{assert.deepEqual([role,options],['button',{name:'View execution history',exact:true}]);return button;}};
- const dialog={locator:()=>leaf,getByRole:(role,options)=>{assert.deepEqual(options,{name:'Close execution history',exact:true});return{click:async()=>calls.push('close')};}};
+ const row={filter(){return this},count:async()=>1,isVisible:async()=>true,getByRole:(role,options)=>{assert.deepEqual([role,options],['button',{name:'Open conversation',exact:true}]);return button;}};
+ const dialog={locator:()=>leaf,getByRole:(role,options)=>{assert.deepEqual(options,{name:'Back to conversations',exact:true});return{click:async()=>calls.push('close')};}};
  const page={setViewportSize:async v=>{size=v;},viewportSize:()=>size,route:async(_,f)=>{routeHandler=f;},unroute:async()=>calls.push('unroute'),goto:async url=>calls.push(url),
   getByRole:(role,options)=>role==='tab'?(assert.deepEqual(options,{name:'Conversations',exact:true}),{click:async()=>{}}):dialog,locator:selector=>selector==='.bot-conversations'?leaf:row,
   evaluate:async()=>({items:[target]}),waitForResponse:async()=>({status:()=>200,json:async()=>events})};

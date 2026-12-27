@@ -1,3 +1,5 @@
+import { closeAccount, openAccount } from "./shell";
+import { openSettingsSection } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import {
   registerSliceThreeAccessJourneys,
@@ -21,64 +23,77 @@ installApplicationHooks();
 
     await open(page, "team");
     await expect(
-      page.getByRole("region", { name: "Team access summary" }),
-    ).toContainText("Tenant owner");
-    await page.getByRole("button", { name: /Invite member/u }).click();
+      page.getByRole("row").filter({ hasText: "Maya Al-Salem" }),
+    ).toContainText("Owner");
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
     const inviteDialog = page.getByRole("dialog", {
-      name: "Invite a team member",
+      name: "Invite someone",
     });
     await inviteDialog
-      .getByLabel("Email address")
+      .getByLabel(/^Email/u)
       .fill(`e2e.operator+retry-${testInfo.retry}@example.test`);
-    await inviteDialog.getByLabel("Display name").fill("E2E Operator");
+    await inviteDialog.getByLabel(/^Name/u).fill("E2E Operator");
     await inviteDialog.getByRole("button", { name: "Send invitation" }).click();
     const invitationFeedback = page.locator('.team-feedback[role="status"]');
     await expect(invitationFeedback).toBeVisible();
-    await expect(invitationFeedback).toContainText("Invitation scheduled.");
+    await expect(invitationFeedback).toContainText("Invitation saved.");
 
     await open(page, "support");
-    await page.getByRole("button", { name: "Review" }).first().click();
-    const supportDialog = page.getByRole("dialog");
-    await expect(
-      supportDialog.getByRole("button", { name: "Approve metadata access…" }),
-    ).toBeVisible();
-    await supportDialog
-      .getByRole("button", { name: "Close support access" })
+    const pendingRequest = page
+      .getByRole("article")
+      .filter({ hasText: "asks to look in" })
+      .first();
+    await pendingRequest
+      .getByRole("button", { name: "Allow…", exact: true })
       .click();
-
-    await open(page, "settings");
-    await page.getByRole("tab", { name: "Privacy & retention" }).click();
+    const supportDecision = page.getByRole("alertdialog", {
+      name: "Allow WasalX support to look in?",
+    });
     await expect(
-      page.getByRole("heading", { name: "Retention and deletion policy" }),
+      supportDecision.getByRole("button", {
+        name: "Allow access",
+        exact: true,
+      }),
+    ).toBeEnabled();
+    await supportDecision
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    await expect(supportDecision).toHaveCount(0);
+
+    await openSettingsSection(page, "privacy");
+    await expect(
+      page.getByRole("heading", { name: "Keep data for" }),
     ).toBeVisible();
+    await openAccount(page);
     await page.getByRole("button", { name: "العربية" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+    await openAccount(page);
     await page.getByRole("button", { name: "English" }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await closeAccount(page);
     await expect(
-      page.getByRole("heading", { name: "Retention and deletion policy" }),
+      page.getByRole("heading", { name: "Keep data for" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Request export" }).click();
-    const exportDialog = page.getByRole("dialog", { name: "Request export" });
-    await exportDialog.getByLabel("Exact scope value").fill("ABC1234567");
+    await page.getByRole("button", { name: "Export someone’s data" }).click();
+    const exportDialog = page.getByRole("dialog", { name: "Export data" });
+    await exportDialog.getByLabel("Exact value").fill("ABC1234567");
     await exportDialog
-      .getByRole("button", { name: "Request export", exact: true })
+      .getByRole("button", { name: "Export someone’s data", exact: true })
       .click();
     const exportFeedback = page.locator(
       '.privacy-settings .privacy-feedback[role="status"]',
     );
     await expect(exportFeedback).toBeVisible();
-    await expect(exportFeedback).toContainText(
-      "Export request submitted for protected processing.",
-    );
+    await expect(exportFeedback).toContainText("Export requested.");
 
     await open(page, "audit");
-    await page.getByRole("button", { name: "Export CSV…" }).click();
+    await page.getByRole("button", { name: "Export", exact: true }).click();
     const auditExportDialog = page.getByRole("dialog", {
-      name: "Download a redacted CSV",
+      name: "Export the audit log",
     });
     await expect(
       auditExportDialog.getByRole("heading", {
-        name: "Download a redacted CSV",
+        name: "Export the audit log",
       }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
@@ -91,27 +106,33 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "groups");
     await expect(
-      page.getByRole("button", { name: "Configure Riyadh · Last mile" }),
+      page.getByRole("button", { name: "Settings for Riyadh · Field team" }),
     ).toBeVisible();
     await open(page, "rules");
     await expect(page.getByRole("button", { name: /New rule/u })).toBeVisible();
     await open(page, "team");
     await expect(
-      page.getByRole("button", { name: /Invite member/u }),
+      page.getByRole("button", { name: "Invite", exact: true }),
     ).toBeVisible();
     await open(page, "support");
-    await page.getByRole("button", { name: "Review" }).first().click();
-    const supportDialog = page.getByRole("dialog");
-    await expect(supportDialog.getByText("Read-only access")).toBeVisible();
+    const supportRequest = page
+      .getByRole("article")
+      .filter({ hasText: "asks to look in" })
+      .first();
     await expect(
-      supportDialog.getByRole("button", { name: /Approve metadata access/u }),
-    ).toHaveCount(0);
-    await page.keyboard.press("Escape");
+      supportRequest.getByText("Only an owner can allow, deny or end this."),
+    ).toBeVisible();
+    // No request offers this role a decision.
+    await expect(page.getByRole("article").getByRole("button")).toHaveCount(0);
     await open(page, "settings");
-    await expect(page.getByText("Read-only policy view")).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Save changes" }),
-    ).toBeDisabled();
+      page.getByText("Only the owner can change this"),
+    ).toBeVisible();
+    await expect(page.getByLabel("Name", { exact: true })).not.toBeEditable();
+    await expect(page.getByLabel("Appearance")).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Save", exact: true }),
+    ).toHaveCount(0);
   },
 );
 
@@ -121,11 +142,11 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "cases");
     const detach = page
-      .getByRole("button", { name: /^Prepare next case for /u })
+      .getByRole("button", { name: /^Start next case for /u })
       .first();
     await detach.click();
     const detachDialog = page.getByRole("alertdialog", {
-      name: "Prepare the next case?",
+      name: "Start the next case?",
     });
     await expect(detachDialog).toBeVisible();
     await expect(
@@ -135,28 +156,30 @@ installApplicationHooks();
     await page.keyboard.press("Escape");
     await expect(detach).toBeFocused();
     await open(page, "deliveries");
-    await page.getByRole("button", { name: "Needs attention" }).click();
+    await page.getByRole("button", { name: "Not sent" }).click();
     const retry = page
-      .getByRole("button", { name: "Retry", exact: true })
+      .getByRole("button", { name: "Try again", exact: true })
       .first();
     await expect(retry).toBeEnabled();
     await retry.click();
     await expect(page.getByRole("status")).toContainText(
-      "Delivery scheduled for another attempt.",
+      "Trying to send it again.",
     );
     await open(page, "team");
-    await expect(page.getByText("Read-only access")).toBeVisible();
-    await page.evaluate(() =>
-      window.sessionStorage.setItem("wasalx:settings-section", "privacy"),
-    );
-    await open(page, "settings");
     await expect(
-      page.getByRole("tab", { name: "Privacy & retention" }),
+      page
+        .getByRole("navigation", { name: "More about people" })
+        .getByText("Read only", { exact: true }),
+    ).toBeVisible();
+    // A privacy link opens General instead for a role that cannot read privacy.
+    const settings = await openSettingsSection(page, "privacy");
+    await expect(settings).toHaveAccessibleName("General");
+    await expect(
+      page.getByRole("heading", { name: "Never delete" }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("heading", { name: "Workspace profile" }),
+      page.getByText("Only the owner can change this"),
     ).toBeVisible();
-    await expect(page.getByText("Read-only policy view")).toBeVisible();
   },
 );
 
@@ -165,24 +188,22 @@ installApplicationHooks();
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "deliveries");
+    await expect(page.getByRole("button", { name: "To check" })).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Operator review" }),
+      page.getByRole("button", { name: "Try again", exact: true }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Retry", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: "Reveal…" }).first(),
+      page.getByRole("button", { name: "Show…" }).first(),
     ).toBeVisible();
     await open(page, "groups");
     await expect(
-      page.getByRole("button", { name: "View Riyadh · Last mile" }),
+      page.getByRole("button", { name: "View Riyadh · Field team" }),
     ).toBeVisible();
     await page.goto("/app?view=settings");
     await expect(
-      page.getByRole("heading", { level: 1, name: "Operational overview" }),
-    ).toBeVisible();
-    await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/app\/?$/u);
+      page.getByRole("heading", { level: 1, name: "Inbox", exact: true }),
+    ).toHaveCount(1);
+    await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/app\?view=inbox$/u);
   },
 );
 
@@ -191,38 +212,37 @@ installApplicationHooks();
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "deliveries");
+    await expect(page.getByText("Message hidden").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show…" })).toHaveCount(0);
     await expect(
-      page.getByText("Message content redacted").first(),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Reveal…" })).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: "Retry", exact: true }),
+      page.getByRole("button", { name: "Try again", exact: true }),
     ).toHaveCount(0);
-    await page.getByRole("button", { name: "Operator review" }).click();
-    await expect(page.getByText("Manual review queue")).toBeVisible();
+    await page.getByRole("button", { name: "To check" }).click();
+    await expect(
+      page.getByRole("button", { name: "To check" }),
+    ).toHaveAttribute("aria-pressed", "true");
     const identifierReview = page.getByRole("row", {
-      name: /Identifier limit exceeded/iu,
+      name: /Too many references in one message/iu,
     });
-    await identifierReview.getByRole("button", { name: "Review" }).click();
+    await identifierReview.getByRole("button", { name: "Check" }).click();
     const reviewDialog = page.getByRole("dialog", {
-      name: /Identifier limit exceeded/iu,
+      name: /Too many references in one message/iu,
     });
     await expect(reviewDialog).toBeVisible();
-    await expect(reviewDialog.getByText("Read-only review")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await open(page, "settings");
-    await page.getByRole("tab", { name: "Privacy & retention" }).click();
     await expect(
-      page.getByText(
-        "Auditors can review this policy and its evidence but cannot change it.",
-      ),
+      reviewDialog.getByText("You can look but not decide"),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    const privacy = await openSettingsSection(page, "privacy");
+    await expect(
+      privacy.getByText("Only the owner can change this"),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Save policy" }),
-    ).toBeDisabled();
+      privacy.getByRole("button", { name: /^(?:Edit|Save|Add|Release)$/u }),
+    ).toHaveCount(0);
     await open(page, "audit");
     await expect(
-      page.getByRole("button", { name: "Export CSV…" }),
+      page.getByRole("button", { name: "Export", exact: true }),
     ).toBeVisible();
   },
 );

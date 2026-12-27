@@ -1,8 +1,8 @@
 export const typographyTokens = [
-  ["Interface 12", "--wx-font-size-1"],
-  ["Interface 13", "--wx-font-size-2"],
-  ["Operational 14", "--wx-font-size-3"],
-  ["Body 16", "--wx-font-size-4"],
+  ["Count 12", "--wx-font-size-1"],
+  ["Detail 13", "--wx-font-size-2"],
+  ["Body 14", "--wx-font-size-3"],
+  ["Section title 16", "--wx-font-size-4"],
   ["Heading 20", "--wx-font-size-5"],
   ["Heading 24", "--wx-font-size-6"],
   ["Display 32", "--wx-font-size-7"],

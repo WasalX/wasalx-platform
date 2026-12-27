@@ -19,6 +19,10 @@ import { formatDateTime, formatList } from "../lib/i18n/format";
 import { localizedUiError } from "../lib/ui-error";
 import { createLatestRequestFence } from "../lib/operator-ui";
 import { InlineConfirmation, ModalDialog } from "./ModalDialog";
+import { MetaFacts, MetaPanel } from "./MetaPanel";
+import panel from "./MetaPanel.module.css";
+import type { IconName } from "./MarketingIcon";
+import { Tag, type Hue } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import styles from "./MetaRouting.module.css";
@@ -66,6 +70,16 @@ async function request<T>(
   }
   return response.json() as Promise<T>;
 }
+
+const readinessTags: Record<
+  MetaRoutingConfigurationDto["readiness"],
+  { hue: Hue; icon?: IconName }
+> = {
+  OBSERVED_AWAITING_THREAD: { hue: "teal", icon: "check" },
+  PRIMARY_DELIVERY: { hue: "teal", icon: "check" },
+  LEGACY_COMPATIBILITY: { hue: "gray" },
+  REVIEW_REQUIRED: { hue: "amber", icon: "alert" },
+};
 
 type ConnectionProps = {
   connectionId: string;
@@ -203,16 +217,18 @@ function ConnectionRouting({
     }
   }
   return (
-    <section
-      className={`connection-detail-section ${styles.section}`}
-      aria-labelledby="meta-routing-title"
+    <MetaPanel
+      className={styles.section}
+      id="meta-routing-title"
+      title={t("tenant.metaRouting.title")}
+      tag={
+        data ? (
+          <Tag filled {...readinessTags[data.readiness]}>
+            {t(`officialNumber.routing.${data.readiness}`)}
+          </Tag>
+        ) : null
+      }
     >
-      <div className="connection-detail-section-head">
-        <div>
-          <h3 id="meta-routing-title">{t("tenant.metaRouting.title")}</h3>
-          <p>{t("tenant.metaRouting.intro")}</p>
-        </div>
-      </div>
       {error ? <p role="alert">{error}</p> : null}
       {loading ? <p role="status">{t("tenant.metaRouting.loading")}</p> : null}
       {uncertain ? (
@@ -221,71 +237,83 @@ function ConnectionRouting({
       {data ? (
         <>
           <p>{t(`tenant.metaRouting.readiness.${data.readiness}`)}</p>
-          <p>
-            {t(
-              data.declared
-                ? "tenant.metaRouting.declared"
-                : "tenant.metaRouting.notDeclared",
-            )}
-          </p>
-          <p>{t("tenant.metaRouting.hold")}</p>
-          {data.observed ? (
-            <dl className={styles.facts}>
-              <div>
-                <dt>{t("tenant.metaRouting.review")}</dt>
-                <dd>
-                  {t(
-                    data.observed.disposition === "REVOKED"
-                      ? "tenant.metaRouting.revoked"
-                      : data.observed.current
-                        ? "tenant.metaRouting.current"
-                        : "tenant.metaRouting.superseded",
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("tenant.metaRouting.observedAt")}</dt>
-                <dd>
-                  {Number.isFinite(Date.parse(data.observed.observedAt))
-                    ? formatDateTime(data.observed.observedAt, locale)
-                    : t("tenant.metaRouting.none")}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("tenant.metaRouting.provenance")}</dt>
-                <dd>{t(`tenant.metaRouting.mode.${data.observed.mode}`)}</dd>
-              </div>
-              <div>
-                <dt>{t("tenant.metaRouting.roles")}</dt>
-                <dd>
-                  {data.observed.roles.length
-                    ? formatList(
-                        data.observed.roles.map((role) =>
-                          t(`tenant.metaRouting.role.${role}`),
-                        ),
-                        locale,
+          <MetaFacts
+            items={[
+              {
+                label: t("officialNumber.routing.sharing"),
+                value: t(
+                  data.declared
+                    ? "tenant.metaRouting.declared"
+                    : "tenant.metaRouting.notDeclared",
+                ),
+              },
+              {
+                label: t("officialNumber.routing.unclear"),
+                value: t("officialNumber.routing.waits"),
+              },
+            ]}
+          />
+          <details className={panel.fold}>
+            <summary>{t("tenant.metaRouting.review")}</summary>
+            <div>
+              <p>{t("tenant.metaRouting.hold")}</p>
+              {data.observed ? (
+                <MetaFacts
+                  items={[
+                    {
+                      label: t("officialNumber.routing.result"),
+                      value: t(
+                        data.observed.disposition === "REVOKED"
+                          ? "tenant.metaRouting.revoked"
+                          : data.observed.current
+                            ? "tenant.metaRouting.current"
+                            : "tenant.metaRouting.superseded",
+                      ),
+                    },
+                    {
+                      label: t("tenant.metaRouting.observedAt"),
+                      value: Number.isFinite(
+                        Date.parse(data.observed.observedAt),
                       )
-                    : t("tenant.metaRouting.none")}
-                </dd>
-              </div>
-            </dl>
-          ) : (
-            <p>{t("tenant.metaRouting.noReview")}</p>
-          )}
-          <p>{t("tenant.metaRouting.proofBoundary")}</p>
-          {!data.declared && canConfigure ? (
-            <button
-              className="button secondary"
-              type="button"
-              disabled={loading || saving || uncertain}
-              onClick={() => void declare()}
-            >
-              {t("tenant.metaRouting.declare")}
-            </button>
-          ) : null}
+                        ? formatDateTime(data.observed.observedAt, locale)
+                        : t("tenant.metaRouting.none"),
+                    },
+                    {
+                      label: t("tenant.metaRouting.provenance"),
+                      value: t(`tenant.metaRouting.mode.${data.observed.mode}`),
+                    },
+                    {
+                      label: t("tenant.metaRouting.roles"),
+                      value: data.observed.roles.length
+                        ? formatList(
+                            data.observed.roles.map((role) =>
+                              t(`tenant.metaRouting.role.${role}`),
+                            ),
+                            locale,
+                          )
+                        : t("tenant.metaRouting.none"),
+                    },
+                  ]}
+                />
+              ) : (
+                <p>{t("tenant.metaRouting.noReview")}</p>
+              )}
+              <p>{t("tenant.metaRouting.proofBoundary")}</p>
+            </div>
+          </details>
         </>
       ) : null}
       <div className={styles.actions}>
+        {data && !data.declared && canConfigure ? (
+          <button
+            className="button primary"
+            type="button"
+            disabled={loading || saving || uncertain}
+            onClick={() => void declare()}
+          >
+            {t("tenant.metaRouting.declare")}
+          </button>
+        ) : null}
         <button
           className="button secondary"
           type="button"
@@ -298,7 +326,7 @@ function ConnectionRouting({
           {t("tenant.metaRouting.refresh")}
         </button>
       </div>
-    </section>
+    </MetaPanel>
   );
 }
 
@@ -557,7 +585,9 @@ function ThreadSession({
         ) : null}
         {data ? (
           <>
-            <p>{t(`tenant.metaRouting.claim.${data.ownership.claim}`)}</p>
+            <p className={styles.strong}>
+              {t(`tenant.metaRouting.claim.${data.ownership.claim}`)}
+            </p>
             <p>{t("tenant.metaRouting.snapshot")}</p>
             {data.actions.length ? (
               <ul className={styles.history}>
@@ -646,7 +676,7 @@ function ThreadSession({
                     {t("tenant.metaRouting.cancel")}
                   </button>
                   <button
-                    className="button"
+                    className="button primary"
                     type="button"
                     disabled={!actionAvailable}
                     onClick={() => void execute()}

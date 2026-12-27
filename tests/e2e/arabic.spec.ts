@@ -1,7 +1,9 @@
+import { openAccount } from "./shell";
 import { expect, test } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { expectAxeClean } from "../helpers/axe";
 import {
+  expectBackendError,
   installArabicHooks,
   open,
   role,
@@ -23,7 +25,7 @@ if (role === "tenant_owner") registerOperationsScreenshots("ar");
 );
 
 if (role === "tenant_owner") {
-  registerConnectionListJourneys("ar", open);
+  registerConnectionListJourneys("ar", open, expectBackendError);
   test("owner captures tenant surfaces in light and dark", async ({
     page,
   }, testInfo) => {
@@ -46,6 +48,8 @@ test("all authorized tenant routes render public Arabic copy and RTL", async ({
       name: arabicMessages["tenant.navigation.primary"],
     }),
   ).toBeVisible();
+  await openAccount(page);
+  await expect(page.locator(".workspace-switcher")).toBeVisible();
   await expect(page.locator(".workspace-switcher")).not.toContainText(
     /Managed|Standard/u,
   );
@@ -61,13 +65,18 @@ test(
       "responsive projects own this pass",
     );
     await open(page, role === "agent" ? "deliveries" : "settings");
-    await expect(page.locator(".workspace-switcher")).toBeVisible();
-    await expect(page.locator(".environment")).toBeVisible();
     // The badge is a status label, not code: Arabic letters must join in the interface font.
-    await expect(page.locator(".environment")).toHaveCSS(
-      "font-family",
-      /Noto Sans Arabic/u,
-    );
+    const environment = page
+      .locator(".page-heading")
+      .getByText(arabicMessages["tenant.environment.previewReadOnly"], {
+        exact: true,
+      });
+    await expect(environment).toBeVisible();
+    await expect(environment).toHaveCSS("font-family", /Noto Sans Arabic/u);
+    if (testInfo.project.name === "tablet-820") {
+      await openAccount(page);
+      await expect(page.locator(".workspace-switcher")).toBeVisible();
+    }
     const width = await page.evaluate(() => ({
       viewport: innerWidth,
       document: document.documentElement.scrollWidth,

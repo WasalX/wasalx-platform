@@ -3,12 +3,11 @@ import { expect, type ConsoleMessage, type Locator, type Page, type TestInfo } f
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import { uiErrorMessage } from "../../lib/ui-error";
 import { formatNumber } from "../../lib/i18n/format.ts";
-import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
-import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
+import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { computedContrast, expectBorderBoundary } from "./control-contrast";
 import { captureViewport } from "./viewport-capture";
 
-const expectedDenials = new WeakMap<Page, { url: string; status: 403 | 409 }[]>();
+const expectedDenials = new WeakMap<Page, { url: string; status: 400 | 403 | 409 }[]>();
 export function consumeExpectedSignupDenial(page: Page, message: ConsoleMessage) {
   if (!message.text().startsWith("Failed to load resource:")) return false;
   const expected = expectedDenials.get(page);
@@ -41,9 +40,9 @@ export async function metaSignupJourney(
   testInfo: TestInfo,
   capture?: (name: string, subject: Locator, ...details: Locator[]) => Promise<void>,
 ) {
-  const denials: { url: string; status: 403 | 409 }[] = [];
+  const denials: { url: string; status: 400 | 403 | 409 }[] = [];
   expectedDenials.set(page, denials);
-  const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
+  const messages: Readonly<Record<string, string>> = getMessages(locale);
   const t = (key: string) => messages[key]!;
   const sdk = { appId: "12345678", configId: "87654321", graphVersion: "v24.0" };
   const challenge = "S".repeat(43);
@@ -63,7 +62,7 @@ export async function metaSignupJourney(
   await page.route("https://connect.facebook.net/en_US/sdk.js", route => route.fulfill({ contentType: "text/javascript", body:
     "window.metaSignupCallbacks=[];window.FB={init(){},login(callback){window.metaSignupCallbacks.push(callback);}};" }));
   await page.route("**/api/connections/meta/signup/**", async route => {
-    const deny = (status: 403 | 409, code: string) => {
+    const deny = (status: 400 | 403 | 409, code: string) => {
       denials.push({ url: route.request().url(), status });
       return route.fulfill({ status, json: { code, message: "RAW_PROVIDER_DETAIL_MUST_NOT_RENDER" } });
     };
@@ -79,7 +78,7 @@ export async function metaSignupJourney(
     if (path === "attempts") {
       if (mutationError) {
         const code = mutationError; mutationError = null;
-        return deny(403, code);
+        return deny(code === "CONNECTION_NAME_INVALID" ? 400 : 403, code);
       }
       current = initial();
       return route.fulfill({ json: { ...current, challenge, sdk } });
@@ -125,17 +124,17 @@ export async function metaSignupJourney(
     const dialog = page.getByRole("dialog", { name: t("tenant.setup.ariaLabel") });
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("x".repeat(101));
     await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
-    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveAttribute("maxlength", "100");
-    // #1494: Continue stays enabled, names the rejected field and moves focus to it.
-    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveValue("x".repeat(101));
+    // #1494: a choice stays enabled, names the rejected field and moves focus to it.
+    await expect(dialog.getByRole("heading", { level: 2, name: t("channels.connect.question"), exact: true })).toBeVisible();
     const tooLong = t("tenant.setup.fieldErrors.nameTooLong").replace("{max}", formatNumber(100, locale));
     await expect(dialog.locator("#connection-name-error")).toHaveText(tooLong);
     await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveAttribute("aria-describedby", "connection-name-error connection-name-help");
     await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toBeFocused();
-    await expect(dialog.getByText(t("tenant.metaSignup.nameHelp"), { exact: true })).toBeVisible();
+    await expect(dialog.getByText(t("tenant.setup.name.help").replace("{max}", formatNumber(100, locale)), { exact: true })).toBeVisible();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill(typedName);
     await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveValue(typedName);
-    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
     // #1510 review: step 1 and Start check one rule on the trimmed name they send, so a name step 1 accepts always starts.
     await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
     return dialog;
@@ -148,13 +147,12 @@ export async function metaSignupJourney(
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true })).toBeVisible();
   expect(calls.filter(call => call.path === "attempts")).toHaveLength(1);
   expect(calls.find(call => call.path === "attempts")!.body.name).toBe("Customer service");
-  // DESIGN.md: header, body and footer share one 16 px inset; primary actions are violet; the manual route reads as a link.
-  const inset = await dialog.locator(".modal-head").evaluate(element => getComputedStyle(element).paddingInlineStart);
-  expect(inset).toBe("16px");
+  // DESIGN.md: the sign-in panel has one 16 px inset; primary actions are violet; the manual route reads as a link.
+  const inset = "16px";
   const setup = dialog.locator('section[aria-labelledby="meta-signup-heading"]');
   await expect(setup).toHaveCSS("padding-inline-start", inset);
   await expect(setup).toHaveCSS("padding-inline-end", inset);
-  // The method question shares that inset and sits one inset below the header divider.
+  // The method question shares that inset and sits one inset below the page question.
   const question = dialog.getByText(t("tenant.metaSignup.addAccess.purposeLabel"), { exact: true });
   const textStart = (target: Locator) => target.evaluate(element => {
     const range = document.createRange();
@@ -163,8 +161,8 @@ export async function metaSignupJourney(
     return getComputedStyle(element).direction === "rtl" ? Math.max(...rects.map(rect => rect.right)) : Math.min(...rects.map(rect => rect.left));
   });
   expect(Math.abs(await textStart(question) - await textStart(setup.locator("#meta-signup-heading"))), "method question inset").toBeLessThanOrEqual(1);
-  const [head, questionBox] = await Promise.all([dialog.locator(".modal-head"), question].map(async target => (await readyBoundingBox(target))!));
-  expect(questionBox.y - head.y - head.height, "space under the header divider").toBeGreaterThanOrEqual(15);
+  const [head, questionBox] = await Promise.all([dialog.getByRole("heading", { level: 2 }), question].map(async target => (await readyBoundingBox(target))!));
+  expect(questionBox.y - head.y - head.height, "space under the page question").toBeGreaterThanOrEqual(15);
   await expectTokenColor(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }), "backgroundColor", "--wx-color-accent-solid");
   const manual = dialog.getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true });
   await expectTokenColor(manual, "color", "--wx-color-accent");
@@ -286,13 +284,21 @@ export async function metaSignupJourney(
   await dialog!.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true }).click();
   await dialog!.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }).click();
   const cancellations = calls.filter(call => call.path.endsWith("/cancel")).length;
-  await dialog!.getByRole("button", { name: t("tenant.setup.actions.close"), exact: true }).click();
+  await dialog!.getByRole("button", { name: t("shell.place.channels"), exact: true }).click();
   await dialog!.getByRole("button", { name: t("tenant.dialog.discard.confirm"), exact: true }).click();
   await expect(dialog!).toHaveCount(0);
   await expect(page.getByRole("button", { name: t("tenant.connections.connect"), exact: true })).toBeFocused();
   await expect.poll(() => calls.filter(call => call.path.endsWith("/cancel")).length).toBe(cancellations + 1);
   await page.evaluate(() => (window as unknown as { metaSignupCallbacks: ((value: unknown) => void)[] }).metaSignupCallbacks.at(-1)!({ authResponse: { code: "late-after-close" } }));
   expect(calls.filter(call => call.path.endsWith("/exchange"))).toHaveLength(1);
+
+  // A definitive field rejection returns to the editable name without exposing provider details.
+  dialog = await open();
+  mutationError = "CONNECTION_NAME_INVALID";
+  await dialog!.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true }).click();
+  await expect(dialog!.getByLabel(t("tenant.setup.name.label"))).toBeFocused();
+  await expect(dialog!.locator("#connection-name-error")).toHaveText(t("tenant.setup.fieldErrors.nameInvalid").replace("{max}", formatNumber(100, locale)));
+  await expect(dialog!).not.toContainText("RAW_PROVIDER_DETAIL_MUST_NOT_RENDER");
 
   // Privileged reauthentication is actionable for both mutations and initial reads.
   dialog = await open();

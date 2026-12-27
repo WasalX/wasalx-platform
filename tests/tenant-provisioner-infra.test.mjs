@@ -1,3 +1,4 @@
+import { workspaceSizes } from "../packages/core/dist/workspace-sizes.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -101,6 +102,17 @@ test("CRD admission upgrades the exact schema only without live custom resources
   assert.doesNotMatch(script, /force-conflicts/u);
 });
 
+test("cluster and chart schemas accept exactly the shared workspace sizes", async () => {
+  const crd = parseYaml(await read("infra/helm/wasalx/crds/platform.wasalx.io_tenantworkspaces.yaml"));
+  const schema = JSON.parse(await read("infra/helm/wasalx/values.schema.json"));
+  const values = parseYaml(await read("infra/helm/wasalx/values.yaml"));
+  const profiles = schema.properties.provisioner.properties.controller.properties.resourceProfiles;
+  assert.deepEqual(crd.spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.resourceProfile.enum, workspaceSizes);
+  assert.deepEqual(profiles.required, workspaceSizes);
+  assert.deepEqual(Object.keys(profiles.properties), workspaceSizes);
+  assert.deepEqual(Object.keys(values.provisioner.controller.resourceProfiles), workspaceSizes);
+});
+
 test("Helm gives the provisioner only a projected namespaced custom-resource token", async () => {
   const template = await read("infra/helm/wasalx/templates/tenant-provisioner.yaml");
   const network = await read("infra/helm/wasalx/templates/networkpolicy.yaml");
@@ -126,6 +138,7 @@ test("Helm gives the provisioner only a projected namespaced custom-resource tok
     "WASALX_ZAMMAD_PACKAGE_VERSION",
     "WASALX_ZAMMAD_PACKAGE_SHA256",
     "ZAMMAD_IMAGE_BY_VERSION_JSON",
+    "WORKSPACE_REGIONS",
     "ZAMMAD_CONFIGURATOR_IMAGE",
     "ZAMMAD_NGINX_IMAGE",
     "ZAMMAD_REDIS_IMAGE",

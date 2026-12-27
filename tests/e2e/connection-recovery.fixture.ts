@@ -54,15 +54,17 @@ export function registerConnectionRecoveryJourneys(
       document.dispatchEvent(new Event("visibilitychange")),
     );
     await refresh;
-    const row = page.getByRole("row", { name: /Operations line/u });
-    await expect(row).toContainText(t("tenant.status.connecting"));
-    await page
-      .getByRole("combobox", {
+    const row = page
+      .getByRole("listitem")
+      .filter({ hasText: "Operations line" });
+    await expect(row).toContainText(t("channels.state.connecting"));
+    // A handful of numbers needs no filter, so nothing can hide this one.
+    await expect(
+      page.getByRole("combobox", {
         name: t("tenant.connections.filterState"),
         exact: true,
-      })
-      .selectOption("CONNECTING");
-    await expect(row).toBeVisible();
+      }),
+    ).toHaveCount(0);
     if (admin) {
       const { data } = await (await refresh).json();
       const saved = data.connections.find((entry: { name: string }) => entry.name === "Operations line");
@@ -141,24 +143,25 @@ export function registerConnectionRecoveryJourneys(
     await expect(dialog).toBeVisible();
     await expect(
       dialog.getByRole("heading", {
-        name: t("tenant.setup.steps.chooseTitle"),
+        name: t("channels.connect.question"),
       }),
     ).toBeFocused();
     await expectAxeClean(page);
 
-    const continueButton = dialog.getByRole("button", {
-      name: t("tenant.setup.actions.continue"),
-      exact: true,
-    });
+    // The page holds the focus: the way back is first and the name is last.
+    const lastField = dialog.getByLabel(t("tenant.setup.name.label"));
+    await dialog
+      .getByRole("button", { name: t("shell.place.channels") })
+      .focus();
     await page.keyboard.press("Shift+Tab");
-    await expect(continueButton).toBeFocused();
-    await continueButton.focus();
+    await expect(lastField).toBeFocused();
+    await lastField.focus();
     await page.keyboard.press("Tab");
     await expect(
-      dialog.getByRole("button", { name: t("tenant.setup.actions.close") }),
+      dialog.getByRole("button", { name: t("shell.place.channels") }),
     ).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    await expect(continueButton).toBeFocused();
+    await expect(lastField).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(opener).toBeFocused();
@@ -203,21 +206,9 @@ export function registerConnectionRecoveryJourneys(
     await expect(dialog).toBeVisible();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill(connectionName);
     await dialog
-      .getByRole("button", {
-        name: t("tenant.setup.actions.continue"),
-        exact: true,
-      })
+      .getByText(t("tenant.setup.providers.linkedTitle"), { exact: true })
       .click();
     await dialog.getByLabel(t("tenant.setup.review.accept")).check();
-    await dialog
-      .getByRole("button", {
-        name: t("tenant.setup.actions.continue"),
-        exact: true,
-      })
-      .click();
-    await expect(
-      dialog.getByRole("heading", { name: t("tenant.setup.steps.readyTitle") }),
-    ).toBeVisible();
     await dialog
       .getByRole("button", { name: t("tenant.setup.actions.start") })
       .click();
@@ -229,7 +220,7 @@ export function registerConnectionRecoveryJourneys(
       .getByRole("button", { name: t("tenant.setup.actions.start") })
       .click();
     await expect(
-      dialog.getByRole("heading", { name: t("tenant.setup.steps.startedTitle") }),
+      dialog.getByRole("heading", { name: t("channels.link.title") }),
     ).toBeVisible();
     expect(keys).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/u), keys[0]]);
     await dashboardPending;
@@ -268,7 +259,7 @@ export function registerConnectionRecoveryJourneys(
       releaseDashboard();
     }
     await details
-      .getByRole("button", { name: t("tenant.connection.closeDetails") })
+      .getByRole("button", { name: t("shell.place.channels") })
       .click();
   });
 
@@ -659,11 +650,10 @@ export function registerConnectionRecoveryJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.connection.detailsLabel"),
     });
-    await expect(
-      dialog.getByRole("heading", {
-        name: t("tenant.connection.guidance.working.title"),
-      }),
-    ).toBeVisible();
+    await expect(dialog.locator("#connection-state-title")).toHaveText(
+      t("tenant.connection.guidance.working.title"),
+    );
+    await expect(dialog.locator("#connection-state-title")).toBeVisible();
     await dialog
       .getByRole("button", {
         name: t("tenant.connection.authorization.scan.finished"),
@@ -728,12 +718,10 @@ export function registerConnectionRecoveryJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.connection.detailsLabel"),
     });
-    await expect(
-      dialog.getByRole("heading", {
-        name: t("tenant.connection.guidance.working.title"),
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(dialog.locator("#connection-state-title")).toHaveText(
+      t("tenant.connection.guidance.working.title"),
+    );
+    await expect(dialog.locator("#connection-state-title")).toBeVisible();
     await expect(
       dialog.getByText(t("tenant.connection.authorization.title")),
     ).toHaveCount(0);
@@ -894,7 +882,7 @@ export function registerConnectionRecoveryJourneys(
     await input.fill("DISCONNECT");
     await expect(confirm).toBeEnabled();
     await panel
-      .getByRole("button", { name: t("common.actions.cancel"), exact: true })
+      .getByRole("button", { name: t("number.disconnect.keep"), exact: true })
       .click();
     await expect(panel).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -903,7 +891,7 @@ export function registerConnectionRecoveryJourneys(
     await expect(input).toHaveValue("");
     await expect(confirm).toBeDisabled();
     await panel
-      .getByRole("button", { name: t("common.actions.cancel"), exact: true })
+      .getByRole("button", { name: t("number.disconnect.keep"), exact: true })
       .click();
     await expect(trigger).toBeFocused();
     expect(writes).toEqual([]);

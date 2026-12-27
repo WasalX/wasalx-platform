@@ -49,6 +49,18 @@ export class SecretProvisioningService implements OnModuleDestroy {
 
   async storeRoutingCredential(reference:string,value:ProvisionedRoutingCredential){validateReference(reference);if(value.accessToken!==undefined)validateToken(value.accessToken,"access token");validateToken(value.hmacKey,"HMAC key");if(value.refreshToken!==undefined)validateToken(value.refreshToken,"refresh token");await this.request("/v1/store",{reference,value},false)}
 
+  async storeWebhookSigningSecret(reference: string, hmacKey: string) {
+    validateReference(reference);
+    validateToken(hmacKey, "signing secret");
+    await this.request("/v1/store", { reference, value: { hmacKey } }, false);
+  }
+
+  async storeZatcaUnit(reference: string, value: { privateKey: string; token: string; secret: string }) {
+    validateReference(reference);
+    for (const [label, part] of Object.entries(value)) validateToken(part, label);
+    await this.request("/v1/store", { reference, value }, false);
+  }
+
   /** Deletion is intentionally idempotent so compensation can be safely retried. */
   async deleteSecret(reference: string) {
     validateReference(reference);

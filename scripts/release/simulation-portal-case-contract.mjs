@@ -5,9 +5,11 @@ export const previewId=journey+'native-agent-reply-workflow-preview-and-delivery
 export const qualityIds=['reload','console','network','loading','safe-error-recovery','keyboard-focus','empty','degraded'].map(s=>journey+'ui-quality::'+s+'::02');
 export const qualityChecks=[...qualityIds.map(testId=>({testId,contextId:'tenant_owner-en-desktop'})),...['desktop','tablet','mobile'].flatMap(v=>qualityIds.slice(0,3).map(testId=>({testId,contextId:'agent-en-'+v})))];
 export const caseChecks=[...['tenant_owner-en-desktop','agent-en-desktop','agent-en-tablet','agent-en-mobile'].map(contextId=>({testId:navigationId,contextId})),...qualityChecks,...['desktop','mobile'].map(v=>({testId:previewId,contextId:'agent-en-'+v}))];
+// Reads the shell, Home and the inbox send as POST. Nothing here may change a record.
+const caseReadOperations=new Set(['CHECK','LIST','SHOW','ARTICLES','ARTICLE_CONTENT','CONVERSATION_LIST','CONVERSATION_FIELDS_SHOW','CONVERSATION_START_OPTIONS','TICKET_TEMPLATE_LIST','TAG_LIST','FIELD_LIST','SAVED_REPLY_LIST','WAITING_SUMMARY','REPORT_SUMMARY','AVAILABILITY_SHOW']);
 const key=row=>row.testId+'|'+row.contextId;
 export function allowCaseReadPost(request,origin){
- try{const url=new URL(request.url()),body=request.postDataJSON();return request.method()==='POST'&&url.origin===origin&&url.pathname==='/api/inbox'&&Object.keys(body).sort().join(',')==='input,operation'&&body.input!==null&&typeof body.input==='object'&&!Array.isArray(body.input)&&['CHECK','LIST','SHOW','ARTICLES','ARTICLE_CONTENT'].includes(body.operation);}catch{return false;}
+ try{const url=new URL(request.url()),body=request.postDataJSON();return request.method()==='POST'&&url.origin===origin&&url.pathname==='/api/inbox'&&Object.keys(body).sort().join(',')==='input,operation'&&body.input!==null&&typeof body.input==='object'&&!Array.isArray(body.input)&&caseReadOperations.has(body.operation);}catch{return false;}
 }
 export function exactRows(rows,checks){
  assert.equal(new Set(checks.map(key)).size,checks.length,'Duplicate declared check');

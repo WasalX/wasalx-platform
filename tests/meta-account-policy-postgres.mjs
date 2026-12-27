@@ -533,7 +533,12 @@ export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,r
   // Preserve an actual old admission (no phone field) as an immutable historical
   // control. It is not backfilled by the migration or replayed by the new worker.
   const historical=await insert(),oldOutbox=new OutboxRepository(pool);historical.job.metaBillingSnapshot=(await inspector.query('SELECT meta_billing_snapshot FROM delivery_outbox WHERE id=$1',[historical.job.id])).rows[0].meta_billing_snapshot;
-  await oldOutbox.beginSend(historical.job,historical.lease);
+  // The current beginSend reads the platform sending stop, which 0170 predates.
+  // Run the original worker-role claim transition at its actual schema phase.
+  await tx(pool,tenant,async c=>{
+   assert.equal((await c.query("UPDATE delivery_outbox SET state='SENDING',lease_expires_at=now()+interval '60 seconds',updated_at=now() WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND state='CLAIMED' AND lease_expires_at>=now() AND content_redacted_at IS NULL AND NOT app.delivery_has_active_privacy_target(id)",[tenant,historical.job.id,historical.lease])).rowCount,1);
+   assert.equal((await c.query("UPDATE delivery_attempts SET state='SENDING' WHERE tenant_id=$1 AND delivery_id=$2 AND attempt_number=$3 AND state='CLAIMED'",[tenant,historical.job.id,historical.job.attempts])).rowCount,1);
+  });
   const oldAttempt=(await inspector.query('SELECT id FROM delivery_attempts WHERE delivery_id=$1',[historical.job.id])).rows[0].id;
   const oldAdmission={schemaVersion:1,claim:'MESSAGES_REQUEST_ADMITTED',attemptId:oldAttempt,attemptNumber:1,deliveryId:historical.job.id,admittedAt:new Date().toISOString(),requestSha256:'a'.repeat(64),snapshot:historical.job.metaBillingSnapshot,funding:{responseSha256:null,observedAt:null,expiresAt:null}};
   await tx(pool,tenant,c=>c.query('UPDATE delivery_attempts SET meta_billing_admission=$1 WHERE id=$2',[oldAdmission,oldAttempt]));
@@ -569,7 +574,8 @@ export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,r
   if(previousAdmin===undefined)delete process.env.DATABASE_ADMIN_URL;else process.env.DATABASE_ADMIN_URL=previousAdmin;
   if(previousApp===undefined)delete process.env.META_APP_ID;else process.env.META_APP_ID=previousApp;
   try{if(pool)await pool.end();if(app)await app.end();if(connected)await inspector.end();}
-  finally{try{if(created){await maintenance.query(`DROP DATABASE "${database}" WITH (FORCE)`);assert.equal((await maintenance.query('SELECT count(*)::integer count FROM pg_database WHERE datname=$1',[database])).rows[0].count,0);}}
+  // Not forced: pool.end() returns while its connections still close, and cutting one ends the run. A plain drop waits for them.
+  finally{try{if(created){await maintenance.query(`DROP DATABASE "${database}"`);assert.equal((await maintenance.query('SELECT count(*)::integer count FROM pg_database WHERE datname=$1',[database])).rows[0].count,0);}}
    finally{try{await maintenance.end();}finally{await rm(directory,{recursive:true,force:true});}}}
  }
 }

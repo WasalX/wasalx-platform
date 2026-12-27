@@ -1,3 +1,4 @@
+import { RequiresFeature } from "./feature.guard.js";
 import { Body, Controller, Get, Headers, Param, Post, Query, Req, Res } from "@nestjs/common";
 import type { FastifyReply } from "fastify";
 import { withListCursor, type ListPageQuery } from "./list-pagination.js";
@@ -95,7 +96,7 @@ export class BotFlowsController {
 
   @Get("routing/capabilities")
   @Requires("bot:read")
-  routingCapabilities(){return this.flows.routingCapabilities()}
+  routingCapabilities(@Req() request:AuthenticatedRequest){return this.flows.routingCapabilities(request.principal)}
 
   @Get("routing/sources")
   @Requires("bot:read")
@@ -112,10 +113,12 @@ export class BotFlowsController {
   routingDetail(@Req() request:AuthenticatedRequest,@Param("id") id:string){return this.flows.routingDetail(request.principal,id)}
 
   @Post("routing/integrations/notion/start")
+  @RequiresFeature("routing.customer")
   @Requires("bot:write")
   startNotionRoutingOAuth(@Req() request:AuthenticatedRequest,@Body() body:unknown){return this.flows.startNotionRoutingOAuth(request.principal,String(request.id),body)}
 
   @Post("routing/integrations/notion/callback")
+  @RequiresFeature("routing.customer")
   @Requires("bot:write")
   completeNotionRoutingOAuth(@Req() request:AuthenticatedRequest,@Body() body:unknown){return this.flows.completeNotionRoutingOAuth(request.principal,String(request.id),body)}
 
@@ -124,12 +127,14 @@ export class BotFlowsController {
   abortNotionRoutingOAuth(@Req() request:AuthenticatedRequest,@Body() body:unknown){return this.flows.abortNotionRoutingOAuth(request.principal,String(request.id),body)}
 
   @Post("routing/integrations/credential")
+  @RequiresFeature("routing.customer")
   @Requires("bot:write")
   storeRoutingCredential(@Req() request:AuthenticatedRequest,@Headers("idempotency-key") key:string,@Body() body:unknown){
     return this.flows.storeRoutingCredential(request.principal,key,String(request.id),body);
   }
 
   @Post("routing/integrations/:id/test")
+  @RequiresFeature("routing.customer")
   @Requires("bot:write")
   testRoutingCredential(@Req() request:AuthenticatedRequest,@Param("id") id:string,@Headers("idempotency-key") key:string,@Body() body:unknown){
     return this.flows.testRoutingCredential(request.principal,id,key,String(request.id),body);
@@ -142,18 +147,21 @@ export class BotFlowsController {
   }
 
   @Post("routing/:versionId/sources/:sourceId/qualify")
+  @RequiresFeature("routing.customer")
   @Requires("bot:write")
   qualifyRoutingSource(@Req() request:AuthenticatedRequest,@Param("versionId") versionId:string,@Param("sourceId") sourceId:string,@Headers("idempotency-key") key:string,@Body() body:unknown){
     return this.flows.qualifyRoutingSource(request.principal,versionId,sourceId,key,String(request.id),body);
   }
 
   @Post("routing/sources/:id/sync")
+  @RequiresFeature("routing.customer")
   @Requires("bot:write")
   syncRoutingSource(@Req() request:AuthenticatedRequest,@Param("id") id:string,@Headers("idempotency-key") key:string,@Body() body:unknown){
     return this.flows.syncRoutingSource(request.principal,id,key,String(request.id),body);
   }
 
   @Post("routing")
+  @RequiresFeature("routing.customer")
   @Requires("bot:write")
   createRouting(@Req() request:AuthenticatedRequest,@Headers("idempotency-key") key:string,@Body() body:unknown){
     return this.flows.createRouting(request.principal,key,String(request.id),body);
@@ -164,18 +172,21 @@ export class BotFlowsController {
   simulateRouting(@Req() request:AuthenticatedRequest,@Body() body:unknown){return this.flows.simulateRouting(request.principal,body)}
 
   @Post("routing/:id/activate")
+  @RequiresFeature("routing.customer")
   @Requires("bot:write")
   activateRouting(@Req() request:AuthenticatedRequest,@Param("id") id:string,@Headers("idempotency-key") key:string,@Body() body:unknown){
     return this.flows.activateRouting(request.principal,id,key,String(request.id),body);
   }
 
   @Post("actions")
+  @RequiresFeature("automation.plugin-actions")
   @Requires("bot:write")
   saveAction(@Req() request: AuthenticatedRequest, @Headers("idempotency-key") key:string, @Body() body: unknown) {
     return this.flows.saveAction(request.principal, key, String(request.id), body);
   }
 
   @Post("actions/credential")
+  @RequiresFeature("automation.plugin-actions")
   @Requires("bot:write")
   storeActionCredential(@Req() request: AuthenticatedRequest, @Headers("idempotency-key") key:string, @Body() body: unknown) {
     return this.flows.storeActionCredential(request.principal, key, String(request.id), body);
@@ -197,12 +208,14 @@ export class BotFlowsController {
   actionDetail(@Req() request:AuthenticatedRequest,@Param("actionKey") actionKey:string){return this.flows.actionDetail(request.principal,actionKey)}
 
   @Post("actions/:actionKey/revisions/:revision/restore")
+  @RequiresFeature("automation.plugin-actions")
   @Requires("bot:write")
   restoreActionRevision(@Req() request:AuthenticatedRequest,@Param("actionKey") actionKey:string,@Param("revision") revision:string,@Headers("idempotency-key") key:string,@Body() body:unknown){
     return this.flows.restoreActionRevision(request.principal,actionKey,revision,key,String(request.id),body);
   }
 
   @Post("actions/:actionKey/qualifications")
+  @RequiresFeature("automation.plugin-actions")
   @Requires("bot:write")
   qualifyAction(@Req() request:AuthenticatedRequest,@Param("actionKey") actionKey:string,@Headers("idempotency-key") key:string,@Body() body:unknown){
     return this.flows.qualifyAction(request.principal,actionKey,key,String(request.id),body);

@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
 import { arabicAutomationMessages } from "../lib/i18n/messages/ar/automation.ts";
+import { arabicEventRulesMessages } from "../lib/i18n/messages/ar/event-rules.ts";
+import { englishEventRulesMessages } from "../lib/i18n/messages/en/event-rules.ts";
 import { arabicCaseMessages } from "../lib/i18n/messages/ar/cases.ts";
 import { englishAutomationMessages } from "../lib/i18n/messages/en/automation.ts";
 import { englishCaseMessages } from "../lib/i18n/messages/en/cases.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 test("automation, routing, and case dictionaries have exact bilingual key parity", () => {
   assert.deepEqual(
@@ -33,7 +37,7 @@ test("automation, routing, and case dictionaries have exact bilingual key parity
 });
 
 test("ticket event workflow and managed group copy retains Arabic text", () => {
-  const entries = Object.entries(arabicAutomationMessages).filter(([key]) => key.startsWith("ticketEvent.workspace."));
+  const entries = Object.entries({ ...arabicAutomationMessages, ...arabicEventRulesMessages }).filter(([key]) => key.startsWith("ticketEvent.workspace.") || (key.startsWith("eventRules.") && key !== "eventRules.step"));
   entries.push(["tenant.group.configuration.messages.workflowManaged", arabicTenantMessages["tenant.group.configuration.messages.workflowManaged"]]);
   for (const [key, value] of entries) {
     assert.match(value, /[\u0600-\u06ff]/u, key);
@@ -50,18 +54,18 @@ test("Arabic operator copy interpolates identifiers without losing the localized
     automation("routing.detail.title", { name: "ACME", version: "٣" }),
     "ACME · الإصدار ٣",
   );
-  assert.equal(cases("cases.count", { visible: "٢", total: "٥" }), "٢ من ٥");
-  assert.match(automation("bot.command.handoffHelp"), /من دون إعادة إرسال/u);
-  assert.match(automation("bot.flow.engineNotice"), /يدير WasalX تدفق البوت هذا بالكامل/u);
-  assert.match(cases("cases.dialog.reauthenticate"), /المصادقة/u);
+  assert.equal(cases("cases.updated.detached", { time: "قبل ٥ دقائق" }), "انتهت قبل ٥ دقائق");
+  assert.match(automation("bot.command.handoffHelp"), /ولا يُنفّذ الإجراء مرة أخرى/u);
+  assert.match(automation("bot.keepOpen.title"), /[\u0600-\u06ff]/u);
+  assert.match(cases("cases.dialog.reauthenticate"), /تسجيل الدخول/u);
   assert.equal(englishAutomation("routing.versions.createdAt"), "Created");
   assert.equal(automation("routing.versions.createdAt"), "تاريخ الإنشاء");
 });
 
 test("localized operator surfaces declare direction, use native formatters, and keep case CSS logical", async () => {
   const [bot, routing, cases, styles] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/ClientRouting.tsx", import.meta.url), "utf8"),
+    readBotsSource(),
+    readCustomersSource(),
     readFile(new URL("../app/CaseLifecycle.tsx", import.meta.url), "utf8"),
     readFile(
       new URL("../app/CaseLifecycle.module.css", import.meta.url),
@@ -74,7 +78,7 @@ test("localized operator surfaces declare direction, use native formatters, and 
     assert.match(source, /dir=\{direction\}/);
     assert.match(source, /format(?:DateTime|Number|RelativeTime)/);
   }
-  assert.match(bot, /t\("bot\.flow\.engineNotice"\)/u);
+  assert.match(bot, /keepOpenPolicySummary\(definition, locale, t\)/u);
   assert.match(cases, /<bdi>/);
   assert.match(cases, /<bdi dir="auto">\{row\.group_name\}<\/bdi>/u);
   assert.match(cases, /\/api\/cases\?limit=200&before=/u);
@@ -93,8 +97,8 @@ test("localized operator surfaces declare direction, use native formatters, and 
 
 test("operator failures and unknown states never expose raw internal copy", async () => {
   const [bot, routing, cases, shell, styles, operatorUi] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/ClientRouting.tsx", import.meta.url), "utf8"),
+    readBotsSource(),
+    readCustomersSource(),
     readFile(new URL("../app/CaseLifecycle.tsx", import.meta.url), "utf8"),
     readTenantPortalSource(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
@@ -127,23 +131,23 @@ test("operator failures and unknown states never expose raw internal copy", asyn
     assert.ok(dictionary["tenant.rules.readiness.issue.savedExampleMismatch"]);
     assert.ok(dictionary["tenant.rules.readiness.issue.unknown"]);
   }
-  assert.equal(englishTenantMessages["tenant.description.cases"], "See current and past links between group references and support cases.");
+  assert.equal(englishTenantMessages["tenant.description.cases"], "See current and past links between group references and cases.");
   assert.match(arabicTenantMessages["tenant.description.cases"], /[\u0600-\u06ff]/u);
   assert.equal(englishAutomationMessages["routing.clients.unknownMatcher"], "Unavailable match type");
   assert.match(arabicAutomationMessages["routing.clients.unknownMatcher"], /[\u0600-\u06ff]/u);
-  assert.equal(englishCaseMessages["cases.state.unknown"], "Status unavailable");
+  assert.equal(englishCaseMessages["cases.state.unknown"], "Status not available");
   assert.match(arabicCaseMessages["cases.state.unknown"], /[\u0600-\u06ff]/u);
 });
 
 test("workflow counts use singular English and retain disabled and legacy states", async () => {
   const [source, ts, format] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
+    readBotsSource(),
     import("typescript"), import("../lib/i18n/format.ts"),
   ]);
   const parsed = ts.default.createSourceFile("BotAutomation.tsx", source, ts.default.ScriptTarget.Latest, true, ts.default.ScriptKind.TSX);
   const declaration = parsed.statements.find(node => ts.default.isFunctionDeclaration(node) && node.name?.text === "keepOpenPolicySummary");
   assert.ok(declaration);
-  const compiled = ts.default.transpileModule(declaration.getText(parsed), { compilerOptions: { target: ts.default.ScriptTarget.ES2022 } }).outputText;
+  const compiled = ts.default.transpileModule(declaration.getText(parsed).replace(/^export /u, ""), { compilerOptions: { target: ts.default.ScriptTarget.ES2022 } }).outputText;
   const summary = new Function("formatNumber", `${compiled};return keepOpenPolicySummary;`)(format.formatNumber);
   for (const [locale, dictionary] of [["en", englishAutomationMessages], ["ar", arabicAutomationMessages]]) {
     const t = createTranslator(dictionary);
@@ -151,21 +155,21 @@ test("workflow counts use singular English and retain disabled and legacy states
     for (const minutes of [1, 2, 120]) {
       const actual = summary({ keepOpenPolicy: { ...policy, humanReplyPauseMinutes: minutes } }, locale, t);
       assert.equal(actual, t(minutes === 1 ? "bot.keepOpen.summaryOne" : "bot.keepOpen.summary", { minutes: format.formatNumber(minutes, locale), menu: t("bot.keepOpen.available"), resolution: t("bot.keepOpen.unavailable") }));
-      if (locale === "en") assert.match(actual, new RegExp(`^Return after ${minutes} ${minutes === 1 ? "minute;" : "minutes;"}`, "u"));
+      if (locale === "en") assert.match(actual, new RegExp(`^Bot returns after ${minutes} ${minutes === 1 ? "minute\\." : "minutes\\."}`, "u"));
     }
     assert.equal(summary(null, locale, t), t("bot.keepOpen.existing"));
     assert.equal(summary({ keepOpenPolicy: { ...policy, humanReplyPauseMinutes: null } }, locale, t), t("bot.keepOpen.summaryNoReturn", { menu: t("bot.keepOpen.available"), resolution: t("bot.keepOpen.unavailable") }));
     for (const count of [0, 1, 2]) {
-      const preview = t("ticketEvent.preview.summary", { count, steps: count, skipped: count });
+      const preview = createTranslator(locale === "ar" ? arabicEventRulesMessages : englishEventRulesMessages)("eventRules.test.summary", { count, steps: count, skipped: count });
       assert.doesNotMatch(preview, /\{(?:count|steps|skipped)\}/u);
-      if (locale === "en") assert.equal(preview, `Actions planned: ${count}; steps: ${count}; messages skipped: ${count}.`);
+      if (locale === "en") assert.equal(preview, `Actions: ${count}. Steps: ${count}. Skipped messages: ${count}.`);
     }
   }
 });
 
 test("workflow step labels disambiguate duplicate types and use each version's own order", async () => {
   const [source, ts, format] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
+    readBotsSource(),
     import("typescript"), import("../lib/i18n/format.ts"),
   ]);
   const parsed = ts.default.createSourceFile("BotAutomation.tsx", source, ts.default.ScriptTarget.Latest, true, ts.default.ScriptKind.TSX);
@@ -173,7 +177,7 @@ test("workflow step labels disambiguate duplicate types and use each version's o
   const declarations = names.map(name => {
     const declaration = parsed.statements.find(node => ts.default.isFunctionDeclaration(node) && node.name?.text === name);
     assert.ok(declaration, name);
-    return declaration.getText(parsed);
+    return declaration.getText(parsed).replace(/^export /u, "");
   });
   const compiled = ts.default.transpileModule(declarations.join("\n"), { compilerOptions: { target: ts.default.ScriptTarget.ES2022 } }).outputText;
   const helpers = new Function("formatNumber", `${compiled};return {workflowStepLabel,nodeDescription,comparisonSettingValue,isolate};`)(format.formatNumber);
@@ -212,10 +216,10 @@ test("workflow step labels disambiguate duplicate types and use each version's o
 });
 
 test("plugin credential instructions distinguish private token entry from saved references", () => {
-  assert.doesNotMatch(englishAutomationMessages["bot.actionForm.help"], /never entered/iu);
-  assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /token itself, not a secret reference/u);
-  assert.match(englishAutomationMessages["plugins.form.credentialRotateHelp"], /Leave blank.*new private token/u);
-  assert.match(englishAutomationMessages["plugins.form.connectAccountHelp"], /Notion workspace.*private token.*recovery/u);
-  assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /رمز الوصول الخاص نفسه، وليس مرجع سر/u);
-  assert.match(arabicAutomationMessages["bot.actionForm.help"], /تُخزّن.*بأمان/u);
+  assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /kept safe and never shown again/u);
+  assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /^Paste the key itself/u);
+  assert.match(englishAutomationMessages["plugins.form.credentialRotateHelp"], /Leave empty to keep.*paste a new one/u);
+  assert.match(englishAutomationMessages["plugins.form.connectAccountHelp"], /Notion workspace.*secret key/u);
+  assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /^الصق المفتاح نفسه/u);
+  assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /يُحفظ بأمان ولا يُعرض مرة أخرى/u);
 });

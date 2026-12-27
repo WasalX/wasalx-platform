@@ -10,13 +10,9 @@ export const adapterUrl = new URL(
   "../../services/connector-worker/dist/packages/connectors/src/meta.js",
   import.meta.url,
 ).href;
-export const undiciUrl = pathToFileURL(
-  createRequire(
-    createRequire(require.resolve("wrangler/package.json")).resolve(
-      "miniflare",
-    ),
-  ).resolve("undici"),
-).href;
+// Tests hand this Agent to Node's built-in fetch, so it must stay on Node's
+// bundled undici major; Miniflare's own copy moves ahead of it.
+export const undiciUrl = pathToFileURL(require.resolve("undici")).href;
 // Same ephemeral OpenSSL CA/server pattern as smtp-simulation-tls.test.mjs.
 export async function testTls(host = "graph.facebook.com") {
   if (process.platform === "win32") return {};

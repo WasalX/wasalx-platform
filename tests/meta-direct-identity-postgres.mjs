@@ -14,6 +14,7 @@ import {metaTestRecipientAdmission,resolveMetaTestRecipientLink,resolveMetaTestS
 import {verifyMetaTestPhoneSnapshots} from './meta-test-phone-policy-postgres.mjs';
 import {prepareDirectCustomerClose,directCustomerCloseAdmission} from '../packages/core/dist/direct-customer-close.js';
 import {reserveDirectNativeReply} from '../services/control-api/dist/direct-native-operations.js';
+import {verifyConversationStart} from './conversation-start-postgres.mjs';
 import {ZammadInternalController} from '../services/control-api/dist/zammad-internal.controller.js';
 
 import {createHash,createHmac,randomUUID} from 'node:crypto';
@@ -802,6 +803,8 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     assert.equal(wakes,wakesBeforeRefusal);
     assert.deepEqual(await service.sendTicketTemplate('Synthetic native claims',selection),queued);
    },apiPool);
+   await verifyConversationStart({admin,tenantId,foreignTenantId:randomUUID(),instanceId,connectionId,appId,asset,secretReference,proof,
+    accessToken:templateAccessToken,existing:{phone:`+${phone}`,ticketId},requirePayment:selectTemplatePaymentResponsibility});
    // The real dispatch safety lock under the worker role, RLS and genuine row locks.
    // Each refused case must return NULL; a held lock must block a revision bump.
    const lockFunction='app.lock_meta_ticket_template_safety(uuid,uuid,text)';

@@ -84,6 +84,11 @@ before dispatch and holds the send when signed template safety changes before
 admission. Marketing preferences are checked at the same boundary. The ticket
 tracks the exact delivery, including after a lost response or tab reload.
 
+An agent can also start a private conversation from an official number with an
+approved template. The same checks apply. WasalX reuses the person's case when
+one exists, queues the template with the new conversation in one transaction, and
+keeps the operation receipt so that a lost response never sends it again.
+
 ## Release notes
 
 Promotion renders notes from the release tag, verified source commit and sorted
@@ -95,6 +100,20 @@ links to the source history.
 Promotion omits empty sections and keeps contributor details and PR text out of
 the release notes. The [release configuration](../.github/release.yml) defines
 the label mapping for Added, Fixed, Breaking & Upgrade Notes, and Security.
+
+### Notes for customers
+
+Workspaces read a second, shorter kind of note under **Settings > What's new**.
+Operators write it in the platform console under **Releases**, in English and
+Arabic, and publish or withdraw it there. The `platform_releases` table is its
+only source: a published row shows in every workspace at once, a draft in none,
+and only a draft can be deleted. Write the version as in the stable tag without
+its `v`, such as `1.4.0`, and publish after that version is installed.
+
+The same place lists the commit of the installed WasalX build
+(`WASALX_SOURCE_REVISION`, set when CI builds the control API image) and each
+workspace's help desk and add-on versions, the only ones that can differ
+between workspaces.
 
 ## Nightly installer evidence
 

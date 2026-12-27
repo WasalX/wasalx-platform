@@ -191,6 +191,34 @@ test("resume reverses the exact persistent suspension resource", () => {
   ).credentials_enabled, true);
 });
 
+test("removal turns each existing resource absent and needs proof that it is gone", () => {
+  const removal = (type, desired = {}) => parseProviderRequest(request({
+    action: `remove_${type}`,
+    desired: { ...request().desired, desired_state: "Removed", desired_step: "remove", ...desired },
+  }), tenantId, `remove_${type}`);
+  for (const type of ["identity", "database", "search", "storage", "secrets"]) {
+    const input = removal(type);
+    const resource = buildProviderResource(input, "wasalx");
+    assert.equal(resource.metadata.name, `tenant-${tenantId.replaceAll("-", "")}-${type}`);
+    assert.equal(resource.spec.resourceType, type);
+    assert.equal(resource.spec.lifecycle, "Absent");
+    resource.metadata.generation = 8;
+    const status = (evidence) => ({
+      ...resource,
+      status: { phase: "READY", observedGeneration: 8, fencingToken: 19, idempotencyKey: input.idempotency_key, evidence },
+    });
+    const removed_at = new Date().toISOString();
+    assert.equal(validateReadyEvidence(input, status({ removed: true, removed_at })).removed, true);
+    assert.throws(() => validateReadyEvidence(input, status({ removed: false, removed_at })), /invalid evidence/u);
+  }
+  assert.throws(() => removal("database", { desired_state: "Active" }), /invalid/u);
+  assert.throws(() => removal("database", { desired_step: "database" }), /invalid/u);
+  assert.throws(() => parseProviderRequest(request({
+    action: "database",
+    desired: { ...request().desired, desired_state: "Removed", desired_step: "remove" },
+  }), tenantId, "database"), /invalid/u);
+});
+
 test("resume health verification reuses the durable health resource contract", () => {
   for (const desiredStep of ["resume_prepare", "resume_publish"]) {
     const parsed = parseProviderRequest(request({

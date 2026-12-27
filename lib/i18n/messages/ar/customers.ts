@@ -1,0 +1,37 @@
+import type { englishCustomersMessages } from "../en/customers.ts";
+import type { DictionaryFor } from "../../translate.ts";
+
+export const arabicCustomersMessages = {
+  "customers.add": "إضافة عميل",
+  "customers.addFirst": "أضف أول عميل",
+  "customers.empty": "لا يوجد عملاء بعد",
+  "customers.everyone": "بقية العملاء",
+  "customers.noMatch": "لا يوجد تطابق",
+  "customers.unnamed": "عميل بلا اسم",
+  "customers.showMore": "عرض المزيد: {count}",
+  "customers.connectSystem": "ربط نظام",
+  "customers.source.details": "التفاصيل",
+  "customers.missingTeam": "هل ينقص فريق؟",
+  "customers.state.live": "منشورة",
+  "customers.state.draft": "مسودة",
+  "customers.state.earlier": "سابقة",
+  "customers.step.label": "الخطوات",
+  "customers.step.sources": "المصادر",
+  "customers.editor.separateDraft":
+    "تبدأ هذه النسخة من القائمة المنشورة، ولا تشمل التغييرات المنتظرة في الإصدار {version}.",
+  "customers.conflict.title": "{value} مسجّل لدى {customers}",
+  "customers.conflict.keep": "إبقاؤه لدى {customer}",
+  "customers.conflict.open": "فتح {customer}",
+  "customers.publish.label": "النشر",
+  "customers.publish.waiting": "توجد تغييرات بانتظار النشر",
+  "customers.publish.one": "تغيير واحد بانتظار النشر",
+  "customers.publish.count": "التغييرات المنتظرة للنشر: {count}",
+  "customers.publish.added": "عملاء مضافون: {count}",
+  "customers.publish.changed": "عملاء معدّلون: {count}",
+  "customers.publish.removed": "عملاء محذوفون: {count}",
+  "customers.publish.settings": "إعدادات معدّلة: {count}",
+  "customers.publish.same": "هذه القائمة مطابقة للقائمة المنشورة.",
+  "customers.publish.old": "الإصدار {version} لم يعد منشورًا",
+  "customers.publish.open": "عرض التغييرات",
+  "customers.publish.live": "عرض القائمة المنشورة",
+} as const satisfies DictionaryFor<typeof englishCustomersMessages>;

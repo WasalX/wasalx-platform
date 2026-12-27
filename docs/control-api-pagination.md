@@ -63,7 +63,7 @@ section. Clients can restart from the first page to refresh the ordering.
 returns `{ open, attention }` from a single tenant-scoped SQL aggregate under
 row-level security. `open` counts every open review in the workspace, and
 `attention` counts open reviews whose own delivery is not already in a failed
-or unknown state. Overview attention totals and the Operator review badge use
+or unknown state. Overview attention totals and the To check badge use
 this aggregate instead of counting the first page of `/v1/reviews`.
 
 `GET /platform/v1/operations/tenants/:tenantId/meta/account-transitions`
@@ -73,3 +73,5 @@ same route (the platform console proxy accepts only that one UUID query
 parameter on the list). A cursor that is not a plan of that workspace returns
 HTTP 404. The plan selector's Load more control follows it, and Refresh plans
 rereads as many pages as were shown.
+
+The [portal operations](portal-operations.md) of the redesign use `next_cursor` in the response body instead.

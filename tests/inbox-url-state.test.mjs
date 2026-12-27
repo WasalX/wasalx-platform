@@ -79,24 +79,27 @@ test("navigationUrl keeps Inbox filter and search within the Inbox and drops the
     ts.ScriptKind.TSX,
   );
   const pick = (predicate) => file.statements.find(predicate)?.getText(file);
-  const keys = pick(
-    (node) =>
-      ts.isVariableStatement(node) &&
-      node.declarationList.declarations.some(
-        (item) => item.name.getText(file) === "NAVIGATION_TARGET_KEYS",
-      ),
-  );
+  const constant = (name) =>
+    pick(
+      (node) =>
+        ts.isVariableStatement(node) &&
+        node.declarationList.declarations.some(
+          (item) => item.name.getText(file) === name,
+        ),
+    );
+  const targetKeys = constant("NAVIGATION_TARGET_KEYS");
+  const viewKeys = constant("VIEW_KEYS");
   const fn = pick(
     (node) =>
       ts.isFunctionDeclaration(node) && node.name?.text === "navigationUrl",
   );
   assert.ok(
-    keys && fn,
-    "navigationUrl and NAVIGATION_TARGET_KEYS must stay in WasalXApp.tsx",
+    targetKeys && viewKeys && fn,
+    "navigationUrl, NAVIGATION_TARGET_KEYS and VIEW_KEYS must stay in WasalXApp.tsx",
   );
   const options = { compilerOptions: { target: ts.ScriptTarget.ES2022 } };
   const navigationUrl = new Function(
-    `${ts.transpileModule(keys, options).outputText}${ts.transpileModule(fn, options).outputText}; return navigationUrl;`,
+    `${ts.transpileModule(`${targetKeys}\n${viewKeys}`, options).outputText}${ts.transpileModule(fn, options).outputText}; return navigationUrl;`,
   )();
 
   const filtered = `${origin}/app?view=inbox&filter=closed&q=refund`;
@@ -113,28 +116,21 @@ test("navigationUrl keeps Inbox filter and search within the Inbox and drops the
   );
 });
 
-test("Inbox reads and writes its filter and search through the shared URL helper", async () => {
-  const source = await read("app/Inbox.tsx");
+test("the conversation list reads and writes its filters and search through the shared URL helper", async () => {
+  const source = await read("app/conversation/ConversationList.tsx");
+  assert.match(source, /parseConversationFilters\(params\.get\("filter"\)\)/u);
   assert.match(
     source,
-    /const INBOX_FILTERS = \["open", (?:"[a-z]+", )*"closed", "all"\] as const;/u,
+    /readUrlQueryParam\(\s*params,\s*"q",\s*CONVERSATION_QUERY_LENGTH,\s*\)/u,
   );
   assert.match(
     source,
-    /readUrlEnumParam\(params, "filter", INBOX_FILTERS, "open"\)/u,
-  );
-  assert.match(source, /readUrlQueryParam\(params, "q", INBOX_QUERY_LENGTH\)/u);
-  assert.match(
-    source,
-    /syncUrlViewParams\(\{ q: normalizeUrlQueryValue\(value, INBOX_QUERY_LENGTH\) \|\| null \}, "inbox"\);/u,
+    /syncUrlViewParams\(\s*\{ q: normalizeUrlQueryValue\(value, CONVERSATION_QUERY_LENGTH\) \|\| null \},\s*"inbox",\s*\);/u,
   );
   assert.match(
     source,
-    /syncUrlViewParams\(\{ filter: next === "open" \? null : next \}, "inbox", "push"\);/u,
+    /syncUrlViewParams\(\s*\{ filter: formatConversationFilters\(next\) \},\s*"inbox",\s*"push",\s*\);/u,
   );
-  assert.match(
-    source,
-    /window\.addEventListener\("popstate", restoreUrlState\)/u,
-  );
-  assert.match(source, /maxLength=\{INBOX_QUERY_LENGTH\}/u);
+  assert.match(source, /window\.addEventListener\("popstate", restore\)/u);
+  assert.match(source, /maxLength=\{CONVERSATION_QUERY_LENGTH\}/u);
 });

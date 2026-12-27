@@ -1,3 +1,6 @@
+import type { WorkspaceSize } from "../../packages/core/src/workspace-sizes.ts";
+import type { PlatformPermission, PlatformRole } from "../../packages/core/src/platform-permissions.ts";
+
 export type PlatformOverview = {
   generated_at: string;
   tenant_summary: {
@@ -114,6 +117,9 @@ export type TenantOperation = {
   completed_at?: string;
   zammad_state?: string;
   zammad_version?: string;
+  /** The plan and the connected numbers; an older control API sends neither. */
+  plan?: { nameEn: string; nameAr: string } | null;
+  number_count?: number;
   created_at: string;
   updated_at: string;
 };
@@ -147,3 +153,45 @@ export type TenantUsage = {
     updated_at: string;
   }>;
 };
+
+/** What the server accepts for a new workspace; the first of each is preselected. */
+export type TenantDeploymentOptions = {
+  zammadVersions: string[];
+  resourceProfiles: WorkspaceSize[];
+  regions: string[];
+};
+
+export type PlatformOperatorAccess = { subject: string; roles: PlatformRole[]; permissions: PlatformPermission[] };
+
+export type PlatformOperatorAccount = {
+  subject: string;
+  /** Missing until the operator signs in for the first time since roles were added. */
+  email: string | null;
+  display_name: string | null;
+  roles: PlatformRole[];
+  version: number | string;
+  last_seen_at: string;
+};
+
+export type PlatformOperatorsPage = { items: PlatformOperatorAccount[]; next_cursor?: string | null };
+
+export type WorkspaceClosure = {
+  id: string;
+  state: "EXPORTING" | "GRACE" | "DELETING" | "STOPPING" | "REMOVING" | "CLOSED" | "CANCELLED";
+  grace_days: number;
+  reason: string;
+  delete_after?: string | null;
+  version: number | string;
+  created_at: string;
+  closed_at?: string | null;
+  /** How many files the export has so far. */
+  export_parts?: number;
+  export_downloaded_at?: string | null;
+  attention?: "EXPORT_TOO_LARGE" | "EXPORT_FAILED" | "LEGAL_HOLD" | "DELETION_FAILED" | "STOP_FAILED" | "REMOVE_FAILED" | "WORKSPACE_PAUSED" | null;
+  /** Whether this closing also deletes the storage; it is a step only then. */
+  storage_removal?: boolean;
+  can_cancel: boolean;
+  can_retry: boolean;
+};
+
+export type SendingControl = { enabled: boolean; version: number | string; reason: string; updatedAt: string };

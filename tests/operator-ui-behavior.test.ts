@@ -1,3 +1,4 @@
+import { formatDateTime } from "../lib/i18n/format.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -140,13 +141,18 @@ test("cost usage preserves both period edits queued in one render", async (t) =>
   const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "MetaCostUsage");
   assert.ok(declaration, "The cost usage component is available");
   const compiled = ts.transpileModule(declaration.getText(ast).replace(/^export /u, ""), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  const load = (name: string) => {
+    const helper = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
+    assert.ok(helper, `${name} is available`);
+    return new Function(`${ts.transpileModule(helper.getText(ast).replace(/^export /u, ""), {}).outputText};return ${name};`)();
+  };
   // The period fields are the shared NativeDateField (#1445); here it renders its label and the plain native input.
   const NativeDateField = ({ label, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { label: React.ReactNode }) =>
     React.createElement("label", null, label, React.createElement("input", props));
   const CostUsage: typeof import("../app/MetaCostUsage.tsx").MetaCostUsage = new Function(
-    "React", "useState", "useRef", "useEffect", "useCallback", "useI18n", "useVisibleRefresh", "styles", "NativeDateField",
+    "React", "useState", "useRef", "useEffect", "useCallback", "useI18n", "useVisibleRefresh", "styles", "NativeDateField", "utcMonth", "formatDateTime",
     `${compiled};return MetaCostUsage;`,
-  )(React, React.useState, React.useRef, React.useEffect, React.useCallback, () => ({ t: (key: string) => key }), () => {}, {}, NativeDateField);
+  )(React, React.useState, React.useRef, React.useEffect, React.useCallback, () => ({ t: (key: string) => key, locale: "en" }), () => {}, {}, NativeDateField, load("utcMonth"), formatDateTime);
 
   const from = "2026-10-01T00:00";
   const to = "2026-11-01T00:00";
@@ -175,6 +181,42 @@ test("cost usage preserves both period edits queued in one render", async (t) =>
   const html = renderToStaticMarkup(React.createElement(EditPeriod));
   assert.doesNotMatch(html, /cost\.invalidPeriod/u, "Both edits should form a valid period for the cost request");
   assert.ok(html.includes(`value="${from}"`) && html.includes(`value="${to}"`), "Both date inputs should retain their edited values");
+  assert.match(html, /<option value="custom" selected="">/u, "Edited dates are not shown as a listed month");
+  assert.doesNotMatch(html, /hidden=""/u, "The exact dates stay visible while they are in use");
+
+  const utcMonth = load("utcMonth");
+  assert.deepEqual(utcMonth(new Date("2026-12-31T23:30:00-05:00"), 0), { from: "2027-01-01T00:00", to: "2027-02-01T00:00" }, "Months follow UTC");
+  assert.deepEqual(utcMonth(new Date("2026-01-31T12:00:00Z"), 2), { from: "2025-11-01T00:00", to: "2025-12-01T00:00" });
+
+  // Each purpose and traffic source keeps its own exact amounts; none are added together or lost.
+  const total = (purpose: string, evidenceMode: string, amount: string | null) => ({ purpose, evidenceMode, amount });
+  const groups = load("costSummaries")({
+    coverage: [{ purpose: "UPSTREAM_REFERENCE", evidence_mode: "LIVE", delivered: 2 }],
+    totals: [total("UPSTREAM_REFERENCE", "LIVE", "12345678901234567890.12"), total("UPSTREAM_REFERENCE", "LIVE", null), total("CUSTOMER_TARIFF", "LIVE", "0.01")],
+  }) as { purpose: string; counts: unknown; totals: { amount: string | null }[] }[];
+  assert.deepEqual(groups.map(group => [group.purpose, group.counts !== null, group.totals.map(item => item.amount)]), [
+    ["UPSTREAM_REFERENCE", true, ["12345678901234567890.12", null]],
+    ["CUSTOMER_TARIFF", false, ["0.01"]],
+  ]);
+});
+
+test("the template list groups languages under one name and searches names and text", async () => {
+  const source = await readFile(new URL("../app/MetaTemplateList.tsx", import.meta.url), "utf8");
+  const ast = ts.createSourceFile("MetaTemplateList.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const helper = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "groupTemplates");
+  assert.ok(helper);
+  const groupTemplates = new Function(`${ts.transpileModule(helper.getText(ast).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText};return groupTemplates;`)() as
+    typeof import("../app/MetaTemplateList.tsx").groupTemplates;
+  const templates = [
+    { id: "1", name: "appointment_reminder", language: "en_US", body: "Your appointment is tomorrow", variables: 0 },
+    { id: "2", name: "follow_up", language: "en_US", body: "Do you still need help?", variables: 0 },
+    { id: "3", name: "appointment_reminder", language: "ar", body: "موعدك غدًا", variables: 0 },
+  ];
+  const found = (query: string) => groupTemplates(templates, query).map(group => [group.name, group.versions.map(item => item.id)]);
+  assert.deepEqual(found(""), [["appointment_reminder", ["1", "3"]], ["follow_up", ["2"]]]);
+  assert.deepEqual(found("Follow Up"), [["follow_up", ["2"]]]);
+  assert.deepEqual(found("موعدك"), [["appointment_reminder", ["1", "3"]]]);
+  assert.deepEqual(found("nothing"), []);
 });
 
 type ElementProps = Record<string, unknown> & { children?: React.ReactNode };
@@ -383,7 +425,7 @@ test("WasalXApp and Deliveries wire shared review summary fencing and fail-close
   assert.match(shell, /reviewsDenied=\{handleReviewsDenied\}/u);
   assert.match(shell, /return \(\) => \{ active = false; controller\.abort\(\);fence\.invalidate\(\) \};/u);
   assert.match(deliveries, /if \(reviewsDenied\) reviewsDenied\(\);/u);
-  assert.match(deliveries, /\{reviews&&!\(reviewError&&!reviews\.length\)\?<em>/u);
+  assert.match(deliveries, /reviewError && !reviews\?\.length \? 0 : openReviewCount \?\?/u);
 });
 
 function findElements(node: React.ReactNode, predicate: (el: React.ReactElement<ElementProps>) => boolean): React.ReactElement<ElementProps>[] {

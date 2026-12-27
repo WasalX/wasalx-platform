@@ -179,16 +179,8 @@ assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
 `,
   );
   const child = spawn(
-    "bash",
-    [
-      "--noprofile",
-      "--norc",
-      "-c",
-      'exec "$1" "$2"',
-      "wasalx-browser-test",
-      process.execPath,
-      entry,
-    ],
+    process.execPath,
+    [entry],
     {
       env: {
         ...process.env,

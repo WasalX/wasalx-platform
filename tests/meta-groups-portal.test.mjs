@@ -132,26 +132,28 @@ test("invite routes return a redacted no-store JSON 500 when the transport throw
 test("connection wizard permits direct Meta with credentials and optional Groups consent", async () => {
   const source = await readTenantPortalSource();
   for (const key of [
-    "tenant.setup.providers.metaMeta",
+    "tenant.setup.providers.metaTitle",
+    "tenant.setup.providers.metaBody",
     "tenant.setup.review.metaTitle",
     "tenant.setup.review.metaBody",
   ]) assert.match(source, new RegExp(key.replaceAll(".", "\\.")));
-  assert.match(englishTenantMessages["tenant.setup.providers.metaMeta"], /Official one-to-one messaging/u);
-  assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /verifies the number and webhook/u);
-  assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /one-to-one messaging/u);
-  assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /Official groups remain unavailable unless this number later passes a separate live eligibility check/u);
+  assert.equal(englishTenantMessages["tenant.setup.providers.metaTitle"], "One-to-one with customers");
+  assert.equal(englishTenantMessages["tenant.setup.providers.metaBody"], "Official WhatsApp");
+  assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /checks the number with Meta/u);
+  assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /before private chats start/u);
+  assert.match(englishTenantMessages["tenant.setup.review.metaBody"], /Official groups need a separate check/u);
   assert.match(source, /type="password"/);
   assert.match(source, /setMetaAccessToken\(""\)/);
   assert.match(source, /tenant\.setup\.meta\.tokenHelp/u);
-  assert.match(englishTenantMessages["tenant.setup.meta.tokenHelp"], /never writes the token to the application database or browser storage/u);
+  assert.match(englishTenantMessages["tenant.setup.meta.tokenHelp"], /not in this browser or our database, and never shown again/u);
   assert.doesNotMatch(source, /Meta Groups connector is not enabled/);
 
   const createRoute = await read("app/api/connections/route.ts");
   assert.match(createRoute, /Official Meta connections require the managed service/);
   assert.doesNotMatch(createRoute, /!body\.eligibilityAccepted/);
   assert.match(source, /provider === "waha" && !accepted/);
-  assert.match(source, /eligibilityVersion: provider === "meta" && accepted/);
-  assert.match(englishTenantMessages["tenant.setup.review.metaGroupsAccept"], /Optional: enable official Groups/);
+  assert.match(source, /eligibilityVersion:\s*provider === "meta" && accepted/);
+  assert.match(englishTenantMessages["tenant.setup.review.metaGroupsAccept"], /Optional: use official groups/);
   assert.match(createRoute, /eligibilityAccepted/);
   assert.match(createRoute, /phoneNumberId/);
   assert.match(createRoute, /wabaId/);
@@ -201,7 +203,7 @@ test("existing Meta connections can replace an expired token without recreating 
   assert.match(source, /setIdempotencyKey\(crypto\.randomUUID\(\)\)/u);
   assert.match(source, /"idempotency-key": idempotencyKey/u);
   assert.match(source, /\["STAGED", "QUEUED", "RUNNING", "FAILED_RETRYABLE"\]/u);
-  assert.match(englishTenantMessages["tenant.connection.metaCredential.help"], /never stores it in the application database or browser storage/u);
+  assert.match(englishTenantMessages["tenant.connection.metaCredential.help"], /not in this browser or our database, and never shown again/u);
 });
 
 test("official group creation UI stays fail closed until a live provider probe succeeds", async () => {
@@ -217,9 +219,9 @@ test("official group creation UI stays fail closed until a live provider probe s
   ]) assert.match(source, new RegExp(key.replaceAll(".", "\\.")));
   assert.match(source, /if \(!capability\?\.eligible \|\| !canConfigure \|\| !subject\.trim\(\)\) return/u);
   assert.match(source, /capability\?\.eligible \? \(/u);
-  assert.match(englishTenantMessages["tenant.connection.officialGroups.unverifiedBody"], /No group request can be sent until eligibility is confirmed/u);
-  assert.equal(englishTenantMessages["tenant.actions.retrySameRequest"], "Retry same request");
-  assert.match(englishTenantMessages["tenant.connection.officialGroups.newAccepted"], /request accepted/u);
+  assert.match(englishTenantMessages["tenant.connection.officialGroups.unverifiedBody"], /cannot create a group until this is confirmed/u);
+  assert.equal(englishTenantMessages["tenant.actions.retrySameRequest"], "Try again");
+  assert.match(englishTenantMessages["tenant.connection.officialGroups.newAccepted"], /Group requested/u);
   assert.equal(englishTenantMessages["tenant.connection.officialGroups.constraintsLabel"], "Official group requirements");
 
   const bridge = await read("lib/control-plane-data.ts");

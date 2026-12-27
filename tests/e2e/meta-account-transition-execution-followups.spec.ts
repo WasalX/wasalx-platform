@@ -3,6 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { englishOfficialNumberMessages } from "../../lib/i18n/messages/en/official-number";
+import { arabicOfficialNumberMessages } from "../../lib/i18n/messages/ar/official-number";
 import type { MetaTransitionExecutionView } from "../../packages/core/src/meta-account-transition-contract";
 import { languageTag } from "../../lib/i18n/locales";
 import type { MetaLegacyMigrationView } from "../../packages/core/src/meta-legacy-migration-contract";
@@ -231,6 +233,14 @@ if (role() === "tenant_owner") {
         });
         await page.reload();
         const accountChange = section(page);
+        await accountChange
+          .getByText(
+            (locale() === "ar"
+              ? arabicOfficialNumberMessages
+              : englishOfficialNumberMessages)["officialNumber.changeDetails"],
+            { exact: true },
+          )
+          .click();
         await expect(
           accountChange.getByText(copy("execution.state.RECONCILED_PAUSED"), {
             exact: true,
