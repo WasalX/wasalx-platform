@@ -41,8 +41,8 @@ function keepHiddenServerCopy(page: Page) {
     streamed.id = "S:1482";
     const copy = shell.cloneNode(true) as HTMLElement;
     copy.dataset.applicationReady = "false";
-    streamed.append(copy);
-    document.body.append(streamed);
+    streamed.appendChild(copy);
+    document.body.appendChild(streamed);
   });
 }
 
