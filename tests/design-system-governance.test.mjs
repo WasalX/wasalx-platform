@@ -1110,7 +1110,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
     "lib/i18n/messages/ar/tenant.ts",
   ].map(read));
 
-  // H1: Live regions and their ancestors must not set aria-busy.
+  // H1: Live regions and their ancestors must not set aria-busy (leaf busy buttons are permitted per DESIGN.md / #1529).
   for (const [name, source] of [
     ["app/MetaSignup.tsx", metaSignup],
     ["app/MetaCoexistence.tsx", metaCoexistence],
@@ -1118,7 +1118,27 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
     ["app/MetaLegacyMigration.tsx", metaLegacy],
     ["app/MetaTemplatePreparation.tsx", metaTemplate],
   ]) {
-    assert.doesNotMatch(source, /\baria-busy\b/u, `${name} must not suppress live regions with aria-busy`);
+    const sf = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const forbidden = [];
+    const visit = (node) => {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const attrs = node.attributes.properties.filter(ts.isJsxAttribute);
+        const hasBusy = attrs.some((attr) => attr.name.getText(sf) === "aria-busy");
+        if (hasBusy) {
+          const tag = node.tagName.getText(sf);
+          const hasLive = attrs.some((attr) => {
+            const attrName = attr.name.getText(sf);
+            if (attrName === "aria-live") return true;
+            if (attrName !== "role" || !attr.initializer) return false;
+            return /"(?:status|alert)"/u.test(attr.initializer.getText(sf));
+          });
+          if (tag !== "button" || hasLive) forbidden.push(`<${tag}>`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    assert.deepEqual(forbidden, [], `${name} must not suppress live regions or ancestors with aria-busy`);
   }
   const validationMaskTag = appShell.match(/<div className="shell-validation-mask"[^>]*>/u)?.[0] ?? "";
   assert.ok(validationMaskTag, "WasalXApp renders .shell-validation-mask");

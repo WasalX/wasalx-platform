@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
@@ -371,7 +372,10 @@ function NumberRelease({
           ref={refreshButton}
           type="button"
           className="button secondary"
-          disabled={loading || pending}
+          disabled={pending}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClickCapture={guardBusyButton}
           onClick={() => void load()}
         >
           {t("tenant.metaNumberRelease.refresh")}
@@ -431,7 +435,10 @@ function NumberRelease({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={loading || pending}
+                  disabled={pending}
+                  aria-busy={loading || undefined}
+                  aria-disabled={loading || undefined}
+                  onClickCapture={guardBusyButton}
                   onClick={() => void load()}
                 >
                   {t("tenant.metaNumberRelease.refresh")}
@@ -440,7 +447,10 @@ function NumberRelease({
               <button
                 type="button"
                 className="button primary"
-                disabled={!canRelease}
+                disabled={!pending && !canRelease}
+                aria-busy={pending || undefined}
+                aria-disabled={pending || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => void release()}
               >
                 {t(

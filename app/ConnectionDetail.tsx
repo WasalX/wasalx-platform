@@ -3,7 +3,8 @@ import { createReplaceableRequestController } from "../lib/meta-capability-reque
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { MetaGroupsCapability } from "../lib/control-plane-data";
-import { ModalDialog } from "./ModalDialog";
+import { ModalDialog, usePreserveSectionFocus } from "./ModalDialog";
+import { guardBusyButton } from "./design-system/primitives";
 import { RecordHead, RecordPage, RecordSheet } from "./RecordPage";
 import { useI18n } from "./I18nProvider";
 import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
@@ -357,7 +358,24 @@ export function ConnectionDetail({
   const [notFound, setNotFound] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [actionPending, setActionPending] = useState(false);
+  const [pendingAction, setPendingAction] = useState<LifecycleAction | null>(null);
+  const actionPending = pendingAction !== null;
+  const actionTrigger = useRef<HTMLButtonElement | null>(null);
+  const actionResult = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const trigger = actionTrigger.current;
+    if (!trigger) return;
+    if (notice) {
+      actionTrigger.current = null;
+      // The refresh can immediately make Start unavailable or remove Disconnect.
+      // Move on acceptance, before that refresh, unless the operator moved first.
+      if (trigger === document.activeElement || (!trigger.isConnected && document.activeElement === document.body)) {
+        actionResult.current?.focus();
+      }
+      return;
+    }
+    if (!actionPending) actionTrigger.current = null;
+  }, [actionPending, notice]);
   const [disconnecting, setDisconnecting] = useState(false);
   // A sign-in step leaves this page, so the open tab comes back with it; closing the number forgets it.
   const [chosenTab, setChosenTab] = useState<NumberTab | null>(() => {
@@ -393,10 +411,10 @@ export function ConnectionDetail({
       restoreDisconnectFocus.current = false;
       disconnectTrigger.current?.focus();
     }
-    // An accepted disconnect disables the button that opened the question, so focus goes to the title.
+    // An accepted disconnect disables the button that opened the question, so focus goes to the result or title.
     const active = document.activeElement;
     if (!active || active === document.body || active === document.documentElement)
-      shellRef.current?.querySelector<HTMLElement>(".modal-head h2")?.focus({ preventScroll: true });
+      (actionResult.current ?? shellRef.current?.querySelector<HTMLElement>(".modal-head h2"))?.focus({ preventScroll: true });
   }, [disconnecting]);
   const [confirmation, setConfirmation] = useState("");
   const [authorizationPending, setAuthorizationPending] = useState(false);
@@ -537,10 +555,17 @@ export function ConnectionDetail({
       window.clearTimeout(initial);
     };
   }, [refresh]);
+  const captureAction = (event: React.MouseEvent<HTMLButtonElement>) => {
+    guardBusyButton(event);
+    if (!event.defaultPrevented) {
+      actionTrigger.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
+    }
+  };
   const runAction = async (
     action: LifecycleAction,
     existingIntent?: typeof retryIntent,
   ) => {
+    if (actionPending) return;
     const intent = existingIntent ?? {
       action,
       key: crypto.randomUUID(),
@@ -550,8 +575,8 @@ export function ConnectionDetail({
     };
     if (!intent) return;
     setRetryIntent(intent);
-    setActionPending(true);
-    setActionError(null);
+    setPendingAction(intent.action);
+    if (!existingIntent) setActionError(null);
     setNotice(null);
     const path = intent.action === "sync" ? "groups/sync" : intent.action;
     try {
@@ -578,6 +603,7 @@ export function ConnectionDetail({
         operation?: { type?: string; state?: string };
         duplicate?: boolean;
       };
+      setActionError(null);
       setNotice(t(
         accepted.duplicate
           ? "tenant.connection.lifecycle.alreadyAccepted"
@@ -600,7 +626,7 @@ export function ConnectionDetail({
         operatorFailureMessage(error, t("tenant.connection.errors.lifecycle")),
       );
     } finally {
-      setActionPending(false);
+      setPendingAction(null);
     }
   };
 
@@ -905,6 +931,9 @@ export function ConnectionDetail({
   // control with it, focus moves to the new content's heading, never the page body.
   // A loaded record that turns out to be gone always moves focus to the not-found heading.
   const bodyState = loading ? "loading" : notFound ? "notFound" : loadError && !detail ? "error" : detail ? "loaded" : "empty";
+  // Nested provider panels commit independently. A result can replace its
+  // button (or an intermediate status) without changing the dialog body.
+  usePreserveSectionFocus(shellRef);
   const previousBodyState = useRef(bodyState);
   useLayoutEffect(() => {
     const previous = previousBodyState.current;
@@ -1050,7 +1079,10 @@ export function ConnectionDetail({
     <button
       type="button"
       className={primary ? "button primary" : "button"}
-      disabled={metaReconnectOpen || operationPending || actionPending || authorizationPending}
+      disabled={pendingAction !== action && (metaReconnectOpen || operationPending || actionPending || authorizationPending)}
+      aria-busy={(pendingAction === action) || undefined}
+      aria-disabled={(pendingAction === action) || undefined}
+      onClickCapture={captureAction}
       onClick={() => void runAction(action)}
     >
       {t(action === "pause" ? "number.pauseSending" : `tenant.connection.lifecycle.action.${action}`)}
@@ -1087,7 +1119,9 @@ export function ConnectionDetail({
               <button
                 type="button"
                 className="button small"
-                disabled={actionPending}
+                aria-busy={actionPending || undefined}
+                aria-disabled={actionPending || undefined}
+                onClickCapture={captureAction}
                 onClick={() => void runAction(retryIntent.action, retryIntent)}
               >
                 {t("tenant.actions.retrySameRequest")}
@@ -1096,6 +1130,7 @@ export function ConnectionDetail({
             <button
               type="button"
               className="text-button"
+              disabled={actionPending}
               onClick={() => {
                 setActionError(null);
                 setRetryIntent(null);
@@ -1130,7 +1165,7 @@ export function ConnectionDetail({
           </RecordHead>
           <DirtyCloseConfirmation guard={closeGuard} />
             {notice && detail ? (
-              <div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite">
+              <div ref={actionResult} tabIndex={-1} className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite">
                 <span aria-hidden="true">✓</span>
                 <p>{notice}</p>
               </div>
@@ -1235,7 +1270,9 @@ export function ConnectionDetail({
                       <button
                         type="button"
                         className="button small secondary connection-detail-qr-restart"
-                        disabled={authorizationPending}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void recordScanComplete()}
                       >
                         {t("tenant.connection.authorization.scan.finished")}
@@ -1279,7 +1316,10 @@ export function ConnectionDetail({
                           <button
                             type="button"
                             className="button small secondary connection-detail-qr-restart"
-                            disabled={authorizationPending || Boolean(detail.onboarding_scan_acknowledged_at)}
+                            disabled={Boolean(detail.onboarding_scan_acknowledged_at)}
+                            aria-busy={authorizationPending || undefined}
+                            aria-disabled={authorizationPending || undefined}
+                            onClickCapture={guardBusyButton}
                             onClick={() => void recordScanComplete()}
                           >
                             {t(detail.onboarding_scan_acknowledged_at ? "tenant.connection.authorization.scan.acknowledged" : "tenant.connection.authorization.scan.finished")}
@@ -1296,7 +1336,10 @@ export function ConnectionDetail({
                             <button
                               type="button"
                               className="button small secondary connection-detail-qr-restart"
-                              disabled={actionPending || operationPending || sessionExpired}
+                              disabled={pendingAction !== "restart" && (actionPending || operationPending || sessionExpired)}
+                              aria-busy={(pendingAction === "restart") || undefined}
+                              aria-disabled={(pendingAction === "restart") || undefined}
+                              onClickCapture={captureAction}
                               onClick={() => void runAction("restart")}
                             >
                               {t("tenant.connection.authorization.qr.restart")}
@@ -1310,7 +1353,10 @@ export function ConnectionDetail({
                         type="button"
                         className="button"
                         aria-pressed={!pairingOpen}
-                        disabled={!authorizationReady || authorizationPending}
+                        disabled={!authorizationReady}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => {
                           setPairingOpen(false);
                           void loadQr();
@@ -1354,7 +1400,10 @@ export function ConnectionDetail({
                         <button
                           type="button"
                           className="button"
-                          disabled={!pairingPhone.trim() || authorizationPending}
+                          disabled={!pairingPhone.trim()}
+                          aria-busy={authorizationPending || undefined}
+                          aria-disabled={authorizationPending || undefined}
+                          onClickCapture={guardBusyButton}
                           onClick={requestPairingCode}
                         >
                           {t("tenant.connection.authorization.pairing.request")}
@@ -1378,7 +1427,10 @@ export function ConnectionDetail({
                       <button
                         type="button"
                         className="button"
-                        disabled={!authorizationReady || authorizationPending}
+                        disabled={!authorizationReady}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void continuePasskey()}
                       >
                         {t("tenant.connection.authorization.passkey.continueExtension")}
@@ -1470,7 +1522,10 @@ export function ConnectionDetail({
                         <button
                           type="button"
                           className="button"
-                          disabled={!manualAssertion.trim() || authorizationPending}
+                          disabled={!manualAssertion.trim()}
+                          aria-busy={authorizationPending || undefined}
+                          aria-disabled={authorizationPending || undefined}
+                          onClickCapture={guardBusyButton}
                           onClick={submitManualPasskeyAssertion}
                         >
                           {t("tenant.connection.authorization.passkey.submitAssertion")}
@@ -1491,7 +1546,10 @@ export function ConnectionDetail({
                       <button
                         type="button"
                         className="button secondary"
-                        disabled={!authorizationReady || authorizationPending}
+                        disabled={!authorizationReady}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void loadPasskeyConfirmation()}
                       >
                         {t(passkeyConfirmationCode ? "tenant.connection.authorization.passkey.refreshCode" : "tenant.connection.authorization.passkey.showCode")}
@@ -1499,7 +1557,10 @@ export function ConnectionDetail({
                       <button
                         type="button"
                         className="button"
-                        disabled={!authorizationReady || !passkeyConfirmationCode || authorizationPending}
+                        disabled={!authorizationReady || !passkeyConfirmationCode}
+                        aria-busy={authorizationPending || undefined}
+                        aria-disabled={authorizationPending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void sendPasskeyConfirmation({ kind: "confirm", key: crypto.randomUUID() })}
                       >
                         {t("tenant.connection.authorization.passkey.confirmCode")}
@@ -1535,7 +1596,9 @@ export function ConnectionDetail({
                           <button
                             type="button"
                             className="button small"
-                            disabled={authorizationPending}
+                            aria-busy={authorizationPending || undefined}
+                            aria-disabled={authorizationPending || undefined}
+                            onClickCapture={guardBusyButton}
                             onClick={retryAuthorization}
                           >
                             {t("tenant.actions.retrySameRequest")}
@@ -1730,7 +1793,10 @@ export function ConnectionDetail({
                     <button
                       type="button"
                       className="button"
-                      disabled={metaReconnectOpen || !canSync || operationPending || actionPending || authorizationPending || (detail.provider === "META" && !detail.disclosure_version && !metaGroupsAccepted)}
+                      disabled={pendingAction !== "sync" && (metaReconnectOpen || !canSync || operationPending || actionPending || authorizationPending || (detail.provider === "META" && !detail.disclosure_version && !metaGroupsAccepted))}
+                      aria-busy={(pendingAction === "sync") || undefined}
+                      aria-disabled={(pendingAction === "sync") || undefined}
+                      onClickCapture={captureAction}
                       onClick={() => void runAction("sync")}
                       title={!canSync ? t("tenant.connection.lifecycle.syncUnavailable") : undefined}
                     >
@@ -1799,7 +1865,7 @@ export function ConnectionDetail({
             {disconnecting ? (
               <ModalDialog
                 close={cancelDisconnect}
-                returnFocus={() => shellRef.current?.querySelector<HTMLElement>("[data-connection-body-heading], .modal-head h2") ?? null}
+                returnFocus={() => (actionResult.current?.isConnected ? actionResult.current : shellRef.current?.querySelector<HTMLElement>("[data-connection-body-heading], .modal-head h2")) ?? null}
                 className="modal-backdrop"
                 aria-labelledby="disconnect-title"
               >
@@ -1832,7 +1898,10 @@ export function ConnectionDetail({
                     <button
                       type="button"
                       className={`button ${styles.danger}`}
-                      disabled={metaReconnectOpen || confirmation !== "DISCONNECT" || actionPending || authorizationPending}
+                      disabled={pendingAction !== "disconnect" && (metaReconnectOpen || confirmation !== "DISCONNECT" || actionPending || authorizationPending)}
+                      aria-busy={(pendingAction === "disconnect") || undefined}
+                      aria-disabled={(pendingAction === "disconnect") || undefined}
+                      onClickCapture={captureAction}
                       onClick={() => void runAction("disconnect")}
                     >
                       {t("tenant.connection.disconnect.confirm")}
@@ -1884,7 +1953,7 @@ function WahaGroupInitiationPolicy({connectionId,canWrite,mutationHeaders,draftC
   const restoreToggleFocus=()=>window.requestAnimationFrame(()=>toggleRef.current?.focus({preventScroll:true}));
   const discard=()=>{setEnabled(policy?.allow_human_group_workspace_initiation??false);setReason("");setError(null);setNotice(null);saveAttempt.current=null;restoreToggleFocus()};
   const save=async(event:React.FormEvent<HTMLFormElement>)=>{event.preventDefault();if(!policy||!dirty||!canWrite||pending||reason.trim().length<3)return;const body={connectionId,expectedVersion:policy.version,enabled:policy.enabled,inboundResponseOnly:policy.inbound_response_only,allowHumanGroupWorkspaceInitiation:enabled,responseWindowSeconds:policy.response_window_seconds,connectionCapacity:policy.connection_capacity,connectionRefillTokens:policy.connection_refill_tokens,connectionRefillSeconds:policy.connection_refill_seconds,numberCapacity:policy.number_capacity,numberRefillTokens:policy.number_refill_tokens,numberRefillSeconds:policy.number_refill_seconds,minimumSpacingSeconds:policy.minimum_spacing_seconds,reason:reason.trim()};const fingerprint=JSON.stringify(body);if(saveAttempt.current?.fingerprint!==fingerprint)saveAttempt.current={fingerprint,key:crypto.randomUUID()};setPending(true);setError(null);setNotice(null);try{const response=await fetch("/api/waha-outbound-safety",{method:"PATCH",headers:{...mutationHeaders,"idempotency-key":saveAttempt.current.key},body:fingerprint});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as WahaOutboundPolicy;saveAttempt.current=null;setPolicy(next);setEnabled(next.allow_human_group_workspace_initiation);setReason("");setNotice(t("tenant.connection.sendPolicy.saved"));focusAfterSave.current=true}catch(saveError){setError(operatorFailureMessage(saveError, t("tenant.connection.sendPolicy.errors.save")))}finally{setPending(false)}};
-  return <section className="connection-detail-section" aria-labelledby="waha-send-policy-title"><div className="connection-detail-section-head"><div><h3 id="waha-send-policy-title">{t("tenant.connection.sendPolicy.title")}</h3></div></div>{loading?<p className="connection-detail-note" role="status">{t("tenant.connection.sendPolicy.loading")}</p>:policy?<><dl className={styles.facts}><div><dt>{t("number.limit")}</dt><dd>{sendingLimit(policy,t,locale)}</dd></div></dl><form data-unsaved={dirty||undefined} onSubmit={save}><div className="setting-row"><span><b>{t("tenant.connection.sendPolicy.initiationTitle")}</b><small id="waha-group-initiation-help">{t("tenant.connection.sendPolicy.initiationBody")}</small></span><button ref={toggleRef} type="button" className={`switch ${enabled?"on":""}`} aria-pressed={enabled} aria-expanded={dirty} aria-controls="waha-send-policy-change" aria-describedby="waha-group-initiation-help" aria-label={t("tenant.connection.sendPolicy.initiationToggle")} disabled={!canWrite||pending} onClick={()=>{setEnabled(value=>!value);setReason("");setError(null);setNotice(null)}}><span/></button></div>{dirty?<div id="waha-send-policy-change" role="status" aria-live="polite"><label htmlFor="waha-send-policy-reason">{t("tenant.connection.sendPolicy.reason")}<input id="waha-send-policy-reason" value={reason} minLength={3} maxLength={500} required dir="auto" aria-describedby="waha-send-policy-reason-help" onChange={event=>setReason(event.target.value)}/><small id="waha-send-policy-reason-help">{t("tenant.connection.sendPolicy.reasonHelp")}</small></label></div>:null}{!canWrite?<p className="connection-detail-note">{t("tenant.connection.sendPolicy.readOnly")}</p>:null}{error?<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><p>{error}</p></div>:null}{notice?<div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite"><span aria-hidden="true">✓</span><p>{notice}</p></div>:null}{dirty?<div className="connection-detail-inline-actions"><button type="button" className="button secondary" disabled={pending} onClick={discard}>{t("tenant.settings.actions.discard")}</button><button className="button primary" type="submit" disabled={pending||reason.trim().length<3}>{t(pending?"tenant.settings.actions.saving":"tenant.settings.actions.save")}</button></div>:null}</form></>:<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.connection.sendPolicy.unavailableTitle")}</b><p>{error}</p><button type="button" className="button small" onClick={()=>void load()}>{t("common.actions.retry")}</button></div></div>}</section>;
+  return <section className="connection-detail-section" aria-labelledby="waha-send-policy-title"><div className="connection-detail-section-head"><div><h3 id="waha-send-policy-title">{t("tenant.connection.sendPolicy.title")}</h3></div></div>{loading?<p className="connection-detail-note" role="status">{t("tenant.connection.sendPolicy.loading")}</p>:policy?<><dl className={styles.facts}><div><dt>{t("number.limit")}</dt><dd>{sendingLimit(policy,t,locale)}</dd></div></dl><form data-unsaved={dirty||undefined} onSubmit={save}><div className="setting-row"><span><b>{t("tenant.connection.sendPolicy.initiationTitle")}</b><small id="waha-group-initiation-help">{t("tenant.connection.sendPolicy.initiationBody")}</small></span><button ref={toggleRef} type="button" className={`switch ${enabled?"on":""}`} aria-pressed={enabled} aria-expanded={dirty} aria-controls="waha-send-policy-change" aria-describedby="waha-group-initiation-help" aria-label={t("tenant.connection.sendPolicy.initiationToggle")} disabled={!canWrite||pending} onClick={()=>{setEnabled(value=>!value);setReason("");setError(null);setNotice(null)}}><span/></button></div>{dirty?<div id="waha-send-policy-change" role="status" aria-live="polite"><label htmlFor="waha-send-policy-reason">{t("tenant.connection.sendPolicy.reason")}<input id="waha-send-policy-reason" value={reason} minLength={3} maxLength={500} required dir="auto" aria-describedby="waha-send-policy-reason-help" onChange={event=>setReason(event.target.value)}/><small id="waha-send-policy-reason-help">{t("tenant.connection.sendPolicy.reasonHelp")}</small></label></div>:null}{!canWrite?<p className="connection-detail-note">{t("tenant.connection.sendPolicy.readOnly")}</p>:null}{error?<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><p>{error}</p></div>:null}{notice?<div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite"><span aria-hidden="true">✓</span><p>{notice}</p></div>:null}{dirty?<div className="connection-detail-inline-actions"><button type="button" className="button secondary" disabled={pending} onClick={discard}>{t("tenant.settings.actions.discard")}</button><button className="button primary" type="submit" disabled={reason.trim().length < 3} aria-busy={pending || undefined} aria-disabled={pending || undefined} onClickCapture={guardBusyButton}>{t(pending?"tenant.settings.actions.saving":"tenant.settings.actions.save")}</button></div>:null}</form></>:<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.connection.sendPolicy.unavailableTitle")}</b><p>{error}</p><button type="button" className="button small" onClick={()=>void load()}>{t("common.actions.retry")}</button></div></div>}</section>;
 }
 
 function MetaCredentialRotation({
@@ -2016,7 +2085,9 @@ function MetaCredentialRotation({
             <button
               className="button primary"
               type="submit"
-              disabled={pending}
+              aria-busy={pending || undefined}
+              aria-disabled={pending || undefined}
+              onClickCapture={guardBusyButton}
             >
               {t(pending
                 ? "tenant.connection.metaCredential.replacing"
@@ -2297,7 +2368,9 @@ function MetaOfficialGroups({
                 <button
                   type="button"
                   className="button primary"
-                  disabled={creating}
+                  aria-busy={creating || undefined}
+                  aria-disabled={creating || undefined}
+                  onClickCapture={guardBusyButton}
                   onClick={() => void createGroup()}
                 >
                   {t(creating ? "tenant.connection.officialGroups.requesting" : "tenant.connection.officialGroups.create")}
@@ -2318,7 +2391,7 @@ function MetaOfficialGroups({
               <div>
                 <b>{t("tenant.connection.officialGroups.requestFailedTitle")}</b>
                 <p>{createError}</p>
-                <button type="button" className="button small" disabled={creating} onClick={() => void createGroup()}>
+                <button type="button" className="button small" aria-busy={creating || undefined} aria-disabled={creating || undefined} onClickCapture={guardBusyButton} onClick={() => void createGroup()}>
                   {t("tenant.actions.retrySameRequest")}
                 </button>
               </div>

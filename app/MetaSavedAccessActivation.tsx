@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MetaPanel } from "./MetaPanel";
 import { Tag } from "./design-system/kit";
@@ -237,7 +238,10 @@ function Activation({
           <button
             type="button"
             className="button primary"
-            disabled={loading || pending || running || !view?.readyToCheck}
+            disabled={!pending && !running && (loading || !view?.readyToCheck)}
+            aria-busy={pending || running || undefined}
+            aria-disabled={pending || running || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => void activate()}
           >
             {t("tenant.metaActivation.activate")}
@@ -246,7 +250,10 @@ function Activation({
         <button
           type="button"
           className="button secondary"
-          disabled={loading || pending}
+          disabled={pending}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClickCapture={guardBusyButton}
           onClick={() => void load()}
         >
           {t("tenant.metaActivation.refresh")}
