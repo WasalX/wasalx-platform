@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createSelectionPlanner,
-  isSelectionTest,
   requiresRubyToolchain,
 } from "./ci-selection.mjs";
 
@@ -123,42 +122,55 @@ export function readLocalDiff(cwd, explicitBase) {
   return { base, changes, tracked };
 }
 
-export function buildLocalPlan(selection, { base = null, changes = [] } = {}) {
+// Null `files` runs the whole unit suite, which needs Ruby and the add-on.
+function planUnitTests(selection, changes, planner) {
+  if (requiresRubyToolchain(selection, changes))
+    return { files: null, reason: "structural, Ruby or non-TypeScript change" };
+  const selected = planner?.unitTests?.(changes);
+  return selected?.files?.length
+    ? selected
+    : {
+        files: null,
+        reason: selected?.reason ?? "no unit test graph",
+      };
+}
+
+export function buildLocalPlan(
+  selection,
+  { base = null, changes = [], planner } = {},
+) {
   const lanes = Object.keys(selection.lanes ?? {}).filter(
     (lane) => selection.lanes[lane],
   );
   const changedFiles = changes.map((entry) => entry.file);
-  const requiresRuby = requiresRubyToolchain(selection, changes);
+  let unitTests = null;
   let commands = [];
   if (selection.checks) {
+    unitTests = planUnitTests(selection, changes, planner);
     commands = [
       ["pnpm", "run", "lint"],
+      // This also builds the services that unit tests import.
       ["pnpm", "run", "typecheck"],
+      unitTests.files
+        ? [
+            "node",
+            "--experimental-strip-types",
+            "--import",
+            "./tests/helpers/operator-input-fixtures.mjs",
+            "--test",
+            "--test-concurrency=4",
+            ...unitTests.files,
+          ]
+        : ["pnpm", "run", "test:unit"],
     ];
-    if (requiresRuby) {
-      commands.push(["pnpm", "run", "test:unit"]);
-    } else {
-      const changedTsTests = changedFiles.filter(
-        (file) => isSelectionTest(file) && /\.test\.[cm]?tsx?$/u.test(file),
-      );
-      if (changedTsTests.length > 0) {
-        commands.push([
-          "node",
-          "--experimental-strip-types",
-          "--import",
-          "./tests/helpers/operator-input-fixtures.mjs",
-          "--test",
-          ...changedTsTests,
-        ]);
-      }
-    }
   }
   return {
     base,
     changedFiles,
     full: selection.full,
     checks: selection.checks,
-    requiresRuby,
+    requiresRuby: unitTests !== null && unitTests.files === null,
+    unitReason: unitTests?.reason ?? null,
     lanes,
     reason: selection.reason,
     commands,
@@ -183,6 +195,7 @@ export function planLocalChecks({
     return buildLocalPlan(planChanges(changes), {
       base: base ?? null,
       changes,
+      planner: planChanges,
     });
   }
   try {
@@ -197,6 +210,7 @@ export function planLocalChecks({
     return buildLocalPlan(planChanges(diff.changes), {
       base: diff.base,
       changes: diff.changes,
+      planner: planChanges,
     });
   } catch (error) {
     return buildLocalPlan(
@@ -219,6 +233,11 @@ export function formatPlanText(plan) {
     `Selection: ${mode} (${plan.reason})`,
     `Affected lanes: ${plan.lanes.length > 0 ? plan.lanes.join(", ") : "none"}`,
   ];
+  if (plan.unitReason) {
+    lines.push(
+      `Unit tests: ${plan.requiresRuby ? "all" : "affected"} (${plan.unitReason})`,
+    );
+  }
   if (plan.commands.length === 0) {
     lines.push("Checks: none");
   } else {

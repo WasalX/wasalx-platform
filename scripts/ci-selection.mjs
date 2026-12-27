@@ -707,7 +707,7 @@ function selectionInputs(tracked, cwd, deleted) {
       : null;
     return [job, reach(inputs, graph, built)];
   });
-  return { jobInputs, checkInputs: reach(graph.tests, graph) };
+  return { graph, jobInputs, checkInputs: reach(graph.tests, graph) };
 }
 
 export function requiresRubyToolchain(selection, changes = []) {
@@ -726,10 +726,153 @@ export function requiresRubyToolchain(selection, changes = []) {
   });
 }
 
+const unitTestList = /export const unitFiles = \[([^\]]*)\];/u;
+const testCode = /^(?:tests|scripts)\/.*\.(?:[cm]?[jt]sx?|py|sh)$/u;
+const directoryScan = /\b(?:readdir|opendir|glob)(?:Sync)?\s*\(/u;
+const trackedListing = /["'\x60]ls-(?:files|tree)["'\x60]([^\]]*)/gu;
+const quotedPath = /["'\x60]([\w./@-]+)["'\x60]/gu;
+const rubyLaunch = /["'\x60]ruby["'\x60]\s*,\s*(?:\[|["'\x60]-)|\bruby\s+-/u;
+// Only test:unit fetches the add-on and builds its package.
+const addonInput =
+  /["'\x60](?:\.\.?\/)*(?:\.zammad-addon|zammad-package|build\/zammad)[/"'\x60]/u;
+// A path passed to read() is checked as text. Any other use can run the file.
+const usedScript =
+  /(?<!\bread\(\s*)["'\x60]([\w./-]+\/[\w.-]+\.(?:py|rb|sh))["'\x60]/gu;
+
+// Directories whose files the code can list and then read. An empty string
+// stands for the whole tree.
+function listedDirectories(file, contents, directories) {
+  const isTest = file.startsWith("tests/");
+  const listed = new Set();
+  const add = (path) => {
+    for (const candidate of [path, posix.join(posix.dirname(file), path)]) {
+      const directory = posix.normalize(candidate).replace(/\/$/u, "");
+      if (directories.has(directory)) listed.add(`${directory}/`);
+    }
+  };
+  for (const [, args] of contents.matchAll(trackedListing)) {
+    const paths = [...args.matchAll(/["'\x60]([\w.:*][^"'\x60]*)["'\x60]/gu)];
+    for (const [, path] of paths) add(path);
+    // Release scripts list the whole tree to record hashes, not to check it.
+    if (!paths.length && isTest) listed.add("");
+  }
+  // The scanned path is often a variable, so every directory named here counts.
+  if (isTest && directoryScan.test(contents))
+    for (const [, path] of contents.matchAll(quotedPath)) add(path);
+  return listed;
+}
+
+// Tests also build a path from a folder and a name, such as `app/${name}.tsx`.
+function composedPaths(file, contents) {
+  const names = new Set();
+  for (const [, path] of contents.matchAll(quotedPath))
+    names.add(path.replace(/^(?:\.{0,2}\/)+/u, ""));
+  const folders = new Set();
+  for (const [, path] of contents.matchAll(
+    /["'\x60]([\w./@-]*\/)(?:\$\{|["'\x60]\s*\+)/gu,
+  ))
+    for (const base of [path, posix.join(posix.dirname(file), path)])
+      folders.add(posix.normalize(base).replace(/^\//u, ""));
+  return (target) => {
+    // The dependency graph skips a full path that starts with a slash.
+    if (names.has(target)) return true;
+    for (
+      let start = target.lastIndexOf("/") + 1;
+      start > 0;
+      start = target.lastIndexOf("/", start - 2) + 1
+    ) {
+      const name = target.slice(start);
+      if (
+        names.has(name) ||
+        (names.has(name.replace(/\.\w+$/u, "")) &&
+          folders.has(target.slice(0, start)))
+      )
+        return true;
+    }
+    return false;
+  };
+}
+
+// Finds the unit tests that the changed files can affect. Null `files` means
+// that the graph cannot prove the answer, so the caller must run every test.
+function selectUnitTests(changed, graph, tracked, cwd) {
+  const unproven = (reason) => ({ files: null, reason });
+  const read = (file) => readFileSync(join(cwd, file), "utf8");
+  const once = (compute) => {
+    const known = new Map();
+    return (file) => {
+      if (!known.has(file)) known.set(file, compute(file));
+      return known.get(file);
+    };
+  };
+  const list = unitTestList.exec(read("scripts/test-unit.mjs"))?.[1];
+  const unitTests = new Set(
+    [...(list ?? "").matchAll(/"([^"]+)"/gu)].map(([, file]) => file),
+  );
+  if (!unitTests.size) return unproven("unit test list unavailable");
+  const listedBy = once((file) => [
+    ...listedDirectories(file, read(file), graph.directories),
+  ]);
+  const composes = once((file) => composedPaths(file, read(file)));
+  const launchesRuby = once((file) => rubyLaunch.test(read(file)));
+  const needsFullSetup = once(
+    (file) =>
+      launchesRuby(file) ||
+      addonInput.test(read(file)) ||
+      [...read(file).matchAll(usedScript)].some(
+        ([, script]) =>
+          script.endsWith(".rb") ||
+          (tracked.has(script) && launchesRuby(script)),
+      ),
+  );
+
+  const covered = new Set();
+  const selected = [];
+  for (const test of unitTests) {
+    const inputs = reach([test], graph);
+    // Follow code only: a Compose file can name scripts that no test runs.
+    const code = new Set([test]);
+    for (const file of code)
+      for (const dependency of graph.dependencies.get(file) ?? [])
+        if (testCode.test(dependency)) code.add(dependency);
+    const testSide = [...code].filter((file) => file.startsWith("tests/"));
+    const direct = changed.filter(
+      (file) =>
+        inputs.has(file) || testSide.some((source) => composes(source)(file)),
+    );
+    const directories = [...code].flatMap(listedBy);
+    const listed = changed.filter((file) =>
+      directories.some((directory) => file.startsWith(directory)),
+    );
+    if (!direct.length && !listed.length) continue;
+    if (testSide.some(needsFullSetup)) {
+      // These tests list other tests by name, and an edit keeps the names.
+      if (!direct.length && listed.every((file) => unitTests.has(file)))
+        continue;
+      return unproven(
+        `affected unit test needs Ruby or the Zammad add-on (${test})`,
+      );
+    }
+    for (const file of direct) covered.add(file);
+    selected.push(test);
+  }
+  // A test that only lists directories does not prove that a file is covered.
+  const missing = changed.find((file) => !covered.has(file));
+  return missing
+    ? unproven(`no proven unit test reachability (${missing})`)
+    : { files: selected.sort(), reason: "verified dependency graph" };
+}
+
 // The caller supplies one fixed checkout for the lifetime of this planner.
 export function createSelectionPlanner(tracked, cwd) {
   const inputs = new Map();
-  return (changes) => {
+  const load = (deleted = []) => {
+    const key = deleted.join("\0");
+    if (!inputs.has(key))
+      inputs.set(key, selectionInputs(tracked, cwd, new Set(deleted)));
+    return inputs.get(key);
+  };
+  const plan = (changes) => {
     for (const { status, file } of changes) {
       const graphed =
         status === "M" ||
@@ -742,10 +885,7 @@ export function createSelectionPlanner(tracked, cwd) {
       .filter(({ status }) => status === "D")
       .map(({ file }) => file)
       .sort();
-    const key = deleted.join("\0");
-    if (!inputs.has(key))
-      inputs.set(key, selectionInputs(tracked, cwd, new Set(deleted)));
-    const { jobInputs, checkInputs } = inputs.get(key);
+    const { jobInputs, checkInputs } = load(deleted);
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -768,6 +908,21 @@ export function createSelectionPlanner(tracked, cwd) {
       reason: "verified diff and dependency graph",
     };
   };
+  plan.unitTests = (changes) => {
+    const moved = changes.find(({ status }) => status !== "M");
+    if (moved)
+      return { files: null, reason: `added or deleted file (${moved.file})` };
+    try {
+      const files = changes.map(({ file }) => file);
+      return selectUnitTests(files, load().graph, tracked, cwd);
+    } catch (error) {
+      return {
+        files: null,
+        reason: `unit test graph unavailable (${error.code ?? error.message})`,
+      };
+    }
+  };
+  return plan;
 }
 
 export function planSelection(event, base, cwd = process.cwd()) {
