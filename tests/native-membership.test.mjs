@@ -21,7 +21,8 @@ function worker(row,reply,{instance=instanceId,failResultCommit=false,tenantActi
     if(sql.includes("FOR UPDATE SKIP LOCKED"))return{rows:row.sync_state==="PENDING"?[{...row}]:[]};
     if(sql.includes("FOR UPDATE"))return{rows:[{...row}]};
     if(sql.includes("FROM zammad_instances"))return{rows:instance?[{id:instance,base_url:"https://native.example.test",service_secret_reference:"synthetic"}]:[]};
-    if(sql.includes("zammad_instance_id=$3"))row.zammad_instance_id=values[2];
+    if(sql.includes("zammad_instance_id=COALESCE(zammad_instance_id,$3)")&&values[2]&&!row.zammad_instance_id)row.zammad_instance_id=values[2];
+    else if(sql.includes("zammad_instance_id=$3"))row.zammad_instance_id=values[2];
     if(sql.includes("sync_state='UNAVAILABLE'"))row.sync_state="UNAVAILABLE";
     if(sql.includes("applied_revision=revision")){row.native_user_id=values[2]??null;row.applied_revision=row.revision;row.sync_state="READY";}
     if(sql.includes("SET sync_state=$3"))row.sync_state=values[2];
@@ -317,4 +318,18 @@ test("portal delegation receives its configured issuer and audience without reus
   const { controller } = policyController(policyRow());
   const response = await controller.check("signed", admissionBody, internalRequest);
   assert.deepEqual(response.portal_source, { issuer: process.env.OIDC_ISSUER, audience: "portal-api" });
+});
+
+test("native membership fence combines unavailable state and instance binding into one update", async (t) => {
+  const row = snapshot();
+  const w = worker(row, { state: "READY", native_user_id: "12", revision: 4 });
+  t.mock.method(globalThis, "fetch", w.fetch);
+  await w.service.syncTenant(tenantId);
+  const fenceUpdates = w.queries.filter((query) =>
+    query.sql.startsWith("UPDATE native_membership_projections") && query.sql.includes("sync_state='UNAVAILABLE'"),
+  );
+  assert.equal(fenceUpdates.length, 1, "fence transaction must emit a single UPDATE statement");
+  assert.match(fenceUpdates[0].sql, /zammad_instance_id=COALESCE\(zammad_instance_id,\$3\)/u);
+  assert.equal(row.zammad_instance_id, instanceId);
+  assert.equal(row.sync_state, "READY");
 });

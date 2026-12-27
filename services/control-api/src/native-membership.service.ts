@@ -105,10 +105,9 @@ export class NativeMembershipService implements OnApplicationBootstrap,OnModuleD
         if(!row)return null;
         // Commit the unknown-outcome fence BEFORE sending any remote mutation.
         // A crash or result-commit failure must not leave an automatically replayable intent.
-        await client.query("UPDATE native_membership_projections SET sync_state='UNAVAILABLE',updated_at=now() WHERE tenant_id=$1 AND user_id=$2",[tenantId,row.user_id]);
         const instance=await this.instance(row,client);
+        await client.query("UPDATE native_membership_projections SET sync_state='UNAVAILABLE',zammad_instance_id=COALESCE(zammad_instance_id,$3),updated_at=now() WHERE tenant_id=$1 AND user_id=$2",[tenantId,row.user_id,instance?.id??null]);
         if(!instance)return null;
-        await client.query("UPDATE native_membership_projections SET zammad_instance_id=$3 WHERE tenant_id=$1 AND user_id=$2 AND zammad_instance_id IS NULL",[tenantId,row.user_id,instance.id]);
         return row;
       });
       if(!intent)break;
