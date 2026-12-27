@@ -3,6 +3,7 @@ import { recordStructuredLog } from "@wasalx/observability";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { nativeRoutingRevision, parseDepartmentDefaults, serializeNativeRoutingManifest, type NativeRoutingRequest, type NativeRoutingResponse, type NativeRoutingSyncStatus } from "@wasalx/core/native-routing-contract";
+import { clampConcurrency, runBounded } from "./bounded-concurrency.js";
 import { DatabaseService } from "./database.service.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
 import { buildNativeRoutingManifest } from "./native-routing-manifest.js";
@@ -48,6 +49,7 @@ export function validateNativeRoutingResponse(value:unknown,request:NativeRoutin
 @Injectable()
 export class NativeRoutingSyncService implements OnApplicationBootstrap,OnModuleDestroy{
   private timer?:ReturnType<typeof setInterval>;private running=false;
+  private readonly concurrency=clampConcurrency(process.env.NATIVE_ROUTING_SYNC_CONCURRENCY,4,8);
   constructor(private readonly database:DatabaseService,private readonly secrets:ZammadServiceSecretService){}
   onApplicationBootstrap(){this.timer=setInterval(()=>{void this.drain();},15_000);this.timer.unref();}
   onModuleDestroy(){if(this.timer)clearInterval(this.timer);}
@@ -64,11 +66,10 @@ export class NativeRoutingSyncService implements OnApplicationBootstrap,OnModule
         recordStructuredLog("error", "native_projection.failed", { projection: "routing", phase: "discovery" });
         return [];
       });
-      for (const tenantId of tenants) {
-        await this.syncTenant(tenantId).catch(() => {
-          recordStructuredLog("error", "native_projection.failed", { projection: "routing", phase: "tenant" });
-        });
-      }
+      await runBounded(tenants, this.concurrency, (tenantId) => this.syncTenant(tenantId), {
+        key: (tenantId) => tenantId,
+        onError: () => recordStructuredLog("error", "native_projection.failed", { projection: "routing", phase: "tenant" }),
+      });
     } finally {
       this.running = false;
     }

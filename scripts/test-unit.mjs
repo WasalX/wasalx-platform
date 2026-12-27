@@ -179,6 +179,7 @@ export const unitFiles = [
   "tests/workspace-read-fixture.test.mjs",
   "tests/native-routing-contract.test.ts",
   "tests/native-routing-sync.test.mjs",
+  "tests/control-api-tenant-sync-concurrency.test.mjs",
   "tests/native-membership-observation.test.mjs",
   "tests/bulk-toggle-errors.test.mjs",
   "tests/simulation-direct-returning-native.test.mjs",
