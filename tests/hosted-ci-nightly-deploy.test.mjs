@@ -31,7 +31,6 @@ import {
   fullSuiteCondition,
   fullSuiteEvents,
   mapWithConcurrency,
-  matrixRows,
   positiveSafeInteger,
   read,
   repository,
@@ -43,27 +42,24 @@ import {
 } from "./hosted-ci-support.mjs";
 
 test("nightly install is report-only, read-only and runs on schedule, dispatch and RC tags", async () => {
-  const path = ".github/workflows/nightly-install.yml";
+  const path = ".github/workflows/scheduled.yml";
   const { on, permissions, jobs } = parse(await read(path));
   const job = jobs["nightly-install"];
   assert.equal(job["continue-on-error"], undefined);
-  assert.deepEqual(on, {
-    schedule: [{ cron: "17 2 * * *" }],
-    workflow_dispatch: {
-      inputs: {
-        commit: {
-          description: "Exact published main commit SHA (optional)",
-          type: "string",
-          required: false,
-        },
-        full_nightly: {
-          description: "Run the full nightly suite, including Docker smoke",
-          type: "boolean",
-          default: false,
-        },
-      },
-    },
-    push: { tags: ["v*-rc.*"] },
+  assert.deepEqual(
+    on.schedule.map(({ cron }) => cron),
+    ["17 2 * * *", "43 3 * * 0", "17 4 1 1,4,7,10 *"],
+  );
+  assert.deepEqual(on.push, { branches: ["main"], tags: ["v*-rc.*"] });
+  assert.deepEqual(on.workflow_dispatch.inputs.commit, {
+    description: "Exact published main commit SHA (optional)",
+    type: "string",
+    required: false,
+  });
+  assert.deepEqual(on.workflow_dispatch.inputs.full_nightly, {
+    description: "Run the full nightly suite, including Docker smoke",
+    type: "boolean",
+    default: false,
   });
   assert.equal(jobs["nightly-guard"]["runs-on"], "ubuntu-slim");
   assert.deepEqual(jobs["nightly-guard"].permissions, { actions: "read" });
@@ -84,7 +80,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   const smokeRuntime = jobs["docker-smoke"];
   assert.match(
     smokeRuntime.if,
-    /github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.full_nightly\)/u,
+    /\(github\.event_name == 'schedule' && github\.event\.schedule == '17 2 \* \* \*'\) \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.full_nightly && \(inputs\.job == 'nightly' \|\| inputs\.job == 'all'\)\)/u,
   );
   const runtimeStep = smokeRuntime.steps.find((step) =>
     runsFile(step.run ?? "", "scripts/test-docker-stack.sh"),
@@ -141,7 +137,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
 });
 
 test("the latest ended installer decides whether to skip the nightly", async () => {
-  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const { jobs } = parse(await read(".github/workflows/scheduled.yml"));
   const {
     run: script,
     env: { NIGHTLY_WINDOW_HOURS },
@@ -189,10 +185,10 @@ test("the latest ended installer decides whether to skip the nightly", async () 
   const rerun = { ...inProgress, run_attempt: 2 };
   const api = "repos/example/repo/actions/";
   const runsPath =
-    api + "workflows/nightly-install.yml/runs?branch=main&per_page=100";
+    api + "workflows/scheduled.yml/runs?branch=main&per_page=100";
   const boundedRunsPath =
     api +
-    "workflows/nightly-install.yml/runs?branch=main&created=%3E%3D2025-12-03T04:00:00Z&per_page=100";
+    "workflows/scheduled.yml/runs?branch=main&created=%3E%3D2025-12-03T04:00:00Z&per_page=100";
   const pages = (field, entries) =>
     entries.length
       ? entries.map((entry) => ({
@@ -564,13 +560,12 @@ timeout() {
 });
 
 test("the nightly guard leaves consecutive daily triggers unskipped", async () => {
-  const { on, jobs } = parse(
-    await read(".github/workflows/nightly-install.yml"),
-  );
+  const { on, jobs } = parse(await read(".github/workflows/scheduled.yml"));
   const { env } = jobs["nightly-guard"].steps.find(
     (step) => step.id === "recent",
   );
   const slots = on.schedule
+    .filter(({ cron }) => /^\d+ \d+ \* \* \*$/u.test(cron))
     .map(({ cron }) => {
       const [minute, hour] = cron.split(" ").map(Number);
       return hour * 60 + minute;
@@ -703,7 +698,7 @@ test("nightly egress block keeps Docker's loopback port proxy on local bridges",
 });
 
 test("nightly runs the isolated held inspection and real three-database rollback before cleanup", async () => {
-  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const { jobs } = parse(await read(".github/workflows/scheduled.yml"));
   const { steps } = jobs["nightly-install"];
   const installer = "scripts/release/installer-nightly.sh";
   const rollback = "scripts/dev-install/test-container-rollback.py";
@@ -765,7 +760,7 @@ test("nightly runs the isolated held inspection and real three-database rollback
 });
 
 test("nightly proof delivery stays blocking and cannot trigger diagnostics", async () => {
-  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const { jobs } = parse(await read(".github/workflows/scheduled.yml"));
   const job = jobs["nightly-install"];
   const { steps } = job;
   const proof = steps.find(
@@ -813,7 +808,7 @@ test("nightly rollback publishes a redacted test report with its exit status", a
     join(tmpdir(), "nightly-rollback-diagnostic-"),
   );
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const { jobs } = parse(await read(".github/workflows/scheduled.yml"));
   const step = jobs["nightly-install"].steps.find((row) =>
     runsFile(row.run ?? "", "scripts/dev-install/test-container-rollback.py"),
   );
@@ -1097,7 +1092,7 @@ test("nightly stage limits are the measured p95 x 1.25, rounded up to a whole mi
   const { nightly_install_stages: record } = JSON.parse(
     await read(".github/ci-timings.json"),
   );
-  assert.equal(record.workflow, ".github/workflows/nightly-install.yml");
+  assert.equal(record.workflow, ".github/workflows/scheduled.yml");
   const script = await read(record.script);
   const names = Object.keys(record.stages);
   assert.ok(names.length > 0);
@@ -1269,7 +1264,7 @@ test("nightly binds qualification to a complete main publication", async (t) => 
   git("tag", "-a", tag, base, "-m", "fixture tag");
   git("update-ref", "refs/heads/main", base);
   git("remote", "add", "origin", ".");
-  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const { jobs } = parse(await read(".github/workflows/scheduled.yml"));
   const publication = jobs["nightly-install"].steps.find(
     (step) => step.id === "publication",
   );
@@ -1572,23 +1567,28 @@ test("the mailbox mirror and local TLS fixture use the same upstream Node pin", 
 });
 
 test("object-storage mirrors publish only on main and qualify through read-only CI", async () => {
-  const publisher = parse(await read(".github/workflows/mirror-images.yml"));
-  const { mirror } = publisher.jobs;
+  const ci = parse(await read(".github/workflows/ci.yml"));
+  const scheduled = parse(await read(".github/workflows/scheduled.yml"));
+  const { changes, "ci-gate": gate } = ci.jobs;
+  const { "mirror-images": mirror, "seed-selection": selection } =
+    scheduled.jobs;
   const inputs = [
     "compose.full.yaml",
-    ".github/workflows/mirror-images.yml",
+    ".github/workflows/scheduled.yml",
     "scripts/release/installer-mirror-images.py",
     "scripts/release/image_registry_retry.py",
   ];
-  assert.deepEqual(publisher.on, {
-    push: { branches: ["main"], paths: ["compose.yaml", ...inputs] },
-  });
-  assert.deepEqual(publisher.permissions, {});
-  assert.deepEqual(Object.keys(publisher.jobs), ["mirror"]);
+  assert.deepEqual(
+    selection.steps
+      .find((step) => step.id === "select")
+      .env.MIRROR_IMAGES_INPUTS.trim()
+      .split("\n"),
+    ["compose.yaml", ...inputs],
+  );
   assert.deepEqual(mirror.permissions, { contents: "read", packages: "write" });
   assert.equal(
     mirror.if,
-    "github.event_name == 'push' && github.repository == 'WasalX/wasalx-platform' && github.ref == 'refs/heads/main'",
+    "${{ !cancelled() && github.event_name == 'push' && github.repository == 'WasalX/wasalx-platform' && github.ref == 'refs/heads/main' && needs.seed-selection.outputs.mirror-images == 'true' }}",
   );
   assert.equal(mirror["runs-on"], "ubuntu-24.04");
   const actions = mirror.steps.filter((step) => step.uses);
@@ -1612,8 +1612,6 @@ test("object-storage mirrors publish only on main and qualify through read-only 
   );
   assert.deepEqual(publish.env, { GH_TOKEN: "${{ github.token }}" });
 
-  const ci = parse(await read(".github/workflows/ci.yml"));
-  const { changes, "ci-gate": gate } = ci.jobs;
   assert.deepEqual(ci.permissions, { contents: "read" });
   assert(gate.needs.includes("changes"));
   const step = changes.steps.find(
@@ -1727,9 +1725,6 @@ ${verify.run}`,
 
 test("hosted fixture images reach every consumer through the workflow environment", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const { jobs: zammad } = parse(
-    await read(".github/workflows/zammad-compatibility.yml"),
-  );
   const portalExport =
     'printf \'WASALX_CI_POSTGRES_IMAGE=%s\\nWASALX_CI_REDIS_IMAGE=%s\\n\' "$postgres" "$redis" >> "$GITHUB_ENV"';
   const mailboxExport =
@@ -1750,7 +1745,7 @@ test("hosted fixture images reach every consumer through the workflow environmen
       "tests/hosted-platform-operator.mjs",
       portalExport,
     ],
-    [zammad.compatibility, zammadBrowserSpec, mailboxExport],
+    [jobs["zammad-compatibility"], zammadBrowserSpec, mailboxExport],
   ]) {
     const exportAt = job.steps.findIndex((step) =>
       step.run?.split("\n").includes(exportLine),
@@ -1886,9 +1881,9 @@ test("hosted fixture consumers authenticate to private GHCR packages before pull
     "ci.yml:images",
     "ci.yml:portal-integration",
     "ci.yml:platform-operator-e2e",
-    "nightly-install.yml:nightly-install",
-    "zammad-compatibility.yml:compatibility",
-    "zammad-compatibility.yml:database-upgrade",
+    "scheduled.yml:nightly-install",
+    "ci.yml:zammad-compatibility",
+    "ci.yml:zammad-database-upgrade",
   ]) {
     assert.ok(consumers.includes(name), name + " fixture pull missing");
   }
@@ -2195,10 +2190,9 @@ test("signing, promotion and nightly workflows use the same Cosign pin", async (
 
   const installJobs = {
     "branch-image": ["publish"],
-    "main-image-aliases": ["aliases"],
+    ci: ["checks"],
     release: ["stg", "prod"],
-    "nightly-install": ["nightly-install"],
-    "zammad-compatibility": [],
+    scheduled: ["nightly-install", "aliases"],
   };
   for (const [workflow, expectedJobs] of Object.entries(installJobs)) {
     const { jobs } = parse(await read(`.github/workflows/${workflow}.yml`));
@@ -2251,9 +2245,9 @@ test("the full image matrix and main publication share pinned build tools", asyn
   assert.deepEqual(images.needs, ["changes"]);
   assert.equal(
     images.if,
-    "${{ !cancelled() && " +
+    "${{ !cancelled() && (" +
       fullSuiteEvents +
-      " && needs.changes.result == 'success' }}",
+      " || (github.event_name == 'pull_request' && needs.changes.outputs.pr-images == 'true')) && needs.changes.result == 'success' }}",
   );
   assert.equal(
     images.strategy["max-parallel"],
@@ -2289,9 +2283,10 @@ test("the full image matrix and main publication share pinned build tools", asyn
     if: imageBuilder.if,
     uses: buildxCache,
   });
-  const { jobs: seeds } = parse(await read(".github/workflows/cache-seed.yml"));
   assert(
-    seeds["seed-zammad-cache"].steps.some(
+    parse(await read(".github/workflows/scheduled.yml")).jobs[
+      "seed-zammad-cache"
+    ].steps.some(
       (step) => step.uses === buildxCache && step.with.seed === "true",
     ),
   );
@@ -2967,23 +2962,29 @@ gh() {
 });
 
 test("main alias updates report independently and use the exact successful CI attempt's manifest", async (t) => {
-  const workflow = parse(
-    await read(".github/workflows/main-image-aliases.yml"),
-  );
-  const { aliases } = workflow.jobs;
-  assert.deepEqual(workflow.on, {
-    workflow_run: {
-      workflows: ["ci"],
-      types: ["completed"],
-      branches: ["main"],
-    },
+  const workflow = parse(await read(".github/workflows/scheduled.yml"));
+  assert.deepEqual(workflow.on.workflow_run, {
+    workflows: ["ci"],
+    types: ["completed"],
+    branches: ["main"],
   });
+  const { aliases } = workflow.jobs;
+  assert.equal(aliases.needs, undefined);
+  assert.match(aliases.if, /github\.event_name == 'workflow_run'/u);
   assert.match(aliases.if, /github\.repository == 'WasalX\/wasalx-platform'/u);
-  assert.match(aliases.if, /head_repository\.full_name == github\.repository/u);
-  assert.match(aliases.if, /path == '\.github\/workflows\/ci\.yml'/u);
-  assert.match(aliases.if, /event == 'push'/u);
-  assert.match(aliases.if, /head_branch == 'main'/u);
-  assert.match(aliases.if, /conclusion == 'success'/u);
+  assert.match(
+    aliases.if,
+    /github\.event\.workflow_run\.path == '\.github\/workflows\/ci\.yml'/u,
+  );
+  assert.match(aliases.if, /github\.event\.workflow_run\.event == 'push'/u);
+  assert.match(
+    aliases.if,
+    /github\.event\.workflow_run\.head_branch == 'main'/u,
+  );
+  assert.match(
+    aliases.if,
+    /github\.event\.workflow_run\.conclusion == 'success'/u,
+  );
   assert.deepEqual(aliases.concurrency, {
     group: "release-main",
     "cancel-in-progress": false,
@@ -3199,41 +3200,28 @@ test("Zammad sidebar harness guard rejects skip and error-suppression directives
 });
 
 test("Zammad compatibility gates daily CI without duplicating nightly-install", async (t) => {
-  const workflow = ".github/workflows/zammad-compatibility.yml";
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const nightly = parse(await read(".github/workflows/nightly-install.yml"));
-  const compatibility = parse(await read(workflow));
-  const job = jobs["zammad-compatibility"];
-  assert.equal(job.needs, "changes");
-  assert.equal(job.if, fullSuiteCondition);
-  assert.equal(job.uses, `./${workflow}`);
+  const scheduled = parse(await read(".github/workflows/scheduled.yml"));
+  const shards = jobs["zammad-compatibility"];
+  const source = jobs["zammad-source-checks"];
+  const upgrade = jobs["zammad-database-upgrade"];
+  assert.equal(shards.needs, "changes");
+  assert.equal(shards.if, fullSuiteCondition);
+  assert.equal(source.needs, "changes");
+  assert.equal(source.if, fullSuiteCondition);
+  assert.deepEqual(upgrade.needs, ["changes", "zammad-source-checks"]);
   assert(jobs["ci-gate"].needs.includes("zammad-compatibility"));
-  assert(nightly.on.schedule.length > 0);
-  assert.equal(nightly.jobs["zammad-compatibility"], undefined);
-  assert(Object.hasOwn(compatibility.on, "workflow_call"));
-  assert.deepEqual(compatibility.permissions, { contents: "read" });
-  const {
-    compatibility: shards,
-    "source-checks": source,
-    "database-upgrade": upgrade,
-  } = compatibility.jobs;
+  assert(jobs["ci-gate"].needs.includes("zammad-source-checks"));
+  assert(jobs["ci-gate"].needs.includes("zammad-database-upgrade"));
+  assert(scheduled.on.schedule.length > 0);
+  assert.equal(scheduled.jobs["zammad-compatibility"], undefined);
   assert.deepEqual(shards.strategy, {
     "fail-fast": false,
     "max-parallel": 3,
     matrix: {
       part: ["browser-1", "browser-2", "native"],
-      exclude:
-        "${{ fromJSON(inputs.browser-only && '[{\"part\":\"native\"}]' || '[]') }}",
     },
   });
-  assert.deepEqual(
-    matrixRows(shards.strategy.matrix, { "inputs.browser-only": true }),
-    [{ part: "browser-1" }, { part: "browser-2" }],
-  );
-  assert.deepEqual(
-    matrixRows(shards.strategy.matrix, { "inputs.browser-only": false }),
-    [{ part: "browser-1" }, { part: "browser-2" }, { part: "native" }],
-  );
   const zammadCompatSource = await read(zammadBrowserSpec);
   assert(
     zammadCompatSource.includes(
@@ -3243,8 +3231,12 @@ test("Zammad compatibility gates daily CI without duplicating nightly-install", 
   assert(zammadCompatSource.includes('compatibilityPart === "browser-1"'));
   assert(zammadCompatSource.includes('compatibilityPart === "browser-2"'));
   assert.deepEqual(upgrade.strategy, { matrix: { part: ["upgrade"] } });
-  assert.equal(upgrade.needs, "source-checks");
-  assert.equal(upgrade.if, "${{ !cancelled() && !inputs.browser-only }}");
+  assert.equal(
+    upgrade.if,
+    "${{ !cancelled() && " +
+      fullSuiteEvents +
+      " && needs.zammad-source-checks.result == 'success' }}",
+  );
   assert.equal(upgrade["runs-on"], shards["runs-on"]);
   assert.equal(upgrade["continue-on-error"], undefined);
   assert.deepEqual(upgrade.steps, shards.steps);
@@ -3263,11 +3255,8 @@ test("Zammad compatibility gates daily CI without duplicating nightly-install", 
     [source, outbound],
   ]) {
     assert.equal(lane["runs-on"], "ubuntu-24.04");
-    assert.equal(lane.needs, undefined);
-    assert.equal(
-      lane.if,
-      lane === source ? "${{ !inputs.browser-only }}" : undefined,
-    );
+    assert.equal(lane.needs, "changes");
+    assert.equal(lane.if, fullSuiteCondition);
     assert.equal(lane["continue-on-error"], undefined);
     const steps = lane.steps;
     const pnpm = steps.find(
@@ -3361,18 +3350,6 @@ pnpm() {
 ` + bootstrap.replace("/tmp/zammad-package.json", '"$PIN_MANIFEST"');
   const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  assert.equal(job.with, undefined);
-  assert.deepEqual(compatibility.on, {
-    workflow_call: {
-      inputs: {
-        "browser-only": {
-          description: "Run the browser leg for advisory PR evidence.",
-          type: "boolean",
-          default: false,
-        },
-      },
-    },
-  });
   const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
   const version = "11.21.0";
   for (const packageManager of [
@@ -3429,10 +3406,8 @@ pnpm() {
 });
 
 test("Zammad browser compatibility prepares Chromium without Ubuntu package downloads", async (t) => {
-  const { jobs } = parse(
-    await read(".github/workflows/zammad-compatibility.yml"),
-  );
-  const steps = jobs.compatibility.steps;
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const steps = jobs["zammad-compatibility"].steps;
   for (const step of steps) {
     assert.doesNotMatch(
       step.run ?? "",

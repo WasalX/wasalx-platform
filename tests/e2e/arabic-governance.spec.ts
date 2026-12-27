@@ -22,6 +22,7 @@ import {
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerStoredAlertJourney } from "./stored-alerts.fixture";
 import { registerTeamActionJourneys } from "./team-actions.fixture";
+import { registerTeamFieldErrorJourneys } from "./team-field-errors.fixture";
 import { captureViewport } from "./viewport-capture";
 import {
   accountObservationJourney,
@@ -108,6 +109,7 @@ if (role === "tenant_owner") {
 }
 
 registerTeamActionJourneys("ar", role, open);
+registerTeamFieldErrorJourneys("ar", role, open);
 registerSliceOneAdminAndAccessJourneys("ar", role, open, expectBackendError);
 registerSliceThreeAccessJourneys("ar", role, open, expectBackendError);
 registerSliceThreeTabletJourneys("ar", role, open);

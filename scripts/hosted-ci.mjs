@@ -129,7 +129,7 @@ export function shardFiles(
   shard,
   total,
   durations = timings.filesMs,
-  firstShardSetupMs = total === 2 ? timings.firstShardSetupMs : 0,
+  firstShardSetupMs = total === 4 ? timings.firstShardSetupMs : 0,
 ) {
   assert(Number.isSafeInteger(total) && total > 0, "Invalid shard count");
   assert(
@@ -170,7 +170,7 @@ export function shardFiles(
     next.duration += BigInt(weight(file));
   }
   if (
-    total === 2 &&
+    total === 4 &&
     uniqueFiles.size === unitFiles.length &&
     unitFiles.every((file) => uniqueFiles.has(file))
   )

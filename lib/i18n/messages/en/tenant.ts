@@ -1158,6 +1158,7 @@ export const englishTenantMessages = {
   "tenant.team.resendConfirmation.body":
     "The first email may have arrived. Ask the person to look for it, so they do not get two.",
   "tenant.team.resendConfirmation.type": "After checking, type",
+  "tenant.team.resendConfirmation.label": "Confirmation phrase",
   "tenant.team.resendConfirmation.token": "RESEND",
   "tenant.team.actions.cancel": "Cancel",
   "tenant.team.actions.saving": "Saving…",
@@ -1765,6 +1766,12 @@ export const englishTenantMessages = {
   "tenant.support.drawer.reasonBody":
     "Give a short reason. It is saved in the audit log and cannot be changed later.",
   "tenant.support.drawer.grantedMinutes": "Minutes",
+  "tenant.support.drawer.minutesRange":
+    "Enter a whole number of minutes from {min} to {max}.",
+  "tenant.support.drawer.reasonShort":
+    "Enter a reason with at least {min} characters.",
+  "tenant.support.drawer.reasonControl":
+    "Write the reason on one line without tabs or control characters.",
   "tenant.support.drawer.reasonPlaceholder":
     "Why access is not needed or must end",
   "tenant.audit.actor.automation": "WasalX",

@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
+import { availableParallelism } from "node:os";
 import { posix } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import test from "node:test";
+import { promisify } from "node:util";
 import { parse } from "yaml";
 import { isTestFile } from "../scripts/hosted-ci.mjs";
 import { isSelectionTest } from "../scripts/ci-selection.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
-import { discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
+import {
+  browserContexts,
+  browserShardArguments,
+  listedBrowserCases,
+} from "../scripts/release/browser-shards.mjs";
 import {
   assertCaptureProducers,
   publicSiteSpecs,
@@ -16,6 +22,7 @@ import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
 import {
   commands,
   hostedApplicationOwns,
+  mapWithConcurrency,
   read,
   referencesFile,
   repository,
@@ -23,6 +30,53 @@ import {
   words,
   zammadBrowserSpec,
 } from "./hosted-ci-support.mjs";
+
+const execFileAsync = promisify(execFile);
+
+async function discoverBrowserCasesBatch(requests) {
+  const tasks = [];
+  const groups = requests.map(({ command, shard }) => {
+    const start = tasks.length;
+    for (const context of browserContexts(command)) {
+      const env = {
+        ...process.env,
+        ...command.env,
+        WASALX_E2E_LOCALE: context.locale,
+        WASALX_E2E_ROLE: context.role,
+        WASALX_E2E_SHARD: shard ? `${shard}/3` : undefined,
+      };
+      tasks.push({ context, env });
+    }
+    return { start, end: tasks.length };
+  });
+  const concurrency = Math.max(4, Math.min(8, availableParallelism()));
+  const results = await mapWithConcurrency(
+    tasks,
+    concurrency,
+    async ({ context, env }) => {
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          "node_modules/@playwright/test/cli.js",
+          "test",
+          "--config",
+          "playwright.application.config.ts",
+          "--list",
+          "--reporter=json",
+          ...browserShardArguments(env),
+        ],
+        {
+          env,
+          encoding: "utf8",
+          windowsHide: true,
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      );
+      return listedBrowserCases(JSON.parse(stdout), context);
+    },
+  );
+  return groups.map(({ start, end }) => results.slice(start, end).flat());
+}
 
 test("runner ownership recognizes a bare sudo interpreter", () => {
   const file = "scripts/example.sh";
@@ -124,7 +178,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   );
   const jobs = {
     ...workflowJobs.get(".github/workflows/ci.yml"),
-    ...workflowJobs.get(".github/workflows/nightly-install.yml"),
+    ...workflowJobs.get(".github/workflows/scheduled.yml"),
   };
   const runText = (job) =>
     (job.steps ?? []).map((step) => step.run ?? "").join("\n");
@@ -212,15 +266,62 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   );
   assert(agentSuite, "Missing agent and auditor job");
   const ownerPlans = [];
+  const argv = ["pnpm", "test:e2e"];
+  const discoveryRequests = [];
+  const localeRequestIndex = new Map();
+  for (const locale of applicationMatrix.locale) {
+    const env = {
+      WASALX_E2E_LOCALES: locale,
+      WASALX_E2E_ROLES: "tenant_owner",
+      WASALX_E2E_PLATFORM_URL: "",
+    };
+    const baseline = discoveryRequests.length;
+    discoveryRequests.push({ command: { argv, env } });
+    const shards = ownerSuites.map((suite) => {
+      const index = discoveryRequests.length;
+      discoveryRequests.push({
+        command: {
+          argv,
+          env: { ...env, PWTEST_SHARD_WEIGHTS: suite.shard_weights },
+        },
+        shard: suite.shard,
+      });
+      return { suite, index };
+    });
+    const roles = discoveryRequests.length;
+    discoveryRequests.push({
+      command: {
+        argv,
+        env: { ...env, WASALX_E2E_ROLES: `tenant_admin,${agentSuite.roles}` },
+      },
+    });
+    localeRequestIndex.set(locale, { baseline, shards, roles });
+  }
+  const platformLocales = jobs["platform-operator-e2e"].strategy.matrix.locale;
+  const platformRequestIndex = new Map();
+  for (const locale of platformLocales) {
+    platformRequestIndex.set(locale, discoveryRequests.length);
+    discoveryRequests.push({
+      command: {
+        argv,
+        env: {
+          WASALX_E2E_LOCALES: locale,
+          WASALX_E2E_ROLES: "tenant_owner",
+          WASALX_E2E_PLATFORM_URL: "http://127.0.0.1/platform",
+          WASALX_E2E_PLATFORM_STORAGE_STATE: "",
+          WASALX_E2E_PLATFORM_TENANT_ID: "",
+          WASALX_E2E_PLATFORM_TENANT_NAME: "",
+          WASALX_E2E_PLATFORM_WORKER_KEY: "",
+          WASALX_E2E_REUSE_SERVER: "",
+        },
+      },
+    });
+  }
+  const discovered = await discoverBrowserCasesBatch(discoveryRequests);
   const fixtureSpecs = new Map(
     applicationMatrix.locale.map((locale) => {
-      const argv = ["pnpm", "test:e2e"];
-      const env = {
-        WASALX_E2E_LOCALES: locale,
-        WASALX_E2E_ROLES: "tenant_owner",
-        WASALX_E2E_PLATFORM_URL: "",
-      };
-      const cases = discoverBrowserCases({ argv, env });
+      const { baseline, shards, roles } = localeRequestIndex.get(locale);
+      const cases = discovered[baseline];
       assert(
         cases.every((row) => row.file !== transitionOperatorSpec),
         `Transition operator cases appeared in the ${locale} owner lane`,
@@ -231,16 +332,10 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         new Set(["desktop", "mobile-390", "tablet-820"]),
       );
       assert(publicCases.every((row) => row.expectedStatus === "passed"));
-      const splitCases = ownerSuites.flatMap((suite) => {
-        const cases = discoverBrowserCases(
-          {
-            argv,
-            env: { ...env, PWTEST_SHARD_WEIGHTS: suite.shard_weights },
-          },
-          suite.shard,
-        );
-        ownerPlans.push({ locale, suite, cases });
-        return cases;
+      const splitCases = shards.flatMap(({ suite, index }) => {
+        const shardCases = discovered[index];
+        ownerPlans.push({ locale, suite, cases: shardCases });
+        return shardCases;
       });
       assert.deepEqual(
         splitCases.sort((a, b) => a.id.localeCompare(b.id, "en")),
@@ -279,10 +374,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
           suite.roles.split(",").includes("tenant_admin"),
         ),
       );
-      const roleCases = discoverBrowserCases({
-        argv,
-        env: { ...env, WASALX_E2E_ROLES: `tenant_admin,${agentSuite.roles}` },
-      });
+      const roleCases = discovered[roles];
       return [
         locale,
         new Set(
@@ -296,21 +388,8 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   await t.test(
     "platform captures and operator tablet cases are discoverable without fixture files",
     () => {
-      for (const locale of jobs["platform-operator-e2e"].strategy.matrix
-        .locale) {
-        const cases = discoverBrowserCases({
-          argv: ["pnpm", "test:e2e"],
-          env: {
-            WASALX_E2E_LOCALES: locale,
-            WASALX_E2E_ROLES: "tenant_owner",
-            WASALX_E2E_PLATFORM_URL: "http://127.0.0.1/platform",
-            WASALX_E2E_PLATFORM_STORAGE_STATE: "",
-            WASALX_E2E_PLATFORM_TENANT_ID: "",
-            WASALX_E2E_PLATFORM_TENANT_NAME: "",
-            WASALX_E2E_PLATFORM_WORKER_KEY: "",
-            WASALX_E2E_REUSE_SERVER: "",
-          },
-        });
+      for (const locale of platformLocales) {
+        const cases = discovered[platformRequestIndex.get(locale)];
         assertCaptureProducers(locale, "platform", cases);
         assert(
           cases.every(

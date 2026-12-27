@@ -5,7 +5,10 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium, expect } from "@playwright/test";
+import { formatNumber } from "../lib/i18n/format.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
+import { createTranslator } from "../lib/i18n/translate.ts";
+import { expectFieldError } from "./e2e/field-errors.ts";
 import { adminFixture, syntheticCredentials } from "./helpers/admin-bridge-fixture.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
@@ -16,6 +19,7 @@ const journeys = new Map([
   ["verification-time", locale => locale === "ar" ? mailboxVerificationTimeArabic() : mailboxVerificationTime()],
   ["teams-list-recovery", teamsListRecovery],
   ["teams", teamsJourney],
+  ["support-decisions", supportDecisions],
   ["mailbox-settings", locale => mailboxJourney("settings", locale)],
   ["mailbox-administration", locale => mailboxJourney("administration", locale)],
 ]);
@@ -73,7 +77,7 @@ async function settle(test, navigate, recovery) {
   });
 }
 const reload = (test, recovery) => settle(test, options => test.page.reload(options), recovery);
-const story = (surface, locale) => `${base}/iframe.html?id=product-administration--${surface === "teams" ? "support-teams" : surface === "settings" ? "mailbox-settings" : "mailbox-administration"}-${locale === "ar" ? "arabic" : "english"}`;
+const story = (surface, locale) => `${base}/iframe.html?id=product-administration--${surface === "teams" ? "support-teams" : surface === "settings" ? "mailbox-settings" : surface === "support" ? "support-access" : "mailbox-administration"}-${locale === "ar" ? "arabic" : "english"}`;
 
 async function installPollingClock(page) {
   await page.addInitScript(() => {
@@ -343,7 +347,7 @@ async function teamsListRecovery(locale) {
     const test = await setup("teams", locale, fixture => { fixture.control.failRead = "TEAM_LIST"; }, { width, height });
     const { page, fixture, t, button } = test;
     const empty = page.getByText(t("teamsAdmin.empty"), { exact: true });
-    const editor = page.getByLabel(t("teamsAdmin.name"), { exact: true });
+    const editor = page.getByRole("textbox", { name: t("teamsAdmin.name"), exact: true });
     const team = page.getByRole("button", { name: /Synthetic customer support/u });
     const capture = async state => {
       await page.evaluate(() => document.fonts.ready);
@@ -384,7 +388,7 @@ async function teamsJourney(locale) {
   try {
     await expect(page.getByRole("heading", { name: t("teamsAdmin.title"), exact: true })).toBeVisible();
     await pressWhenReady(button("teamsAdmin.createTeam"), "Enter");
-    const name = page.getByLabel(t("teamsAdmin.name"), { exact: true }), note = page.getByLabel(t("teamsAdmin.note"), { exact: true });
+    const name = page.getByRole("textbox", { name: t("teamsAdmin.name"), exact: true }), note = page.getByLabel(t("teamsAdmin.note"), { exact: true });
     await name.focus(); await page.keyboard.type("Synthetic delivery team"); await page.keyboard.press("Tab"); await expect(note).toBeFocused();
     await note.fill("Synthetic private team description");
     await quotaFailure(page, "wasalx:team-operation:", async () => {
@@ -460,7 +464,7 @@ async function teamsJourney(locale) {
     const held = fixture.hold("TEAM_SHOW", input => input.team_id === fixture.teams[0].id);
     const supportTeam = page.getByRole("button", { name: /Synthetic customer support/u });
     const assertNoOldTeamEditor = async () => {
-      await expect(page.getByLabel(t("teamsAdmin.name"), { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("textbox", { name: t("teamsAdmin.name"), exact: true })).toHaveCount(0);
       await expect(page.getByText("agent@example.invalid", { exact: true })).toHaveCount(0);
     };
     await supportTeam.click();
@@ -468,7 +472,7 @@ async function teamsJourney(locale) {
     fixture.control.denied = true;
     await focusCheck(test, refreshRequest.teams, { status: 403, code: "FORBIDDEN" });
     await expect(page.getByRole("alert")).toHaveText(t("teamsAdmin.failed"));
-    await expect(page.getByLabel(t("teamsAdmin.name"), { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: t("teamsAdmin.name"), exact: true })).toHaveCount(0);
     held.release();
     assert.equal((await oldRequest.response())?.status(), 200);
     await waitForReadCommit(page, held);
@@ -690,6 +694,73 @@ async function mailboxVerificationTimeArabic() {
   await expect(row).toHaveAttribute("data-test-state", "notTested");
   await expect(row.locator("time")).toHaveCount(0);
   await trace.closeContext(test.context);
+}
+
+// Issue 1516: an owner's support decision names the rejected value before anything is sent.
+async function supportDecisions(locale) {
+  const context = await timed("context", () => trace.newContext({ viewport: { width: 1440, height: 1000 } })), page = await context.newPage();
+  const t = createTranslator(getMessages(locale)), number = value => formatNumber(value, locale);
+  const id = "51000000-0000-4000-8000-000000000001", decisions = [];
+  let current = {
+    id, operator_email: "operator@example.invalid", operator_display_name: "Synthetic operator", reason: "Synthetic support reason",
+    scope: "OPERATIONAL_METADATA", requested_duration_seconds: 900, state: "PENDING", version: 1,
+    requested_at: "2026-10-17T15:00:00.000Z", request_expires_at: "2026-10-18T15:00:00.000Z", access_expires_at: null, decision_reason: null,
+  };
+  await page.route("**/api/support-access", route => route.fulfill({ json: [current] }));
+  await page.route("**/api/support-access/*/*", route => {
+    const action = new URL(route.request().url()).pathname.split("/").at(-1);
+    decisions.push([action, route.request().postDataJSON()]);
+    current = { ...current, state: action === "approve" ? "APPROVED" : "REVOKED", version: current.version + 1 };
+    return route.fulfill({ json: current });
+  });
+  await timed("navigation:load", () => page.goto(story("support", locale), { waitUntil: "load" }));
+  await timed("navigation:ready", () => page.getByRole("article").waitFor());
+  await expect(page.locator("main")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+  const card = page.getByRole("alertdialog"), errors = card.locator(".field-error"), fieldId = `support-request-${id}-field`;
+  const press = (scope, action) => scope.getByRole("button", { name: t(`tenant.support.actions.${action}`), exact: true });
+  const reject = async (action, field, text) => {
+    await press(card, action).click();
+    await expect(field).toBeFocused();
+    await expectFieldError(locale, card, field, `${fieldId}-error`, text, `${fieldId}-error ${fieldId}-help`);
+  };
+  const reason = card.getByRole("textbox", { name: t("tenant.support.drawer.decisionReason"), exact: true });
+  const tooShort = t("tenant.support.drawer.reasonShort", { min: number(3) });
+
+  await press(page, "denyEllipsis").click();
+  await expect(card.getByText(t("common.forms.required"), { exact: true })).toBeVisible();
+  await expect(reason).toHaveAccessibleDescription(t("tenant.support.drawer.reasonBody"));
+  await expect(errors).toHaveCount(0);
+  await reason.fill(" ab "); await reject("deny", reason, tooShort);
+  await reason.fill("one\ntwo"); await reject("deny", reason, t("tenant.support.drawer.reasonControl"));
+  await press(card, "cancel").click();
+
+  // A new decision starts without the last one's error.
+  await press(page, "approveEllipsis").click();
+  const minutes = card.getByRole("spinbutton", { name: t("tenant.support.drawer.grantedMinutes"), exact: true });
+  await expect(minutes).toHaveValue("15"); await expect(errors).toHaveCount(0);
+  for (const value of ["", "4", "16", "5.5"]) {
+    await minutes.fill(value);
+    await reject("approve", minutes, t("tenant.support.drawer.minutesRange", { min: number(5), max: number(15) }));
+  }
+  for (const [size, width, height] of [["desktop", 1440, 1000], ["mobile", 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `support/${locale}/${size}: horizontal overflow`);
+    await page.screenshot({ path: `${output}/support-${locale}-rejected-${size}.png`, fullPage: true });
+    const audit = await (await axeOnReady(page, "main")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    assert.deepEqual(audit.violations.map(item => item.id), [], `support/${locale}/${size}: accessibility findings`);
+  }
+  await minutes.fill("5"); await expect(errors).toHaveCount(0);
+  await expect(minutes).toHaveAccessibleDescription(t("tenant.support.drawer.approveBody"));
+  assert.deepEqual(decisions, [], "a rejected decision sends nothing");
+  await press(card, "approve").click();
+
+  await press(page, "revokeEllipsis").click();
+  // The card keeps what was typed before Cancel, so start from an empty reason.
+  await reason.fill(""); await reject("revoke", reason, tooShort);
+  await reason.fill(" abc "); await press(card, "revoke").click();
+  await expect(card).toHaveCount(0);
+  assert.deepEqual(decisions, [["approve", { expectedVersion: 1, durationSeconds: 300 }], ["revoke", { expectedVersion: 2, reason: "abc" }]]);
+  await trace.closeContext(context);
 }
 
 try {

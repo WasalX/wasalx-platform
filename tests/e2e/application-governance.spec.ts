@@ -8,6 +8,7 @@ import {
 import { registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
 import { supportScopeJourney } from "./workspace-access.fixture";
 import { registerTeamActionJourneys } from "./team-actions.fixture";
+import { registerTeamFieldErrorJourneys } from "./team-field-errors.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerStoredAlertJourney } from "./stored-alerts.fixture";
 import {
@@ -101,4 +102,5 @@ test(
 );
 
 registerTeamActionJourneys("en", role, open);
+registerTeamFieldErrorJourneys("en", role, open);
 registerSettingsControlJourneys("en", role);
