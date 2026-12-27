@@ -96,8 +96,8 @@ export async function verifyGroupMemberRoutingBulk(adminUrl, appUrl, connectorWo
 
     // Initial sync with duplicate external_group_id in a single batch (fails with 21000 without dedupe)
     await syncAsWorker(tenantA, connA, [
-      { id: overlapGroup1, name: "Tenant A Draft Name", participants: 1 },
-      { id: overlapGroup1, name: "Tenant A Final Name", participants: 3 },
+      { id: overlapGroup1, name: "Tenant A Draft Name", participants: 1, pictureUrl: "https://media.example.invalid/draft.jpg" },
+      { id: overlapGroup1, name: "Tenant A Final Name", participants: 3, pictureUrl: "https://media.example.invalid/final.jpg?tag=a&q=1" },
       { id: overlapGroup2, name: "Tenant A Second Group", participants: 2 },
     ]);
     await syncAsWorker(tenantB, connB, [
@@ -213,9 +213,10 @@ export async function verifyGroupMemberRoutingBulk(adminUrl, appUrl, connectorWo
       await admin.query(
         `INSERT INTO bot_action_revisions
            (id, tenant_id, action_definition_id, revision, state, name, kind, endpoint_url, http_method,
-            auth_scheme, headers, response_mapping, timeout_ms, max_response_bytes, created_by)
+            auth_scheme, headers, response_mapping, timeout_ms, max_response_bytes, snapshot_sha256, created_by)
          SELECT r_id, $1, a_id, 1, 'ACTIVE', 'Bulk Action ' || a_key, 'HTTP_JSON', 'https://bulk.example.invalid/' || a_key,
-                'GET', 'NONE', '{}'::jsonb, '{"action.status":"/status"}'::jsonb, 5000, 65536, $2
+                'GET', 'NONE', '{}'::jsonb, '{"action.status":"/status"}'::jsonb, 5000, 65536,
+                encode(digest(a_key, 'sha256'), 'hex'), $2
            FROM unnest($3::uuid[], $4::text[], $5::uuid[]) AS rows(a_id, a_key, r_id)`,
         [tenantA, ownerA, actionIds, actionKeys, revisionIds],
       );
