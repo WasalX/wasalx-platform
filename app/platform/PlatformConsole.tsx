@@ -679,9 +679,7 @@ function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { op
   return <div className={styles.account} ref={root}>
     <button ref={trigger} type="button" className={styles.accountButton} aria-expanded={open} aria-controls="platform-account" onClick={() => setOpen((current) => !current)}>
       <span className={styles.avatar} aria-hidden="true">{formatInitials(operator.displayName, locale) || "OP"}</span>
-      <bdi className={styles.accountName}>{operator.displayName}</bdi>{" "}
-      {/* WCAG 2.5.3 Label in Name: the name keeps the visible operator name. */}
-      <span className="wx-visually-hidden">{t("operator.account.open")}</span>
+      <bdi className={styles.accountName}>{operator.displayName}</bdi> <span className="sr-only">{t("operator.account.open")}</span>
     </button>
     <div className={styles.operatorCard} id="platform-account" hidden={!open}>
       <b dir="auto">{operator.displayName}</b>
