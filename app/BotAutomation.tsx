@@ -61,6 +61,7 @@ import {
 } from "../lib/operator-ui";
 import { automationDraftKey } from "../lib/automation-drafts";
 import { useI18n } from "./I18nProvider";
+import { useEditorReturnFocus } from "./ModalDialog";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import {
   TicketEventWorkflows,
@@ -314,7 +315,7 @@ export function BotAutomation({
     events: Row[];
     error: boolean;
   }>({ executionId: "", events: [], error: false });
-  const editorReturnFocus = useRef<HTMLElement | null>(null);
+  const rememberEditorFocus = useEditorReturnFocus(editor !== null);
   const [saving, setSaving] = useState(false);
   const [activationTarget, setActivationTarget] = useState<Row | null>(null);
   const [assignmentTarget, setAssignmentTarget] = useState<Row | null>(null);
@@ -639,6 +640,7 @@ export function BotAutomation({
       sourceId?: string,
       recoveryKey = sourceId ?? "new",
       step?: string,
+      focusCaptured = false,
     ) => {
       const storageKey = automationDraftKey("flow", recoveryScope, recoveryKey);
       const initialSnapshot = serializeWorkflowDraftRecovery(
@@ -647,10 +649,10 @@ export function BotAutomation({
       );
       let recovered = definition;
       let presentation = emptyWorkflowPresentation();
-      editorReturnFocus.current =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
+      if (!focusCaptured)
+        rememberEditorFocus(
+          sourceId ? `bot-flow-version-${sourceId}` : undefined,
+        );
       try {
         const stored = window.localStorage.getItem(storageKey);
         if (stored) {
@@ -671,14 +673,11 @@ export function BotAutomation({
         step,
       });
     },
-    [t, recoveryScope],
+    [rememberEditorFocus, t, recoveryScope],
   );
   const closeEditor = useCallback(() => {
     if (editor) forgetDraftRecovery(editor.storageKey);
     setEditor(null);
-    window.requestAnimationFrame(() =>
-      editorReturnFocus.current?.focus({ preventScroll: true }),
-    );
   }, [editor]);
   useEffect(() => {
     if (!editorStorageKey) return;
@@ -810,8 +809,7 @@ export function BotAutomation({
         true,
       )
     ) {
-      forgetDraftRecovery(editor.storageKey);
-      setEditor(null);
+      closeEditor();
       // Open the draft that was just saved so it can be reviewed and published.
       const created = lastCreated.current;
       if (created) {
@@ -825,9 +823,6 @@ export function BotAutomation({
           );
         setSelectedId(created.id);
       }
-      window.requestAnimationFrame(() =>
-        editorReturnFocus.current?.focus({ preventScroll: true }),
-      );
     }
   };
   const activate = async () => {
@@ -921,10 +916,12 @@ export function BotAutomation({
   }, [conversationCursor, loadingMoreConversations, t]);
   const [restoring, setRestoring] = useState(false);
   const restoreVersion = async (row: Row) => {
+    const id = String(row.flow_version_id);
+    // Capture before loading the version can disable the Restore button.
+    rememberEditorFocus(`bot-flow-version-${id}`);
     setRestoring(true);
     setError(null);
     try {
-      const id = String(row.flow_version_id);
       let definition = row.definition;
       if (definition === undefined) {
         const response = await fetch(
@@ -941,7 +938,7 @@ export function BotAutomation({
         );
         definition = detail.definition;
       }
-      openEditor(parseBotFlow(definition), id);
+      openEditor(parseBotFlow(definition), id, undefined, undefined, true);
     } catch (problem) {
       setError(operatorFailureMessage(problem, t("bot.errors.unavailable")));
     } finally {
@@ -1132,7 +1129,9 @@ export function BotAutomation({
                 onClick={() => openBot(null)}
               />
               <IconTile hue="violet" icon="bot" />
-              <h2>{family?.name ?? t("bot.tabs.flows")}</h2>
+              <h2 id="bot-record-title" tabIndex={-1}>
+                {family?.name ?? t("bot.tabs.flows")}
+              </h2>
               {family ? (
                 <BotStateTags assignments={assignments} family={family} />
               ) : null}
@@ -1141,6 +1140,7 @@ export function BotAutomation({
               (shownTab === "flows" || shownTab === "versions") ? (
                 <div className={`bot-heading-actions ${styles.actions}`}>
                   <button
+                    id="bot-flow-edit"
                     className="button secondary small"
                     disabled={!canEditSelected}
                     onClick={() => editSelected()}

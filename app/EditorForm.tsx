@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
   type AriaAttributes,
-  type ComponentPropsWithoutRef,
+  type ComponentPropsWithRef,
   type ReactElement,
   type Ref,
 } from "react";
@@ -45,7 +45,7 @@ export function EditorForm({
   onRevealInvalid,
   children,
   ...props
-}: ComponentPropsWithoutRef<"form"> & {
+}: ComponentPropsWithRef<"form"> & {
   onRevealInvalid?: (field: HTMLElement) => void;
 }) {
   const [attempt, setAttempt] = useState(0);

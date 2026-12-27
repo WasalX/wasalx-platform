@@ -79,6 +79,7 @@ export function BotVersions({
             return (
               <li key={id}>
                 <button
+                  id={`bot-flow-version-${id}`}
                   aria-pressed={id === String(row.flow_version_id)}
                   className={styles.version}
                   onClick={() => select(id)}
