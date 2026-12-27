@@ -537,6 +537,8 @@ gh() {
     *) return 2 ;;
   esac
 }
+GITHUB_STEP_SUMMARY=$(mktemp)
+trap 'cat -- "$GITHUB_STEP_SUMMARY"; rm -f -- "$GITHUB_STEP_SUMMARY"' EXIT
 builtin source scripts/release/promote-tag.sh
 `;
   const tier3 = `Tier 3 lookup for ${commit}`;
@@ -544,12 +546,12 @@ builtin source scripts/release/promote-tag.sh
   const actual = `sha256:${createHash("sha256").update(changedBytes).digest("hex")}`;
   const admitted = `admitted ${image}@${digest}`;
   for (const [tag, bytes, tier3Status, status, output, provenanceStatus = 0] of [
-    [rc, manifest, 0, 0, [tier3, admitted, "release created"]],
+    [rc, manifest, 0, 0, [tier3, "release created", admitted]],
     [rc, manifest, 1, 1, [tier3]],
     [rc, manifest, 0, 65, [tier3], 65],
     [stable, manifest, 1, 65, [""], 65],
     [rc, changedBytes, 0, 1, [tier3, `::error::Digest mismatch for ${image}:${rc} (expected ${digest}, got ${actual})`]],
-    [stable, manifest, 1, 0, [admitted, "release created"]],
+    [stable, manifest, 1, 0, ["release created", admitted]],
   ]) {
     const result = spawnSync(bash, ["--noprofile", "--norc", "-c", fixture], {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -566,7 +568,6 @@ builtin source scripts/release/promote-tag.sh
         FIXTURE_COMMIT: commit,
         FIXTURE_TIER3_STATUS: String(tier3Status),
         FIXTURE_PROVENANCE_STATUS: String(provenanceStatus),
-        GITHUB_STEP_SUMMARY: "/dev/stdout",
         FIXTURE_IMAGE: image,
         FIXTURE_DIGEST: digest,
         FIXTURE_MANIFEST: bytes,
