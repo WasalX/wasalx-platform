@@ -1775,6 +1775,33 @@ ${lint.run}`,
         String(actual.error),
       );
   }
+  // Also run the real ci-gate shell step end-to-end on failing PR cases so shell-level regressions (e.g. `|| true`) cannot bypass exit status 5.
+  bashCases.push(
+    {
+      event: "pull_request",
+      needs: { ...pr, checks: { result: "failure" } },
+      status: 5,
+      diagnostic: "checks: expected success, got failure",
+    },
+    {
+      event: "pull_request",
+      needs: { ...optional, "portal-http": { result: "success" } },
+      status: 5,
+      diagnostic: "portal-http: expected skipped, got success",
+    },
+    {
+      event: "pull_request",
+      needs: {
+        ...optional,
+        changes: {
+          ...optional.changes,
+          outputs: { ...selection, full: "true", "workflow-lint": "false" },
+        },
+      },
+      status: 5,
+      diagnostic: "selection",
+    },
+  );
   await Promise.all(
     bashCases.map(async (item) => {
       const outcome = await runResults(item.event, item.needs);
@@ -2029,6 +2056,37 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
         String(actual.error),
       );
   }
+  // Also run the real ci-gate shell step end-to-end for failing schedule and workflow_dispatch cases to assert exit status 5.
+  await Promise.all(
+    ["schedule", "workflow_dispatch"].flatMap((event) => [
+      run(event, { ...results, checks: { result: "failure" } }).then(
+        (outcome) => {
+          assert.ifError(outcome.error);
+          assert.equal(
+            outcome.status,
+            5,
+            `${event} failure: ${outcome.stderr}`,
+          );
+          assert(
+            outcome.stderr.includes("checks: expected success, got failure"),
+            outcome.stderr,
+          );
+        },
+      ),
+      run(event, results, "false").then((outcome) => {
+        assert.ifError(outcome.error);
+        assert.equal(
+          outcome.status,
+          5,
+          `${event} non-tier3: ${outcome.stderr}`,
+        );
+        assert(
+          outcome.stderr.includes("Unexpected CI event: " + event),
+          outcome.stderr,
+        );
+      }),
+    ]),
+  );
 });
 
 test("code-scanning admission runs only after Tier 3 CodeQL and before RC promotion", async () => {
@@ -2096,13 +2154,9 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     type: "boolean",
     default: false,
   });
-  const mainMaintenance = mainPush.replace(
+  const mainPushOrMaintenance = mainPush.replace(
     "github.event_name == 'push'",
-    "(github.event.schedule == '43 23 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))",
-  );
-  const mainPushOrMaintenance = mainMaintenance.replace(
-    "(github.event.schedule",
-    "(github.event_name == 'push' || github.event.schedule",
+    "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))",
   );
   // Seed jobs run in cache-seed.yml when seed selection finds a changed key input on a main push, and on every
   // maintenance run there. ci.yml writes no cache, so a failed seed never changes its run conclusion.
@@ -2131,6 +2185,36 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert.deepEqual(cacheWriters(seedJobDefinitions).sort(), seedJobs);
   const coverage = jobs["test-coverage"];
   assert.equal(coverage.if, mainPushOrMaintenance);
+  assert.equal(
+    conditionResult(coverage.if, {
+      ...eventContext("schedule"),
+      "github.event.schedule": "43 23 * * *",
+      "github.ref": "refs/heads/main",
+      "github.repository": "WasalX/wasalx-platform",
+    }),
+    false,
+    "test-coverage must not run on the 23:43 daily Tier-3 LKGR schedule",
+  );
+  assert.equal(
+    conditionResult(coverage.if, {
+      ...eventContext("workflow_dispatch"),
+      "inputs.maintenance_only": false,
+      "github.ref": "refs/heads/main",
+      "github.repository": "WasalX/wasalx-platform",
+    }),
+    false,
+    "test-coverage must not run on full Tier-3 manual dispatches",
+  );
+  assert.equal(
+    conditionResult(coverage.if, {
+      ...eventContext("workflow_dispatch"),
+      "inputs.maintenance_only": true,
+      "github.ref": "refs/heads/main",
+      "github.repository": "WasalX/wasalx-platform",
+    }),
+    true,
+    "test-coverage runs unit coverage on maintenance_only dispatches",
+  );
   const maintenanceDispatch =
     "(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)";
   assert.deepEqual(
@@ -2699,6 +2783,150 @@ test("expressionValue parses workflow expressions linearly without regex backtra
       elapsedMs < 50,
       `Expected linear scan under 50ms, got ${elapsedMs.toFixed(2)}ms`,
     );
+  }
+});
+
+test("checks lint self-gate selects affected browser, image, pnpm, and source-hook contracts", async (t) => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const selfGate = jobs.checks.steps.find((step) => step.id === "self-gate");
+  assert(selfGate, "checks must define self-gate");
+  const directory = await mkdtemp(join(tmpdir(), "ci-checks-self-gate-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        ...args,
+      ],
+      {
+        cwd: directory,
+        encoding: "utf8",
+        windowsHide: true,
+      },
+    ).trim();
+  git("init", "--quiet");
+  const files = [
+    "app/page.tsx",
+    "scripts/release/playwright-network-native.py",
+    "scripts/release/playwright-runner.py",
+    "docs/runbooks/images-by-digest.md",
+    "scripts/contracts/waha-simulation-server.mjs",
+    "scripts/validate-infra.sh",
+    "scripts/build-zammad-previous-stable-image.sh",
+    ".env.example",
+    "infra/helm/wasalx/values.yaml",
+    "services/workspace-configurator/src/config.ts",
+    "services/fixture/Dockerfile.custom",
+    "services/control-api/package.json",
+    "package.json",
+    ".github/checkstyle.xml",
+    "infra/docker/full/keycloak/themes/email/template.ftl",
+    "app/email/template.ftl",
+  ];
+  for (const file of files) {
+    await mkdir(join(directory, posix.dirname(file)), { recursive: true });
+    await writeFile(join(directory, file), "initial\n");
+    git("add", "--", file);
+  }
+  git("commit", "--quiet", "-m", "Base fixture");
+  const base = git("rev-parse", "HEAD");
+  const parseOutputs = (text) =>
+    Object.fromEntries(
+      text
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => line.split("=", 2)),
+    );
+  const runGate = async (name, event = "pull_request") => {
+    const outFile = join(directory, `out-${name}.txt`);
+    const summaryFile = join(directory, `summary-${name}.txt`);
+    await writeFile(outFile, "");
+    await writeFile(summaryFile, "");
+    const result = await runWorkflowScriptAsync(
+      selfGate.run,
+      {
+        EVENT: event,
+        MATRIX_MODE: "lint",
+        GITHUB_OUTPUT: outFile.replaceAll("\\", "/"),
+        GITHUB_STEP_SUMMARY: summaryFile.replaceAll("\\", "/"),
+      },
+      directory,
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    return parseOutputs(await readFile(outFile, "utf8"));
+  };
+  const allLintFlags = [
+    "cosign",
+    "image_contracts",
+    "secret_adapter",
+    "browser_network",
+    "pnpm_offline",
+    "source_hook_proof",
+    "freemarker",
+  ];
+
+  // Root commit without HEAD^1 must fail closed on PRs.
+  const noParent = await runGate("no-parent");
+  for (const flag of allLintFlags) {
+    assert.equal(noParent[flag], "true", `no-parent ${flag}`);
+  }
+  // Non-PR runs must enable every lint gate unconditionally.
+  const scheduled = await runGate("schedule", "schedule");
+  for (const flag of allLintFlags) {
+    assert.equal(scheduled[flag], "true", `schedule ${flag}`);
+  }
+
+  const cases = [
+    ["app/page.tsx", []],
+    [
+      "scripts/release/playwright-network-native.py",
+      ["browser_network", "image_contracts"],
+    ],
+    [
+      "scripts/release/playwright-runner.py",
+      ["browser_network", "image_contracts"],
+    ],
+    ["docs/runbooks/images-by-digest.md", ["image_contracts"]],
+    ["scripts/contracts/waha-simulation-server.mjs", ["image_contracts"]],
+    ["scripts/validate-infra.sh", ["image_contracts", "secret_adapter"]],
+    ["scripts/build-zammad-previous-stable-image.sh", ["image_contracts"]],
+    [".env.example", ["image_contracts"]],
+    ["infra/helm/wasalx/values.yaml", ["image_contracts", "secret_adapter"]],
+    ["services/workspace-configurator/src/config.ts", ["image_contracts"]],
+    ["services/fixture/Dockerfile.custom", ["image_contracts"]],
+    ["services/control-api/package.json", ["pnpm_offline"]],
+    ["package.json", ["pnpm_offline", "source_hook_proof", "freemarker"]],
+    [".github/checkstyle.xml", ["source_hook_proof", "freemarker"]],
+    [
+      "infra/docker/full/keycloak/themes/email/template.ftl",
+      ["image_contracts", "freemarker"],
+    ],
+    ["app/email/template.ftl", ["freemarker"]],
+  ];
+
+  for (const [index, [changedFile, expectedTrue]] of cases.entries()) {
+    git("reset", "--hard", "--quiet", base);
+    await writeFile(join(directory, changedFile), `updated-${index}\n`);
+    git("add", "--", changedFile);
+    git("commit", "--quiet", "-m", `Update ${changedFile}`);
+    const outputs = await runGate(`case-${index}`);
+    for (const flag of allLintFlags) {
+      assert.equal(
+        outputs[flag],
+        expectedTrue.includes(flag) ? "true" : "false",
+        `${changedFile} -> ${flag}`,
+      );
+    }
   }
 });
 

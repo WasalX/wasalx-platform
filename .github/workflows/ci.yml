@@ -398,22 +398,24 @@ jobs:
           if [[ "$MATRIX_MODE" == lint ]]; then
             cosign=$(diff_needs scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
               scripts/release/images-by-digest.py scripts/release/image_registry_retry.py)
-            image_contracts=$(diff_needs scripts/release/ scripts/fetch-zammad-addon.mjs scripts/build-zammad-package.mjs \
-              zammad-addon.json release/installer-images.json compose.yaml compose.full.yaml \
-              ':(glob)Dockerfile*' infra/docker/ .dockerignore .github/buildkit.toml \
-              .github/workflows/ci.yml .github/workflows/branch-image.yml .github/workflows/main-image-aliases.yml \
-              .github/actions/cosign .github/actions/ci-buildx \
+            image_contracts=$(diff_needs scripts/ docs/runbooks/images-by-digest.md \
+              zammad-addon.json release/installer-images.json compose.yaml compose.full.yaml .env.example \
+              ':(glob)**/Dockerfile*' infra/docker/ infra/helm/wasalx/values.yaml \
+              services/workspace-configurator/src/config.ts .dockerignore .github/buildkit.toml \
+              .github/workflows/ .github/actions/ \
               tests/test_images_by_digest.py tests/fetch-zammad-addon.test.mjs tests/zammad-database-entrypoint.test.rb)
             secret_adapter=$(diff_needs infra/helm/ ':(glob)scripts/validate-*' \
               scripts/release/fetch-verified-asset.sh tests/secret-adapter-readiness.test.rb \
               services/secret-sidecar/ Dockerfile.secret-sidecar Dockerfile.production-secret-sidecar .github/workflows/ci.yml)
             browser_network=$(diff_needs tests/playwright-network-native.test.py \
+              scripts/release/playwright-network-native.py scripts/release/playwright-runner.py \
               ':(glob)scripts/release/ci-browser-runtime*' scripts/release/ci-phase-guard.py \
               scripts/release/browser-shards.mjs ':(glob)playwright.*.config.ts' .github/workflows/ci.yml)
             pnpm_offline=$(diff_needs .github/actions/ci-pnpm .github/workflows/ci.yml .github/workflows/cache-seed.yml \
-              tests/ci-pnpm-offline.test.sh pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc patches/)
+              tests/ci-pnpm-offline.test.sh pnpm-lock.yaml pnpm-workspace.yaml ':(glob)**/package.json' .npmrc patches/)
             source_hook_proof=$(diff_needs .pre-commit-config.yaml .rubocop.yml ':(glob).github/run-source-style-*' \
-              .github/freemarker-tool.json scripts/filter-source-files.rb scripts/release/fetch-verified-asset.sh \
+              .github/checkstyle.xml .github/freemarker-tool.json package.json \
+              scripts/filter-source-files.rb scripts/release/fetch-verified-asset.sh \
               tests/fixtures/source-style/ .github/workflows/ci.yml .github/workflows/cache-seed.yml)
             freemarker=$source_hook_proof
             if [[ "$freemarker" == false ]]; then
@@ -1318,7 +1320,7 @@ jobs:
 
   test-coverage:
     if: >-
-      (github.event_name == 'push' || github.event.schedule == '43 23 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))
       && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     name: Test coverage
     runs-on: ubuntu-24.04
