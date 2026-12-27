@@ -12,7 +12,6 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '43 */6 * * *'
     - cron: '43 23 * * *'
 
 permissions:
@@ -49,6 +48,7 @@ jobs:
       reason: ${{ steps.selection.outputs.reason }}
       cosign: ${{ steps.cosign.outputs.needed }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      workflow-lint: ${{ (steps.selection.outputs.full == 'true') && 'true' || steps.workflow-lint.outputs.needed }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
       dev-install: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.dev-install == 'false') && 'false' || 'true' }}
@@ -102,6 +102,17 @@ jobs:
             infra/helm/ infra/terraform/ ':(glob)scripts/validate-*' scripts/release/fetch-verified-asset.sh \
             compose.full.yaml tests/fixtures/production-backup-alerts.yaml tests/secret-adapter-readiness.test.rb \
             docs/runbooks/alert-response.md infra/docker/full/prometheus/alerts.yaml .github/workflows/ci.yml; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - id: workflow-lint
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          needed=true
+          if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
+            .github/ tests/ci-pnpm-bootstrap.test.sh scripts/release/fetch-verified-asset.sh \
+            package.json ':(glob)Dockerfile*' infra/docker/Dockerfile.zammad; then
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
@@ -167,7 +178,11 @@ jobs:
           timeout 30s python3 -B scripts/release/installer-mirror-images.py verify-fixture playwright-runtime --base "$base_sha"
 
   workflow-lint:
-    if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
+      (github.event_name == 'pull_request' &&
+      (needs.changes.result != 'success' || needs.changes.outputs.workflow-lint != 'false'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     env:
@@ -296,7 +311,7 @@ jobs:
 
   dependency-review:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
@@ -370,21 +385,46 @@ jobs:
           MATRIX_MODE: ${{ matrix.mode }}
         run: |
           if [[ "$EVENT" != pull_request ]]; then
-            printf 'run_checks=true\nfull=true\ncosign=true\n' >> "$GITHUB_OUTPUT"
+            printf 'run_checks=true\nfull=true\ncosign=true\nimage_contracts=true\nsecret_adapter=true\nbrowser_network=true\npnpm_offline=true\nsource_hook_proof=true\nfreemarker=true\nruby_zammad=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "$MATRIX_MODE" == lint ]]; then
-            cosign=true
-            if git merge-base --is-ancestor HEAD^1 HEAD && git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
-              scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
-              scripts/release/images-by-digest.py scripts/release/image_registry_retry.py; then
-              cosign=false
+          diff_needs() {
+            if git merge-base --is-ancestor HEAD^1 HEAD && git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- "$@"; then
+              printf false
+            else
+              printf true
             fi
-            printf 'run_checks=true\nfull=false\ncosign=%s\n' "$cosign" >> "$GITHUB_OUTPUT"
+          }
+          if [[ "$MATRIX_MODE" == lint ]]; then
+            cosign=$(diff_needs scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
+              scripts/release/images-by-digest.py scripts/release/image_registry_retry.py)
+            image_contracts=$(diff_needs scripts/release/ scripts/fetch-zammad-addon.mjs scripts/build-zammad-package.mjs \
+              zammad-addon.json release/installer-images.json compose.yaml compose.full.yaml \
+              ':(glob)Dockerfile*' infra/docker/ .dockerignore .github/buildkit.toml \
+              .github/workflows/ci.yml .github/workflows/branch-image.yml .github/workflows/main-image-aliases.yml \
+              .github/actions/cosign .github/actions/ci-buildx \
+              tests/test_images_by_digest.py tests/fetch-zammad-addon.test.mjs tests/zammad-database-entrypoint.test.rb)
+            secret_adapter=$(diff_needs infra/helm/ ':(glob)scripts/validate-*' \
+              scripts/release/fetch-verified-asset.sh tests/secret-adapter-readiness.test.rb \
+              services/secret-sidecar/ Dockerfile.secret-sidecar Dockerfile.production-secret-sidecar .github/workflows/ci.yml)
+            browser_network=$(diff_needs tests/playwright-network-native.test.py \
+              ':(glob)scripts/release/ci-browser-runtime*' scripts/release/ci-phase-guard.py \
+              scripts/release/browser-shards.mjs ':(glob)playwright.*.config.ts' .github/workflows/ci.yml)
+            pnpm_offline=$(diff_needs .github/actions/ci-pnpm .github/workflows/ci.yml .github/workflows/cache-seed.yml \
+              tests/ci-pnpm-offline.test.sh pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc patches/)
+            source_hook_proof=$(diff_needs .pre-commit-config.yaml .rubocop.yml ':(glob).github/run-source-style-*' \
+              .github/freemarker-tool.json scripts/filter-source-files.rb scripts/release/fetch-verified-asset.sh \
+              tests/fixtures/source-style/ .github/workflows/ci.yml .github/workflows/cache-seed.yml)
+            freemarker=$source_hook_proof
+            if [[ "$freemarker" == false ]]; then
+              freemarker=$(diff_needs ':(glob)**/*.ftl')
+            fi
+            printf 'run_checks=true\nfull=false\ncosign=%s\nimage_contracts=%s\nsecret_adapter=%s\nbrowser_network=%s\npnpm_offline=%s\nsource_hook_proof=%s\nfreemarker=%s\nruby_zammad=false\n' \
+              "$cosign" "$image_contracts" "$secret_adapter" "$browser_network" "$pnpm_offline" "$source_hook_proof" "$freemarker" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "$MATRIX_MODE" == typecheck ]]; then
-            printf 'run_checks=true\nfull=false\ncosign=false\n' >> "$GITHUB_OUTPUT"
+            printf 'run_checks=true\nfull=false\ncosign=false\nruby_zammad=false\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           base=''
@@ -398,7 +438,14 @@ jobs:
           checks=$(awk -F= '$1 == "checks" { print $2 }' "$sel_out")
           full=${full:-true}
           checks=${checks:-true}
-          printf 'run_checks=%s\nfull=%s\ncosign=false\n' "$checks" "$full" >> "$GITHUB_OUTPUT"
+          ruby_zammad=true
+          if [[ "$full" == false ]]; then
+            ruby_zammad=$(diff_needs ':(glob)**/*.rb' zammad-addon.json scripts/fetch-zammad-addon.mjs \
+              scripts/build-zammad-package.mjs scripts/zammad-compat-image.mjs \
+              tests/fixtures/native-session-state-contract.rb ':(glob)tests/zammad-*' \
+              infra/docker/Dockerfile.zammad infra/docker/full/zammad/ .github/workflows/ci.yml)
+          fi
+          printf 'run_checks=%s\nfull=%s\ncosign=false\nruby_zammad=%s\n' "$checks" "$full" "$ruby_zammad" >> "$GITHUB_OUTPUT"
           if [[ "$checks" == false ]]; then
             printf 'Skipping unaffected %s leg after self-gate.\n' "$MATRIX_MODE" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -418,19 +465,19 @@ jobs:
           cosign verify --certificate-identity example --certificate-oidc-issuer https://issuer.example --help >/dev/null
           cosign verify-attestation --type slsaprovenance --certificate-identity example --certificate-oidc-issuer https://issuer.example --help >/dev/null
       - name: Check image publication contracts
-        if: matrix.mode == 'lint'
+        if: matrix.mode == 'lint' && steps.self-gate.outputs.image_contracts != 'false'
         run: |
           python3 -I -B tests/test_images_by_digest.py
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
       - name: Restore pinned infrastructure tools
-        if: matrix.mode == 'lint'
+        if: &check-secret-adapter matrix.mode == 'lint' && steps.self-gate.outputs.secret_adapter != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: &infra-tool-cache
           path: .wasalx-infra-tool-cache
           key: infra-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/validate-infra.sh', 'scripts/release/fetch-verified-asset.sh') }}
       - name: Check production secret adapter readiness
-        if: matrix.mode == 'lint'
+        if: *check-secret-adapter
         run: |
           manifest=$(mktemp)
           trap 'rm -f "$manifest"' EXIT
@@ -438,10 +485,10 @@ jobs:
           ruby scripts/validate-secret-adapter-render.rb "$manifest"
           ruby tests/secret-adapter-readiness.test.rb "$manifest"
       - name: Check browser runner network contracts
-        if: matrix.mode == 'lint'
+        if: matrix.mode == 'lint' && steps.self-gate.outputs.browser_network != 'false'
         run: python3 -I -B tests/playwright-network-native.test.py
       - name: Start Ruby test prerequisites in background
-        if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         run: |
           if ruby -rminitest -e 'puts RUBY_VERSION' >/dev/null 2>&1; then
             printf '0\n' > "$RUNNER_TEMP/ruby-apt.status"
@@ -464,13 +511,13 @@ jobs:
         if: matrix.mode == 'lint' || matrix.mode == 'typecheck' || steps.self-gate.outputs.run_checks == 'true'
         uses: ./.github/actions/ci-pnpm
       - name: Verify the offline pnpm workspace cache
-        if: matrix.mode == 'lint'
+        if: matrix.mode == 'lint' && steps.self-gate.outputs.pnpm_offline != 'false'
         env:
           PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
           COREPACK_ENABLE_NETWORK: '0'
         run: bash tests/ci-pnpm-offline.test.sh
       - name: Wait for Ruby test prerequisites
-        if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         run: |
           status_file="$RUNNER_TEMP/ruby-apt.status"
           pid_file="$RUNNER_TEMP/ruby-apt.pid"
@@ -487,7 +534,7 @@ jobs:
           fi
           ruby -rminitest -e 'puts RUBY_VERSION'
       - name: Build check prerequisites
-        if: matrix.mode == 'typecheck' || ((matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true')
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         env:
           GIT_TERMINAL_PROMPT: '0'
         run: &unit-addon-prerequisites pnpm run zammad:package
@@ -498,7 +545,7 @@ jobs:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - name: Check add-on session state
-        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'
+        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true' && steps.self-gate.outputs.ruby_zammad != 'false'
         run: ruby tests/fixtures/native-session-state-contract.rb
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: eslint-cache
@@ -529,7 +576,7 @@ jobs:
             .git/source-hook-pipx
           key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
       - name: Prepare the pinned FreeMarker tool
-        if: matrix.mode == 'lint'
+        if: matrix.mode == 'lint' && steps.self-gate.outputs.freemarker != 'false'
         run: bash .github/run-source-style-freemarker.sh --prefetch
       - name: Check source style
         if: matrix.mode == 'lint'
@@ -543,7 +590,7 @@ jobs:
             ruby scripts/filter-source-files.rb |
             xargs -0 -r pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run --show-diff-on-failure --files
       - name: Prove Java, Dockerfile and YAML source hooks
-        if: matrix.mode == 'lint'
+        if: matrix.mode == 'lint' && steps.self-gate.outputs.source_hook_proof != 'false'
         shell: bash
         env:
           PIPX_HOME: *source-hook-pipx
@@ -1271,7 +1318,7 @@ jobs:
 
   test-coverage:
     if: >-
-      (github.event_name == 'push' || github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))
+      (github.event_name == 'push' || github.event.schedule == '43 23 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))
       && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     name: Test coverage
     runs-on: ubuntu-24.04
@@ -1395,8 +1442,8 @@ jobs:
           fi
 
           jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
-            ["changes", "workflow-lint", "dependency-review", "checks"] as $pr
-            | ["infra-validate", "dev-install-dryrun"] as $selected
+            ["changes", "dependency-review", "checks"] as $pr
+            | ["workflow-lint", "infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
             | ["storybook", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
@@ -1407,18 +1454,19 @@ jobs:
             | def selection:
                 $needs.changes.outputs as $outputs
                 | if ($outputs.reason // "") == "" then error("Missing PR selection reason.")
-                  elif $outputs.full == "true" and ($outputs.checks != "true" or $outputs.infra != "true" or $outputs["portal-http"] != "true" or $outputs["dev-install"] != "true")
-                    then error("Full PR selection must include checks, portal HTTP, dev install, and infrastructure.")
-                  elif ([$outputs.full, $outputs.checks, $outputs.infra, $outputs["portal-http"], $outputs["dev-install"]] | any(. != "true" and . != "false"))
+                  elif $outputs.full == "true" and ($outputs.checks != "true" or $outputs["workflow-lint"] != "true" or $outputs.infra != "true" or $outputs["portal-http"] != "true" or $outputs["dev-install"] != "true")
+                    then error("Full PR selection must include checks, workflow lint, portal HTTP, dev install, and infrastructure.")
+                  elif ([$outputs.full, $outputs.checks, $outputs["workflow-lint"], $outputs.infra, $outputs["portal-http"], $outputs["dev-install"]] | any(. != "true" and . != "false"))
                     then error("Missing or invalid PR selection.")
                   else $outputs end;
             (if $event == "pull_request" then
                selection as $outputs
-               | $pr + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
+               | $pr + (["workflow-lint"] | map(select($outputs["workflow-lint"] == "true")))
+                     + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
                      + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
-               ["changes", "workflow-lint", "checks"] + $selected + $suites + $qualification
+               ["changes", "checks"] + $selected + $suites + $qualification
              else error("Unexpected CI event: " + $event)
              end) as $required
             | ($known + keys_unsorted | unique)

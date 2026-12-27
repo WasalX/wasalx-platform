@@ -10,7 +10,7 @@ import {
 import { readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
@@ -26,13 +26,12 @@ const ciDiffEvents = "github.event_name == 'pull_request'";
 const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
 const fullSuiteEvents = "(" + tier3Events + ")";
 const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
-const requiredPrJobs = [
-  "changes",
+const requiredPrJobs = ["changes", "dependency-review", "checks"];
+const selectedPrJobs = [
   "workflow-lint",
-  "dependency-review",
-  "checks",
+  "infra-validate",
+  "dev-install-dryrun",
 ];
-const selectedPrJobs = ["infra-validate", "dev-install-dryrun"];
 const prOnlySelectedJobs = ["portal-http"];
 const fullSuiteJobs = [
   "storybook",
@@ -1810,7 +1809,7 @@ function verifyAddonOutputs(leg, scripts) {
       if (
         unit ||
         image ||
-        /zammad-image-browser-compat\.test\.mjs|scripts\/compare-typescript\.mjs|pnpm exec tsc/u.test(
+        /zammad-image-browser-compat\.test\.mjs|scripts\/compare-typescript\.mjs/u.test(
           line,
         )
       ) {
@@ -2304,6 +2303,55 @@ function runWorkflowScript(script, env, cwd) {
   );
 }
 
+function runWorkflowScriptAsync(script, env, cwd) {
+  const bash =
+    process.platform === "win32"
+      ? ["C:", "Program Files", "Git", "bin", "bash.exe"].join("/")
+      : "bash";
+  return new Promise((resolve) => {
+    execFile(
+      bash,
+      ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+      {
+        cwd,
+        env: { ...process.env, ...env },
+        encoding: "utf8",
+        timeout: 10_000,
+        maxBuffer: 8 * 1024 * 1024,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolve({ status: 0, stdout, stderr, error: undefined });
+          return;
+        }
+        const numericCode = typeof error.code === "number" ? error.code : null;
+        resolve({
+          status: numericCode,
+          stdout: stdout ?? "",
+          stderr: stderr ?? "",
+          error: numericCode === null ? error : undefined,
+        });
+      },
+    );
+  });
+}
+
+async function mapWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  async function runWorker() {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index], index);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, runWorker),
+  );
+  return results;
+}
+
 const positiveSafeInteger = (value) => Number.isSafeInteger(value) && value > 0;
 const hasIndependentWindow = ({ window_start, window_end }) =>
   window_start !== undefined || window_end !== undefined;
@@ -2403,6 +2451,7 @@ export {
   isEnglishApplicationSpec,
   mainRef,
   mainRepository,
+  mapWithConcurrency,
   matrixRows,
   nodeSetup,
   positiveSafeInteger,
@@ -2419,6 +2468,7 @@ export {
   runsFile,
   runsWith,
   runWorkflowScript,
+  runWorkflowScriptAsync,
   sampleRunKeys,
   selectedPrJobs,
   selectionContext,

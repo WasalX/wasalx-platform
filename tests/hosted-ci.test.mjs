@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { performance } from "node:perf_hooks";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
 import { planSelection } from "../scripts/ci-selection.mjs";
@@ -29,6 +29,7 @@ import {
   fullSuiteJobs,
   gateJobs,
   hasIndependentWindow,
+  mapWithConcurrency,
   nodeSetup,
   positiveSafeInteger,
   prOnlySelectedJobs,
@@ -41,6 +42,7 @@ import {
   requiredPrJobs,
   runsFile,
   runWorkflowScript,
+  runWorkflowScriptAsync,
   sampleRunKeys,
   selectedPrJobs,
   tier3Events,
@@ -50,6 +52,24 @@ import {
   workflowEvents,
   workflowTriggers,
 } from "./hosted-ci-support.mjs";
+
+function runGateJqBatch(script, cases) {
+  const match = script.match(
+    /jq -er --arg event "\$EVENT" --arg tier3 "\$TIER3" '([\s\S]+?)' <<< "\$REQUIRED_JOBS"/u,
+  );
+  assert(match, "ci-gate must embed its jq verification program");
+  const program = match[1];
+  const batchProgram = `map(. as $c | $c.event as $event | $c.tier3 as $tier3 | try ($c.needs | (${program}) | {ok: true, value: .}) catch {ok: false, error: .})`;
+  const result = spawnSync("jq", ["-c", batchProgram], {
+    input: JSON.stringify(cases),
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
 
 test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
   const directory = ".github/workflows";
@@ -63,9 +83,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   ]);
   const queues = new Map(
     Object.entries({
-      "typescript-comparison.yml:typescript-comparison": [
-        ["typescript-comparison"],
-      ],
       "clamav-runtime.yml:clamav-runtime": [["clamav"], "clamav"],
     }),
   );
@@ -78,6 +95,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       "ci.yml:platform-operator-e2e": "platform-operator-e2e",
       "ci.yml:storybook": "storybook",
       "ci.yml:keycloak-identity": "keycloak-identity",
+      "zammad-compatibility.yml:compatibility": "zammad-compatibility",
       "zammad-compatibility.yml:source-checks": "zammad-source-checks",
       "zammad-compatibility.yml:database-upgrade": "zammad-upgrade",
     }),
@@ -99,16 +117,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
           name + " must run on a runner or call a reusable workflow",
         );
       if (locks.has(name)) continue;
-      if (name === "zammad-compatibility.yml:compatibility") {
-        assert.deepEqual(job.concurrency, {
-          group:
-            "${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-browser-{0}', strategy.job-index) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}",
-          queue: "max",
-        });
-        for (const index of [0, 1])
-          slotUsers.set(`zammad-browser-${index}`, [{ job: name, pending: 1 }]);
-        continue;
-      }
       if (fullSuiteQueues.has(name)) {
         const suffix = job.strategy
           ? "{0}-{1}', github.run_id, strategy.job-index"
@@ -178,7 +186,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 4);
+  assert.equal(slotUsers.size, 1);
   const dependsOn = (job, upstream) =>
     (jobDependencies.get(job) ?? []).some(
       (need) => need === upstream || dependsOn(need, upstream),
@@ -806,8 +814,6 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     "ci.yml",
     "clamav-runtime.yml",
     "control-plane-restore.yml",
-    "typescript-comparison.yml",
-    "zammad-browser-evidence.yml",
   ]);
 });
 
@@ -849,12 +855,7 @@ test("control-plane recovery rehearses on quarterly schedules and affected PRs",
 test("CI job timeouts are covered by the measured limits", async (t) => {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
-  const comparisonWorkflow = workflowDir + "/typescript-comparison.yml";
   const { jobs } = parse(await read(workflow));
-  const { jobs: comparison } = parse(await read(comparisonWorkflow));
-  const { jobs: zammadEvidence } = parse(
-    await read(workflowDir + "/zammad-browser-evidence.yml"),
-  );
   const seedWorkflow = workflowDir + "/cache-seed.yml";
   const nightlyWorkflow = workflowDir + "/nightly-install.yml";
   const { jobs: seeds } = parse(await read(seedWorkflow));
@@ -867,35 +868,13 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const measuredJobs = {
     ...jobs,
     ...seeds,
-    "typescript-comparison": comparison["typescript-comparison"],
     "nightly-guard": nightly["nightly-guard"],
     "docker-smoke": nightly["docker-smoke"],
     "nightly-install": nightly["nightly-install"],
   };
   const jobTimeoutCap = (p95) => Math.max(3, Math.ceil(p95 * 1.5));
-  // Selection reuses the checkout and diff work timed in the original changes job.
-  assert.equal(
-    comparison["select-comparison"]["timeout-minutes"],
-    jobs.changes["timeout-minutes"],
-  );
-  assert.deepEqual(Object.keys(zammadEvidence), [
-    "select-zammad-browser",
-    "zammad-browser",
-  ]);
-  assert.equal(
-    zammadEvidence["select-zammad-browser"]["timeout-minutes"],
-    jobs.changes["timeout-minutes"],
-  );
-  assert.equal(
-    zammadEvidence["zammad-browser"].uses,
-    jobs["zammad-compatibility"].uses,
-  );
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
-  assert.equal(
-    timing.jobs["typescript-comparison"].workflow,
-    comparisonWorkflow,
-  );
   for (const id of ["seed-selection", "seed-caches", "seed-zammad-cache"])
     assert.equal(timing.jobs[id].workflow, seedWorkflow, id);
   const requiredTimings = Object.keys(measuredJobs);
@@ -907,6 +886,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     "unit-confirmation",
     "main-fast-typecheck",
     "main-fast-build-integration",
+    "typescript-comparison",
   ]);
   assert.deepEqual(
     Object.keys(timing.jobs)
@@ -1442,11 +1422,15 @@ test("the queue, both schedules and full dispatch select the full image matrix",
   assert.equal(changes.outputs.matrix, "${{ steps.matrix.outputs.matrix }}");
   const directory = await mkdtemp(join(tmpdir(), "queue-installer-selection-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const output = join(directory, "output").replaceAll("\\", "/");
   const base = "a".repeat(40);
+  let outputIndex = 0;
   const check = async (run, env) => {
+    const output = join(directory, `output-${outputIndex++}`).replaceAll(
+      "\\",
+      "/",
+    );
     await writeFile(output, "");
-    const result = runWorkflowScript(
+    const result = await runWorkflowScriptAsync(
       run,
       { BASE: base, GITHUB_OUTPUT: output, ...env },
       repository,
@@ -1460,252 +1444,43 @@ test("the queue, both schedules and full dispatch select the full image matrix",
     '  "rev-parse --verify HEAD^1^{commit}") [[ -n "$RESOLVED" ]] && printf "%s\\n" "$RESOLVED" ;;\n' +
     '  "merge-base --is-ancestor $BASE HEAD") return "$ANCESTOR_STATUS" ;;\n' +
     "  *) exit 99 ;;\nesac; }\n";
-  assert.equal(
-    await check(selector + baseStep.run, {
-      RESOLVED: base,
-      ANCESTOR_STATUS: "0",
-    }),
-    "sha=" + base + "\n",
-  );
-  assert.equal(
-    await check(selector + baseStep.run, {
-      RESOLVED: base,
-      ANCESTOR_STATUS: "1",
-    }),
-    "",
-  );
-  assert.equal(
-    await check(selector + baseStep.run, {
-      RESOLVED: "",
-      ANCESTOR_STATUS: "0",
-    }),
-    "",
-  );
-  assert.equal(
-    await check(selector + baseStep.run, {
+  const [validBase, nonAncestor, emptyBase, literalBase] = await Promise.all([
+    check(selector + baseStep.run, { RESOLVED: base, ANCESTOR_STATUS: "0" }),
+    check(selector + baseStep.run, { RESOLVED: base, ANCESTOR_STATUS: "1" }),
+    check(selector + baseStep.run, { RESOLVED: "", ANCESTOR_STATUS: "0" }),
+    check(selector + baseStep.run, {
       RESOLVED: "HEAD^1",
       ANCESTOR_STATUS: "0",
     }),
-    "",
-  );
+  ]);
+  assert.equal(validBase, "sha=" + base + "\n");
+  assert.equal(nonAncestor, "");
+  assert.equal(emptyBase, "");
+  assert.equal(literalBase, "");
 
   const catalog = JSON.parse(
     await read("scripts/release/product-images.json"),
   ).map(({ image }) => image);
   const expected = [...catalog, "production-secret-sidecar"].sort();
   assert.equal(expected.length, 22);
-  for (const [event, cron] of [
-    ...on.schedule.map(({ cron }) => ["schedule", cron]),
-    ["workflow_dispatch", ""],
-  ]) {
-    const result = await check(matrixStep.run, {
-      GITHUB_EVENT_NAME: event,
-      SCHEDULE: cron,
-    });
-    assert.match(result, /^matrix=[^\n]+\n$/u);
-    assert.deepEqual(
-      JSON.parse(result.slice("matrix=".length))
-        .include.map(({ image }) => image)
-        .sort(),
-      expected,
-    );
-  }
-});
-
-test("TypeScript comparison runs as an advisory job on affected PRs", async (t) => {
-  const ciSource = await read(".github/workflows/ci.yml");
-  assert(
-    !/typescript[- ]comparison/iu.test(ciSource),
-    "The comparison must have its own workflow run",
-  );
-  const ci = parse(ciSource);
-  const { on, permissions, concurrency, jobs } = parse(
-    await read(".github/workflows/typescript-comparison.yml"),
-  );
-  assert.deepEqual(on, {
-    pull_request: { types: ["opened", "synchronize", "reopened", "closed"] },
-  });
-  assert.deepEqual(permissions, { contents: "read" });
-  assert.notEqual(concurrency.group, ci.concurrency.group);
-  // A merged or closed PR cancels its queued comparison through the per-PR run group.
-  assert.match(
-    concurrency.group,
-    /format\('pr-\{0\}', github\.event\.pull_request\.number\)/u,
-  );
-  assert.equal(
-    concurrency["cancel-in-progress"],
-    "${{ github.event_name == 'pull_request' }}",
-  );
-  assert.deepEqual(Object.keys(jobs), [
-    "select-comparison",
-    "typescript-comparison",
-  ]);
-  const { "select-comparison": changes, "typescript-comparison": job } = jobs;
-  for (const lane of [changes, job]) {
-    assert.equal(lane.permissions, undefined);
-    for (const step of lane.steps.filter((step) => step.uses)) {
-      assert.match(step.uses, /^actions\/[\w/-]+@[a-f0-9]{40}$/u);
-      if (step.uses.startsWith("actions/checkout@"))
-        assert.equal(step.with["persist-credentials"], false);
-    }
-  }
-  // Closed events only cancel: no job may run, including those that override success() with !cancelled().
-  const closedGate = "github.event.action != 'closed'";
-  assert.equal(changes.if, "${{ " + closedGate + " }}");
-  for (const [name, lane] of Object.entries(jobs))
-    assert(lane.if?.includes(closedGate), name);
-  assert.equal(changes.steps[0].with["fetch-depth"], 2);
-  assert.equal(changes.env.BASE, "HEAD^1");
-  assert.equal(
-    changes.outputs.needed,
-    "${{ steps.paths.outputs.needed == 'false' && steps.selection.outputs.full == 'false' && 'false' || 'true' }}",
-  );
-  const paths = changes.steps.find((step) => step.id === "paths");
-  const selection = changes.steps.find((step) => step.id === "selection");
-  assert.equal(selection.if, "steps.paths.outputs.needed == 'false'");
-  assert.equal(
-    selection.run,
-    ci.jobs.changes.steps.find((step) => step.id === "selection").run,
-  );
-  assert.equal(job.needs, "select-comparison");
-  assert.equal(
-    job.if,
-    "${{ !cancelled() && " +
-      closedGate +
-      " && needs.select-comparison.outputs.needed != 'false' }}",
-  );
-  assert.equal(job.strategy, undefined);
-  assert.equal(job["continue-on-error"], undefined);
-  const checkouts = job.steps.filter((step) =>
-    step.uses?.startsWith("actions/checkout@"),
-  );
-  assert.deepEqual(
-    checkouts.map((step) => step.with.path),
-    ["candidate", "baseline"],
-  );
-  assert.equal(
-    checkouts[1].with.ref,
-    "${{ github.event.pull_request.base.sha }}",
-  );
-  const unit = job.steps.find(
-    (step) => step.name === "Run the unit suite on TypeScript 7 output",
-  );
-  assert.equal(
-    unit.if,
-    "${{ !cancelled() && steps.compare.outputs.emit == 'different' }}",
-  );
-  assert.equal(unit["working-directory"], "candidate");
-  const baseline = job.steps.find(
-    (step) => step.name === "Compare the main baseline",
-  );
-  assert.equal(baseline["working-directory"], "baseline");
-  assert.match(
-    baseline.run,
-    /^bash "\$GITHUB_WORKSPACE\/candidate\/\.github\/actions\/ci-pnpm\/bootstrap\.sh" >\/dev\/null\nexport COREPACK_ENABLE_NETWORK=0\npnpm install --frozen-lockfile --fetch-retries=2$/mu,
-  );
-  assert.match(
-    unit.run,
-    /^\(\n {2}cd \.zammad-addon\n {2}bash \.\.\/\.github\/actions\/ci-pnpm\/bootstrap\.sh >\/dev\/null\n {2}COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile --fetch-retries=2\n\)$/mu,
-  );
-  assert(unit.run.includes("node scripts/test-unit.mjs"));
-
-  const directory = await mkdtemp(join(tmpdir(), "typescript-selection-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const git = (...args) =>
-    execFileSync("git", args, {
-      cwd: directory,
-      encoding: "utf8",
-      windowsHide: true,
-    }).trim();
-  git("init", "--quiet", "--template=");
-  git("config", "user.name", "Fixture");
-  git("config", "user.email", "fixture@example.invalid");
-  const output = join(directory, "selection").replaceAll("\\", "/");
-  const cases = [
-    { file: null, pathNeeded: true },
-    { file: "docs/example.md", pathNeeded: false, full: false, checks: false },
-    { file: "DELIVERY.md", pathNeeded: false, full: false, checks: true },
-    { file: "unmapped.md", pathNeeded: false, full: true, checks: true },
-    {
-      file: ".github/workflows/typescript-comparison.yml",
-      pathNeeded: false,
-      full: true,
-      checks: true,
-    },
-    { file: "compiler.ts", pathNeeded: true },
-    { file: "pnpm-lock.yaml", pathNeeded: true },
-    { file: ".github/actions/ci-pnpm/bootstrap.sh", pathNeeded: true },
-    { file: ".github/workflows/ci.yml", pathNeeded: true },
-  ];
-  for (const file of [
-    "scripts/ci-selection.mjs",
-    ...cases.flatMap((entry) => entry.file ?? []),
-  ]) {
-    await mkdir(join(directory, posix.dirname(file)), { recursive: true });
-    await writeFile(
-      join(directory, file),
-      file === "scripts/ci-selection.mjs" ? await read(file) : "base fixture\n",
-    );
-    git("add", "--", file);
-  }
-  await mkdir(join(directory, "tests"));
-  await writeFile(
-    join(directory, "tests/delivery.test.mjs"),
-    'read("DELIVERY.md");\n',
-  );
-  git("add", "--", "tests/delivery.test.mjs");
-  git("commit", "--quiet", "-m", "Base");
-  for (const { file, pathNeeded, full, checks } of cases) {
-    if (file) {
-      await writeFile(join(directory, file), "fixture\n");
-      git("add", "--", file);
-      const base = git("rev-parse", "HEAD");
-      const tree = git("write-tree");
-      const feature = git(
-        "commit-tree",
-        tree,
-        "-p",
-        base,
-        "-m",
-        "Change one input",
+  await Promise.all(
+    [
+      ...on.schedule.map(({ cron }) => ["schedule", cron]),
+      ["workflow_dispatch", ""],
+    ].map(async ([event, cron]) => {
+      const result = await check(matrixStep.run, {
+        GITHUB_EVENT_NAME: event,
+        SCHEDULE: cron,
+      });
+      assert.match(result, /^matrix=[^\n]+\n$/u);
+      assert.deepEqual(
+        JSON.parse(result.slice("matrix=".length))
+          .include.map(({ image }) => image)
+          .sort(),
+        expected,
       );
-      git(
-        "update-ref",
-        "HEAD",
-        git(
-          "commit-tree",
-          tree,
-          "-p",
-          base,
-          "-p",
-          feature,
-          "-m",
-          "PR test merge",
-        ),
-      );
-    }
-    await writeFile(output, "");
-    const env = {
-      ...changes.env,
-      GITHUB_EVENT_NAME: "pull_request",
-      GITHUB_OUTPUT: output,
-      GITHUB_STEP_SUMMARY: output + ".md",
-    };
-    const result = runWorkflowScript(paths.run, env, directory);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(
-      (await readFile(output, "utf8")).trim(),
-      `needed=${pathNeeded}`,
-      file ?? "unavailable base",
-    );
-    if (!pathNeeded) {
-      const result = runWorkflowScript(selection.run, env, directory);
-      assert.equal(result.status, 0, result.stderr);
-      const outputs = (await readFile(output, "utf8")).trimEnd().split("\n");
-      assert(outputs.includes(`full=${full}`), file);
-      assert(outputs.includes(`checks=${checks}`), file);
-    }
-  }
+    }),
+  );
 });
 
 test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
@@ -1734,14 +1509,20 @@ test("the CI workflow reserves the full suite for schedules and full dispatches"
     assert.equal(jobs[id]["continue-on-error"], undefined, id);
   }
   assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
+  assert.equal(jobs["workflow-lint"].needs, "changes");
   assert.equal(
     jobs["workflow-lint"].if,
-    "github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)",
+    "${{ !cancelled() && (github.event_name == 'schedule' || " +
+      fullDispatch +
+      " || (" +
+      ciDiffEvents +
+      " && (needs.changes.result != 'success' || needs.changes.outputs.workflow-lint != 'false'))) }}",
   );
   assert.equal(
     jobs["dependency-review"].if,
     "${{ !cancelled() && github.event_name == 'pull_request' }}",
   );
+  assert.equal(jobs["dependency-review"]["runs-on"], "ubuntu-slim");
   assert.equal(
     jobs["ci-gate"].steps[0].env.REQUIRED_JOBS,
     "${{ toJSON(needs) }}",
@@ -1750,14 +1531,11 @@ test("the CI workflow reserves the full suite for schedules and full dispatches"
 
 test("Tier 1 and Tier 3 fail closed on every required result", async (t) => {
   const { jobs, on } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(on.schedule, [
-    { cron: "43 */6 * * *" },
-    { cron: "43 23 * * *" },
-  ]);
+  assert.deepEqual(on.schedule, [{ cron: "43 23 * * *" }]);
   const delivery = await read("DELIVERY.md");
   for (const { cron } of on.schedule)
     assert(delivery.includes("`" + cron + "`"), cron);
-  const bothSchedules = "both [main CI schedules](#cicd-tiers)";
+  const dailySchedule = "daily [main CI schedule](#cicd-tiers)";
   for (const job of [
     "[Docker stack smoke preflight]",
     "[`dev-install-dryrun`]",
@@ -1766,8 +1544,8 @@ test("Tier 1 and Tier 3 fail closed on every required result", async (t) => {
       .split("\n")
       .find((line) => line.startsWith("- ") && line.includes(job));
     assert(
-      description?.includes(bothSchedules),
-      `${job} must document both main CI schedules`,
+      description?.includes(dailySchedule),
+      `${job} must document the daily main CI schedule`,
     );
   }
   const { "ci-gate": gate, checks } = jobs;
@@ -1784,7 +1562,7 @@ test("Tier 1 and Tier 3 fail closed on every required result", async (t) => {
   assert.equal(checks["continue-on-error"], undefined);
   assert.equal(lint.if, "matrix.mode == 'lint'");
   assert.equal(lint["continue-on-error"], undefined);
-  const injectedLint = runWorkflowScript(
+  const injectedLint = await runWorkflowScriptAsync(
     `
 pnpm() {
   [[ "$1 $2" == "run lint" ]] || return 99
@@ -1798,7 +1576,9 @@ ${lint.run}`,
 
   const directory = await mkdtemp(join(tmpdir(), "ci-gate-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const summary = join(directory, "summary.md").replaceAll("\\", "/");
+  let summaryCounter = 0;
+  const nextSummary = () =>
+    join(directory, `summary-${summaryCounter++}.md`).replaceAll("\\", "/");
   const expectations = (required) =>
     Object.fromEntries(
       gateJobs.map((id) => [
@@ -1811,6 +1591,7 @@ ${lint.run}`,
   const selection = {
     full: "false",
     checks: "true",
+    "workflow-lint": "true",
     "portal-http": "true",
     infra: "true",
     "dev-install": "true",
@@ -1828,23 +1609,53 @@ ${lint.run}`,
     needs,
     prelude = "curl() { return 1; }\n",
     env = {},
+    summaryFile = nextSummary(),
   ) =>
-    runWorkflowScript(prelude + run, {
+    runWorkflowScriptAsync(prelude + run, {
       EVENT: event,
       TIER3: "false",
       REQUIRED_JOBS: JSON.stringify(needs),
-      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_STEP_SUMMARY: summaryFile,
       ...env,
     });
-  const verify = (event, needs, status, diagnostic) => {
-    const outcome = runResults(event, needs);
-    assert.ifError(outcome.error);
-    assert.equal(outcome.status, status, outcome.stderr);
-    if (diagnostic) assert(outcome.stderr.includes(diagnostic), outcome.stderr);
+  const jqCases = [];
+  const bashCases = [];
+  const queueVerify = (event, needs, status, diagnostic) => {
+    if (
+      event === "pull_request" &&
+      needs["dependency-review"]?.result === "cancelled"
+    ) {
+      bashCases.push({ event, needs, status, diagnostic });
+    } else {
+      jqCases.push({ event, tier3: "false", needs, status, diagnostic });
+    }
   };
 
-  verify("pull_request", pr, 0);
-  verify(
+  const optional = expectations(requiredPrJobs);
+  optional.changes.outputs = {
+    ...selection,
+    checks: "false",
+    "workflow-lint": "false",
+    "portal-http": "false",
+    infra: "false",
+    "dev-install": "false",
+  };
+  const optionalSummary = nextSummary();
+  const [optionalOutcome, prOutcome] = await Promise.all([
+    runResults("pull_request", optional, undefined, {}, optionalSummary),
+    runResults("pull_request", pr),
+  ]);
+  assert.ifError(optionalOutcome.error);
+  assert.equal(optionalOutcome.status, 0, optionalOutcome.stderr);
+  assert.match(
+    await readFile(optionalSummary, "utf8"),
+    /Tier 1 checks passed \(PR selection: verified diff and dependency graph\)/u,
+  );
+  assert.ifError(prOutcome.error);
+  assert.equal(prOutcome.status, 0, prOutcome.stderr);
+
+  queueVerify("pull_request", pr, 0);
+  queueVerify(
     "pull_request",
     {
       ...pr,
@@ -1852,25 +1663,13 @@ ${lint.run}`,
     },
     0,
   );
-  const optional = expectations(requiredPrJobs);
-  optional.changes.outputs = {
-    ...selection,
-    checks: "false",
-    "portal-http": "false",
-    infra: "false",
-    "dev-install": "false",
-  };
-  verify("pull_request", optional, 0);
-  assert.match(
-    await readFile(summary, "utf8"),
-    /Tier 1 checks passed \(PR selection: verified diff and dependency graph\)/u,
-  );
   for (const [id, key] of [
+    ["workflow-lint", "workflow-lint"],
     ["portal-http", "portal-http"],
     ["infra-validate", "infra"],
     ["dev-install-dryrun", "dev-install"],
   ]) {
-    verify(
+    queueVerify(
       "pull_request",
       {
         ...optional,
@@ -1883,7 +1682,7 @@ ${lint.run}`,
       0,
     );
     for (const result of ["success", "failure", "cancelled"]) {
-      verify(
+      queueVerify(
         "pull_request",
         { ...optional, [id]: { result } },
         5,
@@ -1895,6 +1694,8 @@ ${lint.run}`,
     {},
     { ...selection, reason: "" },
     { ...selection, checks: "" },
+    { ...selection, "workflow-lint": "" },
+    { ...selection, "workflow-lint": "unknown" },
     { ...selection, "portal-http": "" },
     { ...selection, "portal-http": "unknown" },
     { ...selection, infra: "unknown" },
@@ -1902,10 +1703,11 @@ ${lint.run}`,
     { ...selection, "dev-install": "unknown" },
     { ...selection, full: "" },
     { ...optional.changes.outputs, full: "true" },
+    { ...selection, full: "true", "workflow-lint": "false" },
     { ...selection, full: "true", "portal-http": "false" },
     { ...selection, full: "true", "dev-install": "false" },
   ]) {
-    verify(
+    queueVerify(
       "pull_request",
       { ...optional, changes: { ...optional.changes, outputs } },
       5,
@@ -1913,7 +1715,7 @@ ${lint.run}`,
     );
   }
 
-  verify("merge_group", pr, 5, "Unexpected CI event: merge_group");
+  queueVerify("merge_group", pr, 5, "Unexpected CI event: merge_group");
   for (const [event, expected, required] of [
     ["pull_request", pr, prRequired],
   ]) {
@@ -1921,14 +1723,19 @@ ${lint.run}`,
       for (const result of ["skipped", "failure", "cancelled"]) {
         const needs = { ...expected, [id]: { ...expected[id], result } };
         if (id === "dependency-review" && result === "cancelled") {
-          verify(event, needs, 1);
+          queueVerify(event, needs, 1);
         } else {
-          verify(event, needs, 5, `${id}: expected success, got ${result}`);
+          queueVerify(
+            event,
+            needs,
+            5,
+            `${id}: expected success, got ${result}`,
+          );
         }
       }
       const remaining = { ...expected };
       delete remaining[id];
-      verify(
+      queueVerify(
         event,
         remaining,
         5,
@@ -1939,7 +1746,7 @@ ${lint.run}`,
     }
     for (const id of gateJobs.filter((id) => !required.includes(id))) {
       for (const result of ["success", "failure", "cancelled"]) {
-        verify(
+        queueVerify(
           event,
           { ...expected, [id]: { result } },
           5,
@@ -1948,13 +1755,39 @@ ${lint.run}`,
       }
       const remaining = { ...expected };
       delete remaining[id];
-      verify(event, remaining, 5, `${id}: expected skipped, got missing`);
+      queueVerify(event, remaining, 5, `${id}: expected skipped, got missing`);
     }
   }
+  const jqResults = runGateJqBatch(
+    run,
+    jqCases.map(({ event, tier3, needs }) => ({ event, tier3, needs })),
+  );
+  for (const [index, item] of jqCases.entries()) {
+    const actual = jqResults[index];
+    assert.equal(
+      actual.ok,
+      item.status === 0,
+      `case ${index}: ${JSON.stringify(actual)}`,
+    );
+    if (item.diagnostic)
+      assert(
+        String(actual.error ?? "").includes(item.diagnostic),
+        String(actual.error),
+      );
+  }
+  await Promise.all(
+    bashCases.map(async (item) => {
+      const outcome = await runResults(item.event, item.needs);
+      assert.ifError(outcome.error);
+      assert.equal(outcome.status, item.status, outcome.stderr);
+      if (item.diagnostic)
+        assert(outcome.stderr.includes(item.diagnostic), outcome.stderr);
+    }),
+  );
 
   await t.test(
     "ci-gate identifies a dependency review cancelled at its time limit",
-    () => {
+    async () => {
       const metadata = `
 curl() {
   case "$*" in
@@ -1970,32 +1803,34 @@ curl() {
         annotation_level: "failure",
         message: "The job has exceeded the maximum execution time of 1m0s",
       };
-      for (const [annotations, message] of [
+      await Promise.all(
         [
-          [annotation],
-          "::error::Dependency review was cancelled at its time limit.",
-        ],
-        [
-          [{ ...annotation, message: "The operation was canceled." }],
-          "::error::Dependency review was cancelled.",
-        ],
-      ]) {
-        const execution = runResults(
-          "pull_request",
-          { ...pr, "dependency-review": { result: "cancelled" } },
-          metadata,
-          {
-            GITHUB_API_URL: "https://example.invalid",
-            GITHUB_REPOSITORY: "Example/platform",
-            GITHUB_RUN_ID: "123",
-            GITHUB_RUN_ATTEMPT: "2",
-            REVIEW_ANNOTATIONS: JSON.stringify(annotations),
-          },
-        );
-        assert.ifError(execution.error);
-        assert.equal(execution.status, 1, execution.stderr);
-        assert.equal(execution.stdout.trim(), message);
-      }
+          [
+            [annotation],
+            "::error::Dependency review was cancelled at its time limit.",
+          ],
+          [
+            [{ ...annotation, message: "The operation was canceled." }],
+            "::error::Dependency review was cancelled.",
+          ],
+        ].map(async ([annotations, message]) => {
+          const execution = await runResults(
+            "pull_request",
+            { ...pr, "dependency-review": { result: "cancelled" } },
+            metadata,
+            {
+              GITHUB_API_URL: "https://example.invalid",
+              GITHUB_REPOSITORY: "Example/platform",
+              GITHUB_RUN_ID: "123",
+              GITHUB_RUN_ATTEMPT: "2",
+              REVIEW_ANNOTATIONS: JSON.stringify(annotations),
+            },
+          );
+          assert.ifError(execution.error);
+          assert.equal(execution.status, 1, execution.stderr);
+          assert.equal(execution.stdout.trim(), message);
+        }),
+      );
     },
   );
 });
@@ -2047,7 +1882,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
   const [step] = gate.steps;
-  assert.equal(on.schedule.length, 2);
+  assert.equal(on.schedule.length, 1);
   assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
   assert.equal(
     gate.if,
@@ -2136,47 +1971,63 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
   t.after(() => rm(directory, { recursive: true, force: true }));
   const summary = join(directory, "summary.md");
   const run = (event, needs, tier3 = "true") =>
-    runWorkflowScript(step.run, {
+    runWorkflowScriptAsync(step.run, {
       EVENT: event,
       TIER3: tier3,
       REQUIRED_JOBS: JSON.stringify(needs),
       GITHUB_STEP_SUMMARY: summary,
     });
-  const check = (event, needs, status, diagnostic) => {
-    const outcome = run(event, needs);
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const outcome = await run(event, results);
     assert.ifError(outcome.error);
-    assert.equal(outcome.status, status, outcome.stderr);
-    if (diagnostic) assert(outcome.stderr.includes(diagnostic), outcome.stderr);
-  };
-  check("schedule", results, 0);
-  check("workflow_dispatch", results, 0);
+    assert.equal(outcome.status, 0, outcome.stderr);
+  }
   assert.equal(
     await readFile(summary, "utf8"),
     "Scheduled Tier 3 checks passed.\nManual Tier 3 checks passed.\n",
   );
+  const failureCases = [];
   for (const event of ["schedule", "workflow_dispatch"]) {
     for (const id of required) {
       for (const result of ["skipped", "cancelled", "failure"]) {
-        check(
+        failureCases.push({
           event,
-          { ...results, [id]: { result } },
-          5,
-          id + ": expected success, got " + result,
-        );
+          tier3: "true",
+          needs: { ...results, [id]: { result } },
+          diagnostic: id + ": expected success, got " + result,
+        });
       }
       const missing = { ...results };
       delete missing[id];
-      check(event, missing, 5, id + ": expected success, got missing");
+      failureCases.push({
+        event,
+        tier3: "true",
+        needs: missing,
+        diagnostic: id + ": expected success, got missing",
+      });
     }
     for (const id of inapplicable) {
-      check(
+      failureCases.push({
         event,
-        { ...results, [id]: { result: "success" } },
-        5,
-        id + ": expected skipped, got success",
-      );
+        tier3: "true",
+        needs: { ...results, [id]: { result: "success" } },
+        diagnostic: id + ": expected skipped, got success",
+      });
     }
-    assert.notEqual(run(event, results, "false").status, 0);
+    failureCases.push({ event, tier3: "false", needs: results });
+  }
+  const batchOutcomes = runGateJqBatch(
+    step.run,
+    failureCases.map(({ event, tier3, needs }) => ({ event, tier3, needs })),
+  );
+  for (const [index, item] of failureCases.entries()) {
+    const actual = batchOutcomes[index];
+    assert.equal(actual.ok, false, `case ${index}: expected failure`);
+    if (item.diagnostic)
+      assert(
+        String(actual.error ?? "").includes(item.diagnostic),
+        String(actual.error),
+      );
   }
 });
 
@@ -2247,7 +2098,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   });
   const mainMaintenance = mainPush.replace(
     "github.event_name == 'push'",
-    "(github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))",
+    "(github.event.schedule == '43 23 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))",
   );
   const mainPushOrMaintenance = mainMaintenance.replace(
     "(github.event.schedule",
@@ -2373,6 +2224,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert(!gate.needs.includes("seed-caches"));
   assert(!gate.needs.includes("seed-selection"));
   assert.equal(gate.steps[0].env.PUBLICATION, "${{ needs.publish.result }}");
+  const pushPublicationCases = [];
   for (const expected of ["true", "false", ""]) {
     for (const publication of [
       "success",
@@ -2381,7 +2233,14 @@ test("main pushes gate publication and report UI coverage while maintenance seed
       "skipped",
       "",
     ]) {
-      const result = runWorkflowScript(gate.steps[0].run, {
+      pushPublicationCases.push({ expected, publication });
+    }
+  }
+  await mapWithConcurrency(
+    pushPublicationCases,
+    8,
+    async ({ expected, publication }) => {
+      const result = await runWorkflowScriptAsync(gate.steps[0].run, {
         EVENT: "push",
         PUBLICATION_EXPECTED: expected,
         PUBLICATION: publication,
@@ -2397,18 +2256,20 @@ test("main pushes gate publication and report UI coverage while maintenance seed
         passed ? 0 : 1,
         `${expected}/${publication}: ${result.stderr}`,
       );
-    }
-  }
-  for (const result of ["success", "failure", "cancelled", ""]) {
-    const execution = runWorkflowScript(gate.steps[0].run, {
-      EVENT: "push",
-      PUBLICATION_EXPECTED: "true",
-      PUBLICATION: "success",
-      REQUIRED_JOBS: JSON.stringify({ "code-scanning-gate": { result } }),
-    });
-    assert.equal(execution.status, 1, execution.stderr);
-    assert.match(execution.stderr, /code-scanning-gate.*expected skipped/u);
-  }
+    },
+  );
+  await Promise.all(
+    ["success", "failure", "cancelled", ""].map(async (result) => {
+      const execution = await runWorkflowScriptAsync(gate.steps[0].run, {
+        EVENT: "push",
+        PUBLICATION_EXPECTED: "true",
+        PUBLICATION: "success",
+        REQUIRED_JOBS: JSON.stringify({ "code-scanning-gate": { result } }),
+      });
+      assert.equal(execution.status, 1, execution.stderr);
+      assert.match(execution.stderr, /code-scanning-gate.*expected skipped/u);
+    }),
+  );
   const imageSeed = seedJobDefinitions["seed-zammad-cache"];
   assert.equal(
     imageSeed.if,

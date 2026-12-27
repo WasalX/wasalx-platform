@@ -17,6 +17,7 @@ import { join, posix } from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
 import { parse } from "yaml";
 import { browserReportPath } from "../scripts/release/browser-shards.mjs";
 import {
@@ -32,15 +33,68 @@ import { pollFor } from "./support/poll-for.mjs";
 import {
   applicationCapturePart,
   cacheKeySources,
+  ciDiffEvents,
   effectiveConditions,
   expandedSteps,
+  fullDispatch,
   fullSuiteCondition,
+  mapWithConcurrency,
   read,
   readLocalActions,
   repository,
   runsFile,
   runWorkflowScript,
+  runWorkflowScriptAsync,
 } from "./hosted-ci-support.mjs";
+
+let sharedEslintPromise;
+function getSharedEslint() {
+  sharedEslintPromise ??= import("eslint").then(
+    ({ ESLint }) => new ESLint({ cwd: repository }),
+  );
+  return sharedEslintPromise;
+}
+
+function readZipMembers(buffer) {
+  let eocd = -1;
+  for (
+    let offset = buffer.length - 22;
+    offset >= Math.max(0, buffer.length - 65_557);
+    offset -= 1
+  ) {
+    if (buffer.readUInt32LE(offset) === 0x06054b50) {
+      eocd = offset;
+      break;
+    }
+  }
+  assert(eocd >= 0, "Invalid ZIP archive: missing end of central directory");
+  const entryCount = buffer.readUInt16LE(eocd + 10);
+  let cursor = buffer.readUInt32LE(eocd + 16);
+  const members = [];
+  for (let index = 0; index < entryCount; index += 1) {
+    assert.equal(buffer.readUInt32LE(cursor), 0x02014b50);
+    const method = buffer.readUInt16LE(cursor + 10);
+    const compressedSize = buffer.readUInt32LE(cursor + 20);
+    const nameLen = buffer.readUInt16LE(cursor + 28);
+    const extraLen = buffer.readUInt16LE(cursor + 30);
+    const commentLen = buffer.readUInt16LE(cursor + 32);
+    const localHeaderOffset = buffer.readUInt32LE(cursor + 42);
+    const name = buffer
+      .subarray(cursor + 46, cursor + 46 + nameLen)
+      .toString("utf8");
+    assert.equal(buffer.readUInt32LE(localHeaderOffset), 0x04034b50);
+    const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const raw = buffer.subarray(dataStart, dataStart + compressedSize);
+    const content =
+      method === 0 ? raw : method === 8 ? inflateRawSync(raw) : null;
+    assert(content !== null, `Unsupported ZIP method ${method}`);
+    members.push({ name, content });
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+  return members;
+}
 
 test("workflow lint requires verified tools, both embedded diagnostics, and clean workflows", async (t) => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
@@ -55,9 +109,14 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
   const step = job.steps.find(
     (step) => step.name === "Lint workflows with actionlint",
   );
+  assert.equal(job.needs, "changes");
   assert.equal(
     job.if,
-    "github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)",
+    "${{ !cancelled() && (github.event_name == 'schedule' || " +
+      fullDispatch +
+      " || (" +
+      ciDiffEvents +
+      " && (needs.changes.result != 'success' || needs.changes.outputs.workflow-lint != 'false'))) }}",
   );
   assert.equal(job["continue-on-error"], undefined);
   assert.equal(step.if, undefined);
@@ -118,7 +177,6 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
     ].join("\n"),
     { mode: 0o755 },
   );
-  const toolDirectory = join(directory, "workflow-tools");
   const release = "verified lint tool fixture";
   const pinnedTools = job.env;
   const toolFiles = [
@@ -176,7 +234,7 @@ python3() {
   cp tool "$3/bin/pyflakes"
 }
 `;
-  for (const [name, overrides, expected, cachedFiles] of [
+  const lintCases = [
     ["clean", {}, 0],
     [
       "valid cached tools",
@@ -223,79 +281,86 @@ python3() {
     ["fixture accepted", { FIXTURE_STATUS: "0" }, 1],
     ["fixture execution error", { FIXTURE_STATUS: "3" }, 1],
     ["real finding", { REAL_STATUS: "1" }, 1],
-  ]) {
-    await rm(toolDirectory, { recursive: true, force: true });
-    await rm(join(directory, "asset-attempts"), { force: true });
-    if (cachedFiles) {
-      await mkdir(toolDirectory);
-      await Promise.all(
-        toolFiles.map((file, index) =>
-          writeFile(join(toolDirectory, file), cachedFiles[index]),
-        ),
-      );
-    }
-    const result = runWorkflowScript(
-      mocks + prepare.run + "\n" + step.run,
-      {
-        ...pinnedTools,
-        RUNNER_TEMP: directory.replaceAll("\\", "/"),
-        TMPDIR: directory,
-        FETCH_HELPER: helper.replaceAll("\\", "/"),
-        BIN_MIRROR_BASE: "",
-        ACTIONLINT_SHA256: sha256,
-        SHELLCHECK_SHA256: sha256,
-        PYFLAKES_SHA256: sha256,
-        RELEASE_CONTENTS: release,
-        DOWNLOAD_BUDGET: "30s",
-        FAIL_DOWNLOAD: "",
-        DISABLE_NETWORK: "0",
-        ASSET_618: "none",
-        CHECKSUM_URL: "",
-        ACTIONLINT_VERSION: "1.17.1",
-        SHELLCHECK_VERSION: "0.11.0",
-        PYFLAKES_VERSION: "3.4.0",
-        MISSING: "",
-        FIXTURE_STATUS: "1",
-        REAL_STATUS: "0",
-        ...overrides,
-      },
-      directory,
-    );
-    assert.ifError(result.error);
-    assert.equal(
-      result.status,
-      expected,
-      name + "\n" + result.stdout + result.stderr,
-    );
-    assert.equal(
-      result.stdout.includes("Workflow lint passed with zero findings."),
-      expected === 0,
-      name,
-    );
-    if (overrides.CLEAN_CORRUPT_RESTORE) {
-      const line = result.stdout
-        .split("\n")
-        .find((row) => row.startsWith("::warning::"));
-      assert.equal(
-        JSON.parse(line.slice("::warning::".length)).id,
-        "ci.cache_mismatch",
-      );
-      if (!expected)
-        assert.equal(
-          await readFile(join(toolDirectory, toolFiles[0]), "utf8"),
-          release,
+  ];
+  await mapWithConcurrency(
+    lintCases,
+    8,
+    async ([name, overrides, expected, cachedFiles], caseIndex) => {
+      const caseDir = join(directory, `case-${caseIndex}`);
+      const caseTools = join(caseDir, "workflow-tools");
+      await mkdir(caseDir, { recursive: true });
+      await symlink(join(directory, "tool"), join(caseDir, "tool"));
+      if (cachedFiles) {
+        await mkdir(caseTools);
+        await Promise.all(
+          toolFiles.map((file, index) =>
+            writeFile(join(caseTools, file), cachedFiles[index]),
+          ),
         );
-    }
-    if (overrides.ASSET_618) {
+      }
+      const result = await runWorkflowScriptAsync(
+        mocks + prepare.run + "\n" + step.run,
+        {
+          ...pinnedTools,
+          RUNNER_TEMP: caseDir.replaceAll("\\", "/"),
+          TMPDIR: caseDir,
+          FETCH_HELPER: helper.replaceAll("\\", "/"),
+          BIN_MIRROR_BASE: "",
+          ACTIONLINT_SHA256: sha256,
+          SHELLCHECK_SHA256: sha256,
+          PYFLAKES_SHA256: sha256,
+          RELEASE_CONTENTS: release,
+          DOWNLOAD_BUDGET: "30s",
+          FAIL_DOWNLOAD: "",
+          DISABLE_NETWORK: "0",
+          ASSET_618: "none",
+          CHECKSUM_URL: "",
+          ACTIONLINT_VERSION: "1.17.1",
+          SHELLCHECK_VERSION: "0.11.0",
+          PYFLAKES_VERSION: "3.4.0",
+          MISSING: "",
+          FIXTURE_STATUS: "1",
+          REAL_STATUS: "0",
+          ...overrides,
+        },
+        caseDir,
+      );
+      assert.ifError(result.error);
       assert.equal(
-        (await readFile(join(directory, "asset-attempts"), "utf8"))
-          .trim()
-          .split("\n").length,
-        2,
+        result.status,
+        expected,
+        name + "\n" + result.stdout + result.stderr,
+      );
+      assert.equal(
+        result.stdout.includes("Workflow lint passed with zero findings."),
+        expected === 0,
         name,
       );
-    }
-  }
+      if (overrides.CLEAN_CORRUPT_RESTORE) {
+        const line = result.stdout
+          .split("\n")
+          .find((row) => row.startsWith("::warning::"));
+        assert.equal(
+          JSON.parse(line.slice("::warning::".length)).id,
+          "ci.cache_mismatch",
+        );
+        if (!expected)
+          assert.equal(
+            await readFile(join(caseTools, toolFiles[0]), "utf8"),
+            release,
+          );
+      }
+      if (overrides.ASSET_618) {
+        assert.equal(
+          (await readFile(join(caseDir, "asset-attempts"), "utf8"))
+            .trim()
+            .split("\n").length,
+          2,
+          name,
+        );
+      }
+    },
+  );
 
   const validator = await read("scripts/validate-infra.sh");
   const prepareArchive = validator.match(
@@ -663,10 +728,7 @@ test("Browser capture jobs make only bounded artifact delivery advisory", async 
   const zammad = parse(
     await read(".github/workflows/zammad-compatibility.yml"),
   );
-  const nightly = parse(await read(".github/workflows/nightly-install.yml"));
-  for (const parent of [jobs, nightly.jobs]) {
-    assert.equal(parent["zammad-compatibility"].permissions.actions, "read");
-  }
+  assert.equal(jobs["zammad-compatibility"].permissions.actions, "read");
 
   const cases = [
     [
@@ -1135,72 +1197,71 @@ test("Successful owner, administrator and platform fixture shards retain every n
 
   const directory = await mkdtemp(join(tmpdir(), "journey-captures-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  function captureEnv(locale, part, output) {
+  function captureEnv(locale, part, output, tempDir) {
     return {
       CAPTURE_LOCALE: locale,
       CAPTURE_PART: part,
       CAPTURE_NAME: `fixture-${locale}-${part}`,
       GITHUB_OUTPUT: output,
       GITHUB_WORKSPACE: repository,
-      RUNNER_TEMP: directory,
+      RUNNER_TEMP: tempDir,
     };
   }
   async function verifyArchive(env, paths) {
-    const archive = join(directory, env.CAPTURE_NAME + ".zip");
+    const archive = join(env.RUNNER_TEMP, env.CAPTURE_NAME + ".zip");
     assert.equal(
       (await readFile(env.GITHUB_OUTPUT, "utf8")).trim(),
       `archive=${archive}`,
     );
-    const members = execFileSync(
-      process.platform === "win32" ? "python" : "python3",
-      [
-        "-I",
-        "-B",
-        "-c",
-        `
-import json
-import sys
-from zipfile import ZipFile
-
-with ZipFile(sys.argv[1]) as archive:
-    assert all(archive.read(member) == b"synthetic capture" for member in archive.namelist())
-    print(json.dumps(archive.namelist()))
-`,
-        archive,
-      ],
-      { encoding: "utf8", windowsHide: true },
+    const members = readZipMembers(await readFile(archive));
+    assert(
+      members.every(
+        ({ content }) => content.toString("utf8") === "synthetic capture",
+      ),
     );
     assert.deepEqual(
-      JSON.parse(members),
+      members.map(({ name }) => name),
       paths.map((path) => posix.basename(path)),
     );
     await rm(archive);
     await rm(env.GITHUB_OUTPUT);
   }
 
-  const zammadPaths = ["panel-light.png", "panel-dark.png"];
-  for (const path of zammadPaths)
-    await writeFile(join(directory, path), "synthetic capture");
-  const zammadEnv = {
-    ...captureEnv("ar", "zammad", join(directory, "zammad-output")),
-    WASALX_ZAMMAD_CAPTURE_MANIFEST: join(directory, "zammad-capture-paths"),
-  };
-  await writeFile(
-    zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST,
-    zammadPaths.join("\n") + "\n",
-  );
-  const zammadArchive = runWorkflowScript(
-    zammadVerify.run,
-    zammadEnv,
-    directory,
-  );
-  assert.equal(zammadArchive.status, 0, zammadArchive.stderr);
-  await verifyArchive(zammadEnv, zammadPaths);
-  await writeFile(zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST, "");
-  const emptyZammad = runWorkflowScript(zammadVerify.run, zammadEnv, directory);
-  assert.equal(emptyZammad.status, 1, emptyZammad.stderr);
-  assert.match(emptyZammad.stderr, /Expected at least one browser capture/u);
-  await assert.rejects(readFile(zammadEnv.GITHUB_OUTPUT), { code: "ENOENT" });
+  const tasks = [];
+  tasks.push(async () => {
+    const caseDir = join(directory, "zammad");
+    await mkdir(caseDir, { recursive: true });
+    const zammadPaths = ["panel-light.png", "panel-dark.png"];
+    await Promise.all(
+      zammadPaths.map((path) =>
+        writeFile(join(caseDir, path), "synthetic capture"),
+      ),
+    );
+    const zammadEnv = {
+      ...captureEnv("ar", "zammad", join(caseDir, "zammad-output"), caseDir),
+      WASALX_ZAMMAD_CAPTURE_MANIFEST: join(caseDir, "zammad-capture-paths"),
+    };
+    await writeFile(
+      zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST,
+      zammadPaths.join("\n") + "\n",
+    );
+    const zammadArchive = await runWorkflowScriptAsync(
+      zammadVerify.run,
+      zammadEnv,
+      caseDir,
+    );
+    assert.equal(zammadArchive.status, 0, zammadArchive.stderr);
+    await verifyArchive(zammadEnv, zammadPaths);
+    await writeFile(zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST, "");
+    const emptyZammad = await runWorkflowScriptAsync(
+      zammadVerify.run,
+      zammadEnv,
+      caseDir,
+    );
+    assert.equal(emptyZammad.status, 1, emptyZammad.stderr);
+    assert.match(emptyZammad.stderr, /Expected at least one browser capture/u);
+    await assert.rejects(readFile(zammadEnv.GITHUB_OUTPUT), { code: "ENOENT" });
+  });
 
   for (const locale of ["en", "ar"]) {
     const viewports = ["desktop", "mobile-390"];
@@ -1237,35 +1298,52 @@ with ZipFile(sys.argv[1]) as archive:
     }
     assert(!platformPaths.some((path) => allPaths.includes(path)));
     for (const shard of [...viewports, "platform"]) {
-      const paths = journeyCapturePaths(locale, shard);
-      assert(paths.length > 1);
-      if (shard === "platform")
-        assert.deepEqual(paths.toSorted(), platformPaths.toSorted());
-      assert.deepEqual(
-        paths.filter((path) => responsiveShellPaths.includes(path)).sort(),
-        shard === "desktop" ? responsiveShellPaths.toSorted() : [],
-      );
-      for (const path of paths) {
-        await mkdir(join(directory, posix.dirname(path)), { recursive: true });
-        await writeFile(join(directory, path), "synthetic capture");
-      }
+      tasks.push(async () => {
+        const caseDir = join(directory, `${locale}-${shard}`);
+        await mkdir(caseDir, { recursive: true });
+        const paths = journeyCapturePaths(locale, shard);
+        assert(paths.length > 1);
+        if (shard === "platform")
+          assert.deepEqual(paths.toSorted(), platformPaths.toSorted());
+        assert.deepEqual(
+          paths.filter((path) => responsiveShellPaths.includes(path)).sort(),
+          shard === "desktop" ? responsiveShellPaths.toSorted() : [],
+        );
+        await Promise.all(
+          paths.map(async (path) => {
+            await mkdir(join(caseDir, posix.dirname(path)), {
+              recursive: true,
+            });
+            await writeFile(join(caseDir, path), "synthetic capture");
+          }),
+        );
 
-      const output = join(directory, "outputs");
-      const env = captureEnv(locale, shard, output);
-      const workflow = shard === "platform" ? platformVerify : verify;
-      const complete = runWorkflowScript(workflow.run, env, directory);
-      assert.equal(complete.status, 0, complete.stderr);
-      await verifyArchive(env, paths);
+        const output = join(caseDir, "outputs");
+        const env = captureEnv(locale, shard, output, caseDir);
+        const workflow = shard === "platform" ? platformVerify : verify;
+        const complete = await runWorkflowScriptAsync(
+          workflow.run,
+          env,
+          caseDir,
+        );
+        assert.equal(complete.status, 0, complete.stderr);
+        await verifyArchive(env, paths);
 
-      const missing = shard === "desktop" ? responsiveShellPaths[0] : paths[0];
-      await rename(
-        join(directory, missing),
-        join(directory, missing.replace(/\.png$/u, "-renamed.png")),
-      );
-      const partial = runWorkflowScript(workflow.run, env, directory);
-      assert.equal(partial.status, 1, partial.stderr);
-      assert(partial.stderr.includes(missing), partial.stderr);
-      await assert.rejects(readFile(output), { code: "ENOENT" });
+        const missing =
+          shard === "desktop" ? responsiveShellPaths[0] : paths[0];
+        await rename(
+          join(caseDir, missing),
+          join(caseDir, missing.replace(/\.png$/u, "-renamed.png")),
+        );
+        const partial = await runWorkflowScriptAsync(
+          workflow.run,
+          env,
+          caseDir,
+        );
+        assert.equal(partial.status, 1, partial.stderr);
+        assert(partial.stderr.includes(missing), partial.stderr);
+        await assert.rejects(readFile(output), { code: "ENOENT" });
+      });
     }
 
     const adminScreens = [
@@ -1281,59 +1359,74 @@ with ZipFile(sys.argv[1]) as archive:
     ];
     const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
     const role = "tenant_admin";
-    const output = join(directory, "admin-outputs");
     for (const [index, project] of [...viewports, null].entries()) {
-      const shard = index + 1;
-      const part = `tenant-admin-${shard}`;
-      const cases = [{ project: "desktop", title: "Other journey" }];
-      if (project) {
-        for (const theme of ["light", "dark"]) {
-          cases.push({ project, title: `${adminCaptureTitle} in ${theme}` });
+      tasks.push(async () => {
+        const shard = index + 1;
+        const part = `tenant-admin-${shard}`;
+        const caseDir = join(directory, `${locale}-${part}`);
+        await mkdir(caseDir, { recursive: true });
+        const output = join(caseDir, "admin-outputs");
+        const cases = [{ project: "desktop", title: "Other journey" }];
+        if (project) {
+          for (const theme of ["light", "dark"]) {
+            cases.push({ project, title: `${adminCaptureTitle} in ${theme}` });
+          }
         }
-      }
-      const report = browserReportPath(shard, locale, role);
-      await mkdir(join(directory, posix.dirname(report)), { recursive: true });
-      await writeFile(
-        join(directory, report),
-        JSON.stringify({ shard, locale, role, status: "passed", cases }),
-      );
-      const screens =
-        project === "desktop" ? desktopAdminScreens : adminScreens;
-      const paths = project
-        ? ["light", "dark"].flatMap((theme) => [
-            ...screens.map(
-              (screen) =>
-                `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
-            ),
-            ...(project === "desktop"
-              ? [
-                  `output/playwright/journey-captures/team-access-members-narrow-tablet-820-${theme}-${locale}.png`,
-                ]
-              : []),
-          ])
-        : [];
-      for (const path of paths) {
-        assert(!allPaths.includes(path) && !platformPaths.includes(path));
-        await writeFile(join(directory, path), "synthetic capture");
-      }
-      const env = captureEnv(locale, part, output);
-      const complete = runWorkflowScript(verify.run, env, directory);
-      assert.equal(complete.status, 0, complete.stderr);
-      if (paths.length) {
-        await verifyArchive(env, paths);
-        await rm(join(directory, paths[0]));
-        const partial = runWorkflowScript(verify.run, env, directory);
-        assert.equal(partial.status, 1, partial.stderr);
-        assert(partial.stderr.includes(paths[0]), partial.stderr);
-      }
-      await assert.rejects(readFile(output), { code: "ENOENT" });
+        const report = browserReportPath(shard, locale, role);
+        await mkdir(join(caseDir, posix.dirname(report)), { recursive: true });
+        await writeFile(
+          join(caseDir, report),
+          JSON.stringify({ shard, locale, role, status: "passed", cases }),
+        );
+        const screens =
+          project === "desktop" ? desktopAdminScreens : adminScreens;
+        const paths = project
+          ? ["light", "dark"].flatMap((theme) => [
+              ...screens.map(
+                (screen) =>
+                  `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
+              ),
+              ...(project === "desktop"
+                ? [
+                    `output/playwright/journey-captures/team-access-members-narrow-tablet-820-${theme}-${locale}.png`,
+                  ]
+                : []),
+            ])
+          : [];
+        if (paths.length) {
+          await mkdir(join(caseDir, "output/playwright/journey-captures"), {
+            recursive: true,
+          });
+          await Promise.all(
+            paths.map((path) => {
+              assert(!allPaths.includes(path) && !platformPaths.includes(path));
+              return writeFile(join(caseDir, path), "synthetic capture");
+            }),
+          );
+        }
+        const env = captureEnv(locale, part, output, caseDir);
+        const complete = await runWorkflowScriptAsync(verify.run, env, caseDir);
+        assert.equal(complete.status, 0, complete.stderr);
+        if (paths.length) {
+          await verifyArchive(env, paths);
+          await rm(join(caseDir, paths[0]));
+          const partial = await runWorkflowScriptAsync(
+            verify.run,
+            env,
+            caseDir,
+          );
+          assert.equal(partial.status, 1, partial.stderr);
+          assert(partial.stderr.includes(paths[0]), partial.stderr);
+        }
+        await assert.rejects(readFile(output), { code: "ENOENT" });
+      });
     }
   }
+  await mapWithConcurrency(tasks, 8, (task) => task());
 });
 
 test("test lint rejects fixed sleeps and accepts controlled clocks and failure deadlines", async () => {
-  const { ESLint } = await import("eslint");
-  const eslint = new ESLint({ cwd: repository });
+  const eslint = await getSharedEslint();
   for (const [source, ruleId] of [
     [
       "await new Promise(resolve => setTimeout(resolve, 100));",
@@ -1380,8 +1473,7 @@ test("test lint rejects fixed sleeps and accepts controlled clocks and failure d
 });
 
 test("test lint rejects glob strings in Playwright URL assertions", async (t) => {
-  const { ESLint } = await import("eslint");
-  const eslint = new ESLint({ cwd: repository });
+  const eslint = await getSharedEslint();
   const filePath = "tests/playwright-url-fixture.ts";
   const preamble = 'import { test } from "@playwright/test";\n';
   for (const [expression, rejects] of [
@@ -1414,8 +1506,7 @@ test("test lint rejects glob strings in Playwright URL assertions", async (t) =>
 });
 
 test("test lint rejects HTML injection APIs in Playwright page evaluation", async (t) => {
-  const { ESLint } = await import("eslint");
-  const eslint = new ESLint({ cwd: repository });
+  const eslint = await getSharedEslint();
   const filePath = "tests/playwright-dom-fixture.ts";
   const preamble = 'import { test } from "@playwright/test";\n';
   for (const [expression, rejects] of [

@@ -53,36 +53,6 @@ const cacheContractRegressions = [
         "${{ !steps.workflow-tool-cache.outputs.cache-hit == true }}";
     },
   ],
-  ...[
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "package.json",
-    "patches/**",
-  ].map((input) => [
-    "an unqualified comparison hash input " + input,
-    /typescript-comparison.*hashFiles.*checkout/u,
-    (workflows) => {
-      const restore =
-        workflows["typescript-comparison.yml"].jobs[
-          "typescript-comparison"
-        ].steps.find(cacheRestore);
-      restore.with.key = restore.with.key.replace(
-        "'candidate/" + input + "'",
-        "'" + input + "'",
-      );
-    },
-  ]),
-  [
-    "an intervening assignment to the exported store path",
-    /typescript-comparison.*PNPM_STORE_PATH/u,
-    (workflows) => {
-      const { steps } =
-        workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
-      steps.splice(steps.findIndex(cacheRestore), 0, {
-        run: 'echo "PNPM_STORE_PATH=$RUNNER_TEMP/other-store" >> "$GITHUB_ENV"',
-      });
-    },
-  ],
   [
     "a PR checkout cleaning restored infrastructure tools",
     /infra-validate.*pull_request.*restore.*infra-tools/u,
@@ -136,33 +106,11 @@ const cacheContractRegressions = [
     },
   ],
   [
-    "a quoted store option on the candidate reader",
-    /typescript-comparison.*store path/u,
-    (workflows) => {
-      const { steps } =
-        workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
-      const candidate = steps.find((step) => step.id === "compare");
-      candidate.run = candidate.run.replace(
-        "pnpm install",
-        'pnpm install "--store-dir=.elsewhere"',
-      );
-    },
-  ],
-  [
     "a missing store fallback after a lockfile change",
     /pnpm-.*main writer/u,
     (_workflows, actions) => {
       const { steps } = actions["./.github/actions/ci-pnpm"].runs;
       delete steps.find((step) => step.id === "store").with["restore-keys"];
-    },
-  ],
-  [
-    "a missing comparison store fallback after a lockfile change",
-    /typescript-comparison.*pnpm-.*main writer/u,
-    (workflows) => {
-      const { steps } =
-        workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
-      delete steps.find(cacheRestore).with["restore-keys"];
     },
   ],
   [

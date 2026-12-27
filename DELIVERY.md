@@ -11,19 +11,18 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 ## Checks
 
 - [CI](.github/workflows/ci.yml) runs `ci-gate` on every PR, `main` push, scheduled qualification, and manual dispatch.
-- The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/2 on affected PRs, both [main CI schedules](#cicd-tiers), and full manual CI runs.
-- [`dev-install-dryrun`](.github/workflows/ci.yml) runs the installer in a disposable container on affected PRs, both [main CI schedules](#cicd-tiers), and full manual CI runs.
-- [Main image publication](.github/workflows/branch-image.yml) publishes and signs candidate image digests on `main` pushes; [main image aliases](.github/workflows/main-image-aliases.yml) updates discovery aliases.
-- [Nightly install](.github/workflows/nightly-install.yml) rehearses installation and recreation from published images nightly and on RC tags.
+- The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/2 on affected PRs, the daily [main CI schedule](#cicd-tiers), and full manual CI runs.
+- [`dev-install-dryrun`](.github/workflows/ci.yml) runs the installer in a disposable container on affected PRs, the daily [main CI schedule](#cicd-tiers), and full manual CI runs.
+- [Main image publication](.github/workflows/branch-image.yml) publishes and signs candidate image digests on `main` pushes in parallel (`max-parallel: 21`, without cache imports to preserve SLSA hermiticity); [main image aliases](.github/workflows/main-image-aliases.yml) updates discovery aliases.
+- [Nightly install](.github/workflows/nightly-install.yml) rehearses installation, Docker smoke, and recreation from published images once daily (`17 2 * * *`) and on RC tags.
 - [Control-plane restore](.github/workflows/control-plane-restore.yml) rehearses PostgreSQL recovery quarterly and on affected PRs.
-- [Zammad browser evidence](.github/workflows/zammad-browser-evidence.yml) and [TypeScript comparison](.github/workflows/typescript-comparison.yml) provide advisory PR checks.
-- [Cache seed](.github/workflows/cache-seed.yml) warms CI tool, pnpm, ESLint, service-build, Chromium, and Zammad caches on `main` pushes and schedules without blocking `ci.yml`.
+- [Cache seed](.github/workflows/cache-seed.yml) warms CI tool, pnpm, ESLint, service-build, Chromium, and Zammad caches on `main` pushes, a weekly schedule (`43 3 * * 0`), and manual dispatches without blocking `ci.yml`.
 
 ### CI/CD tiers
 
-- **PR gate (`ci-gate`):** Runs `changes` ([ci-selection.mjs](scripts/ci-selection.mjs)), `workflow-lint`, `dependency-review`, `checks` (Lint, Typecheck, Collection, Unit 1/2, Unit 2/2), plus affected `portal-http`, `infra-validate`, and `dev-install-dryrun`.
-- **Main push:** Publishes signed image digests (`publish`) and uploads UI coverage (`test-coverage`). [CodeQL](.github/workflows/codeql.yml) scans independently.
-- **Full qualification (`43 */6 * * *`, `43 23 * * *`, and manual dispatch with `maintenance_only: false`):** Runs all PR checks plus PostgreSQL integration shards, Storybook visual/a11y checks, Portal/Application/Platform Operator/Keycloak E2E, full image matrix, `installer-portal`, `zammad-compatibility`, `clamav-runtime`, `codeql`, and `code-scanning-gate`.
+- **PR gate (`ci-gate`):** Runs `changes` ([ci-selection.mjs](scripts/ci-selection.mjs)), `dependency-review` (`ubuntu-slim`), `checks` (Lint, Typecheck, Collection, Unit 1/2, Unit 2/2 — gating heavy self-proof steps and Ruby/Zammad setup to affected changes), plus affected `workflow-lint`, `portal-http`, `infra-validate`, and `dev-install-dryrun`.
+- **Main push:** Publishes signed image digests (`publish`, `max-parallel: 21`, cache-free build with `--cache write` export for SLSA hermiticity) and uploads UI coverage (`test-coverage`). [CodeQL](.github/workflows/codeql.yml) scans independently.
+- **Full qualification (`43 23 * * *` daily and manual dispatch with `maintenance_only: false`):** Runs all PR checks and self-proofs plus PostgreSQL integration shards, Storybook visual/a11y checks, Portal/Application/Platform Operator/Keycloak E2E, full image matrix, `installer-portal`, `zammad-compatibility`, `clamav-runtime`, `codeql`, and `code-scanning-gate`.
 
 ### Source checks
 

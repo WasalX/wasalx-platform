@@ -20,9 +20,7 @@ import {
   cacheLegs,
   cacheRestore,
   cacheScenarios,
-  cacheSignature,
   cacheUsers,
-  checkedInStoreSettings,
   cleansCache,
   conditionResult,
   effectiveConditions,
@@ -113,34 +111,6 @@ test("the sidebar harness needs its own install even after a successful refetch"
   check();
 });
 
-test("a comparison cleanup cannot borrow the other checkout's add-on", async () => {
-  const { steps, check } = await addonFixture(
-    "typescript-comparison.yml",
-    "typescript-comparison",
-  );
-  const at = steps.findIndex((step) => step.id === "compare") + 1;
-  const clean = { "working-directory": "baseline", run: "git clean -ffdx" };
-  steps.splice(at, 0, clean);
-  check();
-  clean["working-directory"] = "candidate";
-  assert.throws(check, /typescript-comparison.*pinned add-on/u);
-  const restore = {
-    "working-directory": "candidate",
-    run: "pnpm install --frozen-lockfile --fetch-retries=2\npnpm run zammad:package",
-  };
-  steps.splice(at + 1, 0, restore);
-  check();
-  restore.run = restore.run.replace("zammad:package", "zammad:fetch");
-  assert.throws(check, /typescript-comparison.*built package/u);
-  restore.run = restore.run.replace("zammad:fetch", "zammad:package");
-  const unit = steps.at(-1);
-  unit.run = unit.run.replace(
-    "node scripts/test-unit.mjs",
-    "rm -rf .zammad-addon/node_modules\nnode scripts/test-unit.mjs",
-  );
-  assert.throws(check, /typescript-comparison.*installed add-on dependencies/u);
-});
-
 test("direct add-on installs remain checked in a job without a cache action", () => {
   const steps = [
     { uses: "actions/checkout@v7", with: { path: "work" } },
@@ -185,30 +155,6 @@ test("Actions negates an operand before equality unless parentheses group the co
     );
   }
   assert.equal(conditionResult("!" + key + " == true", {}), undefined);
-});
-
-test("the comparison store matches main exactly before a lockfile change and by prefix afterwards", async () => {
-  const [workflows, actions, , configs] = await readCacheContractInputs();
-  const legs = cacheLegs(workflows, actions, checkedInStoreSettings(configs));
-  const main = legs.find(
-    (leg) =>
-      leg.file === "cache-seed.yml" &&
-      leg.label.includes(":seed-caches (push,"),
-  );
-  const pr = legs.find((leg) => leg.file === "typescript-comparison.yml");
-  const writer = main.entries.find((entry) => entry.step.id === "store");
-  const reader = pr.entries.find((entry) => cacheRestore(entry.step));
-  const producers = new Map();
-  const saved = cacheSignature(main, writer, producers);
-  const download = cacheSignature(pr, reader, producers);
-  assert.equal(download.unchangedKey, saved.key);
-  assert.notEqual(download.key, saved.key);
-  assert(
-    download.prefixes.some(
-      (prefix) =>
-        saved.key.startsWith(prefix) && download.key.startsWith(prefix),
-    ),
-  );
 });
 
 test("only a reachable clean overlapping the cache invalidates a reader download", async () => {

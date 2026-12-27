@@ -23,29 +23,6 @@ const cacheContractRegressions = [
     },
   ],
   [
-    "a candidate install using a different store option",
-    /typescript-comparison.*store path/u,
-    (workflows) => {
-      const { steps } =
-        workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
-      const candidate = steps.find((step) => step.id === "compare");
-      candidate.run = candidate.run.replace(
-        "pnpm install",
-        "pnpm install --store-dir .other-store",
-      );
-    },
-  ],
-  [
-    "a candidate install in the baseline checkout",
-    /typescript-comparison.*store path/u,
-    (workflows) => {
-      const { steps } =
-        workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
-      steps.find((step) => step.id === "compare")["working-directory"] =
-        "baseline";
-    },
-  ],
-  [
     "an install-only store environment override",
     /store path/u,
     (_workflows, actions) => {
@@ -63,29 +40,6 @@ const cacheContractRegressions = [
       steps.find((step) => step.run?.includes("validate-infra.sh")).env = {
         WASALX_INFRA_TOOL_CACHE: "elsewhere",
       };
-    },
-  ],
-  [
-    "a nested nightly Buildx reader without a download",
-    /zammad-compatibility.*preceding.*restore.*buildx/u,
-    (_workflows, actions) => {
-      const restore =
-        actions["./.github/actions/ci-buildx"].runs.steps.find(cacheRestore);
-      restore.if = "github.workflow != 'nightly-install'";
-    },
-  ],
-  [
-    "an orphaned store prefix in another workflow",
-    /typescript-comparison.*main writer/u,
-    (workflows) => {
-      const job =
-        workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
-      const restore = job.steps.find(cacheRestore);
-      restore.with.key = restore.with.key.replace(/^pnpm-/u, "pnpm-v2-");
-      restore.with["restore-keys"] = restore.with["restore-keys"].replace(
-        /^pnpm-/u,
-        "pnpm-v2-",
-      );
     },
   ],
   [
@@ -136,15 +90,6 @@ const cacheContractRegressions = [
         (step) => step.id === "build-key",
       );
       key.run = key.run.replace("prefix=%s", "prefix=legacy-%s");
-    },
-  ],
-  [
-    "a different configured store path in the comparison job",
-    /typescript-comparison.*main writer.*cache path/u,
-    (workflows) => {
-      const job =
-        workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
-      job.env.npm_config_store_dir = "/tmp/isolated-pnpm-store";
     },
   ],
   [

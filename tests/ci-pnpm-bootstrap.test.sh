@@ -7,11 +7,6 @@ step=$(ruby -ryaml -e '
   action = YAML.safe_load_file(ARGV.fetch(0))
   puts action.fetch("runs").fetch("steps").find { |step| step["id"] == "pnpm" }.fetch("run")
 ' .github/actions/ci-pnpm/action.yml)
-comparison=$(ruby -ryaml -e '
-  workflow = YAML.safe_load_file(ARGV.fetch(0), aliases: true)
-  steps = workflow.fetch("jobs").fetch("typescript-comparison").fetch("steps")
-  puts steps.find { |step| step["name"] == "Enable pinned pnpm" }.fetch("run")
-' .github/workflows/typescript-comparison.yml)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -67,14 +62,9 @@ for problem in signing connection; do
 done
 
 export MANAGER_FAILURE=""
-for caller in cache comparison; do
-  if [[ "$caller" == cache ]]; then
-    script=$step
-    key=store
-  else
-    script=$comparison
-    key=PNPM_STORE_PATH
-  fi
+for caller in cache; do
+  script=$step
+  key=store
   export GITHUB_OUTPUT="$scratch/$caller-output" GITHUB_ENV="$scratch/$caller-env"
   for input in valid empty multiline trailing-blank relative nul; do
     rm -f -- "$GITHUB_OUTPUT" "$GITHUB_ENV"
@@ -103,7 +93,6 @@ for caller in cache comparison; do
     bash -e -o pipefail -c "$script" >"$scratch/store-log" 2>&1 || status=$?
     if [[ "$input" == valid ]]; then
       target=$GITHUB_OUTPUT
-      if [[ "$caller" == comparison ]]; then target=$GITHUB_ENV; fi
       if [[ "$status" == 0 ]] && grep -Fxq "$key=$store" "$target"; then
         printf '%s accepted a valid absolute store path.\n' "$caller"
         continue
