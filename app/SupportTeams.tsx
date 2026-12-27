@@ -66,6 +66,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
   const dirty = selected === "new" ? Boolean(draft.name || draft.note) : Boolean(detail && (draft.name !== detail.name || draft.note !== detail.note || draft.active !== detail.active || Object.keys(grants).length));
   const blocked = busy || Boolean(pending) || recoveryCorrupt || !recoveryReady || denied;
   const listUnavailable = teams === null && !denied && !reauthenticate && !recoveryCorrupt && pending === null;
+  const feedbackError = recoveryCorrupt ? t("teamsAdmin.corruptRecovery") : error;
 
   const failure = useCallback((cause: unknown) => {
     if (!lifecycle.current.mounted || cause instanceof DOMException && cause.name === "AbortError") return;
@@ -101,10 +102,10 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     const timer = window.setTimeout(() => {
       hydratedStorage.current = storageKey;
       try { setPending(parseTeamRecovery(sessionStorage.getItem(storageKey))); setRecoveryReady(true); setAutomationOpen(sessionStorage.getItem(`wasalx:identity-operation:${scope}`) !== null); }
-      catch { setRecoveryCorrupt(true); setError(t("teamsAdmin.corruptRecovery")); }
+      catch { setRecoveryCorrupt(true); }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [scope, storageKey, t]);
+  }, [scope, storageKey]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -264,8 +265,8 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
       ? editing ? <Button form="team-form" type="submit" variant="primary" loading={busy} disabled={blocked || !draft.name.trim() || !dirty}>{t("teamsAdmin.save")}</Button> : null
       : teams !== null || loading || denied ? <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={blocked || teams === null && !denied} onClick={() => void open("new")}><MarketingIcon name="plus" /><span>{t("teamsAdmin.createTeam")}</span></button> : null}</PageActions>
     {selected !== null ? <PageRecord back={t("teamsAdmin.title")} disabled={busy} onBack={close} title={detail?.name ?? (selected === "new" ? t("teamsAdmin.createTeam") : teams?.find(team => team.id === selected)?.name ?? "")} titleRef={headingRef} /> : null}
-    {error && !(pending && error === t("teamsAdmin.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}>
-      <p role="alert">{listUnavailable ? t("teamsAdmin.listFailed") : error}</p>
+    {feedbackError && !(pending && feedbackError === t("teamsAdmin.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}>
+      <p role="alert">{listUnavailable ? t("teamsAdmin.listFailed") : feedbackError}</p>
       <Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={retry} variant={listUnavailable ? "primary" : "secondary"}>{t("common.actions.retry")}</Button>
     </div> : null}
     {reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dteam">{t("tenant.privacy.action.reauthenticate")}</a> : null}
@@ -273,7 +274,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     {pending && (!busy || checking) ? <PendingChange busy={busy} message={t("teamsAdmin.unknown")} check={t("teamsAdmin.check")} cancel={t("teamsAdmin.cancelMissing")} onCheck={() => settle(false)} onCancel={() => settle(true)} /> : null}
     {loading && teams === null || selected !== null && !editing && busy ? <Card><p role="status">{t("teamsAdmin.loading")}</p></Card> : null}
     {teams !== null && selected === null ? <>
-      <TeamList disabled={blocked} facts={facts} onOpen={id => void open(id)} teams={teams} />
+      {teams.length || !feedbackError ? <TeamList disabled={blocked} facts={facts} onOpen={id => void open(id)} teams={teams} /> : null}
       {cursor ? <Button className={styles.more} disabled={blocked} onClick={() => void reload(cursor)}>{t("teamsAdmin.more")}</Button> : null}
     </> : null}
     {editing ? <>

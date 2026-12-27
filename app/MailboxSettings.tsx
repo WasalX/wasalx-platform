@@ -84,6 +84,7 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
   const storageKey = `wasalx:mailbox-operation:${scope}`;
   const dirty = editing && (JSON.stringify(config) !== JSON.stringify(selected?.config ?? blank) || Boolean(passwords.inbound || passwords.outbound)) || Boolean(signature && signatureDraft !== signature.body);
   const disabled = busy || Boolean(pending) || recoveryCorrupt || !recoveryReady || denied;
+  const feedbackError = recoveryCorrupt ? t("mailboxes.corruptRecovery") : error;
   const dirtyRef = useRef(dirty);
   useLayoutEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   const failure = useCallback((cause: unknown) => {
@@ -114,10 +115,10 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
     const timer = window.setTimeout(() => {
       hydratedStorage.current = storageKey;
       try { setPending(parseMailboxRecovery(sessionStorage.getItem(storageKey))); setRecoveryReady(true); }
-      catch { setRecoveryCorrupt(true); setError(t("mailboxes.corruptRecovery")); }
+      catch { setRecoveryCorrupt(true); }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [storageKey, t]);
+  }, [storageKey]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -270,9 +271,9 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
       ? selected?.active ? null : <Button form="mailbox-form" type="submit" variant="primary" loading={busy} disabled={locked}>{t("mailboxes.saveDraft")}</Button>
       : <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={disabled || !canCreate} onClick={() => void open(null)}><MarketingIcon name="plus" /><span>{t("mailboxes.create")}</span></button>}</PageActions>
     {editing ? <PageRecord back={t("mailboxes.title")} disabled={busy} onBack={close} title={selected?.config.email ?? t("mailboxes.create")} titleRef={headingRef} /> : null}
-    {!canCreate && !loading && !error ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.setupRequired")}</p></Card> : null}
-    {!mailReady && !loading && !error ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.templateReview")}</p></Card> : null}
-    {error && !(pending && error === t("mailboxes.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}><p role="alert">{error}</p><Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</Button></div> : null}
+    {!canCreate && !loading && !feedbackError ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.setupRequired")}</p></Card> : null}
+    {!mailReady && !loading && !feedbackError ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.templateReview")}</p></Card> : null}
+    {feedbackError && !(pending && feedbackError === t("mailboxes.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}><p role="alert">{feedbackError}</p><Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</Button></div> : null}
     {reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dsettings">{t("tenant.privacy.action.reauthenticate")}</a> : null}
     {message ? <p className="settings-feedback success" role="status">{message}</p> : null}
     {pending && (!busy || checking) ? <PendingChange busy={busy} message={t("mailboxes.unknown")} check={t("mailboxes.check")} cancel={t("mailboxes.cancelMissing")} onCheck={() => settle(false)} onCancel={() => settle(true)} /> : null}
@@ -287,7 +288,7 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
       </form>
       {selected ? <MailboxTest dirty={dirty} disabled={disabled} mailReady={mailReady} onActivate={() => void mutate("MAILBOX_ACTIVATE", version)} onCheck={() => void checkTest()} onPause={() => void mutate("MAILBOX_PAUSE", version)} onRecheck={() => void mutate("MAILBOX_VERIFY_RECHECK", version)} onTest={() => void mutate("MAILBOX_VERIFY_START", version)} row={selected} /> : null}
     </> : <>
-      {rows.length || loading || !error ? <MailboxList disabled={disabled} loading={loading} onOpen={row => void open(row)} rows={rows} teams={teams} /> : null}
+      {rows.length || loading || !feedbackError ? <MailboxList disabled={disabled} loading={loading} onOpen={row => void open(row)} rows={rows} teams={teams} /> : null}
       {cursor ? <Button className={styles.more} disabled={disabled} onClick={() => void reload(cursor)}>{t("mailboxes.more")}</Button> : null}
       {rows.length || signature ? <MailboxSignature disabled={disabled} draft={signatureDraft} onDraft={setSignatureDraft} onOpen={teamId => void openSignature(teamId)} onReplace={setReplaceFormatting} onSave={value => void mutate("MAILBOX_SIGNATURE_SAVE", { team_id: value.team_id, expected_version: value.version, body: signatureDraft, replace_formatting: replaceFormatting })} replace={replaceFormatting} rows={rows} signature={signature} teams={teams} /> : null}
     </>}

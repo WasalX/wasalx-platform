@@ -237,8 +237,8 @@ test("tenant routes contain no unreviewed visible English literals", async () =>
 test("owner-facing health, access and settings states stay truthful and consistent", async () => {
   const read = path => readFile(new URL(`../${path}`, import.meta.url), "utf8");
   const source = readTenantPortalSource();
-  const [inbox, mailboxes, mailboxList, mailboxAdmin, serviceAccess, routing] = await Promise.all(["app/Inbox.tsx",
-    "app/MailboxSettings.tsx", "app/email-setup/MailboxList.tsx", "app/MailboxAdministration.tsx", "app/ServiceAccess.tsx", "app/NativeRoutingSync.tsx"].map(read));
+  const [inbox, mailboxes, mailboxList, mailboxAdmin, serviceAccess, routing, teams, teamList] = await Promise.all(["app/Inbox.tsx",
+    "app/MailboxSettings.tsx", "app/email-setup/MailboxList.tsx", "app/MailboxAdministration.tsx", "app/ServiceAccess.tsx", "app/NativeRoutingSync.tsx", "app/SupportTeams.tsx", "app/teams/TeamList.tsx"].map(read));
   // Zero working connections is never reported as healthy.
   assert.match(source, /numbers\.length === 0 &&\s*data\.connections\.length > 0 &&\s*!data\.connections\.some\(connectionIsReady\)\s*\)\s*items\.push/u);
   // Only pending invitations show an expiry; generic audit actors share one mark.
@@ -252,8 +252,13 @@ test("owner-facing health, access and settings states stay truthful and consiste
   assert.match(source, /owner=\{role === "tenant_owner"\}/u);
   // Settings never label a retry as reloading conversations, nor show an empty state over a load failure.
   for (const file of [mailboxes, mailboxAdmin, serviceAccess]) assert.doesNotMatch(file, /"inbox\.reload"/u);
-  assert.match(mailboxes, /\{rows\.length \|\| loading \|\| !error \? <MailboxList/u);
+  assert.match(mailboxes, /\{rows\.length \|\| loading \|\| !feedbackError \? <MailboxList/u);
   assert.match(mailboxList, /if \(!rows\.length\)\s*return[\s\S]*?loading \?[\s\S]*?mailboxes\.loading[\s\S]*?mailboxes\.empty/u);
+  assert.match(teams, /\{teams\.length \|\| !feedbackError \? <TeamList/u);
+  assert.match(teamList, /if \(!teams\.length\)\s*return[\s\S]*?teamsAdmin\.empty/u);
+  for (const [flag, key] of [["canCreate", "setupRequired"], ["mailReady", "templateReview"]]) {
+    assert.ok(mailboxes.includes(`!${flag} && !loading && !feedbackError ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.${key}")}`));
+  }
   // Ticket routing shows one state without internal revision counters.
   assert.doesNotMatch(routing, /desiredRevision, locale|nativeRouting\.(?:revisions|notChecked)/u);
   for (const locale of ["en", "ar"]) assert.ok(getMessages(locale)["home.need.noneWorking"], locale);
