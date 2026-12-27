@@ -353,6 +353,22 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         `Owner shards must verify every ${locale} capture exactly once`,
       );
       assertCaptureProducers(locale, "tenant-owner", splitCases);
+      for (const { suite, cases } of ownerPlans.filter(
+        (plan) => plan.locale === locale,
+      )) {
+        const dialogs = journeyCapturePaths(
+          locale,
+          "tenant-owner",
+          cases,
+        ).filter((path) =>
+          /\/privacy-(?:deletion|legal-hold)-dialog-/u.test(path),
+        );
+        assert.equal(
+          dialogs.length,
+          suite.shard === 3 ? 8 : 0,
+          `Owner-only privacy dialogs must run on ${locale} shard 3`,
+        );
+      }
       assert(
         applicationMatrix.suite.some((suite) =>
           suite.roles.split(",").includes("tenant_admin"),
