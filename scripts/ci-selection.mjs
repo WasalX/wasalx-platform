@@ -97,7 +97,7 @@ const productModule =
 // Added and deleted paths may use the graph only when they are documentation,
 // product modules or tests. ci-selection.test.mjs pins every tests/helpers file.
 const graphedPath =
-  /^docs\/.*\.md$|^(?:(?:app|lib|worker)|(?:services|packages)\/[^/]+\/src)\/.+\.[cm]?[jt]sx?$|^tests\/(?!helpers\/).+\.[cm]?[jt]sx?$/u;
+  /^docs\/.*\.md$|^(?:(?:app|lib|worker)|(?:services|packages)\/[^/]+\/src)\/.+\.(?:[cm]?[jt]sx?|css)$|^tests\/(?!helpers\/).+\.[cm]?[jt]sx?$/u;
 const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
 const nonFileToken = /^\/|[*${}]|(?:^|\/)\.\.?\/?$/u;
 

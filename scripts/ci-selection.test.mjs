@@ -503,6 +503,7 @@ concurrentTest(
       [source]: "export const added = 1;",
       "lib/unmapped.ts": "export const unused = 1;",
       "lib/settings.config.ts": "export default {};",
+      "app/view.module.css": ".view {}",
       "docs/guide.md": "# Guide",
       "tests/helpers/shared.mjs": "export const shared = 1;",
       "scripts/tool.mjs": "export const tool = 1;",
@@ -510,7 +511,7 @@ concurrentTest(
         "cat compose.full.yaml Dockerfile.example infra/helm/values.yaml",
       "scripts/test-postgres-integration.mjs": 'import "@wasalx/example";',
       [unit]:
-        'import "../scripts/tool.mjs"; import "./helpers/shared.mjs"; import "../lib/removed.ts";',
+        'import "../scripts/tool.mjs"; import "./helpers/shared.mjs"; import "../lib/removed.ts"; read("app/view.module.css");',
       ".github/workflows/ci.yml": "name: CI",
     };
     for (const [file, contents] of Object.entries(fixtures))
@@ -522,6 +523,7 @@ concurrentTest(
       for (const [file, lanes] of [
         [source, ["integration"]],
         [unit, []],
+        ["app/view.module.css", []],
         ["docs/guide.md", []],
       ]) {
         // A deleted file is absent from both the checkout and the tracked set.
