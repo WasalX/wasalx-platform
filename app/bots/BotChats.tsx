@@ -10,11 +10,12 @@ import {
   type BotConversationEventPage,
 } from "../../lib/bot-conversations";
 import { formatNumber, formatPastRelativeTime } from "../../lib/i18n/format";
-import { Card, EmptyNote, IconButton, Tag } from "../design-system/kit";
+import { Card, EmptyNote, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import { MetaThreadControl } from "../MetaRouting";
-import { ModalDialog } from "../ModalDialog";
+import { RecordHead, RecordPage, RecordSheet } from "../RecordPage";
+import { ScrollRegion } from "../tenant-ui";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import { flowDefinition, workflowEventLabel } from "./bot-text";
 import { workflowStepLabel } from "./editor/flow-model";
@@ -405,39 +406,39 @@ export function BotChats({
         {paginationNotice}
       </p>
       {currentExecutionTarget && needs ? (
-        <ModalDialog
+        <RecordPage
           close={closeExecution}
-          className="modal-backdrop"
           aria-labelledby="bot-execution-title"
         >
-          <div className={`modal ${styles.chat}`}>
-            <header className={styles.chatHead}>
-              <IconButton
-                icon="chevronstart"
-                label={t("bot.conversations.closeExecution")}
-                onClick={closeExecution}
-              />
-              <div>
-                <h2 id="bot-execution-title">
-                  {caseTitle(currentExecutionTarget)}
-                </h2>
-                <small className={styles.quiet}>
-                  <bdi>{String(currentExecutionTarget.flow_name)}</bdi> ·{" "}
-                  {t("bot.versionShort", {
-                    version: formatNumber(
-                      Number(currentExecutionTarget.version),
-                      locale,
-                    ),
-                  })}{" "}
-                  · <bdi>{String(currentExecutionTarget.connection_name)}</bdi>
-                </small>
-              </div>
+          <RecordSheet>
+            <RecordHead
+              back={t("bot.tabs.conversations")}
+              onBack={closeExecution}
+              title={
+                <>
+                  <h2 id="bot-execution-title">
+                    {caseTitle(currentExecutionTarget)}
+                  </h2>
+                  <p>
+                    <bdi>{String(currentExecutionTarget.flow_name)}</bdi> ·{" "}
+                    {t("bot.versionShort", {
+                      version: formatNumber(
+                        Number(currentExecutionTarget.version),
+                        locale,
+                      ),
+                    })}{" "}
+                    ·{" "}
+                    <bdi>{String(currentExecutionTarget.connection_name)}</bdi>
+                  </p>
+                </>
+              }
+            >
               {needs.unknown || needs.retryable ? null : (
                 <ConversationState row={currentExecutionTarget} />
               )}
               {ticketNumber ? (
                 <a
-                  className="button secondary small"
+                  className={`button secondary small ${styles.chatLink}`}
                   href={`/app?view=inbox&ticket=${encodeURIComponent(ticketNumber)}`}
                   onClick={(event) => {
                     if (
@@ -455,8 +456,11 @@ export function BotChats({
                   {t("botList.chat.open")}
                 </a>
               ) : null}
-            </header>
-            <div className={styles.chatBody}>
+            </RecordHead>
+            <ScrollRegion
+              aria-labelledby="bot-execution-title"
+              className={styles.chatBody}
+            >
               {needs.unknown ||
               currentExecutionTarget.handoff_safe_error ||
               needs.retryable ? (
@@ -661,9 +665,9 @@ export function BotChats({
                   />
                 ) : null}
               </div>
-            </div>
-          </div>
-        </ModalDialog>
+            </ScrollRegion>
+          </RecordSheet>
+        </RecordPage>
       ) : null}
     </div>
   );

@@ -194,7 +194,6 @@ export const englishAutomationMessages = {
     "The conversation could not be handed to a person. Check that the help desk is working, then try again.",
   "bot.conversations.retryHandoff": "Try the handover again",
   "bot.conversations.viewExecution": "Open conversation",
-  "bot.conversations.closeExecution": "Back to conversations",
   "bot.conversations.close": "Close",
   "bot.conversations.loadingExecution": "Loading what happened",
   "bot.conversations.executionFailed":

@@ -50,7 +50,7 @@ export async function runDirectConversationQuality({page,origin,checkpoint,verif
 export async function closeDirectHistoryDialog(dialog){
  if(!await dialog.isVisible().catch(()=>false))return false;
  assert.equal(await dialog.count(),1,'Ambiguous visible execution-history dialog');
- await dialog.getByRole('button',{name:'Back to conversations',exact:true}).click();
+ await dialog.getByRole('button',{name:'Conversations',exact:true}).click();
  await dialog.waitFor({state:'hidden'});return true;
 }
 
@@ -72,6 +72,6 @@ export async function assertDialogOrder(page,dialog){
 }
 export async function assertReadonlyHistory(dialog){
  const controls=await dialog.locator('header button,.bot-history :is(button,input,select,textarea,a[href])').evaluateAll(es=>es.filter(e=>e.getClientRects().length).map(e=>({tag:e.tagName,type:e.getAttribute('type'),name:e.getAttribute('aria-label')||e.textContent.trim()})));
- assert(controls.length>=2);for(const c of controls){assert.equal(c.tag,'BUTTON');assert.equal(c.type,'button');assert(['Back to conversations','Close','Reload','Load older events','Loading older events…'].includes(c.name),'Unexpected dependent history action');}
+ assert(controls.length>=2);for(const c of controls){assert.equal(c.tag,'BUTTON');assert.equal(c.type,'button');assert(['Conversations','Close','Reload','Load older events','Loading older events…'].includes(c.name),'Unexpected dependent history action');}
  return controls;
 }

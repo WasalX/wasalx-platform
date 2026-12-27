@@ -124,7 +124,7 @@ test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({
   );
   await history
     .getByRole("button", {
-      name: arabicMessages["bot.conversations.closeExecution"],
+      name: arabicMessages["bot.tabs.conversations"],
     })
     .click();
   await expect(historyButton).toBeFocused();
