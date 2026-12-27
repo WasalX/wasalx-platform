@@ -40,16 +40,18 @@ See [docs/development.md](docs/development.md) for full setup and runner details
 ## Coding and delivery rules
 
 - If these instructions disagree with code or configuration, the code wins and this file is fixed in the same PR.
-- Open one reviewable PR per change using the [PR template](.github/pull_request_template.md) and squash-merge to `main` on green `ci-gate`. Keep generated artifacts and secrets out of commits.
-- Search for existing helpers, modules, tables, and config keys before adding new ones.
-- Fail closed at tenant, identity, authorization, secret, and external boundaries; deny by default on the server, validate inputs against schemas, keep durable leases, and redact audit logs.
+- Open one reviewable PR per change using the [PR template](.github/pull_request_template.md), keep WIP/lower-priority/side-feature PRs Draft, and squash-merge Ready PRs to `main` on green `ci-gate` (using native `allow_auto_merge` via `gh pr merge --auto --squash --match-head-commit` where enabled; never a `GITHUB_TOKEN` auto-merge bot). Keep generated artifacts and secrets out of commits.
+- Non-critical PRs merge on green CI with zero review ceremony; require exactly one independent P0-only full-diff review (preferring a different provider) only for Class 1–6 critical changes (production config/deploys/data, secrets/credentials, real/customer data loss or exposure and un-E2E-covered safety rules, making anything public, prod/real-data hosts or external access rules, and repo/CI/release gates).
+- Keep roadmaps, milestones, issues, decisions, and status on GitHub (never commit `ROADMAP.md`, TODO trackers, or status logs). Use standard `gh` flags (`--milestone`, `kind:*`, and `release:blocker` for stop-the-line P0s only) and built-in GitHub Project workflows — no S/M/L/XL PR labels, no Merge Queue, and no manual worker Project GraphQL calls.
+- Search for existing helpers, modules, tables, and config keys before adding new ones; keep business behavior row/config-driven and fail closed at tenant, identity, authorization, secret, and external boundaries.
 - Store and compare timestamps in UTC (display in the user's time zone), bound outbound timeouts and retries with backoff, and include request or trace IDs in logs without personal data.
-- Verify UI changes in both English and Arabic (RTL) in a real browser ([docs/verification.md](docs/verification.md)), and update affected docs in the same PR.
-- Follow [DELIVERY.md](DELIVERY.md) for releases, environments, and deployments.
+- Keep operational UI visual-first with progressive disclosure (icons, compact status pills, numeric indicators, and details in hover/focus tooltips or touch popovers; no explanatory paragraphs or duplicate banners), verify UI changes in both English and Arabic (RTL) in a real browser ([docs/verification.md](docs/verification.md)), and update affected docs in the same PR.
+- Apply the 3-layer upgrade hygiene rule for user-impacting changes (Layer 1: automatic self-healing/migration or fail-closed guards; Layer 2: targeted in-app actionable notices only for affected tenants/records; Layer 3: release notes / "What's New" as backup only).
+- Follow [DELIVERY.md](DELIVERY.md) for continuous `dev -> stg -> prod` trains, build-once immutable digest promotion, environments, and deployments.
 
 ## Anti-Over-Engineering
 
-- Never add custom agent hooks, git/gh publication wrappers, standing multi-lead schedules, or process-policing CI checks without an explicit owner request.
+- Never add custom agent hooks, git/gh publication wrappers, standing multi-lead schedules, size labels, or process-policing governance scripts without an explicit owner request.
 - No Prevention Decision Ladder: fix product bugs with product tests; never turn one-off LLM slips into permanent governance scripts or prompt bloat.
-- Rely on native GitHub controls (branch rulesets, Secret Scanning, Push Protection, Environments) and OS/IAM environment isolation rather than custom Python guards.
+- Rely on native GitHub controls (branch rulesets, Secret Scanning, Push Protection, Environments, CodeQL, Dependabot) and OS/IAM environment isolation rather than custom guards.
 - Use plain `git` and `gh` directly.

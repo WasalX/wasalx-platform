@@ -1,9 +1,18 @@
-## Summary
+<!-- Link the tracking issue or explain why none is needed:
+Closes #<issue> | Refs #<issue> | No issue: <reason> -->
 
-<!-- What changed and why? -->
+## What
 
-Closes #<!-- issue number, or remove if none -->
+<!-- Concise summary of the change -->
 
-## Verification
+## Why
 
-<!-- Commands run or verification evidence -->
+<!-- Motivation, root cause, or context -->
+
+## Test
+
+<!-- Exact commands run and observed verification results (including EN/AR browser checks for UI changes) -->
+
+## Changelog
+
+<!-- User-facing release note, or `none` -->

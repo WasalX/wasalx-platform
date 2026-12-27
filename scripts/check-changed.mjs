@@ -1,7 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createSelectionPlanner } from "./ci-selection.mjs";
+import {
+  createSelectionPlanner,
+  isSelectionTest,
+  requiresRubyToolchain,
+} from "./ci-selection.mjs";
 
 const USAGE = `Usage: node scripts/check-changed.mjs [--base <ref>] [--dry-run] [--json] [--help]
 
@@ -123,18 +127,38 @@ export function buildLocalPlan(selection, { base = null, changes = [] } = {}) {
   const lanes = Object.keys(selection.lanes ?? {}).filter(
     (lane) => selection.lanes[lane],
   );
-  const commands = selection.checks
-    ? [
-        ["pnpm", "run", "lint"],
-        ["pnpm", "run", "typecheck"],
-        ["pnpm", "run", "test:unit"],
-      ]
-    : [];
+  const changedFiles = changes.map((entry) => entry.file);
+  const requiresRuby = requiresRubyToolchain(selection, changes);
+  let commands = [];
+  if (selection.checks) {
+    commands = [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
+    ];
+    if (requiresRuby) {
+      commands.push(["pnpm", "run", "test:unit"]);
+    } else {
+      const changedTsTests = changedFiles.filter(
+        (file) => isSelectionTest(file) && /\.test\.[cm]?tsx?$/u.test(file),
+      );
+      if (changedTsTests.length > 0) {
+        commands.push([
+          "node",
+          "--experimental-strip-types",
+          "--import",
+          "./tests/helpers/operator-input-fixtures.mjs",
+          "--test",
+          ...changedTsTests,
+        ]);
+      }
+    }
+  }
   return {
     base,
-    changedFiles: changes.map((entry) => entry.file),
+    changedFiles,
     full: selection.full,
     checks: selection.checks,
+    requiresRuby,
     lanes,
     reason: selection.reason,
     commands,

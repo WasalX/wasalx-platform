@@ -51,6 +51,7 @@ WasalX is calm, precise and quick to read. People answer customers here all day,
 - English and Arabic, with `dir` set on `<html>` from the locale (`app/layout.tsx`). Every layout must mirror correctly.
 - 14 px working text, 36 px controls (44 px on phones), and rows of 52 to 60 px.
 - Page titles stand alone: no subtitle, and no text that repeats the screen.
+- **Visual-first progressive disclosure (low copy density / high data-ink ratio):** Keep operational screens free of explanatory paragraphs, inline tutorials, and repeated status sentences. Communicate primary state with icons, compact status pills/badges, numeric indicators, and clean layout hierarchy. Place explanations, rule details, and helper copy in on-demand hover/focus tooltips on desktop and tap-to-reveal info popovers on touch devices. Never repeat the same warning or banner in multiple places on one screen.
 - Accessibility target: WCAG 2.2 AA on every screen, in both themes and both languages.
 
 ## Colors

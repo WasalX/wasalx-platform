@@ -15,6 +15,7 @@ import {
   createSelectionPlanner,
   planSelection,
   readPrDiff,
+  requiresRubyToolchain,
   selectionRecord,
 } from "./ci-selection.mjs";
 import { planLocalChecks, runCheckChanged } from "./check-changed.mjs";
@@ -1212,6 +1213,10 @@ concurrentTest(
       "services/example/package.json": '{"name":"@wasalx/example"}',
       "services/example/src/query.ts": "export const query = 1;",
       "scripts/test-postgres-integration.mjs": 'import "@wasalx/example";',
+      "tests/domain.test.ts": "export const ok = true;",
+      "tests/zammad-integration-contract.test.ts":
+        "export const zammad = true;",
+      "tests/native-close-rails-scenario.rb": "require 'minitest/autorun'\n",
     };
     for (const [file, contents] of Object.entries(fixtures))
       write(join(cwd, file), contents);
@@ -1266,12 +1271,87 @@ concurrentTest(
     const affectedPlan = JSON.parse(affected.out);
     assert.equal(affectedPlan.full, false);
     assert.equal(affectedPlan.checks, true);
+    assert.equal(affectedPlan.requiresRuby, false);
     assert.deepEqual(affectedPlan.lanes, ["integration"]);
     assert.deepEqual(affectedPlan.commands, [
       ["pnpm", "run", "lint"],
       ["pnpm", "run", "typecheck"],
+    ]);
+
+    const pureTsTest = runDry(
+      ["--json"],
+      [{ status: "M", file: "tests/domain.test.ts" }],
+    );
+    assert.equal(pureTsTest.code, 0, pureTsTest.err);
+    const pureTsTestPlan = JSON.parse(pureTsTest.out);
+    assert.equal(pureTsTestPlan.full, false);
+    assert.equal(pureTsTestPlan.checks, true);
+    assert.equal(pureTsTestPlan.requiresRuby, false);
+    assert.deepEqual(pureTsTestPlan.commands, [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
+      [
+        "node",
+        "--experimental-strip-types",
+        "--import",
+        "./tests/helpers/operator-input-fixtures.mjs",
+        "--test",
+        "tests/domain.test.ts",
+      ],
+    ]);
+
+    const zammadTs = runDry(
+      ["--json"],
+      [{ status: "M", file: "tests/zammad-integration-contract.test.ts" }],
+    );
+    assert.equal(zammadTs.code, 0, zammadTs.err);
+    const zammadTsPlan = JSON.parse(zammadTs.out);
+    assert.equal(zammadTsPlan.requiresRuby, true);
+    assert.deepEqual(zammadTsPlan.commands, [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
       ["pnpm", "run", "test:unit"],
     ]);
+
+    const rubyChange = runDry(
+      ["--json"],
+      [{ status: "M", file: "tests/native-close-rails-scenario.rb" }],
+    );
+    assert.equal(rubyChange.code, 0, rubyChange.err);
+    const rubyChangePlan = JSON.parse(rubyChange.out);
+    assert.equal(rubyChangePlan.requiresRuby, true);
+    assert.deepEqual(rubyChangePlan.commands, [
+      ["pnpm", "run", "lint"],
+      ["pnpm", "run", "typecheck"],
+      ["pnpm", "run", "test:unit"],
+    ]);
+
+    assert.equal(
+      requiresRubyToolchain(
+        { full: false, checks: true, lanes: { zammad: true } },
+        [{ status: "M", file: "services/control-api/src/audit.ts" }],
+      ),
+      false,
+    );
+    assert.equal(
+      requiresRubyToolchain({ full: false, checks: true, lanes: {} }, [
+        { status: "M", file: "app/Groups.tsx" },
+        { status: "M", file: "tests/native-close-rails-scenario.rb" },
+      ]),
+      true,
+    );
+    assert.equal(
+      requiresRubyToolchain({ full: true, checks: true, lanes: {} }, [
+        { status: "M", file: "app/Groups.tsx" },
+      ]),
+      true,
+    );
+    assert.equal(
+      requiresRubyToolchain({ full: false, checks: false, lanes: {} }, [
+        { status: "M", file: "docs/guide.md" },
+      ]),
+      false,
+    );
 
     const globalTrigger = runDry(
       ["--dry-run"],

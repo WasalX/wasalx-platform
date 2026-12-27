@@ -6,6 +6,9 @@ import { pathToFileURL } from "node:url";
 const fullInput =
   /(?:^\.github\/|^patches\/|^scripts\/(?:ci-selection(?:\.test)?|check-changed)\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
 const documentation = /^docs\/.*\.md$/u;
+const pureTypeScriptFile = /\.(?:[cm]?ts|tsx)$/u;
+const rubyOrZammadFile =
+  /\.rb$|(?:^|\/)(?:[^/]*zammad[^/]*|[^/]*ruby[^/]*|test-unit\.mjs)$/iu;
 const moduleExtensions = [
   "",
   ".js",
@@ -706,6 +709,18 @@ function selectionInputs(tracked, cwd, deleted) {
     return [job, reach(inputs, graph, built)];
   });
   return { jobInputs, checkInputs: reach(graph.tests, graph) };
+}
+
+export function requiresRubyToolchain(selection, changes = []) {
+  if (!selection?.checks) return false;
+  if (selection.full) return true;
+  const files = changes.map((entry) =>
+    typeof entry === "string" ? entry : entry.file,
+  );
+  if (files.length === 0) return true;
+  return !files.every(
+    (file) => pureTypeScriptFile.test(file) && !rubyOrZammadFile.test(file),
+  );
 }
 
 // The caller supplies one fixed checkout for the lifetime of this planner.
