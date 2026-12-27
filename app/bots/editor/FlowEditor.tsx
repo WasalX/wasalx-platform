@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
   type SetStateAction,
 } from "react";
+import { flushSync } from "react-dom";
 import { formatNumber } from "../../../lib/i18n/format";
 import { operatorFailureMessage } from "../../../lib/operator-ui";
 import {
@@ -27,6 +28,11 @@ import {
   type BotFlowNode,
 } from "../../../packages/core/src/bot-flow";
 import { IconButton, IconTile } from "../../design-system/kit";
+import {
+  EditorField,
+  EditorForm,
+  focusFirstInvalidField,
+} from "../../EditorForm";
 import { useI18n } from "../../I18nProvider";
 import { MarketingIcon } from "../../MarketingIcon";
 import { ModalDialog } from "../../ModalDialog";
@@ -430,14 +436,18 @@ export function FlowEditor({
     stepLabel,
   };
   return (
-    <form
+    <EditorForm
       className={`panel bot-flow-editor ${styles.editor}`}
-      noValidate
       onSubmit={(event) => {
-        event.preventDefault();
         // The list of problems says what to fix; the first one opens.
-        if (problemRows.length) showProblem(problemRows[0]!.panel);
-        else save();
+        if (problemRows.length) {
+          const form = event.currentTarget;
+          const target = problemRows[0]!.panel;
+          flushSync(() => setPanel(target));
+          if (!focusFirstInvalidField(form)) showProblem(target);
+        } else {
+          save();
+        }
       }}
     >
       <header className={styles.head}>
@@ -451,20 +461,19 @@ export function FlowEditor({
           <IconTile hue="violet" icon="bot" />
         </span>
         <div className={styles.name}>
-          <label className="sr-only" htmlFor="bot-flow-name">
-            {t("bot.editor.name")}
-          </label>
-          <input
-            id="bot-flow-name"
-            name="flow_name"
-            required
-            maxLength={160}
-            dir="auto"
-            value={value.name}
-            onChange={(event) =>
-              setValue({ ...value, name: event.target.value })
-            }
-          />
+          <EditorField label={t("bot.editor.name")} labelClassName="sr-only">
+            <input
+              id="bot-flow-name"
+              name="flow_name"
+              required
+              maxLength={160}
+              dir="auto"
+              value={value.name}
+              onChange={(event) =>
+                setValue({ ...value, name: event.target.value })
+              }
+            />
+          </EditorField>
           <span className="workflow-draft-state">
             <h2 id="bot-flow-editor-title" tabIndex={-1}>
               {t("bot.editor.title")}
@@ -685,6 +694,6 @@ export function FlowEditor({
           </div>
         </ModalDialog>
       ) : null}
-    </form>
+    </EditorForm>
   );
 }
