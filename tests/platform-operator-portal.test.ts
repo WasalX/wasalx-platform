@@ -547,8 +547,8 @@ test("an unconfirmed review or cost request survives moving between places, and 
 });
 
 test("operator preferences persist and unknown states fail to localized safe copy", () => {
-  assert.match(componentSource, /localStorage\.getItem\(PLATFORM_THEME_KEY\)/u);
-  assert.match(componentSource, /rememberBoundaryTheme\("platform",next\)/u);
+  assert.match(componentSource, /useShellTheme\("platform", initialTheme\)/u);
+  assert.match(componentSource, /toggleTheme=\{\(\) => chooseTheme\(/u);
   assert.match(componentSource, /t\("platform\.states\.unavailable"\)/u);
   assert.equal(englishPlatformMessages["platform.states.unavailable"], "Status unavailable");
   assert.equal(arabicPlatformMessages["platform.states.unavailable"], "الحالة غير متاحة");

@@ -1,10 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { cookies, headers } from "next/headers";
 import localFont from "next/font/local";
-import {
-  BoundaryPreferenceSeed,
-  type BoundaryTheme,
-} from "./boundary-preferences.ts";
+import { BoundaryPreferenceSeed } from "./boundary-preferences.ts";
+import { savedThemeMode } from "./boundary-resolution.ts";
 import { textDirection } from "../lib/i18n/locales.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../lib/i18n/request-locale.ts";
@@ -87,11 +85,11 @@ export default async function RootLayout({
     getRequestLocale(),
     cookies(),
   ]);
-  const tenantTheme = boundaryTheme(
+  const tenantTheme = savedThemeMode(
     cookieStore.get("__Host-wasalx_theme")?.value,
     cookieStore.get("wasalx_theme")?.value,
   );
-  const platformTheme = boundaryTheme(
+  const platformTheme = savedThemeMode(
     cookieStore.get("__Host-wasalx_platform_theme")?.value,
     cookieStore.get("wasalx_platform_theme")?.value,
   );
@@ -106,13 +104,5 @@ export default async function RootLayout({
         </BoundaryPreferenceSeed>
       </body>
     </html>
-  );
-}
-
-function boundaryTheme(...values: Array<string | undefined>): BoundaryTheme {
-  return (
-    values.find(
-      (value): value is BoundaryTheme => value === "dark" || value === "light",
-    ) ?? "dark"
   );
 }

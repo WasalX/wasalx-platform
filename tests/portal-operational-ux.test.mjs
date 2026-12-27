@@ -681,10 +681,8 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /if \(!tenantRole\) document\.title = `\$\{t\("tenant\.boundary\.error\.heading"\)\} · WasalX`/u);
   assert.match(page, /translate\(tenantViewTitle\(requested\)\[0\]\)/u);
   assertDictionaryCopy(await read("lib/i18n/messages/en/shell.ts"), "shell.view.overview", "Overview");
-  assert.match(app, /window\.localStorage\.getItem\("wasalx\.theme"\)/u);
-  assert.match(app, /window\.matchMedia\("\(prefers-color-scheme: dark\)"\)/u);
-  assert.match(app, /rememberBoundaryTheme\(\s*"tenant"\s*,\s*choice\s*,?\s*\)/u, "an explicit theme is stored");
-  assert.match(app, /setItem\("wasalx\.theme", choice\)/u, "following the device is stored too");
+  assert.match(app, /useShellTheme\(\s*"tenant"/u);
+  assert.match(app, /onThemeChange=\{chooseTheme\}/u, "an explicit theme, or following the device, is stored");
   assert.match(app, /className="button primary icon-action connect-number-action"[\s\S]*aria-label=\{t\("tenant\.connections\.connect"\)\}/u);
   assertDictionaryCopy(messages, "tenant.connections.connect", "Connect a number");
   assert.match(app, /const isDuplicateIdentityRejection/u);
@@ -769,7 +767,7 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   assert.match(await read("app/groups/GroupSetup.tsx"), /<RecordPage\s+close=\{requestClose\}/u);
   assert.match(await read("app/RecordPage.module.css"), /\.frame[^{]*\[open\] \{[^}]*padding-inline-start: var\(--record-start\);[^}]*background: transparent;/u, "a record page leaves the menu in view");
   assert.match(css, /\.modal-backdrop::backdrop\{[^}]*background:var\(--overlay\)/u);
-  assert.match(tokens, /--wx-color-overlay: rgb\(0 0 0 \/ 60%\)/u);
+  assert.match(tokens, /--wx-color-overlay: light-dark\(rgb\(24 24 27 \/ 32%\), rgb\(0 0 0 \/ 60%\)\)/u);
   assert.match(css, /\.theme-dark \.modal\{border-color:var\(--border-strong\)\}/u);
   assert.match(css, /\.modal\{[^}]*box-shadow:var\(--shadow\)/u);
   assert.match(css, /@media\(forced-colors:active\)\{\.modal\{border-color:CanvasText;box-shadow:none\}/u);
