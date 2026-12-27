@@ -86,13 +86,7 @@ const coverageFixtures = {
 };
 
 test("UI coverage resolves named Playwright spec lists with locale and role spreads", () => {
-  const source = {
-    ...coverageFixtures,
-    "app/page.tsx": "",
-    "app/english/page.tsx": "",
-    "app/arabic/page.tsx": "",
-    "app/platform/page.tsx": "",
-    "playwright.application.config.ts": `
+  const config = (phone) => `
       import { publicSpec as tenantPublicSpec } from "./tests/e2e/spec-names.mjs";
       const tenantRoles = ["tenant_owner", "agent"] as const;
       const language = process.env.WASALX_E2E_LOCALE ?? "en";
@@ -107,9 +101,19 @@ test("UI coverage resolves named Playwright spec lists with locale and role spre
       const desktopUse = { viewport: { width: 1440 } };
       export default defineConfig({
         testMatch: platformUrl ? operatorSpecs : tenantSpecs,
-        projects: [{ name: "desktop", use: desktopUse }],
+        projects: [
+          { name: "desktop", use: desktopUse },
+          ${phone ? '{ name: "mobile-390", use: { viewport: { width: 390 } } },' : ""}
+        ],
       });
-    `,
+    `;
+  const source = {
+    ...coverageFixtures,
+    "app/page.tsx": "",
+    "app/english/page.tsx": "",
+    "app/arabic/page.tsx": "",
+    "app/platform/page.tsx": "",
+    "playwright.application.config.ts": config(true),
     "tests/e2e/spec-names.mjs":
       'export const publicSpec = "public-site.spec.ts";',
     "tests/e2e/public-site.spec.ts":
@@ -121,10 +125,19 @@ test("UI coverage resolves named Playwright spec lists with locale and role spre
     "tests/e2e/operator.spec.ts":
       'test("platform", async ({ page }) => await page.goto("/platform"));',
   };
-  const { rows } = uiCoverage({
-    files: Object.keys(source),
-    read: (file) => source[file],
-  });
+  const inventory = () =>
+    uiCoverage({
+      files: Object.keys(source),
+      read: (file) => source[file],
+    });
+  const { rows } = inventory();
+  const ownerPhone = (profiles) =>
+    profiles.find(
+      ({ role, viewport }) => role === "tenant_owner" && viewport === "phone",
+    ).covered;
+  assert.deepEqual(ownerPhone(rows), ["/", "/arabic", "/english"]);
+  source["playwright.application.config.ts"] = config(false);
+  assert.deepEqual(ownerPhone(inventory().rows), []);
   assert.deepEqual(
     rows
       .filter(({ viewport }) => viewport === "desktop")
@@ -1179,4 +1192,30 @@ test("hidden name contributions and unmodeled role options prevent credit", asyn
       assert.deepEqual(result.names, names);
     });
   }
+});
+
+test("UI coverage attributes mailbox journeys to configured viewports", () => {
+  const source = {
+    ...coverageFixtures,
+    "app/app/page.tsx": "",
+    "playwright.application.config.ts": `export default defineConfig({
+      testMatch: ["tenant-mailboxes.spec.ts"],
+      projects: [
+        { name: "desktop", use: { viewport: { width: 1440 } } },
+        { name: "mobile-390", use: { viewport: { width: 390 } } },
+      ],
+    });`,
+    "tests/e2e/tenant-mailboxes.spec.ts": `
+      for (const theme of ["light", "dark"]) {
+        test(\`mailbox in \${theme}\`, async ({ page }) => {
+          await page.goto("/app?view=settings&tab=mailboxes");
+        });
+      }
+    `,
+  };
+  const rows = uiCoverage({ files: Object.keys(source), read: (file) => source[file] }).rows;
+  assert.deepEqual(rows.map(({ viewport, covered }) => [viewport, covered]), [
+    ["desktop", ["/app"]],
+    ["phone", ["/app"]],
+  ]);
 });
