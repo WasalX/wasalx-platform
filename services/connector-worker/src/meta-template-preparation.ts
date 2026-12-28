@@ -58,7 +58,7 @@ export async function prepareMetaTemplates(job: ConnectionOperationJob, lease: s
     || initial.source.providerId === initial.target.providerId
     || !initial.source.observedOwnerBusinessId || initial.source.observedOwnerBusinessId !== initial.target.observedOwnerBusinessId) throw hold();
   const tokens = await Promise.all([initial.source, initial.target].map(async account => {
-    const secret = await secrets.resolve(account.secretReference, { kind: 'meta-connection', tenantId: job.tenantId, connectionId: account.connectionId });
+    const secret = await secrets.resolve(account.secretReference, { kind: 'meta-connection', tenantId: job.tenantId, connectionId: account.connectionId }, { bypassCache: true });
     const token = secret.accessToken ?? secret.token ?? secret.value;
     if (!token || !assertMetaCredentialProof(account.credentialProof, { appId, accessToken: token })) throw hold();
     return token;

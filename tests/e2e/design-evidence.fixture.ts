@@ -1,5 +1,5 @@
 import { closeAccount, openAccount } from "./shell";
-import { openSettingsSection } from "./tenant-view-ready";
+import { openSettingsSection, tenantWorkspace } from "./tenant-view-ready";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   expect,
@@ -536,7 +536,7 @@ export async function captureTenantDesign(
         // Durations, states and counts use the interface font; mono is only for values an operator copies.
         const counts =
           view === "overview"
-            ? [page.locator("#main-content dl dd > b")]
+            ? [tenantWorkspace(page).locator("dl dd > b")]
             : [
                 ready.cases.locator("time"),
                 page
@@ -668,7 +668,9 @@ export async function captureTenantDesign(
       const screen = view === "overview" ? "shell" : view;
       await capture(
         `tenant-${screen}`,
-        view === "overview" ? page.locator("#main-content h1") : ready[view],
+        view === "overview"
+          ? tenantWorkspace(page).locator("h1")
+          : ready[view],
       );
       if (view === "cases" || view === "groups") {
         await captureTableAtTablet(page, testInfo, {
@@ -749,7 +751,7 @@ export async function captureTenantDesign(
         await capture(
           "tenant-shell-collapsed-rail",
           places,
-          [page.locator("#main-content h1")],
+          [tenantWorkspace(page).locator("h1")],
           "tablet-820",
         );
         await page.setViewportSize(desktopViewport);
@@ -969,7 +971,8 @@ export async function captureTenantDesign(
       }
     }
     await open(page, "audit");
-    await page
+    await tenantWorkspace(page)
+      .locator("#page-actions")
       .getByRole("button", {
         name: messages["tenant.audit.export.open"],
         exact: true,
