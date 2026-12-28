@@ -25,6 +25,7 @@ import { conversationPage } from "./conversation-page";
 import { captureViewport } from "./viewport-capture";
 import { captureTableAtTablet } from "./tablet-table-capture";
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
+import { expectFieldError as sharedFieldError } from "./field-errors";
 
 const now = "2026-11-28T12:00:00.000Z";
 
@@ -1440,16 +1441,8 @@ export function registerTeamActionJourneys(
     });
     const emailError = dialog.locator("#invite-email-error");
     const expiryError = dialog.locator("#invite-expiry-error");
-    const expectFieldError = async (field: Locator, error: Locator, id: string, text: string) => {
-      await expect(error).toHaveText(text);
-      await expect(error).toBeVisible();
-      expect(await error.evaluate((node) => getComputedStyle(node).direction)).toBe(
-        locale === "ar" ? "rtl" : "ltr",
-      );
-      await expect(field).toHaveAttribute("aria-invalid", "true");
-      await expect(field).toHaveAttribute("aria-describedby", id);
-      await expect(field).toHaveAccessibleDescription(text);
-    };
+    const expectFieldError = (field: Locator, id: string, text: string) =>
+      sharedFieldError(locale, dialog, field, id, text);
     for (const [id, key] of [
       ["invite-email-label", "tenant.team.invite.email"],
       ["invite-expiry-label", "tenant.team.invite.expiry"],
@@ -1463,18 +1456,17 @@ export function registerTeamActionJourneys(
     await expect(dialog.locator(".field-error")).toHaveCount(0);
     await expect(send).toBeEnabled();
     await pressWhenReady(email, "Enter");
-    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailRequired"));
+    await expectFieldError(email, "invite-email-error", t("tenant.team.invite.fieldErrors.emailRequired"));
     await expect(email).toBeFocused();
 
     await email.fill("not-an-email");
     expect(
       await email.evaluate((input) => (input as HTMLInputElement).validity.typeMismatch),
     ).toBe(true);
-    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await expectFieldError(email, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
     await expiry.fill("31");
     await expectFieldError(
       expiry,
-      expiryError,
       "invite-expiry-error",
       t("tenant.team.invite.fieldErrors.expiryRange")
         .replace("{min}", formatNumber(1, locale))
@@ -1482,13 +1474,12 @@ export function registerTeamActionJourneys(
     );
     // #1510 review: the form rejects what the server rejects, before any request.
     await email.fill("name@support_team.example");
-    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await expectFieldError(email, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
     await email.fill(rejectedEmail);
-    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await expectFieldError(email, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
     await expiry.fill("1.5");
     await expectFieldError(
       expiry,
-      expiryError,
       "invite-expiry-error",
       t("tenant.team.invite.fieldErrors.expiryRange")
         .replace("{min}", formatNumber(1, locale))
@@ -1500,7 +1491,7 @@ export function registerTeamActionJourneys(
     for (const typed of locale === "ar" ? ["قائد\tالدعم", "قائد\u0007الدعم"] : ["Support\tlead", "Support\u0007lead"]) {
       await displayName.fill(typed);
       await expect(displayName).toHaveValue(typed);
-      await expectFieldError(displayName, nameError, "invite-name-error", t("tenant.team.invite.fieldErrors.nameControl"));
+      await expectFieldError(displayName, "invite-name-error", t("tenant.team.invite.fieldErrors.nameControl"));
     }
     await expiry.focus();
     await send.click();

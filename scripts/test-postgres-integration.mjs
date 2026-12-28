@@ -82,6 +82,7 @@ import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
+import { verifyDueWorkDiscovery } from "../tests/due-work-discovery-postgres.mjs";
 import { verifyInboundClaimOrder } from "../tests/inbound-claim-order-postgres.mjs";
 import { verifyPrivacyTargetLookup } from "../tests/privacy-target-lookup-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
@@ -102,6 +103,7 @@ import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postg
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
 import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
+import { verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
@@ -6341,6 +6343,9 @@ if (shouldRun("workspaceClosure")) {
     ["inboundClaimOrder",()=>verifyInboundClaimOrder({adminUrl,workerConfig:connectorWorkerConfig})],
     ["privacyTargetLookup",()=>verifyPrivacyTargetLookup({adminUrl})],
     ["tenantDiscovery", () => verifyTenantDiscovery({ adminUrl, appUrl })],
+    ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
+    // After the scenarios above: it empties the shared work queues first.
+    ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl })],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){

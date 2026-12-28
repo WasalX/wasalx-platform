@@ -87,15 +87,18 @@ const ACTOR_GROUP_FILTERS: Readonly<Record<AuditActorGroup, string>> = {
     "AND a.actor_type NOT IN ('USER','PLATFORM_OPERATOR','ZAMMAD_USER','ZAMMAD_AGENT')",
 };
 
-// The index holds each organization's actors in order, so this steps from one person to the next
-// instead of reading every event.
+// Steps from one person to the next instead of reading every event. The range on actor_type means the
+// same as ='USER', but leaves actor_type in the sort order, so only the index that groups people apart
+// from automated entries can serve it. With ='USER' the planner can choose the (tenant_id,actor_id)
+// index and read every automated entry on the way to the first person.
 const AUDIT_PEOPLE = `WITH RECURSIVE actors AS (
     (SELECT a.actor_id FROM audit_events a
-      WHERE a.tenant_id=$1 AND a.actor_type='USER' ORDER BY a.actor_id LIMIT 1)
+      WHERE a.tenant_id=$1 AND a.actor_type>='USER' AND a.actor_type<='USER'
+      ORDER BY a.actor_type,a.actor_id LIMIT 1)
     UNION ALL
     SELECT (SELECT a.actor_id FROM audit_events a
-      WHERE a.tenant_id=$1 AND a.actor_type='USER' AND a.actor_id>actors.actor_id
-      ORDER BY a.actor_id LIMIT 1)
+      WHERE a.tenant_id=$1 AND (a.actor_type,a.actor_id)>('USER',actors.actor_id) AND a.actor_type<='USER'
+      ORDER BY a.actor_type,a.actor_id LIMIT 1)
     FROM actors WHERE actors.actor_id IS NOT NULL
   )
   SELECT id,display_name FROM (

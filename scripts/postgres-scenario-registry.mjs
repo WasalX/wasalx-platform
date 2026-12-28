@@ -15,7 +15,7 @@ export const postgresScenarioGroups = [
     "metaLegacyMigration", "metaManagedSoftware", "metaTransitionOperatorReviews",
     "metaPublicTariffAcceptance", "postgresLoadRecovery", "metaCostRetention", "metaCostCustomerHistory",
     "metaLifecycle/worker", "qualificationFixtures", "notifications", "developerAccess", "caseWorkspaceHealth",
-    "tenantDiscovery",
+    "tenantDiscovery", "failingWorkspaces",
   ],
   [ // 88.2 s
     "metaCostStatements", "metaSignup", "metaDeletion", "accessRequests", "metaCostAgedExpiry", "metaCostMoney",
@@ -28,7 +28,8 @@ export const postgresScenarioGroups = [
     "metaTransitionObserverRenewal", "metaCostLookupPrivacy", "metaCostCausalOrders",
     "ticketEventFeedbackInserts",
     "operatorUuidReplay", "metaTransitionExecution", "metaCostActivationInterleaving", "metaLifecycle/consumers",
-    "metaLifecycle/ingress", "deliveryClaimScale", "groupMemberRoutingBulk", "inboundClaimOrder", "privacyTargetLookup",
+    "metaLifecycle/ingress", "deliveryClaimScale", "groupMemberRoutingBulk", "inboundClaimOrder",
+    "dueWorkDiscovery", "privacyTargetLookup",
   ],
 ];
 

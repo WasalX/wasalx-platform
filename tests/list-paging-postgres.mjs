@@ -11,7 +11,7 @@ import { SupportAccessService } from "../services/control-api/dist/support-acces
 import { createMetaTemplatePreparationFixture } from "./meta-template-preparation-fixture-postgres.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { verifyAuditTargetLookup, verifyAuditTargetWrites, verifyStoppedDeliveryAudit } from "./audit-targets-postgres.mjs";
-import { verifyAuditFilters, verifyPlatformAuditLog } from "./audit-log-postgres.mjs";
+import { verifyAuditFilters, verifyPeopleReads, verifyPlatformAuditLog } from "./audit-log-postgres.mjs";
 import { verifyReviewSummary } from "./review-summary-postgres.mjs";
 import { verifyReadPlans } from "./read-plans-postgres.mjs";
 
@@ -45,6 +45,7 @@ export async function verifyListPaging(options) {
       ["audit filters, people and paging", () => verifyAuditFilters(f, database)],
       ["platform operator audit log", () => verifyPlatformAuditLog(f)],
       ["indexed audit, review, delivery and cost reads", () => verifyReadPlans(f)],
+      ["audit people without automated entries", () => verifyPeopleReads(f, database)],
       [
         "support access",
         () =>
