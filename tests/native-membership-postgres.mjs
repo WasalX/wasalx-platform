@@ -1,10 +1,12 @@
 import {pollFor} from './support/poll-for.mjs';
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "pg";
 import { migrate } from "../services/control-api/dist/migrate.js";
 import { NativeMembershipService } from "../services/control-api/dist/native-membership.service.js";
+import { ServiceAuthService } from "../services/control-api/dist/service-auth.service.js";
+import { SignJWT } from "jose";
 import { verifyInvitationTeams } from "./invitation-teams-postgres.mjs";
 import { verifyNativeMembershipPaging } from "./native-membership-paging-postgres.mjs";
 
@@ -145,11 +147,102 @@ export async function verifyNativeMembership(adminUrl) {
     await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1",[reverse.tenantId]);
     await begin(owner,reverse.tenantId,true);
     await assert.rejects(()=>owner.query("SELECT app.enable_native_membership_sync($1)",[reverse.ownerId]),{code:"42501"});await owner.query("ROLLBACK");
+    const serviceAuthSecurity = await verifyServiceAuthSecurity(adminUrl);
     const paging = await verifyNativeMembershipPaging(admin, owner);
     await verifyInvitationTeams(adminUrl);
-    return {invitation_teams:"passed",membership_lifecycle:"passed",enable_concurrency:"passed",immutable_binding:"passed",tenant_isolation:"passed",projection_privileges:"passed",instance_app_admission:"passed",paging};
+    return {invitation_teams:"passed",membership_lifecycle:"passed",enable_concurrency:"passed",immutable_binding:"passed",tenant_isolation:"passed",projection_privileges:"passed",instance_app_admission:"passed",service_auth_security:serviceAuthSecurity,paging};
   } finally {
     await Promise.all(clients.map(async client=>{await client.query("ROLLBACK").catch(()=>{});await client.end();}));
+  }
+}
+
+async function verifyServiceAuthSecurity(adminUrl) {
+  const clients = [0, 1, 2, 3].map(() => new Client({ connectionString: adminUrl }));
+  await Promise.all(clients.map((client) => client.connect()));
+  const [admin, readA, txA, txB] = clients;
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const instanceId = randomUUID();
+  const secret = "service-auth-postgres-secret-at-least-32-bytes";
+  const requestBody = Buffer.from('{"security":"fixture"}');
+  const request = {
+    method: "POST",
+    url: "/internal/v1/zammad/security-fixture",
+    rawBody: requestBody,
+    headers: {},
+  };
+  const requestHash = createHash("sha256").update(requestBody).digest("hex");
+  const scope = "zammad:security-fixture";
+  const scoped = async (client, scopeId, operation) => {
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT set_config('app.tenant_id',$1,true)", [scopeId]);
+      await client.query("SET LOCAL ROLE wasalx_app");
+      const result = await operation(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
+  };
+  const databaseFor = (readClient, transactionClient) => ({
+    rows: async (scopeId, sql, values) => scoped(readClient, scopeId, async (client) => (await client.query(sql, values)).rows),
+    withTenant: async (scopeId, operation) => scoped(transactionClient, scopeId, operation),
+  });
+  const authA = new ServiceAuthService(databaseFor(readA, txA), { resolveSigningSecret: async () => secret });
+  const authB = new ServiceAuthService(databaseFor(txB, txB), { resolveSigningSecret: async () => secret });
+  const token = async (jti, overrides = {}) => new SignJWT({
+    tenant_id: tenantId,
+    instance_id: instanceId,
+    scope,
+    zammad_user_id: "17",
+    zammad_membership_revision: 1,
+    http_method: request.method,
+    http_target: request.url,
+    http_body_sha256: requestHash,
+    ...overrides,
+  })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setIssuer("wasalx-zammad")
+    .setAudience("wasalx-control")
+    .setSubject(instanceId)
+    .setIssuedAt()
+    .setExpirationTime("2m")
+    .setJti(jti)
+    .sign(new TextEncoder().encode(secret));
+  try {
+    await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Service auth security fixture',$2,'ACTIVE')", [tenantId, `service-auth-${tenantId}`]);
+    await admin.query("INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1,$2,$3,'Synthetic service auth member')", [userId, `service-auth-${userId}`, `${userId}@example.invalid`]);
+    await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'agent','ACTIVE')", [tenantId, userId]);
+    await admin.query(`INSERT INTO zammad_instances(id,tenant_id,base_url,version,state,database_reference,search_namespace,storage_prefix,service_secret_reference)
+      VALUES($1,$2,'https://service-auth.invalid','6.5.0','WORKING','fixture://service-auth',$3,$3,$4)`, [instanceId, tenantId, `service-auth-${tenantId}`, `secret://tenants/${tenantId}/zammad/service`]);
+    await admin.query(`INSERT INTO native_membership_projections
+      (tenant_id,user_id,oidc_subject,email,display_name,role,member_state,revision,zammad_instance_id,native_user_id,applied_revision,sync_state)
+      VALUES($1,$2,$3,$4,'Synthetic service auth member','agent','ACTIVE',1,$5,'17',1,'READY')`,
+    [tenantId, userId, `service-auth-${userId}`, `${userId}@example.invalid`, instanceId]);
+
+    const replayToken = `Bearer ${await token(randomUUID())}`;
+    await authA.verify(replayToken, scope, request);
+    await assert.rejects(() => authA.verify(replayToken, scope, request), /Invalid service token/u, "token replay is rejected");
+
+    const concurrentToken = `Bearer ${await token(randomUUID())}`;
+    const concurrent = await Promise.allSettled([
+      authA.verify(concurrentToken, scope, request),
+      authB.verify(concurrentToken, scope, request),
+    ]);
+    assert.equal(concurrent.filter((result) => result.status === "fulfilled").length, 1, "two simultaneous uses admit exactly one token");
+    assert.equal(concurrent.filter((result) => result.status === "rejected").length, 1, "two simultaneous uses reject the replay");
+
+    await admin.query("UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2", [tenantId, userId]);
+    const revokedToken = `Bearer ${await token(randomUUID())}`;
+    await assert.rejects(() => authA.verify(revokedToken, scope, request), /Invalid service token/u, "revoked membership is rejected");
+
+    const wrongTenant = `Bearer ${await token(randomUUID(), { tenant_id: randomUUID() })}`;
+    await assert.rejects(() => authA.verify(wrongTenant, scope, request), /Invalid service token/u, "wrong tenant is rejected");
+    return ["token replay", "two simultaneous uses of one token", "revoked membership", "wrong tenant"];
+  } finally {
+    await Promise.all(clients.map(async (client) => { await client.query("ROLLBACK").catch(() => {}); await client.end(); }));
   }
 }
 
