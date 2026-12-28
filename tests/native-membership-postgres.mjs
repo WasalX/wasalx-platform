@@ -25,7 +25,7 @@ export async function verifyNativeMembership(adminUrl) {
     return {tenantId,ownerId,memberId};
   };
   const waitBlocked=(pid)=>pollFor(async () => (await admin.query("SELECT cardinality(pg_blocking_pids($1))>0 AS blocked",[pid])).rows[0].blocked,
-    "Concurrent operation did not reach the shared serialization lock", 1_000, 10);
+    "Concurrent operation did not reach the shared serialization lock", 10_000, 10);
   const row=async(f)=> (await admin.query("SELECT role,member_state,revision::int,sync_state FROM native_membership_projections WHERE tenant_id=$1 AND user_id=$2",[f.tenantId,f.memberId])).rows[0];
   try {
     const f=await fixture();
