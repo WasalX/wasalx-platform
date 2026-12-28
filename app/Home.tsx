@@ -1,8 +1,16 @@
 "use client";
 
-import { Fragment, useId, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon, type IconName } from "./MarketingIcon";
+import { prefetchTenantView } from "./view-prefetch";
 import {
   Avatar,
   Card,
@@ -55,21 +63,42 @@ type HomeProps = {
   availability?: WorkspaceExecutor;
 };
 
-export function HomeOverview({
-  execute,
-  ...props
-}: HomeProps & {
+type HomeOverviewProps = HomeProps & {
   /** Reads live numbers. Leave out where the workspace has none, such as the private demo. */
   execute?: WorkspaceExecutor;
-}) {
+};
+
+function areHomeOverviewPropsEqual(
+  prev: HomeOverviewProps,
+  next: HomeOverviewProps,
+) {
+  // `onConnect` is passed inline as `canConfigure ? () => setConnectionModal(true) : undefined`
+  // from WasalXApp; comparing presence avoids re-rendering HomeOverview on unrelated shell ticks.
+  return (
+    Object.is(prev.execute, next.execute) &&
+    Object.is(prev.data, next.data) &&
+    Object.is(prev.navigate, next.navigate) &&
+    Boolean(prev.onConnect) === Boolean(next.onConnect) &&
+    prev.canConfigure === next.canConfigure &&
+    prev.canReadCases === next.canReadCases &&
+    prev.canReadReview === next.canReadReview &&
+    prev.canManageTeam === next.canManageTeam &&
+    Object.is(prev.availability, next.availability)
+  );
+}
+
+export const HomeOverview = memo(function HomeOverview({
+  execute,
+  ...props
+}: HomeOverviewProps) {
   const { reload, ...numbers } = useHomeNumbers(
     props.canReadCases ? execute : undefined,
     props.canReadCases && props.canReadReview,
   );
   return <HomeScreen {...props} numbers={numbers} onReload={reload} />;
-}
+}, areHomeOverviewPropsEqual);
 
-export function HomeScreen({
+export const HomeScreen = memo(function HomeScreen({
   availability,
   canConfigure,
   canManageTeam,
@@ -82,13 +111,16 @@ export function HomeScreen({
   onReload,
 }: HomeProps & { numbers: HomeNumbers; onReload: () => void }) {
   const { t, locale } = useI18n();
-  const items = attentionItems(data, {
-    canConfigure,
-    canManageTeam,
-    canReadReview,
-    locale,
-    t,
-  });
+  const items = useMemo(() => {
+    const items = attentionItems(data, {
+      canConfigure,
+      canManageTeam,
+      canReadReview,
+      locale,
+      t,
+    });
+    return items;
+  }, [canConfigure, canManageTeam, canReadReview, data, locale, t]);
   const noNumbers = data.connections.length === 0;
   // People who answer but do not oversee others see their next conversations instead of the teams.
   const agent = canReadCases && !canReadReview;
@@ -188,7 +220,13 @@ export function HomeScreen({
       {agent && waiting ? (
         <Conversations
           action={
-            <Button onClick={() => navigate("inbox")} variant="primary">
+            <Button
+              onClick={() => navigate("inbox")}
+              onFocus={() => prefetchTenantView("inbox")}
+              onMouseEnter={() => prefetchTenantView("inbox")}
+              onTouchStart={() => prefetchTenantView("inbox")}
+              variant="primary"
+            >
               {t("home.openInbox")}
             </Button>
           }
@@ -225,7 +263,7 @@ export function HomeScreen({
       ) : null}
     </div>
   );
-}
+});
 
 /** All is well only while the help desk was checked recently. */
 function Clear({
@@ -469,6 +507,24 @@ function Needs({
               <Button
                 aria-describedby={`${id}-${item.id}`}
                 onClick={() => navigate(item.action!.view, item.action!.target)}
+                onFocus={() =>
+                  prefetchTenantView(
+                    item.action!.view,
+                    item.action!.target?.tab,
+                  )
+                }
+                onMouseEnter={() =>
+                  prefetchTenantView(
+                    item.action!.view,
+                    item.action!.target?.tab,
+                  )
+                }
+                onTouchStart={() =>
+                  prefetchTenantView(
+                    item.action!.view,
+                    item.action!.target?.tab,
+                  )
+                }
                 variant={index === 0 ? "primary" : "secondary"}
               >
                 <span className={styles.wideAction}>{item.action.label}</span>
@@ -755,7 +811,13 @@ function Setup({
       title: t("home.setup.choose"),
       detail: t("home.setup.chooseDetail"),
       action: number ? (
-        <Button onClick={() => navigate("groups")} variant="primary">
+        <Button
+          onClick={() => navigate("groups")}
+          onFocus={() => prefetchTenantView("groups")}
+          onMouseEnter={() => prefetchTenantView("groups")}
+          onTouchStart={() => prefetchTenantView("groups")}
+          variant="primary"
+        >
           {t("home.setup.chooseAction")}
         </Button>
       ) : null,
@@ -865,7 +927,12 @@ function AuditPreview({
       <div className={styles.cardHead}>
         <SectionHead
           action={
-            <Button onClick={() => navigate("audit")}>
+            <Button
+              onClick={() => navigate("audit")}
+              onFocus={() => prefetchTenantView("audit")}
+              onMouseEnter={() => prefetchTenantView("audit")}
+              onTouchStart={() => prefetchTenantView("audit")}
+            >
               {t("home.audit.open")}
             </Button>
           }
