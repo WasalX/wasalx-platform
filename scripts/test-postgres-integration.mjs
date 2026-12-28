@@ -4,6 +4,7 @@ import {verifyCompanySignIn} from "../tests/company-sign-in-postgres.mjs";
 import { verifyProductReleases } from "../tests/product-releases-postgres.mjs";
 import {verifyOwnAccount} from "../tests/own-account-postgres.mjs";
 import {verifyGroupDetails} from "../tests/group-details-postgres.mjs";
+import { verifyGroupChatReads } from "../tests/group-chat-reads-postgres.mjs";
 import {verifyGroupNotes} from "../tests/group-notes-postgres.mjs";
 import {verifyCurrentOperatorLocks} from "../tests/current-operator-locks-postgres.mjs";
 import {verifyMetaNumberRelease} from "../tests/meta-number-release-postgres.mjs";
@@ -6315,6 +6316,7 @@ if (shouldRun("workspaceClosure")) {
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
     ["deliveryClaimScale",()=>verifyDeliveryClaimScale({adminUrl,workerConfig:connectorWorkerConfig})],
+    ["groupChatReads",()=>verifyGroupChatReads({adminUrl,appUrl})],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
