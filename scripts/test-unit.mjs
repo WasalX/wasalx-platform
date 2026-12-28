@@ -245,6 +245,7 @@ export const unitFiles = [
   "tests/public-copy-contract.test.mjs",
   "tests/bot-action.test.ts",
   "tests/bot-flow.test.ts",
+  "tests/core-hotpaths-throughput.test.mjs",
   "tests/ticket-event-flow.test.ts",
   "tests/ticket-event-hooks.test.mjs",
   "tests/workflow-graph.test.ts",
