@@ -26,6 +26,10 @@ test("release capture check scrolls and verifies the subject before screenshot",
       steps.push(`viewport:${name}`);
       return { x: 0, y: 0, width: 100, height: 100 };
     },
+    evaluate: async () => {
+      steps.push(`evaluate:${name}`);
+      return { x: 0, y: 0, width: 100, height: 100 };
+    },
     scrollIntoViewIfNeeded: async () => steps.push(`scroll:${name}`),
   });
   const subject = locator("subject");
@@ -36,7 +40,7 @@ test("release capture check scrolls and verifies the subject before screenshot",
     "visible:subject",
     "scroll:subject",
     "viewport:subject",
-    "viewport:detail",
+    "evaluate:detail",
     "screenshot",
   ]);
   await assert.rejects(
@@ -70,7 +74,7 @@ test("staged release capture helper imports without Playwright dependencies", as
       staged,
     );
     const stagedModule = await import(
-      `${pathToFileURL(staged).href}?staged=${Date.now()}`,
+      `${pathToFileURL(staged).href}?staged=${Date.now()}`
     );
     assert.equal(typeof stagedModule.captureViewport, "function");
   } finally {

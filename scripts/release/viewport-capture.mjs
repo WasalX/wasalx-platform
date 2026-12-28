@@ -6,8 +6,7 @@ async function assertVisible(locator, label) {
   assert.equal(await locator.isVisible(), true, `${label} must be visible`);
 }
 
-async function assertInViewport(page, locator, label) {
-  const box = await locator.boundingBox();
+function assertInViewport(page, box, label) {
   const viewport = page.viewportSize();
   assert(box, `${label} must have a bounding box`);
   assert(viewport, "captureViewport requires a page viewport");
@@ -30,11 +29,13 @@ export async function captureViewport(page, subject, details = []) {
     );
   await assertVisible(subject, "capture subject");
   await subject.scrollIntoViewIfNeeded();
-  for (const [index, target] of targets.entries())
-    await assertInViewport(
-      page,
-      target,
-      index ? `capture detail ${index}` : "capture subject",
-    );
+  assertInViewport(page, await subject.boundingBox(), "capture subject");
+  for (const [index, target] of details.entries()) {
+    const box = await target.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+    assertInViewport(page, box, `capture detail ${index + 1}`);
+  }
   return page.screenshot();
 }
