@@ -181,7 +181,7 @@ test("discovery never follows bearer-bearing provider pagination URLs", async ()
 test("registration PIN remains purpose-owned and never leaks through token-only resolution", async () => {
   const previousUrl=process.env.SECRET_SIDECAR_URL,previousToken=process.env.SECRET_SIDECAR_TOKEN;
   process.env.SECRET_SIDECAR_URL='https://sidecar.example.invalid';process.env.SECRET_SIDECAR_TOKEN='synthetic-sidecar';
-  const service=new MetaCredentialService();const worker=new SidecarSecretResolver('https://sidecar.example.invalid','synthetic-sidecar');
+  const service=new MetaCredentialService();const worker=new SidecarSecretResolver('https://sidecar.example.invalid','synthetic-sidecar',false,[],{ttlMs:0});
   const owner={tenantId:'tenant-a',connectionId:'connection-a'},reference='secret://tenant-a/connections/connection-a/meta';
   try {
     await withFetch(async()=>Response.json({accessToken:token,registrationPin:'234567'}),async()=>{

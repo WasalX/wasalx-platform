@@ -18,7 +18,7 @@ const context=()=>({accountId:'10000000-0000-4000-8000-000000000004',messagingAc
  graphVersion:'v24.0',currency:'USD',evidenceMode:'SIMULATED'});
 const known={checkpointId:'10000000-0000-4000-8000-000000000006',outcome:'SUCCEEDED',
  result:{allocationConfigId:'840000000006',messagingAccountId:'840000000002'}};
-const secrets={resolve:async(_reference,owner)=>({accessToken:owner.kind==='meta-connection'?accountToken:financialToken})};
+const secrets={resolve:async(_reference,owner,options)=>{assert.deepEqual(options,{bypassCache:true});return{accessToken:owner.kind==='meta-connection'?accountToken:financialToken};}};
 const forbidden=async()=>{throw new Error('An original checkpoint must not obtain a new provider-effect slot');};
 const store=(ctx,checkpoint)=>({managedFundingContext:async()=>ctx,managedFundingCheckpoint:async()=>checkpoint,
  resolveFinancialExecution:forbidden,reserveManagedFunding:forbidden,recordFinancialResponse:forbidden,recordAllocationReadback:async()=>true});
@@ -27,7 +27,7 @@ test('managed funding credential replacement is known not attempted before any H
  const ctx=context(),original=globalThis.fetch;let calls=0;
  globalThis.fetch=async()=>{calls++;throw new Error('Unexpected request');};
  try{await assert.rejects(()=>executeMetaManagedFunding(job,'lease',appId,store(ctx,known),
-  {resolve:async(_reference,owner)=>({accessToken:owner.kind==='meta-connection'?accountToken:'synthetic-replaced-financial-token'})}),
+  {resolve:async(_reference,owner,options)=>{assert.deepEqual(options,{bypassCache:true});return{accessToken:owner.kind==='meta-connection'?accountToken:'synthetic-replaced-financial-token'};}}),
   error=>error.code==='META_CREDIT_NOT_ATTEMPTED'&&error.outcomeKnown===true);assert.equal(calls,0);}
  finally{globalThis.fetch=original;}
 });
