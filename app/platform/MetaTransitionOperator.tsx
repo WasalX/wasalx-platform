@@ -123,7 +123,9 @@ function ReviewSession({ planId, base, parentLoading, beginWrite, endWrite, auth
   const storageKey = operatorReviewStorageKey(props.recoveryScope, props.tenantId, planId);
   const [view, setView] = useState<MetaTransitionOperatorReview | null>(null), [loading, setLoading] = useState(true);
   const [recoverable, setRecoverable] = useState(false);
-  const [saving, setSaving] = useState(false), [held, setHeld] = useState(false), [storageFailed, setStorageFailed] = useState(false);
+  const [savingMode, setSavingMode] = useState<"submit" | "resolve" | null>(null), [held, setHeld] = useState(false), [storageFailed, setStorageFailed] = useState(false);
+  const [formReset, setFormReset] = useState(0);
+  const saving = savingMode !== null;
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
   const intent = useRef<OperatorReviewIntent | null>(null), writing = useRef(false), loadFence = useRef(createLatestRequestFence());
   const statusRef = useRef<HTMLParagraphElement>(null), refreshReviewRef = useRef<HTMLButtonElement>(null);
@@ -135,7 +137,7 @@ function ReviewSession({ planId, base, parentLoading, beginWrite, endWrite, auth
   }, [saving, held, notice, error]);
   function settle(value: unknown) {
     if (!intent.current || !operatorReviewSettled(intent.current, value)) return false;
-    try { window.sessionStorage.removeItem(storageKey); intent.current = null; setRecoverable(false); setHeld(false); setNotice(value.state); return true; }
+    try { window.sessionStorage.removeItem(storageKey); intent.current = null; setRecoverable(false); setHeld(false); setNotice(value.state); setFormReset(count => count + 1); return true; }
     catch { setStorageFailed(true); return false; }
   }
   async function read(signal?: AbortSignal) {
@@ -175,7 +177,7 @@ function ReviewSession({ planId, base, parentLoading, beginWrite, endWrite, auth
     if (!beginWrite()) return;
     focusAfterWrite.current = true;
     writing.current = true; const version = loadFence.current.begin(), isCurrent = () => loadFence.current.isCurrent(version);
-    setSaving(true); setError(null); setNotice(null);
+    setSavingMode(resolve ? "resolve" : "submit"); setError(null); setNotice(null);
     try {
       if (!resolve) {
         saved = { scope: props.recoveryScope, tenantId: props.tenantId, planId, key: crypto.randomUUID(), action, request: body };
@@ -187,24 +189,24 @@ function ReviewSession({ planId, base, parentLoading, beginWrite, endWrite, auth
       const result = await props.request<unknown>(`${base}/${saved.action.toLowerCase()}${resolve ? "/resolve" : ""}`, { method: "POST", body: { ...saved.request }, idempotencyKey: saved.key, signal: deadline() });
       if (isCurrent() && !settle(result)) setError("uncertain");
     } catch (failure) { if (isCurrent()) { setError(status(failure) === 401 || status(failure) === 403 ? "authority" : "uncertain"); if (status(failure) === 401 || status(failure) === 403) { setView(null); authorityLost(); } } }
-    finally { writing.current = false; endWrite(); if (isCurrent()) setSaving(false); }
+    finally { writing.current = false; endWrite(); if (isCurrent()) setSavingMode(null); }
     // Authenticated read only; a POST is never automatically repeated or resolved.
     if (isCurrent()) await read();
   }
   return <section className={styles.detailSection}>
     {loading ? <p role="status">{t(`${prefix}loading`)}</p> : null}{error ? <p ref={statusRef} tabIndex={-1} role="alert">{t(`${prefix}${error}`)}</p> : null}
     {notice ? <p ref={error ? undefined : statusRef} tabIndex={-1} role="status">{t(`${prefix}result.${notice}`)}</p> : null}
-    {held ? <p ref={error || notice ? undefined : statusRef} tabIndex={-1} role="status">{t(`${prefix}held`)}</p> : null}{storageFailed ? <p role="alert">{t(`${prefix}storage`)}</p> : null}
+    {held && savingMode !== "submit" ? <p ref={error || notice ? undefined : statusRef} tabIndex={-1} role="status">{t(`${prefix}held`)}</p> : null}{storageFailed ? <p role="alert">{t(`${prefix}storage`)}</p> : null}
     {view ? <>
       <header className={tools.planHead}><h3><bdi>{view.name}</bdi></h3><Tag>{t(`${prefix}phase.${view.phase}`)}</Tag></header>
       {view.reasons.length ? <ul className={tools.reasons}>{view.reasons.map(reason => <li key={reason}>{t(`${prefix}reason.${reason}`)}</li>)}</ul> : null}
       <dl className={tools.facts}><div><dt>{t(`${prefix}mode`)}</dt><dd>{t(`${prefix}mode.${view.requestedMode}`)}</dd></div><div><dt>{t(`${prefix}currencies`)}</dt><dd><bdi>{view.sourceCurrency ?? t(`${prefix}unknown`)}</bdi> <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span> <bdi>{view.targetCurrency}</bdi></dd></div><div><dt>{t(`${prefix}connections`)} ({formatNumber(view.connectionCount, locale)})</dt><dd>{view.connectionNames.map((name, i) => <bdi key={i}>{name}</bdi>)}</dd></div></dl>
       <ol className={`${styles.steps} ${tools.steps}`}>{Object.entries(view.proof).map(([name, value]) => <li key={name} data-progress={doneProof.has(value) ? "done" : "waiting"}><i aria-hidden="true" /><span>{t(`${prefix}proof.${name}`)}</span><small>{t(`${prefix}proofState.${value}`)}</small></li>)}
         {view.checkpoints.map(item => <li key={item.stage} data-progress={item.outcome === "SUCCEEDED" ? "done" : item.outcome === "REJECTED" ? "failed" : "current"}><i aria-hidden="true" /><span>{t(`${prefix}stage.${item.stage}`)}</span><small>{t(`${prefix}outcome.${item.outcome}`)}</small></li>)}</ol>
-      {!held && !storageFailed ? <ReviewForm key={`${view.revision}:${view.reviewSha256}`} view={view} busy={saving || loading || parentLoading} saving={saving} submit={submit} /> : null}
+      {(!held || savingMode === "submit") && !storageFailed ? <ReviewForm key={`${view.revision}:${view.reviewSha256}:${formReset}`} view={view} busy={saving || loading || parentLoading} saving={saving} submit={submit} /> : null}
     </> : null}
     <div className={styles.transitionActions}><button ref={refreshReviewRef} type="button" className={styles.secondaryButton} disabled={(saving || parentLoading) && !loading} {...busyButton(loading)} onClick={() => { setLoading(true); void read(); }}>{t(`${prefix}refresh`)}</button>
-      {held && recoverable && view && !storageFailed ? <button type="button" className={styles.secondaryButton} disabled={(loading || parentLoading) && !saving} {...busyButton(saving)} onClick={() => { const saved = intent.current; if (saved) void submit(saved.action, saved.request, true); }}>{t(`${prefix}resolve`)}</button> : null}
+      {held && savingMode !== "submit" && recoverable && view && !storageFailed ? <button type="button" className={styles.secondaryButton} disabled={(loading || parentLoading) && !saving} {...busyButton(saving)} onClick={() => { const saved = intent.current; if (saved) void submit(saved.action, saved.request, true); }}>{t(`${prefix}resolve`)}</button> : null}
     </div>
   </section>;
 }
