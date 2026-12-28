@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -243,4 +244,27 @@ test("identity fixture setup fails during execution while Playwright can list ca
   }
   const result = await runFailures(cwd, checks, identityEnv);
   assertSetupFailures(result, checks);
+});
+
+test("identity capture manifest stages all 32 real relative files", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "identity-capture-archive-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const paths = ["en", "ar"].flatMap(identityCapturePaths);
+  await mkdir(join(cwd, "output/playwright/journey-captures"), { recursive: true });
+  for (const path of paths) await writeFile(join(cwd, path), "synthetic capture");
+  await writeFile(join(cwd, "identity-captures.txt"), paths.join("\n") + "\n");
+  const output = join(cwd, "github-output");
+  const script = fileURLToPath(new URL("../scripts/ci-browser-evidence.py", import.meta.url));
+  const stdout = execFileSync(process.platform === "win32" ? "python" : "python3",
+    ["-I", "-B", script, "stage", "identity-captures.txt", "--require"], {
+      cwd,
+      env: { ...process.env, CAPTURE_NAME: "keycloak-identity-captures", GITHUB_OUTPUT: output, RUNNER_TEMP: cwd },
+      encoding: "utf8", windowsHide: true,
+    });
+  assert.match(stdout, /Verified and staged 32 browser captures\./u);
+  const archive = (await readFile(output, "utf8")).trim().replace(/^archive=/u, "");
+  assert.match(archive, /keycloak-identity-captures\.zip$/u);
+  execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c",
+    "import json, sys\nfrom zipfile import ZipFile\nwith ZipFile(sys.argv[1]) as bundle: assert sorted(bundle.namelist()) == sorted(json.loads(sys.argv[2]))",
+    archive, JSON.stringify(paths.map(path => path.split("/").at(-1)))], { windowsHide: true });
 });
