@@ -1,9 +1,18 @@
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
+const readyShell = '[data-application-ready="true"]';
+
+/**
+ * The live workspace. While a page loads, React can keep the server's copy of it in a
+ * hidden element under `body`, so an id names one element only inside this shell (#1482).
+ */
+export function tenantWorkspace(page: Page) {
+  return page.locator(readyShell).locator("#main-content");
+}
+
 export async function waitForTenantView(page: Page, view: string) {
-  const shell = page.locator('[data-application-ready="true"]');
-  await expect(shell).toBeVisible();
-  const workspace = shell.locator("#main-content");
+  await expect(page.locator(readyShell)).toBeVisible();
+  const workspace = tenantWorkspace(page);
   await expect(workspace).toHaveAttribute("data-workspace-view-ready", view);
   return workspace;
 }

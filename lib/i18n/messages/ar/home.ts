@@ -20,6 +20,8 @@ export const arabicHomeMessages = {
   "home.seeAll": "عرض الكل ({count})",
   "home.seeLess": "عرض أقل",
   "home.needsNothing": "لا شيء يحتاج إليك",
+  "home.helpDeskNotChecked": "لم يُفحص نظام الدعم مؤخرًا",
+  "home.helpDeskNotCheckedSince": "لم يُفحص نظام الدعم مؤخرًا · {time}",
   "home.teams": "الفرق الآن",
   "home.teamOpen": "{count} مفتوحة",
   "home.teamWaiting": "{count} بالانتظار، {time}",

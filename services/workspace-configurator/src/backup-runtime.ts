@@ -24,7 +24,10 @@ export async function createVerifiedBackup(
 ) {
   const now = dependencies.now ?? (() => new Date());
   const uuid = dependencies.uuid ?? randomUUID;
-  const store = dependencies.store ?? new S3BackupStore(config.storage, config.backupTimeoutMs);
+  const store = dependencies.store ?? new S3BackupStore(config.storage, {
+    requestTimeoutMs: config.requestTimeoutMs,
+    backupTimeoutMs: config.backupTimeoutMs,
+  });
   const run = dependencies.run ?? runCommand;
   await mkdir(config.outputDirectory, { recursive: true, mode: 0o700 });
   await chmod(config.outputDirectory, 0o700);
@@ -38,8 +41,10 @@ export async function createVerifiedBackup(
   const clientEncrypted = config.storage.encryptionMode === "CLIENT_ENVELOPE";
   const objectKey = `${config.storage.prefix}/backups/${artifactName}${clientEncrypted ? ".age" : ""}`;
   try {
-    await store.protectionEvidence();
-    const major = await pgDumpMajor(run, config.requestTimeoutMs);
+    const [, major] = await Promise.all([
+      store.protectionEvidence(),
+      pgDumpMajor(run, config.requestTimeoutMs),
+    ]);
     await dumpDatabase(config, artifactPath, run);
     await chmod(artifactPath, 0o600);
     const artifact = await fileEvidence(artifactPath);

@@ -226,6 +226,7 @@
 .card.flush {
   overflow: hidden;
   padding: 0;
+  contain: layout style;
 }
 
 .row {
@@ -348,6 +349,7 @@ button.rowTitle::after {
   gap: var(--wx-space-3);
   padding: var(--wx-space-12) var(--wx-space-4);
   text-align: center;
+  contain: layout style;
 }
 
 .empty p {
@@ -355,8 +357,93 @@ button.rowTitle::after {
   color: var(--muted);
 }
 
+.infoHint {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.infoTrigger {
+  display: inline-grid;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  transition:
+    background-color var(--wx-duration-fast) var(--wx-ease-enter),
+    color var(--wx-duration-fast) var(--wx-ease-enter);
+}
+
+.infoTrigger:hover,
+.infoTrigger[aria-expanded="true"] {
+  background: var(--wx-hue-violet-soft);
+  color: var(--wx-hue-violet-text);
+}
+
+.infoTrigger svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+}
+
+.infoPopover {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: calc(100% + var(--wx-space-1));
+  inline-size: max-content;
+  max-inline-size: min(18rem, calc(100vw - 2 * var(--wx-space-4)));
+  border: 1px solid var(--border-strong);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  color: var(--text);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-regular);
+  line-height: var(--wx-line-height-default);
+  text-align: start;
+  overflow-wrap: anywhere;
+  box-shadow: var(--wx-shadow-dialog);
+}
+
+/* Hover bridge keeps pointer transitions from trigger to popover unbroken (WCAG 1.4.13). */
+.infoPopover::before {
+  content: "";
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline: 0;
+  block-size: var(--wx-space-2);
+}
+
+.infoPopover[hidden] {
+  display: none;
+}
+
+.infoStart {
+  inset-inline-start: 0;
+}
+
+.infoEnd {
+  inset-inline-end: 0;
+}
+
+@media (any-pointer: coarse) {
+  .infoTrigger {
+    inline-size: var(--wx-control-height-touch);
+    block-size: var(--wx-control-height-touch);
+  }
+}
+
 @media (width <= 760px) {
-  .iconButton {
+  .iconButton,
+  .infoTrigger {
     inline-size: var(--wx-control-height-touch);
     block-size: var(--wx-control-height-touch);
   }
@@ -369,8 +456,20 @@ button.rowTitle::after {
 @media (forced-colors: active) {
   .tag,
   .avatar,
-  .tile {
+  .tile,
+  .infoPopover {
     border: 1px solid CanvasText;
+  }
+
+  .infoTrigger[aria-expanded="true"] {
+    forced-color-adjust: none;
+    border: 1px solid Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .infoPopover {
+    box-shadow: none;
   }
 
   .tag svg,

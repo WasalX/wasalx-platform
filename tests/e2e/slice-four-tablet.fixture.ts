@@ -5,6 +5,7 @@ import { formatNumber } from "../../lib/i18n/format";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { tenantWorkspace } from "./tenant-view-ready";
 
 const tablet = { tag: ["@tablet", "@tablet-only"] };
 const ready = '[data-application-ready="true"]';
@@ -505,7 +506,7 @@ export function registerSliceFourTabletJourneys(
 
         await open(page, "automation");
         await expectTablet(page);
-        const flows = page.locator("#bot-panel-flows");
+        const flows = tenantWorkspace(page).locator("#bot-panel-flows");
         await expect(
           flows.getByText(t("bot.flows.emptyTitle"), { exact: true }),
         ).toBeVisible();

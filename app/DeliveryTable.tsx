@@ -1,14 +1,21 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import {
   operatorFailureMessage,
   operatorLocalFailure,
 } from "../lib/operator-ui.ts";
+import { isAbortError } from "../lib/bot-conversations";
 import { useI18n } from "./I18nProvider";
 import { MessageStatus, messageStatusView } from "./MessageStatus";
 import { IconButton } from "./design-system/kit";
 import deliveryStyles from "./Deliveries.module.css";
+import {
+  createAbortableRequestFence,
+  spacerCellStyle,
+  spacerRowStyle,
+  useTableWindow,
+} from "./table-window";
 import {
   type RecordRow,
   RelativeTime,
@@ -97,9 +104,27 @@ export function DeliveryTable({
     Record<string, { body: string; expiresAt: number }>
   >({});
   const revealTimers = useRef(new Map<string, number>());
-  const visibleRowIds = useRef(new Set(rows.map((row) => String(row.id))));
+  const revealFence = useRef(createAbortableRequestFence());
+  const visibleRowIds = useRef(new Set<string>());
   const [revealing, setRevealing] = useState(false);
   const [revealError, setRevealError] = useState<string | null>(null);
+  const {
+    bindContainer,
+    startIndex,
+    endIndex,
+    topHeight,
+    bottomHeight,
+    virtualized,
+    ariaRowCount,
+    rowIndex,
+  } = useTableWindow<HTMLTableElement>({
+    count: rows.length,
+    rowHeight: 60,
+    mobileRowHeight: 152,
+    overscan: 8,
+    threshold: 50,
+  });
+  const colSpan = compact ? 5 : 6;
   const hideRevealed = useCallback((id: string) => {
     const timer = revealTimers.current.get(id);
     if (timer !== undefined) window.clearTimeout(timer);
@@ -111,14 +136,24 @@ export function DeliveryTable({
       return next;
     });
   }, []);
-  useEffect(
-    () => () => {
-      for (const timer of revealTimers.current.values())
-        window.clearTimeout(timer);
-      revealTimers.current.clear();
-    },
-    [],
-  );
+  const requestReveal = useCallback((id: string) => {
+    setRevealError(null);
+    setRevealId(id);
+  }, []);
+  const closeReveal = useCallback(() => {
+    revealFence.current.invalidate();
+    setRevealing(false);
+    setRevealId(null);
+  }, []);
+  useEffect(() => {
+    const timers = revealTimers.current;
+    const fence = revealFence.current;
+    return () => {
+      fence.invalidate();
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
   useEffect(() => {
     const currentIds = new Set(rows.map((row) => String(row.id)));
     visibleRowIds.current = currentIds;
@@ -128,6 +163,7 @@ export function DeliveryTable({
   const reveal = async () => {
     if (!canReadContent || !revealId || revealing || !mutationHeaders) return;
     const id = revealId;
+    const request = revealFence.current.begin();
     setRevealing(true);
     setRevealError(null);
     try {
@@ -136,12 +172,14 @@ export function DeliveryTable({
         {
           method: "POST",
           headers: mutationHeaders,
+          signal: request.signal,
           body: JSON.stringify({
             purpose: "OPERATIONAL_REVIEW",
             confirmation: "REVEAL",
           }),
         },
       );
+      if (!request.isCurrent()) return;
       if (response.status === 403) {
         const failure = (await response
           .clone()
@@ -157,6 +195,7 @@ export function DeliveryTable({
         body?: string;
         expires_in_seconds?: number;
       };
+      if (!request.isCurrent()) return;
       const seconds = Number(result.expires_in_seconds);
       if (!Number.isFinite(seconds) || seconds <= 0)
         throw operatorLocalFailure(t("tenant.deliveries.errors.reveal"));
@@ -176,21 +215,25 @@ export function DeliveryTable({
       );
       setRevealId(null);
     } catch (problem) {
+      if (!request.isCurrent() || isAbortError(problem)) return;
       setRevealError(
         operatorFailureMessage(problem, t("tenant.deliveries.errors.reveal")),
       );
     } finally {
-      setRevealing(false);
+      if (request.isCurrent()) setRevealing(false);
     }
   };
+  const visibleRows = virtualized ? rows.slice(startIndex, endIndex) : rows;
   return (
     <>
       <WideTable>
         <table
+          ref={bindContainer}
           className={`stacked-table delivery-table ${deliveryStyles.messages}`}
+          aria-rowcount={ariaRowCount}
         >
           <thead>
-            <tr>
+            <tr aria-rowindex={virtualized ? 1 : undefined}>
               <th>{t("tenant.deliveries.table.group")}</th>
               <th>{t("tenant.deliveries.table.message")}</th>
               <th>{t("tenant.deliveries.table.status")}</th>
@@ -204,169 +247,54 @@ export function DeliveryTable({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
-              const ticketNumber =
-                typeof row.ticket_number === "string" && row.ticket_number
-                  ? row.ticket_number
-                  : null;
-              const outcomeReviewId = safeNavigationTarget(
-                typeof row.outcome_review_id === "string"
-                  ? row.outcome_review_id
-                  : null,
-                "review",
-              );
-              const sentFrom = connectionName?.(row);
+            {topHeight > 0 ? (
+              <tr
+                aria-hidden="true"
+                data-table-window-spacer="top"
+                style={spacerRowStyle(topHeight)}
+              >
+                <td colSpan={colSpan} style={spacerCellStyle(topHeight)} />
+              </tr>
+            ) : null}
+            {visibleRows.map((row, offset) => {
+              const rowId = String(row.id);
+              const sentFrom = connectionName?.(row) ?? null;
               return (
-                <tr key={String(row.id)}>
-                  <td>
-                    <b>
-                      <bdi>{deliveryDestination(row, t)}</bdi>
-                    </b>
-                    {sentFrom ? (
-                      <small>
-                        <bdi>{sentFrom}</bdi>
-                      </small>
-                    ) : null}
-                  </td>
-                  <td>
-                    {canReadContent &&
-                    revealed[String(row.id)] !== undefined ? (
-                      <span className="revealed-message">
-                        <span className="excerpt">
-                          <bdi>{revealed[String(row.id)]!.body}</bdi>
-                        </span>
-                        <button
-                          className="text-button"
-                          onClick={() => hideRevealed(String(row.id))}
-                        >
-                          {t("tenant.deliveries.actions.hide")}
-                        </button>
-                      </span>
-                    ) : (
-                      <span className="redacted-message">
-                        <span className="excerpt">
-                          {t("tenant.deliveries.contentRedacted")}
-                        </span>
-                        {canReadContent &&
-                        !compact &&
-                        row.body_available === true &&
-                        mutationHeaders ? (
-                          <button
-                            className="text-button"
-                            onClick={() => {
-                              setRevealError(null);
-                              setRevealId(String(row.id));
-                            }}
-                          >
-                            {t("tenant.deliveries.actions.revealEllipsis")}
-                          </button>
-                        ) : null}
-                      </span>
-                    )}
-                    {row.error_message ? (
-                      <DeliveryNote state={row.state}>
-                        {t(
-                          deliveryRetriesAutomatically(row.state)
-                            ? "tenant.deliveries.automaticRetry"
-                            : "tenant.errors.deliveryReview",
-                        )}
-                      </DeliveryNote>
-                    ) : null}
-                    {row.hold_reason ? <DeliveryHoldSummary row={row} /> : null}
-                  </td>
-                  <td>
-                    <MessageStatus state={row.state} />
-                  </td>
-                  <td>
-                    {ticketNumber ? (
-                      openCase ? (
-                        <button
-                          className="ticket"
-                          onClick={() => openCase(ticketNumber)}
-                          aria-label={t("tenant.deliveries.table.openCase", {
-                            reference: ticketNumber,
-                          })}
-                        >
-                          <bdi>{ticketNumber}</bdi>
-                        </button>
-                      ) : (
-                        <span className="ticket">
-                          <bdi>{ticketNumber}</bdi>
-                        </span>
-                      )
-                    ) : (
-                      <span className="muted">
-                        {t("tenant.deliveries.table.noCase")}
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    <RelativeTime value={row.updated_at} pastOnly />
-                  </td>
-                  {!compact && (
-                    <td>
-                      <div className="delivery-row-actions">
-                        {String(row.state) === "OUTCOME_UNKNOWN" &&
-                        reviewUnknown ? (
-                          <button
-                            className="button small"
-                            onClick={() => reviewUnknown(outcomeReviewId)}
-                          >
-                            {t("tenant.deliveries.actions.reviewOutcome")}
-                          </button>
-                        ) : retry &&
-                          (String(row.state) === "FAILED_RETRYABLE" ||
-                            (String(row.state) === "FAILED_TERMINAL" &&
-                              row.manual_retry_allowed === true)) ? (
-                          <button
-                            className="button small"
-                            disabled={retryPending?.(String(row.id))}
-                            onClick={() =>
-                              retry(
-                                String(row.id),
-                                false,
-                                String(row.revision ?? row.updated_at),
-                              )
-                            }
-                          >
-                            {t(
-                              retryPending?.(String(row.id))
-                                ? "tenant.deliveries.actions.retrying"
-                                : "tenant.deliveries.actions.retry",
-                            )}
-                          </button>
-                        ) : String(row.state) === "FAILED_TERMINAL" ? (
-                          <small
-                            title={t("tenant.deliveries.terminalFailureHelp")}
-                          >
-                            {t("tenant.deliveries.correctedReply")}
-                          </small>
-                        ) : String(row.state) === "BLOCKED" ? (
-                          <small>
-                            {t("tenant.deliveries.resolveEarlierPart")}
-                          </small>
-                        ) : null}
-                        {inspect ? (
-                          <IconButton
-                            className={deliveryStyles.open}
-                            data-delivery-action={String(row.id)}
-                            icon="chevronend"
-                            label={t("tenant.deliveries.actions.inspect")}
-                            onClick={() => inspect(String(row.id))}
-                          />
-                        ) : null}
-                      </div>
-                    </td>
-                  )}
-                </tr>
+                <DeliveryRow
+                  key={rowId}
+                  row={row}
+                  rowId={rowId}
+                  ariaRowIndex={rowIndex(startIndex + offset)}
+                  compact={compact}
+                  sentFrom={sentFrom}
+                  canReadContent={canReadContent}
+                  hasMutationHeaders={Boolean(mutationHeaders)}
+                  revealedBody={revealed[rowId]?.body}
+                  hideRevealed={hideRevealed}
+                  requestReveal={requestReveal}
+                  openCase={openCase}
+                  reviewUnknown={reviewUnknown}
+                  retry={retry}
+                  isRetryPending={retryPending?.(rowId) ?? false}
+                  inspect={inspect}
+                />
               );
             })}
+            {bottomHeight > 0 ? (
+              <tr
+                aria-hidden="true"
+                data-table-window-spacer="bottom"
+                style={spacerRowStyle(bottomHeight)}
+              >
+                <td colSpan={colSpan} style={spacerCellStyle(bottomHeight)} />
+              </tr>
+            ) : null}
           </tbody>
         </table>
       </WideTable>
       {canReadContent && revealId ? (
         <ModalDialog
-          close={() => setRevealId(null)}
+          close={closeReveal}
           className="modal-backdrop"
           aria-labelledby="reveal-message-title"
         >
@@ -380,7 +308,7 @@ export function DeliveryTable({
               </div>
               <button
                 aria-label={t("tenant.deliveries.reveal.cancelLabel")}
-                onClick={() => setRevealId(null)}
+                onClick={closeReveal}
               >
                 ×
               </button>
@@ -395,7 +323,7 @@ export function DeliveryTable({
               <button
                 className="button secondary"
                 disabled={revealing}
-                onClick={() => setRevealId(null)}
+                onClick={closeReveal}
               >
                 {t("tenant.deliveries.actions.cancel")}
               </button>
@@ -417,6 +345,176 @@ export function DeliveryTable({
     </>
   );
 }
+
+const DeliveryRow = memo(function DeliveryRow({
+  row,
+  rowId,
+  ariaRowIndex,
+  compact,
+  sentFrom,
+  canReadContent,
+  hasMutationHeaders,
+  revealedBody,
+  hideRevealed,
+  requestReveal,
+  openCase,
+  reviewUnknown,
+  retry,
+  isRetryPending,
+  inspect,
+}: {
+  row: RecordRow;
+  rowId: string;
+  ariaRowIndex?: number;
+  compact: boolean;
+  sentFrom: string | null;
+  canReadContent: boolean;
+  hasMutationHeaders: boolean;
+  revealedBody?: string;
+  hideRevealed: (id: string) => void;
+  requestReveal: (id: string) => void;
+  openCase?: (ticket: string) => void;
+  reviewUnknown?: (id: string | null) => void;
+  retry?: (id: string, outcomeUnknown: boolean, revision: string) => void;
+  isRetryPending: boolean;
+  inspect?: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const ticketNumber =
+    typeof row.ticket_number === "string" && row.ticket_number
+      ? row.ticket_number
+      : null;
+  const outcomeReviewId = safeNavigationTarget(
+    typeof row.outcome_review_id === "string" ? row.outcome_review_id : null,
+    "review",
+  );
+  return (
+    <tr aria-rowindex={ariaRowIndex}>
+      <td>
+        <b>
+          <bdi>{deliveryDestination(row, t)}</bdi>
+        </b>
+        {sentFrom ? (
+          <small>
+            <bdi>{sentFrom}</bdi>
+          </small>
+        ) : null}
+      </td>
+      <td>
+        {canReadContent && revealedBody !== undefined ? (
+          <span className="revealed-message">
+            <span className="excerpt">
+              <bdi>{revealedBody}</bdi>
+            </span>
+            <button className="text-button" onClick={() => hideRevealed(rowId)}>
+              {t("tenant.deliveries.actions.hide")}
+            </button>
+          </span>
+        ) : (
+          <span className="redacted-message">
+            <span className="excerpt">
+              {t("tenant.deliveries.contentRedacted")}
+            </span>
+            {canReadContent &&
+            !compact &&
+            row.body_available === true &&
+            hasMutationHeaders ? (
+              <button
+                className="text-button"
+                onClick={() => requestReveal(rowId)}
+              >
+                {t("tenant.deliveries.actions.revealEllipsis")}
+              </button>
+            ) : null}
+          </span>
+        )}
+        {row.error_message ? (
+          <DeliveryNote state={row.state}>
+            {t(
+              deliveryRetriesAutomatically(row.state)
+                ? "tenant.deliveries.automaticRetry"
+                : "tenant.errors.deliveryReview",
+            )}
+          </DeliveryNote>
+        ) : null}
+        {row.hold_reason ? <DeliveryHoldSummary row={row} /> : null}
+      </td>
+      <td>
+        <MessageStatus state={row.state} />
+      </td>
+      <td>
+        {ticketNumber ? (
+          openCase ? (
+            <button
+              className="ticket"
+              onClick={() => openCase(ticketNumber)}
+              aria-label={t("tenant.deliveries.table.openCase", {
+                reference: ticketNumber,
+              })}
+            >
+              <bdi>{ticketNumber}</bdi>
+            </button>
+          ) : (
+            <span className="ticket">
+              <bdi>{ticketNumber}</bdi>
+            </span>
+          )
+        ) : (
+          <span className="muted">{t("tenant.deliveries.table.noCase")}</span>
+        )}
+      </td>
+      <td>
+        <RelativeTime value={row.updated_at} pastOnly />
+      </td>
+      {!compact && (
+        <td>
+          <div className="delivery-row-actions">
+            {String(row.state) === "OUTCOME_UNKNOWN" && reviewUnknown ? (
+              <button
+                className="button small"
+                onClick={() => reviewUnknown(outcomeReviewId)}
+              >
+                {t("tenant.deliveries.actions.reviewOutcome")}
+              </button>
+            ) : retry &&
+              (String(row.state) === "FAILED_RETRYABLE" ||
+                (String(row.state) === "FAILED_TERMINAL" &&
+                  row.manual_retry_allowed === true)) ? (
+              <button
+                className="button small"
+                disabled={isRetryPending}
+                onClick={() =>
+                  retry(rowId, false, String(row.revision ?? row.updated_at))
+                }
+              >
+                {t(
+                  isRetryPending
+                    ? "tenant.deliveries.actions.retrying"
+                    : "tenant.deliveries.actions.retry",
+                )}
+              </button>
+            ) : String(row.state) === "FAILED_TERMINAL" ? (
+              <small title={t("tenant.deliveries.terminalFailureHelp")}>
+                {t("tenant.deliveries.correctedReply")}
+              </small>
+            ) : String(row.state) === "BLOCKED" ? (
+              <small>{t("tenant.deliveries.resolveEarlierPart")}</small>
+            ) : null}
+            {inspect ? (
+              <IconButton
+                className={deliveryStyles.open}
+                data-delivery-action={rowId}
+                icon="chevronend"
+                label={t("tenant.deliveries.actions.inspect")}
+                onClick={() => inspect(String(row.id))}
+              />
+            ) : null}
+          </div>
+        </td>
+      )}
+    </tr>
+  );
+});
 
 function DeliveryHoldSummary({ row }: { row: RecordRow }) {
   const { t } = useI18n();

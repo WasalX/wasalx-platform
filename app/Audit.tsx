@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { MarketingIcon } from "./MarketingIcon";
 import { useI18n, useRelativeClock } from "./I18nProvider";
@@ -13,6 +13,7 @@ import { Button } from "./design-system/primitives";
 import { PageActions } from "./PageActions";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { isAbortError } from "../lib/bot-conversations";
+import { createAbortableRequestFence, spacerItemStyle, useDebouncedValue, useTableWindow } from "./table-window";
 import { type RecordRow, type TenantTranslator, apiError, exactTime, isOpaqueIdentifier, NativeDateField, Toolbar } from "./tenant-ui";
 import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
@@ -250,10 +251,13 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
   const [scopeLoading, setScopeLoading] = useState(false);
   const viewRef = useRef(DEFAULT_VIEW);
   const scopeRequestRef = useRef<AbortController | null>(null);
+  const olderFence = useRef(createAbortableRequestFence());
   const scopeSeqRef = useRef(0);
   const loadView = useCallback(async (next: AuditView, syncUrl: boolean) => {
     const sequence = ++scopeSeqRef.current;
     scopeRequestRef.current?.abort();
+    olderFence.current.invalidate();
+    setLoadingOlder(false);
     const controller = new AbortController();
     scopeRequestRef.current = controller;
     setScopeLoading(true);
@@ -301,6 +305,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
   }, []);
   useEffect(() => {
     let active = true;
+    const older = olderFence.current;
     const restoreUrlState = () => {
       if (!active) return;
       const search = readWindowSearch();
@@ -328,6 +333,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
     return () => {
       active = false;
       scopeRequestRef.current?.abort();
+      older.invalidate();
       window.removeEventListener("popstate", restoreUrlState);
     };
   }, [loadView]);
@@ -344,7 +350,13 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
     });
     return () => { cancelled = true; };
   }, [rows]);
-  const presentation = (row: RecordRow) => {
+  const presentationCache = useMemo(
+    () => ({ showDiagnostics, t, map: new WeakMap<RecordRow, AuditPresentation>() }),
+    [showDiagnostics, t],
+  );
+  const presentation = useCallback((row: RecordRow): AuditPresentation => {
+    const cached = presentationCache.map.get(row);
+    if (cached) return cached;
     const action = String(row.action ?? "");
     const detail = String(row.detail ?? "");
     const target = String(row.target ?? "");
@@ -357,7 +369,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
     const actorId = String(row.actor_id ?? "");
     const visibleDetail = detail && detail !== action && !isOpaqueIdentifier(detail) ? detail : "";
     const visibleTarget = visibleDetail && !isOpaqueIdentifier(target) ? target : "";
-    return {
+    const result: AuditPresentation = {
       action: friendlyAuditAction(action, t),
       actor: actorName,
       detail: visibleDetail,
@@ -367,28 +379,55 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
       recordReference: showDiagnostics && target !== visibleTarget ? target : "",
       detailReference: showDiagnostics && detail !== action && detail !== visibleDetail ? detail : "",
     };
-  };
-  // Whoever may export these values may also read them here.
-  const changesOf = (row: RecordRow) => canExport ? auditChanges(row.previous_value, row.new_value) : [];
-  const activeFilter = auditFilter(view, now);
-  const normalizedQuery = query.trim().toLocaleLowerCase(locale);
+    presentationCache.map.set(row, result);
+    return result;
+  }, [presentationCache, showDiagnostics, t]);
+  const debouncedQuery = useDebouncedValue(query, 120);
+  const deferredQuery = useDeferredValue(debouncedQuery);
+  const activeFilter = useMemo(() => auditFilter(view, now), [now, view]);
+  const normalizedQuery = deferredQuery.trim().toLocaleLowerCase(locale);
   // A background refresh adds the newest events unfiltered, so the page applies its filters again.
-  const filteredEntries = entries.filter((row) => matchesAuditFilter(row, activeFilter)
-    && (!normalizedQuery || Object.values(presentation(row)).some((value) => value.toLocaleLowerCase(locale).includes(normalizedQuery))));
+  const filteredEntries = useMemo(() => {
+    const filteredEntries = entries.filter((row) => matchesAuditFilter(row, activeFilter)
+      && (!normalizedQuery || Object.values(presentation(row)).some((value) => value.toLocaleLowerCase(locale).includes(normalizedQuery))));
+    return filteredEntries;
+  }, [activeFilter, entries, locale, normalizedQuery, presentation]);
+  const {
+    bindContainer,
+    startIndex,
+    endIndex,
+    topHeight,
+    bottomHeight,
+    virtualized,
+  } = useTableWindow<HTMLDivElement>({
+    count: filteredEntries.length,
+    rowHeight: 72,
+    mobileRowHeight: 96,
+    overscan: 8,
+    threshold: 50,
+    headerRows: 0,
+  });
   const hasActiveFilters = Boolean(query.trim() || view.area !== "all" || view.actor !== "all" || view.period !== "any");
   const currentDay = auditDay(now);
   const yesterday = auditDay(now - 86_400_000);
   const dayTitle = (row: RecordRow, day: string) =>
     day === currentDay ? t("auditLog.today") : day === yesterday ? t("auditLog.yesterday")
       : formatDateTime(new Date(String(row.created_at)), locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-  // Rows arrive newest first, so each day is one run of rows.
-  const days: { day: string; rows: RecordRow[] }[] = [];
-  for (const row of filteredEntries) {
-    const day = auditDay(row.created_at);
-    const last = days.at(-1);
-    if (last?.day === day) last.rows.push(row);
-    else days.push({ day, rows: [row] });
-  }
+  // Rows arrive newest first, so each day is one run of rows within the visible window.
+  const { days, rowPositions } = useMemo(() => {
+    const days: { day: string; rows: RecordRow[] }[] = [];
+    const rowPositions = new WeakMap<RecordRow, number>();
+    let seen = 0;
+    for (const row of filteredEntries) {
+      const pos = ++seen;
+      if (virtualized && (pos <= startIndex || pos > endIndex)) continue;
+      const day = auditDay(row.created_at);
+      if (days.at(-1)?.day === day) days.at(-1)!.rows.push(row);
+      else days.push({ day, rows: [row] });
+      rowPositions.set(row, pos);
+    }
+    return { days, rowPositions };
+  }, [endIndex, filteredEntries, startIndex, virtualized]);
   const clearFilters = () => {
     setQuery("");
     if (view.area !== "all" || view.actor !== "all" || view.period !== "any") void loadView({ ...DEFAULT_VIEW, routine: view.routine }, true);
@@ -397,25 +436,27 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
     const last = entries.at(-1);
     if (!last || loadingOlder) return;
     const sequence = scopeSeqRef.current;
+    const request = olderFence.current.begin();
     setLoadingOlder(true);
     setLoadError(null);
     try {
       const query = new URLSearchParams({ cursor: String(last.created_at), cursorId: String(last.id), routine: view.routine ? "include" : "exclude", ...auditFilter(view, Date.now()) });
-      const response = await fetch(`/api/audit?${query}`, { cache: "no-store" });
+      const response = await fetch(`/api/audit?${query}`, { cache: "no-store", signal: request.signal });
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const next = await response.json() as RecordRow[];
       // The filters changed while this page was loading, so it belongs to another list.
-      if (scopeSeqRef.current !== sequence) return;
+      if (scopeSeqRef.current !== sequence || !request.isCurrent()) return;
       setEntries((current) => {
         const known = new Set(current.map((row) => String(row.id)));
         return [...current, ...next.filter((row) => !known.has(String(row.id)))];
       });
       setCanLoadOlder(next.length === 100);
       setLoadedOlder(true);
-    } catch {
+    } catch (problem) {
+      if (isAbortError(problem) || scopeSeqRef.current !== sequence || !request.isCurrent()) return;
       setLoadError(t("tenant.audit.errors.loadOlder"));
     } finally {
-      setLoadingOlder(false);
+      if (request.isCurrent()) setLoadingOlder(false);
     }
   };
   const changeView = (change: Partial<AuditView>) => void loadView({ ...view, ...change }, true);
@@ -508,44 +549,31 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
         </div> : null}
       </div>
       {filteredEntries.length ? <Card className={styles.days}>
-        {days.map(({ day, rows: dayRows }) => {
-          const headingId = `audit-day-${String(dayRows[0]!.id)}`;
-          return <Fragment key={headingId}>
-            {day ? <h2 className={styles.day} id={headingId}>{dayTitle(dayRows[0]!, day)}</h2> : null}
-            <ol className={styles.rows} role="list" aria-labelledby={day ? headingId : undefined}>
-              {dayRows.map((row) => {
-                const entry = presentation(row);
-                const exactTimestamp = exactTime(row.created_at, locale, "");
-                // Only a named person gets initials; generic WasalX actors share one product mark.
-                const person = String(row.actor_type ?? "") === "USER" ? String(row.actor_display_name ?? row.actor ?? "").trim() : "";
-                const named = person && !isOpaqueIdentifier(person);
-                const references = ([
-                  ["auditLog.personReference", entry.personReference],
-                  ["auditLog.recordReference", entry.recordReference],
-                  ["auditLog.detailReference", entry.detailReference],
-                ] as const).filter(([, value]) => value);
-                const changes = changesOf(row);
-                return <li className={styles.row} data-audit-row key={String(row.id)}>
-                  <Avatar name={named ? person : "WasalX"} initials={named ? formatInitials(person, locale) || "W" : "W"} />
-                  <div className={styles.text}>
-                    <b><bdi>{entry.actor}</bdi></b>
-                    <p><bdi>{entry.action}</bdi>{entry.target ? <> · <bdi>{entry.target}</bdi></> : null}</p>
-                    {entry.detail ? <p><bdi>{entry.detail}</bdi></p> : null}
-                    {changes.length ? <details className={styles.technical}>
-                      <summary>{t("auditLog.changes")}</summary>
-                      <dl><AuditChanges changes={changes} /></dl>
-                    </details> : null}
-                    {references.length ? <details className={styles.technical}>
-                      <summary>{t("auditLog.technical")}</summary>
-                      <dl>{references.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd><bdi>{value}</bdi></dd></div>)}</dl>
-                    </details> : null}
-                  </div>
-                  {exactTimestamp ? <time dateTime={new Date(String(row.created_at)).toISOString()} title={exactTimestamp}>{formatDateTime(String(row.created_at), locale, { timeStyle: "short" })}</time> : null}
-                </li>;
-              })}
-            </ol>
-          </Fragment>;
-        })}
+        <div ref={bindContainer}>
+          {topHeight > 0 ? <div aria-hidden="true" data-table-window-spacer="top" style={spacerItemStyle(topHeight)} /> : null}
+          {days.map(({ day, rows: dayRows }) => {
+            const headingId = `audit-day-${String(dayRows[0]!.id)}`;
+            return <Fragment key={headingId}>
+              {day ? <h2 className={styles.day} id={headingId}>{dayTitle(dayRows[0]!, day)}</h2> : null}
+              <ol className={styles.rows} role="list" aria-labelledby={day ? headingId : undefined}>
+                {dayRows.map((row) => {
+                  const entry = presentation(row);
+                  return (
+                    <AuditRow
+                      key={String(row.id)}
+                      row={row}
+                      entry={entry}
+                      canExport={canExport}
+                      posInSet={virtualized ? rowPositions.get(row) : undefined}
+                      setSize={virtualized ? filteredEntries.length : undefined}
+                    />
+                  );
+                })}
+              </ol>
+            </Fragment>;
+          })}
+          {bottomHeight > 0 ? <div aria-hidden="true" data-table-window-spacer="bottom" style={spacerItemStyle(bottomHeight)} /> : null}
+        </div>
       </Card> : <Card><EmptyNote icon="list" title={t(hasActiveFilters ? "tenant.audit.noMatchesTitle" : "tenant.audit.emptyTitle")} action={hasActiveFilters ? <Button onClick={clearFilters}>{t("common.actions.clearFilters")}</Button> : undefined} /></Card>}
       {loadError ? <p className={styles.error} role="alert">{loadError}</p> : null}
       {canLoadOlder ? <div className={styles.more}><Button loading={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "tenant.audit.loadingOlder" : "tenant.audit.loadOlder")}</Button></div> : loadedOlder ? <p className={styles.end} role="status">{t("tenant.audit.allLoaded")}</p> : null}
@@ -554,3 +582,60 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
     </>
   );
 }
+
+type AuditPresentation = {
+  action: string;
+  actor: string;
+  detail: string;
+  target: string;
+  personReference: string;
+  recordReference: string;
+  detailReference: string;
+};
+
+const AuditRow = memo(function AuditRow({
+  row,
+  entry,
+  canExport,
+  posInSet,
+  setSize,
+}: {
+  row: RecordRow;
+  entry: AuditPresentation;
+  canExport: boolean;
+  posInSet?: number;
+  setSize?: number;
+}) {
+  const { locale, t } = useI18n();
+  const exactTimestamp = exactTime(row.created_at, locale, "");
+  // Only a named person gets initials; generic WasalX actors share one product mark.
+  const person = String(row.actor_type ?? "") === "USER" ? String(row.actor_display_name ?? row.actor ?? "").trim() : "";
+  const named = person && !isOpaqueIdentifier(person);
+  const references = ([
+    ["auditLog.personReference", entry.personReference],
+    ["auditLog.recordReference", entry.recordReference],
+    ["auditLog.detailReference", entry.detailReference],
+  ] as const).filter(([, value]) => value);
+  // Whoever may export these values may also read them here.
+  const changes = useMemo(
+    () => (canExport ? auditChanges(row.previous_value, row.new_value) : []),
+    [canExport, row.new_value, row.previous_value],
+  );
+  return <li className={styles.row} data-audit-row aria-posinset={posInSet} aria-setsize={setSize}>
+    <Avatar name={named ? person : "WasalX"} initials={named ? formatInitials(person, locale) || "W" : "W"} />
+    <div className={styles.text}>
+      <b><bdi>{entry.actor}</bdi></b>
+      <p><bdi>{entry.action}</bdi>{entry.target ? <> · <bdi>{entry.target}</bdi></> : null}</p>
+      {entry.detail ? <p><bdi>{entry.detail}</bdi></p> : null}
+      {changes.length ? <details className={styles.technical}>
+        <summary>{t("auditLog.changes")}</summary>
+        <dl><AuditChanges changes={changes} /></dl>
+      </details> : null}
+      {references.length ? <details className={styles.technical}>
+        <summary>{t("auditLog.technical")}</summary>
+        <dl>{references.map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd><bdi>{value}</bdi></dd></div>)}</dl>
+      </details> : null}
+    </div>
+    {exactTimestamp ? <time dateTime={new Date(String(row.created_at)).toISOString()} title={exactTimestamp}>{formatDateTime(String(row.created_at), locale, { timeStyle: "short" })}</time> : null}
+  </li>;
+});

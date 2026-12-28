@@ -25,7 +25,8 @@ import {
   SectionHead,
   Tag,
 } from "../design-system/kit";
-import { guardBusyButton } from "../design-system/primitives";
+import { busyButton } from "../design-system/primitives";
+import { focusResult } from "../ModalDialog";
 import type { CostUsage } from "../MetaCostUsage";
 import { ScrollRegion, SectionLoading } from "../tenant-ui";
 import costStyles from "../MetaCostUsage.module.css";
@@ -95,7 +96,7 @@ export function PlatformMetaCosts({
   useEffect(() => {
     if (!uncertain && !busy && focusNotice.current) {
       focusNotice.current = false;
-      noticeTextRef.current?.focus();
+      focusResult(noticeTextRef.current);
     }
   }, [uncertain, busy]);
   // Keep one unresolved intent in the drawer, independent of account/period reads.
@@ -168,9 +169,7 @@ export function PlatformMetaCosts({
               ref={reconcileRef}
               type="button"
               className={styles.secondary}
-              aria-busy={busy || undefined}
-              aria-disabled={busy || undefined}
-              onClickCapture={guardBusyButton}
+              {...busyButton(busy)}
               onClick={() => {
                 if (intent.current) {
                   focusNotice.current =
@@ -510,9 +509,7 @@ function Management({
               <button
                 type="button"
                 className={styles.primary}
-                aria-busy={busy || undefined}
-                aria-disabled={busy || undefined}
-                onClickCapture={guardBusyButton}
+                {...busyButton(busy)}
                 onClick={() =>
                   void submit(`${root}/tariffs`, {
                     definition,
@@ -694,9 +691,7 @@ function Management({
                             item.definition.purpose === "CUSTOMER_TARIFF" &&
                             !chosen
                           }
-                          aria-busy={busy || undefined}
-                          aria-disabled={busy || undefined}
-                          onClickCapture={guardBusyButton}
+                          {...busyButton(busy)}
                           onClick={() =>
                             void submit(
                               `${root}/tariffs/${item.id}/activate`,
@@ -863,9 +858,7 @@ function Management({
                     (row) => row.evidenceMode !== selector.evidenceMode,
                   )))
             }
-            aria-busy={busy || undefined}
-            aria-disabled={busy || undefined}
-            onClickCapture={guardBusyButton}
+            {...busyButton(busy)}
             onClick={() =>
               void submit(`${root}/accounts/${accountId}/reassess`, {
                 purpose,

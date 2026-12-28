@@ -2121,6 +2121,9 @@ export const arabicTenantMessages = {
   "tenant.connection.lifecycle.state.revoked": "مقطوع",
   "tenant.connection.lifecycle.state.running": "قيد التنفيذ",
   "tenant.connection.lifecycle.state.working": "متصل",
+  "tenant.connection.next.check": "التحقق من الحالة الآن",
+  "tenant.connection.next.authorize": "تفويض هذا الرقم",
+  "tenant.connection.next.metaAccess": "مراجعة الوصول إلى Meta",
   "tenant.connection.lifecycle.syncUnavailable":
     "يمكنك تحديث المجموعات هنا فقط إذا فشل التحديث التلقائي.",
   "tenant.connection.loadingLatestState": "جارٍ التحميل…",

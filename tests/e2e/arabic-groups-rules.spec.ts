@@ -10,10 +10,12 @@ import {
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
+import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
 import { registerInboxDayJourney } from "./inbox-day.fixture";
+import { registerInboxReadOnlyNoteJourneys } from "./inbox-read-only-note.fixture";
 import { registerSearchPageJourneys } from "./search-page.fixture";
 import { registerInboxUrlStateJourneys } from "./inbox-url-state.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
@@ -103,6 +105,7 @@ if (role === "tenant_owner") {
   });
 }
 
+registerGroupBulkJourneys("ar", role, open, expectBackendError);
 registerGroupDetailsJourneys("ar", role, open, (page, url) =>
   expectBackendUrlError(page, url, 409),
 );
@@ -112,6 +115,7 @@ registerQuickJumpJourneys("ar", role, open);
 registerSliceOneJourneys("ar", role, open, expectBackendError);
 registerSliceOneInboxJourneys("ar", role, open, expectBackendError);
 registerInboxDayJourney("ar", role, open);
+registerInboxReadOnlyNoteJourneys("ar", role, open);
 registerSliceSixJourneys("ar", role, open, expectBackendError);
 registerUrlStateJourneys("ar", role, open);
 registerInboxUrlStateJourneys("ar", role, open);

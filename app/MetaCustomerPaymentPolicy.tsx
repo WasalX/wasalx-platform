@@ -1,5 +1,6 @@
 "use client";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
+import { focusResult } from "./ModalDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { ScrollRegion } from "./tenant-ui";
@@ -127,9 +128,9 @@ function CustomerPaymentPolicySession({
     const kind = focusAfterPage.current;
     focusAfterPage.current = null;
     if (kind === "more" && !view?.tariffOffers?.nextAfter) {
-      (firstRatesRef.current ?? tariffSelectRef.current)?.focus();
+      focusResult(firstRatesRef.current ?? tariffSelectRef.current);
     } else if (kind === "first" && !pageAfter) {
-      (moreRatesRef.current ?? tariffSelectRef.current)?.focus();
+      focusResult(moreRatesRef.current ?? tariffSelectRef.current);
     }
   }, [reading, view?.tariffOffers?.nextAfter, pageAfter]);
   const load = useCallback(async () => {
@@ -458,9 +459,7 @@ function CustomerPaymentPolicySession({
                     type="button"
                     className="button small secondary"
                     disabled={locked && !reading}
-                    aria-busy={reading || undefined}
-                    aria-disabled={reading || undefined}
-                    onClickCapture={guardBusyButton}
+                    {...busyButton(reading)}
                     onClick={() => {
                       focusAfterPage.current = "more";
                       query.current = {
@@ -480,9 +479,7 @@ function CustomerPaymentPolicySession({
                     type="button"
                     className="button small secondary"
                     disabled={locked && !reading}
-                    aria-busy={reading || undefined}
-                    aria-disabled={reading || undefined}
-                    onClickCapture={guardBusyButton}
+                    {...busyButton(reading)}
                     onClick={() => {
                       focusAfterPage.current = "first";
                       const q = query.current!;
@@ -676,9 +673,7 @@ function CustomerPaymentPolicySession({
               type="button"
               className="button small"
               disabled={busy && !reading}
-              aria-busy={reading || undefined}
-              aria-disabled={reading || undefined}
-              onClickCapture={guardBusyButton}
+              {...busyButton(reading)}
               onClick={refresh}
             >
               {t("common.actions.retry")}

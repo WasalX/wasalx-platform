@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { guardBusyButton } from "../design-system/primitives";
+import { busyButton } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import styles from "./PlatformConsole.module.css";
@@ -137,9 +137,7 @@ export function DialogActions({
       </button>
       <button
         type="submit"
-        aria-busy={busy || undefined}
-        aria-disabled={busy || undefined}
-        onClickCapture={guardBusyButton}
+        {...busyButton(busy)}
         className={danger ? styles.dangerButton : styles.primaryButton}
       >
         {busy ? t("platform.actions.submitting") : action}

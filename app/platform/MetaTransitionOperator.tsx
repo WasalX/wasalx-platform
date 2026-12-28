@@ -8,9 +8,10 @@ import { formatDateTime, formatNumber } from "../../lib/i18n/format.ts";
 import { createLatestRequestFence } from "../../lib/operator-ui.ts";
 import { useI18n } from "../I18nProvider";
 import { Tag } from "../design-system/kit";
-import { guardBusyButton } from "../design-system/primitives";
+import { busyButton } from "../design-system/primitives";
+import { focusFirstInvalidField } from "../EditorForm";
 import { MarketingIcon } from "../MarketingIcon";
-import { InlineConfirmation, ModalDialog } from "../ModalDialog";
+import { focusResult, InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import styles from "./PlatformConsole.module.css";
 import tools from "./OperatorTools.module.css";
@@ -105,8 +106,8 @@ export function MetaTransitionOperator(props: Props) {
       <label className={styles.transitionSelect}>{t(`${prefix}plan`)}<select value={selected} disabled={busy || loading} onChange={e => setSelected(e.target.value)}><option value="">{t(`${prefix}choose`)}</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
       {!loading && !failed && !plans.length ? <p>{t(`${prefix}empty`)}</p> : null}
       <div className={styles.transitionActions}>
-        <button ref={refreshListRef} className={styles.secondaryButton} type="button" disabled={busy && !loading} aria-busy={loading || undefined} aria-disabled={loading || undefined} onClickCapture={guardBusyButton} onClick={() => void read()}>{t(`${prefix}refreshList`)}</button>
-        {cursor ? <button ref={loadMoreRef} className={styles.secondaryButton} type="button" disabled={busy && !loading} aria-busy={loading || undefined} aria-disabled={loading || undefined} onClickCapture={guardBusyButton} onClick={() => void readMore()}>{t(`${prefix}more`)}</button> : null}
+        <button ref={refreshListRef} className={styles.secondaryButton} type="button" disabled={busy && !loading} {...busyButton(loading)} onClick={() => void read()}>{t(`${prefix}refreshList`)}</button>
+        {cursor ? <button ref={loadMoreRef} className={styles.secondaryButton} type="button" disabled={busy && !loading} {...busyButton(loading)} onClick={() => void readMore()}>{t(`${prefix}more`)}</button> : null}
       </div>
     </section>
     {selected && plans.some(plan => plan.id === selected) ? <ReviewSession key={`${props.recoveryScope}:${props.tenantId}:${selected}`} {...props} planId={selected} base={`${base}/${selected}/review`} parentLoading={loading} beginWrite={beginWrite} endWrite={endWrite} authorityLost={loseAuthority} /> : null}
@@ -122,10 +123,10 @@ function ReviewSession({ planId, base, parentLoading, beginWrite, endWrite, auth
   const intent = useRef<OperatorReviewIntent | null>(null), writing = useRef(false), loadFence = useRef(createLatestRequestFence());
   const statusRef = useRef<HTMLParagraphElement>(null), refreshReviewRef = useRef<HTMLButtonElement>(null);
   const focusAfterWrite = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (saving || !focusAfterWrite.current) return;
     focusAfterWrite.current = false;
-    if (document.activeElement === document.body) (statusRef.current ?? refreshReviewRef.current)?.focus();
+    focusResult(statusRef.current ?? refreshReviewRef.current);
   }, [saving, held, notice, error]);
   function settle(value: unknown) {
     if (!intent.current || !operatorReviewSettled(intent.current, value)) return false;
@@ -197,8 +198,8 @@ function ReviewSession({ planId, base, parentLoading, beginWrite, endWrite, auth
         {view.checkpoints.map(item => <li key={item.stage} data-progress={item.outcome === "SUCCEEDED" ? "done" : item.outcome === "REJECTED" ? "failed" : "current"}><i aria-hidden="true" /><span>{t(`${prefix}stage.${item.stage}`)}</span><small>{t(`${prefix}outcome.${item.outcome}`)}</small></li>)}</ol>
       {!held && !storageFailed ? <ReviewForm key={`${view.revision}:${view.reviewSha256}`} view={view} busy={saving || loading || parentLoading} saving={saving} submit={submit} /> : null}
     </> : null}
-    <div className={styles.transitionActions}><button ref={refreshReviewRef} type="button" className={styles.secondaryButton} disabled={(saving || parentLoading) && !loading} aria-busy={loading || undefined} aria-disabled={loading || undefined} onClickCapture={guardBusyButton} onClick={() => { setLoading(true); void read(); }}>{t(`${prefix}refresh`)}</button>
-      {held && recoverable && view && !storageFailed ? <button type="button" className={styles.secondaryButton} disabled={(loading || parentLoading) && !saving} aria-busy={saving || undefined} aria-disabled={saving || undefined} onClickCapture={guardBusyButton} onClick={() => { const saved = intent.current; if (saved) void submit(saved.action, saved.request, true); }}>{t(`${prefix}resolve`)}</button> : null}
+    <div className={styles.transitionActions}><button ref={refreshReviewRef} type="button" className={styles.secondaryButton} disabled={(saving || parentLoading) && !loading} {...busyButton(loading)} onClick={() => { setLoading(true); void read(); }}>{t(`${prefix}refresh`)}</button>
+      {held && recoverable && view && !storageFailed ? <button type="button" className={styles.secondaryButton} disabled={(loading || parentLoading) && !saving} {...busyButton(saving)} onClick={() => { const saved = intent.current; if (saved) void submit(saved.action, saved.request, true); }}>{t(`${prefix}resolve`)}</button> : null}
     </div>
   </section>;
 }
@@ -211,19 +212,6 @@ function ReviewForm({ view, busy, saving, submit }: { view: MetaTransitionOperat
   const [receiver, setReceiver] = useState(view.originalGrant?.managed?.targetReceivingBusinessId ?? ""), [terms, setTerms] = useState(view.originalGrant?.managed?.targetTermsDocumentText ?? ""), [version, setVersion] = useState(view.originalGrant?.managed?.targetTermsVersion ?? "");
   const [accepted, setAccepted] = useState(false), [reviewed, setReviewed] = useState(false), [invalid, setInvalid] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<ReviewFieldKey, string>>>({});
-  const fieldRefs = {
-    reviewKind: useRef<HTMLSelectElement>(null),
-    evidence: useRef<HTMLInputElement>(null),
-    sourcePayment: useRef<HTMLSelectElement>(null),
-    arrangement: useRef<HTMLSelectElement>(null),
-    receiver: useRef<HTMLInputElement>(null),
-    termsVersion: useRef<HTMLInputElement>(null),
-    terms: useRef<HTMLTextAreaElement>(null),
-    acceptTerms: useRef<HTMLInputElement>(null),
-    templates: useRef<HTMLInputElement>(null),
-    flows: useRef<HTMLInputElement>(null),
-    reviewed: useRef<HTMLInputElement>(null),
-  };
   const managed = view.requestedMode === "WASALX_MANAGED", fixed = view.originalGrant !== null;
   const selectedArrangement = managed && !fixed && action === "PREREQUISITES"
     ? view.arrangements.find(item => item.id === arrangement)
@@ -284,11 +272,10 @@ function ReviewForm({ view, busy, saving, submit }: { view: MetaTransitionOperat
       }
       if (!reviewed) nextErrors.reviewed = t(`${prefix}confirmEvidenceRequired`);
     }
-    const order: ReviewFieldKey[] = ["reviewKind", "evidence", "sourcePayment", "arrangement", "receiver", "termsVersion", "terms", "acceptTerms", "templates", "flows", "reviewed"];
-    const firstInvalid = order.find(key => Boolean(nextErrors[key]));
-    if (firstInvalid) {
+    if (Object.keys(nextErrors).length) {
+      const form = event.currentTarget;
       flushSync(() => { setInvalid(false); setConfirmation(null); setErrors(nextErrors); });
-      fieldRefs[firstInvalid].current?.focus();
+      focusFirstInvalidField(form);
       return;
     }
     setErrors({});
@@ -301,24 +288,24 @@ function ReviewForm({ view, busy, saving, submit }: { view: MetaTransitionOperat
   }
   const changeCommercial = (change: () => void) => { change(); setAccepted(false); setConfirmation(null); };
   return <form noValidate onSubmit={prepare} onChangeCapture={() => setConfirmation(null)}>
-    <div className={styles.transitionFields}><label><span id="transition-review-kind-label">{t(`${prefix}reviewKind`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><select ref={fieldRefs.reviewKind} name="reviewKind" required value={action} disabled={busy} aria-labelledby="transition-review-kind-label" aria-invalid={Boolean(errors.reviewKind) || undefined} aria-describedby={errors.reviewKind ? "transition-review-kind-error" : undefined} onChange={e => { setAction(e.target.value as typeof action); setAccepted(false); setReviewed(false); setInvalid(false); setErrors({}); }}><option value="">{t(`${prefix}choose`)}</option>{operatorReviewActions.filter(a => view.actions[a]).map(a => <option key={a} value={a}>{t(`${prefix}action.${a}`)}</option>)}</select>{errors.reviewKind ? <small id="transition-review-kind-error" className="field-error">{errors.reviewKind}</small> : null}</label>
+    <div className={styles.transitionFields}><label><span id="transition-review-kind-label">{t(`${prefix}reviewKind`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><select name="reviewKind" required value={action} disabled={busy} aria-labelledby="transition-review-kind-label" aria-invalid={Boolean(errors.reviewKind) || undefined} aria-describedby={errors.reviewKind ? "transition-review-kind-error" : undefined} onChange={e => { setAction(e.target.value as typeof action); setAccepted(false); setReviewed(false); setInvalid(false); setErrors({}); }}><option value="">{t(`${prefix}choose`)}</option>{operatorReviewActions.filter(a => view.actions[a]).map(a => <option key={a} value={a}>{t(`${prefix}action.${a}`)}</option>)}</select>{errors.reviewKind ? <small id="transition-review-kind-error" className="field-error">{errors.reviewKind}</small> : null}</label>
       {action ? <>
         <p>{t(`${prefix}help.${action}`)}</p>
-        <label><span id="transition-evidence-label">{t(`${prefix}evidence`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input ref={fieldRefs.evidence} name="evidence" required value={evidence} dir="ltr" autoComplete="off" disabled={busy} aria-labelledby="transition-evidence-label" aria-invalid={Boolean(errors.evidence) || undefined} aria-describedby={errors.evidence ? "transition-evidence-input-error" : undefined} onChange={e => { const next = e.target.value; setEvidence(next); if (errors.evidence && !sha256HexProblem(next)) clearError("evidence"); }} />{errors.evidence ? <small id="transition-evidence-input-error" className="field-error">{errors.evidence}</small> : null}</label>
+        <label><span id="transition-evidence-label">{t(`${prefix}evidence`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input name="evidence" required value={evidence} dir="ltr" autoComplete="off" disabled={busy} aria-labelledby="transition-evidence-label" aria-invalid={Boolean(errors.evidence) || undefined} aria-describedby={errors.evidence ? "transition-evidence-input-error" : undefined} onChange={e => { const next = e.target.value; setEvidence(next); if (errors.evidence && !sha256HexProblem(next)) clearError("evidence"); }} />{errors.evidence ? <small id="transition-evidence-input-error" className="field-error">{errors.evidence}</small> : null}</label>
         {action === "PREREQUISITES" ? <>
           {fixed ? <p>{t(`${prefix}originalGrant`)}</p> : null}
-          <label><span id="transition-source-payment-label">{t(`${prefix}sourcePayment`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><select ref={fieldRefs.sourcePayment} required value={payment} disabled={busy || fixed} aria-labelledby="transition-source-payment-label" aria-invalid={Boolean(errors.sourcePayment) || undefined} aria-describedby={errors.sourcePayment ? "transition-source-payment-error" : undefined} onChange={e => { const next = e.target.value as typeof payment; changeCommercial(() => setPayment(next)); if (errors.sourcePayment && next) clearError("sourcePayment"); }}><option value="">{t(`${prefix}choose`)}</option><option value="CARD">{t(`${prefix}payment.CARD`)}</option>{managed ? <option value="LINE">{t(`${prefix}payment.LINE`)}</option> : null}</select>{errors.sourcePayment ? <small id="transition-source-payment-error" className="field-error">{errors.sourcePayment}</small> : null}</label>
+          <label><span id="transition-source-payment-label">{t(`${prefix}sourcePayment`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><select required value={payment} disabled={busy || fixed} aria-labelledby="transition-source-payment-label" aria-invalid={Boolean(errors.sourcePayment) || undefined} aria-describedby={errors.sourcePayment ? "transition-source-payment-error" : undefined} onChange={e => { const next = e.target.value as typeof payment; changeCommercial(() => setPayment(next)); if (errors.sourcePayment && next) clearError("sourcePayment"); }}><option value="">{t(`${prefix}choose`)}</option><option value="CARD">{t(`${prefix}payment.CARD`)}</option>{managed ? <option value="LINE">{t(`${prefix}payment.LINE`)}</option> : null}</select>{errors.sourcePayment ? <small id="transition-source-payment-error" className="field-error">{errors.sourcePayment}</small> : null}</label>
           {managed ? <>
             <div className={styles.transitionSelect}>
-              <label><span id="transition-arrangement-label">{t(`${prefix}arrangement`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><select ref={fieldRefs.arrangement} value={arrangement} required disabled={busy || fixed} aria-labelledby="transition-arrangement-label" aria-invalid={Boolean(errors.arrangement) || undefined} aria-describedby={errors.arrangement ? "transition-arrangement-error" : undefined} onChange={e => { const next = e.target.value; changeCommercial(() => setArrangement(next)); if (errors.arrangement && next) clearError("arrangement"); }}><option value="">{t(`${prefix}choose`)}</option>{fixed ? <option value={arrangement}>{t(`${prefix}originalArrangement`)}</option> : view.arrangements.map(item => <option key={item.id} value={item.id}>{item.label} · {formatDateTime(item.expiresAt, locale)}</option>)}</select>{errors.arrangement ? <small id="transition-arrangement-error" className="field-error">{errors.arrangement}</small> : null}</label>
+              <label><span id="transition-arrangement-label">{t(`${prefix}arrangement`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><select value={arrangement} required disabled={busy || fixed} aria-labelledby="transition-arrangement-label" aria-invalid={Boolean(errors.arrangement) || undefined} aria-describedby={errors.arrangement ? "transition-arrangement-error" : undefined} onChange={e => { const next = e.target.value; changeCommercial(() => setArrangement(next)); if (errors.arrangement && next) clearError("arrangement"); }}><option value="">{t(`${prefix}choose`)}</option>{fixed ? <option value={arrangement}>{t(`${prefix}originalArrangement`)}</option> : view.arrangements.map(item => <option key={item.id} value={item.id}>{item.label} · {formatDateTime(item.expiresAt, locale)}</option>)}</select>{errors.arrangement ? <small id="transition-arrangement-error" className="field-error">{errors.arrangement}</small> : null}</label>
               {selectedArrangement ? <p aria-hidden="true">{t(`${prefix}arrangementExpiry`)} <time dateTime={selectedArrangement.expiresAt}><bdi>{formatDateTime(selectedArrangement.expiresAt, locale)}</bdi></time></p> : null}
             </div>
-            <label><span id="transition-receiver-label">{t(`${prefix}receiver`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input ref={fieldRefs.receiver} required value={receiver} onChange={e => { const next = e.target.value; changeCommercial(() => setReceiver(next)); if (errors.receiver && !metaTransitionReceiverIdProblem(next)) clearError("receiver"); }} dir="ltr" inputMode="numeric" readOnly={fixed} disabled={busy} aria-labelledby="transition-receiver-label" aria-invalid={Boolean(errors.receiver) || undefined} aria-describedby={errors.receiver ? "transition-receiver-error" : undefined} />{errors.receiver ? <small id="transition-receiver-error" className="field-error">{errors.receiver}</small> : null}</label>
-            <label><span id="transition-terms-version-label">{t(`${prefix}termsVersion`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input ref={fieldRefs.termsVersion} required value={version} onChange={e => { const next = e.target.value; changeCommercial(() => setVersion(next)); if (errors.termsVersion && !metaTransitionTermsVersionProblem(next)) clearError("termsVersion"); }} dir="ltr" readOnly={fixed} disabled={busy} aria-labelledby="transition-terms-version-label" aria-invalid={Boolean(errors.termsVersion) || undefined} aria-describedby={errors.termsVersion ? "transition-terms-version-error" : undefined} />{errors.termsVersion ? <small id="transition-terms-version-error" className="field-error">{errors.termsVersion}</small> : null}</label>
-            <label><span id="transition-terms-text-label">{t(`${prefix}terms`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><textarea ref={fieldRefs.terms} required value={terms} onChange={e => { const next = e.target.value; changeCommercial(() => setTerms(next)); if (errors.terms && !metaTransitionTermsTextProblem(next)) clearError("terms"); }} dir="auto" readOnly={fixed} disabled={busy} aria-labelledby="transition-terms-text-label" aria-invalid={Boolean(errors.terms) || undefined} aria-describedby={errors.terms ? "transition-terms-text-error" : undefined} />{errors.terms ? <small id="transition-terms-text-error" className="field-error">{errors.terms}</small> : null}</label>
+            <label><span id="transition-receiver-label">{t(`${prefix}receiver`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input required value={receiver} onChange={e => { const next = e.target.value; changeCommercial(() => setReceiver(next)); if (errors.receiver && !metaTransitionReceiverIdProblem(next)) clearError("receiver"); }} dir="ltr" inputMode="numeric" readOnly={fixed} disabled={busy} aria-labelledby="transition-receiver-label" aria-invalid={Boolean(errors.receiver) || undefined} aria-describedby={errors.receiver ? "transition-receiver-error" : undefined} />{errors.receiver ? <small id="transition-receiver-error" className="field-error">{errors.receiver}</small> : null}</label>
+            <label><span id="transition-terms-version-label">{t(`${prefix}termsVersion`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input required value={version} onChange={e => { const next = e.target.value; changeCommercial(() => setVersion(next)); if (errors.termsVersion && !metaTransitionTermsVersionProblem(next)) clearError("termsVersion"); }} dir="ltr" readOnly={fixed} disabled={busy} aria-labelledby="transition-terms-version-label" aria-invalid={Boolean(errors.termsVersion) || undefined} aria-describedby={errors.termsVersion ? "transition-terms-version-error" : undefined} />{errors.termsVersion ? <small id="transition-terms-version-error" className="field-error">{errors.termsVersion}</small> : null}</label>
+            <label><span id="transition-terms-text-label">{t(`${prefix}terms`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><textarea required value={terms} onChange={e => { const next = e.target.value; changeCommercial(() => setTerms(next)); if (errors.terms && !metaTransitionTermsTextProblem(next)) clearError("terms"); }} dir="auto" readOnly={fixed} disabled={busy} aria-labelledby="transition-terms-text-label" aria-invalid={Boolean(errors.terms) || undefined} aria-describedby={errors.terms ? "transition-terms-text-error" : undefined} />{errors.terms ? <small id="transition-terms-text-error" className="field-error">{errors.terms}</small> : null}</label>
             <div>
               <label className={styles.transitionCheck}>
-                <input ref={fieldRefs.acceptTerms} type="checkbox" name="acceptTerms" required checked={accepted} disabled={busy}
+                <input type="checkbox" name="acceptTerms" required checked={accepted} disabled={busy}
                   aria-invalid={Boolean(errors.acceptTerms) || undefined} aria-describedby={errors.acceptTerms ? "transition-terms-error" : undefined}
                   onChange={e => { setAccepted(e.target.checked); if (e.target.checked) clearError("acceptTerms"); }} />
                 <span>{t(`${prefix}acceptTerms`)} <small aria-hidden="true">{t("common.forms.required")}</small></span>
@@ -327,10 +314,10 @@ function ReviewForm({ view, busy, saving, submit }: { view: MetaTransitionOperat
             </div>
           </> : null}
         </> : null}
-        {action === "TARGET" ? <><label><span id="transition-templates-label">{t(`${prefix}templates`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input ref={fieldRefs.templates} name="templates" required value={templates} dir="ltr" disabled={busy} aria-labelledby="transition-templates-label" aria-invalid={Boolean(errors.templates) || undefined} aria-describedby={errors.templates ? "transition-templates-error" : undefined} onChange={e => { const next = e.target.value; setTemplates(next); if (errors.templates && !sha256HexProblem(next)) clearError("templates"); }} />{errors.templates ? <small id="transition-templates-error" className="field-error">{errors.templates}</small> : null}</label><label><span id="transition-flows-label">{t(`${prefix}flows`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input ref={fieldRefs.flows} name="flows" required value={flows} dir="ltr" disabled={busy} aria-labelledby="transition-flows-label" aria-invalid={Boolean(errors.flows) || undefined} aria-describedby={errors.flows ? "transition-flows-error" : undefined} onChange={e => { const next = e.target.value; setFlows(next); if (errors.flows && !sha256HexProblem(next)) clearError("flows"); }} />{errors.flows ? <small id="transition-flows-error" className="field-error">{errors.flows}</small> : null}</label></> : null}
+        {action === "TARGET" ? <><label><span id="transition-templates-label">{t(`${prefix}templates`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input name="templates" required value={templates} dir="ltr" disabled={busy} aria-labelledby="transition-templates-label" aria-invalid={Boolean(errors.templates) || undefined} aria-describedby={errors.templates ? "transition-templates-error" : undefined} onChange={e => { const next = e.target.value; setTemplates(next); if (errors.templates && !sha256HexProblem(next)) clearError("templates"); }} />{errors.templates ? <small id="transition-templates-error" className="field-error">{errors.templates}</small> : null}</label><label><span id="transition-flows-label">{t(`${prefix}flows`)} <small aria-hidden="true">{t("common.forms.required")}</small></span><input name="flows" required value={flows} dir="ltr" disabled={busy} aria-labelledby="transition-flows-label" aria-invalid={Boolean(errors.flows) || undefined} aria-describedby={errors.flows ? "transition-flows-error" : undefined} onChange={e => { const next = e.target.value; setFlows(next); if (errors.flows && !sha256HexProblem(next)) clearError("flows"); }} />{errors.flows ? <small id="transition-flows-error" className="field-error">{errors.flows}</small> : null}</label></> : null}
         <div>
           <label className={styles.transitionCheck}>
-            <input ref={fieldRefs.reviewed} type="checkbox" name="reviewed" required checked={reviewed} disabled={busy}
+            <input type="checkbox" name="reviewed" required checked={reviewed} disabled={busy}
               aria-invalid={Boolean(errors.reviewed) || undefined} aria-describedby={errors.reviewed ? "transition-evidence-error" : undefined}
               onChange={e => { setReviewed(e.target.checked); if (e.target.checked) clearError("reviewed"); }} />
             <span>{t(`${prefix}confirmEvidence`)} <small aria-hidden="true">{t("common.forms.required")}</small></span>
@@ -340,6 +327,6 @@ function ReviewForm({ view, busy, saving, submit }: { view: MetaTransitionOperat
       </> : null}
     </div>
     {invalid ? <p role="alert">{t(`${prefix}invalid`)}</p> : null}
-    {confirmation && action ? <InlineConfirmation className={styles.supportConfirmation} busy={busy} aria-labelledby="transition-review-confirm" cancel={() => setConfirmation(null)}><div><b id="transition-review-confirm">{t(`${prefix}confirmTitle`)}</b><p>{t(`${prefix}confirmBody`)}</p></div><div><button type="button" data-inline-confirm-initial-focus className={styles.secondaryButton} disabled={busy} onClick={() => setConfirmation(null)}>{t("platform.actions.cancel")}</button><button type="button" className={styles.primaryButton} disabled={!saving && (busy || !view.actions[action])} aria-busy={saving || undefined} aria-disabled={saving || undefined} onClickCapture={guardBusyButton} onClick={() => void submit(action, confirmation)}>{t(`${prefix}record`)}</button></div></InlineConfirmation> : <div className={styles.transitionActions}><button type="submit" className={styles.primaryButton} disabled={busy || !operatorReviewActions.some(a => view.actions[a]) || (action !== "" && !view.actions[action])}>{t(`${prefix}review`)}</button></div>}
+    {confirmation && action ? <InlineConfirmation className={styles.supportConfirmation} busy={busy} aria-labelledby="transition-review-confirm" cancel={() => setConfirmation(null)}><div><b id="transition-review-confirm">{t(`${prefix}confirmTitle`)}</b><p>{t(`${prefix}confirmBody`)}</p></div><div><button type="button" data-inline-confirm-initial-focus className={styles.secondaryButton} disabled={busy} onClick={() => setConfirmation(null)}>{t("platform.actions.cancel")}</button><button type="button" className={styles.primaryButton} disabled={!saving && (busy || !view.actions[action])} {...busyButton(saving)} onClick={() => void submit(action, confirmation)}>{t(`${prefix}record`)}</button></div></InlineConfirmation> : <div className={styles.transitionActions}><button type="submit" className={styles.primaryButton} disabled={busy || !operatorReviewActions.some(a => view.actions[a]) || (action !== "" && !view.actions[action])}>{t(`${prefix}review`)}</button></div>}
   </form>;
 }

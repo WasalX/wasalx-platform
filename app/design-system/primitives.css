@@ -21,7 +21,7 @@
     var(--wx-line-height-default) var(--wx-font-sans);
   cursor: pointer;
   transition:
-    background var(--wx-duration-default) var(--wx-ease-enter),
+    background-color var(--wx-duration-default) var(--wx-ease-enter),
     border-color var(--wx-duration-default) var(--wx-ease-enter),
     color var(--wx-duration-default) var(--wx-ease-enter);
 }
@@ -167,6 +167,7 @@
   background: var(--wx-color-surface);
   padding: var(--wx-space-6);
   text-align: center;
+  contain: layout style;
 }
 
 .wx-state-content {
@@ -241,10 +242,13 @@
 }
 
 .wx-data-panel {
+  min-inline-size: 0;
+  max-inline-size: 100%;
   overflow: hidden;
   border: 1px solid var(--wx-color-border);
   border-radius: var(--wx-radius-panel);
   background: var(--wx-color-surface);
+  contain: layout style;
 }
 
 .wx-data-panel header {

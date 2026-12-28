@@ -1,8 +1,9 @@
 "use client";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { REVIEW_REFERENCE_MAX_LENGTH, reviewReferenceProblem } from "../packages/core/src/operator-field-rules.ts";
-import { InlineConfirmation } from "./ModalDialog";
+import { focusFirstInvalidField } from "./EditorForm";
+import { focusResult, InlineConfirmation } from "./ModalDialog";
 import { RecordHead, RecordPage, RecordSheet } from "./RecordPage";
 import { useI18n } from "./I18nProvider";
 import { formatNumber } from "../lib/i18n/format.ts";
@@ -16,8 +17,9 @@ import { deliveryRetriesAutomatically, deliveryDestination, deliveryHoldReason, 
 import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, DetailNotFound, Empty, Toolbar, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, safeNavigationTarget } from "./tenant-ui";
 import { MessageStatus, MessageTimeline, messageStatusView } from "./MessageStatus";
 import { Segmented } from "./design-system/kit";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton } from "./design-system/primitives";
 import { MarketingIcon } from "./MarketingIcon";
+import { createAbortableRequestFence, spacerCellStyle, spacerRowStyle, useDebouncedValue, useTableWindow } from "./table-window";
 import styles from "./Deliveries.module.css";
 import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
@@ -159,12 +161,38 @@ export function Deliveries({
   const [olderPageAvailable,setOlderPageAvailable]=useState(true);
   const loadOlderRef=useRef<HTMLButtonElement>(null);
   const deliveriesPanelRef=useRef<HTMLElement>(null);
-  const rows=[...pageRows,...olderRows.filter(row=>!pageRows.some(current=>current.id===row.id))];
+  const olderFence = useRef(createAbortableRequestFence());
+  useEffect(() => {
+    const fence = olderFence.current;
+    return () => fence.invalidate();
+  }, []);
+  const rows = useMemo(() => {
+    if (!olderRows.length) return pageRows;
+    const currentIds = new Set(pageRows.map((current) => String(current.id)));
+    return [...pageRows, ...olderRows.filter((row) => !currentIds.has(String(row.id)))];
+  }, [olderRows, pageRows]);
   const canLoadOlder=olderRows.length?olderPageAvailable:pageRows.length===DELIVERY_PAGE_SIZE;
   const loadOlder=async()=>{
-    const cursor=rows.at(-1)?.id;if(!cursor||loadingOlder)return;const focused=document.activeElement===loadOlderRef.current;setLoadingOlder(true);setOlderError(null);
-    try{const response=await fetch(`/api/deliveries?limit=${DELIVERY_PAGE_SIZE}&before=${encodeURIComponent(String(cursor))}`,{cache:"no-store"});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as RecordRow[];const hasMore=next.length===DELIVERY_PAGE_SIZE;setOlderRows(current=>[...current,...next.filter(row=>!current.some(item=>item.id===row.id))]);setOlderPageAvailable(hasMore);if(focused&&!hasMore){window.requestAnimationFrame(()=>{const firstId=next[0]?.id;const rowAction=firstId?deliveriesPanelRef.current?.querySelector<HTMLElement>(`[data-delivery-action="${CSS.escape(String(firstId))}"]`):null;(rowAction??deliveriesPanelRef.current?.querySelector<HTMLElement>(".wide-table"))?.focus()})}}
-    catch(problem){setOlderError(operatorFailureMessage(problem, t("tenant.deliveries.errors.loadOlder")))}finally{setLoadingOlder(false)}
+    const cursor=rows.at(-1)?.id;if(!cursor||loadingOlder)return;
+    const focused=document.activeElement===loadOlderRef.current;
+    const request = olderFence.current.begin();
+    setLoadingOlder(true);setOlderError(null);
+    try{
+      const response=await fetch(`/api/deliveries?limit=${DELIVERY_PAGE_SIZE}&before=${encodeURIComponent(String(cursor))}`,{cache:"no-store",signal:request.signal});
+      if(!request.isCurrent())return;
+      if(!response.ok)throw operatorLocalFailure(await apiError(response));
+      const next=await response.json() as RecordRow[];
+      if(!request.isCurrent())return;
+      const hasMore=next.length===DELIVERY_PAGE_SIZE;
+      setOlderRows(current=>{
+        const existing = new Set(current.map((item) => String(item.id)));
+        return [...current,...next.filter(row=>!existing.has(String(row.id)))];
+      });
+      setOlderPageAvailable(hasMore);
+      if(focused&&!hasMore){window.requestAnimationFrame(()=>{const firstId=next[0]?.id;const rowAction=firstId?deliveriesPanelRef.current?.querySelector<HTMLElement>(`[data-delivery-action="${CSS.escape(String(firstId))}"]`):null;focusResult(rowAction??deliveriesPanelRef.current?.querySelector<HTMLElement>(".wide-table")??null)})}
+    }
+    catch(problem){if(request.isCurrent()&&!isAbortError(problem))setOlderError(operatorFailureMessage(problem, t("tenant.deliveries.errors.loadOlder")))}
+    finally{if(request.isCurrent())setLoadingOlder(false)}
   };
   const reviewPages = useListPaging<RecordRow & { id: string }>("/api/reviews", t("tenant.deliveries.errors.reviewQueue"));
   const { read: readReviews, replace: replaceReviews, pending: reviewsPending, clear: clearReviews } = reviewPages;
@@ -203,13 +231,39 @@ export function Deliveries({
   }, [readReviews, replaceReviews, reviewsPending, reviewDenied, reviewsLoaded, setReviewLoading, t]);
   useEffect(()=>{if(mode!=="review"||!canReadReview||reviewLoaded)return;const fence=reviewLoadFence.current;const controller=new AbortController();const timer=window.setTimeout(()=>void loadReviews(controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer);fence.invalidate()}},[mode,canReadReview,reviewLoaded,loadReviews]);
   useVisibleRefresh((signal) => loadReviews(signal), mode === "review" && canReadReview && selectedReviewId === null);
-  const connectionName = (row: RecordRow) => {
-    const name = connections?.find((item) => item.id === row.connection_id)?.name;
-    return row.connection_id && typeof name === "string" ? name : null;
-  };
-  const needle = query.trim().replace(/^#/u, "").toLocaleLowerCase(locale);
-  const filtered = rows.filter((row) => inFilter(row, filter) && (!needle ||
-    [deliveryDestination(row, t), row.ticket_number, connectionName(row)].some((value) => String(value ?? "").toLocaleLowerCase(locale).includes(needle))));
+  const connectionNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!connections) return map;
+    for (const item of connections) {
+      if (item.id && typeof item.name === "string") map.set(String(item.id), item.name);
+    }
+    return map;
+  }, [connections]);
+  const connectionName = useCallback(
+    (row: RecordRow) => (row.connection_id ? connectionNameMap.get(String(row.connection_id)) ?? null : null),
+    [connectionNameMap],
+  );
+  const debouncedQuery = useDebouncedValue(query, 120);
+  const deferredQuery = useDeferredValue(debouncedQuery);
+  const needle = deferredQuery.trim().replace(/^#/u, "").toLocaleLowerCase(locale);
+  const filtered = useMemo(
+    () =>
+      rows.filter(
+        (row) =>
+          inFilter(row, filter) &&
+          (!needle ||
+            [deliveryDestination(row, t), row.ticket_number, connectionName(row)].some((value) =>
+              String(value ?? "").toLocaleLowerCase(locale).includes(needle),
+            )),
+      ),
+    [connectionName, filter, locale, needle, rows, t],
+  );
+  const failedCount = useMemo(() => rows.filter((row) => inFilter(row, "failed")).length, [rows]);
+  const handleRetry = useCallback(
+    (id: string, _unknown: boolean, revision: string) => retry(id, false, revision),
+    [retry],
+  );
+  const handleReviewUnknown = useCallback((id: string | null) => selectReview(id), [selectReview]);
   const count = (value: number) => value ? formatNumber(value, locale) : undefined;
   // A failed first load has no count to show; a failed refresh keeps the last confirmed one.
   const reviewCount = reviewError && !reviews?.length ? 0 : openReviewCount ?? reviews?.filter(item => item.state === "OPEN").length ?? 0;
@@ -222,7 +276,7 @@ export function Deliveries({
         value={mode === "review" ? "review" : filter}
         options={[
           { value: "all", label: t("tenant.deliveries.filters.all") },
-          { value: "failed", label: t("tenant.deliveries.filters.needsAttention"), count: count(rows.filter(row => inFilter(row, "failed")).length) },
+          { value: "failed", label: t("tenant.deliveries.filters.needsAttention"), count: count(failedCount) },
           ...(canReadReview ? [{ value: "review" as const, label: t("tenant.deliveries.operatorReview"), count: count(reviewCount) }] : []),
           { value: "queued", label: t("tenant.deliveries.filters.queued") },
           { value: "delivered", label: t("tenant.deliveries.filters.delivered") },
@@ -238,16 +292,14 @@ export function Deliveries({
         connectionName={connections ? connectionName : undefined}
         canReadContent={canReadContent}
         mutationHeaders={mutationHeaders}
-        reviewUnknown={canReadReview ? (id)=>selectReview(id) : undefined}
+        reviewUnknown={canReadReview ? handleReviewUnknown : undefined}
         retryPending={retryPending}
-        retry={canRetry
-          ? (id, _unknown, revision) => retry(id, false, revision)
-          : undefined}
+        retry={canRetry ? handleRetry : undefined}
       /> : <Empty
         title={t(rows.length ? "tenant.deliveries.empty.filteredTitle" : "tenant.deliveries.empty.title")}
         body={rows.length ? "" : t("tenant.deliveries.empty.body")}
       />}
-      {canLoadOlder?<div className="audit-pagination"><button ref={loadOlderRef} type="button" className="button secondary" aria-busy={loadingOlder||undefined} aria-disabled={loadingOlder||undefined} onClickCapture={guardBusyButton} onClick={()=>void loadOlder()}>{t(loadingOlder?"tenant.deliveries.loadingOlder":"tenant.deliveries.loadOlder")}</button></div>:null}
+      {canLoadOlder?<div className="audit-pagination"><button ref={loadOlderRef} type="button" className="button secondary" {...busyButton(loadingOlder)} onClick={()=>void loadOlder()}>{t(loadingOlder?"tenant.deliveries.loadingOlder":"tenant.deliveries.loadOlder")}</button></div>:null}
       {olderError?<p className="audit-load-error" role="alert">{olderError}</p>:null}
       {!canInspect ? <div className="demo-table-note" role="note"><span aria-hidden="true">i</span><p><b>{t("tenant.deliveries.preview.title")}</b><small>{t("tenant.deliveries.preview.body")}</small></p></div> : null}
       </div>:<div>
@@ -263,14 +315,53 @@ export function Deliveries({
   </>);
 }
 
+const ReviewRow = memo(function ReviewRow({
+  item,
+  ariaRowIndex,
+  open,
+}: {
+  item: RecordRow;
+  ariaRowIndex?: number;
+  open: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const id = String(item.id);
+  return (
+    <tr aria-rowindex={ariaRowIndex}>
+      <td><b>{reviewReason(item,t)}</b><small>{reviewSummary(item,t)}</small></td>
+      <td><b><bdi>{String(item.group_name ?? item.connection_name ?? t("tenant.deliveries.review.workspace"))}</bdi></b></td>
+      <td><RelativeTime value={item.created_at} /></td>
+      <td><Status value={reviewState(item.state)} /></td>
+      <td><button className="button small secondary" onClick={() => open(id)}>{t("tenant.deliveries.review.review")}</button></td>
+    </tr>
+  );
+});
+
 function ReviewQueue({rows,loading,error,reload,open}:{rows:RecordRow[]|null;loading:boolean;error:string|null;reload:()=>Promise<void>;open:(id:string)=>void}){
   const { t } = useI18n();
+  const items = rows ?? [];
+  const {
+    bindContainer,
+    startIndex,
+    endIndex,
+    topHeight,
+    bottomHeight,
+    virtualized,
+    ariaRowCount,
+    rowIndex,
+  } = useTableWindow<HTMLTableElement>({
+    count: items.length,
+    rowHeight: 64,
+    mobileRowHeight: 140,
+    overscan: 8,
+    threshold: 50,
+  });
   if(loading&&rows===null)return <div className="review-loading" role="status" aria-live="polite"><span/><span/><span/><b>{t("tenant.deliveries.review.loading")}</b></div>;
   if(error&&rows===null)return <div className="connection-detail-error review-load-error" role="alert"><span>!</span><div><b>{t("tenant.deliveries.review.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void reload()}>{t("tenant.deliveries.actions.retry")}</button></div></div>;
-  const items=rows??[];
+  const visibleItems = virtualized ? items.slice(startIndex, endIndex) : items;
   return <>
     {error?<div className="review-inline-error" role="alert"><span>{t("tenant.data.refreshFailed")}</span><button className="text-button" onClick={()=>void reload()}>{t("tenant.deliveries.actions.retry")}</button></div>:null}
-    {items.length?<WideTable><table className={`stacked-table review-table ${styles.queue}`}><thead><tr><th>{t("tenant.deliveries.review.reason")}</th><th>{t("tenant.deliveries.review.context")}</th><th>{t("tenant.deliveries.review.created")}</th><th>{t("tenant.deliveries.table.status")}</th><th><span className="sr-only">{t("tenant.deliveries.review.action")}</span></th></tr></thead><tbody>{items.map(item=><tr key={String(item.id)}><td><b>{reviewReason(item,t)}</b><small>{reviewSummary(item,t)}</small></td><td><b><bdi>{String(item.group_name??item.connection_name??t("tenant.deliveries.review.workspace"))}</bdi></b></td><td><RelativeTime value={item.created_at}/></td><td><Status value={reviewState(item.state)}/></td><td><button className="button small secondary" onClick={()=>open(String(item.id))}>{t("tenant.deliveries.review.review")}</button></td></tr>)}</tbody></table></WideTable>:error?null:<Empty title={t("tenant.deliveries.review.emptyTitle")} body=""/>}
+    {items.length?<WideTable><table ref={bindContainer} className={`stacked-table review-table ${styles.queue}`} aria-rowcount={ariaRowCount}><thead><tr aria-rowindex={virtualized ? 1 : undefined}><th>{t("tenant.deliveries.review.reason")}</th><th>{t("tenant.deliveries.review.context")}</th><th>{t("tenant.deliveries.review.created")}</th><th>{t("tenant.deliveries.table.status")}</th><th><span className="sr-only">{t("tenant.deliveries.review.action")}</span></th></tr></thead><tbody>{topHeight > 0 ? <tr aria-hidden="true" data-table-window-spacer="top" style={spacerRowStyle(topHeight)}><td colSpan={5} style={spacerCellStyle(topHeight)} /></tr> : null}{visibleItems.map((item, offset)=><ReviewRow key={String(item.id)} item={item} ariaRowIndex={rowIndex(startIndex + offset)} open={open} />)}{bottomHeight > 0 ? <tr aria-hidden="true" data-table-window-spacer="bottom" style={spacerRowStyle(bottomHeight)}><td colSpan={5} style={spacerCellStyle(bottomHeight)} /></tr> : null}</tbody></table></WideTable>:error?null:<Empty title={t("tenant.deliveries.review.emptyTitle")} body=""/>}
   </>;
 }
 
@@ -282,7 +373,7 @@ function DeliveryStopRetry({detail,mutationHeaders,changed,busy}:{detail:RecordR
   const confirmStopRef=useRef<HTMLButtonElement>(null);
   const stoppedRef=useRef<HTMLParagraphElement>(null);
   const focusStopped=useRef(false);
-  useEffect(()=>{if(detail.retry_stopped&&focusStopped.current){focusStopped.current=false;stoppedRef.current?.focus()}},[detail.retry_stopped]);
+  useEffect(()=>{if(detail.retry_stopped&&focusStopped.current){focusStopped.current=false;focusResult(stoppedRef.current)}},[detail.retry_stopped]);
   const stop=async()=>{
     if(!confirmation||inFlight.current)return;
     focusStopped.current=document.activeElement===confirmStopRef.current;
@@ -301,7 +392,7 @@ function DeliveryStopRetry({detail,mutationHeaders,changed,busy}:{detail:RecordR
     {confirmation?<InlineConfirmation busy={pending} className={`review-discard-confirm ${styles.confirm}`} aria-label={t("tenant.deliveries.stopRetry.title")} cancel={()=>setConfirmation(null)}>
       <p>{t("tenant.deliveries.stopRetry.warning")}</p><div>
         <button type="button" className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={()=>setConfirmation(null)}>{t("tenant.deliveries.actions.cancel")}</button>
-        <button ref={confirmStopRef} type="button" className="button connection-detail-danger-button" aria-busy={pending||undefined} aria-disabled={pending||undefined} onClickCapture={guardBusyButton} onClick={()=>void stop()}>{t(pending?"tenant.deliveries.stopRetry.pending":"tenant.deliveries.stopRetry.title")}</button>
+        <button ref={confirmStopRef} type="button" className="button connection-detail-danger-button" {...busyButton(pending)} onClick={()=>void stop()}>{t(pending?"tenant.deliveries.stopRetry.pending":"tenant.deliveries.stopRetry.title")}</button>
       </div>
     </InlineConfirmation>:<button type="button" className="button secondary" onClick={()=>{setError(null);setConfirmation({key:crypto.randomUUID(),revision:String(detail.revision)})}}>{t("tenant.deliveries.stopRetry.title")}</button>}
   </>;
@@ -363,7 +454,7 @@ return <RecordPage close={mutationPending?()=>{}:close} returnFocus={()=>documen
         <div className={styles.bannerActions}>
           {detail.ordering_predecessor_id?<a className="button secondary" href={`/app?view=deliveries&delivery=${encodeURIComponent(String(detail.ordering_predecessor_id))}`}>{t("tenant.deliveries.hold.inspectEarlier")}</a>:null}
           {canRetry?<DeliveryStopRetry detail={detail} mutationHeaders={mutationHeaders} changed={async()=>{setDetail(current=>current?{...current,manual_retry_allowed:false,retry_stopped:true}:current);await load(true)}} busy={setMutationPending}/>:null}
-          {canTryAgain?<button type="button" className="button primary" disabled={mutationPending&&!retryPending(id)} aria-busy={retryPending(id)||undefined} aria-disabled={retryPending(id)||undefined} onClickCapture={guardBusyButton} onClick={()=>{retry(id,false,String(detail.revision??detail.updated_at));close()}}>{t(retryPending(id)?"tenant.deliveries.actions.retrying":"tenant.deliveries.actions.retry")}</button>:null}
+          {canTryAgain?<button type="button" className="button primary" disabled={mutationPending&&!retryPending(id)} {...busyButton(retryPending(id))} onClick={()=>{retry(id,false,String(detail.revision??detail.updated_at));close()}}>{t(retryPending(id)?"tenant.deliveries.actions.retrying":"tenant.deliveries.actions.retry")}</button>:null}
           {detail.state==="OUTCOME_UNKNOWN"&&check?<button className="button primary" onClick={()=>check(reviewId)}>{t("tenant.deliveries.actions.reviewOutcome")}</button>:null}
         </div>
       </section>:null}
@@ -375,7 +466,7 @@ return <RecordPage close={mutationPending?()=>{}:close} returnFocus={()=>documen
 
 function ReviewDetailDrawer({id,close,canReview,showDiagnostics,mutationHeaders,changed}:{id:string;close:()=>void;canReview:boolean;showDiagnostics:boolean;mutationHeaders:Record<string,string>;changed:()=>Promise<void>}){
   const { locale, t } = useI18n();
-  const [detail,setDetail]=useState<RecordRow|null>(null);const[loading,setLoading]=useState(true);const[error,setError]=useState<string|null>(null);const[actionError,setActionError]=useState<string|null>(null);const[pending,setPending]=useState(false);const[resolutionCode,setResolutionCode]=useState("REVIEWED_NO_ACTION");const[ruleId,setRuleId]=useState("");const[reference,setReference]=useState("");const[reprocessErrors,setReprocessErrors]=useState<{rule?:string;reference?:string}>({});const reprocessRuleRef=useRef<HTMLSelectElement>(null);const reprocessReferenceRef=useRef<HTMLInputElement>(null);const[confirmDiscard,setConfirmDiscard]=useState(false);const[confirmActionRetry,setConfirmActionRetry]=useState(false);const[actionRetryConfirmation,setActionRetryConfirmation]=useState("");const actionRetryInput=useRef<HTMLInputElement>(null);const actionRetryTrigger=useRef<HTMLButtonElement>(null);
+  const [detail,setDetail]=useState<RecordRow|null>(null);const[loading,setLoading]=useState(true);const[error,setError]=useState<string|null>(null);const[actionError,setActionError]=useState<string|null>(null);const[pending,setPending]=useState(false);const[resolutionCode,setResolutionCode]=useState("REVIEWED_NO_ACTION");const[ruleId,setRuleId]=useState("");const[reference,setReference]=useState("");const[reprocessErrors,setReprocessErrors]=useState<{rule?:string;reference?:string}>({});const[confirmDiscard,setConfirmDiscard]=useState(false);const[confirmActionRetry,setConfirmActionRetry]=useState(false);const[actionRetryConfirmation,setActionRetryConfirmation]=useState("");const actionRetryInput=useRef<HTMLInputElement>(null);const actionRetryTrigger=useRef<HTMLButtonElement>(null);
   const [confirmCompleted,setConfirmCompleted]=useState(false);
   const actionInFlight=useRef(false);
   const actionAttempt=useRef<{fingerprint:string;key:string}|null>(null);
@@ -384,7 +475,7 @@ function ReviewDetailDrawer({id,close,canReview,showDiagnostics,mutationHeaders,
   useEffect(()=>{const fence=loadFence.current;const controller=new AbortController();const timer=window.setTimeout(()=>void load(controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer);fence.invalidate()}},[load]);
   const act=async(action:"resolve"|"discard"|"reprocess",options:{resolutionCode?:string;confirmation?:string}={})=>{if(!detail||actionInFlight.current)return;actionInFlight.current=true;setPending(true);setActionError(null);try{const body:Record<string,unknown>={expectedVersion:Number(detail.version)};if(action==="resolve"){body.resolutionCode=options.resolutionCode??resolutionCode;if(options.confirmation)body.confirmation=options.confirmation}if(action==="reprocess"){body.ruleId=ruleId;body.normalizedReference=reference.trim()}const fingerprint=JSON.stringify([id,action,body]);if(actionAttempt.current?.fingerprint!==fingerprint)actionAttempt.current={fingerprint,key:crypto.randomUUID()};const response=await fetch(`/api/reviews/${encodeURIComponent(id)}/${action}`,{method:"POST",headers:{...mutationHeaders,"idempotency-key":actionAttempt.current.key},body:JSON.stringify(body)});if(!response.ok)throw operatorLocalFailure(await apiError(response));await changed();close()}catch(problem){setActionError(operatorFailureMessage(problem, t("common.errors.network")))}finally{actionInFlight.current=false;setPending(false)}};
   const referenceErrorText=(value:string)=>{const problem=reviewReferenceProblem(value);if(!problem)return undefined;if(problem==="long")return t("tenant.deliveries.review.referenceTooLong",{max:formatNumber(REVIEW_REFERENCE_MAX_LENGTH,locale)});if(problem==="control")return t("common.forms.controlCharacters");return t("tenant.deliveries.review.referenceRequired")};
-  const submitReprocess=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();if(!canReview||pending)return;const next:{rule?:string;reference?:string}={};if(!ruleId)next.rule=t("tenant.deliveries.review.ruleRequired");const refError=referenceErrorText(reference);if(refError)next.reference=refError;if(next.rule||next.reference){flushSync(()=>setReprocessErrors(next));(next.rule?reprocessRuleRef:reprocessReferenceRef).current?.focus();return}setReprocessErrors({});void act("reprocess")};
+  const submitReprocess=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();if(!canReview||pending)return;const next:{rule?:string;reference?:string}={};if(!ruleId)next.rule=t("tenant.deliveries.review.ruleRequired");const refError=referenceErrorText(reference);if(refError)next.reference=refError;if(next.rule||next.reference){const form=event.currentTarget;flushSync(()=>setReprocessErrors(next));focusFirstInvalidField(form);return}setReprocessErrors({});void act("reprocess")};
   const metadata=visibleReviewMetadata(detail?.safe_metadata,showDiagnostics,detail?.state);const ruleOptions=Array.isArray(detail?.rule_options)?detail.rule_options as RecordRow[]:[];
   const groupActionUnknown=detail?.reason_code==="GROUP_ACTION_OUTCOME_UNKNOWN"&&Boolean(detail.group_action_execution_id);
   const [confirmNoFurther,setConfirmNoFurther]=useState(false);
@@ -394,21 +485,21 @@ function ReviewDetailDrawer({id,close,canReview,showDiagnostics,mutationHeaders,
       {!canReview?<div className="group-config-readonly"><span>i</span><p><b>{t("tenant.deliveries.review.readOnly")}</b>{t("tenant.deliveries.review.readOnlyBody")}</p></div>:null}
       {actionError?<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span>!</span><div><b>{t("tenant.deliveries.review.actionUnconfirmed")}</b><p>{actionError}</p>{requiresPrivilegedReauthentication(actionError)?<a className="button small secondary" href={privilegedStepUpHref(`/app?view=deliveries&workspace=review&review=${encodeURIComponent(id)}`)}>{t("tenant.deliveries.actions.reauthenticate")}</a>:null}</div></div>:null}
       <section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.safeEvidence")}</h3><p>{reviewSummary(detail,t)}</p></div><Status value={reviewState(detail.state)}/></div><dl className="review-evidence"><div><dt>{t("tenant.deliveries.review.source")}</dt><dd>{reviewSource(detail.source_kind,t)}</dd></div><div><dt>{t("tenant.deliveries.review.context")}</dt><dd><bdi>{String(detail.group_name??detail.connection_name??t("tenant.deliveries.review.workspace"))}</bdi></dd></div><div><dt>{t("tenant.deliveries.review.created")}</dt><dd><RelativeTime value={detail.created_at} pastOnly/></dd></div><div><dt>{t("tenant.deliveries.detail.channel")}</dt><dd>{detail.provider?t(String(detail.provider).toLowerCase()==="meta"?"tenant.connections.officialWhatsApp":"tenant.connections.linkedDevice"):t("tenant.deliveries.review.methodUnavailable")}</dd></div>{metadata.map(([key,value])=><div key={key}><dt>{showDiagnostics?<bdi>{key}</bdi>:t(`tenant.deliveries.review.metadata.${key}`)}</dt><dd><bdi>{reviewMetadataValue(value,locale,t,showDiagnostics)}</bdi></dd></div>)}</dl>{typeof detail.delivery_id==="string"?<a className="button secondary" href={`/app?view=deliveries&delivery=${encodeURIComponent(detail.delivery_id)}`}>{t("tenant.deliveries.review.originalDelivery")}</a>:null}</section>
-      {detail.source_kind==="INBOUND"&&detail.state==="OPEN"&&!groupActionUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.reprocessTitle")}</h3><p>{t("tenant.deliveries.review.reprocessBody")}</p></div></div><form className="review-reprocess-form" noValidate onSubmit={submitReprocess}><label><span id="review-reprocess-rule-label">{t("tenant.deliveries.review.activeRule")} <small aria-hidden="true">{t("common.forms.required")}</small></span><select ref={reprocessRuleRef} required value={ruleId} disabled={!canReview||pending} aria-labelledby="review-reprocess-rule-label" aria-invalid={Boolean(reprocessErrors.rule)||undefined} aria-describedby={reprocessErrors.rule?"review-reprocess-rule-error":undefined} onChange={event=>{const next=event.target.value;setRuleId(next);if(reprocessErrors.rule&&next)setReprocessErrors(current=>({...current,rule:undefined}))}}><option value="">{t("tenant.deliveries.review.selectRule")}</option>{ruleOptions.map(rule=><option key={String(rule.id)} value={String(rule.id)}>{String(rule.name)}</option>)}</select>{reprocessErrors.rule?<small id="review-reprocess-rule-error" className="field-error">{reprocessErrors.rule}</small>:null}</label><label><span id="review-reprocess-reference-label">{t("tenant.deliveries.review.correctedReference")} <small aria-hidden="true">{t("common.forms.required")}</small></span><input ref={reprocessReferenceRef} className="mono" required value={reference} disabled={!canReview||pending} aria-labelledby="review-reprocess-reference-label" aria-invalid={Boolean(reprocessErrors.reference)||undefined} aria-describedby={reprocessErrors.reference?"review-reprocess-reference-error":undefined} onChange={event=>{const next=event.target.value;setReference(next);if(reprocessErrors.reference&&!reviewReferenceProblem(next))setReprocessErrors(current=>({...current,reference:undefined}))}} placeholder={t("tenant.deliveries.review.referencePlaceholder")}/>{reprocessErrors.reference?<small id="review-reprocess-reference-error" className="field-error">{reprocessErrors.reference}</small>:null}</label><button type="submit" className="button primary" disabled={!canReview&&!pending} aria-busy={pending||undefined} aria-disabled={pending||undefined} onClickCapture={guardBusyButton}>{t(pending?"tenant.deliveries.review.queuing":"tenant.deliveries.review.validateReprocess")}</button></form></section>:null}
-      {detail.state==="OPEN"&&groupActionUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.groupAction.title")}</h3><p>{t("tenant.deliveries.review.groupAction.body")}</p></div></div><div className="review-resolution review-action-recovery"><button className="button primary" disabled={!canReview||pending} onClick={()=>{setConfirmActionRetry(false);setConfirmCompleted(true)}}>{t(pending?"tenant.deliveries.review.groupAction.recording":"tenant.deliveries.review.groupAction.alreadyCompleted")}</button><button ref={actionRetryTrigger} className="button secondary" disabled={!canReview||pending} onClick={()=>{setConfirmCompleted(false);setActionRetryConfirmation("");setConfirmActionRetry(true);window.requestAnimationFrame(()=>actionRetryInput.current?.focus())}}>{t("tenant.deliveries.review.groupAction.retryEllipsis")}</button></div>{confirmActionRetry?<form className="review-discard-confirm review-action-retry-confirm" aria-label={t("tenant.deliveries.review.groupAction.retryLabel")} onSubmit={event=>{event.preventDefault();if(actionRetryConfirmation==="RETRY")void act("resolve",{resolutionCode:"ACTION_RETRY_REQUESTED",confirmation:actionRetryConfirmation})}}><label className="privacy-confirm-input" htmlFor="group-action-retry-confirmation"><span id="group-action-retry-help">{t("tenant.deliveries.review.groupAction.retryWarning")} {t("tenant.deliveries.review.groupAction.type")} <code dir="ltr">RETRY</code>.</span><input ref={actionRetryInput} id="group-action-retry-confirmation" dir="ltr" required pattern="RETRY" maxLength={5} autoComplete="off" spellCheck={false} aria-describedby="group-action-retry-help" value={actionRetryConfirmation} onChange={event=>setActionRetryConfirmation(event.target.value)}/></label><div><button type="button" className="button secondary" onClick={()=>{setConfirmActionRetry(false);window.requestAnimationFrame(()=>actionRetryTrigger.current?.focus())}}>{t("tenant.deliveries.actions.cancel")}</button><button type="submit" className="button connection-detail-danger-button" disabled={!pending&&actionRetryConfirmation!=="RETRY"} aria-busy={pending||undefined} aria-disabled={pending||undefined} onClickCapture={guardBusyButton}>{t("tenant.deliveries.review.groupAction.confirmRetry")}</button></div></form>:null}</section>:null}
-      {detail.state==="OPEN"&&deliveryOutcomeUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.deliveryOutcome.title")}</h3><p>{t("tenant.deliveries.review.deliveryOutcome.body")}</p></div></div><div className="review-resolution review-action-recovery"><button className="button primary" disabled={!canReview||pending} onClick={()=>{setConfirmNoFurther(false);setConfirmActionRetry(false);setConfirmCompleted(true)}}>{t(pending?"tenant.deliveries.review.deliveryOutcome.recording":"tenant.deliveries.review.deliveryOutcome.sent")}</button><button ref={actionRetryTrigger} className="button secondary" disabled={!canReview||pending} onClick={()=>{setConfirmNoFurther(false);setConfirmCompleted(false);setActionRetryConfirmation("");setConfirmActionRetry(true);window.requestAnimationFrame(()=>actionRetryInput.current?.focus())}}>{t("tenant.deliveries.review.deliveryOutcome.retryEllipsis")}</button></div>{confirmActionRetry?<form className="review-discard-confirm review-action-retry-confirm" aria-label={t("tenant.deliveries.review.deliveryOutcome.retryLabel")} onSubmit={event=>{event.preventDefault();if(actionRetryConfirmation==="RETRY")void act("resolve",{resolutionCode:"DELIVERY_RETRY_REQUESTED",confirmation:actionRetryConfirmation})}}><label className="privacy-confirm-input" htmlFor="delivery-outcome-retry-confirmation"><span id="delivery-outcome-retry-help">{t("tenant.deliveries.review.deliveryOutcome.retryWarning")} {t("tenant.deliveries.review.groupAction.type")} <code dir="ltr">RETRY</code>.</span><input ref={actionRetryInput} id="delivery-outcome-retry-confirmation" dir="ltr" required pattern="RETRY" maxLength={5} autoComplete="off" spellCheck={false} aria-describedby="delivery-outcome-retry-help" value={actionRetryConfirmation} onChange={event=>setActionRetryConfirmation(event.target.value)}/></label><div><button type="button" className="button secondary" onClick={()=>{setConfirmActionRetry(false);window.requestAnimationFrame(()=>actionRetryTrigger.current?.focus())}}>{t("tenant.deliveries.actions.cancel")}</button><button type="submit" className="button connection-detail-danger-button" disabled={!pending&&actionRetryConfirmation!=="RETRY"} aria-busy={pending||undefined} aria-disabled={pending||undefined} onClickCapture={guardBusyButton}>{t("tenant.deliveries.review.deliveryOutcome.confirmRetry")}</button></div></form>:null}</section>:null}
+      {detail.source_kind==="INBOUND"&&detail.state==="OPEN"&&!groupActionUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.reprocessTitle")}</h3><p>{t("tenant.deliveries.review.reprocessBody")}</p></div></div><form className="review-reprocess-form" noValidate onSubmit={submitReprocess}><label><span id="review-reprocess-rule-label">{t("tenant.deliveries.review.activeRule")} <small aria-hidden="true">{t("common.forms.required")}</small></span><select required value={ruleId} disabled={!canReview||pending} aria-labelledby="review-reprocess-rule-label" aria-invalid={Boolean(reprocessErrors.rule)||undefined} aria-describedby={reprocessErrors.rule?"review-reprocess-rule-error":undefined} onChange={event=>{const next=event.target.value;setRuleId(next);if(reprocessErrors.rule&&next)setReprocessErrors(current=>({...current,rule:undefined}))}}><option value="">{t("tenant.deliveries.review.selectRule")}</option>{ruleOptions.map(rule=><option key={String(rule.id)} value={String(rule.id)}>{String(rule.name)}</option>)}</select>{reprocessErrors.rule?<small id="review-reprocess-rule-error" className="field-error">{reprocessErrors.rule}</small>:null}</label><label><span id="review-reprocess-reference-label">{t("tenant.deliveries.review.correctedReference")} <small aria-hidden="true">{t("common.forms.required")}</small></span><input className="mono" required value={reference} disabled={!canReview||pending} aria-labelledby="review-reprocess-reference-label" aria-invalid={Boolean(reprocessErrors.reference)||undefined} aria-describedby={reprocessErrors.reference?"review-reprocess-reference-error":undefined} onChange={event=>{const next=event.target.value;setReference(next);if(reprocessErrors.reference&&!reviewReferenceProblem(next))setReprocessErrors(current=>({...current,reference:undefined}))}} placeholder={t("tenant.deliveries.review.referencePlaceholder")}/>{reprocessErrors.reference?<small id="review-reprocess-reference-error" className="field-error">{reprocessErrors.reference}</small>:null}</label><button type="submit" className="button primary" disabled={!canReview&&!pending} {...busyButton(pending)}>{t(pending?"tenant.deliveries.review.queuing":"tenant.deliveries.review.validateReprocess")}</button></form></section>:null}
+      {detail.state==="OPEN"&&groupActionUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.groupAction.title")}</h3><p>{t("tenant.deliveries.review.groupAction.body")}</p></div></div><div className="review-resolution review-action-recovery"><button className="button primary" disabled={!canReview||pending} onClick={()=>{setConfirmActionRetry(false);setConfirmCompleted(true)}}>{t(pending?"tenant.deliveries.review.groupAction.recording":"tenant.deliveries.review.groupAction.alreadyCompleted")}</button><button ref={actionRetryTrigger} className="button secondary" disabled={!canReview||pending} onClick={()=>{setConfirmCompleted(false);setActionRetryConfirmation("");setConfirmActionRetry(true);window.requestAnimationFrame(()=>actionRetryInput.current?.focus())}}>{t("tenant.deliveries.review.groupAction.retryEllipsis")}</button></div>{confirmActionRetry?<form className="review-discard-confirm review-action-retry-confirm" aria-label={t("tenant.deliveries.review.groupAction.retryLabel")} onSubmit={event=>{event.preventDefault();if(actionRetryConfirmation==="RETRY")void act("resolve",{resolutionCode:"ACTION_RETRY_REQUESTED",confirmation:actionRetryConfirmation})}}><label className="privacy-confirm-input" htmlFor="group-action-retry-confirmation"><span id="group-action-retry-help">{t("tenant.deliveries.review.groupAction.retryWarning")} {t("tenant.deliveries.review.groupAction.type")} <code dir="ltr">RETRY</code>.</span><input ref={actionRetryInput} id="group-action-retry-confirmation" dir="ltr" required pattern="RETRY" maxLength={5} autoComplete="off" spellCheck={false} aria-describedby="group-action-retry-help" value={actionRetryConfirmation} onChange={event=>setActionRetryConfirmation(event.target.value)}/></label><div><button type="button" className="button secondary" onClick={()=>{setConfirmActionRetry(false);window.requestAnimationFrame(()=>actionRetryTrigger.current?.focus())}}>{t("tenant.deliveries.actions.cancel")}</button><button type="submit" className="button connection-detail-danger-button" disabled={!pending&&actionRetryConfirmation!=="RETRY"} {...busyButton(pending)}>{t("tenant.deliveries.review.groupAction.confirmRetry")}</button></div></form>:null}</section>:null}
+      {detail.state==="OPEN"&&deliveryOutcomeUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.deliveryOutcome.title")}</h3><p>{t("tenant.deliveries.review.deliveryOutcome.body")}</p></div></div><div className="review-resolution review-action-recovery"><button className="button primary" disabled={!canReview||pending} onClick={()=>{setConfirmNoFurther(false);setConfirmActionRetry(false);setConfirmCompleted(true)}}>{t(pending?"tenant.deliveries.review.deliveryOutcome.recording":"tenant.deliveries.review.deliveryOutcome.sent")}</button><button ref={actionRetryTrigger} className="button secondary" disabled={!canReview||pending} onClick={()=>{setConfirmNoFurther(false);setConfirmCompleted(false);setActionRetryConfirmation("");setConfirmActionRetry(true);window.requestAnimationFrame(()=>actionRetryInput.current?.focus())}}>{t("tenant.deliveries.review.deliveryOutcome.retryEllipsis")}</button></div>{confirmActionRetry?<form className="review-discard-confirm review-action-retry-confirm" aria-label={t("tenant.deliveries.review.deliveryOutcome.retryLabel")} onSubmit={event=>{event.preventDefault();if(actionRetryConfirmation==="RETRY")void act("resolve",{resolutionCode:"DELIVERY_RETRY_REQUESTED",confirmation:actionRetryConfirmation})}}><label className="privacy-confirm-input" htmlFor="delivery-outcome-retry-confirmation"><span id="delivery-outcome-retry-help">{t("tenant.deliveries.review.deliveryOutcome.retryWarning")} {t("tenant.deliveries.review.groupAction.type")} <code dir="ltr">RETRY</code>.</span><input ref={actionRetryInput} id="delivery-outcome-retry-confirmation" dir="ltr" required pattern="RETRY" maxLength={5} autoComplete="off" spellCheck={false} aria-describedby="delivery-outcome-retry-help" value={actionRetryConfirmation} onChange={event=>setActionRetryConfirmation(event.target.value)}/></label><div><button type="button" className="button secondary" onClick={()=>{setConfirmActionRetry(false);window.requestAnimationFrame(()=>actionRetryTrigger.current?.focus())}}>{t("tenant.deliveries.actions.cancel")}</button><button type="submit" className="button connection-detail-danger-button" disabled={!pending&&actionRetryConfirmation!=="RETRY"} {...busyButton(pending)}>{t("tenant.deliveries.review.deliveryOutcome.confirmRetry")}</button></div></form>:null}</section>:null}
       {detail.state==="OPEN"&&deliveryOutcomeUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}>
         {confirmNoFurther?<InlineConfirmation busy={pending} className={styles.stopConfirm} aria-labelledby="no-further-title" cancel={()=>setConfirmNoFurther(false)}>
           <h3 id="no-further-title">{t("tenant.deliveries.review.noFurther.title")}</h3><p>{t("tenant.deliveries.review.noFurther.body")}</p>
           <button type="button" className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={()=>setConfirmNoFurther(false)}>{t("tenant.deliveries.actions.cancel")}</button>
-          <button type="button" className="button connection-detail-danger-button" disabled={!canReview&&!pending} aria-busy={pending||undefined} aria-disabled={pending||undefined} onClickCapture={guardBusyButton} onClick={()=>void act("resolve",{resolutionCode:"DELIVERY_NO_FURTHER_ATTEMPTS",confirmation:"STOP"})}>{t("tenant.deliveries.review.noFurther.confirm")}</button>
+          <button type="button" className="button connection-detail-danger-button" disabled={!canReview&&!pending} {...busyButton(pending)} onClick={()=>void act("resolve",{resolutionCode:"DELIVERY_NO_FURTHER_ATTEMPTS",confirmation:"STOP"})}>{t("tenant.deliveries.review.noFurther.confirm")}</button>
         </InlineConfirmation>:<button type="button" className="button secondary" disabled={!canReview||pending} onClick={()=>{setConfirmCompleted(false);setConfirmActionRetry(false);setConfirmNoFurther(true)}}>{t("tenant.deliveries.review.noFurther.title")}</button>}
       </section>:null}
       {confirmCompleted&&detail.state==="OPEN"&&(groupActionUnknown||deliveryOutcomeUnknown)?<InlineConfirmation busy={pending} className="review-discard-confirm" aria-labelledby="review-completion-title" cancel={()=>setConfirmCompleted(false)}>
         <div><h3 id="review-completion-title">{t(deliveryOutcomeUnknown?"tenant.deliveries.review.deliveryOutcome.confirmTitle":"tenant.deliveries.review.groupAction.confirmTitle")}</h3><p>{t(deliveryOutcomeUnknown?"tenant.deliveries.review.deliveryOutcome.confirmBody":"tenant.deliveries.review.groupAction.confirmBody")}</p></div>
-        <div><button type="button" className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={()=>setConfirmCompleted(false)}>{t("tenant.deliveries.actions.cancel")}</button><button type="button" className="button primary" aria-busy={pending||undefined} aria-disabled={pending||undefined} onClickCapture={guardBusyButton} onClick={()=>void act("resolve",deliveryOutcomeUnknown?{resolutionCode:"DELIVERY_CONFIRMED_SENT",confirmation:"SENT"}:{resolutionCode:"ACTION_ALREADY_COMPLETED"})}>{t(pending?"tenant.deliveries.review.groupAction.recording":deliveryOutcomeUnknown?"tenant.deliveries.review.deliveryOutcome.sent":"tenant.deliveries.review.groupAction.alreadyCompleted")}</button></div>
+        <div><button type="button" className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={()=>setConfirmCompleted(false)}>{t("tenant.deliveries.actions.cancel")}</button><button type="button" className="button primary" {...busyButton(pending)} onClick={()=>void act("resolve",deliveryOutcomeUnknown?{resolutionCode:"DELIVERY_CONFIRMED_SENT",confirmation:"SENT"}:{resolutionCode:"ACTION_ALREADY_COMPLETED"})}>{t(pending?"tenant.deliveries.review.groupAction.recording":deliveryOutcomeUnknown?"tenant.deliveries.review.deliveryOutcome.sent":"tenant.deliveries.review.groupAction.alreadyCompleted")}</button></div>
       </InlineConfirmation>:null}
-      {detail.state==="OPEN"&&!groupActionUnknown&&!deliveryOutcomeUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.closeTitle")}</h3></div></div><div className="review-resolution"><label>{t("tenant.deliveries.review.resolution")}<select value={resolutionCode} disabled={!canReview||pending} onChange={event=>setResolutionCode(event.target.value)}><option value="REVIEWED_NO_ACTION">{t("tenant.deliveries.review.resolutionNoAction")}</option><option value="CONFIGURATION_CORRECTED">{t("tenant.deliveries.review.resolutionCorrected")}</option><option value="HANDLED_EXTERNALLY">{t("tenant.deliveries.review.resolutionExternal")}</option></select></label><button type="button" className="button" disabled={!canReview&&!pending} aria-busy={pending||undefined} aria-disabled={pending||undefined} onClickCapture={guardBusyButton} onClick={()=>void act("resolve")}>{t("tenant.deliveries.review.resolve")}</button><button type="button" className="button connection-detail-danger-button" disabled={!canReview||pending} onClick={()=>setConfirmDiscard(true)}>{t("tenant.deliveries.review.discardEllipsis")}</button></div>{confirmDiscard?<InlineConfirmation busy={pending} className="review-discard-confirm" aria-label={t("tenant.deliveries.review.confirmDiscardLabel")} cancel={() => setConfirmDiscard(false)}><p>{t("tenant.deliveries.review.confirmDiscardBody")}</p><div><button type="button" className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={()=>setConfirmDiscard(false)}>{t("tenant.deliveries.actions.cancel")}</button><button type="button" className="button connection-detail-danger-button" aria-busy={pending||undefined} aria-disabled={pending||undefined} onClickCapture={guardBusyButton} onClick={()=>void act("discard")}>{t("tenant.deliveries.review.confirmDiscard")}</button></div></InlineConfirmation>:null}</section>:null}
+      {detail.state==="OPEN"&&!groupActionUnknown&&!deliveryOutcomeUnknown?<section className={`connection-detail-section ${styles.reviewSection}`}><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.review.closeTitle")}</h3></div></div><div className="review-resolution"><label>{t("tenant.deliveries.review.resolution")}<select value={resolutionCode} disabled={!canReview||pending} onChange={event=>setResolutionCode(event.target.value)}><option value="REVIEWED_NO_ACTION">{t("tenant.deliveries.review.resolutionNoAction")}</option><option value="CONFIGURATION_CORRECTED">{t("tenant.deliveries.review.resolutionCorrected")}</option><option value="HANDLED_EXTERNALLY">{t("tenant.deliveries.review.resolutionExternal")}</option></select></label><button type="button" className="button" disabled={!canReview&&!pending} {...busyButton(pending)} onClick={()=>void act("resolve")}>{t("tenant.deliveries.review.resolve")}</button><button type="button" className="button connection-detail-danger-button" disabled={!canReview||pending} onClick={()=>setConfirmDiscard(true)}>{t("tenant.deliveries.review.discardEllipsis")}</button></div>{confirmDiscard?<InlineConfirmation busy={pending} className="review-discard-confirm" aria-label={t("tenant.deliveries.review.confirmDiscardLabel")} cancel={() => setConfirmDiscard(false)}><p>{t("tenant.deliveries.review.confirmDiscardBody")}</p><div><button type="button" className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={()=>setConfirmDiscard(false)}>{t("tenant.deliveries.actions.cancel")}</button><button type="button" className="button connection-detail-danger-button" {...busyButton(pending)} onClick={()=>void act("discard")}>{t("tenant.deliveries.review.confirmDiscard")}</button></div></InlineConfirmation>:null}</section>:null}
     </ScrollRegion>:null}
   </RecordSheet></RecordPage>;
 }
