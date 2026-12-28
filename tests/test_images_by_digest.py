@@ -1616,7 +1616,7 @@ set -- 'example=1.2.3'
                                          r"[\w.-]+/[\w.-]+ [a-f0-9]{40} [a-f0-9]{64} /\S+(?: \S+)?$")
                         self.assertIn("COPY infra/docker/fetch-source-archive.sh ", source)
 
-    def test_source_archive_download_verifies_before_extraction_without_retry(self):
+    def test_source_archive_download_retries_once_before_verifying_extraction(self):
         revision = "a" * 40
         repo_root = f"repo-{revision}"
         source_tar = io.BytesIO()
@@ -1641,29 +1641,36 @@ set -- 'example=1.2.3'
 printf '%s\n' "$@" >> "$TRACE"
 while [ "$1" != --output ]; do shift; done
 cp "$PAYLOAD" "$2"
-exit "$FETCH_STATUS"
+status=$(head -n 1 "$FETCH_STATUS_FILE")
+tail -n +2 "$FETCH_STATUS_FILE" > "$FETCH_STATUS_FILE.next"
+mv "$FETCH_STATUS_FILE.next" "$FETCH_STATUS_FILE"
+exit "$status"
 ''',
                 encoding="utf-8",
                 newline="\n",
             )
             curl.chmod(0o755)
-            for label, digest, fetch_status, failure in [
-                ("ok", expected, "0", None),
-                ("mismatch", "0" * 64, "0", "SHA-256 mismatch"),
-                ("timeout", expected, "28", "120s deadline"),
+            for label, digest, statuses, failure in [
+                ("ok", expected, ["0"], None),
+                ("mismatch", "0" * 64, ["0"], "SHA-256 mismatch"),
+                ("timeout", expected, ["28", "28"], "2x120s deadline"),
+                ("recovered", expected, ["28", "0"], None),
             ]:
                 with self.subTest(result=label):
                     dest = root / label
                     trace.unlink(missing_ok=True)
+                    status_file = root / f"{label}-status"
+                    status_file.write_text("\n".join(statuses) + "\n")
                     result = subprocess.run(
                         ["sh", str(ROOT / "infra/docker/fetch-source-archive.sh"),
                          "owner/repo", revision, digest, str(dest), "frontend"],
                         capture_output=True, text=True, timeout=10,
                         env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
-                             "TRACE": str(trace), "PAYLOAD": str(payload), "FETCH_STATUS": fetch_status},
+                             "TRACE": str(trace), "PAYLOAD": str(payload), "FETCH_STATUS_FILE": str(status_file)},
                     )
                     args = trace.read_text().splitlines()
-                    self.assertEqual(args.count("--max-time"), 1)
+                    self.assertEqual(args.count("--max-time"), len(statuses))
+                    self.assertEqual(args.count("--retry"), len(statuses))
                     self.assertEqual(args[args.index("--max-time") + 1], "120")
                     self.assertEqual(args[args.index("--retry") + 1], "0")
                     if failure:
@@ -1947,6 +1954,9 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                         archive.add(ROOT / dockerfile, arcname=dockerfile)
                 else:
                     self.assertEqual(args[:3], ("docker", "buildx", "build"))
+                    if "type=cacheonly" in args:
+                        self.assertEqual(kwargs["timeout"], 120)
+                        return subprocess.CompletedProcess(args, 0)
                     self.assertEqual(kwargs["timeout"], 420)
                     builds.append(args)
                     if len(builds) <= failures:
@@ -1974,6 +1984,38 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     self.assertFalse(path.exists())
                 self.assertEqual(builds, [builds[0]] * (failures + int(recovered)))
                 self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in (10, 20)[:len(builds) - 1]])
+
+    def test_main_image_build_publishes_when_cache_export_stalls(self):
+        image = "production-prometheus"
+        commit, tree = "a" * 40, "b" * 40
+        env = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main",
+               "GITHUB_REPOSITORY": images.REPOSITORY}
+        cache_export = subprocess.TimeoutExpired(("docker", "buildx", "build"), 120, stderr=b"broken pipe")
+        calls = []
+
+        def export(*args, **kwargs):
+            calls.append((args, kwargs))
+            if "type=cacheonly" in args:
+                raise cache_export
+
+        def archive(args, **kwargs):
+            with tarfile.open(args[5].removeprefix("--output="), "w") as output:
+                output.add(ROOT / f"Dockerfile.{image}", arcname=f"Dockerfile.{image}")
+            return subprocess.CompletedProcess(args, 0)
+
+        with (self.subTest(image=image), tempfile.TemporaryDirectory() as directory,
+              patch.dict(os.environ, env, clear=True), patch.object(images, "coordinates", return_value=(commit, tree)),
+              patch.object(images, "run", return_value="1794938086"), patch.object(images, "inspect_image", return_value={}),
+              patch.object(images, "registry_output", side_effect=export),
+              patch.object(subprocess, "run", side_effect=archive), redirect_stderr(io.StringIO()) as logs):
+            path = Path(directory) / "receipt.json"
+            images.build(image, path, cache="write")
+            self.assertEqual(json.loads(path.read_text())["status"], "built")
+            self.assertEqual(len(calls), 2)
+            self.assertNotIn("--cache-to", calls[0][0])
+            self.assertIn("--cache-to", calls[1][0])
+            self.assertEqual(calls[1][1]["timeout"], 120)
+            self.assertIn("cache export failed and was ignored", logs.getvalue())
 
     def test_publication_verification_retries_missing_cosign_artifacts(self):
         reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64

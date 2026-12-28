@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import cosignPin from "../scripts/release/cosign-pin.json" with { type: "json" };
 import { assertLocalRegistry, hostedIssuer, localRegistryReference, verifyHostedImages } from "../scripts/release/installer-hosted-images.mjs";
 import { artifactPath, preimagePath, preserveReplacement, readBoundArtifacts, sha256 } from "../scripts/release/installer-artifacts.mjs";
-import { admissionProgress, assertReviewedMigrations, createCandidatePlan, executeStage, run } from "../scripts/release/installer-stages.mjs";
+import { admissionProgress, assertReviewedMigrations, createCandidatePlan, executeStage, run, writeCandidateComposeOverlay } from "../scripts/release/installer-stages.mjs";
 import { localRegistryOverlay } from "../scripts/release/installer-stack.mjs";
 
 const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url)));
@@ -21,6 +21,41 @@ const mainPublisher = `${source}/.github/workflows/branch-image.yml@refs/heads/m
 const localRegistry = "127.0.0.1:5007";
 const dependency = `quay.io/example/dependency:1.0@sha256:${"d".repeat(64)}`;
 const stagedDependency = `${localRegistry}/staged/${"d".repeat(64)}@sha256:${"d".repeat(64)}`;
+
+test("candidate image references are isolated per Compose project", async t => {
+  const root = await mkdtemp(join(tmpdir(), "candidate-image-tags-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const model = { services: { portal: { image: "wasalx/portal:local", build: { dockerfile: "Dockerfile.portal" } } } };
+  const first = createCandidatePlan(catalog, model, "wasalx-dev-one");
+  const second = createCandidatePlan(catalog, model, "wasalx-dev-two");
+  const portalOne = first.find(({ id }) => id === "portal").reference;
+  const portalTwo = second.find(({ id }) => id === "portal").reference;
+  assert.equal(portalOne, "wasalx/portal:local-wasalx-dev-one");
+  assert.equal(portalTwo, "wasalx/portal:local-wasalx-dev-two");
+  assert.notEqual(portalOne, portalTwo);
+  const overlay = await writeCandidateComposeOverlay({ directory: root, model, plan: first });
+  assert.deepEqual(JSON.parse(await readFile(overlay)), { services: { portal: { image: portalOne } } });
+});
+
+test("candidate Compose overlays are reusable per stage and isolated per project", async t => {
+  const root = await mkdtemp(join(tmpdir(), "candidate-compose-overlays-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const candidateSha = "a".repeat(40), directory = join(root, candidateSha);
+  const model = { services: { portal: { image: "wasalx/portal:local", build: { dockerfile: "Dockerfile.portal" } } } };
+  const one = createCandidatePlan(catalog, model, "wasalx-dev-one");
+  const two = createCandidatePlan(catalog, model, "wasalx-dev-two");
+  const firstPath = await writeCandidateComposeOverlay({ directory, model, plan: one, project: "wasalx-dev-one" });
+  for (const stage of ["preflight", "preload-hosted", "build", "replace", "smoke", "rollback"]) {
+    assert.equal(await writeCandidateComposeOverlay({ directory, model, plan: one, project: "wasalx-dev-one" }), firstPath,
+      `${stage} must reuse the project overlay`);
+  }
+  const secondPath = await writeCandidateComposeOverlay({ directory, model, plan: two, project: "wasalx-dev-two" });
+  assert.notEqual(secondPath, firstPath);
+  assert.match(firstPath, /candidate-images\.wasalx-dev-one\.compose\.json$/u);
+  assert.match(secondPath, /candidate-images\.wasalx-dev-two\.compose\.json$/u);
+  assert.notEqual(await readFile(firstPath, "utf8"), await readFile(secondPath, "utf8"));
+  await assert.rejects(writeCandidateComposeOverlay({ directory, model, plan: two, project: "wasalx-dev-one" }), /overlay differs/u);
+});
 
 test("local registry only accepts loopback and explicitly allowed endpoints", () => {
   assertLocalRegistry(localRegistry, {});
@@ -514,8 +549,9 @@ test("admitted hosted IDs reach replacement, smoke and held release without repe
     if (name === process.execPath) { smokes.push(args); return 0; }
     return command(name, args, ...rest);
   };
-  assert.equal(await executeStage("replace", { ...f.context, drained: true }), 0);
-  assert.deepEqual(replacements, [[...f.context.composeArguments, "up", "--no-build", "--pull", "never", "--wait"]]);
+  const candidateComposeArguments = [...f.context.composeArguments, "--file", "candidate-images.compose.json"];
+  assert.equal(await executeStage("replace", { ...f.context, candidateComposeArguments, drained: true }), 0);
+  assert.deepEqual(replacements, [[...candidateComposeArguments, "up", "--no-build", "--pull", "never", "--wait"]]);
   const envFile = join(f.context.privateDirectory, "full.env");
   const devPreimagesFile = join(f.context.privateDirectory, "dev-preimages.json");
   const devPreimagesSha256 = "c".repeat(64);

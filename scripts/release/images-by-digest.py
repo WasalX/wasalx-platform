@@ -925,7 +925,10 @@ def build(image, output, cache="off", *, ci=False):
         )
         dockerfile_digest = sha256((context / row["dockerfile"]).read_bytes())
         print(f"[{image}] Build the image", file=sys.stderr, flush=True)
-        # Publication exports a cache but never imports one. No host context or secret/SSH mounts.
+        # Publication builds never import a registry cache. Export it in a separate,
+        # bounded solve so a GHCR cache outage cannot strand the image build before
+        # its digest can be published and signed.
+        build_cache_args = [] if cache == "write" else cache_args
         registry_output(
             "docker",
             "buildx",
@@ -937,7 +940,7 @@ def build(image, output, cache="off", *, ci=False):
             "type=docker,rewrite-timestamp=true",
             "--provenance=false",
             "--sbom=false",
-            *cache_args,
+            *build_cache_args,
             "--file",
             str(context / row["dockerfile"]),
             "--tag",
@@ -963,6 +966,48 @@ def build(image, output, cache="off", *, ci=False):
             budget=420 if cache == "write" and image == "production-prometheus" else None,
             retry_go_proxy=cache == "write",
         )
+        if cache == "write" and cache_args:
+            try:
+                registry_output(
+                    "docker",
+                    "buildx",
+                    "build",
+                    "--progress=plain",
+                    "--platform",
+                    "linux/amd64",
+                    "--output",
+                    "type=cacheonly",
+                    *cache_args,
+                    "--file",
+                    str(context / row["dockerfile"]),
+                    "--build-arg",
+                    "WASALX_CANDIDATE_SHA=" + commit,
+                    "--build-arg",
+                    "SOURCE_DATE_EPOCH=" + epoch,
+                    "--build-arg",
+                    "COMMIT_SHA=" + commit,
+                    "--build-arg",
+                    "WASALX_CANDIDATE_TREE=" + tree,
+                    *portal_args,
+                    "--label",
+                    "org.opencontainers.image.source=" + SOURCE,
+                    "--label",
+                    "org.opencontainers.image.revision=" + commit,
+                    "--label",
+                    "io.wasalx.source.tree=" + tree,
+                    str(context),
+                    capture_stdout=False,
+                    stream_stderr=True,
+                    timeout=120,
+                    delays=(),
+                )
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                diagnostic = last_diagnostic(getattr(error, "stderr", b""))
+                print(
+                    f"[{image}] cache export failed and was ignored{(': ' + diagnostic) if diagnostic else ''}",
+                    file=sys.stderr,
+                    flush=True,
+                )
         print(f"[{image}] Inspect the image", file=sys.stderr, flush=True)
         inspection = inspect_image(reference, row, commit, tree, directory, licenses)
         if image == "foundation-postgres":

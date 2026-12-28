@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, readlink, stat, statfs, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readlink, stat, statfs, writeFile } from "node:fs/promises";
 import { arch, homedir, platform } from "node:os";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -434,7 +434,8 @@ export async function executeStage(action, context) {
   const { plan, candidateSha, candidateTree, environment, composeArguments, project,
     model, directory, drained = false, retryReviewed = false, command = run } = context;
   const execute = (...args) => command(...args);
-  context = { ...context, command };
+  context = { ...context, command,
+    composeArguments: action === "preflight" ? composeArguments : (context.candidateComposeArguments ?? composeArguments) };
   assert.ok(!["verify-hosted", "admit-hosted"].includes(action) || context.hostedImages, "explicit hosted inventory required");
   assert.ok(!context.hostedImages || !["build", "qualify"].includes(action), "hosted admission cannot use the local build stage");
   if (action === "admit-hosted") {
@@ -719,7 +720,7 @@ export async function executeStage(action, context) {
     }
     // Let Compose reconcile only changed services. Do not force-recreate healthy
     // databases, identity services or provider sessions; never down/prune volumes.
-    const up = [...composeArguments, "up", "--no-build", "--pull", "never"];
+    const up = [...context.composeArguments, "up", "--no-build", "--pull", "never"];
     const exit = await execute("docker", [...up, "--wait", ...(freshHold?.start ?? [])], environment, true);
     if (exit !== 0) return exit;
     if (freshHold) {
@@ -743,7 +744,7 @@ export async function executeStage(action, context) {
   ], environment, true);
 }
 
-export function createCandidatePlan(catalog, compose) {
+export function createCandidatePlan(catalog, compose, project) {
   const builtServices = Object.entries(compose.services ?? {}).filter(([, service]) => service.build);
   const zammadVersion = Object.entries(catalog.tenantProvisioning.zammadImageIds)
     .find(([, imageId]) => imageId === "zammad")?.[0];
@@ -753,14 +754,33 @@ export function createCandidatePlan(catalog, compose) {
       .filter(([, service]) => dockerfileOf(service) === image.dockerfile.replaceAll("\\", "/"))
       .map(([, service]) => service.image));
     assert.ok(references.size <= 1, `${image.id} has conflicting Compose image references`);
+    const suffix = project ? `-${project}` : "";
     const fallback = image.id === "zammad"
-      ? `wasalx/zammad:${zammadVersion}-wasalx-${catalog.tenantProvisioning.package.version}`
-      : `wasalx/${image.repository}:local`;
-    return { id: image.id, dockerfile: image.dockerfile, reference: [...references][0] ?? fallback };
+      ? `wasalx/zammad:${zammadVersion}-wasalx-${catalog.tenantProvisioning.package.version}${suffix}`
+      : `wasalx/${image.repository}:local${suffix}`;
+    return { id: image.id, dockerfile: image.dockerfile, reference: project ? fallback : ([...references][0] ?? fallback) };
   });
   assert.equal(new Set(plan.map(({ id }) => id)).size, plan.length, "candidate image ids must be unique");
   assert.equal(new Set(plan.map(({ reference }) => reference)).size, plan.length, "candidate image references must be unique");
   return plan;
+}
+
+export async function writeCandidateComposeOverlay({ directory, model, plan, project }) {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const services = {};
+  for (const image of plan) {
+    for (const service of imageServices(model, image.dockerfile)) services[service] = { image: image.reference };
+  }
+  if (project !== undefined) assert.match(project, /^[a-z0-9][a-z0-9_.-]{0,62}$/u, "invalid Compose project name");
+  const path = resolve(directory, project === undefined
+    ? "candidate-images.compose.json" : `candidate-images.${project}.compose.json`);
+  const contents = `${JSON.stringify({ services })}\n`;
+  try { await writeFile(path, contents, { flag: "wx", mode: 0o600 }); }
+  catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    assert.equal(await readFile(path, "utf8"), contents, "candidate Compose overlay differs from the current Compose model");
+  }
+  return path;
 }
 
 // Hosted admission prints only fixed step names, so a stage deadline shows the step it reached.
@@ -1111,18 +1131,23 @@ async function main() {
   if (devSkipPublicWebhookPreflight) process.stderr.write("public webhook preflight skipped by DEV option\n");
   const catalogBytes = await readFile(resolve(repository, "release/installer-images.json"));
   const catalog = JSON.parse(catalogBytes.toString("utf8"));
-  const plan = createCandidatePlan(catalog, safeCompose);
+  const plan = createCandidatePlan(catalog, safeCompose, project);
+  const privateDirectory = resolve(homedir(), `.local/state/wasalx-compose/${candidateSha}/${project}`);
+  const candidateComposeOverlay = await writeCandidateComposeOverlay({
+    directory: privateDirectory, model: safeCompose, plan, project,
+  });
+  const candidateComposeArguments = [...composeArguments, "--file", candidateComposeOverlay];
 
   const selected = action === "qualify" ? ["build", "replace", "smoke"] : [action];
   if (action === "qualify") assert.ok(rest.includes("--drained"), "qualify requires reviewed --drained; prefer separate stages");
   for (const stage of selected) {
     try {
-      const exit = await executeStage(stage, { plan, candidateSha, candidateTree, environment, composeArguments,
+      const exit = await executeStage(stage, { plan, candidateSha, candidateTree, environment, composeArguments, candidateComposeArguments,
         buildContext, buildContextSha256, catalog, catalogSha256: sha256(catalogBytes), rollbackSafetyFile, rollbackSafetySha256,
         hostedImages, hostedImagesSha256, hostedTrustedRoot, imageSource, localRegistry, target,
         devSkipPublicWebhookPreflight, devFreshHeld, devSimulator,
         project, envFile, repository, capturePreimage: rest.includes("--capture-preimage"),
-        privateDirectory: resolve(homedir(), `.local/state/wasalx-compose/${candidateSha}/${project}`),
+        privateDirectory,
         nativePackage: catalog.tenantProvisioning.package, model: safeCompose, directory: resolve(repository, `output/release-evidence/${candidateSha}`),
         devPreimagesFile, devPreimagesSha256, captureDevPreimagesFile, devReviewAuthOrigins, service, drained: rest.includes("--drained"), retryReviewed: rest.includes("--retry-reviewed"),
         progress: stage === "admit-hosted" ? admissionProgress() : undefined });

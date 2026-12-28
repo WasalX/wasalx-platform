@@ -669,6 +669,7 @@ export async function verifyStack({ repositoryRoot: verificationRoot = root } = 
   const candidateTree = process.env.WASALX_CANDIDATE_TREE;
   const parsed = argumentsFrom(process.argv.slice(2));
   const { project, candidateImages } = parsed;
+  const catalog = JSON.parse(await readFile(resolve(root, "release/installer-images.json"), "utf8"));
   const guestFiles = devGuestComposeFiles(parsed);
   assert.ok(!parsed.devSimulator || parsed.devFreshHeld, devSimulatorSmokeOnly);
   const overlay = devWebhookPreflightOverlay(parsed);
@@ -739,6 +740,14 @@ export async function verifyStack({ repositoryRoot: verificationRoot = root } = 
     ...composeArguments, "config", "--no-interpolate", "--no-env-resolution", "--format", "json",
   ]);
   const compose = JSON.parse(renderedCompose);
+  // Installer candidate tags are project-scoped. The replacement stage uses a
+  // private Compose overlay, while stack verification applies the same binding
+  // in memory without adding that generated file to the evidence chain.
+  for (const { id, reference } of candidateImages) {
+    for (const service of Object.values(compose.services ?? {})) {
+      if (candidateIdForService(service, catalog) === id) service.image = reference;
+    }
+  }
   if (!fullMode) assertSmokePorts(compose);
   const activeServices = activeServiceNames(compose, profiles);
   if (fullMode) assert.deepEqual(activeServices, [...expectedFullServices,...(profiles.includes("runtime-workers")?expectedRuntimeWorkerServices:[])].sort(), "the exact full Compose profile must contain the canonical services");
@@ -765,7 +774,6 @@ export async function verifyStack({ repositoryRoot: verificationRoot = root } = 
     reference,
     details: JSON.parse(run("docker", ["image", "inspect", reference]))[0],
   }));
-  const catalog = JSON.parse(await readFile(resolve(root, "release/installer-images.json"), "utf8"));
   if (devPreimages) assertDevInstallPreimages(devPreimages, { candidateSha, candidateTree, project, activeServices, model: compose,
     machineIdSha256: createHash("sha256").update(await readFile("/etc/machine-id")).digest("hex") });
   const projection = projectStack({ compose, containers, imageInspections, catalog, candidateImages, candidateSha, candidateTree, imageSource,
