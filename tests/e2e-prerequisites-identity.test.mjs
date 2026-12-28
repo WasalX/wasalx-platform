@@ -7,8 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { listedBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { boundedCommand } from "./support/bounded-command.mjs";
-import { assertCaptureProducers } from "./helpers/tenant-lanes.mjs";
-import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
+import { identityCapturePaths, identityCaptureProducers } from "./e2e/identity-captures.mjs";
 
 const identitySpec = fileURLToPath(
   new URL("./e2e/keycloak-signin.spec.ts", import.meta.url),
@@ -169,8 +168,15 @@ test("identity fixture setup fails during execution while Playwright can list ca
   );
   const cases = listedBrowserCases(report, { locale: "all", role: "identity" });
   for (const locale of ["en", "ar"]) {
-    assertCaptureProducers(locale, "keycloak-identity", cases);
-    const paths = journeyCapturePaths(locale, "keycloak-identity");
+    const producers = identityCaptureProducers(locale);
+    assert.deepEqual(
+      producers.filter((producer) => !cases.some((test) =>
+        test.file === producer.file && test.project === producer.project && test.title === producer.title,
+      )),
+      [],
+      `Captures without active Playwright producers for ${locale} / keycloak-identity`,
+    );
+    const paths = identityCapturePaths(locale);
     assert.equal(paths.length, 16);
     assert.equal(new Set(paths).size, paths.length);
   }

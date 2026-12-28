@@ -2,29 +2,27 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
+import {
+  identityCapturePath,
+  identityCapturePaths,
+  identityCaptureProducers,
+  identityCaptureSubjects,
+  identityCaptureTitle,
+  identityCaptures,
+} from "./identity-captures.mjs";
 
 const themes = ["light", "dark"];
 const locales = ["en", "ar"];
 const standardViewports = { desktop: "desktop", "mobile-390": "mobile-390" };
 const standardCapture = { themes, viewports: standardViewports };
-export const identityCaptureTitle = (locale) =>
-  `native ${locale} sign-in supports themes, autofill, recovery and MFA`;
-// The first locator is the frame subject. Remaining locators are visible details.
-export const identityCaptureSubjects = {
-  signin: ["#kc-form-login", "#kc-page-title", "#username", "#password", "#kc-login"],
-  recovery: ["#kc-reset-password-form", "#kc-page-title", "#username", "#kc-reset-password-form [type=submit]"],
-  error: ['[role="alert"]', "#kc-page-title", "#username", "#password", "#kc-login"],
-  otp: ["#otp", "#kc-page-title", '#kc-attempted-username[readonly]', "#kc-login"],
+export {
+  identityCapturePath,
+  identityCapturePaths,
+  identityCaptureProducers,
+  identityCaptureSubjects,
+  identityCaptureTitle,
+  identityCaptures,
 };
-const identityCapture = {
-  ...standardCapture,
-  file: "keycloak-signin.spec.ts",
-  project: "",
-  title: (_theme, locale) => identityCaptureTitle(locale),
-};
-const identityCaptures = Object.fromEntries(
-  Object.keys(identityCaptureSubjects).map((state) => [`identity-${state}`, identityCapture]),
-);
 export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
@@ -191,11 +189,8 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
   return `output/playwright/journey-captures/${capture}-${viewport}-${theme}-${locale}.png`;
 }
 
-export function identityCapturePath(state, viewport, theme, locale) {
-  return journeyCapturePath(`identity-${state}`, viewport, theme, locale);
-}
-
 export function journeyCaptureProducers(locale, shard) {
+  if (shard === "keycloak-identity") return identityCaptureProducers(locale);
   const applicationSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
   return Object.entries(captureSets[shard]).flatMap(([capture, entry]) =>
     Object.entries(entry.viewports).flatMap(([project, viewport]) =>
@@ -211,7 +206,7 @@ export function journeyCaptureProducers(locale, shard) {
 
 export function journeyCapturePaths(locale, shard, cases = []) {
   if (shard === "keycloak-identity") {
-    return journeyCaptureProducers(locale, shard).map(({ path }) => path);
+    return identityCapturePaths(locale);
   }
   if (shard === "tenant-admin") {
     return cases.flatMap(({ title, project }) =>

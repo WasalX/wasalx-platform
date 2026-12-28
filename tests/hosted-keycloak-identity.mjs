@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
 import { createSmtpBoundary } from "../scripts/contracts/smtp-simulation-server.mjs";
-import { identityCaptureTitle, journeyCapturePaths } from "./e2e/journey-captures.mjs";
+import { identityCapturePaths, identityCaptureTitle } from "./e2e/identity-captures.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 
@@ -72,7 +72,7 @@ function assertOriginalCases(cases) {
 }
 
 async function verifyIdentityCaptures() {
-  const paths = ["en", "ar"].flatMap((locale) => journeyCapturePaths(locale, "keycloak-identity"));
+  const paths = ["en", "ar"].flatMap(identityCapturePaths);
   assert.equal(paths.length, 32);
   assert.equal(new Set(paths).size, paths.length);
   for (const path of paths) {

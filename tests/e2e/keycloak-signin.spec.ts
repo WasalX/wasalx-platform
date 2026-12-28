@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { parsePrivateMail } from '../../scripts/release/simulation-private-mail.mjs';
 import { requireFixtureFile, requireFixtureInput } from './fixture-prerequisites.mjs';
-import { identityCapturePath, identityCaptureSubjects, identityCaptureTitle } from './journey-captures.mjs';
+import { identityCapturePath, identityCaptureSubjects, identityCaptureTitle } from './identity-captures.mjs';
 import { captureViewport } from './viewport-capture';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
