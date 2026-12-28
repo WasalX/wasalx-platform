@@ -197,9 +197,9 @@ async function verifyParityWithSingleAdmission({ admin, tenants, controller }) {
   );
   const comparable = (rows, line) =>
     rows
-      .map(({ id: _id, received: _received, ...row }) =>
+      .map((row) =>
         JSON.parse(
-          JSON.stringify(row)
+          JSON.stringify({ ...row, id: "", received: "" })
             .replaceAll(line.sessionId, "session")
             .replaceAll(line.phoneId, "phone"),
         ),

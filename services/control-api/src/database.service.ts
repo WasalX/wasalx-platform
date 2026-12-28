@@ -281,13 +281,19 @@ export function joinsWebhookBatch(route:WebhookRoute,input:WebhookEventInput){
   return route.provider==="META"&&!input.marketingPreference&&(input.eventType==="message.status"
     ||(input.eventType==="messages"&&metaDirectIdentityChangeEvidence(input.payload,input.payloadSha256)===null));
 }
+type WebhookEventStorage={
+  metaDirectAsset:{providerSessionId:string;phoneNumberId:string;wabaId:string|null}|null;
+  identityChange:ReturnType<typeof metaDirectIdentityChangeEvidence>;
+  transition:ReturnType<typeof metaDirectTransitionEvidence>;
+  routingEvidence:(MetaRoutingEvidence&{providerSessionId:string;appId:string|undefined})|null;
+};
 /** Decides one event under the locks its admission holds: already stored, refused, or what to store. */
-async function decideWebhookAdmission(client:PoolClient,route:WebhookRoute,input:WebhookEventInput,admission:WebhookAdmission|undefined,identitySafety:ReturnType<typeof metaDirectIdentityChangeEvidence>,verifiedAppId?:string){
+async function decideWebhookAdmission(client:PoolClient,route:WebhookRoute,input:WebhookEventInput,admission:WebhookAdmission|undefined,identitySafety:ReturnType<typeof metaDirectIdentityChangeEvidence>,verifiedAppId?:string):Promise<{id:string;duplicate:true}|WebhookEventStorage>{
   const appId=verifiedAppId??process.env.META_APP_ID;
   if(admission?.tenant_active!==true)throw new NotFoundException("Webhook route was not found");
   if(admission.duplicate_id){
     if(admission.duplicate_event_type!==input.eventType||admission.duplicate_payload_sha256!==input.payloadSha256)throw new ConflictException("Webhook event ID conflicts with an earlier payload");
-    return{id:admission.duplicate_id,duplicate:true as const};
+    return{id:admission.duplicate_id,duplicate:true};
   }
   const connection={provider:admission.connection_provider,engine:admission.connection_engine,state:admission.connection_state};
   if(!connection.state||connection.provider!==route.provider||connection.engine!==input.providerEngine||(connection.state==="REVOKED"||(connection.state==="PAUSED"&&!identitySafety)))throw new NotFoundException("Webhook route was not found");
