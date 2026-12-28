@@ -6301,7 +6301,7 @@ if (shouldRun("workspaceClosure")) {
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
-    ["databaseScale",()=>verifyDatabaseScale({adminUrl,appUrl})],
+    ["databaseScale",()=>verifyDatabaseScale({adminUrl,appUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
