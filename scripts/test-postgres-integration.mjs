@@ -85,6 +85,7 @@ import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
 import { verifyDueWorkDiscovery } from "../tests/due-work-discovery-postgres.mjs";
 import { verifyInboundClaimOrder } from "../tests/inbound-claim-order-postgres.mjs";
+import { verifyPrivacyTargetLookup } from "../tests/privacy-target-lookup-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
 import { verifyMetaPricingReceipts } from "../tests/meta-pricing-postgres.mjs";
@@ -6341,6 +6342,7 @@ if (shouldRun("workspaceClosure")) {
     ["groupChatReads",()=>verifyGroupChatReads({adminUrl,appUrl})],
     ["ticketEventFeedbackInserts",()=>verifyTicketEventFeedbackInserts({adminUrl})],
     ["inboundClaimOrder",()=>verifyInboundClaimOrder({adminUrl,workerConfig:connectorWorkerConfig})],
+    ["privacyTargetLookup",()=>verifyPrivacyTargetLookup({adminUrl})],
     ["tenantDiscovery", () => verifyTenantDiscovery({ adminUrl, appUrl })],
     ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
     // After the scenarios above: it empties the shared work queues first.

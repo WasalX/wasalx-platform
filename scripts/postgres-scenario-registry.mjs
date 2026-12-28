@@ -29,7 +29,7 @@ export const postgresScenarioGroups = [
     "ticketEventFeedbackInserts",
     "operatorUuidReplay", "metaTransitionExecution", "metaCostActivationInterleaving", "metaLifecycle/consumers",
     "metaLifecycle/ingress", "deliveryClaimScale", "groupMemberRoutingBulk", "inboundClaimOrder",
-    "dueWorkDiscovery", "databaseScale",
+    "dueWorkDiscovery", "privacyTargetLookup", "databaseScale",
   ],
 ];
 
