@@ -477,7 +477,10 @@ test("release evidence records immutable operation inputs", async () => {
   const helper = await read("scripts/release/image-manifest.sh");
   assert.match(helper, /record_input_identity\s*\(\)/u);
   assert.match(helper, /local operation=\$\{1:\?operation is required\}/u);
-  assert.match(helper, /workflowSha.*commit.*subjectSha.*ref.*job.*step.*run.*attempt/isu);
+  assert.match(
+    helper,
+    /workflowSha.*commit.*subjectSha.*ref.*job.*step.*run.*attempt/isu,
+  );
   assert.match(helper, /INPUT_IDENTITY_SUBJECT_SHA-\$commit/u);
   assert.match(helper, /Missing workflow ref for input identity/u);
 });
@@ -500,15 +503,21 @@ test("installer and alias operations record input and successful result identiti
   assert(installerResult);
   assert.equal(installerResult.if, "${{ success() }}");
   assert(installer.indexOf(installerInput) < installer.indexOf(installerBuild));
-  assert(installer.indexOf(installerBuild) < installer.indexOf(installerResult));
-  assert.match(installerResult.run, /record_input_identity installer-portal:success/u);
+  assert(
+    installer.indexOf(installerBuild) < installer.indexOf(installerResult),
+  );
+  assert.match(
+    installerResult.run,
+    /record_input_identity installer-portal:success/u,
+  );
 
   const aliases = scheduled.jobs.aliases.steps;
   const aliasInput = aliases.find(
     (step) => step.name === "Record alias input identity",
   );
   const aliasValidation = aliases.find(
-    (step) => step.name === "Validate the publishing attempt and full source receipt",
+    (step) =>
+      step.name === "Validate the publishing attempt and full source receipt",
   );
   const aliasMove = aliases.find(
     (step) => step.name === "Move only fast-forward aliases",
@@ -520,9 +529,12 @@ test("installer and alias operations record input and successful result identiti
   assert(aliasValidation);
   assert(aliasMove);
   assert(aliasResult);
-  assert.equal(aliasInput.env.SOURCE_SHA, "${{ github.event.workflow_run.head_sha }}");
+  assert.equal(
+    aliasInput.env.SOURCE_SHA,
+    "${{ github.event.workflow_run.head_sha }}",
+  );
   assert.match(aliasInput.run, /INPUT_IDENTITY_SUBJECT_SHA="\$SOURCE_SHA"/u);
-  assert.equal(aliasResult.if, "${{ success() }}");
+  assert.equal(aliasResult.if, "steps.publication.outputs.ready == 'true'");
   assert(aliases.indexOf(aliasInput) < aliases.indexOf(aliasValidation));
   assert(aliases.indexOf(aliasValidation) < aliases.indexOf(aliasMove));
   assert(aliases.indexOf(aliasMove) < aliases.indexOf(aliasResult));

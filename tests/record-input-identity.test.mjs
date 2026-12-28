@@ -10,8 +10,8 @@ import test from "node:test";
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const helper = join(repository, "scripts/release/image-manifest.sh");
 const invocation = [
-  "source \"$1\"",
-  "record_input_identity \"$2\" \"$3\" \"$4\" \"$5\" \"$6\"",
+  'source "$1"',
+  'record_input_identity "$2" "$3" "$4" "$5" "$6"',
 ].join("; ");
 
 function baseEnvironment() {
@@ -87,10 +87,18 @@ test("record_input_identity fails closed and records exact file digests", async 
     assertFailure(missingRef, manifest, receipt);
 
     const missingManifest = baseEnvironment();
-    assertFailure(missingManifest, join(directory, "missing-manifest.json"), receipt);
+    assertFailure(
+      missingManifest,
+      join(directory, "missing-manifest.json"),
+      receipt,
+    );
 
     const missingReceipt = baseEnvironment();
-    assertFailure(missingReceipt, manifest, join(directory, "missing-receipt.json"));
+    assertFailure(
+      missingReceipt,
+      manifest,
+      join(directory, "missing-receipt.json"),
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

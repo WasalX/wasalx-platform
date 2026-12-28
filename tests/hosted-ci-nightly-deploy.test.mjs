@@ -3190,22 +3190,29 @@ test("main alias updates report independently and use the exact successful CI at
   );
   assert(aliases.steps.indexOf(resolve) < aliases.steps.indexOf(download));
   assert(aliases.steps.indexOf(download) < aliases.steps.indexOf(validate));
+  const move = aliases.steps.find(
+    (step) => step.name === "Move only fast-forward aliases",
+  );
+  const result = aliases.steps.find(
+    (step) => step.name === "Record alias result identity",
+  );
+  assert(move);
+  assert(result);
   assert.deepEqual(
     aliases.steps
       .slice(aliases.steps.indexOf(validate) + 1)
       .map((step) => step.if),
-    Array(4).fill("steps.publication.outputs.ready == 'true'"),
+    Array(5).fill("steps.publication.outputs.ready == 'true'"),
   );
   const install = aliases.steps.findIndex((step) => step.uses === cosignAction);
   assert(
     aliases.steps.indexOf(validate) < install &&
-      install < aliases.steps.length - 1,
+      install < aliases.steps.indexOf(move),
   );
-  assert.equal(
-    aliases.steps.at(-1).run,
-    'python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"',
-  );
-  assert.equal(aliases.steps.at(-1)["continue-on-error"], undefined);
+  assert(aliases.steps.indexOf(move) < aliases.steps.indexOf(result));
+  assert.equal(aliases.steps.at(-1), result);
+  assert.equal(move["continue-on-error"], undefined);
+  assert.match(result.run, /record_input_identity image-alias:success/u);
 
   const { manifest } = parse(
     await read(".github/workflows/branch-image.yml"),
@@ -3243,8 +3250,7 @@ test("main alias updates report independently and use the exact successful CI at
   const verifyImages = manifest.steps.find(
     (step) => step.name === "Verify the image provenance before publication",
   );
-  const subjects =
-    manifest.steps[manifest.steps.indexOf(attestImages) - 1].run;
+  const subjects = manifest.steps[manifest.steps.indexOf(attestImages) - 1].run;
   assert.equal(attestImages.uses, attest.uses);
   assert.deepEqual(attestImages.with, {
     "subject-checksums": "image-subjects.txt",

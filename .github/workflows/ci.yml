@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '43 23 * * *'
+    - cron: "43 23 * * *"
 
 permissions:
   contents: read
@@ -31,12 +31,12 @@ defaults:
     shell: bash
 
 env:
-  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-  PRE_COMMIT_VERSION: '4.6.2'
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+  PRE_COMMIT_VERSION: "4.6.2"
 
 jobs:
   changes:
-    permissions: {contents: read, packages: read}
+    permissions: { contents: read, packages: read }
     if: >-
       github.event_name == 'pull_request' || github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)
@@ -313,7 +313,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
       - name: Build Storybook
@@ -328,7 +328,7 @@ jobs:
       - name: Audit stories and compare design system screenshots
         env:
           TMPDIR: /dev/shm
-          WASALX_SYNTHETIC_UI_TRACE: '1'
+          WASALX_SYNTHETIC_UI_TRACE: "1"
         run: >-
           node scripts/storybook-visual-regression.mjs --require-browser tests/visual/storybook-ci.spec.ts
           tests/visual/inbox-synthetic.spec.ts tests/visual/design-system.spec.ts
@@ -366,7 +366,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
           package-manager-cache: false
       - name: Set up pinned DEV Compose
         run: &setup-dev-compose |
@@ -398,13 +398,13 @@ jobs:
       max-parallel: ${{ github.event_name == 'schedule' && 6 || 7 }}
       matrix:
         include:
-          - {name: Lint, mode: lint}
-          - {name: Unit 1/4, mode: unit, shard: 1}
-          - {name: Unit 2/4, mode: unit, shard: 2}
-          - {name: Typecheck, mode: typecheck}
-          - {name: Unit 3/4, mode: unit, shard: 3}
-          - {name: Unit 4/4, mode: unit, shard: 4}
-          - {name: Collection, mode: collection}
+          - { name: Lint, mode: lint }
+          - { name: Unit 1/4, mode: unit, shard: 1 }
+          - { name: Unit 2/4, mode: unit, shard: 2 }
+          - { name: Typecheck, mode: typecheck }
+          - { name: Unit 3/4, mode: unit, shard: 3 }
+          - { name: Unit 4/4, mode: unit, shard: 4 }
+          - { name: Collection, mode: collection }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -412,7 +412,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
           package-manager-cache: false
       - name: Self-gate check leg
         id: self-gate
@@ -552,7 +552,7 @@ jobs:
         if: matrix.mode == 'lint' && steps.self-gate.outputs.pnpm_offline != 'false'
         env:
           PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
-          COREPACK_ENABLE_NETWORK: '0'
+          COREPACK_ENABLE_NETWORK: "0"
         run: bash tests/ci-pnpm-offline.test.sh
       - name: Wait for Ruby test prerequisites
         if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
@@ -574,7 +574,7 @@ jobs:
       - name: Build check prerequisites
         if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         env:
-          GIT_TERMINAL_PROMPT: '0'
+          GIT_TERMINAL_PROMPT: "0"
         run: &unit-addon-prerequisites pnpm run zammad:package
       - name: Build service prerequisites
         if: matrix.mode == 'typecheck' || ((matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true')
@@ -748,8 +748,8 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: wasalx-ci-admin
           POSTGRES_DB: wasalx_ci
-          POSTGRES_INITDB_ARGS: '-c fsync=off -c synchronous_commit=off -c full_page_writes=off'
-        ports: ['5432']
+          POSTGRES_INITDB_ARGS: "-c fsync=off -c synchronous_commit=off -c full_page_writes=off"
+        ports: ["5432"]
         options: >-
           --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d wasalx_ci"
@@ -762,7 +762,7 @@ jobs:
       - &integration-node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
           package-manager-cache: false
       - &integration-pnpm
         name: Set up pnpm dependencies
@@ -774,7 +774,7 @@ jobs:
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          force-build: 'true'
+          force-build: "true"
       - name: Test PostgreSQL integration
         env:
           SHARD: ${{ matrix.shard }}
@@ -841,7 +841,7 @@ jobs:
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.portal-browser-build.result == 'success' }}
     name: Portal integration (${{ matrix.suite }})
-    permissions: {contents: read, packages: read}
+    permissions: { contents: read, packages: read }
     env: *ci-chromium-env
     concurrency:
       group: ${{ format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
@@ -902,10 +902,10 @@ jobs:
           printf 'WASALX_CI_POSTGRES_IMAGE=%s\nWASALX_CI_REDIS_IMAGE=%s\n' "$postgres" "$redis" >> "$GITHUB_ENV"
       - name: Test signed tenant sessions
         if: matrix.suite == 'tenant'
-        env: &portal-test-ports
-          # Stay outside Linux's ephemeral range on each isolated runner.
-          WASALX_E2E_CONTROL_PORT: '14101'
-          WASALX_E2E_PORTAL_PORT: '14102'
+        env:
+          &portal-test-ports # Stay outside Linux's ephemeral range on each isolated runner.
+          WASALX_E2E_CONTROL_PORT: "14101"
+          WASALX_E2E_PORTAL_PORT: "14102"
         run: node --test --test-concurrency=1 tests/multitenant-e2e.test.mjs
       - name: Test platform and invitation journeys, headers, and rendered HTML
         if: matrix.suite == 'platform'
@@ -919,7 +919,7 @@ jobs:
     needs: portal-browser-build
     if: *portal-browser-suite
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
-    permissions: {actions: read, contents: read}
+    permissions: { actions: read, contents: read }
     runs-on: ubuntu-24.04
     timeout-minutes: &application-e2e-timeout 11
     env: *ci-chromium-env
@@ -931,7 +931,7 @@ jobs:
           # Playwright assigns whole test groups using these relative shard sizes.
           - roles: tenant_owner
             shard: 1
-            shard_weights: &owner-shard-weights '42:44:14'
+            shard_weights: &owner-shard-weights "42:44:14"
             timeout_minutes: &owner-shard-timeout 11
           - roles: tenant_owner
             shard: 2
@@ -941,28 +941,28 @@ jobs:
             shard: 3
             shard_weights: *owner-shard-weights
             timeout_minutes: *owner-shard-timeout
-          - roles: 'tenant_admin,supervisor'
+          - roles: "tenant_admin,supervisor"
             shard: 1
-            shard_weights: ''
+            shard_weights: ""
             timeout_minutes: &application-default-timeout 11
-          - roles: 'tenant_admin,supervisor'
+          - roles: "tenant_admin,supervisor"
             shard: 2
-            shard_weights: ''
+            shard_weights: ""
             timeout_minutes: *application-default-timeout
-          - roles: 'tenant_admin,supervisor'
+          - roles: "tenant_admin,supervisor"
             shard: 3
-            shard_weights: ''
+            shard_weights: ""
             timeout_minutes: *application-default-timeout
-          - roles: 'agent,auditor'
-            shard: ''
-            shard_weights: ''
+          - roles: "agent,auditor"
+            shard: ""
+            shard_weights: ""
             timeout_minutes: *application-default-timeout
         locale: [en, ar]
         include:
           - locale: en
-            owner_shard_weights: '42:44:14'
+            owner_shard_weights: "42:44:14"
           - locale: ar
-            owner_shard_weights: '42:42:16'
+            owner_shard_weights: "42:42:16"
     steps:
       - *integration-checkout
       - &browser-evidence-clock
@@ -982,7 +982,7 @@ jobs:
       - name: Test application fixtures
         id: application-fixtures
         env:
-          WASALX_E2E_SKIP_BUILD: '1'
+          WASALX_E2E_SKIP_BUILD: "1"
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
           WASALX_E2E_ROLES: ${{ matrix.suite.roles }}
           PWTEST_SHARD_WEIGHTS: ${{ matrix.suite.roles == 'tenant_owner' && matrix.owner_shard_weights || matrix.suite.shard_weights }}
@@ -1046,7 +1046,7 @@ jobs:
     needs: portal-browser-build
     if: *portal-browser-suite
     name: Platform Operator E2E (${{ matrix.locale }})
-    permissions: {actions: read, contents: read, packages: read}
+    permissions: { actions: read, contents: read, packages: read }
     concurrency:
       group: ${{ format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
@@ -1074,8 +1074,8 @@ jobs:
         id: operator-cases
         env:
           E2E_LOCALE: ${{ matrix.locale }}
-          WASALX_E2E_CONTROL_PORT: '14101'
-          WASALX_E2E_PORTAL_PORT: '14102'
+          WASALX_E2E_CONTROL_PORT: "14101"
+          WASALX_E2E_PORTAL_PORT: "14102"
           WASALX_E2E_OPERATOR_FAILURE_DIR: ${{ runner.temp }}/platform-operator-failure
         run: |
           echo "diagnostics=$WASALX_E2E_OPERATOR_FAILURE_DIR" >> "$GITHUB_OUTPUT"
@@ -1175,7 +1175,7 @@ jobs:
         timeout-minutes: 1
         with: *download-postgres-scenarios-inputs
       - name: Mark workload timing boundary
-        run: 'true'
+        run: "true"
       - name: Require exactly-once scenario coverage
         run: node scripts/postgres-scenario-registry.mjs postgres-scenarios
 
@@ -1217,7 +1217,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 6 || 8 }}
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
-    permissions: {contents: read, packages: read}
+    permissions: { contents: read, packages: read }
     steps:
       - name: Require GitHub-hosted execution
         env:
@@ -1337,10 +1337,10 @@ jobs:
   zammad-compatibility:
     needs: changes
     if: *full-suite
-    permissions: {actions: read, contents: read, packages: read}
+    permissions: { actions: read, contents: read, packages: read }
     name: Zammad compatibility (${{ matrix.part }})
     env:
-      GIT_TERMINAL_PROMPT: '0'
+      GIT_TERMINAL_PROMPT: "0"
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -1366,7 +1366,7 @@ jobs:
       - &zammad-node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.3'
+          node-version: "24.22.3"
           package-manager-cache: false
       - &zammad-pnpm
         id: pnpm
@@ -1378,7 +1378,7 @@ jobs:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
           # The add-on harness needs this Node version, and no job saves a service build under it.
-          force-build: 'true'
+          force-build: "true"
       - &zammad-fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
@@ -1458,7 +1458,7 @@ jobs:
     needs: changes
     if: *full-suite
     env:
-      GIT_TERMINAL_PROMPT: '0'
+      GIT_TERMINAL_PROMPT: "0"
     concurrency:
       group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
@@ -1481,14 +1481,14 @@ jobs:
         run: node --test tests/zammad-sidebar-component-harness.test.mjs
 
   zammad-database-upgrade:
-    permissions: {actions: read, contents: read, packages: read}
+    permissions: { actions: read, contents: read, packages: read }
     name: Zammad compatibility (${{ matrix.part }})
     needs: [changes, zammad-source-checks]
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.zammad-source-checks.result == 'success' }}
     env:
-      GIT_TERMINAL_PROMPT: '0'
+      GIT_TERMINAL_PROMPT: "0"
     strategy:
       matrix:
         part: [upgrade]
@@ -1562,7 +1562,7 @@ jobs:
     needs: [codeql]
     runs-on: ubuntu-slim
     timeout-minutes: 3
-    permissions: {contents: read, security-events: read}
+    permissions: { contents: read, security-events: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1603,7 +1603,7 @@ jobs:
           fi
       - name: Build check prerequisites
         env:
-          GIT_TERMINAL_PROMPT: '0'
+          GIT_TERMINAL_PROMPT: "0"
         run: *unit-addon-prerequisites
       - name: Build service prerequisites
         uses: ./.github/actions/ci-pnpm

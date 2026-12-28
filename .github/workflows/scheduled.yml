@@ -741,7 +741,7 @@ jobs:
         if: steps.publication.outputs.ready == 'true'
         run: python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"
       - name: Record alias result identity
-        if: ${{ success() }}
+        if: steps.publication.outputs.ready == 'true'
         env:
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
           SOURCE_RUN: ${{ github.event.workflow_run.id }}
