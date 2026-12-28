@@ -43,7 +43,7 @@ async function serviceToken(scope="zammad:ticket-state"){
     .setSubject(instanceId).setIssuedAt(now).setExpirationTime(now+120).setJti(crypto.randomUUID())
     .sign(new TextEncoder().encode(secret));
 }
-function serviceAuth(){return new ServiceAuthService({rows:async(id,sql,values)=>{assert.equal(id,tenantId);assert.match(sql,/service_secret_reference/);return values[1]===instanceId?[{id:instanceId,tenant_id:tenantId,service_secret_reference:secretReference}]:[]}},{resolveSigningSecret:async(reference,owner)=>{assert.equal(reference,secretReference);assert.deepEqual(owner,{tenantId,instanceId});return secret}})}
+function serviceAuth(){const rows=async(id,sql,values)=>{assert.equal(id,tenantId);assert.match(sql,/service_secret_reference/);return values[1]===instanceId?[{id:instanceId,tenant_id:tenantId,service_secret_reference:secretReference}]:[]};return new ServiceAuthService({rows,withTenant:async(_tenant,operation)=>operation({query:async(sql,values=[])=>({rows:sql.includes("zammad_service_assertion_jtis")?[{jti:values[2]}]:await rows(tenantId,sql,values)})})},{resolveSigningSecret:async(reference,owner)=>{assert.equal(reference,secretReference);assert.deepEqual(owner,{tenantId,instanceId});return secret}})}
 
 function transitionBody(overrides={}){
   const transitionedAt=new Date(Date.now()-1_000).toISOString();

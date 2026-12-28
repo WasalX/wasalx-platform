@@ -48,14 +48,13 @@ export class ServiceAuthService{
         const jti=payload.jti;
         const mutation=Boolean(request&&request.method?.toUpperCase()!=="GET");
         if(userId||mutation){
-          const verifyMembershipAndConsume=async(client?:PoolClient)=>{
+          const verifyMembershipAndConsume=async(client:PoolClient)=>{
             if(userId)await this.verifyMembership(tenantId,instanceId,userId,payload.zammad_membership_revision,groupAdmin,client);
             if(mutation)await this.consumeMutationJti(tenantId,instanceId,jti,expiresAt,client);
           };
           // Keep secret resolution outside the transaction. Membership and replay admission
           // must commit together after the signature has been verified.
-          if(typeof this.database.withTenant==="function")await this.database.withTenant(tenantId,verifyMembershipAndConsume);
-          else await verifyMembershipAndConsume();
+          await this.database.withTenant(tenantId,verifyMembershipAndConsume);
         }
         return{tenantId,instanceId,subject:instanceId,userId,groupIds,groupAdmin,expiresAt,
           ...(typeof payload.zammad_membership_revision==="number"?{membershipRevision:payload.zammad_membership_revision}:{})};

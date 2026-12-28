@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { productFeatureEnabled } from "../packages/core/dist/product-features.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import { FeaturesController } from "../services/control-api/dist/features.controller.js";
+import { requireFeature } from "../services/control-api/dist/feature.guard.js";
 import { PlatformOperationsRepository } from "../services/control-api/dist/platform-operations.repository.js";
 
 /** Runs the stored flags and Meta app list through the roles the services use. */
@@ -54,6 +56,16 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
     await setTenant(first, true);
     assert.equal(await enabled(first, false), true);
     assert.equal(await enabled(second, false), false);
+    const features = new FeaturesController(database);
+    const firstList = await features.list({ principal: { tenantId: first } });
+    const secondList = await features.list({ principal: { tenantId: second } });
+    assert.equal(firstList.features[key], true);
+    assert.equal(secondList.features[key], false);
+    await database.withTenant(first, (client) => requireFeature(client, key));
+    await assert.rejects(
+      database.withTenant(second, (client) => requireFeature(client, key)),
+      { response: { code: "FEATURE_DISABLED", feature: key } },
+    );
     await setTenant(first, false);
     assert.equal(await enabled(first, true), false);
 

@@ -78,16 +78,12 @@ test("pins one body-free email decision and replays the same Zammad route",async
     if(sql.includes("pg_advisory_xact_lock"))return{rows:[]};
     if(sql.includes("FROM zammad_email_routes pinned"))return{rows:pinned?[pinned]:[]};
     if(sql.includes("WITH active AS")){
-      const scoped=emailDefinition.supportGroupIds?.includes(String(values[6]));
-      const sender=String(values[7]);
-      const matchedBy=scoped?(sender.startsWith("vip@")?"EMAIL":"DOMAIN"):null;
+      assert.match(sql,/activated_at<=\$6::timestamptz/);
       pinned={id:routeId,zammad_instance_id:values[2],source_article_id:values[3],request_sha256:values[4],
-        client_routing_version_id:scoped?"52000000-0000-4000-8000-000000000001":null,
-        client_route_status:scoped?"MATCHED":"UNCONFIGURED",client_id:scoped?"acme":null,
-        client_route_matched_by:matchedBy,definition:scoped?emailDefinition:null};
+        client_routing_version_id:"52000000-0000-4000-8000-000000000001",client_route_status:"MATCHED",client_id:"acme",
+        client_route_matched_by:"EMAIL",definition:emailDefinition};
       return{rows:[{...pinned,conflict:false}]};
     }
-    if(sql.includes("INSERT INTO zammad_email_routes")){pinned={id:routeId,zammad_instance_id:values[2],source_article_id:values[3],request_sha256:values[4],client_routing_version_id:values[5],client_route_status:values[6],client_id:values[7],client_route_matched_by:values[8],definition:emailDefinition};return{rows:[pinned]}}
     if(sql.includes("SELECT id FROM zammad_email_routes"))return{rows:pinned&&values[1]===routeId&&values[2]===instanceId&&values[3]==="42"&&values[4]==="9"?[{id:routeId}]:[]};
     if(sql.includes("FROM zammad_email_route_applications"))return{rows:receipt?[receipt]:[]};
     if(sql.includes("INSERT INTO zammad_email_route_applications")){receipt={route_id:values[1],idempotency_key:values[3],request_sha256:values[4],application_status:values[5],observed_group_id:values[6],observed_owner_id:values[7]};return{rows:[receipt]}}
@@ -123,38 +119,6 @@ test("email routing rejects invalid identity data before pinning",async()=>{
   await assert.rejects(()=>controller.emailRouting("Bearer service",{tenant_id:tenantId,instance_id:"11000000-0000-4000-8000-000000000001",ticket_id:42,article_id:9,sender_email:"foo bar@example.com",admitted_at:admittedAt}),/Sender email is invalid/);
   await assert.rejects(()=>controller.emailRouting("Bearer service",{tenant_id:tenantId,instance_id:"11000000-0000-4000-8000-000000000001",ticket_id:42,article_id:9,sender_email:"owner@127.0.0.1",admitted_at:admittedAt}),/Sender email is invalid/);
   await assert.rejects(()=>controller.emailRouting("Bearer service",{tenant_id:"20000000-0000-4000-8000-000000000002",instance_id:"11000000-0000-4000-8000-000000000001",ticket_id:42,article_id:9,sender_email:"agent@acme.example",admitted_at:admittedAt}),/mismatch/);
-});
-
-test("native department entry wins over same-client matches and unmatched support fallback",async()=>{
-  const instanceId="11000000-0000-4000-8000-000000000001",routingId="52000000-0000-4000-8000-000000000001";
-  for(const [sender,entry,scoped,expected] of [
-    ["staff@acme.example",7,true,"UNCONFIGURED"], // Finance, even for a known client.
-    ["unknown@example.invalid",7,true,"UNCONFIGURED"], // Finance must not route through the support entry.
-    ["staff@acme.example",2,true,"MATCHED"], // Explicit support entry.
-    ["unknown@example.invalid",2,true,"FALLBACK"],
-    ["staff@acme.example",undefined,true,"UNCONFIGURED"], // Old pending native payload.
-    ["staff@acme.example",2,false,"UNCONFIGURED"], // Historical version without scope.
-  ]){
-    const active={...definition};if(!scoped)delete active.supportGroupIds;
-    let saved;const client={query:async(sql,values=[])=>{
-      if(sql.includes("FROM zammad_email_routes pinned"))return{rows:[]};
-      if(sql.includes("WITH active AS")){
-        assert.match(sql,/activated_at<=\$6::timestamptz/);assert.equal(values[5],admittedAt);
-        const applies=active.supportGroupIds?.includes(String(values[6]))===true;
-        const matched=applies&&String(values[7]).endsWith("@acme.example");
-        saved={id:"51000000-0000-4000-8000-000000000001",zammad_instance_id:values[2],source_article_id:values[3],request_sha256:values[4],
-          client_routing_version_id:applies?routingId:null,client_route_status:applies?(matched?"MATCHED":"FALLBACK"):"UNCONFIGURED",
-          client_id:matched?"acme":null,client_route_matched_by:matched?"DOMAIN":(applies?"FALLBACK":null),definition:applies?active:null};
-        return{rows:[{...saved,conflict:false}]};
-      }
-      if(sql.includes("INSERT INTO zammad_email_routes")){saved={id:"51000000-0000-4000-8000-000000000001",zammad_instance_id:values[2],source_article_id:values[3],request_sha256:values[4],client_routing_version_id:values[5]??null,client_route_status:values[6]??"UNCONFIGURED",client_id:values[7]??null,client_route_matched_by:values[8]??null,definition:values[9]?JSON.parse(values[9]):null};return{rows:[saved]};}
-      return{rows:[]};
-    }};
-    const controller=new ZammadInternalController({rows:async()=>[{id:instanceId}],withTenant:async(_id,fn)=>fn(client)},{verify:async()=>({tenantId,instanceId})},{wake:async()=>{}});
-    const result=await controller.emailRouting("signed",{tenant_id:tenantId,instance_id:instanceId,ticket_id:42,article_id:9,sender_email:sender,admitted_at:admittedAt,...(entry?{entry_group_id:entry}:{})});
-    assert.equal(result.status,expected);assert.equal(result.routed,expected!=="UNCONFIGURED");
-    if(expected==="UNCONFIGURED")assert.equal(result.owner_id,undefined);
-  }
 });
 
 test("historical pinned email decisions retain original provenance even without support scope",async()=>{

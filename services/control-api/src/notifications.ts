@@ -231,7 +231,7 @@ export class NotificationDispatchService
     // Two minutes let a short outage end without an email. A problem that keeps
     // coming back sends one email an hour at most, however often it is resolved.
     await client.query<{ id: string; user_id: string }>(
-        `WITH alerts AS (
+      `WITH alerts AS (
            INSERT INTO notifications (tenant_id,user_id,kind,dedupe_key,params,in_app)
            SELECT $1,person.user_id,$2,$3,$4::jsonb,person.in_app
              FROM unnest($5::uuid[],$6::boolean[]) AS person(user_id,in_app)
@@ -254,15 +254,15 @@ export class NotificationDispatchService
            ON CONFLICT DO NOTHING
          )
          SELECT id,user_id FROM alerts`,
-        [
-          tenantId,
-          event.kind,
-          event.dedupe_key,
-          JSON.stringify(event.params),
-          recipients.map((recipient) => recipient.userId),
-          recipients.map((recipient) => recipient.inApp),
-          emailRecipients,
-        ],
-      );
+      [
+        tenantId,
+        event.kind,
+        event.dedupe_key,
+        JSON.stringify(event.params),
+        recipients.map((recipient) => recipient.userId),
+        recipients.map((recipient) => recipient.inApp),
+        emailRecipients,
+      ],
+    );
   }
 }
