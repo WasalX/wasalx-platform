@@ -1408,8 +1408,7 @@ export function uiCoverage({
       }
       if (
         role === visualGroups.role &&
-        !Object.values(covered).some((routes) => routes.size) &&
-        !Object.values(controls).some((entries) => entries.size)
+        !Object.values(covered).some((routes) => routes.size)
       )
         return [];
       return Object.entries(covered).map(([viewport, routes]) => ({
@@ -1455,7 +1454,7 @@ export function formatUiCoverageReport({ screens, rows }) {
       ({ role, viewport, covered, uncovered }) =>
         `| ${role} | ${viewport} | ${covered.length}/${screens.length} | ${uncovered.map((route) => `\`${route}\``).join(", ") || "—"} |`,
     ),
-  ].join("\n");
+  ].join("\n") + "\n";
 }
 
 if (

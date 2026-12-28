@@ -55,7 +55,7 @@ test("access UI routes viewport screenshots through the bound capture helper", a
     source,
     /import \{captureViewport\} from ['"]\.\/viewport-capture\.mjs['"]/u,
   );
-  assert.doesNotMatch(source, /record\([^\n]*page\.screenshot\(\)/u);
+  assert.doesNotMatch(source, /\bpage\.screenshot\(/u);
   assert.match(source, /captureViewport\(page,heading\)/u);
   assert.match(source, /captureViewport\(page,action\)/u);
   assert.match(source, /names\.push\(\{name:n,sha256:createHash/u);

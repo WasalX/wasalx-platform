@@ -20,6 +20,7 @@ test("UI coverage report publishes route coverage without a misleading control t
   assert.match(report, /^## UI screen coverage \(static\)/u);
   assert.doesNotMatch(report, /^## UI control coverage \(static\)/mu);
   assert.doesNotMatch(report, /^### Control inventory by route$/mu);
+  assert.equal(report.endsWith("\n"), true);
 });
 
 test("UI coverage maps tracked pages and attributable visits", () => {
@@ -347,11 +348,7 @@ test("UI control inventory follows pages, layouts and shared components and coun
   assert.deepEqual(controlNames("platform_operator", "phone"), [
     "/platform Save",
   ]);
-  assert.deepEqual(controlNames("visual_fixture", "desktop"), [
-    item + " Enable routing",
-    item + " Notes",
-  ]);
-  assert.deepEqual(controlNames("visual_fixture", "phone"), [item + " Notes"]);
+  assert.equal(rows.some(({ role }) => role === "visual_fixture"), false);
 });
 
 function coverageForFixture(
