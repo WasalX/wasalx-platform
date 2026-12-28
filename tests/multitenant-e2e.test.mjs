@@ -161,6 +161,69 @@ test("Platform locators ignore a retained React streaming segment", async (t) =>
   );
 });
 
+test("readHistory waits for the scroll event before inspecting rows under a fixed clock", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: await browserPath(),
+    headless: true,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 820, height: 1_180 },
+  });
+  await page.clock.setFixedTime(new Date("2026-11-28T23:30:00.000Z"));
+  await page.setContent(`
+    <div id="history" style="height: 400px; overflow-y: auto;">
+      <ol id="list" style="margin: 0; padding: 0; list-style: none;"></ol>
+    </div>
+  `);
+  await page.evaluate(() => {
+    const region = document.getElementById("history");
+    const list = document.getElementById("list");
+    const rowHeight = 50;
+    const total = 50;
+    const renderWindow = () => {
+      const start = Math.max(0, Math.floor(region.scrollTop / rowHeight) - 2);
+      const end = Math.min(
+        total,
+        Math.ceil((region.scrollTop + region.clientHeight) / rowHeight) + 2,
+      );
+      list.replaceChildren();
+      if (start > 0) {
+        const topSpace = document.createElement("li");
+        topSpace.style.height = `${start * rowHeight}px`;
+        list.append(topSpace);
+      }
+      for (let i = start; i < end; i++) {
+        const li = document.createElement("li");
+        li.dataset.messageId = `m-${i + 1}`;
+        li.style.height = `${rowHeight}px`;
+        li.textContent = `Slice Six message ${i + 1}`;
+        list.append(li);
+      }
+      if (end < total) {
+        const bottomSpace = document.createElement("li");
+        bottomSpace.style.height = `${(total - end) * rowHeight}px`;
+        list.append(bottomSpace);
+      }
+    };
+    region.scrollTop = total * rowHeight;
+    renderWindow();
+    region.scrollTop = region.scrollHeight;
+    region.addEventListener("scroll", renderWindow, { passive: true });
+    // Simulate Playwright's fake-clock rAF timer firing ahead of Chromium's real scroll step.
+    window.requestAnimationFrame = (cb) => {
+      queueMicrotask(() => cb(performance.now()));
+      return 1;
+    };
+  });
+  const read = await readHistory(page.locator("#history"));
+  assert.deepEqual(
+    read.texts,
+    Array.from({ length: 50 }, (_, index) => `Slice Six message ${index + 1}`),
+  );
+  assert.ok(read.mostInPage < 50);
+});
+
 // The first signed parent starts the disposable stores under its own deadline.
 // The migrated schema is cloned before either parent seeds or opens a session.
 const suffix = `${process.pid}-${Date.now()}`;
@@ -4329,9 +4392,25 @@ function readHistory(history) {
       new Promise((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       );
+    // page.clock.setFixedTime replaces requestAnimationFrame with a timer that can fire
+    // before Chromium dispatches the scroll event for a programmatic scrollTop jump.
+    const moveTo = async (target) => {
+      const before = region.scrollTop;
+      let onScroll;
+      const scrolled = new Promise((resolve) => {
+        onScroll = resolve;
+      });
+      region.addEventListener("scroll", onScroll, { once: true });
+      region.scrollTop = target;
+      if (region.scrollTop === before) {
+        region.removeEventListener("scroll", onScroll);
+        return;
+      }
+      await scrolled;
+    };
     const seen = new Map();
     let mostInPage = 0;
-    region.scrollTop = 0;
+    await moveTo(0);
     for (;;) {
       await painted();
       const { top, bottom } = region.getBoundingClientRect();
@@ -4351,7 +4430,7 @@ function readHistory(history) {
       const from = region.scrollTop;
       if (from + region.clientHeight >= region.scrollHeight - 1)
         return { texts: [...seen.values()], mostInPage };
-      region.scrollTop = from + region.clientHeight * 0.8;
+      await moveTo(from + region.clientHeight * 0.8);
       if (region.scrollTop <= from)
         throw new Error(`The history does not scroll past ${from}`);
     }
