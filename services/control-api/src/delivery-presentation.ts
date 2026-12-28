@@ -2,17 +2,15 @@
 export const DELIVERY_ATTENTION_STATES_SQL="('FAILED_RETRYABLE','FAILED_TERMINAL','OUTCOME_UNKNOWN')";
 
 // Keep this projection aligned with app.claim_delivery_jobs destination ordering (0157).
-export function deliveryOrderingPredecessorSql(alias:string){return`(
-  SELECT predecessor.id FROM delivery_outbox predecessor
-  LEFT JOIN group_bindings predecessor_binding ON predecessor_binding.tenant_id=predecessor.tenant_id
-    AND predecessor_binding.id=predecessor.group_binding_id
+// Each destination kind finds its own oldest delivery, so that each uses its own index of unfinished
+// deliveries and stops at the first match. A delivery has one kind only (delivery_outbox_one_route).
+export function deliveryOrderingPredecessorSql(alias:string){
+  const groupId=`CASE WHEN ${alias}.group_workspace_group_id IS NOT NULL THEN ${alias}.group_workspace_group_id
+      ELSE (SELECT destination.whatsapp_group_id FROM group_bindings destination
+        WHERE destination.tenant_id=${alias}.tenant_id AND destination.id=${alias}.group_binding_id) END`;
+  const oldest=(destination:string)=>`(SELECT predecessor.id,predecessor.created_at FROM delivery_outbox predecessor
   WHERE ${alias}.state='QUEUED' AND predecessor.tenant_id=${alias}.tenant_id
-    AND predecessor.connection_id=${alias}.connection_id
-    AND ((${alias}.external_chat_id IS NOT NULL AND predecessor.external_chat_id=${alias}.external_chat_id
-      AND predecessor.direct_origin IN ('BOT','HUMAN'))
-      OR COALESCE(predecessor.group_workspace_group_id,predecessor_binding.whatsapp_group_id)
-        =COALESCE(${alias}.group_workspace_group_id,(SELECT destination.whatsapp_group_id FROM group_bindings destination
-          WHERE destination.tenant_id=${alias}.tenant_id AND destination.id=${alias}.group_binding_id)))
+    AND predecessor.connection_id=${alias}.connection_id AND ${destination}
     AND ((${alias}.batch_id IS NOT NULL AND predecessor.batch_id=${alias}.batch_id
       AND predecessor.batch_sequence<${alias}.batch_sequence)
       OR ((${alias}.batch_id IS NULL OR predecessor.batch_id IS DISTINCT FROM ${alias}.batch_id)
@@ -28,7 +26,14 @@ export function deliveryOrderingPredecessorSql(alias:string){return`(
     AND NOT (predecessor.state='BLOCKED' AND EXISTS (SELECT 1 FROM delivery_outbox blocker
       WHERE blocker.tenant_id=predecessor.tenant_id AND blocker.id=predecessor.blocked_by_delivery_id
         AND blocker.state='FAILED_TERMINAL' AND NOT blocker.manual_retry_allowed))
-  ORDER BY predecessor.created_at,predecessor.id LIMIT 1
+  ORDER BY predecessor.created_at,predecessor.id LIMIT 1)`;
+  return`(
+  SELECT oldest.id FROM (
+    ${oldest(`predecessor.external_chat_id=${alias}.external_chat_id AND predecessor.direct_origin IN ('BOT','HUMAN')`)}
+    UNION ALL ${oldest(`predecessor.group_workspace_group_id=${groupId}`)}
+    UNION ALL ${oldest(`predecessor.group_binding_id=(SELECT bound.id FROM group_bindings bound
+      WHERE bound.tenant_id=${alias}.tenant_id AND bound.whatsapp_group_id=${groupId})`)}
+  ) oldest ORDER BY oldest.created_at,oldest.id LIMIT 1
 )`}
 
 export function deliveryHoldReasonSql(alias:string){return`CASE

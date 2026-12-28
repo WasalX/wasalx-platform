@@ -1,5 +1,7 @@
 "use client";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -57,7 +59,10 @@ import {
   type Save,
 } from "./PlatformBillingParts";
 import styles from "./PlatformConsole.module.css";
-import { PlatformZatca } from "./PlatformZatca";
+
+const PlatformZatca = lazy(async () => ({
+  default: (await import("./PlatformZatca")).PlatformZatca,
+}));
 
 type Operator = { csrfToken: string };
 type Account = BillingAccount & { tenantId: string; tenantName: string };
@@ -326,12 +331,20 @@ export function PlatformBilling({
         />
       ) : null}
       {section === "settings" ? (
-        <PlatformZatca
-          canManage={canManage}
-          operator={operator}
-          save={save}
-          version={version}
-        />
+        <Suspense
+          fallback={
+            <p className={styles.count} role="status">
+              {t("platform.loading")}
+            </p>
+          }
+        >
+          <PlatformZatca
+            canManage={canManage}
+            operator={operator}
+            save={save}
+            version={version}
+          />
+        </Suspense>
       ) : null}
 
       {dialog?.kind === "plan" && catalog ? (
