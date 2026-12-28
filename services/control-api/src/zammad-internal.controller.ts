@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import {reserveDirectNativeReply,admitDirectReplyIntent,completeDirectReplyIntent,reconcileAbsentDirectReplyIntent} from "./direct-native-operations.js";
 import type { PoolClient } from "pg";
 import { BadRequestException, Body, ConflictException, Controller, Get, Headers, NotFoundException, Param, Post, Query, Req, ServiceUnavailableException, SetMetadata, UnauthorizedException } from "@nestjs/common";
-import { clientRoutingApplies, normalizeRoutingEmail, parseClientRouting, resolveClientRoute, type ClientRoute, type ClientRoutingDefinition } from "@wasalx/core/client-routing";
+import { normalizeRoutingEmail, parseClientRouting, type ClientRoute, type ClientRoutingDefinition } from "@wasalx/core/client-routing";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { ServiceAuthService, type ZammadClaims, type ZammadServiceRequest } from "./service-auth.service.js";
@@ -108,30 +108,62 @@ export class ZammadInternalController{
         }
       }else{
         duplicate=false;
-        const version=(await client.query<{id:string;definition:unknown}>(`SELECT id,definition FROM client_routing_versions
-          WHERE tenant_id=$1 AND state IN ('ACTIVE','RETIRED')
-            AND activated_at<=$2::timestamptz AND (retired_at IS NULL OR retired_at>$2::timestamptz)
-          ORDER BY activated_at DESC,version DESC LIMIT 1`,[claims.tenantId,input.admittedAt])).rows[0];
-        if(!version||!clientRoutingApplies(parseClientRouting(version.definition),input.entryGroupId)){
-          route=(await client.query<EmailRouteRow>(`INSERT INTO zammad_email_routes
-            (tenant_id,zammad_ticket_id,zammad_instance_id,source_article_id,request_sha256,client_route_status)
-            VALUES ($1,$2,$3,$4,$5,'UNCONFIGURED')
-            RETURNING id,zammad_instance_id,source_article_id,request_sha256,
-              client_routing_version_id,client_route_status,client_id,client_route_matched_by,NULL::jsonb AS definition`,
-            [claims.tenantId,input.ticketId,claims.instanceId,input.articleId,requestSha256])).rows[0]!;
-        }else{
-          const definition=parseClientRouting(version.definition);const resolved=resolveClientRoute(definition,{email:input.senderEmail});
-          if(resolved.status==="CONFLICT")throw new Error("Active client routing contains an ambiguous email route");
-          route=(await client.query<EmailRouteRow>(`INSERT INTO zammad_email_routes
+        const inserted=(await client.query<EmailRouteRow & {conflict:boolean}>(`WITH active AS (
+          SELECT id,definition,
+                 COALESCE(definition->'supportGroupIds' ? $7::text,false) AS applies
+            FROM client_routing_versions
+           WHERE tenant_id=$1 AND state IN ('ACTIVE','RETIRED')
+             AND activated_at<=$6::timestamptz AND (retired_at IS NULL OR retired_at>$6::timestamptz)
+           ORDER BY activated_at DESC,version DESC LIMIT 1
+        ), matches AS (
+          SELECT active.id AS version_id,active.definition,active.applies,matcher.client_id,matcher.kind,
+            CASE WHEN active.applies AND matcher.kind='EMAIL' AND matcher.value=$8::text THEN 200
+                 WHEN active.applies AND matcher.kind='DOMAIN' AND matcher.value=split_part($8::text,'@',2) THEN 100
+                 ELSE 0 END AS rank
+            FROM active
+            LEFT JOIN client_routing_matchers matcher
+              ON matcher.tenant_id=$1 AND matcher.routing_version_id=active.id
+             AND active.applies
+             AND ((matcher.kind='EMAIL' AND matcher.value=$8::text)
+               OR (matcher.kind='DOMAIN' AND matcher.value=split_part($8::text,'@',2)))
+        ), best AS (
+          SELECT version_id,max(rank) AS rank FROM matches GROUP BY version_id
+        ), choice AS (
+          SELECT matches.version_id,matches.definition,matches.applies,best.rank,
+                 count(DISTINCT matches.client_id) FILTER (WHERE matches.rank=best.rank)>1 AS conflict,
+                 min(matches.client_id) FILTER (WHERE matches.rank=best.rank) AS client_id,
+                 min(matches.kind) FILTER (WHERE matches.rank=best.rank) AS matched_by
+            FROM matches JOIN best ON best.version_id=matches.version_id
+           GROUP BY matches.version_id,matches.definition,matches.applies,best.rank
+        ), selected AS (
+          SELECT active.id,active.applies,choice.definition,choice.rank,choice.conflict,
+                 choice.client_id,choice.matched_by
+            FROM active
+            RIGHT JOIN (SELECT true AS present) seed ON true
+            LEFT JOIN choice ON choice.version_id=active.id
+        ), inserted AS (
+          INSERT INTO zammad_email_routes
             (tenant_id,zammad_ticket_id,zammad_instance_id,source_article_id,request_sha256,
              client_routing_version_id,client_route_status,client_id,client_route_matched_by)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-            RETURNING id,zammad_instance_id,source_article_id,request_sha256,
-              client_routing_version_id,client_route_status,client_id,client_route_matched_by,$10::jsonb AS definition`,[
-            claims.tenantId,input.ticketId,claims.instanceId,input.articleId,requestSha256,
-            version.id,resolved.status,resolved.client?.id??null,resolved.matchedBy,JSON.stringify(definition),
-          ])).rows[0]!;
-        }
+          SELECT $1,$2,$3,$4,$5,
+                 CASE WHEN selected.id IS NOT NULL AND selected.applies THEN selected.id END,
+                 CASE WHEN selected.id IS NULL OR NOT selected.applies THEN 'UNCONFIGURED'
+                      WHEN selected.rank=0 THEN 'FALLBACK' ELSE 'MATCHED' END,
+                 CASE WHEN selected.rank>0 THEN selected.client_id END,
+                 CASE WHEN selected.rank>0 THEN selected.matched_by WHEN selected.id IS NOT NULL AND selected.applies THEN 'FALLBACK' END
+            FROM selected
+          RETURNING id,zammad_instance_id,source_article_id,request_sha256,
+            client_routing_version_id,client_route_status,client_id,client_route_matched_by
+        )
+        SELECT inserted.*,
+               CASE WHEN selected.id IS NOT NULL AND selected.applies THEN selected.definition END AS definition,
+               COALESCE(selected.conflict,false) AS conflict
+          FROM inserted CROSS JOIN selected`,[
+          claims.tenantId,input.ticketId,claims.instanceId,input.articleId,requestSha256,
+          input.admittedAt,input.entryGroupId??null,input.senderEmail,
+        ])).rows[0]!;
+        if(inserted.conflict)throw new Error("Active client routing contains an ambiguous email route");
+        route=inserted;
         await client.query(`INSERT INTO audit_events
           (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
           VALUES ($1,'SERVICE',$2,'zammad_email.route_pinned','zammad_ticket',$3,$4,$5)`,[
