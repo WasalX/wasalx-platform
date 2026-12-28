@@ -101,6 +101,7 @@ import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs"
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
+import { verifyMetaWebhookBatches } from "../tests/meta-webhook-batch-postgres.mjs";
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
 import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
@@ -6339,6 +6340,7 @@ if (shouldRun("workspaceClosure")) {
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
     ["deliveryClaimScale",()=>verifyDeliveryClaimScale({adminUrl,workerConfig:connectorWorkerConfig})],
+    ["metaWebhookBatches",()=>verifyMetaWebhookBatches(adminUrl,appUrl)],
     ["groupChatReads",()=>verifyGroupChatReads({adminUrl,appUrl})],
     ["ticketEventFeedbackInserts",()=>verifyTicketEventFeedbackInserts({adminUrl})],
     ["inboundClaimOrder",()=>verifyInboundClaimOrder({adminUrl,workerConfig:connectorWorkerConfig})],
