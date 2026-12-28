@@ -377,7 +377,7 @@ const producedBy =
     const { project, file, title } = row;
     const role = row.id?.split("/")[1];
     return (
-      (!producer.role || role === producer.role) &&
+      (!producer.role || !role || role === producer.role) &&
       project === producer.project &&
       file === producer.file &&
       title === producer.title
