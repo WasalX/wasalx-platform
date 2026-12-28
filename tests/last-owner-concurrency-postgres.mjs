@@ -250,6 +250,7 @@ export async function verifyLastOwnerConcurrency(
     } = await barrier.query("SELECT pg_backend_pid()::int AS pid");
     const teamA = controllerFor(writerA);
     const teamB = controllerFor(writerB);
+    const passed = [];
 
     // 1. Direct database last-owner trigger guard (updated_by = NULL):
     //    proves app.preserve_last_active_tenant_owner() leaves 1 active owner and raises
@@ -291,6 +292,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "db-trigger-last-owner-guard must overlap on lock",
       );
+      passed.push("db-trigger-last-owner-guard");
     }
 
     // 2. Symmetric suspend-vs-suspend: 1 accepted, 1 rejected with 403, 1 active owner.
@@ -345,6 +347,7 @@ export async function verifyLastOwnerConcurrency(
         ).rows[0].count,
         1,
       );
+      passed.push("suspend-vs-suspend");
     }
 
     // 2a. Suspend wins vs remove loses: 1 active owner remains, loser gets 403.
@@ -393,6 +396,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "suspend-wins-vs-remove must overlap on lock",
       );
+      passed.push("suspend-wins-vs-remove");
     }
 
     // 2b. Remove wins vs suspend loses: 1 active owner remains, loser gets 403 (never 23503/500).
@@ -441,6 +445,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "remove-wins-vs-suspend must overlap on lock",
       );
+      passed.push("remove-wins-vs-suspend");
     }
 
     // 3a. Demote wins vs suspend loses: 1 active owner remains, demoted owner gets 403.
@@ -489,6 +494,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "demote-wins-vs-suspend must overlap on lock",
       );
+      passed.push("demote-wins-vs-suspend");
     }
 
     // 3b. Suspend wins vs demote loses: 1 active owner remains, suspended owner gets 403 (never 23503/500).
@@ -539,6 +545,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "suspend-wins-vs-demote must overlap on lock",
       );
+      passed.push("suspend-wins-vs-demote");
     }
 
     // 4. Three-owner demote-vs-suspend: a concurrently demoted owner cannot suspend a third owner.
@@ -587,6 +594,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "three-owner-demote-vs-suspend must overlap on lock",
       );
+      passed.push("three-owner-demote-vs-suspend");
     }
 
     // 5a. Number-only edit vs suspend of the same member (suspend wins):
@@ -636,6 +644,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "number-edit-vs-suspend-same-member must overlap on lock",
       );
+      passed.push("number-edit-vs-suspend-same-member");
     }
 
     // 5b. Number-only edit wins vs suspend of the same member:
@@ -690,6 +699,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "number-edit-wins-vs-suspend-same-member must overlap on lock",
       );
+      passed.push("number-edit-wins-vs-suspend-same-member");
     }
 
     // 5c. Number-only edit vs demote of the same member: 409 version conflict, never 40P01/500.
@@ -738,6 +748,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "number-edit-vs-demote-same-member must overlap on lock",
       );
+      passed.push("number-edit-vs-demote-same-member");
     }
 
     // 5d. Number-only edit vs remove of the same member: 404 NotFoundException, never 40P01/500.
@@ -784,6 +795,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "number-edit-vs-remove-same-member must overlap on lock",
       );
+      passed.push("number-edit-vs-remove-same-member");
     }
 
     // 5e. Number-only edit vs suspension of the acting owner: 403 ForbiddenException, never 23503/500.
@@ -835,6 +847,7 @@ export async function verifyLastOwnerConcurrency(
         2,
         "number-edit-vs-suspend-acting-owner must overlap on lock",
       );
+      passed.push("number-edit-vs-suspend-acting-owner");
     }
 
     // 6a. Invite (tenant_owner) vs demote of acting owner: demoted owner gets 403, 0 invitations created.
@@ -888,6 +901,7 @@ export async function verifyLastOwnerConcurrency(
         ).rows[0].count,
         0,
       );
+      passed.push("invite-owner-vs-demote-actor");
     }
 
     // 6b. Invite vs suspend of acting owner: suspended owner gets 403 (never 23503/500).
@@ -943,6 +957,7 @@ export async function verifyLastOwnerConcurrency(
         ).rows[0].count,
         0,
       );
+      passed.push("invite-vs-suspend-actor");
     }
 
     // 6c. Resend of pending owner invitation vs demote of acting owner: gets 403, invitation untouched.
@@ -1007,6 +1022,7 @@ export async function verifyLastOwnerConcurrency(
         ).rows[0].version,
         1,
       );
+      passed.push("resend-owner-invite-vs-demote-actor");
     }
 
     // 6d. Revoke of pending owner invitation vs demote of acting owner: gets 403, invitation stays PENDING.
@@ -1071,6 +1087,7 @@ export async function verifyLastOwnerConcurrency(
         ).rows[0].state,
         "PENDING",
       );
+      passed.push("revoke-owner-invite-vs-demote-actor");
     }
 
     // 6e. Revoke vs suspend of acting owner: gets 403 (never 23503/500), invitation stays PENDING.
@@ -1133,7 +1150,12 @@ export async function verifyLastOwnerConcurrency(
         ).rows[0].state,
         "PENDING",
       );
+      passed.push("revoke-vs-suspend-actor");
     }
+    return {
+      cases: passed.length,
+      scenarios: passed,
+    };
   } finally {
     for (const client of clients) {
       if (connected.has(client)) await client.end().catch(() => undefined);

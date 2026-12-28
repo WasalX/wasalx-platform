@@ -1878,7 +1878,6 @@ try{
     error=>error.code==="42501",
   );
   await verifyOwnerInvitation(adminUrl,{deployment:{zammadVersion:"7.1.3",release:provisioningRelease}});
-  await verifyLastOwnerConcurrency(adminUrl,appUrl);
   await verifyCompanySignIn(adminUrl);
   await verifyOwnAccount(adminUrl);
   await verifyGroupDetails(adminUrl);
@@ -6190,6 +6189,17 @@ await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 
 // Independent suites own their clients/tenants; prerequisite or cleanup failure never reaches this boundary.
+if (shouldRun("lastOwnerConcurrency")) {
+  try {
+    const result = await runRegisteredScenario("lastOwnerConcurrency", () =>
+      verifyLastOwnerConcurrency(adminUrl, appUrl),
+    );
+    console.log(JSON.stringify({ lastOwnerConcurrency: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Last-owner concurrency PostgreSQL failed", error);
+  }
+}
 if (shouldRun("caseWorkspaceHealth")) {
   try {
     const result = await runRegisteredScenario("caseWorkspaceHealth", () => verifyCaseWorkspaceHealth(adminUrl, appUrl));
