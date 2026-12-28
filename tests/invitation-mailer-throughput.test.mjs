@@ -302,11 +302,12 @@ test("a 50-email batch uses one transport, five sends at a time and two secret r
   assert.equal(stats.created.length, 1);
 });
 
-test("a changed CA file or secret replaces the pool, and an unchanged one keeps it", async (t) => {
+test("a changed CA file, password or username replaces the pool, and an unchanged one keeps it", async (t) => {
   const { directory, caFile } = await caDirectory(t);
   let now = 0;
   let password = "smtp-secret-one";
-  sidecar(t, () => ({ apiKey: password }));
+  let smtpUsername = sender;
+  sidecar(t, () => ({ apiKey: password, smtpUsername }));
   const stats = fakeMailers();
   const provider = smtpProvider(cachingSecrets({ now: () => now }), stats, {
     caFile,
@@ -332,6 +333,23 @@ test("a changed CA file or secret replaces the pool, and an unchanged one keeps 
   assert.equal(stats.created.length, 3);
   assert.deepEqual(stats.closed, stats.created.slice(0, 2));
   assert.equal(stats.created[2].auth.pass, "smtp-secret-two");
+
+  smtpUsername = ["login-0002", "example.home.arpa"].join("@");
+  now = 60_000;
+  await provider.send(email(6));
+  assert.equal(stats.created.length, 4);
+  assert.deepEqual(stats.closed, stats.created.slice(0, 3));
+  assert.deepEqual(stats.created[3].auth, {
+    user: smtpUsername,
+    pass: "smtp-secret-two",
+  });
+  assert.equal(stats.created[3].tls.ca, rootCertificates[1]);
+
+  // Every value was read again and is the same, so the pool stays.
+  now = 90_000;
+  await provider.send(email(7));
+  assert.equal(stats.created.length, 4);
+  assert.equal(stats.closed.length, 3);
 });
 
 test("a pool that is replaced closes only after its emails have finished", async (t) => {

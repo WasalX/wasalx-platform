@@ -164,25 +164,25 @@ test("heavy operational containers and mobile stacked cards apply CSS containmen
     /\.stacked-table tbody tr\{[^}]*content-visibility:auto;contain-intrinsic-size:auto /u,
     "mobile stacked table cards use content-visibility: auto for 60fps scrolling",
   );
-  // .wx-data-panel keeps `contain: layout style` without `content-visibility:
-  // auto`, so full-page snapshots and operational state panels always paint at
-  // their true height instead of an estimated intrinsic size.
-  const dataPanel = primitives.match(/\.wx-data-panel\s*\{([^}]*)\}/u)?.[1];
-  assert.match(
-    dataPanel ?? "",
-    /contain:\s*layout style;/u,
-    "primitives.css applies containment to .wx-data-panel",
-  );
-  assert.doesNotMatch(
-    dataPanel ?? "",
-    /content-visibility|contain-intrinsic-size/u,
-    ".wx-data-panel always paints at its true height",
-  );
-  assert.match(
-    primitives,
-    /\.wx-state-panel\s*\{[^}]*contain:\s*layout style;/su,
-    "primitives.css applies containment to .wx-state-panel",
-  );
+  // The Storybook-pinned panels keep `contain: layout` alone. Chromium isolates
+  // paint for `layout` and `style` together, which snaps panels at fractional
+  // offsets to whole pixels and shifts their text; `content-visibility: auto`
+  // sizes them to an estimate. Both break the full-page screenshots.
+  for (const panel of ["wx-data-panel", "wx-state-panel"]) {
+    const rule =
+      primitives.match(new RegExp(`\\.${panel}\\s*\\{([^}]*)\\}`, "u"))?.[1] ??
+      "";
+    assert.match(
+      rule,
+      /contain:\s*layout;/u,
+      `primitives.css applies layout containment to .${panel}`,
+    );
+    assert.doesNotMatch(
+      rule,
+      /content-visibility|contain-intrinsic-size/u,
+      `.${panel} always paints at its true height`,
+    );
+  }
   assert.match(
     kitCss,
     /\.card\.flush\s*\{[^}]*contain:\s*layout style;/su,

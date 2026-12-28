@@ -67,6 +67,38 @@ test("table window renders all rows with zero overhead below threshold", () => {
   }
 });
 
+test("paged lists past 200 rows stay whole and bulk lists virtualize at the default threshold", () => {
+  const windowFor = (count, scrollTop = 0) =>
+    computeTableWindow({
+      count,
+      rowHeight: 60,
+      scrollTop,
+      viewportHeight: 900,
+    });
+
+  // 407 is the Team table with 206 members and 201 open invitations.
+  for (const count of [200, 201, 220, 407, DEFAULT_TABLE_WINDOW_THRESHOLD]) {
+    for (const scrollTop of [0, 6_000]) {
+      const range = windowFor(count, scrollTop);
+      assert.equal(range.virtualized, false, `${count} rows stay whole`);
+      assert.equal(range.startIndex, 0);
+      assert.equal(range.endIndex, count);
+      assert.equal(range.visibleCount, count);
+      assert.equal(range.topHeight, 0);
+      assert.equal(range.bottomHeight, 0);
+      assert.equal(range.ariaRowCount, undefined);
+      assert.equal(ariaRowIndex(count - 1, range.virtualized), undefined);
+    }
+  }
+
+  for (const count of [DEFAULT_TABLE_WINDOW_THRESHOLD + 1, 1_000, 10_000]) {
+    const range = windowFor(count, 6_000);
+    assert.equal(range.virtualized, true, `${count} rows virtualize`);
+    assert.ok(range.visibleCount > 0 && range.visibleCount <= 60);
+    assert.equal(range.ariaRowCount, count + 1);
+  }
+});
+
 test("10,000-row table windowing mounts <= 60 rows across desktop & mobile scroll positions with exact ARIA indices", () => {
   const rowCount = 10_000;
   const scenarios = [
@@ -108,7 +140,7 @@ test("10,000-row table windowing mounts <= 60 rows across desktop & mobile scrol
       count: rowCount,
       rowHeight: scenario.rowHeight,
       overscan: 8,
-      threshold: 50,
+      threshold: DEFAULT_TABLE_WINDOW_THRESHOLD,
       scrollTop: scenario.scrollTop,
       viewportHeight: scenario.viewportHeight,
     });
@@ -159,7 +191,7 @@ test("10,000-row window computation completes in < 2 ms per scroll frame", () =>
       count: 10_000,
       rowHeight: 60,
       overscan: 8,
-      threshold: 50,
+      threshold: DEFAULT_TABLE_WINDOW_THRESHOLD,
       scrollTop: (i * 593) % 600_000,
       viewportHeight: 900,
     });
@@ -213,7 +245,7 @@ test("10,000-row Set deduplication and filter + window slice stay fast", () => {
     count: filtered.length,
     rowHeight: 60,
     overscan: 8,
-    threshold: 50,
+    threshold: DEFAULT_TABLE_WINDOW_THRESHOLD,
     scrollTop: 0,
     viewportHeight: 900,
   });
@@ -337,6 +369,11 @@ test("table-window engine stays Storybook-safe and all bulk tables adopt windowi
     ["TeamAccess.tsx", teamAccess],
   ]) {
     assert.match(source, /\buseTableWindow\b/u, `${name} uses useTableWindow`);
+    assert.doesNotMatch(
+      source,
+      /\bthreshold\s*:/u,
+      `${name} uses the shared table window threshold`,
+    );
     assert.match(source, /\bmemo\(/u, `${name} memoizes row components`);
   }
 

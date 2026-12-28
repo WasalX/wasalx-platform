@@ -60,11 +60,30 @@
 }
 
 .banner.banner {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-start;
   gap: var(--wx-space-3);
   border-color: var(--hue-soft);
   background: var(--hue-soft);
   color: var(--hue-text);
+}
+
+.bannerText {
+  min-inline-size: 0;
+  flex: 1 1 16rem;
+}
+
+.bannerAction {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.revokedNote {
+  margin: 0;
+  padding: 0 var(--wx-space-4) var(--wx-space-4);
+  color: var(--muted);
 }
 
 .banner h3 {
@@ -452,6 +471,20 @@ div.quiet {
   .columns,
   .column {
     gap: var(--wx-space-3);
+  }
+
+  .banner.banner {
+    align-items: flex-start;
+  }
+
+  .bannerText {
+    flex: 1 1 0;
+  }
+
+  .bannerAction {
+    flex: 0 0 100%;
+    inline-size: 100%;
+    margin-inline-start: 0;
   }
 }
 

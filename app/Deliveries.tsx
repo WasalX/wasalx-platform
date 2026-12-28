@@ -345,7 +345,6 @@ function ReviewQueue({rows,loading,error,reload,open}:{rows:RecordRow[]|null;loa
     rowHeight: 64,
     mobileRowHeight: 140,
     overscan: 8,
-    threshold: 50,
   });
   if(loading&&rows===null)return <div className="review-loading" role="status" aria-live="polite"><span/><span/><span/><b>{t("tenant.deliveries.review.loading")}</b></div>;
   if(error&&rows===null)return <div className="connection-detail-error review-load-error" role="alert"><span>!</span><div><b>{t("tenant.deliveries.review.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void reload()}>{t("tenant.deliveries.actions.retry")}</button></div></div>;
