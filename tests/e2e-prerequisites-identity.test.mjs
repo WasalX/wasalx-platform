@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { listedBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { boundedCommand } from "./support/bounded-command.mjs";
+import { assertCaptureProducers } from "./helpers/tenant-lanes.mjs";
+import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
 
 const identitySpec = fileURLToPath(
   new URL("./e2e/keycloak-signin.spec.ts", import.meta.url),
@@ -155,7 +158,8 @@ test("identity fixture setup fails during execution while Playwright can list ca
     identityEnv,
   );
   assert.equal(discovery.code, 0, discovery.output);
-  const { errors, suites } = JSON.parse(discovery.stdout);
+  const report = JSON.parse(discovery.stdout);
+  const { errors, suites } = report;
   assert.deepEqual(errors, []);
   assert(
     suites.some(
@@ -163,6 +167,13 @@ test("identity fixture setup fails during execution while Playwright can list ca
         suite.file === "keycloak-signin.spec.ts" && suite.specs.length > 0,
     ),
   );
+  const cases = listedBrowserCases(report, { locale: "all", role: "identity" });
+  for (const locale of ["en", "ar"]) {
+    assertCaptureProducers(locale, "keycloak-identity", cases);
+    const paths = journeyCapturePaths(locale, "keycloak-identity");
+    assert.equal(paths.length, 16);
+    assert.equal(new Set(paths).size, paths.length);
+  }
 
   const identityCase =
     "native sign-in remains usable without appearance JavaScript";

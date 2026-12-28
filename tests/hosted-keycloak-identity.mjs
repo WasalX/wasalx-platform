@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
 import { createSmtpBoundary } from "../scripts/contracts/smtp-simulation-server.mjs";
+import { identityCaptureTitle, journeyCapturePaths } from "./e2e/journey-captures.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 
@@ -48,8 +49,8 @@ const callback = createServer((request, response) => {
 const docker = async (...args) => (await execute("docker", args)).stdout.trim();
 
 const originalCaseTitles = new Set([
-  "native en sign-in supports themes, autofill, recovery and MFA",
-  "native ar sign-in supports themes, autofill, recovery and MFA",
+  identityCaptureTitle("en"),
+  identityCaptureTitle("ar"),
   "native sign-in remains usable without appearance JavaScript",
   "native password recovery delivers one reset link and signs in with the new password",
 ]);
@@ -68,6 +69,25 @@ function assertOriginalCases(cases) {
   assert.equal(cases.length, 4);
   assert.equal(executed, 4);
   assert.equal(passed, 4);
+}
+
+async function verifyIdentityCaptures() {
+  const paths = ["en", "ar"].flatMap((locale) => journeyCapturePaths(locale, "keycloak-identity"));
+  assert.equal(paths.length, 32);
+  assert.equal(new Set(paths).size, paths.length);
+  for (const path of paths) {
+    const capture = await stat(path);
+    assert(capture.isFile() && capture.size > 0, `Missing identity capture: ${path}`);
+  }
+  const manifest = join(scratch, "identity-captures.txt");
+  const output = join(scratch, "identity-captures-output");
+  await writeFile(manifest, paths.join("\n") + "\n", { flag: "wx" });
+  const staged = await execute("python3", ["-I", "-B", "scripts/ci-browser-evidence.py", "stage", manifest, "--require"], {
+    env: { ...process.env, CAPTURE_NAME: "keycloak-identity-captures", GITHUB_OUTPUT: output, RUNNER_TEMP: scratch },
+  });
+  assert.match(staged.stdout, /Verified and staged 32 browser captures\./u);
+  assert.match(await readFile(output, "utf8"), /^archive=.*keycloak-identity-captures\.zip$/u);
+  console.log(JSON.stringify({ captureArchive: "keycloak-identity-captures.zip", captures: paths.length }));
 }
 
 async function runCases(env, actors) {
@@ -241,6 +261,8 @@ try {
   await runCases({ ...process.env, WASALX_AUTH_TEST_ORIGIN: origin,
     WASALX_AUTH_TEST_FIXTURES: fixturesPath, WASALX_AUTH_TEST_BROWSER_PATH: chromium.executablePath(),
     WASALX_AUTH_TEST_RECOVERY_MAIL: journal }, actors);
+  phase = "identity capture archive";
+  await verifyIdentityCaptures();
 } catch (error) {
   console.error("Identity browser job failed during " + phase + " (" + error.name + ")" +
     (evidenceCheck ? ", check: " + evidenceCheck : ""));

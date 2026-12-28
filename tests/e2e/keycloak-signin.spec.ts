@@ -1,9 +1,12 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { parsePrivateMail } from '../../scripts/release/simulation-private-mail.mjs';
 import { requireFixtureFile, requireFixtureInput } from './fixture-prerequisites.mjs';
+import { identityCapturePath, identityCaptureSubjects, identityCaptureTitle } from './journey-captures.mjs';
+import { captureViewport } from './viewport-capture';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
 const base = process.env.WASALX_AUTH_TEST_ORIGIN;
@@ -12,6 +15,7 @@ test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 // WCAG 2.5.3 Label in Name (#1507) is experimental in axe-core 4.12, so these audits enable it;
 // options() comes first because it replaces runOnly.
 const labelInName = { rules: { 'label-content-name-mismatch': { enabled: true } } };
+const identityCaptureViewports = new Map([[390, 'mobile-390'], [1440, 'desktop']]);
 
 test.beforeAll(async () => {
   const input = requireFixtureInput('WASALX_AUTH_TEST_ORIGIN');
@@ -85,7 +89,7 @@ async function verifyForcedColorIcons(page: Page, menus: Locator[], state: strin
 }
 
 for (const locale of ['en', 'ar']) {
-  test(`native ${locale} sign-in supports themes, autofill, recovery and MFA`, async ({ page }, info) => {
+  test(identityCaptureTitle(locale), async ({ page }, info) => {
     const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
     const actor = fixtures[locale];
     const problems: string[] = [];
@@ -186,7 +190,10 @@ for (const locale of ['en', 'ar']) {
     await expect(page.locator('#password')).toHaveAttribute('type', 'password');
     await page.locator('#password').fill('');
 
-    for (const state of ['signin', 'error', 'recovery', 'otp']) {
+    const username = page.locator('#username');
+    const password = page.locator('#password');
+    const otp = page.locator('#otp');
+    for (const state of ['signin', 'error', 'recovery', 'otp'] as const) {
       if (state === 'error') {
         await page.locator('#kc-login').click();
         await expect(page.locator('[role="alert"]')).toBeVisible();
@@ -205,6 +212,8 @@ for (const locale of ['en', 'ar']) {
         await page.evaluate(() => document.fonts.ready);
         for (const width of [320, 390, 820, 1440]) {
           await page.setViewportSize({ width, height: 900 });
+          await expect(page.locator('html')).toHaveAttribute('lang', locale);
+          await expect(page.locator('html')).toHaveCSS('direction', locale === 'ar' ? 'rtl' : 'ltr');
           await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
           await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
           expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
@@ -268,7 +277,23 @@ for (const locale of ['en', 'ar']) {
           }
           const violations = (await (await axeOnReady(page)).options(labelInName).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
           expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
-          await page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
+          const path = info.outputPath(`${state}-${theme}-${width}.png`);
+          const viewport = identityCaptureViewports.get(width);
+          if (viewport) {
+            if (state === 'otp') {
+              await expect(otp).toHaveValue('');
+              await expect(page.locator('#kc-attempted-username')).toHaveValue(`signin-${locale}`);
+            } else {
+              await expect(username).toHaveValue('');
+              if (state !== 'recovery') await expect(password).toHaveValue('');
+            }
+            const [subject, ...details] = identityCaptureSubjects[state].map(selector => page.locator(selector));
+            const target = identityCapturePath(state, viewport, theme, locale);
+            await mkdir(dirname(target), { recursive: true });
+            await captureViewport(page, subject, details, { path: target });
+          } else {
+            await page.screenshot({ path, fullPage: true });
+          }
           if (state === 'signin') {
             {
               const menu = appearanceMenu;
@@ -303,7 +328,7 @@ for (const locale of ['en', 'ar']) {
       const binary = new DataView(mac.buffer, mac.byteOffset, mac.byteLength).getUint32(offset);
       return String((binary & 0x7fffffff) % 1_000_000).padStart(6, '0');
     };
-    const step = Math.floor(Date.now() / 30_000);
+    const step = actor.counter;
     const nearby = new Set([-2, -1, 0, 1, 2].map(offset => otpAt(step + offset)));
     const rejectedCode = locale === 'en'
       ? ['000000', '111111', '222222', '333333', '444444', '555555'].find(code => !nearby.has(code))
@@ -316,7 +341,7 @@ for (const locale of ['en', 'ar']) {
     expect(new URL(page.url()).origin).toBe(base);
 
     // Never retain the synthetic factor or an authorization code in a report.
-    await page.locator('#otp').fill(otpAt(Math.floor(Date.now() / 30_000)));
+    await page.locator('#otp').fill(otpAt(step));
     await page.locator('#kc-login').click();
     await page.waitForURL(u => isCallback(u) && u.searchParams.has('code'));
     expect(problems).toEqual([]);
