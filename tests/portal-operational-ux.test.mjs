@@ -644,7 +644,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /expectedActiveRuleSetId/u);
   assert.match(app, /onClick=\{\(\) => openEditor\(rule\)\}\s*>\s*<bdi>\{rule\.name\}<\/bdi>/u, "every rule opens by its own name");
   assert.match(rulesRoute, /import type \{ TriggerRule \}/u);
-  assert.doesNotMatch(rulesRoute, /compileRule|re2-wasm/u);
+  assert.doesNotMatch(rulesRoute, /withAdvancedMatcher|re2-wasm/u);
   assert.match(rulesRoute, /request\.headers\.get\("idempotency-key"\)/u);
   assert.match(rulesRoute, /Advanced expression creation requires the managed service/u);
 
@@ -1089,10 +1089,10 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   assert.deepEqual([...source.matchAll(/<Suspense fallback=\{<SectionLoading quiet=\{!metaSectionLoaded\} \/>\}>\s*<(\w+)/gu)].map((match) => match[1]), ["MetaNumberRelease"]);
   assert.match(source, /\blet\s+metaSectionLoaded\s*=\s*false;\s*const\s+MetaTemplatePreparation\s*=\s*lazy\(\s*async\s+\(\s*\)\s*=>\s*\{\s*const\s+\{\s*MetaTemplatePreparation:\s*loaded\s*,?\s*\}\s*=\s*await\s+import\(\s*"\.\/MetaTemplatePreparation"\s*,?\s*\);\s*metaSectionLoaded\s*=\s*true;/u);
   // One boundary holds every fold of the official number. Templates have a tab of their own, and only the open tab is exposed, so one section announces.
-  const official = source.match(/\{official \? \(\s*<div data-number-account hidden=\{tab !== "account"\}>\s*<Card [^>]*>\s*<h3 [^>]*>\{t\("number\.official\.title"\)\}<\/h3>\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*(<Fold id="access"[\s\S]*?)<\/Suspense>\s*<\/Card>/u)?.[1];
+  const official = source.match(/\{official \? \(\s*<div data-number-account hidden=\{tab !== "account"\}>\s*<Card [^>]*>\s*<h3 [^>]*>\{t\("number\.official\.title"\)\}<\/h3>\s*(?:\{revoked \? <p [^>]*>\{t\("number\.official\.revokedNote"\)\}<\/p> : null\}\s*)?<Suspense fallback=\{<SectionLoading \/>\}>\s*(<Fold id="access"[\s\S]*?)<\/Suspense>\s*<\/Card>/u)?.[1];
   assert.ok(official, "the official number folds share one compact loading state");
   assert.match(official, /<Fold id="move" /u);
-  assert.match(source, /<div className=\{styles\.templates\} hidden=\{tab !== "templates"\}>\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MessageTemplates [^\n]*\s*\{!sessionExpired \? <MetaTemplatePreparation/u);
+  assert.match(source, /<div className=\{styles\.templates\}(?: data-number-templates)? hidden=\{tab !== "templates"\}>\s*(?:\{revoked \? <p [^>]*>\{t\("number\.official\.revokedNote"\)\}<\/p> : null\}\s*)?<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MessageTemplates [^\n]*\s*\{!sessionExpired(?: && !revoked)? \? <MetaTemplatePreparation/u);
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
   const skeletons = [readTenantPortalSource(), ...await Promise.all([readBotsSource(), readCustomersSource(), read("app/CaseLifecycle.tsx"), read("app/NativeRoutingSync.tsx")])].join("\n");
   assert.deepEqual([...skeletons.matchAll(/<\w+ [^>]*role="status"[^>]*>/gu)].map((match) => match[0]).filter((tag) => tag.includes("aria-busy")), [], "a live region is never busy");

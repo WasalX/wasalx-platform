@@ -26,7 +26,7 @@ export const postgresScenarioGroups = [
     "metaCostFactAndBatchBounds", "metaNumberRelease", "metaCostSnapshotBound",
     "metaTransitionObserverRenewal", "metaCostLookupPrivacy", "metaCostCausalOrders",
     "operatorUuidReplay", "metaTransitionExecution", "metaCostActivationInterleaving", "metaLifecycle/consumers",
-    "metaLifecycle/ingress", "groupMemberRoutingBulk",
+    "metaLifecycle/ingress", "deliveryClaimScale", "groupMemberRoutingBulk",
   ],
 ];
 

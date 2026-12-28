@@ -6,8 +6,10 @@ import {
   registerConnectionTabletJourneys,
 } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { registerConnectionDetailStateJourneys } from "./connection-detail-states.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
+import { registerConnectNumberStepTwoJourneys } from "./connect-number-step-2.fixture";
 import {
   expectNetworkFailure,
   expectPathFailure,
@@ -286,7 +288,9 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
     .getByRole("button", { name: "Operations line, open details" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Number details" });
-  const policyRegion = dialog.getByRole("region", { name: "Messages to groups" });
+  const policyRegion = dialog.getByRole("region", {
+    name: "Messages to groups",
+  });
 
   if (role === "agent") {
     await expect(policyRegion).toHaveCount(0);
@@ -319,9 +323,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
     "This service is temporarily unavailable.",
   );
   await policyRegion.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(policyRegion.getByRole("status")).toContainText(
-    "Saved.",
-  );
+  await expect(policyRegion.getByRole("status")).toContainText("Saved.");
   await expect(toggle).toBeFocused();
   expect(mutationKeys).toHaveLength(2);
   expect(mutationKeys[0]).toBeTruthy();
@@ -418,7 +420,10 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
     ).toBeVisible();
 
     await expect(
-      page.locator("#primary-navigation").locator("..").getByRole("button", { name: "Connect a number" }),
+      page
+        .locator("#primary-navigation")
+        .locator("..")
+        .getByRole("button", { name: "Connect a number" }),
     ).toHaveCount(0);
 
     const opener = page.getByRole("button", {
@@ -454,9 +459,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
       dialog.getByRole("heading", { name: "How do you use this number?" }),
     ).toBeFocused();
     await expectAxeClean(page);
-    await dialog
-      .getByRole("button", { name: "Channels" })
-      .click();
+    await dialog.getByRole("button", { name: "Channels" }).click();
     await expect(dialog).toBeHidden();
     await expect(opener).toBeFocused();
   },
@@ -535,9 +538,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
     dialog.getByRole("heading", { name: "Duplicate number removed" }),
   ).toBeVisible();
   await expect(
-    dialog.getByText(
-      "This is a duplicate. Use the number that already works.",
-    ),
+    dialog.getByText("This is a duplicate. Use the number that already works."),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -548,9 +549,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
         /Returns desk.*Use the first one\. It still works\..*Disconnected/u,
     }),
   ).toBeVisible();
-  await expect(navigationLink(page, "Channels").locator("em")).toHaveCount(
-    0,
-  );
+  await expect(navigationLink(page, "Channels").locator("em")).toHaveCount(0);
   // On a phone the Channels page gives its own button the bell's place; Home keeps the bell.
   if (testInfo.project.name === "mobile-390")
     await navigateToView(page, "overview");
@@ -568,6 +567,8 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 
 registerConnectionRecoveryJourneys("en", role, open, expectPathFailure);
 registerConnectionAccessJourneys("en", role, expectPathFailure);
+registerConnectionDetailStateJourneys("en", role, open);
 registerConnectionTabletJourneys("en", role, open);
 registerConnectionFieldErrorJourneys("en", role, open, expectPathFailure);
 registerConnectionNotFoundJourneys("en", role, expectPathFailure);
+registerConnectNumberStepTwoJourneys("en", role, open, expectPathFailure);
