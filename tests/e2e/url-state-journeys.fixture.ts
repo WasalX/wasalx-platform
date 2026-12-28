@@ -7,7 +7,11 @@ import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { openSettingsSection, waitForTenantView } from "./tenant-view-ready";
+import {
+  openSettingsSection,
+  tenantWorkspace,
+  waitForTenantView,
+} from "./tenant-view-ready";
 
 // Issue 1418: browser journeys for Team tabs and search (#1389), Settings and Audit URL state (#1386)
 // and the Audit category filter (#1382). They run in the tenant_admin and supervisor shards only (#527).
@@ -117,7 +121,7 @@ export function registerUrlStateJourneys(
         route.fulfill({ json: teamData }),
       );
       await open(page, "team");
-      const workspace = page.locator("#main-content");
+      const workspace = tenantWorkspace(page);
       const accountsButton = workspace
         .getByRole("navigation", { name: t("people.more"), exact: true })
         .getByRole("button", { name: t("people.accounts") });
@@ -247,7 +251,7 @@ export function registerUrlStateJourneys(
     test("Settings sections sync the tab URL and open from the Quick Jump Settings sections group", async ({
       page,
     }, testInfo) => {
-      const workspace = page.locator("#main-content");
+      const workspace = tenantWorkspace(page);
       const panel = workspace.locator("#settings-panel");
       const merged: Record<string, string> = {
         identity: "security",

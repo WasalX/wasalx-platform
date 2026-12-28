@@ -86,7 +86,8 @@ predates the agent and has no candidate directory, set only its verified
 
 Keep the service, credential configuration and installer command in the
 private deployment configuration. The custody process supplies a short-lived
-Actions read credential for the manifest and OCI attestation checks. All
+Actions read credential for the manifest, GitHub attestation and OCI attestation
+checks. GitHub serves this public repository's attestations without a further grant. All
 GitHub writes go through the relay. The local installer receives only the
 candidate files.
 
@@ -341,6 +342,6 @@ ASCII escaping, UTF-8 encoding, and no trailing newline. Consumers verify with n
 file. Keep the receipt files in sequence.
 
 The [release workflow](../../.github/workflows/release.yml) verifies every
-product image's provenance before publishing the release-candidate manifest.
+product image's native and Cosign provenance before publishing the release-candidate manifest.
 The pull agent binds the downloaded bytes to the release asset digest and the
 commit and tree. DEV uses the [non-production installer checks](../../docs/runbooks/images-by-digest.md#non-production-admission).

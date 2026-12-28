@@ -4219,7 +4219,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertEqual("secrets.GITHUB_TOKEN" in body, name in ("publish", "aliases"))
                 self.assertEqual(
                     re.findall(r"uses: (actions/attest-build-provenance@\S+)", body),
-                    [provenance] if name == "manifest" else [],
+                    [provenance] * 2 if name == "manifest" else [],
                 )
         guard = ("github.event_name == 'push' && github.ref == 'refs/heads/main'"
                  " && github.repository == 'WasalX/wasalx-platform'")

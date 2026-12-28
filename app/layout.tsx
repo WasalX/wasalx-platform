@@ -95,6 +95,17 @@ export default async function RootLayout({
   );
   return (
     <html lang={locale} dir={textDirection(locale)}>
+      <head>
+        {locale === "ar" && (
+          <link
+            rel="preload"
+            href="/fonts/NotoSansArabic-Variable.woff2"
+            as="font"
+            type="font/woff2"
+            crossOrigin="anonymous"
+          />
+        )}
+      </head>
       <body
         data-design-contract="live-operations-relay-d79147a1"
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}

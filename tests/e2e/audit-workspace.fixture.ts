@@ -2,6 +2,7 @@ import { setTheme } from "./shell";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { tenantWorkspace } from "./tenant-view-ready";
 import { captureViewport } from "./viewport-capture";
 import { languageTag } from "../../lib/i18n/locales";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
@@ -98,11 +99,12 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   });
   await page.goto("/app?view=audit");
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  const exportButton = page.getByRole("button", { name: copy["tenant.audit.export.open"], exact: true });
+  const anyExport = page.getByRole("button", { name: copy["tenant.audit.export.open"], exact: true });
+  const exportButton = tenantWorkspace(page).locator("#page-actions").getByRole("button", { name: copy["tenant.audit.export.open"], exact: true });
   if (role === "agent") {
     await expect(page.getByRole("link", { name: shellCopy["shell.settings.audit"], exact: true })).toHaveCount(0);
     await expect(page.locator("[data-audit-row]")).toHaveCount(0);
-    await expect(exportButton).toHaveCount(0);
+    await expect(anyExport).toHaveCount(0);
     expect(requests).toEqual([]);
     return;
   }
@@ -144,7 +146,7 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
     await info.attach("audit-workspace", { body: await captureViewport(page, heading, [entries.first()]), contentType: "image/png" });
   }
   expect((await (await axeOnReady(page, "[data-audit-log]")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
-  if (role === "supervisor") await expect(exportButton).toHaveCount(0);
+  if (role === "supervisor") await expect(anyExport).toHaveCount(0);
   else {
     await exportButton.click();
     const dialog = page.getByRole("dialog", { name: copy["tenant.audit.export.title"], exact: true });
