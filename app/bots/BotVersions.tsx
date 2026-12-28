@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { isAbortError } from "../../lib/bot-conversations";
 import { formatDateTime, formatNumber } from "../../lib/i18n/format";
 import { compareWorkflowDefinitions } from "../../lib/workflow-graph";
@@ -150,9 +150,13 @@ function VersionChanges({
   versions: Row[];
 }) {
   const { locale, t } = useI18n();
-  const comparable = versions.filter(
-    (version) =>
-      String(version.flow_version_id) !== String(row.flow_version_id),
+  const comparable = useMemo(
+    () =>
+      versions.filter(
+        (version) =>
+          String(version.flow_version_id) !== String(row.flow_version_id),
+      ),
+    [row.flow_version_id, versions],
   );
   const [comparisonId, setComparisonId] = useState("");
   const summary =
@@ -185,19 +189,28 @@ function VersionChanges({
     return () => controller.abort();
   }, [baseId, summaryDefinition]);
 
-  const definition = flowDefinition(row.definition);
+  const definition = useMemo(() => flowDefinition(row.definition), [row.definition]);
   const baseRow =
     summaryDefinition !== undefined
       ? summary
       : detail?.id === baseId
         ? detail.row
         : undefined;
-  const baseDefinition = baseRow ? flowDefinition(baseRow.definition) : null;
-  const comparison =
-    definition && baseDefinition
-      ? compareWorkflowDefinitions(baseDefinition, definition)
-      : null;
-  const changes = comparison?.nodes.filter((node) => node.kind !== "unchanged");
+  const baseDefinition = useMemo(
+    () => (baseRow ? flowDefinition(baseRow.definition) : null),
+    [baseRow],
+  );
+  const comparison = useMemo(
+    () =>
+      definition && baseDefinition
+        ? compareWorkflowDefinitions(baseDefinition, definition)
+        : null,
+    [baseDefinition, definition],
+  );
+  const changes = useMemo(
+    () => comparison?.nodes.filter((node) => node.kind !== "unchanged"),
+    [comparison],
+  );
   return (
     <Card className="bot-changes">
       <SectionHead

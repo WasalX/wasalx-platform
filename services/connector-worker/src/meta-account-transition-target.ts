@@ -33,7 +33,7 @@ export async function readMetaTransitionTarget(job:ConnectionOperationJob,contex
   if(observer&&(observer.appId!==source.appId||observer.phoneNumberId!==source.phoneId))throw new Error('Pinned observer asset changed.');
   const reference=observer?.secretReference??source.secretReference,fingerprint=observer?.credentialFingerprint??source.fingerprint;
   const credentialProof=observer?.accountProof??source.providerState.metaAccountProof;
-  const secret=await secrets.resolve(reference,{kind:'meta-connection',tenantId:job.tenantId,connectionId:source.connectionId});
+  const secret=await secrets.resolve(reference,{kind:'meta-connection',tenantId:job.tenantId,connectionId:source.connectionId},{bypassCache:true});
   const token=secret.accessToken??secret.token??secret.value;
   if(!token||hash(token)!==fingerprint)throw new Error('Transition credential changed.');
   const metadata=assertMetaCredentialProof(credentialProof,{appId:source.appId,accessToken:token});
@@ -77,7 +77,7 @@ export async function readMetaTransitionTarget(job:ConnectionOperationJob,contex
  if(result.fundingProof?.status==='PRESENT'&&context.requestedMode==='CUSTOMER')result.targetReadiness.payment='VERIFIED';
  if(result.fundingProof?.status==='PRESENT'&&context.requestedMode==='WASALX_MANAGED'&&context.financial){
   const f=context.financial;
-  const secret=await secrets.resolve(f.secretReference,{kind:'exact',expectedReference:f.secretReference});
+  const secret=await secrets.resolve(f.secretReference,{kind:'exact',expectedReference:f.secretReference},{bypassCache:true});
   const token=secret.accessToken??secret.token??secret.value;
   if(!token||hash(token)!==f.credentialFingerprint)throw new Error('Approved financial credential changed.');
   const financialGuard=async()=>{await guard();

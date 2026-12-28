@@ -278,7 +278,7 @@ test("worker secret resolution rejects redirects, oversized or malformed values,
     assert.throws(()=>new SidecarSecretResolver(url,"read-token",false),/URL is invalid/);
   }
   assert.throws(()=>new SidecarSecretResolver("http://secrets.internal","read-token",true),/must use HTTPS/);
-  const resolver=new SidecarSecretResolver("http://secrets.internal","read-token",false);const previousFetch=globalThis.fetch;let request:RequestInit|undefined;
+  const resolver=new SidecarSecretResolver("http://secrets.internal","read-token",false,[],{ttlMs:0});const previousFetch=globalThis.fetch;let request:RequestInit|undefined;
   const reference="secret://tenants/test/zammad/service";const owner={kind:"zammad",tenantId:"test",purpose:"service"} as const;
   try{
     globalThis.fetch=async(_input,init)=>{request=init;return new Response(JSON.stringify({token:"zammad-token",jwt_secret:"separate-signing-key",instance_id:"11000000-0000-4000-8000-000000000001"}),{headers:{"content-type":"application/json"}})};
@@ -306,7 +306,7 @@ test("worker secret resolution rejects redirects, oversized or malformed values,
 });
 
 test("worker accepts only purpose-scoped Zammad provisioning fields without exposing them",async()=>{
-  const resolver=new SidecarSecretResolver("https://secrets.internal","read-token",true,["secret://platform/waha/admin"]);
+  const resolver=new SidecarSecretResolver("https://secrets.internal","read-token",true,["secret://platform/waha/admin"],{ttlMs:0});
   const previousFetch=globalThis.fetch;
   try{
     for(const [purpose,field,otherField] of [["service","bootstrap_password","key"],["privacy","key","bootstrap_password"]] as const){
