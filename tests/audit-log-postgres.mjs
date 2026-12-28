@@ -402,11 +402,13 @@ async function verifyPeopleReads(f, people) {
     await client.query("SELECT set_config('app.tenant_id',$1,true)", [
       f.tenantId,
     ]);
-    // These actors sort before every person, as "connector-worker" does before many of them.
+    // Half the events are automated, so the planner expects a person at once, but those actors sort
+    // before every person, as "connector-worker" does before many of them.
     await client.query(
       `INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id)
-       SELECT $1,'SYSTEM','00000000-'||n%5,'fixture.automated','fixture',n::text,n::text FROM generate_series(1,5000) n`,
-      [f.tenantId],
+       SELECT $1,CASE WHEN n%2=0 THEN 'USER' ELSE 'SYSTEM' END,CASE WHEN n%2=0 THEN $2 ELSE '00000000-worker' END,
+              'fixture.bulk','fixture',n::text,n::text FROM generate_series(1,10000) n`,
+      [f.tenantId, f.actorId],
     );
     await client.query("ANALYZE audit_events");
     const rowsRead = async () =>
