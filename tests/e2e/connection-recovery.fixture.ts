@@ -740,144 +740,154 @@ export function registerConnectionRecoveryJourneys(
     await expectAxeClean(page);
   });
 
-  test("transient QR and pairing feedback disappears after the connection starts", async ({
-    page,
-  }) => {
-    let state = "AWAITING_AUTH";
-    let providerState = "SCAN_QR_CODE";
-    let authorizationMethod = "QR";
-    const png =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-    const now = new Date().toISOString();
-    const pairingCode = "ABCD-1234";
+  // Run this role-neutral authorization-feedback regression in tenant_admin
+  // (desktop and 390 px, EN and AR) because owner shards have no unmeasured spare.
+  if (admin) {
+    test("transient QR and pairing feedback disappears after the connection starts", async ({
+      page,
+    }) => {
+      let state = "AWAITING_AUTH";
+      let providerState = "SCAN_QR_CODE";
+      let authorizationMethod = "QR";
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const now = new Date().toISOString();
+      const pairingCode = "ABCD-1234";
 
-    await page.route(`**${returnsPath}`, async (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          id: returnsId,
-          name: "Returns desk",
-          phone: "12025550101",
-          provider: "WAHA",
-          state,
-          provider_session_state: providerState,
-          provider_state: providerState,
-          worker_ready: state === "WORKING",
-          last_heartbeat_at: now,
-          last_provider_event_at: now,
-          onboarding_qr_ready_at: authorizationMethod === "QR" ? now : null,
-          onboarding_authorization_method: authorizationMethod,
-          onboarding_scan_acknowledged_at: null,
-          onboarding_scan_completed_at: null,
-          onboarding_working_at: state === "WORKING" ? now : null,
-          group_count: 0,
-          webhook_state: "ACTIVE",
-          latest_operation_type: "RESTART",
-          latest_operation_state: "SUCCEEDED",
+      await page.route(`**${returnsPath}`, async (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            id: returnsId,
+            name: "Returns desk",
+            phone: "12025550101",
+            provider: "WAHA",
+            state,
+            provider_session_state: providerState,
+            provider_state: providerState,
+            worker_ready: state === "WORKING",
+            last_heartbeat_at: now,
+            last_provider_event_at: now,
+            onboarding_qr_ready_at: authorizationMethod === "QR" ? now : null,
+            onboarding_authorization_method: authorizationMethod,
+            onboarding_scan_acknowledged_at: null,
+            onboarding_scan_completed_at: null,
+            onboarding_working_at: state === "WORKING" ? now : null,
+            group_count: 0,
+            webhook_state: "ACTIVE",
+            latest_operation_type: "RESTART",
+            latest_operation_state: "SUCCEEDED",
+          }),
         }),
-      }),
-    );
-    await page.route(`**${returnsPath}/auth/qr`, (route) =>
-      route.fulfill({
-        json: {
-          imageDataUrl: `data:image/png;base64,${png}`,
-          providerState: "SCAN_QR_CODE",
-          issuedAt: now,
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
-          sequence: 1,
-          expired: false,
-        },
-      }),
-    );
-    await page.route(`**${returnsPath}/auth/pairing-code`, (route) =>
-      route.fulfill({ json: { code: pairingCode } }),
-    );
+      );
+      await page.route(`**${returnsPath}/auth/qr`, (route) =>
+        route.fulfill({
+          json: {
+            imageDataUrl: `data:image/png;base64,${png}`,
+            providerState: "SCAN_QR_CODE",
+            issuedAt: now,
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            sequence: 1,
+            expired: false,
+          },
+        }),
+      );
+      await page.route(`**${returnsPath}/auth/pairing-code`, (route) =>
+        route.fulfill({ json: { code: pairingCode } }),
+      );
 
-    await open(page, "connections");
-    await page
-      .getByRole("button", {
-        name: t("tenant.connections.viewNamed", { name: "Returns desk" }),
-      })
-      .click();
-    const dialog = page.getByRole("dialog", {
-      name: t("tenant.connection.detailsLabel"),
+      await open(page, "connections");
+      await page
+        .getByRole("button", {
+          name: t("tenant.connections.viewNamed", { name: "Returns desk" }),
+        })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: t("tenant.connection.detailsLabel"),
+      });
+      await expect(
+        dialog.getByRole("img", {
+          name: t("tenant.connection.authorization.qr.alt"),
+        }),
+      ).toBeVisible();
+      await expect(
+        dialog.locator(".connection-detail-auth-feedback"),
+      ).toHaveCount(1);
+
+      state = "CONNECTING";
+      providerState = "STARTING";
+      const connectingRefresh = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === returnsPath,
+      );
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await connectingRefresh;
+      await expect(
+        dialog.locator(".connection-detail-authorization"),
+      ).toHaveCount(0);
+      await expect(
+        dialog.locator(".connection-detail-auth-feedback"),
+      ).toHaveCount(0);
+
+      state = "AWAITING_AUTH";
+      providerState = "SCAN_QR_CODE";
+      authorizationMethod = "PAIRING_CODE";
+      const pairingRefresh = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === returnsPath,
+      );
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await pairingRefresh;
+      const pairingButton = dialog.getByRole("button", {
+        name: t("tenant.connection.authorization.pairing.useInstead"),
+        exact: true,
+      });
+      await pairingButton.click();
+      await dialog
+        .getByRole("textbox", {
+          name: t("tenant.connection.authorization.pairing.number"),
+          exact: true,
+        })
+        .fill("+12025550131");
+      await dialog
+        .getByRole("button", {
+          name: t("tenant.connection.authorization.pairing.request"),
+          exact: true,
+        })
+        .click();
+      await expect(dialog.getByText(pairingCode, { exact: true })).toBeVisible();
+      await expect(
+        dialog.getByText(t("tenant.connection.authorization.pairing.issued"), {
+          exact: true,
+        }),
+      ).toBeVisible();
+
+      state = "WORKING";
+      providerState = "WORKING";
+      const workingRefresh = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === returnsPath,
+      );
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await workingRefresh;
+      await expect(
+        dialog.locator(".connection-detail-authorization"),
+      ).toHaveCount(0);
+      await expect(
+        dialog.getByText(t("tenant.connection.authorization.pairing.issued"), {
+          exact: true,
+        }),
+      ).toHaveCount(0);
+      await expect(
+        dialog.locator(".connection-detail-auth-feedback"),
+      ).toHaveCount(0);
+      await expectAxeClean(page);
     });
-    await expect(
-      dialog.getByRole("img", {
-        name: t("tenant.connection.authorization.qr.alt"),
-      }),
-    ).toBeVisible();
-    await expect(
-      dialog.locator(".connection-detail-auth-feedback"),
-    ).toHaveCount(1);
-
-    state = "CONNECTING";
-    providerState = "STARTING";
-    const connectingRefresh = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === returnsPath,
-    );
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await connectingRefresh;
-    await expect(
-      dialog.locator(".connection-detail-authorization"),
-    ).toHaveCount(0);
-    await expect(
-      dialog.locator(".connection-detail-auth-feedback"),
-    ).toHaveCount(0);
-
-    state = "AWAITING_AUTH";
-    providerState = "SCAN_QR_CODE";
-    authorizationMethod = "PAIRING_CODE";
-    const pairingRefresh = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === returnsPath,
-    );
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await pairingRefresh;
-    const pairingButton = dialog.getByRole("button", {
-      name: t("tenant.connection.authorization.pairing.useInstead"),
-      exact: true,
-    });
-    await pairingButton.click();
-    await dialog
-      .getByRole("textbox", {
-        name: t("tenant.connection.authorization.pairing.number"),
-        exact: true,
-      })
-      .fill("+12025550131");
-    await dialog
-      .getByRole("button", {
-        name: t("tenant.connection.authorization.pairing.request"),
-        exact: true,
-      })
-      .click();
-    await expect(dialog.getByText(pairingCode, { exact: true })).toBeVisible();
-    await expect(
-      dialog.getByText(t("tenant.connection.authorization.pairing.issued"), {
-        exact: true,
-      }),
-    ).toBeVisible();
-
-    state = "WORKING";
-    providerState = "WORKING";
-    const workingRefresh = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === returnsPath,
-    );
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await workingRefresh;
-    await expect(
-      dialog.locator(".connection-detail-authorization"),
-    ).toHaveCount(0);
-    await expect(
-      dialog.getByText(t("tenant.connection.authorization.pairing.issued"), {
-        exact: true,
-      }),
-    ).toHaveCount(0);
-    await expect(
-      dialog.locator(".connection-detail-auth-feedback"),
-    ).toHaveCount(0);
-    await expectAxeClean(page);
-  });
+  }
 
   test("an ambiguous pairing-code outcome stays visible after the provider state changes", async ({
     page,
