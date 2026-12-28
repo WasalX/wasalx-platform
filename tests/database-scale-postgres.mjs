@@ -805,6 +805,13 @@ async function evaluateCase(ctx, testCase, tenant, { probeOnly = false } = {}) {
   if (effectiveTenantId)
     await assertNoTenantRejected(explainClient, captured.statements[0]);
 
+  // Warm up session relcache/PLpgSQL plans in a rolled-back transaction before measuring buffers.
+  await explainStatements(
+    explainClient,
+    effectiveTenantId,
+    captured.statements,
+  );
+
   const plans = await explainStatements(
     explainClient,
     effectiveTenantId,

@@ -286,7 +286,11 @@ export async function seedScaleDataset(admin, profile) {
     ),
   ];
 
-  await cleanupScaleDataset(admin, { tenantIds, userIds });
+  await cleanupScaleDataset(
+    admin,
+    { tenantIds, userIds },
+    { rebuildTables: false },
+  );
 
   const ts = "$2::timestamptz";
   const tenantId = u(KIND.TENANT);
@@ -718,15 +722,21 @@ export async function seedScaleDataset(admin, profile) {
  * Removes every seeded row and any runtime rows written under the scale tenants,
  * leaving other scenarios in the same shard untouched.
  */
-export async function cleanupScaleDataset(admin, { tenantIds, userIds }) {
+export async function cleanupScaleDataset(
+  admin,
+  { tenantIds, userIds },
+  { rebuildTables = true } = {},
+) {
+  let deletedRows = 0;
   await admin.query("BEGIN");
   try {
     await admin.query("SET LOCAL session_replication_role = 'replica'");
     for (const table of CLEANUP_TABLES) {
-      await admin.query(
+      const result = await admin.query(
         `DELETE FROM public.${table} WHERE tenant_id = ANY($1::uuid[])`,
         [tenantIds],
       );
+      deletedRows += result.rowCount ?? 0;
     }
     await admin.query("COMMIT");
   } catch (error) {
@@ -736,12 +746,15 @@ export async function cleanupScaleDataset(admin, { tenantIds, userIds }) {
 
   await admin.query("BEGIN");
   try {
-    await admin.query("DELETE FROM public.tenants WHERE id = ANY($1::uuid[])", [
-      tenantIds,
-    ]);
-    await admin.query("DELETE FROM public.users WHERE id = ANY($1::uuid[])", [
-      userIds,
-    ]);
+    const tDel = await admin.query(
+      "DELETE FROM public.tenants WHERE id = ANY($1::uuid[])",
+      [tenantIds],
+    );
+    const uDel = await admin.query(
+      "DELETE FROM public.users WHERE id = ANY($1::uuid[])",
+      [userIds],
+    );
+    deletedRows += (tDel.rowCount ?? 0) + (uDel.rowCount ?? 0);
     await admin.query("COMMIT");
   } catch (error) {
     await admin.query("ROLLBACK").catch(() => undefined);
@@ -760,5 +773,11 @@ export async function cleanupScaleDataset(admin, { tenantIds, userIds }) {
     { tenants: 0, users: 0 },
     "Scale dataset cleanup left rows behind",
   );
-  await admin.query(`VACUUM tenants, users, ${CLEANUP_TABLES.join(", ")}`);
+  // Rebuild written tables outside a transaction so dead tuples and larger indexes
+  // never skew query plans or memory for other scenarios in the same shard.
+  if (rebuildTables || deletedRows > 0) {
+    for (const table of ["tenants", "users", ...CLEANUP_TABLES]) {
+      await admin.query(`VACUUM (FULL, ANALYZE) public.${table}`);
+    }
+  }
 }
