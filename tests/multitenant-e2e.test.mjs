@@ -10,7 +10,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
+import {
+  createServer as createHttpsServer,
+  request as httpsRequest,
+} from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createNetServer } from "node:net";
@@ -2213,6 +2216,7 @@ async function startSliceSixMetaProvider() {
   const ca = join(directory, "ca.crt");
   const calls = [];
   let inviteLink = sliceSixMeta.oldLink;
+  const revokedLinks = new Set();
   let eligibilityStatus = 200;
   let rotations = 0;
   let omitResetLink = false;
@@ -2220,7 +2224,15 @@ async function startSliceSixMetaProvider() {
     { key: tls.key, cert: tls.cert },
     async (request, response) => {
       try {
-        const path = new URL(request.url, "https://127.0.0.1").pathname;
+        const parsedUrl = new URL(request.url, "https://127.0.0.1");
+        const path = parsedUrl.pathname;
+        if (request.method === "GET" && path === "/invite-recipient") {
+          const link = parsedUrl.searchParams.get("link") ?? "";
+          if (link === inviteLink) return json(response, 200, { active: true });
+          if (revokedLinks.has(link))
+            return json(response, 410, { active: false });
+          return json(response, 404, { active: false });
+        }
         const payload = await body(request);
         assert.equal(
           request.headers.authorization,
@@ -2247,6 +2259,7 @@ async function startSliceSixMetaProvider() {
           "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link"
         ) {
           if (request.method === "POST") {
+            revokedLinks.add(inviteLink);
             rotations += 1;
             inviteLink =
               rotations === 1
@@ -2280,6 +2293,22 @@ async function startSliceSixMetaProvider() {
       ca,
       calls,
       close,
+      checkRecipientLink: (link) =>
+        new Promise((resolve, reject) => {
+          const req = httpsRequest(
+            "https://127.0.0.1:" +
+              server.address().port +
+              "/invite-recipient?link=" +
+              encodeURIComponent(link),
+            { ca: tls.ca },
+            (res) => {
+              res.resume();
+              resolve(res.statusCode);
+            },
+          );
+          req.on("error", reject);
+          req.end();
+        }),
       setEligibilityStatus: (status) => {
         eligibilityStatus = status;
       },
@@ -3219,6 +3248,7 @@ async function assertSignedSliceSixRoutes(
                   typeof first === "string" && first === sliceSixMeta.newLink,
                   "read returns the current link",
                 );
+                assert.equal(await meta.checkRecipientLink(first), 200);
 
                 const key = randomUUID();
                 const rotate = (operationKey = key, path = invite + "/reset") =>
@@ -3240,6 +3270,11 @@ async function assertSignedSliceSixRoutes(
                   "reset returns a changed link",
                 );
                 assert.equal(rotated.duplicate, false);
+                assert.equal(await meta.checkRecipientLink(first), 410);
+                assert.equal(
+                  await meta.checkRecipientLink(rotated.inviteLink),
+                  200,
+                );
                 await inviteTest.test(
                   "the bound group receipt survives mixed-case replays through both routes",
                   async () => {

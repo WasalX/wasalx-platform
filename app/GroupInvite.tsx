@@ -98,6 +98,9 @@ export function GroupInvite({
   const { t } = useI18n();
   const intentKey = groupId.toLowerCase();
   const [eligible, setEligible] = useState(false);
+  const [checkedGroupId, setCheckedGroupId] = useState<string | null>(null);
+  const capabilityState =
+    checkedGroupId !== groupId ? "checking" : eligible ? "eligible" : "denied";
   const [link, setLink] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [confirmation, setConfirmation] = useState<
@@ -129,10 +132,14 @@ export function GroupInvite({
         if (!controller.signal.aborted) {
           setUnconfirmed(resetIntents.current.has(intentKey));
           setEligible(allowed);
+          setCheckedGroupId(groupId);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setEligible(false);
+        if (!controller.signal.aborted) {
+          setEligible(false);
+          setCheckedGroupId(groupId);
+        }
       })
       .finally(() => {
         if (active.current === controller) active.current = null;
@@ -228,12 +235,15 @@ export function GroupInvite({
     }
   };
 
-  if (!eligible && !notice) return null;
+  if (!eligible && !notice) {
+    return <div hidden data-group-invite-state={capabilityState} />;
+  }
   return (
     <section
       ref={section}
       className={`group-invite ${styles.block}`}
       aria-labelledby="group-invite-heading"
+      data-group-invite-state={capabilityState}
     >
       <div className={styles.blockHead}>
         <h3 id="group-invite-heading" tabIndex={-1}>
