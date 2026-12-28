@@ -10,6 +10,7 @@ import {
   listedBrowserCases,
 } from "../../scripts/release/browser-shards.mjs";
 import {
+  groupCaptureTitle,
   journeyCapturePaths,
   journeyCaptureProducers,
 } from "../e2e/journey-captures.mjs";
@@ -145,6 +146,14 @@ export async function checkTenantLanes(locale) {
     ),
     `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`,
   );
+  // #1504: the group page captures stay on the last shard, which verifies them.
+  adminSuites.forEach(({ shard }, index) =>
+    assert.equal(
+      discovered[index].filter((row) => row.title === groupCaptureTitle).length,
+      shard === 3 ? 1 : 0,
+      `The ${locale} group captures must run once, on administrator shard 3`,
+    ),
+  );
   const adminCaptures = journeyCapturePaths(
     locale,
     "tenant-admin",
@@ -152,7 +161,7 @@ export async function checkTenantLanes(locale) {
   );
   assert.equal(
     new Set(adminCaptures).size,
-    56,
+    72,
     `Missing ${locale} administrator captures`,
   );
   for (const theme of ["light", "dark"]) {
