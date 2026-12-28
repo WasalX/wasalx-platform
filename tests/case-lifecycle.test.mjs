@@ -480,7 +480,7 @@ test("portal BFF and premium case UI expose complete loading, error, empty, and 
   assert.match(component,/ModalDialog/);assert.match(component,/data-modal-initial-focus/);
   assert.match(component,/role="status"[\s\S]{0,120}cases\.loading/u);
   assert.match(component,/visible\.length \? <WideTable>[\s\S]*<\/table><\/WideTable>/u);
-  assert.match(component,/className=\{`stacked-table \$\{styles\.table\}`\}/u);assert.match(style,/@media \(max-width: 760px\) \{[\s\S]*\.table tbody tr \{\s*display: flex;\s*flex-wrap: wrap;/u);
+  assert.match(component,/className=\{`stacked-table \$\{styles\.table\}`\}/u);assert.match(style,/@media \(max-width: 760px\) \{[\s\S]*\.table tbody tr \{[\s\S]*grid-template-areas:\s*"reference state"\s*"ticket time"\s*"group group"\s*"action action"/u);assert.match(style,/\.table td:nth-child\(4\) \{\s*grid-area: state;\s*justify-self: end;/u);assert.match(style,/\.table td:nth-child\(6\) \{\s*grid-area: action;/u);
   assert.match(component,/mutationError\.code === "REAUTHENTICATION_REQUIRED"/u);
   assert.match(component,/return_to=%2Fapp%3Fview%3Dcases/u);
   assert.doesNotMatch(component,/reauthenticate\|authentication\|sign in again|إعادة المصادقة\|المصادقة/u);

@@ -1329,6 +1329,11 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],
     ["app/Deliveries.tsx", "review-table", "app/globals.css"],
+    ["app/CaseLifecycle.tsx", "table", "app/CaseLifecycle.module.css"],
+    ["app/platform/PlatformConsole.tsx", "tenantsTable", "app/platform/PlatformConsole.module.css"],
+    ["app/MetaCustomerPaymentPolicy.tsx", "rateTable", "app/MetaAdmin.module.css"],
+    ["app/platform/MetaCostManagement.tsx", "tariffPreviewTable", "app/platform/OperatorTools.module.css"],
+    ["app/design-system/primitives.tsx", "wx-data-panel-table", "app/design-system/primitives.css"],
   ]) {
     const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
     const tables = [...(await read(file)).matchAll(/<table\b[^>]*>/gu)].map(([tag]) => tag).filter((tag) => tag.includes(className));
