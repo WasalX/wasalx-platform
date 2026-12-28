@@ -1,4 +1,11 @@
 import type { BusinessCalendar, CalendarWeekday } from "../../core/src/business-hours.js";
+import {
+  cancelResponseBody,
+  fetchWithPool,
+  getSharedOutboundHttpPool,
+  readBoundedBytes,
+  UTF8_FATAL_DECODER,
+} from "../../core/src/http-pool.js";
 
 export type ZammadAttachment={filename:string;data:string;"mime-type":string};
 export type ZammadAttachmentContent={bytes:Uint8Array;mimeType:string};
@@ -11,9 +18,11 @@ export type ZammadRoutingTargets={groups:Array<{id:string;active:boolean;service
 export type ZammadTicketTitleInput=
   |{kind:"group";groupName?:string|null;ruleName?:string|null;reference?:string|null}
   |{kind:"direct";customerName?:string|null};
-type Config={baseUrl:string;token:string;beforeRequest?:()=>Promise<void>};
+type Config={baseUrl:string;token:string;beforeRequest?:()=>Promise<void>;fetchImpl?:typeof fetch};
 export class ZammadError extends Error{constructor(message:string,public readonly retryable:boolean,public readonly status?:number){super(message);this.name="ZammadError"}}
 
+const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+const MAX_ARTICLE_LIST_RESPONSE_BYTES = 64 * 1024 * 1024;
 const ZAMMAD_TITLE_MAX_CODE_POINTS=200;
 const titleSegmenter=new Intl.Segmenter("und",{granularity:"grapheme"});
 
@@ -35,22 +44,38 @@ export class ZammadClient{
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15_000);
     try {
-      const response = await fetch(new URL(path, this.config.baseUrl), {
-        ...init,
-        headers: { authorization: `Token token=${this.config.token}`, "content-type": "application/json", ...init.headers },
-        redirect: "error",
-        signal: controller.signal,
-      });
+      const response = await fetchWithPool(
+        new URL(path, this.config.baseUrl),
+        {
+          ...init,
+          headers: { authorization: `Token token=${this.config.token}`, "content-type": "application/json", ...init.headers },
+          redirect: "error",
+          signal: controller.signal,
+        },
+        getSharedOutboundHttpPool("zammad"),
+        this.config.fetchImpl,
+      );
       if (!response.ok) {
+        cancelResponseBody(response);
         throw new ZammadError(`Zammad request failed (${response.status})`,
           response.status === 408 || response.status === 429 || response.status >= 500, response.status);
       }
-      if (maxResponseBytes === undefined) return response.json() as Promise<T>;
-      if (!response.body || Number(response.headers.get("content-length")) > maxResponseBytes) {
-        throw new ZammadError("Zammad response size is outside the allowed range", false);
+      const limit = maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+      if (!response.body) {
+        if (maxResponseBytes !== undefined) {
+          throw new ZammadError("Zammad response size is outside the allowed range", false);
+        }
+        return response.json() as Promise<T>;
       }
-      const bytes = await boundedAttachmentBody(response.body, maxResponseBytes);
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as T;
+      const bytes = await readBoundedBytes(
+        response,
+        limit,
+        () => new ZammadError("Zammad response size is outside the allowed range", false),
+      );
+      if (bytes.byteLength === 0) {
+        throw new ZammadError("Zammad response was empty", true);
+      }
+      return JSON.parse(UTF8_FATAL_DECODER.decode(bytes)) as T;
     } catch (error) {
       if (error instanceof ZammadError) throw error;
       throw new ZammadError("Zammad request timed out or the network was unavailable", true);
@@ -104,7 +129,7 @@ export class ZammadClient{
   async findTicketArticlePreference(ticketId:number,key:string,value:string){
     if(!Number.isSafeInteger(ticketId)||ticketId<=0)throw new ZammadError("Invalid Zammad ticket ID",false);
     if(!/^[a-z0-9_]{1,64}$/.test(key)||value.length<1||value.length>512)throw new ZammadError("Invalid Zammad article preference lookup",false);
-    const result=await this.request<ZammadArticleSummary[]|{assets?:Record<string,ZammadArticleSummary>}>(`/api/v1/ticket_articles/by_ticket/${ticketId}`);
+    const result=await this.request<ZammadArticleSummary[]|{assets?:Record<string,ZammadArticleSummary>}>(`/api/v1/ticket_articles/by_ticket/${ticketId}`,{},MAX_ARTICLE_LIST_RESPONSE_BYTES);
     const articles=Array.isArray(result)?result:Object.values(result.assets??{});
     return articles.find(article=>article.preferences?.[key]===value)??null;
   }
@@ -202,12 +227,12 @@ export class ZammadClient{
   async deleteWorkspaceUpload(uploadId:string,storeId:number){
     if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(uploadId)||!Number.isSafeInteger(storeId)||storeId<=0)throw new ZammadError("Invalid group workspace upload",false);
     await this.config.beforeRequest?.();const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15_000);
-    try{const response=await fetch(new URL(`/api/v1/wasalx/group_workspace/uploads/${uploadId}/${storeId}`,this.config.baseUrl),{method:"DELETE",headers:{authorization:`Token token=${this.config.token}`},redirect:"error",signal:controller.signal});if(!response.ok&&response.status!==404)throw new ZammadError("Zammad workspace upload cleanup failed",response.status===408||response.status===429||response.status>=500,response.status)}catch(error){if(error instanceof ZammadError)throw error;throw new ZammadError("Zammad workspace upload cleanup timed out or the network was unavailable",true)}finally{clearTimeout(timeout)}
+    try{const response=await fetchWithPool(new URL(`/api/v1/wasalx/group_workspace/uploads/${uploadId}/${storeId}`,this.config.baseUrl),{method:"DELETE",headers:{authorization:`Token token=${this.config.token}`},redirect:"error",signal:controller.signal},getSharedOutboundHttpPool("zammad"),this.config.fetchImpl);cancelResponseBody(response);if(!response.ok&&response.status!==404)throw new ZammadError("Zammad workspace upload cleanup failed",response.status===408||response.status===429||response.status>=500,response.status)}catch(error){if(error instanceof ZammadError)throw error;throw new ZammadError("Zammad workspace upload cleanup timed out or the network was unavailable",true)}finally{clearTimeout(timeout)}
   }
   private async downloadBinary(path:string,maximumBytes:number):Promise<ZammadAttachmentContent>{
     if(!Number.isSafeInteger(maximumBytes)||maximumBytes<1||maximumBytes>100_000_000)throw new ZammadError("Invalid Zammad attachment size limit",false);
     await this.config.beforeRequest?.();const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),30_000);
-    try{const response=await fetch(new URL(path,this.config.baseUrl),{headers:{authorization:`Token token=${this.config.token}`,accept:"application/octet-stream"},redirect:"error",signal:controller.signal});if(!response.ok)throw new ZammadError("Zammad attachment download failed",response.status===408||response.status===429||response.status>=500,response.status);const lengthHeader=response.headers.get("content-length");if(lengthHeader){const declared=Number(lengthHeader);if(!Number.isSafeInteger(declared)||declared<1||declared>maximumBytes)throw new ZammadError("Zammad attachment size is outside the allowed range",false)}if(!response.body)throw new ZammadError("Zammad attachment response was empty",true);const bytes=await boundedAttachmentBody(response.body,maximumBytes);const mimeType=(response.headers.get("content-type")??"").split(";",1)[0]!.trim().toLowerCase();if(!mimeType||mimeType.length>127)throw new ZammadError("Zammad attachment content type is invalid",false);return{bytes,mimeType}}catch(error){if(error instanceof ZammadError)throw error;throw new ZammadError("Zammad attachment download timed out or the network was unavailable",true)}finally{clearTimeout(timeout)}
+    try{const response=await fetchWithPool(new URL(path,this.config.baseUrl),{headers:{authorization:`Token token=${this.config.token}`,accept:"application/octet-stream"},redirect:"error",signal:controller.signal},getSharedOutboundHttpPool("zammad"),this.config.fetchImpl);if(!response.ok){cancelResponseBody(response);throw new ZammadError("Zammad attachment download failed",response.status===408||response.status===429||response.status>=500,response.status)}const lengthHeader=response.headers.get("content-length");if(lengthHeader){const declared=Number(lengthHeader);if(!Number.isSafeInteger(declared)||declared<1||declared>maximumBytes){cancelResponseBody(response);throw new ZammadError("Zammad attachment size is outside the allowed range",false)}}if(!response.body)throw new ZammadError("Zammad attachment response was empty",true);const bytes=await readBoundedBytes(response,maximumBytes,()=>new ZammadError("Zammad attachment size is outside the allowed range",false));if(bytes.byteLength===0)throw new ZammadError("Zammad attachment response was empty",true);const mimeType=(response.headers.get("content-type")??"").split(";",1)[0]!.trim().toLowerCase();if(!mimeType||mimeType.length>127)throw new ZammadError("Zammad attachment content type is invalid",false);return{bytes,mimeType}}catch(error){if(error instanceof ZammadError)throw error;throw new ZammadError("Zammad attachment download timed out or the network was unavailable",true)}finally{clearTimeout(timeout)}
   }
   async health(){await this.request("/api/v1/online-notification-count");return{ok:true}}
   private async pages(path:string){const rows:Record<string,unknown>[]=[];for(let page=1;page<=5;page++){const value=await this.request<unknown>(`${path}?page=${page}&per_page=100`);if(!Array.isArray(value)||!value.every(zammadRecord))throw new ZammadError("Zammad routing catalog is invalid",false);rows.push(...value);if(value.length<100)return rows}throw new ZammadError("Zammad routing catalog exceeded the safe item limit",false)}
@@ -299,5 +324,3 @@ function clipTitlePart(value:string,maximum:number){
   }
   return `${segments.join("")}…`;
 }
-
-async function boundedAttachmentBody(stream:ReadableStream<Uint8Array>,maximum:number){const reader=stream.getReader();const chunks:Uint8Array[]=[];let total=0;try{while(true){const{value,done}=await reader.read();if(done)break;if(!value?.length)continue;total+=value.length;if(total>maximum){await reader.cancel();throw new ZammadError("Zammad attachment size is outside the allowed range",false)}chunks.push(value)}}finally{reader.releaseLock()}if(total===0)throw new ZammadError("Zammad attachment response was empty",true);const result=new Uint8Array(total);let offset=0;for(const chunk of chunks){result.set(chunk,offset);offset+=chunk.length}return result}

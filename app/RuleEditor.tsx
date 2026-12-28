@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { counted, librarySentence } from "./AutomationLibrary";
 import {
@@ -157,86 +157,57 @@ export function RuleEditor({
   const [rejectedBy, setRejectedBy] = useState<"try" | "publish" | null>(null);
 
   const candidatePattern = rulePattern(form);
-  const candidate = useMemo(
-    () =>
-      ({
-        id: "candidate-rule",
-        name: form.name.trim(),
-        teamSenderPolicy: form.teamSenderPolicy,
-        matcherType: form.matcherType,
-        pattern: candidatePattern,
-        prefix:
-          form.matcherType === "prefix_length" ? form.prefix.trim() : null,
-        digitLength: ["exact_length", "prefix_length"].includes(
-          form.matcherType,
-        )
-          ? Number(form.digitLength)
-          : null,
-        priority: rule?.priority ?? 10,
-        enabled: true,
-        matchCount: 0,
-        version: 1,
-        ...(form.groupCommand
-          ? {
-              groupCommand: {
-                actionId: form.actionId,
-                input: Object.fromEntries(
-                  commandInputs
-                    .filter((row) => row.key.trim())
-                    .map((row) => [row.key.trim(), row.value]),
-                ),
-                successReply: form.successReply,
-                failureReply: form.failureReply,
-              },
-            }
-          : {}),
-      }) satisfies TriggerRule,
-    [candidatePattern, commandInputs, form, rule?.priority],
-  );
-  const signature = useMemo(
-    () => JSON.stringify({ candidate, sample }),
-    [candidate, sample],
-  );
+  const candidate = {
+    id: "candidate-rule",
+    name: form.name.trim(),
+    teamSenderPolicy: form.teamSenderPolicy,
+    matcherType: form.matcherType,
+    pattern: candidatePattern,
+    prefix: form.matcherType === "prefix_length" ? form.prefix.trim() : null,
+    digitLength: ["exact_length", "prefix_length"].includes(form.matcherType)
+      ? Number(form.digitLength)
+      : null,
+    priority: rule?.priority ?? 10,
+    enabled: true,
+    matchCount: 0,
+    version: 1,
+    ...(form.groupCommand
+      ? {
+          groupCommand: {
+            actionId: form.actionId,
+            input: Object.fromEntries(
+              commandInputs
+                .filter((row) => row.key.trim())
+                .map((row) => [row.key.trim(), row.value]),
+            ),
+            successReply: form.successReply,
+            failureReply: form.failureReply,
+          },
+        }
+      : {}),
+  } satisfies TriggerRule;
+  const signature = JSON.stringify({ candidate, sample });
   const currentSignature = useRef(signature);
   useEffect(() => {
     currentSignature.current = signature;
   }, [signature]);
   const safeTestCurrent =
     testedSignature === signature && Boolean(testResult?.matches?.length);
-  const dirty = useMemo(
-    () =>
-      canWrite &&
-      (JSON.stringify(form) !== JSON.stringify(initial) ||
-        JSON.stringify(commandInputs) !== JSON.stringify(initialInputs)),
-    [canWrite, commandInputs, form, initial, initialInputs],
-  );
+  const dirty =
+    canWrite &&
+    (JSON.stringify(form) !== JSON.stringify(initial) ||
+      JSON.stringify(commandInputs) !== JSON.stringify(initialInputs));
   const guard = useDialogCloseGuard(close, saving, dirty, "rule");
   const source = rule ? sets && activeSetOf(sets, rule.id) : null;
   const list = rule
     ? (source?.id ?? "")
     : (chosenList ?? sets?.[0]?.id ?? "new");
-  const groupsByRuleName = useMemo(() => {
-    const grouped = new Map<string, RecordRow[]>();
-    for (const group of groups) {
-      const key = String(group.rule_name ?? "");
-      const bucket = grouped.get(key);
-      if (bucket) bucket.push(group);
-      else grouped.set(key, [group]);
-    }
-    return grouped;
-  }, [groups]);
-  const usedBy = useMemo(
-    () =>
-      rule
-        ? groupsUsingRule(rule, groups)
-        : (groupsByRuleName.get(sets?.find((set) => set.id === list)?.name ?? "") ??
-          []),
-    [groups, groupsByRuleName, list, rule, sets],
-  );
-  const example = useMemo(
-    () => ruleExample({ ...candidate, pattern: form.pattern }),
-    [candidate, form.pattern],
-  );
+  const groupsOf = (name: string) =>
+    groups.filter((group) => group.rule_name === name);
+  const usedBy = rule
+    ? groupsUsingRule(rule, groups)
+    : groupsOf(sets?.find((set) => set.id === list)?.name ?? "");
+  const example = ruleExample({ ...candidate, pattern: form.pattern });
 
   const fieldErrors = (
     action: "try" | "publish" | null,
@@ -500,7 +471,7 @@ export function RuleEditor({
                   {sets.map((set) => (
                     <option key={set.id} value={set.id}>
                       {set.name} ·{" "}
-                      {counted("groups", groupsByRuleName.get(set.name)?.length ?? 0, locale, t)}
+                      {counted("groups", groupsOf(set.name).length, locale, t)}
                     </option>
                   ))}
                   <option value="new">{t("library.rule.newList")}</option>
