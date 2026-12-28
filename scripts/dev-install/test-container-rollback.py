@@ -2,13 +2,12 @@
 
 import json
 import os
-from pathlib import Path
-from runpy import run_path
 import shutil
 import subprocess
 import sys
 import unittest
-
+from pathlib import Path
+from runpy import run_path
 
 PROJECT = "wasalx-nightly-rollback"
 PG_TOOLS = ("psql", "pg_dump", "pg_restore")
@@ -19,8 +18,7 @@ def docker(*args, verb=None):
         ["docker", *args],
         stdin=subprocess.DEVNULL,
         text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         check=False,
         timeout=90,
     )
@@ -46,6 +44,32 @@ def compose(root, *args):
     )
 
 
+def compose_stream(root, *args):
+    result = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "--project-name",
+            PROJECT,
+            "--env-file",
+            str(root / "deploy/dev.env"),
+            "--file",
+            str(root / "deploy/runtime.json"),
+            *args,
+        ],
+        stdin=sys.stdin.buffer,
+        stdout=sys.stdout.buffer,
+        stderr=subprocess.PIPE,
+        check=False,
+        timeout=1200,
+    )
+    if result.returncode:
+        raise RuntimeError(
+            f"docker compose {args[0]} exited {result.returncode}: "
+            f"{result.stderr.decode(errors='replace').strip()}"
+        )
+
+
 def fixture_command():
     tool = Path(sys.argv[0])
     root = tool.parent
@@ -58,6 +82,80 @@ def fixture_command():
         node = (root / "real-node").read_text()
         os.execv(node, [node, *args])
     routes = json.loads((root / "images.json").read_bytes())
+    if args == ["pg-ledger"]:
+        fixture = run_path(str(Path(__file__).with_name("container-install.py")))
+        output = compose(
+            root,
+            "exec",
+            "-T",
+            "postgres",
+            "psql",
+            "-XqwAt",
+            "--dbname=wasalx",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            fixture["PG_QUERY"],
+        )
+        print(output)
+        return
+    if len(args) == 2 and args[0] in ("pg-dump", "pg-restore"):
+        services = json.loads(
+            subprocess.check_output(
+                [
+                    shutil.which("node"),
+                    Path(__file__).with_name("container-stack.mjs"),
+                    "host-env",
+                ],
+                input=json.dumps({"envFile": str(root / "deploy/dev.env")}),
+                text=True,
+                timeout=15,
+            )
+        )
+        databases = {row["service"]: row for row in services}
+        service = args[1]
+        if service not in databases:
+            raise ValueError("Unexpected PostgreSQL service")
+        db = databases[service]
+        if args[0] == "pg-dump":
+            subprocess.run(
+                [
+                    "docker",
+                    "compose",
+                    "--project-name",
+                    PROJECT,
+                    "--env-file",
+                    str(root / "deploy/dev.env"),
+                    "--file",
+                    str(root / "deploy/runtime.json"),
+                    "exec",
+                    "-T",
+                    service,
+                    "pg_dump",
+                    "-Fc",
+                    "-w",
+                    "--dbname=" + db["database"],
+                ],
+                stdout=sys.stdout.buffer,
+                stderr=subprocess.PIPE,
+                check=True,
+                timeout=1200,
+            )
+        else:
+            compose_stream(
+                root,
+                "exec",
+                "-T",
+                service,
+                "pg_restore",
+                "--clean",
+                "--if-exists",
+                "--create",
+                "--exit-on-error",
+                "-w",
+                "--dbname=postgres",
+            )
+        return
     if tool.name in PG_TOOLS:
         # Keep the client at the pinned server major and stream archives unchanged.
         os.execvp(
@@ -349,6 +447,7 @@ def main(work):
                 [docker_wrapper, "up", "-d", "--wait"],
                 capture_output=True,
                 text=True,
+                check=False,
                 timeout=90,
             )
             self.assertEqual(started.returncode, 0, started.stderr)

@@ -1,21 +1,20 @@
 """Exercise the installer using only the receiving wrapper's command surface."""
 
-from contextlib import redirect_stdout
 import fcntl
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
-import subprocess
 import shutil
 import signal
-from runpy import run_path
-from unittest.mock import MagicMock, call, patch
+import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
-
+from contextlib import redirect_stdout
+from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock, call, patch
 
 HERE = Path(__file__).resolve().parent
 FAKE = r"""
@@ -38,27 +37,36 @@ if tool == "node":
 with (root / "calls").open("a") as out:
     out.write(json.dumps([tool, *args[:3]]) + "\n")
 if tool != "compose-wrapper":
-    user = os.environ["PGUSER"]
-    if os.environ["PGHOST"] != "127.0.0.1" or os.environ["PGPORT"] != {"wasalx": "25432", "keycloak": "25433", "zammad": "25434"}[user]:
-        raise SystemExit(44)
-    if tool == "pg_dump":
-        sys.stdout.buffer.write(user.encode())
-    elif tool == "psql":
-        if (root / "scenario").read_text() == "psql-offline":
-            print("synthetic connection refusal", file=sys.stderr)
-            raise SystemExit(46)
-        print((root / "ledger").read_text())
-    elif tool == "pg_restore":
-        if sys.stdin.buffer.read() != user.encode():
+    if tool == "pg_restore" and args == ["--list"]:
+        if not sys.stdin.buffer.read():
             raise SystemExit(91)
-        if args[0] == "--clean":
-            if user == "keycloak" and (root / "scenario").read_text() == "restore-interrupted":
-                raise SystemExit(95)
-            with (root / "restored-databases").open("a") as restored:
-                restored.write(user + "\n")
-    raise SystemExit(0)
+        raise SystemExit(0)
+    raise SystemExit(92)
 
 verb = args[0]
+if verb == "pg-ledger" and len(args) == 1:
+    if (root / "scenario").read_text() in ("psql-offline", "pg-ledger-offline"):
+        print("synthetic connection refusal", file=sys.stderr)
+        raise SystemExit(46)
+    print((root / "ledger").read_text())
+    raise SystemExit(0)
+if verb == "pg-dump" and len(args) == 2:
+    service = args[1]
+    users = {"postgres": "wasalx", "keycloak-postgresql": "keycloak", "zammad-postgresql": "zammad"}
+    if service not in users:
+        raise SystemExit(92)
+    sys.stdout.buffer.write(users[service].encode())
+    raise SystemExit(0)
+if verb == "pg-restore" and len(args) == 2:
+    service = args[1]
+    users = {"postgres": "wasalx", "keycloak-postgresql": "keycloak", "zammad-postgresql": "zammad"}
+    if service not in users or sys.stdin.buffer.read() != users[service].encode():
+        raise SystemExit(91)
+    if service == "keycloak-postgresql" and (root / "scenario").read_text() == "restore-interrupted":
+        raise SystemExit(95)
+    with (root / "restored-databases").open("a") as restored:
+        restored.write(users[service] + "\n")
+    raise SystemExit(0)
 if not (args in (["config"], ["pull"], ["up", "-d", "--wait"], ["down"], ["ps"], ["logs"])
         or (len(args) == 3 and verb == "exec" and args[2] == "health")
         or (len(args) == 3 and verb == "prune-assets")):
@@ -429,6 +437,7 @@ class ContainerInstallerFixture:
                 "--target",
                 "dev",
             ],
+            check=False,
             env={
                 **os.environ,
                 "WASALX_DEV_CONTAINER_CONFIG": str(self.config),
@@ -486,7 +495,9 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
         self.expect("install", work, "HEALTHY")
         agent = run_path(str(HERE / "templates/dev-deploy.py"))
         baseline = self.root / "baseline"
-        baseline.write_text(json.loads((work / "candidate.json").read_bytes())["commit"])
+        baseline.write_text(
+            json.loads((work / "candidate.json").read_bytes())["commit"]
+        )
         token = self.root / "token"
         token.write_text("fixture")
         argv = [
@@ -661,13 +672,16 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
         self.expect("recover", work, "RESTORED", "restore")
         calls = self.calls()
         restore = next(
-            i for i, call in enumerate(calls) if call[:2] == ["pg_restore", "--clean"]
+            i
+            for i, call in enumerate(calls)
+            if call[:2] == ["compose-wrapper", "pg-restore"]
         )
         self.assertIn(["compose-wrapper", "down"], calls[:restore])
         self.assertIn(["compose-wrapper", "up", "-d", "--wait"], calls[restore + 1 :])
         self.expect("recover", work, "RESTORED", "restore")
         self.assertEqual(
-            sum(call[:2] == ["pg_restore", "--clean"] for call in self.calls()), 3
+            sum(call[:2] == ["compose-wrapper", "pg-restore"] for call in self.calls()),
+            3,
         )
 
     def test_recovery_replays_the_snapshot_set_after_the_second_restore_fails(self):
@@ -677,7 +691,7 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
 
         result = self.invoke("recover", work, "restore-interrupted")
         self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
-        self.assertIn("pg_restore failed", result.stderr)
+        self.assertIn("Compose pg-restore failed", result.stderr)
         journal = work / "container-install.json"
         self.assertEqual(json.loads(journal.read_bytes())["phase"], "restore-databases")
         restored = self.root / "restored-databases"
@@ -712,7 +726,7 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
         self.assertFalse(
             any(
                 command[0] == "compose-wrapper"
-                or command[:2] == ["pg_restore", "--clean"]
+                or command[:2] == ["compose-wrapper", "pg-restore"]
                 for command in self.calls()[calls:]
             )
         )
@@ -724,12 +738,97 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
 
     def test_infrastructure_failures_are_retryable_and_log_privately(self):
         work = self.fixtures()
-        for scenario in ("psql-offline", "pull-offline"):
+        for scenario in ("pg-ledger-offline", "pull-offline"):
             self.expect("install", work, "RETRYABLE", scenario)
         self.assertFalse(any(call[1] in ("up", "down") for call in self.calls()))
         log = self.state / "installer.stderr.log"
         self.assertEqual(log.stat().st_mode & 0o077, 0)
         self.assertIn("synthetic registry refusal", log.read_text())
+
+    def test_postgres_routes_scoped_compose_verbs_and_streams_binary_archives(self):
+        module = run_path(str(HERE / "container-install.py"))
+        driver = object.__new__(module["Installation"])
+        driver.databases = {
+            "postgres": {"database": "wasalx"},
+            "keycloak-postgresql": {"database": "keycloak"},
+            "zammad-postgresql": {"database": "zammad"},
+        }
+        driver.compose = MagicMock(return_value=b"ledger")
+        driver.run = MagicMock()
+        query_args = (
+            "-XqwAt",
+            "--dbname=wasalx",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            module["PG_QUERY"],
+        )
+
+        self.assertEqual(driver.postgres("postgres", "psql", *query_args), b"ledger")
+        driver.compose.assert_called_once_with("pg-ledger", seconds=30)
+        driver.run.assert_not_called()
+
+        output = io.BytesIO()
+        driver.compose.reset_mock()
+        driver.postgres(
+            "keycloak-postgresql",
+            "pg_dump",
+            "-Fc",
+            "-w",
+            "--dbname=keycloak",
+            output=output,
+            seconds=1200,
+        )
+        driver.compose.assert_called_once_with(
+            "pg-dump", "keycloak-postgresql", seconds=1200, output=output
+        )
+        driver.run.assert_not_called()
+
+        source = io.BytesIO(b"archive")
+        driver.compose.reset_mock()
+        driver.postgres(
+            "zammad-postgresql",
+            "pg_restore",
+            "--clean",
+            "--if-exists",
+            "--create",
+            "--exit-on-error",
+            "-w",
+            "--dbname=postgres",
+            source=source,
+            seconds=1200,
+        )
+        driver.compose.assert_called_once_with(
+            "pg-restore", "zammad-postgresql", seconds=1200, source=source
+        )
+        driver.run.assert_not_called()
+
+    def test_pg_restore_list_runs_offline_without_compose(self):
+        module = run_path(str(HERE / "container-install.py"))
+        driver = object.__new__(module["Installation"])
+        driver.databases = {"postgres": {"database": "wasalx"}}
+        driver.compose = MagicMock()
+        driver.run = MagicMock(return_value=b"")
+        source = io.BytesIO(b"archive")
+
+        driver.postgres("postgres", "pg_restore", "--list", source=source)
+
+        driver.run.assert_called_once_with(
+            ["pg_restore", "--list"], "pg_restore", seconds=30, source=source
+        )
+        driver.compose.assert_not_called()
+
+    def test_postgres_refuses_unrecognized_invocations(self):
+        module = run_path(str(HERE / "container-install.py"))
+        driver = object.__new__(module["Installation"])
+        driver.databases = {"postgres": {"database": "wasalx"}}
+        driver.compose = MagicMock()
+        driver.run = MagicMock()
+
+        with self.assertRaisesRegex(module["Refusal"], "unsupported PostgreSQL"):
+            driver.postgres("postgres", "psql", "-c", "SELECT 1")
+        driver.compose.assert_not_called()
+        driver.run.assert_not_called()
 
     def test_wrong_issuer_cannot_report_healthy(self):
         work = self.fixtures()
@@ -792,13 +891,15 @@ class ContainerRollbackHarnessTest(unittest.TestCase):
         fake = bin_dir / "docker"
         fake.write_text("#!/bin/sh\necho 'synthetic daemon refusal' >&2\nexit 3\n")
         fake.chmod(0o700)
-        with patch.dict(
-            os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
-        ):
-            with self.assertRaisesRegex(
+        with (
+            patch.dict(
+                os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+            ),
+            self.assertRaisesRegex(
                 RuntimeError, r"^docker compose up exited 3: synthetic daemon refusal$"
-            ):
-                self.harness["compose"](self.root, "up", "-d", "--wait")
+            ),
+        ):
+            self.harness["compose"](self.root, "up", "-d", "--wait")
 
     def test_ps_keeps_columns_when_a_pin_is_longer_than_its_routed_image(self):
         routed = "fixture@sha256:" + "1" * 64
@@ -865,6 +966,7 @@ class ContainerRollbackHarnessTest(unittest.TestCase):
             input=json.dumps({"model": model, "output": output.getvalue()}),
             capture_output=True,
             text=True,
+            check=False,
             timeout=15,
         )
         self.assertEqual(
