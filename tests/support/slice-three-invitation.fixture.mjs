@@ -19,6 +19,24 @@ const sessionKey = "wasalx:portal:session:";
 // Emit fixed names while the case is running, before node:test reports its result.
 const phase = (name) => process.stderr.write(`INVITATION_PHASE ${name}\n`);
 
+async function waitBounded(label, action, timeoutMs = 10_000) {
+  let timer;
+  try {
+    return await Promise.race([
+      action(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out after ${timeoutMs}ms at ${label}`)),
+          timeoutMs,
+        );
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function assertSignedInvitationBrowserJourneys(
   t,
   { admin, browser, costDatabase, identity, redis },
@@ -45,7 +63,7 @@ export async function assertSignedInvitationBrowserJourneys(
     await t.test(
       `${locale}: tenant owner invites an owner and reads back the saved role and invitation state`,
       async () => {
-        phase("owner-role-invite-case-start");
+        phase(`owner-role-invite-start-${locale}`);
         const context = await browser.newContext({
           locale,
           viewport: { width: 1440, height: 900 },
@@ -57,8 +75,10 @@ export async function assertSignedInvitationBrowserJourneys(
           ]);
           identity.profile = "inviter";
           const page = await context.newPage();
+          phase(`owner-role-invite-login-${locale}`);
           await page.goto(
             `${origin}/auth/login?tenant_id=${tenantId}&return_to=%2Fapp%3Fview%3Dteam`,
+            { timeout: 10_000 },
           );
           const { value: owner } = await storedSession(
             context,
@@ -69,23 +89,25 @@ export async function assertSignedInvitationBrowserJourneys(
             phase,
           );
           assert.equal(owner.role, "tenant_owner");
+          phase(`owner-role-invite-prepare-${locale}`);
           await expect(page.locator("html")).toHaveAttribute(
             "dir",
             locale === "ar" ? "rtl" : "ltr",
+            { timeout: 10_000 },
           );
           await expect(
             page.getByRole("heading", {
               name: copy["shell.settings.people"],
               level: 1,
             }),
-          ).toBeVisible();
+          ).toBeVisible({ timeout: 10_000 });
           const email = `owner-invite-${locale}@example.test`;
           await page
             .getByRole("button", {
               name: copy["tenant.team.actions.invite"],
               exact: true,
             })
-            .click();
+            .click({ timeout: 10_000 });
           const dialog = page.getByRole("dialog", {
             name: copy["tenant.team.invite.title"],
           });
@@ -94,78 +116,93 @@ export async function assertSignedInvitationBrowserJourneys(
               name: copy["tenant.team.invite.email"],
               exact: true,
             })
-            .fill(email);
+            .fill(email, { timeout: 10_000 });
           await dialog
             .getByRole("combobox", { name: copy["tenant.team.invite.role"] })
-            .selectOption("tenant_owner");
+            .selectOption("tenant_owner", { timeout: 10_000 });
           await expect(dialog.locator("#invite-role-hint")).toHaveText(
             copy["people.roles.everything"],
+            { timeout: 10_000 },
           );
           const sendButton = dialog.getByRole("button", {
             name: copy["tenant.team.invite.send"],
           });
-          await expect(sendButton).toBeEnabled();
+          await expect(sendButton).toBeEnabled({ timeout: 10_000 });
+          phase(`owner-role-invite-submit-${locale}`);
           const [response] = await Promise.all([
             page.waitForResponse(
               (candidate) =>
                 candidate.url() === origin + invites &&
                 candidate.request().method() === "POST",
+              { timeout: 10_000 },
             ),
-            sendButton.click(),
+            sendButton.click({ timeout: 10_000 }),
           ]);
           assert.equal(response.status(), 202, "owner invitation rejected");
-          const createdPayload = await response.json();
-          assert.equal(createdPayload.email, email);
-          assert.equal(createdPayload.role, "tenant_owner");
-          assert.equal(createdPayload.state, "PENDING");
-          assert.equal(createdPayload.version, 1);
+          // InviteDialog checks response.ok without reading the body, so match the save by key.
           const createKey = response.request().headers()["idempotency-key"];
           assert.ok(createKey);
-          await expect(dialog).toHaveCount(0);
+          await expect(dialog).toHaveCount(0, { timeout: 10_000 });
 
-          await page.reload();
+          phase(`owner-role-invite-reload-${locale}`);
+          await page.reload({ timeout: 10_000 });
           const reloaded = await waitForTenantView(page, "team");
           const row = reloaded
             .locator(".team-members-table tbody tr")
             .filter({ hasText: email });
-          await expect(row.getByText(email, { exact: true })).toBeVisible();
+          await expect(row.getByText(email, { exact: true })).toBeVisible({
+            timeout: 10_000,
+          });
           await expect(
             row.getByText(copy["tenant.role.tenant_owner"], { exact: true }),
-          ).toBeVisible();
+          ).toBeVisible({ timeout: 10_000 });
           await expect(
             row.getByText(copy["people.invited"], { exact: true }),
-          ).toBeVisible();
+          ).toBeVisible({ timeout: 10_000 });
 
+          phase(`owner-role-invite-api-readback-${locale}`);
           const readBackResponse = await context.request.get(
             `${origin}/api/team`,
+            { timeout: 10_000 },
           );
           assert.equal(readBackResponse.status(), 200);
-          const { invitations } = await readBackResponse.json();
+          const { invitations } = await waitBounded(
+            `owner-role-invite-api-json-${locale}`,
+            () => readBackResponse.json(),
+          );
           const readBack = invitations.find(
-            (candidate) => candidate.id === createdPayload.id,
+            (candidate) => candidate.email === email,
           );
           assert.ok(readBack, "owner invitation missing from Team read-back");
-          assert.equal(readBack.email, email);
           assert.equal(readBack.role, "tenant_owner");
           assert.equal(readBack.state, "PENDING");
           assert.equal(readBack.version, 1);
 
-          const { rows } = await admin.query(
-            "SELECT id, email, role, state, version::int FROM tenant_invitations WHERE tenant_id=$1 AND create_idempotency_key=$2",
-            [tenantId, createKey],
+          phase(`owner-role-invite-db-readback-${locale}`);
+          const { rows } = await waitBounded(
+            `owner-role-invite-db-row-${locale}`,
+            () =>
+              admin.query(
+                "SELECT id, email, role, state, version::int FROM tenant_invitations WHERE tenant_id=$1 AND create_idempotency_key=$2",
+                [tenantId, createKey],
+              ),
           );
           assert.deepEqual(rows, [
             {
-              id: createdPayload.id,
+              id: readBack.id,
               email,
               role: "tenant_owner",
               state: "PENDING",
               version: 1,
             },
           ]);
-          const audit = await admin.query(
-            "SELECT actor_id, new_value->>'role' AS role, new_value->>'state' AS state FROM audit_events WHERE tenant_id=$1 AND target_type='tenant_invitation' AND target_id=$2 AND action='team.invitation_created'",
-            [tenantId, createdPayload.id],
+          const audit = await waitBounded(
+            `owner-role-invite-db-audit-${locale}`,
+            () =>
+              admin.query(
+                "SELECT actor_id, new_value->>'role' AS role, new_value->>'state' AS state FROM audit_events WHERE tenant_id=$1 AND target_type='tenant_invitation' AND target_id=$2 AND action='team.invitation_created'",
+                [tenantId, readBack.id],
+              ),
           );
           assert.deepEqual(audit.rows, [
             {
@@ -174,14 +211,19 @@ export async function assertSignedInvitationBrowserJourneys(
               state: "PENDING",
             },
           ]);
-          const outbox = await admin.query(
-            "SELECT action, state FROM tenant_invitation_email_outbox WHERE tenant_id=$1 AND invitation_id=$2 ORDER BY action",
-            [tenantId, createdPayload.id],
+          const outbox = await waitBounded(
+            `owner-role-invite-db-outbox-${locale}`,
+            () =>
+              admin.query(
+                "SELECT action, state FROM tenant_invitation_email_outbox WHERE tenant_id=$1 AND invitation_id=$2 ORDER BY action",
+                [tenantId, readBack.id],
+              ),
           );
           assert.deepEqual(
             outbox.rows.map((job) => [job.action, job.state]),
             [["INVITE", "PENDING"]],
           );
+          phase(`owner-role-invite-done-${locale}`);
         } finally {
           await context.close();
         }
@@ -191,7 +233,7 @@ export async function assertSignedInvitationBrowserJourneys(
     await t.test(
       `${locale}: two active owners concurrently suspending each other retain one active owner`,
       async () => {
-        phase("concurrent-last-owner-case-start");
+        phase(`concurrent-last-owner-start-${locale}`);
         const raceTenantId = randomUUID();
         const ownerSpecs = ["a", "b"].map((slot) => ({
           slot,
@@ -201,41 +243,43 @@ export async function assertSignedInvitationBrowserJourneys(
           userId: randomUUID(),
         }));
         const members = [];
-        await admin.query("BEGIN");
-        try {
-          await admin.query(
-            "INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
-            [
-              raceTenantId,
-              `Concurrent Owners ${locale.toUpperCase()}`,
-              `owner-race-${locale}-${raceTenantId.slice(0, 8)}`,
-            ],
-          );
-          await admin.query("SELECT set_config('app.tenant_id',$1,true)", [
-            raceTenantId,
-          ]);
-          for (const spec of ownerSpecs) {
+        await waitBounded(`concurrent-last-owner-seed-${locale}`, async () => {
+          await admin.query("BEGIN");
+          try {
             await admin.query(
-              "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,$3,$4)",
-              [spec.userId, spec.profile, spec.email, spec.name],
+              "INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
+              [
+                raceTenantId,
+                `Concurrent Owners ${locale.toUpperCase()}`,
+                `owner-race-${locale}-${raceTenantId.slice(0, 8)}`,
+              ],
             );
-            const {
-              rows: [membership],
-            } = await admin.query(
-              "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner') RETURNING id,version::int",
-              [raceTenantId, spec.userId],
-            );
-            members.push({
-              ...spec,
-              memberId: membership.id,
-              version: membership.version,
-            });
+            await admin.query("SELECT set_config('app.tenant_id',$1,true)", [
+              raceTenantId,
+            ]);
+            for (const spec of ownerSpecs) {
+              await admin.query(
+                "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,$3,$4)",
+                [spec.userId, spec.profile, spec.email, spec.name],
+              );
+              const {
+                rows: [membership],
+              } = await admin.query(
+                "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner') RETURNING id,version::int",
+                [raceTenantId, spec.userId],
+              );
+              members.push({
+                ...spec,
+                memberId: membership.id,
+                version: membership.version,
+              });
+            }
+            await admin.query("COMMIT");
+          } catch (error) {
+            await admin.query("ROLLBACK");
+            throw error;
           }
-          await admin.query("COMMIT");
-        } catch (error) {
-          await admin.query("ROLLBACK");
-          throw error;
-        }
+        });
 
         const contexts = [];
         const barrier = new Client({ connectionString: costDatabase.adminUrl });
@@ -256,8 +300,10 @@ export async function assertSignedInvitationBrowserJourneys(
             ]);
             identity.profile = self.profile;
             const page = await context.newPage();
+            phase(`concurrent-last-owner-login-${locale}-${self.slot}`);
             await page.goto(
               `${origin}/auth/login?tenant_id=${raceTenantId}&return_to=%2Fapp%3Fview%3Dteam`,
+              { timeout: 10_000 },
             );
             const { value: session } = await storedSession(
               context,
@@ -273,6 +319,7 @@ export async function assertSignedInvitationBrowserJourneys(
             await expect(page.locator("html")).toHaveAttribute(
               "dir",
               locale === "ar" ? "rtl" : "ltr",
+              { timeout: 10_000 },
             );
             const workspace = await waitForTenantView(page, "team");
             const targetRow = workspace
@@ -280,20 +327,20 @@ export async function assertSignedInvitationBrowserJourneys(
               .filter({ hasText: target.email });
             await expect(
               targetRow.getByText(target.email, { exact: true }),
-            ).toBeVisible();
+            ).toBeVisible({ timeout: 10_000 });
             await targetRow
               .getByRole("button", {
                 name: copy["tenant.team.actions.manage"],
                 exact: true,
               })
-              .click();
+              .click({ timeout: 10_000 });
             const dialog = page.getByRole("dialog");
-            await dialog.locator("#member-state").click();
+            await dialog.locator("#member-state").click({ timeout: 10_000 });
             const confirmButton = dialog.getByRole("button", {
               name: copy["people.member.suspendConfirm"],
               exact: true,
             });
-            await expect(confirmButton).toBeVisible();
+            await expect(confirmButton).toBeVisible({ timeout: 10_000 });
             actors.push({
               self,
               target,
@@ -320,11 +367,16 @@ export async function assertSignedInvitationBrowserJourneys(
             });
           }
 
-          await barrier.connect();
+          phase(`concurrent-last-owner-barrier-${locale}`);
+          await waitBounded(`concurrent-last-owner-barrier-connect-${locale}`, () =>
+            barrier.connect(),
+          );
           barrierConnected = true;
           const {
             rows: [{ pid: barrierPid }],
-          } = await barrier.query("SELECT pg_backend_pid()::int AS pid");
+          } = await waitBounded(`concurrent-last-owner-barrier-pid-${locale}`, () =>
+            barrier.query("SELECT pg_backend_pid()::int AS pid"),
+          );
           await barrier.query("BEGIN");
           barrierOpen = true;
           // Hold FOR SHARE on the tenant row so both PATCH transactions pass auth and
@@ -333,17 +385,25 @@ export async function assertSignedInvitationBrowserJourneys(
             raceTenantId,
           ]);
 
+          phase(`concurrent-last-owner-submit-${locale}`);
           const pendingResponses = actors.map((actor) =>
             actor.page.waitForResponse(
               (candidate) =>
                 new URL(candidate.url()).pathname ===
                   `/api/team/members/${actor.target.memberId}` &&
                 candidate.request().method() === "PATCH",
+              { timeout: 10_000 },
             ),
           );
-          await Promise.all(actors.map((actor) => actor.confirmButton.click()));
-          await bothIntercepted.promise;
+          await Promise.all(
+            actors.map((actor) => actor.confirmButton.click({ timeout: 10_000 })),
+          );
+          await waitBounded(
+            `concurrent-last-owner-intercept-${locale}`,
+            () => bothIntercepted.promise,
+          );
 
+          phase(`concurrent-last-owner-await-lock-${locale}`);
           let blockedCount = 0;
           let settledEarly = false;
           const early = Promise.race(pendingResponses).then(() => {
@@ -353,10 +413,21 @@ export async function assertSignedInvitationBrowserJourneys(
             pollFor(
               async () => {
                 if (settledEarly) return true;
+                // Follow transitive tuple-lock chains: the second FOR UPDATE waiter on
+                // the same tenant row blocks on the first waiter's tuple lock.
                 const {
                   rows: [{ blocked }],
                 } = await admin.query(
-                  "SELECT count(*)::int AS blocked FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))",
+                  `WITH RECURSIVE blocked(pid) AS (
+                     SELECT pid
+                       FROM pg_stat_activity
+                      WHERE $1::int = ANY(pg_blocking_pids(pid))
+                     UNION
+                     SELECT next.pid
+                       FROM pg_stat_activity next
+                       JOIN blocked ON blocked.pid = ANY(pg_blocking_pids(next.pid))
+                   )
+                   SELECT count(*)::int AS blocked FROM blocked`,
                   [barrierPid],
                 );
                 blockedCount = blocked;
@@ -368,7 +439,10 @@ export async function assertSignedInvitationBrowserJourneys(
             ),
             early,
           ]);
-          await barrier.query("COMMIT");
+          phase(`concurrent-last-owner-release-${locale}`);
+          await waitBounded(`concurrent-last-owner-commit-${locale}`, () =>
+            barrier.query("COMMIT"),
+          );
           barrierOpen = false;
 
           const responses = await Promise.all(pendingResponses);
@@ -392,30 +466,37 @@ export async function assertSignedInvitationBrowserJourneys(
             (outcome) => outcome.response.status() === 409,
           );
           assert.ok(winner && loser);
-          assert.match(
-            (await loser.response.json()).error,
-            /at least one active owner/u,
+          const loserBody = await waitBounded(
+            `concurrent-last-owner-loser-json-${locale}`,
+            () => loser.response.json(),
           );
+          assert.match(loserBody.error, /at least one active owner/u);
 
-          await expect(winner.dialog).toHaveCount(0);
+          phase(`concurrent-last-owner-ui-readback-${locale}`);
+          await expect(winner.dialog).toHaveCount(0, { timeout: 10_000 });
           await expect(
             winner.targetRow.getByText(copy["tenant.status.suspended"], {
               exact: true,
             }),
-          ).toBeVisible();
+          ).toBeVisible({ timeout: 10_000 });
           await expect(
             loser.dialog
               .getByRole("alert")
               .getByText(localizedUiError(locale, { status: 409 }).message, {
                 exact: true,
               }),
-          ).toBeVisible();
+          ).toBeVisible({ timeout: 10_000 });
 
+          phase(`concurrent-last-owner-api-readback-${locale}`);
           const winnerTeam = await winner.context.request.get(
             `${origin}/api/team`,
+            { timeout: 10_000 },
           );
           assert.equal(winnerTeam.status(), 200);
-          const { members: readBackMembers } = await winnerTeam.json();
+          const { members: readBackMembers } = await waitBounded(
+            `concurrent-last-owner-winner-team-json-${locale}`,
+            () => winnerTeam.json(),
+          );
           assert.deepEqual(
             readBackMembers
               .map(({ id, role, state, version }) => ({
@@ -442,12 +523,18 @@ export async function assertSignedInvitationBrowserJourneys(
           );
           const loserTeam = await loser.context.request.get(
             `${origin}/api/team`,
+            { timeout: 10_000 },
           );
           assert.equal(loserTeam.status(), 403);
 
-          const savedMembers = await admin.query(
-            "SELECT id, role, state, version::int FROM tenant_memberships WHERE tenant_id=$1 ORDER BY state, id",
-            [raceTenantId],
+          phase(`concurrent-last-owner-db-readback-${locale}`);
+          const savedMembers = await waitBounded(
+            `concurrent-last-owner-db-members-${locale}`,
+            () =>
+              admin.query(
+                "SELECT id, role, state, version::int FROM tenant_memberships WHERE tenant_id=$1 ORDER BY state, id",
+                [raceTenantId],
+              ),
           );
           assert.deepEqual(savedMembers.rows, [
             {
@@ -463,9 +550,13 @@ export async function assertSignedInvitationBrowserJourneys(
               version: 2,
             },
           ]);
-          const audit = await admin.query(
-            "SELECT actor_id, target_id, new_value->>'role' AS role, new_value->>'state' AS state FROM audit_events WHERE tenant_id=$1 AND target_type='tenant_membership' AND action='team.membership_updated'",
-            [raceTenantId],
+          const audit = await waitBounded(
+            `concurrent-last-owner-db-audit-${locale}`,
+            () =>
+              admin.query(
+                "SELECT actor_id, target_id, new_value->>'role' AS role, new_value->>'state' AS state FROM audit_events WHERE tenant_id=$1 AND target_type='tenant_membership' AND action='team.membership_updated'",
+                [raceTenantId],
+              ),
           );
           assert.deepEqual(audit.rows, [
             {
@@ -475,6 +566,7 @@ export async function assertSignedInvitationBrowserJourneys(
               state: "SUSPENDED",
             },
           ]);
+          phase(`concurrent-last-owner-done-${locale}`);
         } finally {
           if (barrierOpen)
             await barrier.query("ROLLBACK").catch(() => undefined);

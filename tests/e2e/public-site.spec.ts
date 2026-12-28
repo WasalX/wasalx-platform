@@ -487,25 +487,25 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
     expect(await page.locator("#product").evaluate(element => element.getBoundingClientRect().top - document.querySelector(".marketing-header")!.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
   }
   const invitationCopy = arabic ? arabicInvitationMessages : englishInvitationMessages;
-  const capturedOutcomes: Partial<Record<string, {
+  const capturedOutcomes = new Map<string, {
     capture: "invitation-result-expired-or-used" | "invitation-result-identity-mismatch";
     title: keyof typeof englishInvitationMessages;
     detail: keyof typeof englishInvitationMessages;
     action: keyof typeof englishInvitationMessages;
-  }>> = {
-    expired_or_used: {
+  }>([
+    ["expired_or_used", {
       capture: "invitation-result-expired-or-used",
       title: "invitation.result.expired.title",
       detail: "invitation.result.expired.detail",
       action: "invitation.result.expired.action",
-    },
-    identity_mismatch: {
+    }],
+    ["identity_mismatch", {
       capture: "invitation-result-identity-mismatch",
       title: "invitation.result.mismatch.title",
       detail: "invitation.result.mismatch.detail",
       action: "invitation.result.mismatch.action",
-    },
-  };
+    }],
+  ]);
   for (const state of ["expired_or_used", "identity_mismatch", "identity_unverified", "membership_conflict", "authentication_failed", "constructor", "__proto__"]) {
     const response = await page.goto(`/invitations/result?state=${state}`);
     expect(response?.status()).toBe(200);
@@ -513,7 +513,7 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
     const href = state === "expired_or_used" || state === "membership_conflict" ? "/auth/login?return_to=/app" : "/";
     await expect(page.locator("main .wx-button")).toHaveAttribute("href", href);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-    const outcome = capturedOutcomes[state];
+    const outcome = capturedOutcomes.get(state);
     if (outcome) {
       const shell = page.locator(".public-access-shell");
       const panel = page.locator("main section");
