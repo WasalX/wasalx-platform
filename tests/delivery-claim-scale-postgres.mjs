@@ -51,9 +51,10 @@ export async function verifyDeliveryClaimScale({ adminUrl, workerConfig }) {
     try {
       for (const id of [tenant, foreign])
         await withFixtureTenant(admin, id, async () => {
-          await admin.query("DELETE FROM delivery_attempts WHERE tenant_id=$1", [
-            id,
-          ]);
+          await admin.query(
+            "DELETE FROM delivery_attempts WHERE tenant_id=$1",
+            [id],
+          );
           await admin.query("DELETE FROM delivery_outbox WHERE tenant_id=$1", [
             id,
           ]);
@@ -103,7 +104,12 @@ async function seedBacklog(admin, tenant) {
     await admin.query(
       `INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference)
        VALUES($1,$2,$3,'WORKING',$4)`,
-      [tenant, connection, `claim-scale-${connection}`, `storage://${connection}`],
+      [
+        tenant,
+        connection,
+        `claim-scale-${connection}`,
+        `storage://${connection}`,
+      ],
     );
     await admin.query(
       `WITH added AS (
