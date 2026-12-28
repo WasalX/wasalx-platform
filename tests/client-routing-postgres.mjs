@@ -15,7 +15,7 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
   const [tenantId, otherTenantId, emptyTenantId] = tenants;
   const instanceIds = tenants.map(() => randomUUID());
   const ownerIds = tenants.map(() => randomUUID());
-  const versionIds = [randomUUID(), randomUUID(), randomUUID()];
+  const versionIds = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   const routeIds = new Map();
   const definitions = {
     current: {
@@ -41,6 +41,7 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
           ownerId: "400",
           matchers: [
             { kind: "DOMAIN", sourceId: "manual", value: "acme.example" },
+            { kind: "DOMAIN", sourceId: "manual", value: "example.com" },
           ],
         },
         {
@@ -107,6 +108,12 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
         },
       ],
     },
+  };
+  definitions.noScope = {
+    ...definitions.current,
+    name: "No support scope",
+    supportGroupIds: undefined,
+    fallback: { zammadGroupId: "996" },
   };
   const claims = {
     tenantId,
@@ -178,6 +185,7 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
     state,
     activatedAt,
     retiredAt = null,
+    version = state === "RETIRED" ? 1 : 2,
   ) => {
     const snapshot = createHash("sha256")
       .update(JSON.stringify(definition))
@@ -189,7 +197,7 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
       [
         id,
         tenant,
-        state === "RETIRED" ? 1 : 2,
+        version,
         state,
         JSON.stringify(definition),
         snapshot,
@@ -263,6 +271,15 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
       "2026-07-01T00:00:00Z",
     );
     await insertVersion(
+      tenantId,
+      versionIds[3],
+      definitions.noScope,
+      "RETIRED",
+      "2026-09-01T00:00:00Z",
+      "2026-10-01T00:00:00Z",
+      3,
+    );
+    await insertVersion(
       otherTenantId,
       versionIds[2],
       definitions.other,
@@ -327,7 +344,7 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
       },
       {
         status: "FALLBACK",
-        client_id: undefined,
+        client_id: null,
         matched_by: "FALLBACK",
         zammad_group_id: "999",
       },
@@ -371,6 +388,43 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
         client_id: "legacy",
         matched_by: "DOMAIN",
         zammad_group_id: "700",
+      },
+    );
+    const betweenVersions = await route({
+      ticket: 109,
+      article: 9,
+      sender: "legacy@old.example",
+      admittedAt: "2026-06-15T12:00:00.123456Z",
+      entryGroupId: 100,
+    });
+    assert.equal(betweenVersions.status, "UNCONFIGURED");
+    const currentWithoutLegacy = await route({
+      ticket: 110,
+      article: 10,
+      sender: "legacy@old.example",
+      admittedAt: admittedCurrent,
+      entryGroupId: 100,
+    });
+    assert.equal(currentWithoutLegacy.status, "FALLBACK");
+    const noScope = await route({
+      ticket: 111,
+      article: 11,
+      sender: "VIP@EXAMPLE.COM",
+      admittedAt: "2026-09-15T12:00:00.123456Z",
+      entryGroupId: 100,
+    });
+    assert.deepEqual(
+      {
+        status: noScope.status,
+        routing_version_id: noScope.routing_version_id,
+        client_id: noScope.client_id,
+        matched_by: noScope.matched_by,
+      },
+      {
+        status: "UNCONFIGURED",
+        routing_version_id: undefined,
+        client_id: undefined,
+        matched_by: undefined,
       },
     );
     const otherTenantRuleIgnored = await route({
@@ -470,8 +524,35 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
         client_id: null,
         client_route_matched_by: "FALLBACK",
       },
+      {
+        zammad_ticket_id: "109",
+        zammad_instance_id: instanceIds[0],
+        source_article_id: "9",
+        client_routing_version_id: null,
+        client_route_status: "UNCONFIGURED",
+        client_id: null,
+        client_route_matched_by: null,
+      },
+      {
+        zammad_ticket_id: "110",
+        zammad_instance_id: instanceIds[0],
+        source_article_id: "10",
+        client_routing_version_id: versionIds[1],
+        client_route_status: "FALLBACK",
+        client_id: null,
+        client_route_matched_by: "FALLBACK",
+      },
+      {
+        zammad_ticket_id: "111",
+        zammad_instance_id: instanceIds[0],
+        source_article_id: "11",
+        client_routing_version_id: null,
+        client_route_status: "UNCONFIGURED",
+        client_id: null,
+        client_route_matched_by: null,
+      },
     ]);
-    assert.equal(routeIds.size, 8);
+    assert.equal(routeIds.size, 11);
     return {
       exact: "EMAIL",
       domain: "DOMAIN",

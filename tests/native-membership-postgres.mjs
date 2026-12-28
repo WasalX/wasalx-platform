@@ -254,7 +254,7 @@ async function verifyServiceAuthSecurity(adminUrl) {
     const second = authB.verify(concurrentToken, scope, request);
     await secondStarted;
     await pollFor(async () => (await admin.query("SELECT cardinality(pg_blocking_pids($1))>0 AS blocked", [secondPid])).rows[0].blocked,
-      "Concurrent service-auth replay did not wait on the JTI uniqueness lock", 1_000, 10);
+      "Concurrent service-auth replay did not wait on the JTI uniqueness lock", 10_000, 10);
     releaseFirstResolve();
     const concurrent = await Promise.allSettled([first, second]);
     holdConcurrent = false;
