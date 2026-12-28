@@ -583,11 +583,11 @@ test("privacy repository applies media retention, expires holds with audit, and 
   assert.match(repository, /privacy\.legal_hold_expired/);
   assert.match(
     repository,
-    /job\.jobType === "DELETE" \|\| \(job\.jobType === "RETENTION_SWEEP" && job\.stage !== "DISCOVER"\)/,
+    /job\.jobType\s*===\s*"DELETE"\s*\|\|\s*\(job\.jobType\s*===\s*"RETENTION_SWEEP"\s*&&\s*job\.stage\s*!==\s*"DISCOVER"\)/,
   );
   assert.match(
     repository,
-    /async finalize[\s\S]*if \(job\.jobType === "DELETE" && await this\.hasApplicableHold\(client, job\)\)/,
+    /async finalize[\s\S]*if\s*\(\s*job\.jobType\s*===\s*"DELETE"\s*&&\s*\(\s*await\s+this\.hasApplicableHold\s*\(\s*client,\s*job\s*\)\s*\)\s*\)/,
   );
   assert.doesNotMatch(
     repository,
@@ -619,7 +619,7 @@ test("privacy repository applies media retention, expires holds with audit, and 
     repository,
     /DELETE FROM bot_conversations conversation WHERE conversation\.tenant_id=\$1 AND \$\{targetedTicket\}/,
   );
-  assert.match(repository, /botConversations, botEvents, botActions/);
+  assert.match(repository, /botConversations\s*,\s*botEvents\s*,\s*botActions/);
   assert.match(
     repository,
     /message\.provider_timestamp,message\.provider_metadata,message\.created_at/,
@@ -654,7 +654,7 @@ test("privacy repository applies media retention, expires holds with audit, and 
   );
   assert.match(
     repository,
-    /async discover[\s\S]*return this\.tenant\(job\.tenantId,[\s\S]*\},true\);[\s\S]*async targets/,
+    /async discover[\s\S]*return this\.tenant\(\s*job\.tenantId,[\s\S]*\},\s*true,\s*\);[\s\S]*async targets/,
   );
   assert.match(
     repository,
@@ -710,7 +710,7 @@ test("privacy repository applies media retention, expires holds with audit, and 
   );
   assert.match(
     repository,
-    /job\.scopeType==="PARTICIPANT"\?job\.scopeValue:null/,
+    /job\.scopeType\s*===\s*"PARTICIPANT"\s*\?\s*job\.scopeValue\s*:\s*null/,
   );
   const relatedDelivery = repository.slice(
     repository.indexOf("const RELATED_DELIVERY_SQL"),
