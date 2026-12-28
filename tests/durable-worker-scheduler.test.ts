@@ -108,11 +108,14 @@ test("scheduler persists automatic group refreshes before discovering due work",
     tenantId: "10000000-0000-4000-8000-000000000001",
     workType: "connection",
   }]);
-  assert.deepEqual(calls, [
+  // Only this pair is ordered; the other two reads run beside it.
+  assert.ok(calls.indexOf("SELECT app.queue_due_group_syncs($1)")
+    < calls.indexOf("SELECT tenant_id,work_type FROM app.list_due_worker_tenants($1)"));
+  assert.deepEqual([...calls].sort(), [
     "SELECT app.queue_due_group_syncs($1)",
-    "SELECT tenant_id,work_type FROM app.list_due_worker_tenants($1)",
     "SELECT app.scan_meta_direct_transition_work($1,$2) AS page",
     "SELECT tenant_id FROM app.list_due_webhook_tenants($1)",
+    "SELECT tenant_id,work_type FROM app.list_due_worker_tenants($1)",
   ]);
 });
 
@@ -244,4 +247,148 @@ test("existing delivery wake carries only bounded typed source hints after authe
   assert.deepEqual((await verifyDrainJob(captured,secret)).metaTransitionEventIds,[eventId]);
   await assert.rejects(verifyDrainJob({...captured as object,metaTransitionEventIds:["invalid"]},secret),/Malformed transition wake/);
   await assert.rejects(verifyDrainJob({...captured as object,metaTransitionEventIds:Array(33).fill(eventId)},secret),/Malformed transition wake/);
+});
+
+const workTypes = ["delivery", "inbound", "connection", "privacy", "routing", "webhook"] as const;
+const schedulerSecret = "scheduler-secret-at-least-thirty-two-bytes";
+const tenantNumber = (index: number) => `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+const eventNumber = (index: number) => `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+const queuesFrom = <T>(create: (type: (typeof workTypes)[number]) => T) =>
+  Object.fromEntries(workTypes.map((type) => [type, create(type)])) as Record<(typeof workTypes)[number], T>;
+const flush = async () => { for (let turn = 0; turn < 20; turn++) await new Promise<void>((resolve) => setImmediate(resolve)); };
+
+test("independent discovery reads start before the group sync chain finishes", async () => {
+  const started: string[] = [];
+  let finishSync!: () => void;
+  const sync = new Promise<void>((resolve) => { finishSync = resolve; });
+  const repository = new DurableSchedulerRepository({ async query(sql: string) {
+    started.push(sql);
+    if (sql.includes("queue_due_group_syncs")) await sync;
+    return sql.includes("scan_meta") ? { rows: [{ page: { nextCursor: null, examined: 0, ready: [] } }] } : { rows: [] };
+  } } as never);
+  const due = repository.dueWork();
+  await flush();
+  assert.equal(started.length, 3);
+  assert.ok(!started.some((sql) => sql.includes("list_due_worker_tenants")));
+  finishSync();
+  assert.deepEqual(await due, []);
+  assert.equal(started.length, 4);
+});
+
+test("merging transition events keeps the exact order and content of the linear merge", async () => {
+  const discovered = Array.from({ length: 200 }, (_, index) => ({ tenant_id: tenantNumber(index % 70), work_type: workTypes[index % 5] }));
+  const webhooks = Array.from({ length: 20 }, (_, index) => ({ tenant_id: tenantNumber(index) }));
+  const ready = Array.from({ length: 32 }, (_, index) => ({ tenantId: tenantNumber((index * 7) % 90), eventId: eventNumber(index % 29) }));
+  const repository = new DurableSchedulerRepository({ async query(sql: string) {
+    if (sql.includes("scan_meta")) return { rows: [{ page: { nextCursor: eventNumber(31), examined: 32, ready } }] };
+    if (sql.includes("list_due_webhook")) return { rows: webhooks };
+    return { rows: sql.includes("list_due_worker") ? discovered : [] };
+  } } as never);
+  const expected: Array<{ tenantId: string; workType: string; metaTransitionEventIds?: string[] }> = [
+    ...discovered.map((row) => ({ tenantId: row.tenant_id, workType: row.work_type })),
+    ...webhooks.map((row) => ({ tenantId: row.tenant_id, workType: "webhook" })),
+  ];
+  for (const event of ready) {
+    let item = expected.find((value) => value.tenantId === event.tenantId && value.workType === "delivery");
+    if (!item) { item = { tenantId: event.tenantId, workType: "delivery" }; expected.push(item); }
+    item.metaTransitionEventIds = [...new Set([...(item.metaTransitionEventIds ?? []), event.eventId])];
+  }
+  assert.ok(expected.length > 220, "the page includes tenants without other delivery work");
+  assert.deepEqual(await repository.dueWork(), expected);
+});
+
+test("a full page is written with one bulk call per work type", async () => {
+  const bulk: Array<{ type: string; jobs: Array<{ data: { tenantId: string }; opts: { jobId: string } }> }> = [];
+  const scheduler = new DurableWorkScheduler(
+    { async dueWork() { return Array.from({ length: 200 }, (_, index) => ({ tenantId: tenantNumber(index), workType: workTypes[index % 6] })); } },
+    queuesFrom((type) => ({
+      async add() { assert.fail("a queue with addBulk never receives single adds"); },
+      async addBulk(jobs: (typeof bulk)[number]["jobs"]) { bulk.push({ type, jobs }); },
+    })),
+    schedulerSecret,
+  );
+  assert.deepEqual(await scheduler.tick(), { skipped: false, queued: 200 });
+  assert.equal(bulk.length, 6);
+  const jobs = bulk.flatMap((call) => call.jobs);
+  assert.equal(new Set(jobs.map((job) => job.opts.jobId)).size, 200);
+  for (const call of bulk) {
+    assert.ok(call.jobs.every((job) => job.opts.jobId === `durable-${call.type}-${job.data.tenantId}`));
+    await verifyDrainJob(call.jobs[0].data, schedulerSecret, call.type === "inbound" ? "inbox:drain" : `${call.type}:drain`);
+  }
+});
+
+test("an active delivery job never swallows transition events", async () => {
+  const tenantId = tenantNumber(1);
+  // Like BullMQ, an existing job ID wins and the new job's data is discarded.
+  const active = new Map<string, { metaTransitionEventIds?: string[] }>([[`durable-delivery-${tenantId}`, {}]]);
+  const deliver = async (metaTransitionEventIds?: string[]) => {
+    const scheduler = new DurableWorkScheduler(
+      { async dueWork() { return [{ tenantId, workType: "delivery" as const, metaTransitionEventIds }]; } },
+      queuesFrom(() => ({
+        async add() {},
+        async addBulk(jobs: Array<{ data: { metaTransitionEventIds?: string[] }; opts: { jobId: string } }>) {
+          for (const job of jobs) if (!active.has(job.opts.jobId)) active.set(job.opts.jobId, job.data);
+        },
+      })),
+      schedulerSecret,
+    );
+    assert.equal((await scheduler.tick()).queued, 1);
+  };
+  await deliver();
+  await deliver([]);
+  assert.equal(active.size, 1, "plain wakes still deduplicate");
+  await deliver([eventNumber(1), eventNumber(2)]);
+  await deliver([eventNumber(2), eventNumber(1)]);
+  assert.equal(active.size, 2, "the same events deduplicate in any order");
+  await deliver([eventNumber(3)]);
+  assert.deepEqual([...active.values()].flatMap((data) => data.metaTransitionEventIds ?? []).sort(), [1, 2, 3].map(eventNumber));
+  assert.ok([...active.keys()].every((jobId) => !jobId.includes(":")), "BullMQ rejects colons in custom job IDs");
+});
+
+test("a saturated scan is followed up quickly and an idle one waits a jittered interval", { timeout: 60_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const start = (scanned: () => number, options: { jitterRatio?: number; random?: () => number }) => {
+    let scans = 0, writes = 0;
+    const scheduler = new DurableWorkScheduler(
+      { async dueWork() { scans++; if (!scanned()) writes++; return Array.from({ length: scanned() }, (_, index) => ({ tenantId: tenantNumber(index), workType: "inbound" as const })); } },
+      queuesFrom(() => ({ async add() {}, async addBulk() { writes++; } })),
+      schedulerSecret,
+      { intervalMs: 15_000, scanLimit: 3, ...options },
+    );
+    scheduler.start();
+    scheduler.start();
+    return { scheduler, scans: () => scans, finished: () => writes };
+  };
+  // Token signing leaves the event loop, so wait for the tick itself to finish.
+  const settledScans = async (run: { scans(): number; finished(): number }, count: number) => {
+    while (run.finished() < count) await new Promise<void>((resolve) => setImmediate(resolve));
+    await flush();
+    assert.equal(run.scans(), count);
+  };
+
+  let pending = 3;
+  const busy = start(() => pending, { jitterRatio: 0 });
+  await settledScans(busy, 1);
+  t.mock.timers.tick(999);
+  await settledScans(busy, 1);
+  pending = 2;
+  t.mock.timers.tick(1);
+  await settledScans(busy, 2);
+  t.mock.timers.tick(14_999);
+  await settledScans(busy, 2);
+  t.mock.timers.tick(1);
+  await settledScans(busy, 3);
+  busy.scheduler.stop();
+  t.mock.timers.tick(60_000);
+  await settledScans(busy, 3);
+
+  const jittered = start(() => 0, { random: () => 0.5 });
+  await settledScans(jittered, 1);
+  t.mock.timers.tick(16_124);
+  await settledScans(jittered, 1);
+  t.mock.timers.tick(1);
+  await settledScans(jittered, 2);
+  jittered.scheduler.stop();
+
+  for (const jitterRatio of [-0.01, 0.16, Number.NaN]) assert.throws(() => start(() => 0, { jitterRatio }), /jitter ratio/);
 });

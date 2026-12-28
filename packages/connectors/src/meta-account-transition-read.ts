@@ -57,11 +57,14 @@ function phone(value: unknown): { id: string } | null {
 export async function readMetaTransitionInventory(sourceAccountId: string, request: MetaTransitionRead): Promise<MetaTransitionInventory> {
   if (!NUMERIC_ID.test(sourceAccountId)) throw new Error("META_TRANSITION_ACCOUNT_INVALID");
   const path = `/${encodeURIComponent(sourceAccountId)}`;
-  const account = record(await request(path, { fields: "id,currency" }));
+  const [accountRaw, phones, templates] = await Promise.all([
+    request(path, { fields: "id,currency" }),
+    pages(request, `${path}/phone_numbers`, "id", phone),
+    readMetaTemplateInventory(sourceAccountId, request),
+  ]);
+  const account = record(accountRaw);
   if (account?.id !== sourceAccountId) throw new Error("META_TRANSITION_ACCOUNT_MISMATCH");
   const currency = typeof account.currency === "string" && /^[A-Z]{3}$/u.test(account.currency) ? account.currency : null;
-  const phones = await pages(request, `${path}/phone_numbers`, "id", phone);
-  const templates = await readMetaTemplateInventory(sourceAccountId, request);
   return { sourceAccountId, currency, phoneIds: phones.items.map(item => item.id), phonesComplete: phones.complete,
     templatesComplete: templates.complete, templates: templates.items };
 }

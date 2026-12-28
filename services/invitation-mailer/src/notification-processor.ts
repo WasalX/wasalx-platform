@@ -10,8 +10,18 @@ import {
   safeTenantLogId,
   withSpan,
 } from "@wasalx/observability";
+import {
+  DEFAULT_CONCURRENCY,
+  mapBounded,
+  startWindow,
+} from "./bounded-concurrency.js";
 import type { InvitationMailerConfig } from "./config.js";
-import { classifyFailure, nextAttempt, recordJobMetric } from "./processor.js";
+import {
+  DELIVERY_DEFERRED,
+  classifyFailure,
+  nextAttempt,
+  recordJobMetric,
+} from "./processor.js";
 import {
   InvitationDeliveryError,
   escapeHtml,
@@ -32,7 +42,8 @@ type Config = Pick<
   | "sender"
   | "notificationTemplateId"
   | "testRecipients"
->;
+> &
+  Partial<Pick<InvitationMailerConfig, "concurrency">>;
 
 const footer: Record<
   NotificationLocale,
@@ -126,12 +137,18 @@ export class NotificationMailerProcessor {
     this.provider = provider;
   }
 
-  async drainOnce() {
+  /** Once `signal` aborts, claimed jobs that have not started go back to the queue. */
+  async drainOnce(signal?: AbortSignal) {
+    const mayStart = startWindow(signal);
     const jobs = await this.store.claimNotifications(
       this.config.workerId,
       this.config.batchSize,
     );
-    const outcomes = await Promise.all(jobs.map((job) => this.process(job)));
+    const outcomes = await mapBounded(
+      jobs,
+      this.config.concurrency ?? DEFAULT_CONCURRENCY,
+      (job) => (mayStart() ? this.process(job) : this.defer(job)),
+    );
     const count = (outcome: (typeof outcomes)[number]) =>
       outcomes.filter((value) => value === outcome).length;
     return {
@@ -141,6 +158,15 @@ export class NotificationMailerProcessor {
       terminal: count("terminal"),
       stale: count("stale"),
     };
+  }
+
+  private async defer(job: NotificationEmailJob) {
+    const saved = await this.store.failNotification(job, this.config.workerId, {
+      retryable: true,
+      code: DELIVERY_DEFERRED,
+      nextAttemptAt: new Date(),
+    });
+    return this.finish(job, saved ? "retrying" : "stale", DELIVERY_DEFERRED);
   }
 
   private async process(job: NotificationEmailJob) {
