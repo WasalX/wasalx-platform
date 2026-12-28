@@ -32,6 +32,7 @@ import {
   TicketEventEditor,
   TicketEventPreviewPanel,
 } from "./TicketEventEditor.tsx";
+import { isTicketEventFlowRow } from "./bots/shared.tsx";
 import { EmptyNote, IconTile, Tag } from "./design-system/kit.tsx";
 import { Button } from "./design-system/primitives.tsx";
 import { MarketingIcon } from "./MarketingIcon.tsx";
@@ -72,18 +73,6 @@ type Props = {
   paginationError: string | null;
   loadMore: () => void;
 };
-
-export function isTicketEventFlowRow(row: Row) {
-  return (
-    row.kind === "TICKET_EVENT" ||
-    Boolean(
-      row.definition &&
-      typeof row.definition === "object" &&
-      "kind" in row.definition &&
-      row.definition.kind === "TICKET_EVENT",
-    )
-  );
-}
 
 /** The newest loaded version of every rule, in catalogue order. */
 function familyLeads(rows: readonly Row[]) {

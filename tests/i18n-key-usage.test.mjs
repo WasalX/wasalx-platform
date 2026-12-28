@@ -27,6 +27,7 @@ const clientSurfaces = [
   "../app/platform/SendingStop.tsx",
   "../app/platform/WaitingForRole.tsx",
   "../app/platform/WorkspaceClosing.tsx",
+  "../app/platform/use-workspace-closing.ts",
   "../app/platform/ReleaseManagement.tsx",
 ];
 

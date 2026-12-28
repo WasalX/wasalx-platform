@@ -825,6 +825,9 @@ function TenantWasalXApp({
       if (viewChanged || sectionChanged || accountOpen) focusPageHeading();
     }
   }, [applyNavigationTarget, canReadReview, focusPageHeading, inboxScope, isPrivateDemo, landing, loadDashboard, role, t, visibleViewIds]);
+  // Stable, so a memoized number card is not drawn again while the search is typed.
+  const openConnection = useCallback((id: string) => navigate("connections", { connection: id }), [navigate]);
+  const openAutomation = useCallback(() => navigate("automation"), [navigate]);
   const openGroups = useCallback((target: GroupsTarget & { fromChat?: boolean }) => {
     navigate("groups");
     if (target.group || target.add) setGroupsStart(target);
@@ -1380,13 +1383,13 @@ function TenantWasalXApp({
                   rows={connections}
                   query={query}
                   setQuery={setQuery}
-                  open={(id) => navigate("connections", { connection: id })}
+                  open={openConnection}
                   onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
                   canConfigure={canConfigure}
                   mutationHeaders={mutationHeaders}
                   groups={liveData.groups}
                   canReadBots={canReadBots}
-                  openBots={canReadBots ? () => navigate("automation") : undefined}
+                  openBots={canReadBots ? openAutomation : undefined}
                   openGroups={openGroups}
                 />
                 {!isPrivateDemo && can(role, "billing:read") && (
