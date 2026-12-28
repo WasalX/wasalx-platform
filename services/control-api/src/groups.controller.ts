@@ -689,7 +689,7 @@ const ACTIVATION_READINESS_SQL=`WITH target_groups AS (
    GROUP BY ci.connection_id
 ), rule_set_ids AS (
   SELECT DISTINCT tenant_id,rule_set_id FROM target_groups WHERE rule_set_id IS NOT NULL
-), rule_stats AS (
+), rule_stats AS MATERIALIZED (
   SELECT rs.rule_set_id,count(*) AS enabled_rule_count
     FROM rule_set_ids rs
     JOIN trigger_rules rule

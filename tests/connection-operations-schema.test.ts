@@ -14,6 +14,10 @@ const lifecycleSafetyMigrationUrl = new URL(
   "../services/control-api/migrations/0140_gows_group_lifecycle_safety.sql",
   import.meta.url,
 );
+const followUpMigrationUrl = new URL(
+  "../services/control-api/migrations/0274_db_follow_up_queries.sql",
+  import.meta.url,
+);
 
 async function migration() {
   return readFile(migrationUrl, "utf8");
@@ -119,4 +123,15 @@ test("credential provisioning extends the existing operation queue without makin
   assert.match(sql, /GRANT EXECUTE ON FUNCTION app\.claim_secret_cleanup_tasks\(uuid,integer\)[\s\S]*wasalx_secret_cleanup_client/);
   assert.match(sql, /GRANT EXECUTE ON FUNCTION app\.expire_secret_provisioning_stages\(\)[\s\S]*wasalx_secret_cleanup_executor/);
   assert.doesNotMatch(sql, /GRANT EXECUTE ON FUNCTION app\.expire_secret_provisioning_stages\(\)\s+TO wasalx_secret_cleanup_client/);
+});
+
+test("database follow-ups serialize invitation ownership, bound operation retention, and skip live references", async () => {
+  const sql = await readFile(followUpMigrationUrl, "utf8");
+  assert.match(sql, /pg_advisory_xact_lock\(hashtextextended\('native-membership:'/);
+  assert.match(sql, /FOR SHARE OF tenant/);
+  assert.match(sql, /connection_operation_days integer NOT NULL DEFAULT 90/);
+  assert.match(sql, /cleanup_connection_operations\(tenant_value uuid,batch_size integer DEFAULT 100\)/);
+  assert.match(sql, /LIMIT batch_size[\s\S]*FOR UPDATE SKIP LOCKED/);
+  assert.match(sql, /EXCEPTION WHEN foreign_key_violation/);
+  assert.match(sql, /blocked\.state='OUTCOME_UNKNOWN'/);
 });

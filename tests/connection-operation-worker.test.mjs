@@ -48,7 +48,7 @@ function operation(operationType, overrides = {}) {
 }
 
 function repositoryFor(jobs) {
-  const calls = { assign: [], acquire: [], renew: [], complete: [], fail: [] };
+  const calls = { assign: [], acquire: [], renew: [], complete: [], fail: [], cleanup: [] };
   let claimed = false;
   return {
     calls,
@@ -91,6 +91,10 @@ function repositoryFor(jobs) {
     },
     async fail(job, leaseId, sessionLease, failure) {
       calls.fail.push({ job, leaseId, sessionLease, failure });
+    },
+    async cleanupFinished(tenantId, limit) {
+      calls.cleanup.push({ tenantId, limit });
+      return 0;
     },
     async ready() { return true; },
     async close() {},
@@ -139,6 +143,13 @@ function exactWahaSession(job, status = "WORKING") {
     },
   };
 }
+
+test("connection drains run bounded finished-operation cleanup", async () => {
+  const repository = repositoryFor([]);
+  const result = await processor(repository, resolver()).drainTenant(tenantId);
+  assert.equal(result.claimed, 0);
+  assert.deepEqual(repository.calls.cleanup, [{ tenantId, limit: 100 }]);
+});
 
 function metaProof() {
   return { schemaVersion: 1, claim: "PHONE_ACCOUNT_RELATION_VERIFIED", tenantId, connectionId,

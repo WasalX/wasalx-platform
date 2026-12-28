@@ -130,6 +130,7 @@ export interface ConnectionOperationStore extends ManagedFundingStore {
   completeMetaBillingDiagnostic(job: ConnectionOperationJob, leaseId: string, appId: string, result: MetaBillingDiagnostic, funding?:MetaAccountFundingProof): Promise<void>;
   failMetaBillingDiagnostic(job: ConnectionOperationJob, leaseId: string, failure: OperationFailure, appId?: string): Promise<void>;
   claim(tenantId: string, operationLeaseId: string, limit?: number): Promise<ConnectionOperationJob[]>;
+  cleanupFinished?(tenantId: string, limit?: number): Promise<number>;
   acquireWahaWorkerAssignment(
     job: ConnectionOperationJob,
     leaseForSeconds?: number,
@@ -234,6 +235,12 @@ export class WahaWorkerAssignmentUnavailableError extends Error {
 
 export class ConnectionOperationRepository implements ConnectionOperationStore {
   constructor(private readonly pool: Pool) {}
+  async cleanupFinished(tenantId: string, limit = 100) {
+    const result = await this.pool.query<{ cleanup_connection_operations: number | string }>(
+      "SELECT app.cleanup_connection_operations($1,$2) AS cleanup_connection_operations", [tenantId, limit],
+    );
+    return Number(result.rows[0]?.cleanup_connection_operations ?? 0);
+  }
   templatePreparationStore():MetaTemplatePreparationStore{return metaTemplatePreparationRepository((tenantId,work)=>this.tenant(tenantId,work));}
   legacyMigrationStore():MetaLegacyMigrationStore{return metaLegacyMigrationRepository((tenantId,work)=>this.tenant(tenantId,work));}
   transitionExecutionStore():MetaTransitionExecutionStore{return metaTransitionExecutionRepository((tenantId,work)=>this.tenant(tenantId,work));}
