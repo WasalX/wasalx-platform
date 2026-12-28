@@ -6,7 +6,7 @@ import { join } from "node:path";
 export const postgresScenarioGroups = [
   // Keep the shared fixtures and the direct-identity history from before migration 0171 together.
   [ // 88.4 s
-    "migrations", "sharedCore", "lastOwnerConcurrency", "metaDirectIdentity", "metaTemplatePreparation", "messageTemplates", "listPaging",
+    "migrations", "sharedCore", "clientRouting", "lastOwnerConcurrency", "metaDirectIdentity", "metaTemplatePreparation", "messageTemplates", "listPaging",
     "metaAccountIdentitySuccessor", "metaCostHistoricalRepair", "metaLegacyNullBilling",
     "metaCostFactInterleavings", "metaAccountPolicy", "metaCostProducer", "metaCostTariffAdmissions",
     "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting", "tenantIsolation",
@@ -26,8 +26,9 @@ export const postgresScenarioGroups = [
   [ // 88.2 s
     "metaCostFactAndBatchBounds", "metaNumberRelease", "metaCostSnapshotBound",
     "metaTransitionObserverRenewal", "metaCostLookupPrivacy", "metaCostCausalOrders",
+    "ticketEventFeedbackInserts",
     "operatorUuidReplay", "metaTransitionExecution", "metaCostActivationInterleaving", "metaLifecycle/consumers",
-    "metaLifecycle/ingress", "deliveryClaimScale", "groupMemberRoutingBulk",
+    "metaLifecycle/ingress", "deliveryClaimScale", "groupMemberRoutingBulk", "inboundClaimOrder",
   ],
 ];
 

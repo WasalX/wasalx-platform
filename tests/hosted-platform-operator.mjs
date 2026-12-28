@@ -28,6 +28,8 @@ import {
 import {
   operatorAssertionMessage,
   operatorCaseProgress,
+  operatorFailureSummary,
+  operatorPageUnresponsive,
 } from "./support/operator-case-progress.mjs";
 
 const standardCases = new Map([
@@ -232,6 +234,7 @@ async function runRegisteredCases(locale, env, scratch) {
   );
   let executed = 0;
   let passed = 0;
+  const outcomes = [];
   for (const [key, cases] of selected) {
     for (const { spec, test } of cases) {
       const [first] = test.results;
@@ -256,6 +259,11 @@ async function runRegisteredCases(locale, env, scratch) {
       const line =
         first?.error?.location?.line ??
         (stackLine ? Number(stackLine) : undefined);
+      const progress = {
+        ...operatorCaseProgress(test, first),
+        pageUnresponsive: operatorPageUnresponsive(first) || undefined,
+      };
+      outcomes.push({ key, line: spec.line, status, ...progress });
       console.log(
         JSON.stringify({
           locale,
@@ -266,7 +274,7 @@ async function runRegisteredCases(locale, env, scratch) {
           action,
           assertion: operatorAssertionMessage(message),
           durationMs: first?.duration,
-          ...operatorCaseProgress(test, first),
+          ...progress,
         }),
       );
       if (
@@ -289,6 +297,7 @@ async function runRegisteredCases(locale, env, scratch) {
   console.log(
     JSON.stringify({ locale, expected: expectedCount, executed, passed }),
   );
+  failedCases = operatorFailureSummary(outcomes, expected);
   assert.equal(selected.size, expected.size);
   for (const [key, count] of expected) {
     assert.equal(
@@ -307,6 +316,7 @@ const locale = process.argv[2];
 assert(["en", "ar"].includes(locale), "Expected en or ar");
 const scratch = await mkdtemp(join(tmpdir(), "wasalx-operator-e2e-"));
 let phase = "fixture";
+let failedCases = "";
 try {
   await withSignedPlatformFixture(
     async ({ resources, portalOrigin, browserExecutable, signIn }) => {
@@ -392,7 +402,12 @@ try {
   phase = "session cleanup";
 } catch (error) {
   console.error(
-    "Operator browser job failed during " + phase + " (" + error.name + ")",
+    "Operator browser job failed during " +
+      phase +
+      " (" +
+      error.name +
+      ")" +
+      (failedCases && ": " + failedCases),
   );
   process.exitCode = 1;
 } finally {
