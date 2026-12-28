@@ -509,6 +509,11 @@ test("long admin lists use memoized rows and the shared window", async () => {
     }
   }
   assert.match(await read("app/Connections.tsx"), /useDeferredValue\(query\)/u);
+  // Lists up to the shared threshold stay whole, so browser find and row counts keep working (#1765).
+  assert.match(
+    await read("app/table-window.ts"),
+    /function useIncrementalWindow\(\s*count: number,\s*step = DEFAULT_TABLE_WINDOW_THRESHOLD,/u,
+  );
 });
 
 test("split screens import nothing from next, so Storybook can build them alone", () => {
