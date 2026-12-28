@@ -125,7 +125,9 @@ const SUBJECT_TYPES=new Set(["USER","TEAM"]);
 const GROUP_WORKSPACE_SCOPES=new Set(["MY","TEAM","UNASSIGNED","ALL"]);
 const GROUP_WORKSPACE_UNREAD_LIMIT=100;
 
-// One staff member's unread customer messages in a group, bounded per group.
+// One staff member's unread customer messages in a group, bounded per group. Reading starts at the last read message
+// and stops at the limit. IS NOT TRUE (the column is never null) keeps the planner on the index in time order, not on
+// the participant index, which would read the whole group first.
 const groupUnreadJoinSql=(group:string,userParam:string,instanceParam:string)=>`LEFT JOIN group_workspace_read_cursors cursor_record ON cursor_record.tenant_id=${group}.tenant_id
         AND cursor_record.whatsapp_group_id=${group}.id AND cursor_record.zammad_instance_id=${instanceParam} AND cursor_record.zammad_user_id=${userParam}
       LEFT JOIN normalized_messages cursor_message ON cursor_message.tenant_id=cursor_record.tenant_id AND cursor_message.id=cursor_record.last_message_id
@@ -134,7 +136,8 @@ const groupUnreadJoinSql=(group:string,userParam:string,instanceParam:string)=>`
         WHERE message.tenant_id=${group}.tenant_id AND message.connection_id=${group}.connection_id
           AND message.external_group_id=${group}.external_group_id AND message.history_captured_at IS NOT NULL
           AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
-          AND NOT message.from_me AND message.provider_timestamp>=${group}.enabled_at AND (
+          AND message.from_me IS NOT TRUE AND message.provider_timestamp>=${group}.enabled_at
+          AND message.provider_timestamp>=CASE WHEN cursor_message.id IS NULL THEN ${group}.enabled_at ELSE cursor_message.provider_timestamp END AND (
             (cursor_message.id IS NOT NULL AND (message.provider_timestamp,message.id)>(cursor_message.provider_timestamp,cursor_message.id))
             OR (cursor_message.id IS NULL AND (cursor_record.read_at IS NULL OR message.history_captured_at>cursor_record.read_at))
           ) ORDER BY message.provider_timestamp,message.id LIMIT ${GROUP_WORKSPACE_UNREAD_LIMIT}
@@ -170,8 +173,12 @@ const latestGroupDeliveriesSql=(match="")=>`${latestRoutedDeliverySql("delivery.
           WHERE binding.tenant_id=g.tenant_id AND binding.whatsapp_group_id=g.id)`;
 
 // A WAHA quote can name its message in another form: the bare ID, or true|false_<group>_<bare ID>[_<participant>].
-// Each form is one range of IDs in byte order. The ranges only narrow the search; groupQuoteMatchesSql decides.
-// The whole visible group stays in scope, so an off-page match still makes a quote ambiguous.
+// These lookups only narrow the search; groupQuoteMatchesSql decides. The whole visible group stays in scope, so an
+// off-page match still makes a quote ambiguous. The long form is one range of IDs in byte order.
+const quoteLookupsSql=(source:(match:(id:string)=>string)=>string)=>[
+  (id:string)=>`${id}=quote_form.bare_id`,
+  (id:string)=>`${id} COLLATE "C">=quote_form.first_id AND ${id} COLLATE "C"<quote_form.end_id AND ${id}~'^(true|false)_'`,
+].map(source).join(" UNION ALL ");
 const GROUP_QUOTE_JOIN_SQL=`LEFT JOIN LATERAL (
   SELECT CASE
     WHEN count(*) FILTER (WHERE candidate.external_message_id=message.quoted_external_message_id)>0
@@ -180,40 +187,42 @@ const GROUP_QUOTE_JOIN_SQL=`LEFT JOIN LATERAL (
       THEN min(candidate.external_message_id)
     ELSE NULL END AS external_id
   FROM (
-    SELECT form.first_id,form.end_id FROM (SELECT NULLIF(CASE
+    SELECT form.bare_id,form.first_id,form.first_id||'\`' AS end_id FROM (SELECT NULLIF(CASE
         WHEN message.quoted_external_message_id~'^[A-Za-z0-9]+$' THEN message.quoted_external_message_id
         ELSE split_part(message.quoted_external_message_id,'_',3) END,'') AS bare_id) quoted
-    CROSS JOIN LATERAL (VALUES
-      (quoted.bare_id,quoted.bare_id||' '),
-      ('true_'||message.external_group_id||'_'||quoted.bare_id,'true_'||message.external_group_id||'_'||quoted.bare_id||'\`'),
-      ('false_'||message.external_group_id||'_'||quoted.bare_id,'false_'||message.external_group_id||'_'||quoted.bare_id||'\`')
-    ) AS form(first_id,end_id)
+    CROSS JOIN LATERAL (VALUES (quoted.bare_id,NULL),
+      (NULL,'true_'||message.external_group_id||'_'||quoted.bare_id),
+      (NULL,'false_'||message.external_group_id||'_'||quoted.bare_id)) AS form(bare_id,first_id)
     WHERE connection.provider='WAHA' AND quoted.bare_id IS NOT NULL OFFSET 0
   ) quote_form
   CROSS JOIN LATERAL (
-    SELECT quoted_message.external_message_id FROM normalized_messages quoted_message
+    ${quoteLookupsSql(match=>`SELECT quoted_message.external_message_id FROM normalized_messages quoted_message
     WHERE quoted_message.tenant_id=g.tenant_id AND quoted_message.connection_id=g.connection_id
-      AND quoted_message.external_group_id=g.external_group_id
-      AND quoted_message.external_message_id COLLATE "C">=quote_form.first_id
-      AND quoted_message.external_message_id COLLATE "C"<quote_form.end_id
+      AND ${match("quoted_message.external_message_id")} AND quoted_message.external_group_id=g.external_group_id
       AND quoted_message.history_captured_at IS NOT NULL AND quoted_message.provider_timestamp>=g.enabled_at
-      AND ${messageNotRedactedEchoSql("quoted_message")}
+      AND ${messageNotRedactedEchoSql("quoted_message")}`)}
     UNION ALL
-    SELECT quoted_delivery.external_message_id FROM delivery_outbox quoted_delivery
+    ${quoteLookupsSql(match=>`SELECT quoted_delivery.external_message_id FROM delivery_outbox quoted_delivery
     LEFT JOIN group_bindings quoted_binding ON quoted_binding.tenant_id=quoted_delivery.tenant_id
       AND quoted_binding.id=quoted_delivery.group_binding_id
     WHERE quoted_delivery.tenant_id=g.tenant_id AND quoted_delivery.connection_id=g.connection_id
-      AND quoted_delivery.external_message_id COLLATE "C">=quote_form.first_id
-      AND quoted_delivery.external_message_id COLLATE "C"<quote_form.end_id
+      AND ${match("quoted_delivery.external_message_id")}
       AND COALESCE(quoted_delivery.group_workspace_group_id,quoted_binding.whatsapp_group_id)=g.id
       AND quoted_delivery.created_at>=g.enabled_at AND quoted_delivery.content_redacted_at IS NULL
       AND quoted_delivery.state IN ('SENT','DELIVERED','READ')
       AND quoted_delivery.content_type<>'${GROUP_REACTION_CONTENT_TYPE}'
       AND (btrim(quoted_delivery.message_body)<>'' OR EXISTS (SELECT 1 FROM delivery_media quoted_media
-        WHERE quoted_media.tenant_id=quoted_delivery.tenant_id AND quoted_media.delivery_id=quoted_delivery.id))
+        WHERE quoted_media.tenant_id=quoted_delivery.tenant_id AND quoted_media.delivery_id=quoted_delivery.id))`)}
   ) candidate
   WHERE ${groupQuoteMatchesSql('message.quoted_external_message_id','candidate.external_message_id','message.external_group_id','connection.provider')}
 ) quote_target ON true`;
+
+// The first sender of customer messages in a group, or the first one after another sender.
+const groupSenderSql=(after:string)=>`SELECT message.external_participant_id AS id FROM normalized_messages message
+  WHERE message.tenant_id=group_record.tenant_id AND message.connection_id=group_record.connection_id
+    AND message.external_group_id=group_record.external_group_id
+    AND message.history_captured_at IS NOT NULL AND NOT message.from_me ${after}
+  ORDER BY message.external_participant_id LIMIT 1`;
 
 // The visible messages and deliveries of group g at one position in its history, for the messages around another.
 const contextMessagesSql=(position:string)=>`SELECT message.* FROM normalized_messages message
@@ -799,7 +808,7 @@ export class ZammadGroupWorkspaceController{
     @Req()request?:ZammadServiceRequest){
     const claims=await this.agent(authorization,request);assertUuid(groupId,"Group ID");await this.assertAccess(claims,groupId);
     const search=participantSearch(query);
-    return this.database.rows(claims.tenantId,`WITH accessible_group AS (
+    return this.database.rows(claims.tenantId,`WITH RECURSIVE accessible_group AS (
       SELECT group_record.id,group_record.tenant_id,group_record.connection_id,group_record.external_group_id,workspace.enabled_at
       FROM whatsapp_groups group_record JOIN tenant_settings tenant ON tenant.tenant_id=group_record.tenant_id
       JOIN group_workspace_settings workspace ON workspace.tenant_id=group_record.tenant_id AND workspace.whatsapp_group_id=group_record.id
@@ -811,19 +820,27 @@ export class ZammadGroupWorkspaceController{
       FROM group_workspace_participants participant JOIN accessible_group group_record
         ON group_record.tenant_id=participant.tenant_id AND group_record.id=participant.whatsapp_group_id
       WHERE participant.tenant_id=$1
-    ), latest AS (
-      SELECT DISTINCT ON (message.external_participant_id) message.external_participant_id AS id,message.participant_name
-      FROM normalized_messages message JOIN accessible_group group_record ON group_record.tenant_id=message.tenant_id
-        AND group_record.connection_id=message.connection_id
-        AND group_record.external_group_id=message.external_group_id
+    ), sender AS (
+      -- Steps from one sender to the next in the participant index, so a long history is not read in full.
+      SELECT first_sender.id FROM accessible_group group_record
       JOIN connections connection ON connection.tenant_id=group_record.tenant_id AND connection.id=group_record.connection_id
-      WHERE message.tenant_id=$1 AND connection.provider='WAHA' AND message.history_captured_at IS NOT NULL
-        AND message.provider_timestamp>=group_record.enabled_at
-        AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
-        AND NOT message.from_me AND message.external_participant_id~'^[1-9][0-9]{5,19}@(c\\.us|s\\.whatsapp\\.net|lid)$'
-        AND ($3='' OR COALESCE(message.participant_name,'') ILIKE '%'||$3||'%'
-          OR ($3~'[0-9]' AND split_part(message.external_participant_id,'@',1) LIKE '%'||regexp_replace($3,'[^0-9]','','g')||'%'))
-      ORDER BY message.external_participant_id,message.provider_timestamp DESC,message.id DESC
+        AND connection.provider='WAHA'
+      CROSS JOIN LATERAL (${groupSenderSql("")}) first_sender
+      UNION ALL
+      SELECT next_sender.id FROM sender CROSS JOIN accessible_group group_record
+      CROSS JOIN LATERAL (${groupSenderSql("AND message.external_participant_id>sender.id")}) next_sender
+    ), latest AS (
+      SELECT sender.id,newest.participant_name FROM sender CROSS JOIN accessible_group group_record CROSS JOIN LATERAL (
+        SELECT message.participant_name FROM normalized_messages message
+        WHERE message.tenant_id=group_record.tenant_id AND message.connection_id=group_record.connection_id
+          AND message.external_group_id=group_record.external_group_id AND message.external_participant_id=sender.id
+          AND message.history_captured_at IS NOT NULL AND NOT message.from_me
+          AND message.provider_timestamp>=group_record.enabled_at
+          AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
+          AND ($3='' OR COALESCE(message.participant_name,'') ILIKE '%'||$3||'%'
+            OR ($3~'[0-9]' AND split_part(message.external_participant_id,'@',1) LIKE '%'||regexp_replace($3,'[^0-9]','','g')||'%'))
+        ORDER BY message.provider_timestamp DESC,message.id DESC LIMIT 1) newest
+      WHERE sender.id~'^[1-9][0-9]{5,19}@(c\\.us|s\\.whatsapp\\.net|lid)$'
     ), available AS (
       SELECT roster.id,roster.display_name,roster.normalized_phone,roster.observed_at FROM roster
       UNION ALL
@@ -1002,22 +1019,24 @@ export class ZammadGroupWorkspaceController{
       WHERE g.tenant_id=$1 AND g.id=$2 AND tenant.group_workspace_enabled AND workspace.capture_enabled
         AND ${groupWorkspaceAccessSql("g","workspace","$5","$6","$7")}
     ), candidate_links AS (
-      SELECT link.id AS link_id,link.zammad_ticket_id AS ticket_id,
-        link.zammad_article_id AS article_id,message.id AS message_id,link.created_at AS linked_at
+      SELECT message.link_id,message.ticket_id,message.article_id,message.id AS message_id,message.linked_at
+      FROM (SELECT link.id AS link_id,link.zammad_ticket_id AS ticket_id,link.zammad_article_id AS article_id,
+          link.created_at AS linked_at,message.id,message.tenant_id,message.connection_id,message.external_message_id
       FROM message_links link
       JOIN accessible_group g ON g.tenant_id=link.tenant_id AND g.connection_id=link.connection_id
       JOIN normalized_messages message ON message.tenant_id=link.tenant_id AND message.connection_id=link.connection_id
         AND message.external_group_id=g.external_group_id AND message.external_message_id=link.external_message_id
         AND message.history_captured_at IS NOT NULL AND message.provider_timestamp>=g.enabled_at
-      WHERE link.tenant_id=$1 AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
+      WHERE link.tenant_id=$1 OFFSET 0) message WHERE ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
       UNION ALL
       SELECT (substr(cursor_hash.value,1,8)||'-'||substr(cursor_hash.value,9,4)||'-4'||
           substr(cursor_hash.value,14,3)||'-8'||substr(cursor_hash.value,18,3)||'-'||substr(cursor_hash.value,21,12))::uuid,
         linked_ticket.ticket_id,delivery.zammad_article_id,delivery.id,delivery.created_at
-      FROM delivery_outbox delivery
-      LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
-      JOIN accessible_group g ON g.tenant_id=delivery.tenant_id AND g.connection_id=delivery.connection_id
-        AND g.id=COALESCE(delivery.group_workspace_group_id,binding.whatsapp_group_id)
+      FROM accessible_group g
+      LEFT JOIN group_bindings binding ON binding.tenant_id=g.tenant_id AND binding.whatsapp_group_id=g.id
+      CROSS JOIN LATERAL (${["delivery.group_workspace_group_id=g.id","delivery.group_binding_id=binding.id"].map(route=>`
+        SELECT delivery.* FROM delivery_outbox delivery WHERE delivery.tenant_id=g.tenant_id
+          AND delivery.connection_id=g.connection_id AND ${route}`).join(" UNION ALL ")}) delivery
       CROSS JOIN LATERAL (
         SELECT ticket_link.zammad_ticket_id AS ticket_id FROM delivery_ticket_links ticket_link
         WHERE ticket_link.tenant_id=delivery.tenant_id AND ticket_link.delivery_id=delivery.id
@@ -1081,7 +1100,11 @@ export class ZammadGroupWorkspaceController{
       UNION ALL
       SELECT g.id,delivery.id,CASE WHEN delivery.zammad_ticket_id=$2 THEN delivery.zammad_article_id END,delivery.agent_display_name,connection.phone_e164,true,
         delivery.created_at,delivery.id
-      FROM delivery_outbox delivery
+      FROM (SELECT own.id FROM delivery_outbox own WHERE own.tenant_id=$1 AND own.zammad_ticket_id=$2
+          AND ($6::text[] IS NULL OR own.zammad_article_id=ANY($6::text[]))
+        UNION SELECT ticket_link.delivery_id FROM delivery_ticket_links ticket_link
+          WHERE ticket_link.tenant_id=$1 AND ticket_link.zammad_ticket_id=$2 AND $6::text[] IS NULL) ticket_delivery
+      JOIN delivery_outbox delivery ON delivery.tenant_id=$1 AND delivery.id=ticket_delivery.id
       LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
       JOIN connections connection ON connection.tenant_id=delivery.tenant_id AND connection.id=delivery.connection_id
       JOIN whatsapp_groups g ON g.tenant_id=delivery.tenant_id AND g.connection_id=delivery.connection_id
@@ -1090,11 +1113,7 @@ export class ZammadGroupWorkspaceController{
       JOIN group_workspace_settings workspace ON workspace.tenant_id=g.tenant_id AND workspace.whatsapp_group_id=g.id
       WHERE delivery.tenant_id=$1 AND tenant.group_workspace_enabled AND workspace.capture_enabled
         AND delivery.content_redacted_at IS NULL
-        AND ($6::text[] IS NULL OR (delivery.zammad_ticket_id=$2 AND delivery.zammad_article_id=ANY($6::text[])))
         AND delivery.created_at>=workspace.enabled_at
-        AND (delivery.zammad_ticket_id=$2 OR EXISTS (SELECT 1 FROM delivery_ticket_links ticket_link
-          WHERE ticket_link.tenant_id=delivery.tenant_id AND ticket_link.delivery_id=delivery.id
-            AND ticket_link.zammad_ticket_id=$2))
         AND ${deliveryNotEchoedSql("workspace.enabled_at")}
         AND ${groupWorkspaceAccessSql("g","workspace","$3","$4","$5")}
     ) SELECT group_id,message_id,article_id,sender_name,sender_phone,from_me FROM contexts
