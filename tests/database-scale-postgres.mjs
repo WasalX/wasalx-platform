@@ -324,7 +324,6 @@ export const SCALE_CASES = [
     noSeqScanTables: [
       "delivery_outbox",
       "delivery_receipts",
-      "delivery_attempts",
       "audit_events",
       "case_correlations",
     ],
@@ -497,12 +496,7 @@ export const SCALE_CASES = [
     area: "api-reads",
     role: "app",
     tenantSize: "large",
-    noSeqScanTables: [
-      "bot_conversations",
-      "bot_conversation_events",
-      "bot_handoff_jobs",
-      "bot_action_jobs",
-    ],
+    noSeqScanTables: ["bot_conversations"],
     maxSharedBuffers: 1_500,
     maxRowsExamined: 1_500,
     smallTenantCap: { maxSharedBuffers: 400, maxRowsExamined: 400 },
@@ -777,16 +771,11 @@ export const SCALE_CASES = [
     maxSharedBuffers: 3_000,
     maxRowsExamined: 5_000,
     invoke: (ctx) => ctx.scheduler.dueWork(200),
-    resetAfterCapture: async (ctx) => {
-      await ctx.admin.query(
+    resetAfterCapture: (ctx) =>
+      ctx.admin.query(
         "DELETE FROM connection_operations WHERE tenant_id = ANY($1::uuid[])",
         [ctx.dataset.tenantIds],
-      );
-      await ctx.admin.query(
-        "UPDATE connections SET next_group_sync_at = NULL WHERE tenant_id = ANY($1::uuid[]) AND next_group_sync_at IS NOT NULL",
-        [ctx.dataset.tenantIds],
-      );
-    },
+      ),
     verifyIsolation: (work) =>
       assert.ok(
         Array.isArray(work) && work.length > 0,

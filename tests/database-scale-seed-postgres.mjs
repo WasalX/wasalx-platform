@@ -760,4 +760,5 @@ export async function cleanupScaleDataset(admin, { tenantIds, userIds }) {
     { tenants: 0, users: 0 },
     "Scale dataset cleanup left rows behind",
   );
+  await admin.query(`VACUUM tenants, users, ${CLEANUP_TABLES.join(", ")}`);
 }
