@@ -5,6 +5,7 @@
 }
 .panel {
   overflow: hidden;
+  contain: layout style;
 }
 .toolbar {
   display: flex;
@@ -239,6 +240,9 @@
     align-items: center;
     gap: var(--wx-space-2) var(--wx-space-3);
     padding: var(--wx-space-4);
+  }
+  .table tbody tr:not([data-table-window-spacer]) {
+    contain: layout style;
   }
   .table td {
     padding: 0;

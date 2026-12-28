@@ -77,6 +77,7 @@ import { verifyBilling } from "../tests/billing-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
+import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
 import { verifyMetaPricingReceipts } from "../tests/meta-pricing-postgres.mjs";
@@ -4549,6 +4550,19 @@ try{
          '18000000-0000-4000-8000-000000000098',1,2,now()-interval '4 seconds')`,[
       "10000000-0000-4000-8000-000000000001","12000000-0000-4000-8000-000000000001",
     ]);
+    // What the delivery list shows must be the order that the claims below follow, across a group's
+    // ticket and workspace deliveries and across batches.
+    assert.deepEqual(Object.fromEntries((await app.query(`SELECT d.idempotency_key AS key,
+      ${deliveryOrderingPredecessorSql("d")} AS predecessor FROM delivery_outbox d WHERE d.idempotency_key LIKE 'ordering-%'`)).rows
+      .map(row=>[row.key,row.predecessor])),{
+      "ordering-a-first":null,
+      "ordering-a-second":"16000000-0000-4000-8000-000000000971",
+      "ordering-b-independent":null,
+      "ordering-batch-a-first":null,
+      "ordering-batch-a-second":"ffffffff-0000-4000-8000-000000000097",
+      "ordering-batch-b-first":"00000000-0000-4000-8000-000000000097",
+      "ordering-batch-b-second":"00000000-0000-4000-8000-000000000097",
+    });
     const firstDestinationClaims=(await app.query("SELECT idempotency_key FROM app.claim_delivery_jobs($1,100)",["17000000-0000-4000-8000-000000000097"])).rows
       .filter(row=>row.idempotency_key.startsWith("ordering-"));
     assert.deepEqual(firstDestinationClaims.map(row=>row.idempotency_key).sort(),["ordering-a-first","ordering-b-independent","ordering-batch-a-first"]);
@@ -6300,6 +6314,7 @@ if (shouldRun("workspaceClosure")) {
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
+    ["deliveryClaimScale",()=>verifyDeliveryClaimScale({adminUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
