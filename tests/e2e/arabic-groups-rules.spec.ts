@@ -11,6 +11,7 @@ import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixtur
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
 import { registerGroupCaptures } from "./group-captures.fixture";
+import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
@@ -105,6 +106,7 @@ if (role === "tenant_owner") {
   });
 }
 
+registerGroupBulkJourneys("ar", role, open, expectBackendError);
 registerGroupDetailsJourneys("ar", role, open, (page, url) =>
   expectBackendUrlError(page, url, 409),
 );

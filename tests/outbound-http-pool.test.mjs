@@ -474,129 +474,216 @@ test("readBoundedBytes aborts chunked overflow without content-length and enforc
   );
 });
 
-test("Meta parallel reads dispatch concurrently and preserve error isolation", async () => {
-  // 1. billingAccountProof dispatches owner + funding concurrently, fetches currency only after funding succeeds, and isolates owner/currency ProviderErrors.
-  let inFlight = 0;
-  let maxConcurrent = 0;
-  const barrierWaiters = [];
-  const waitForOwnerAndFunding = () =>
-    new Promise((resolve) => {
-      barrierWaiters.push(resolve);
-      if (barrierWaiters.length === 2) {
-        while (barrierWaiters.length > 0) barrierWaiters.shift()();
-      }
-    });
+// A connector-worker guard locks the connection row with FOR UPDATE NOWAIT in its
+// own transaction, so two overlapping beforeRequest calls fail with SQLSTATE 55P03.
+test("Meta control-plane reads never run beforeRequest concurrently", async (t) => {
+  const accountId = "987654321";
+  const businessId = "555555555";
+  const appId = "777";
+  const solutionId = "888";
+  const phoneId = "10001";
+  const responses = {
+    [`/${accountId}?id,owner_business{id}`]: {
+      id: accountId,
+      owner_business: { id: businessId },
+    },
+    [`/${accountId}?primary_funding_id`]: {
+      id: accountId,
+      primary_funding_id: "funding-synthetic-1",
+    },
+    [`/${accountId}?id,currency`]: { id: accountId, currency: "SAR" },
+    [`/${accountId}/phone_numbers?id`]: { data: [{ id: phoneId }] },
+    [`/${accountId}/phone_numbers?id,status,code_verification_status,account_mode,host_platform`]:
+      { data: [{ id: phoneId, status: "CONNECTED" }] },
+    [`/${phoneId}?id,is_on_biz_app,platform_type`]: {
+      id: phoneId,
+      is_on_biz_app: false,
+      platform_type: "CLOUD_API",
+    },
+    [`/${phoneId}?health_status`]: { id: phoneId },
+    [`/${accountId}/subscribed_apps?id,whatsapp_business_api_data`]: {
+      data: [{ whatsapp_business_api_data: { id: appId } }],
+    },
+    [`/${accountId}/subscribed_apps?`]: {
+      data: [{ whatsapp_business_api_data: { id: appId } }],
+    },
+    "/app?id": { id: appId },
+    [`/${businessId}/owned_whatsapp_business_accounts?id`]: {
+      data: [{ id: accountId }],
+    },
+    [`/${solutionId}?name,status,partners`]: {
+      status: "ACTIVE",
+      partners: { data: [{ partner_app: { id: appId }, status: "ACCEPTED" }] },
+    },
+    [`/${solutionId}?name,owner_permissions,partners{partner_permissions,partner_app}`]:
+      {
+        owner_permissions: [],
+        partners: {
+          data: [
+            {
+              partner_app: { id: appId },
+              partner_permissions: ["MANAGE_BILLING"],
+            },
+          ],
+        },
+      },
+  };
+  const templates = {
+    data: [
+      {
+        id: "501",
+        name: "welcome_msg",
+        language: "ar",
+        status: "APPROVED",
+        category: "UTILITY",
+        components: [{ type: "BODY", text: "مرحبا بك" }],
+      },
+    ],
+  };
 
-  const adapter = new MetaGroupsAdapter({
-    accessToken: "synthetic-parallel-proof-token",
-    graphVersion: "v24.0",
-    phoneNumberIdFor: () => "10001",
-    wabaIdFor: () => "987654321",
-    fetchImpl: async (rawUrl) => {
-      const url = new URL(String(rawUrl));
-      const fields = url.searchParams.get("fields");
-      inFlight += 1;
-      maxConcurrent = Math.max(maxConcurrent, inFlight);
-      if (
-        fields === "id,owner_business{id}" ||
-        fields === "primary_funding_id"
-      ) {
-        await waitForOwnerAndFunding();
-      }
-      inFlight -= 1;
-      if (fields === "id,owner_business{id}") {
-        return Response.json(
-          { error: { code: 200, message: "forbidden" } },
-          { status: 403 },
-        );
-      }
-      if (fields === "primary_funding_id") {
-        return Response.json({
+  // Each guard stays open for a full event-loop turn, so any sibling read that
+  // was dispatched without waiting enters beforeRequest while it is still held.
+  const harness = () => {
+    const seen = { active: 0, max: 0, guards: 0, fetches: 0 };
+    const adapter = new MetaGroupsAdapter({
+      accessToken: "synthetic-sequential-guard-token",
+      graphVersion: "v24.0",
+      phoneNumberIdFor: () => phoneId,
+      wabaIdFor: () => accountId,
+      beforeRequest: async () => {
+        seen.guards += 1;
+        seen.active += 1;
+        seen.max = Math.max(seen.max, seen.active);
+        await new Promise((resolve) => setImmediate(resolve));
+        seen.active -= 1;
+      },
+      fetchImpl: async (rawUrl, init) => {
+        seen.fetches += 1;
+        const url = new URL(String(rawUrl));
+        const path = url.pathname.replace(/^\/v\d+\.\d+/u, "");
+        if (init.method === "POST") {
+          return Response.json(
+            { error: { code: 200, message: "forbidden" } },
+            { status: 403 },
+          );
+        }
+        if (path === `/${accountId}/message_templates`)
+          return Response.json(templates);
+        const key = `${path}?${url.searchParams.get("fields") ?? ""}`;
+        assert.ok(Object.hasOwn(responses, key), `unexpected read ${key}`);
+        return Response.json(responses[key]);
+      },
+    });
+    return { adapter, seen };
+  };
+
+  const reads = {
+    subscribeWaba: [3, (adapter) => adapter.subscribeWaba("conn-1")],
+    billingAccountProof: [
+      3,
+      (adapter) => adapter.billingAccountProof(accountId),
+    ],
+    readMetaTransitionInventory: [
+      3,
+      (adapter) => adapter.transitionPreviewInventory(accountId),
+    ],
+    verifySignupOwner: [
+      2,
+      (adapter) => adapter.verifySignupOwner("conn-1", businessId),
+    ],
+    signupPhone: [2, (adapter) => adapter.signupPhone("conn-1")],
+    signupReadiness: [2, (adapter) => adapter.signupReadiness("conn-1", appId)],
+    transitionCloneAccess: [
+      2,
+      (adapter) => adapter.transitionCloneAccess(accountId, appId, "SAR"),
+    ],
+    verifyTemplateAccountAccess: [
+      2,
+      (adapter) => adapter.verifyTemplateAccountAccess(accountId, businessId),
+    ],
+    readPartnerSolutionAuthority: [
+      2,
+      (adapter) => adapter.readPartnerSolutionAuthority(solutionId, appId),
+    ],
+  };
+  for (const [name, [requests, read]] of Object.entries(reads)) {
+    await t.test(name, async () => {
+      const { adapter, seen } = harness();
+      await read(adapter);
+      assert.equal(seen.guards, requests, "every read must run its guard");
+      assert.equal(seen.fetches, requests);
+      assert.equal(seen.max, 1, "beforeRequest must never overlap");
+    });
+  }
+});
+
+test("Meta billing and transition reads keep output parity and error isolation", async () => {
+  const proofWith = (respond, extra = {}) => {
+    const fields = [];
+    const adapter = new MetaGroupsAdapter({
+      accessToken: "synthetic-proof-token",
+      graphVersion: "v24.0",
+      phoneNumberIdFor: () => "10001",
+      wabaIdFor: () => "987654321",
+      fetchImpl: async (rawUrl) => {
+        const field = new URL(String(rawUrl)).searchParams.get("fields");
+        fields.push(field);
+        return respond(field);
+      },
+      ...extra,
+    });
+    return { fields, read: () => adapter.billingAccountProof("987654321") };
+  };
+
+  // Owner and currency ProviderErrors do not discard a good funding reading.
+  const isolated = proofWith((field) =>
+    field === "primary_funding_id"
+      ? Response.json({
           id: "987654321",
           primary_funding_id: "funding-synthetic-1",
-        });
-      }
-      if (fields === "id,currency") {
-        return Response.json(
-          { error: { code: 2, message: "temporary" } },
-          { status: 500 },
-        );
-      }
-      throw new Error(`unexpected fields ${fields}`);
-    },
-  });
-
-  const proof = await adapter.billingAccountProof("987654321");
-  assert.ok(
-    maxConcurrent >= 2,
-    `expected concurrent billingAccountProof GETs, got ${maxConcurrent}`,
+        })
+      : Response.json(
+          { error: { code: 200, message: "forbidden" } },
+          { status: 403 },
+        ),
   );
-  assert.equal(maxConcurrent, 2);
+  const proof = await isolated.read();
+  assert.deepEqual(isolated.fields, [
+    "id,owner_business{id}",
+    "primary_funding_id",
+    "id,currency",
+  ]);
   assert.equal(proof.diagnostic.paymentMethod, "PRESENT");
   assert.equal(proof.funding.status, "PRESENT");
   assert.equal(proof.funding.primaryFundingId, "funding-synthetic-1");
   assert.equal(proof.funding.currency.state, "UNAVAILABLE");
   assert.equal(proof.funding.currency.currency, null);
 
-  // When primary_funding_id fails, optional currency GET must not be dispatched (exact 2 HTTP calls).
-  const failedFundingFields = [];
-  const failingFundingAdapter = new MetaGroupsAdapter({
-    accessToken: "synthetic-parallel-proof-token",
-    graphVersion: "v24.0",
-    phoneNumberIdFor: () => "10001",
-    wabaIdFor: () => "987654321",
-    fetchImpl: async (rawUrl) => {
-      const fields = new URL(String(rawUrl)).searchParams.get("fields");
-      failedFundingFields.push(fields);
-      return Response.json(
-        { error: { code: 4, message: "rate limited" } },
-        { status: 429 },
-      );
-    },
-  });
-  await assert.rejects(() =>
-    failingFundingAdapter.billingAccountProof("987654321"),
+  // A funding failure stops before the optional currency read.
+  const failing = proofWith(() =>
+    Response.json(
+      { error: { code: 4, message: "rate limited" } },
+      { status: 429 },
+    ),
   );
-  assert.deepEqual(failedFundingFields, [
+  await assert.rejects(failing.read);
+  assert.deepEqual(failing.fields, [
     "id,owner_business{id}",
     "primary_funding_id",
   ]);
 
-  // Non-ProviderError from beforeRequest must still propagate out of Promise.all.
-  const guardedAdapter = new MetaGroupsAdapter({
-    accessToken: "synthetic-parallel-proof-token",
-    graphVersion: "v24.0",
-    phoneNumberIdFor: () => "10001",
+  // A guard failure is not a ProviderError and must stop before any request.
+  const guarded = proofWith(() => assert.fail("guard denied"), {
     beforeRequest: async () => {
       throw new Error("GUARD_DENIED");
     },
-    fetchImpl: async () =>
-      assert.fail("must not reach fetch when guard denies"),
   });
-  await assert.rejects(
-    () => guardedAdapter.billingAccountProof("987654321"),
-    /GUARD_DENIED/,
-  );
-
-  // 2. readMetaTransitionInventory dispatches account, phone_numbers, and message_templates concurrently.
-  let invInFlight = 0;
-  let invMaxConcurrent = 0;
-  const invBarrier = [];
-  const waitForInvThree = () =>
-    new Promise((resolve) => {
-      invBarrier.push(resolve);
-      if (invBarrier.length === 3) {
-        while (invBarrier.length > 0) invBarrier.shift()();
-      }
-    });
+  await assert.rejects(guarded.read, /GUARD_DENIED/);
+  assert.deepEqual(guarded.fields, []);
 
   const inventory = await readMetaTransitionInventory(
     "123456",
     async (path) => {
-      invInFlight += 1;
-      invMaxConcurrent = Math.max(invMaxConcurrent, invInFlight);
-      await waitForInvThree();
-      invInFlight -= 1;
       if (path === "/123456") return { id: "123456", currency: "SAR" };
       if (path === "/123456/phone_numbers")
         return { data: [{ id: "101" }, { id: "102" }] };
@@ -617,11 +704,6 @@ test("Meta parallel reads dispatch concurrently and preserve error isolation", a
       throw new Error(`unexpected path ${path}`);
     },
   );
-  assert.ok(
-    invMaxConcurrent >= 2,
-    `expected concurrent transition inventory reads, got ${invMaxConcurrent}`,
-  );
-  assert.equal(invMaxConcurrent, 3);
   assert.equal(inventory.sourceAccountId, "123456");
   assert.equal(inventory.currency, "SAR");
   assert.deepEqual(inventory.phoneIds, ["101", "102"]);
