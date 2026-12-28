@@ -1314,6 +1314,11 @@ jobs:
             candidateSha, candidateTree, buildContext, buildContextSha256: sha256(buildContext), environment,
           });
           NODE
+      - name: Record installer result identity
+        if: ${{ success() }}
+        run: |
+          source scripts/release/image-manifest.sh
+          record_input_identity installer-portal:success "" "" "" build-success
 
   publish:
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}

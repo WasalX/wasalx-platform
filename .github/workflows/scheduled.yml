@@ -713,12 +713,13 @@ jobs:
         with: *download-images-manifest-inputs
       - name: Record alias input identity
         env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
           SOURCE_RUN: ${{ github.event.workflow_run.id }}
           SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           MANIFEST_ARTIFACT: ${{ steps.artifact.outputs.id }}
         run: |
           source scripts/release/image-manifest.sh
-          record_input_identity image-alias "run=${SOURCE_RUN};attempt=${SOURCE_ATTEMPT};artifact=${MANIFEST_ARTIFACT}" "$RUNNER_TEMP/publication/images-manifest.json" "$RUNNER_TEMP/publication/images-manifest-attempt.json" publication-validation
+          INPUT_IDENTITY_SUBJECT_SHA="$SOURCE_SHA" record_input_identity image-alias "run=${SOURCE_RUN};attempt=${SOURCE_ATTEMPT};artifact=${MANIFEST_ARTIFACT}" "$RUNNER_TEMP/publication/images-manifest.json" "$RUNNER_TEMP/publication/images-manifest-attempt.json" publication-validation
       - name: Validate the publishing attempt and full source receipt
         id: publication
         run: python3 scripts/release/advance-main-image-aliases.py --validate-only "$RUNNER_TEMP/publication/images-manifest.json"
@@ -739,6 +740,16 @@ jobs:
       - name: Move only fast-forward aliases
         if: steps.publication.outputs.ready == 'true'
         run: python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"
+      - name: Record alias result identity
+        if: ${{ success() }}
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          MANIFEST_ARTIFACT: ${{ steps.artifact.outputs.id }}
+        run: |
+          source scripts/release/image-manifest.sh
+          INPUT_IDENTITY_SUBJECT_SHA="$SOURCE_SHA" record_input_identity image-alias:success "run=${SOURCE_RUN};attempt=${SOURCE_ATTEMPT};artifact=${MANIFEST_ARTIFACT}" "$RUNNER_TEMP/publication/images-manifest.json" "$RUNNER_TEMP/publication/images-manifest-attempt.json" publication-success
 
   codeql:
     if: >-

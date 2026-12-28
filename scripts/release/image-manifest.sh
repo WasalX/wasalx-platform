@@ -6,24 +6,34 @@ record_input_identity() {
   local operation=${1:?operation is required} artifact=${2:-} manifest=${3:-} receipt=${4:-}
   local step=${5:-$operation}
   local workflow_sha=${GITHUB_WORKFLOW_SHA:-} commit=${GITHUB_SHA:-}
-  local run=${GITHUB_RUN_ID:-} attempt=${GITHUB_RUN_ATTEMPT:-1} job=${GITHUB_JOB:-}
+  local subject_sha=${INPUT_IDENTITY_SUBJECT_SHA-$commit}
+  local run=${GITHUB_RUN_ID:-} attempt=${GITHUB_RUN_ATTEMPT:-} job=${GITHUB_JOB:-}
   [[ "$workflow_sha" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Missing workflow definition SHA for input identity' >&2; return 1; }
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Missing executing checkout SHA for input identity' >&2; return 1; }
+  [[ "$subject_sha" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Missing subject SHA for input identity' >&2; return 1; }
   [[ "$run" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || { echo '::error::Missing workflow run identity' >&2; return 1; }
+  [[ -n "${GITHUB_REF:-}" ]] || { echo '::error::Missing workflow ref for input identity' >&2; return 1; }
   [[ -n "$job" && -n "$operation" ]] || { echo '::error::Missing job or operation for input identity' >&2; return 1; }
-  local manifest_sha= receipt_sha=
-  if [[ -n "$manifest" && -f "$manifest" ]]; then
-    manifest_sha=$(sha256sum "$manifest" | awk '{print $1}') || return
+  local manifest_sha= receipt_sha= digest
+  if [[ -n "$manifest" ]]; then
+    [[ -f "$manifest" && -r "$manifest" ]] || { echo "::error::Manifest is not a readable regular file: $manifest" >&2; return 1; }
+    digest=$(sha256sum -- "$manifest") || { echo "::error::Could not hash manifest: $manifest" >&2; return 1; }
+    manifest_sha=${digest%%[[:space:]]*}
+    [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid manifest SHA-256: $manifest" >&2; return 1; }
   fi
-  if [[ -n "$receipt" && -f "$receipt" ]]; then
-    receipt_sha=$(sha256sum "$receipt" | awk '{print $1}') || return
+  if [[ -n "$receipt" ]]; then
+    [[ -f "$receipt" && -r "$receipt" ]] || { echo "::error::Receipt is not a readable regular file: $receipt" >&2; return 1; }
+    digest=$(sha256sum -- "$receipt") || { echo "::error::Could not hash receipt: $receipt" >&2; return 1; }
+    receipt_sha=${digest%%[[:space:]]*}
+    [[ "$receipt_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid receipt SHA-256: $receipt" >&2; return 1; }
   fi
   local identity
   identity=$(jq -cn --arg operation "$operation" --arg workflowSha "$workflow_sha" --arg commit "$commit" \
-    --arg ref "${GITHUB_REF:-}" --arg job "$job" --arg step "$step" --arg artifact "$artifact" \
+    --arg job "$job" --arg step "$step" --arg artifact "$artifact" \
     --arg manifest "$manifest" --arg manifestSha256 "$manifest_sha" --arg receipt "$receipt" --arg receiptSha256 "$receipt_sha" \
     --argjson run "$run" --argjson attempt "$attempt" \
-    '{operation:$operation,workflowSha:$workflowSha,commit:$commit,subjectSha:$commit,ref:$ref,job:$job,step:$step,run:$run,attempt:$attempt,artifact:($artifact | if length == 0 then null else . end),manifest:($manifest | if length == 0 then null else . end),manifestSha256:($manifestSha256 | if length == 0 then null else . end),receipt:($receipt | if length == 0 then null else . end),receiptSha256:($receiptSha256 | if length == 0 then null else . end)}') || return
+    --arg subjectSha "$subject_sha" --arg ref "$GITHUB_REF" \
+    '{operation:$operation,workflowSha:$workflowSha,commit:$commit,subjectSha:$subjectSha,ref:$ref,job:$job,step:$step,run:$run,attempt:$attempt,artifact:($artifact | if length == 0 then null else . end),manifest:($manifest | if length == 0 then null else . end),manifestSha256:($manifestSha256 | if length == 0 then null else . end),receipt:($receipt | if length == 0 then null else . end),receiptSha256:($receiptSha256 | if length == 0 then null else . end)}') || return
   printf '%s\n' "$identity"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf 'Input identity `%s`\n\n```json\n%s\n```\n' "$operation" "$identity" >> "$GITHUB_STEP_SUMMARY"
