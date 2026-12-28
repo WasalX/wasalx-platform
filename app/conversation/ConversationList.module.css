@@ -143,10 +143,18 @@
 .rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--wx-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* The space belongs to the row, so a row measures the same whichever rows are in the page. */
+.rows > li + li {
+  padding-block-start: var(--wx-space-1);
+}
+
+.rows > li {
+  contain: layout style;
 }
 
 .row {

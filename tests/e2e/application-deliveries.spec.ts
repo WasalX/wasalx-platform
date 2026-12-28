@@ -1,6 +1,7 @@
 import { waitForTenantView } from "./tenant-view-ready";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerInboxDayJourney } from "./inbox-day.fixture";
+import { registerInboxReadOnlyNoteJourneys } from "./inbox-read-only-note.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import {
@@ -431,4 +432,5 @@ installApplicationHooks();
 registerSliceOneJourneys("en", role, open, expectPathFailure);
 registerSliceOneInboxJourneys("en", role, open, expectPathFailure);
 registerInboxDayJourney("en", role, open);
+registerInboxReadOnlyNoteJourneys("en", role, open);
 registerSliceOneAdminAndAccessJourneys("en", role, open, expectPathFailure);

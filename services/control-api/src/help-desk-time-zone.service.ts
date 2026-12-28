@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import { recordStructuredLog } from "@wasalx/observability";
 import { createHmac } from "node:crypto";
+import { clampConcurrency, runBounded } from "./bounded-concurrency.js";
 import { DatabaseService } from "./database.service.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
 
@@ -30,6 +31,12 @@ export class HelpDeskTimeZoneService
 {
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
+  // Each tenant holds one pooled connection while its help desk answers.
+  private readonly concurrency = clampConcurrency(
+    process.env.HELP_DESK_TIME_ZONE_SYNC_CONCURRENCY,
+    2,
+    4,
+  );
 
   constructor(
     private readonly database: DatabaseService,
@@ -59,8 +66,12 @@ export class HelpDeskTimeZoneService
           this.failed("discovery");
           return [];
         });
-      for (const tenantId of tenants)
-        await this.syncTenant(tenantId).catch(() => this.failed("tenant"));
+      await runBounded(
+        tenants,
+        this.concurrency,
+        (tenantId) => this.syncTenant(tenantId),
+        { key: (tenantId) => tenantId, onError: () => this.failed("tenant") },
+      );
     } finally {
       this.running = false;
     }

@@ -2,6 +2,14 @@ import { expect, type Page } from "@playwright/test";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
 
+/** Loads the Bots page from the server and shows its Conversations tab. */
+export async function openBotConversations(page: Page, locale: "en" | "ar") {
+  const messages = locale === "ar" ? arabicAutomationMessages : englishAutomationMessages;
+  await page.goto("/app?view=automation");
+  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await page.getByRole("tab", { name: messages["bot.tabs.conversations"], exact: true }).click();
+}
+
 export async function handoffRetryJourney(page: Page, locale: "en" | "ar", role: string) {
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicAutomationMessages : englishAutomationMessages;
   const rows = ["FAILED_RETRYABLE", "RUNNING", "QUEUED", "SUCCEEDED", "FAILED_TERMINAL"].map((state, index) => ({
@@ -25,12 +33,7 @@ export async function handoffRetryJourney(page: Page, locale: "en" | "ar", role:
     rows[0].handoff_state = "QUEUED"; rows[0].fencing_token = 5; rows[0].handoff_safe_error = null;
     await route.fulfill({ json: { conversationId: rows[0].id, state: "HANDOFF_PENDING", fencingToken: 5, command: "RETRY_HANDOFF" } });
   });
-  const open = async () => {
-    await page.goto("/app?view=automation");
-    await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-    await page.getByRole("tab", { name: messages["bot.tabs.conversations"], exact: true }).click();
-  };
-  await open();
+  await openBotConversations(page, locale);
   const conversation = page.locator(".bot-conversation-list article").filter({ hasText: "#10430" });
   const retry = conversation.getByRole("button", { name: messages["bot.conversations.retryHandoff"], exact: true });
   await expect(conversation).toBeVisible();
@@ -45,7 +48,7 @@ export async function handoffRetryJourney(page: Page, locale: "en" | "ar", role:
   await expect.poll(() => writes).toBe(1);
   release();
   await expect(retry).toHaveCount(0);
-  await open();
+  await openBotConversations(page, locale);
   await expect(retry).toHaveCount(0);
   expect(writes).toBe(1);
 }
