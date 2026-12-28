@@ -161,7 +161,7 @@ export async function checkTenantLanes(locale) {
   );
   assert.equal(
     new Set(adminCaptures).size,
-    96,
+    104,
     `Missing ${locale} administrator captures`,
   );
   for (const theme of ["light", "dark"]) {

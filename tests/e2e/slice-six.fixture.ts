@@ -20,6 +20,9 @@ import {
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
+import { mailboxJourneyTitle } from "./journey-captures.mjs";
+import { verifyMailboxLifecycle } from "./mailbox-lifecycle.fixture";
+import { captureInBothThemes } from "./theme-capture";
 import { isWithinBusinessHours } from "../../packages/core/src/business-hours";
 
 const profilePath = "/api/settings";
@@ -921,9 +924,11 @@ export function registerSliceSixJourneys(
   }
 
   if (role === "tenant_owner") {
-    test("mailbox editing validates address and port and reconciles a stale draft before retry", async ({
-      page,
-    }) => {
+    test(mailboxJourneyTitle, async ({ page }, testInfo) => {
+      const viewport = testInfo.project.name;
+      // One case holds both journeys, so the owner shards list no new case (#527).
+      await test.step("An address goes from an empty list to a working, paged one", () =>
+        verifyMailboxLifecycle(page, viewport, locale, expectFailure));
       const fixture = adminFixture();
       const mailbox = fixture.mailboxes[0]!;
       const writes: { version: string; operationId: string }[] = [];
@@ -979,6 +984,13 @@ export function registerSliceSixJourneys(
         ),
       ).toBe(true);
       expect(writes).toEqual([]);
+      await captureInBothThemes(page, {
+        name: "mailbox-invalid-address",
+        viewport,
+        locale,
+        subject: address,
+        shown: [address],
+      });
       await address.fill(mailbox.config.email);
       await port.fill("65536");
       await save.click();
@@ -988,6 +1000,13 @@ export function registerSliceSixJourneys(
         ),
       ).toBe(true);
       expect(writes).toEqual([]);
+      await captureInBothThemes(page, {
+        name: "mailbox-invalid-port",
+        viewport,
+        locale,
+        subject: port,
+        shown: [port],
+      });
       await port.fill(String(mailbox.config.inbound.port));
 
       const originalVersion = mailbox.version;
@@ -1017,6 +1036,10 @@ export function registerSliceSixJourneys(
       await expect(
         region.getByText(t("mailboxes.cancelled"), { exact: true }),
       ).toBeVisible();
+      // The help desk recorded the cancellation, so the stale save cannot apply later.
+      expect(fixture.receipts.get(writes[0]!.operationId)).toEqual({
+        state: "CANCELLED",
+      });
       page.once("dialog", (confirmation) => void confirmation.accept());
       // The way back stands beside the page title, outside the section.
       await page

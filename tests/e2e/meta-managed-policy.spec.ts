@@ -90,6 +90,17 @@ test('approved managed terms record intent without a funding or send-ready claim
   await expect(rateRegion).not.toHaveCSS('outline-style','none');
   await expect.poll(async()=>rateRegion.evaluate(element=>Number.parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThan(0);
   const beforeScroll=await rateRegion.evaluate(element=>({left:element.scrollLeft,width:element.clientWidth,total:element.scrollWidth}));
+  if(testInfo.project.name==='mobile-390'){
+   expect(beforeScroll.total-beforeScroll.width,'payment policy rate table stacks without sideways scroll at 390 px').toBeLessThanOrEqual(1);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth),'page must not scroll sideways at 390 px').toBeLessThanOrEqual(1);
+   expect(await rateRegion.locator('tbody tr').first().evaluate(row=>getComputedStyle(row).display),'rate table rows stack as grid cards at 390 px').toBe('grid');
+   const ratePrice=rateRegion.getByText('0.005123 KWD',{exact:true});
+   await ratePrice.scrollIntoViewIfNeeded();
+   await expect(ratePrice,'rate unit price is wholly on screen at 390 px').toBeInViewport({ratio:1});
+   const [regionBox,priceBox]=await Promise.all([readyBoundingBox(rateRegion),readyBoundingBox(ratePrice)]);
+   expect(priceBox!.x).toBeGreaterThanOrEqual(regionBox!.x-1);
+   expect(priceBox!.x+priceBox!.width).toBeLessThanOrEqual(regionBox!.x+regionBox!.width+1);
+  }
   if(beforeScroll.total>beforeScroll.width+1){
    await expect(rateRegion).toBeFocused();
    await page.keyboard.press(locale==='ar'?'ArrowLeft':'ArrowRight');

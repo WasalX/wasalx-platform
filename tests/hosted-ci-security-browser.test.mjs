@@ -28,6 +28,8 @@ import {
 import {
   operatorAssertionMessage,
   operatorCaseProgress,
+  operatorFailureSummary,
+  operatorPageUnresponsive,
 } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
@@ -612,6 +614,62 @@ test("Hosted operator diagnostics retain only allowed step labels and bounded ob
       },
     ).terminalStep,
     inFlight.title,
+  );
+});
+
+test("Hosted operator failure line names each registered case, its status and its step", async () => {
+  const registered = new Map([["meta-cost-operator.spec.ts/mobile-390", 5]]);
+  const key = "meta-cost-operator.spec.ts/mobile-390";
+  const progress = operatorCaseProgress(
+    {},
+    {
+      steps: [
+        { title: "Navigate to platform tenants", duration: 9 },
+        { title: "Open the workspace", duration: -1 },
+      ],
+    },
+  );
+  assert.equal(
+    operatorFailureSummary(
+      [
+        { key, line: 101, status: "passed" },
+        {
+          key,
+          line: 223,
+          status: "timedOut",
+          ...progress,
+          pageUnresponsive: true,
+        },
+        {
+          key,
+          line: 316,
+          status: "failed",
+          lastCompletedStep: "Open the workspace",
+        },
+        { key: "PRIVATE_FILE", line: "PRIVATE_LINE", status: "PRIVATE_STATUS" },
+      ],
+      registered,
+    ),
+    'meta-cost-operator.spec.ts/mobile-390:223 timedOut in "Open the workspace" (page unresponsive); ' +
+      'meta-cost-operator.spec.ts/mobile-390:316 failed after "Open the workspace"; ' +
+      "unregistered case:? unreported",
+  );
+  assert.equal(
+    operatorFailureSummary([{ key, line: 101, status: "passed" }], registered),
+    "",
+  );
+  const screenshot = { name: "screenshot", contentType: "image/png" };
+  for (const [result, expected] of [
+    [{ status: "timedOut", attachments: [{ name: "trace" }] }, true],
+    [{ status: "timedOut", attachments: [screenshot] }, false],
+    [{ status: "failed", attachments: [] }, false],
+    [undefined, false],
+  ])
+    assert.equal(operatorPageUnresponsive(result), expected);
+  // The runner adds the line to its final error, which is the last thing the job log shows.
+  assert.match(
+    await read("tests/hosted-platform-operator.mjs"),
+    /failedCases = operatorFailureSummary\(outcomes, expected\);[\s\S]*console\.error\([^;]*failedCases/u,
   );
 });
 
