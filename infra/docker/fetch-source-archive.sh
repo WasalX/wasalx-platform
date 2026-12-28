@@ -14,10 +14,21 @@ url="https://codeload.github.com/$repository/tar.gz/$revision"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-if ! curl --disable --fail --silent --show-error --proto '=https' --retry 0 --max-time 120 \
-  --write-out 'Source archive download: %{time_total}s (HTTP %{http_code})\n' \
-  --output "$scratch/source.tar.gz" "$url"; then
-  printf 'Source archive download failed for %s (revision %s, 120s deadline)\n' "$url" "$revision" >&2
+downloaded=false
+for attempt in 1 2; do
+  if curl --disable --fail --silent --show-error --proto '=https' --retry 0 --max-time 120 \
+    --write-out "Source archive download attempt $attempt: %{time_total}s (HTTP %{http_code})\n" \
+    --output "$scratch/source.tar.gz" "$url"; then
+    downloaded=true
+    break
+  fi
+  if [ "$attempt" -lt 2 ]; then
+    printf 'Source archive download attempt %s/2 failed; retrying once\n' "$attempt" >&2
+    sleep 2
+  fi
+done
+if [ "$downloaded" != true ]; then
+  printf 'Source archive download failed for %s (revision %s, 2x120s deadline)\n' "$url" "$revision" >&2
   exit 1
 fi
 
