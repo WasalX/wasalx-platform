@@ -274,5 +274,7 @@
   {"file": "0273_privacy_target_lookup_index.sql", "sha256": "55ef02cc9d858315696129ac233a6a86d38105926069b346e63f317db0be0248", "destructive": false},
   {"file": "0274_webhook_admission_batches.sql", "sha256": "ebfe173b5b4f5594c1cc41a85903caadaa07a1b5debfba9196197e8fa6ae6285", "destructive": false},
   {"file": "0275_db_follow_up_queries.sql", "sha256": "b7dda9304f2ebbf64955b02c18bd603b01db9dfb42d4bbd4f1abd39f5f427e20", "destructive": false},
-  {"file": "0276_connection_operations_retention_index.sql", "sha256": "b9cba114c0b7857c1226b6c5a64b0839df63c9523cbfa9da383038d5ffcd978f", "destructive": false}
+  {"file": "0276_connection_operations_retention_index.sql", "sha256": "b9cba114c0b7857c1226b6c5a64b0839df63c9523cbfa9da383038d5ffcd978f", "destructive": false},
+  {"file": "0277_audit_target_lookup_key_function.sql", "sha256": "77655d2dc6d69cc5cf2bbda7e89b144da15c3281d9fa712b3dddd1995bf27d2d", "destructive": false},
+  {"file": "0278_audit_target_key_lookup_index.sql", "sha256": "8f2884e3901203501f0c604e6b9237c5672c44f0b86e2556592410e84b7009f2", "destructive": false}
 ]

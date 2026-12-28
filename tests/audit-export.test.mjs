@@ -271,7 +271,7 @@ test("audit queries reject repeated timestamps and cursor IDs before accessing s
     status: 400,
     message: "Audit to timestamp is invalid",
   });
-  for (const invalid of [[], "", "a\u0000b", "a".repeat(2049)]) {
+  for (const invalid of [[], "", "a\u0000b", "a".repeat(4097)]) {
     const error = { status: 400, message: "Audit target ID is invalid" };
     await assert.rejects(controller.list(request, undefined, undefined, undefined, invalid), error);
     await assert.rejects(controller.export(request, {}, undefined, undefined, undefined, invalid), error);

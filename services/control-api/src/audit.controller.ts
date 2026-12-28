@@ -71,8 +71,17 @@ function auditPageSql(where: string, limit: string, namedRoots?: string) {
      ORDER BY page.created_at DESC,page.id DESC`;
 }
 
-const AUDIT_TARGET_FILTER = `AND app.audit_target_hash(a.target_id) = app.audit_target_hash($5)
-  AND app.audit_target_key(a.target_id) COLLATE "C" = app.audit_target_key($5)`;
+const AUDIT_TARGET_LOOKUP_MAX_BYTES = 2048;
+const AUDIT_TARGET_ID_MAX_LENGTH = 4096;
+
+function auditTargetFilter(targetId: string, parameter = "$5") {
+  if (Buffer.byteLength(targetId, "utf8") <= AUDIT_TARGET_LOOKUP_MAX_BYTES) {
+    return `AND app.audit_target_lookup_key(a.target_id) COLLATE "C" = app.audit_target_lookup_key(${parameter})
+      AND octet_length(app.audit_target_lookup_key(a.target_id)) <= ${AUDIT_TARGET_LOOKUP_MAX_BYTES}`;
+  }
+  return `AND app.audit_target_hash(a.target_id) = app.audit_target_hash(${parameter})
+    AND app.audit_target_lookup_key(a.target_id) COLLATE "C" = app.audit_target_lookup_key(${parameter})`;
+}
 
 // The cursor's own row keeps the microseconds that its JSON timestamp loses. Without them, the
 // next page would skip events recorded in the same millisecond. Row-level security keeps COALESCE out
@@ -176,7 +185,7 @@ export class AuditController {
            AND COALESCE(a.new_value->>'exportObjects','0')='0'
            AND COALESCE(a.new_value->>'unmatchedDiagnostics','0')='0'
          ))
-         ${targetId === undefined ? "" : AUDIT_TARGET_FILTER}
+         ${targetId === undefined ? "" : auditTargetFilter(targetId)}
          ${range} ${conditions}`,
         "100",
         namedRoots,
@@ -248,7 +257,7 @@ export class AuditController {
           await client.query<AuditRow>(
             auditPageSql(
               `a.tenant_id=$1 AND a.created_at>=$2 AND a.created_at<$3
-             ${targetId === undefined ? "" : AUDIT_TARGET_FILTER}
+             ${targetId === undefined ? "" : auditTargetFilter(targetId)}
              ${conditions}`,
               "$4",
               namedRoots,
@@ -436,7 +445,7 @@ function auditTargetId(value: unknown) {
   if (
     typeof value !== "string" ||
     !value ||
-    value.length > 2048 ||
+    value.length > AUDIT_TARGET_ID_MAX_LENGTH ||
     hasControlCharacters(value)
   ) {
     throw new BadRequestException("Audit target ID is invalid");

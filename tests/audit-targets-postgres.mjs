@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 import { CasesController } from "../services/control-api/dist/cases.controller.js";
 import { DeliveriesController } from "../services/control-api/dist/deliveries.controller.js";
@@ -351,6 +352,16 @@ export async function verifyAuditTargetLookup(f, database) {
   const otherTenantId = randomUUID();
   const legacyId = "dEadBeEF-deAD-4Ead-bEef-0aBCDEF12345";
   const opaqueId = "Ticket:AbC-123";
+  const oversizedAsciiId = randomBytes(2_400)
+    .toString("base64")
+    .slice(0, 3_200);
+  const oversizedCjkId = Array.from({ length: 2_048 }, (_, index) =>
+    String.fromCodePoint(0x4e00 + ((index * 7_919) % 20_992)),
+  ).join("");
+  const filteredTargetId = "Ticket:Filtered-123";
+  const filteredActorId = f.actorId;
+  assert.equal(Buffer.byteLength(oversizedAsciiId, "utf8"), 3_200);
+  assert.equal(Buffer.byteLength(oversizedCjkId, "utf8"), 6_144);
   const insert = `INSERT INTO audit_events
     (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,created_at)
     VALUES ($1,'SYSTEM','fixture',$2,'fixture',$3,$2,$4)`;
@@ -359,6 +370,44 @@ export async function verifyAuditTargetLookup(f, database) {
   await f.admin.query(
     "INSERT INTO tenants (id,name,slug,state) VALUES ($1,'Audit fixture',$2,'ACTIVE')",
     [otherTenantId, `audit-${otherTenantId}`],
+  );
+  // Rebuild 0278 against oversized historical rows. This is the upgrade path
+  // that must remain safe after an installation has accepted opaque IDs.
+  await f.admin.query(
+    "DROP INDEX CONCURRENTLY IF EXISTS audit_events_tenant_target_key_time_idx",
+  );
+  await f.admin.query(insert, [
+    f.tenantId,
+    "oversized-ascii-own",
+    oversizedAsciiId,
+    revision,
+  ]);
+  await f.admin.query(insert, [
+    otherTenantId,
+    "oversized-ascii-foreign",
+    oversizedAsciiId,
+    revision,
+  ]);
+  await f.admin.query(insert, [
+    f.tenantId,
+    "oversized-cjk-own",
+    oversizedCjkId,
+    revision,
+  ]);
+  await f.admin.query(insert, [
+    otherTenantId,
+    "oversized-cjk-foreign",
+    oversizedCjkId,
+    revision,
+  ]);
+  await f.admin.query(
+    await readFile(
+      new URL(
+        "../services/control-api/migrations/0278_audit_target_key_lookup_index.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
   );
   await withLegacyAuditTargets(f, async () => {
     await f.admin.query(insert, [f.tenantId, "legacy-own", legacyId, from]);
@@ -374,6 +423,12 @@ export async function verifyAuditTargetLookup(f, database) {
   });
   await f.tx(f.app, f.tenantId, async (client) => {
     await client.query(insert, [f.tenantId, "opaque-own", opaqueId, revision]);
+    await client.query(
+      `INSERT INTO audit_events
+        (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,created_at)
+       VALUES ($1,'USER',$2,'opaque-filtered','fixture',$3,$4,$5)`,
+      [f.tenantId, filteredActorId, filteredTargetId, randomUUID(), revision],
+    );
     await client.query(
       `INSERT INTO audit_events
       (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,created_at)
@@ -411,18 +466,92 @@ export async function verifyAuditTargetLookup(f, database) {
     assert.ok(csv.includes(`"${legacyId}"`));
     assert.doesNotMatch(csv, /legacy-foreign|unrelated/u);
   }
+  for (const target of [oversizedAsciiId, oversizedCjkId]) {
+    const found = await audit.list(
+      f.request,
+      undefined,
+      undefined,
+      "include",
+      target,
+    );
+    assert.deepEqual(
+      found.map(({ target_id }) => target_id),
+      [target],
+      "long target lookup remains tenant-scoped and exact",
+    );
+  }
   const indexedAudit = new AuditController({
     rows: (tenantId, sql, values) =>
       f.tx(f.app, tenantId, async (client) => {
         await client.query("SET LOCAL enable_seqscan=off");
-        const plan = await client.query(`EXPLAIN (FORMAT JSON) ${sql}`, values);
-        const planJson = JSON.stringify(plan.rows);
-        assert.match(planJson, /audit_events_tenant_target_time_idx/u);
-        assert.match(planJson, /"Index Cond":"[^"]*audit_target_hash\(/u);
+        const plan = await client.query(
+          `EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`,
+          values,
+        );
+        const root = plan.rows[0]["QUERY PLAN"][0].Plan;
+        const nodes = [];
+        const visit = (node) => {
+          nodes.push(node);
+          for (const child of node.Plans ?? []) visit(child);
+        };
+        visit(root);
+        const bounded = Buffer.byteLength(values[4], "utf8") <= 2_048;
+        const indexName = bounded
+          ? "audit_events_tenant_target_key_time_idx"
+          : "audit_events_tenant_target_time_idx";
+        const index = nodes.find((node) => node["Index Name"] === indexName);
+        assert.ok(
+          index,
+          `target lookup index missing from plan: ${JSON.stringify(root)}`,
+        );
+        assert.equal(index["Node Type"], "Index Scan");
+        assert.match(
+          index["Index Cond"],
+          bounded ? /audit_target_lookup_key\(/u : /audit_target_hash\(/u,
+        );
+        assert.equal(index["Actual Rows"], values.length > 5 ? 0 : 1);
+        assert.equal(index["Plan Rows"], 1);
+        assert.equal(
+          nodes.some(
+            (node) =>
+              node["Relation Name"] === "audit_events" &&
+              ["Seq Scan", "Bitmap Heap Scan", "Bitmap Index Scan"].includes(
+                node["Node Type"],
+              ),
+          ),
+          false,
+        );
         return (await client.query(sql, values)).rows;
       }),
   });
   await indexedAudit.list(f.request, undefined, undefined, "include", legacyId);
+  await indexedAudit.list(
+    f.request,
+    undefined,
+    undefined,
+    "include",
+    filteredTargetId,
+    {
+      from,
+      to,
+      area: "workspace",
+      actor: filteredActorId,
+    },
+  );
+  await indexedAudit.list(
+    f.request,
+    undefined,
+    undefined,
+    "include",
+    oversizedAsciiId,
+  );
+  await indexedAudit.list(
+    f.request,
+    undefined,
+    undefined,
+    "include",
+    oversizedCjkId,
+  );
 
   const exact = await indexedAudit.list(
     f.request,
