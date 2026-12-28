@@ -173,12 +173,14 @@ async function verifyServiceAuthSecurity(adminUrl) {
   };
   const requestHash = createHash("sha256").update(requestBody).digest("hex");
   const scope = "zammad:security-fixture";
-  const scoped = async (client, scopeId, operation) => {
+  const scoped = async (client, scopeId, operation, { onBegin, beforeCommit } = {}) => {
     await client.query("BEGIN");
     try {
       await client.query("SELECT set_config('app.tenant_id',$1,true)", [scopeId]);
       await client.query("SET LOCAL ROLE wasalx_app");
+      await onBegin?.(client);
       const result = await operation(client);
+      await beforeCommit?.(client);
       await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -186,12 +188,31 @@ async function verifyServiceAuthSecurity(adminUrl) {
       throw error;
     }
   };
-  const databaseFor = (readClient, transactionClient) => ({
+  const databaseFor = (readClient, transactionClient, hooks = {}) => ({
     rows: async (scopeId, sql, values) => scoped(readClient, scopeId, async (client) => (await client.query(sql, values)).rows),
-    withTenant: async (scopeId, operation) => scoped(transactionClient, scopeId, operation),
+    withTenant: async (scopeId, operation) => scoped(transactionClient, scopeId, operation, hooks),
   });
-  const authA = new ServiceAuthService(databaseFor(readA, txA), { resolveSigningSecret: async () => secret });
-  const authB = new ServiceAuthService(databaseFor(txB, txB), { resolveSigningSecret: async () => secret });
+  let holdConcurrent = false;
+  let firstReadyResolve;
+  let releaseFirstResolve;
+  let secondStartedResolve;
+  let secondPid;
+  const firstReady = new Promise(resolve => { firstReadyResolve = resolve; });
+  const releaseFirst = new Promise(resolve => { releaseFirstResolve = resolve; });
+  const secondStarted = new Promise(resolve => { secondStartedResolve = resolve; });
+  const authA = new ServiceAuthService(databaseFor(readA, txA, {
+    beforeCommit: async client => {
+      if (!holdConcurrent) return;
+      firstReadyResolve((await client.query("SELECT pg_backend_pid() AS pid")).rows[0].pid);
+      await releaseFirst;
+    },
+  }), { resolveSigningSecret: async () => secret });
+  const authB = new ServiceAuthService(databaseFor(txB, txB, {
+    onBegin: async client => {
+      secondPid = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      secondStartedResolve();
+    },
+  }), { resolveSigningSecret: async () => secret });
   const token = async (jti, overrides = {}) => new SignJWT({
     tenant_id: tenantId,
     instance_id: instanceId,
@@ -227,10 +248,16 @@ async function verifyServiceAuthSecurity(adminUrl) {
     await assert.rejects(() => authA.verify(replayToken, scope, request), /Invalid service token/u, "token replay is rejected");
 
     const concurrentToken = `Bearer ${await token(randomUUID())}`;
-    const concurrent = await Promise.allSettled([
-      authA.verify(concurrentToken, scope, request),
-      authB.verify(concurrentToken, scope, request),
-    ]);
+    holdConcurrent = true;
+    const first = authA.verify(concurrentToken, scope, request);
+    await firstReady;
+    const second = authB.verify(concurrentToken, scope, request);
+    await secondStarted;
+    await pollFor(async () => (await admin.query("SELECT cardinality(pg_blocking_pids($1))>0 AS blocked", [secondPid])).rows[0].blocked,
+      "Concurrent service-auth replay did not wait on the JTI uniqueness lock", 1_000, 10);
+    releaseFirstResolve();
+    const concurrent = await Promise.allSettled([first, second]);
+    holdConcurrent = false;
     assert.equal(concurrent.filter((result) => result.status === "fulfilled").length, 1, "two simultaneous uses admit exactly one token");
     assert.equal(concurrent.filter((result) => result.status === "rejected").length, 1, "two simultaneous uses reject the replay");
 
