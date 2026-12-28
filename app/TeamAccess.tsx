@@ -2,8 +2,10 @@
 import "./TeamAccess.css";
 import {
   lazy,
+  memo,
   Suspense,
   useCallback,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -49,6 +51,14 @@ import {
 } from "./people/types";
 import type { Execute } from "./teams/access";
 import styles from "./people/People.module.css";
+import {
+  createAbortableRequestFence,
+  spacerCellStyle,
+  spacerRowStyle,
+  useDebouncedValue,
+  useTableWindow,
+  type TableWindowResult,
+} from "./table-window";
 import {
   apiError,
   RelativeTime,
@@ -240,18 +250,21 @@ export function TeamAccess({
   const [busy, setBusy] = useState<"resend" | "revoke" | null>(null);
   const actionKeys = useRef(new Map<string, string>());
   const loadFence = useRef(createLatestRequestFence());
+  const loadAbortFence = useRef(createAbortableRequestFence());
   const load = useCallback(
     async (background = false, signal?: AbortSignal) => {
       const request = loadFence.current.begin();
+      const owned = signal ? null : loadAbortFence.current.begin();
+      const activeSignal = signal ?? owned?.signal;
       const isCurrent = () =>
-        !signal?.aborted && loadFence.current.isCurrent(request);
+        !activeSignal?.aborted && loadFence.current.isCurrent(request);
       const observationRequest = beginNativeObservationRead();
       if (!background) setLoading(true);
       setError(null);
       try {
         const response = await fetch("/api/team", {
           cache: "no-store",
-          signal,
+          signal: activeSignal,
         });
         if (!response.ok) throw operatorLocalFailure(await apiError(response));
         const next = (await response.json()) as TeamData;
@@ -275,6 +288,7 @@ export function TeamAccess({
   useEffect(() => {
     if (!showsPeople) return;
     const fence = loadFence.current;
+    const abortFence = loadAbortFence.current;
     const controller = new AbortController();
     const timer = window.setTimeout(
       () => void load(false, controller.signal),
@@ -284,6 +298,7 @@ export function TeamAccess({
       controller.abort();
       window.clearTimeout(timer);
       fence.invalidate();
+      abortFence.invalidate();
     };
   }, [load, showsPeople]);
   useVisibleRefresh(
@@ -310,11 +325,6 @@ export function TeamAccess({
     return next;
   };
   const completeAction = (action: string) => actionKeys.current.delete(action);
-  const openInvitation = (invitation: TeamInvitation) => {
-    setInvitationError(null);
-    setNotice(null);
-    setInvitationId(invitation.id);
-  };
   const mutateInvitation = async (
     invitation: TeamInvitation,
     action: "resend" | "revoke",
@@ -384,16 +394,27 @@ export function TeamAccess({
       ),
     [nativeAccountRead.unavailable, observationFor],
   );
-  const accountStates = (data?.members ?? [])
-    .filter((member) => member.state === "ACTIVE")
-    .map(accountState);
-  const accountAttention = accountStates.filter(
-    (state) => state !== "VERIFIED",
-  ).length;
-  const accountDanger = accountStates.some(
-    (state) => state === "DRIFT" || state === "UNAVAILABLE",
+  const accountStates = useMemo(
+    () =>
+      (data?.members ?? [])
+        .filter((member) => member.state === "ACTIVE")
+        .map(accountState),
+    [accountState, data],
   );
-  const searchNeedle = memberQuery.trim().toLocaleLowerCase(locale);
+  const accountAttention = useMemo(
+    () => accountStates.filter((state) => state !== "VERIFIED").length,
+    [accountStates],
+  );
+  const accountDanger = useMemo(
+    () =>
+      accountStates.some(
+        (state) => state === "DRIFT" || state === "UNAVAILABLE",
+      ),
+    [accountStates],
+  );
+  const debouncedMemberQuery = useDebouncedValue(memberQuery, 120);
+  const deferredMemberQuery = useDeferredValue(debouncedMemberQuery);
+  const searchNeedle = deferredMemberQuery.trim().toLocaleLowerCase(locale);
   const matches = useCallback(
     (name: string | null, email: string, personRole: TeamMember["role"]) =>
       !searchNeedle ||
@@ -415,16 +436,66 @@ export function TeamAccess({
   const canInvite = data
     ? data.capabilities.can_invite
     : role === "tenant_owner" || role === "tenant_admin";
-  const allInvitations = data?.capabilities.can_invite ? data.invitations : [];
-  const invitations = allInvitations.filter((invitation) =>
-    matches(invitation.display_name, invitation.email, invitation.role),
+  const allInvitations = useMemo(
+    () => (data?.capabilities.can_invite ? data.invitations : []),
+    [data],
   );
-  const waiting = invitations.filter((invitation) => !isFinished(invitation));
-  const past = invitations.filter(isFinished);
-  const shown = members.length + waiting.length;
+  const invitations = useMemo(
+    () =>
+      allInvitations.filter((invitation) =>
+        matches(invitation.display_name, invitation.email, invitation.role),
+      ),
+    [allInvitations, matches],
+  );
+  const waiting = useMemo(
+    () => invitations.filter((invitation) => !isFinished(invitation)),
+    [invitations],
+  );
+  const past = useMemo(() => invitations.filter(isFinished), [invitations]);
+  const peopleEntries = useMemo(
+    () => [
+      ...members.map((member) => ({ kind: "member" as const, member })),
+      ...waiting.map((invitation) => ({
+        kind: "invitation" as const,
+        invitation,
+      })),
+    ],
+    [members, waiting],
+  );
+  const peopleWindow = useTableWindow<HTMLTableElement>({
+    count: peopleEntries.length,
+    rowHeight: 64,
+    mobileRowHeight: 132,
+    overscan: 8,
+    threshold: 50,
+  });
+  const pastWindow = useTableWindow<HTMLTableElement>({
+    count: past.length,
+    rowHeight: 64,
+    mobileRowHeight: 132,
+    overscan: 8,
+    threshold: 50,
+  });
+  const visiblePeopleEntries = peopleWindow.virtualized
+    ? peopleEntries.slice(peopleWindow.startIndex, peopleWindow.endIndex)
+    : peopleEntries;
+  const visiblePast = pastWindow.virtualized
+    ? past.slice(pastWindow.startIndex, pastWindow.endIndex)
+    : past;
+  const shown = peopleEntries.length;
   const total =
     (data?.members.length ?? 0) +
     allInvitations.filter((invitation) => !isFinished(invitation)).length;
+  const handleEditMember = useCallback((member: TeamMember) => {
+    setNotice(null);
+    setAddingTeam(false);
+    setEditing(member);
+  }, []);
+  const handleOpenInvitation = useCallback((invitation: TeamInvitation) => {
+    setInvitationError(null);
+    setNotice(null);
+    setInvitationId(invitation.id);
+  }, []);
   // Administrators never change an owner; the server enforces the same rule.
   const ownerOnly = (personRole: TeamMember["role"]) =>
     role === "tenant_admin" && personRole === "tenant_owner";
@@ -576,66 +647,73 @@ export function TeamAccess({
                 aria-label={t("people.list")}
               >
                 {shown ? (
-                  <PeopleTable teams={teams !== null}>
-                    {members.map((member) => (
-                      <PersonRow
-                        action={
-                          data.capabilities.can_manage_members
-                            ? ownerOnly(member.role)
+                  <PeopleTable teams={teams !== null} win={peopleWindow}>
+                    {visiblePeopleEntries.map((entry, offset) => {
+                      const rowIndex = peopleWindow.rowIndex(
+                        peopleWindow.startIndex + offset,
+                      );
+                      if (entry.kind === "member") {
+                        const { member } = entry;
+                        return (
+                          <PersonRow
+                            action={
+                              data.capabilities.can_manage_members
+                                ? ownerOnly(member.role)
+                                  ? "owner"
+                                  : handleEditMember
+                                : null
+                            }
+                            actionTarget={member}
+                            ariaRowIndex={rowIndex}
+                            email={member.email}
+                            id={member.id}
+                            key={member.id}
+                            name={member.display_name}
+                            role={member.role}
+                            teams={
+                              teams === null ? undefined : (
+                                <TeamNames
+                                  own={teams?.people.get(member.user_id) ?? []}
+                                  total={teams?.total}
+                                />
+                              )
+                            }
+                            you={
+                              member.user_id === currentUserId ||
+                              member.is_current_user
+                            }
+                          >
+                            <MemberStatus
+                              accountState={accountState(member)}
+                              state={member.state}
+                            />
+                          </PersonRow>
+                        );
+                      }
+                      const { invitation } = entry;
+                      const invitationTeams = invitedTeams(invitation, teams);
+                      return (
+                        <InvitationRow
+                          ariaRowIndex={rowIndex}
+                          invitation={invitation}
+                          key={invitation.id}
+                          teams={
+                            teams ===
+                            null ? undefined : invitationTeams.length ? (
+                              <TeamNames
+                                own={invitationTeams}
+                                total={teams?.total}
+                              />
+                            ) : null
+                          }
+                          open={
+                            ownerOnly(invitation.role)
                               ? "owner"
-                              : () => {
-                                  setNotice(null);
-                                  setAddingTeam(false);
-                                  setEditing(member);
-                                }
-                            : null
-                        }
-                        email={member.email}
-                        id={member.id}
-                        key={member.id}
-                        name={member.display_name}
-                        role={member.role}
-                        teams={
-                          teams === null ? undefined : (
-                            <TeamNames
-                              own={teams?.people.get(member.user_id) ?? []}
-                              total={teams?.total}
-                            />
-                          )
-                        }
-                        you={
-                          member.user_id === currentUserId ||
-                          member.is_current_user
-                        }
-                      >
-                        <MemberStatus
-                          accountState={accountState(member)}
-                          state={member.state}
+                              : handleOpenInvitation
+                          }
                         />
-                      </PersonRow>
-                    ))}
-                    {waiting.map((invitation) => (
-                      <InvitationRow
-                        invitation={invitation}
-                        key={invitation.id}
-                        teams={
-                          teams === null ? undefined : invitedTeams(
-                              invitation,
-                              teams,
-                            ).length ? (
-                            <TeamNames
-                              own={invitedTeams(invitation, teams)}
-                              total={teams?.total}
-                            />
-                          ) : null
-                        }
-                        open={
-                          ownerOnly(invitation.role)
-                            ? "owner"
-                            : () => openInvitation(invitation)
-                        }
-                      />
-                    ))}
+                      );
+                    })}
                   </PeopleTable>
                 ) : (
                   <EmptyNote
@@ -664,9 +742,12 @@ export function TeamAccess({
                     })}
                   </summary>
                   <Card as="div" className={styles.people} flush>
-                    <PeopleTable label={t("people.pastList")}>
-                      {past.map((invitation) => (
+                    <PeopleTable label={t("people.pastList")} win={pastWindow}>
+                      {visiblePast.map((invitation, offset) => (
                         <InvitationRow
+                          ariaRowIndex={pastWindow.rowIndex(
+                            pastWindow.startIndex + offset,
+                          )}
                           invitation={invitation}
                           key={invitation.id}
                           open={null}
@@ -790,22 +871,32 @@ function invitedTeams(
 function PeopleTable({
   label,
   teams = false,
+  win,
   children,
 }: {
   label?: string;
   /** Adds the support teams column. */
   teams?: boolean;
+  win?: TableWindowResult<HTMLTableElement>;
   children: ReactNode;
 }) {
   const { t } = useI18n();
+  const colSpan = teams ? 5 : 4;
+  const bindContainer = win?.bindContainer;
+  const ariaRowCount = win?.ariaRowCount;
+  const virtualized = win?.virtualized ?? false;
+  const topHeight = win?.topHeight ?? 0;
+  const bottomHeight = win?.bottomHeight ?? 0;
   return (
     <WideTable label={label}>
       <table
+        ref={bindContainer}
         className="stacked-table team-members-table"
         data-teams={teams || undefined}
+        aria-rowcount={ariaRowCount}
       >
         <thead>
-          <tr>
+          <tr aria-rowindex={virtualized ? 1 : undefined}>
             <th>{t("tenant.team.columns.member")}</th>
             <th>{t("tenant.team.columns.role")}</th>
             {teams ? <th>{t("teamsAdmin.title")}</th> : null}
@@ -817,13 +908,33 @@ function PeopleTable({
             </th>
           </tr>
         </thead>
-        <tbody>{children}</tbody>
+        <tbody>
+          {topHeight > 0 ? (
+            <tr
+              aria-hidden="true"
+              data-table-window-spacer="top"
+              style={spacerRowStyle(topHeight)}
+            >
+              <td colSpan={colSpan} style={spacerCellStyle(topHeight)} />
+            </tr>
+          ) : null}
+          {children}
+          {bottomHeight > 0 ? (
+            <tr
+              aria-hidden="true"
+              data-table-window-spacer="bottom"
+              style={spacerRowStyle(bottomHeight)}
+            >
+              <td colSpan={colSpan} style={spacerCellStyle(bottomHeight)} />
+            </tr>
+          ) : null}
+        </tbody>
       </table>
     </WideTable>
   );
 }
 
-function PersonRow({
+const PersonRow = memo(function PersonRow<T = undefined>({
   id,
   name,
   email,
@@ -831,6 +942,8 @@ function PersonRow({
   you = false,
   teams,
   action,
+  actionTarget,
+  ariaRowIndex,
   children,
 }: {
   id: string;
@@ -842,12 +955,15 @@ function PersonRow({
   /** Undefined without a teams column, null for an invitation that names none. */
   teams?: ReactNode;
   /** Opens the person; "owner" says why it cannot; null shows nothing. */
-  action: (() => void) | "owner" | null;
+  action: ((target: T) => void) | "owner" | null;
+  actionTarget?: T;
+  ariaRowIndex?: number;
   children: ReactNode;
 }) {
   const { locale, t } = useI18n();
   return (
     <tr
+      aria-rowindex={ariaRowIndex}
       data-invited={teams === null || undefined}
       data-opens={typeof action === "function" || undefined}
     >
@@ -878,7 +994,7 @@ function PersonRow({
             aria-describedby={`person-${id}`}
             aria-label={t("tenant.team.actions.manage")}
             className={styles.open}
-            onClick={action}
+            onClick={() => action(actionTarget as T)}
             type="button"
           >
             <MarketingIcon name="chevronend" />
@@ -889,10 +1005,21 @@ function PersonRow({
       </td>
     </tr>
   );
-}
+}) as <T = undefined>(props: {
+  id: string;
+  name: string;
+  email: string | null;
+  role: TeamMember["role"];
+  you?: boolean;
+  teams?: ReactNode;
+  action: ((target: T) => void) | "owner" | null;
+  actionTarget?: T;
+  ariaRowIndex?: number;
+  children: ReactNode;
+}) => ReactNode;
 
 /** One team by name, more as a count; nothing for a person the help desk does not know. */
-function TeamNames({
+const TeamNames = memo(function TeamNames({
   own,
   total,
 }: {
@@ -913,9 +1040,9 @@ function TeamNames({
           )}
     </span>
   );
-}
+});
 
-function MemberStatus({
+const MemberStatus = memo(function MemberStatus({
   state,
   accountState,
 }: {
@@ -938,21 +1065,25 @@ function MemberStatus({
       ) : null}
     </span>
   );
-}
+});
 
-function InvitationRow({
+const InvitationRow = memo(function InvitationRow({
   invitation,
   teams,
   open,
+  ariaRowIndex,
 }: {
   invitation: TeamInvitation;
   teams?: ReactNode;
-  open: (() => void) | "owner" | null;
+  open: ((invitation: TeamInvitation) => void) | "owner" | null;
+  ariaRowIndex?: number;
 }) {
   const { t } = useI18n();
   return (
     <PersonRow
       action={open}
+      actionTarget={invitation}
+      ariaRowIndex={ariaRowIndex}
       email={invitation.display_name ? invitation.email : null}
       id={invitation.id}
       name={invitation.display_name || invitation.email}
@@ -982,4 +1113,4 @@ function InvitationRow({
       </span>
     </PersonRow>
   );
-}
+});

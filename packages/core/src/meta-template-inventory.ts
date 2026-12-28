@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer';
+
 /** Private provider inventory. No item or template text belongs in a public DTO. */
 export type MetaTemplateJson = null | boolean | number | string | MetaTemplateJson[] | { [key: string]: MetaTemplateJson };
 export type MetaTemplateInventoryItem = {
@@ -23,6 +25,9 @@ const statuses = new Set(['APPROVED', 'ARCHIVED', 'DELETED', 'DISABLED', 'IN_APP
 const categories = new Set(['AUTHENTICATION', 'FREE_SERVICE', 'MARKETING', 'UTILITY']);
 const qualities = new Set(['GREEN', 'YELLOW', 'RED', 'UNKNOWN']);
 const numericId = /^[0-9]{1,32}$/u;
+const templateName = /^[a-z0-9_]{1,512}$/u;
+const templateLanguage = /^[A-Za-z]{2,3}(?:_[A-Za-z0-9]{2,8}){0,2}$/u;
+const componentType = /^[A-Z_]{1,64}$/u;
 function row(value: unknown): Record<string, unknown> | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const prototype = Object.getPrototypeOf(value);
@@ -39,35 +44,45 @@ function json(value: unknown, depth = 0): value is MetaTemplateJson {
     key.length <= 128 && !['__proto__', 'constructor', 'prototype'].includes(key) && json(item, depth + 1));
 }
 
+function parseMetaTemplateInventoryItemWithBytes(value: unknown): { item: MetaTemplateInventoryItem; bytes: number } | null {
+  const v = row(value);
+  if (!v || typeof v.id !== 'string' || !numericId.test(v.id)
+    || typeof v.name !== 'string' || !templateName.test(v.name)
+    || typeof v.language !== 'string' || !templateLanguage.test(v.language)
+    || typeof v.status !== 'string' || !statuses.has(v.status)
+    || typeof v.category !== 'string' || !categories.has(v.category)
+    || !Array.isArray(v.components) || v.components.length > 100) return null;
+  if (v.parameter_format !== undefined && v.parameter_format !== 'NAMED' && v.parameter_format !== 'POSITIONAL') return null;
+  const quality = v.quality_score === undefined ? null : row(v.quality_score);
+  if (v.quality_score !== undefined && (!quality || typeof quality.score !== 'string' || !qualities.has(quality.score))) return null;
+  for (const component of v.components) {
+    const c = row(component);
+    if (!c || typeof c.type !== 'string' || !componentType.test(c.type)) return null;
+  }
+  if (!json(v)) return null;
+  const serialized = JSON.stringify(v);
+  const bytes = Buffer.byteLength(serialized, 'utf8');
+  if (bytes > 65_536) return null;
+  return {
+    bytes,
+    item: {
+      id: v.id, name: v.name, language: v.language,
+      status: v.status as MetaTemplateInventoryItem['status'], category: v.category as MetaTemplateInventoryItem['category'],
+      parameterFormat: v.parameter_format as MetaTemplateInventoryItem['parameterFormat'] ?? null,
+      qualityScore: quality?.score as MetaTemplateInventoryItem['qualityScore'] ?? null,
+      // Detach the snapshot; no caller can mutate provider JSON after it is read.
+      definition: JSON.parse(serialized) as MetaTemplateInventoryItem['definition'],
+    },
+  };
+}
+
 /**
  * Meta's retained v24 MessageTemplate response contract. Missing optional format
  * or quality is unknown, never POSITIONAL or GREEN. Components are captured but
  * not declared compatible merely because their JSON is complete.
  */
 export function parseMetaTemplateInventoryItem(value: unknown): MetaTemplateInventoryItem | null {
-  const v = row(value);
-  if (!v || typeof v.id !== 'string' || !numericId.test(v.id)
-    || typeof v.name !== 'string' || !/^[a-z0-9_]{1,512}$/u.test(v.name)
-    || typeof v.language !== 'string' || !/^[A-Za-z]{2,3}(?:_[A-Za-z0-9]{2,8}){0,2}$/u.test(v.language)
-    || typeof v.status !== 'string' || !statuses.has(v.status)
-    || typeof v.category !== 'string' || !categories.has(v.category)
-    || !Array.isArray(v.components) || v.components.length > 100 || !json(v)
-    || new TextEncoder().encode(JSON.stringify(v)).length > 65_536) return null;
-  if (v.parameter_format !== undefined && v.parameter_format !== 'NAMED' && v.parameter_format !== 'POSITIONAL') return null;
-  const quality = v.quality_score === undefined ? null : row(v.quality_score);
-  if (v.quality_score !== undefined && (!quality || typeof quality.score !== 'string' || !qualities.has(quality.score))) return null;
-  for (const component of v.components) {
-    const c = row(component);
-    if (!c || typeof c.type !== 'string' || !/^[A-Z_]{1,64}$/u.test(c.type)) return null;
-  }
-  return {
-    id: v.id, name: v.name, language: v.language,
-    status: v.status as MetaTemplateInventoryItem['status'], category: v.category as MetaTemplateInventoryItem['category'],
-    parameterFormat: v.parameter_format as MetaTemplateInventoryItem['parameterFormat'] ?? null,
-    qualityScore: quality?.score as MetaTemplateInventoryItem['qualityScore'] ?? null,
-    // Detach the snapshot; no caller can mutate provider JSON after it is read.
-    definition: JSON.parse(JSON.stringify(v)) as MetaTemplateInventoryItem['definition'],
-  };
+  return parseMetaTemplateInventoryItemWithBytes(value)?.item ?? null;
 }
 
 export type MetaTemplateRead = (path: string, query: Record<string, string>) => Promise<unknown>;
@@ -91,10 +106,11 @@ export async function readMetaTemplateInventory(accountId: string, request: Meta
     }));
     if (!response || !Array.isArray(response.data) || response.data.length > 100) return { accountId, items, complete: false };
     for (const value of response.data) {
-      const item = parseMetaTemplateInventoryItem(value);
-      if (!item) return { accountId, items, complete: false };
-      const nameKey = JSON.stringify([item.name, item.language]);
-      bytes += new TextEncoder().encode(JSON.stringify(item.definition)).length;
+      const parsed = parseMetaTemplateInventoryItemWithBytes(value);
+      if (!parsed) return { accountId, items, complete: false };
+      const { item } = parsed;
+      const nameKey = `${item.name}\0${item.language}`;
+      bytes += parsed.bytes;
       if (ids.has(item.id) || names.has(nameKey) || items.length >= ITEM_LIMIT || bytes > BYTE_LIMIT)
         return { accountId, items, complete: false };
       ids.add(item.id); names.add(nameKey); items.push(item);
