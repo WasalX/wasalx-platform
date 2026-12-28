@@ -8,7 +8,9 @@ import {
   type CSSProperties,
 } from "react";
 
-export const DEFAULT_TABLE_WINDOW_THRESHOLD = 50;
+// Lists up to this size stay fully mounted, so find-in-page and row semantics stay native.
+// It covers two full 200-row pages, because Team shows members and open invitations in one table.
+export const DEFAULT_TABLE_WINDOW_THRESHOLD = 500;
 export const DEFAULT_TABLE_WINDOW_OVERSCAN = 8;
 export const DEFAULT_TABLE_ROW_HEIGHT = 60;
 export const DEFAULT_VIEWPORT_HEIGHT = 900;

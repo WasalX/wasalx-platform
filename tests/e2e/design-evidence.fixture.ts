@@ -939,6 +939,11 @@ export async function captureTenantDesign(
         expect(
           card.x + card.width - note.x - note.width,
         ).toBeGreaterThanOrEqual(12);
+        const emptyNote = mailbox.getByText(messages["mailboxes.empty"], {
+          exact: true,
+        });
+        await capture("tenant-settings-mailboxes", mailbox, [emptyNote]);
+        await expect(emptyNote, "whole empty note").toBeInViewport({ ratio: 1 });
         await openSettingsSection(page, "general");
         await expect(ready.settings).toBeVisible();
       }

@@ -139,7 +139,7 @@ test("both real submit callbacks preserve their pending key and never complete o
     let completed = false, finished = false, sent;
     const errors = [], pending = { operationId, kind: owner === "PrivacyHoldDialog" ? "HOLD" : "EXPORT" };
     const bindings = { valid: true, saving: false, inFlight: { current: false }, beforeSubmit: () => {}, recovery: { start: () => pending, finish: () => { finished = true; return true; } },
-      target: { begin: () => ({ signal: undefined, isCurrent: () => true }), isActive: () => true, selection: { selection_sha256: sha }, native: true, clear: () => {} },
+      target: { begin: () => ({ signal: undefined, isCurrent: () => true }), isActive: () => true, selection: { selection_sha256: sha }, native: true, clear: () => {} }, expiryField: { current: null },
       fetch: async (_url, init) => { sent = init; return { ok: true, json: async () => ({}) }; }, mutationHeaders: {}, requestType: "EXPORT", scopeType: "ZAMMAD_TICKET", scopeValue: "#0001042", needsValue: true,
       expiresAt: "", reason: "Synthetic hold", confirmation: "", setSaving: () => {}, setError: value => errors.push(value), t: key => key,
       complete: async () => { completed = true; }, privacyFriendlyScopeValue: top("privacyFriendlyScopeValue"), parsePrivacyMutationAcknowledgement: top("parsePrivacyMutationAcknowledgement") };

@@ -265,5 +265,7 @@
   {"file": "0264_delivery_claim_destination_rank.sql", "sha256": "ecae6fde4e7155da322984e83eb0dd86a41ad828534380a2d94987c162776eed", "destructive": false},
   {"file": "0265_webhook_admission_round_trips.sql", "sha256": "73fb1cb679a343de13041f9bd0961d4f4ab0f0f98da08fc506b6462ae4d70447", "destructive": false},
   {"file": "0266_inbound_event_message_index.sql", "sha256": "948c93cd2e91086bb34ff6fa587901744f7890830a3d277a0dd77a0678340c1d", "destructive": false},
+  {"file": "0267_tenant_discovery_indexes.sql", "sha256": "dd806d57f862a26b70e4b5b8f9a2ff2802b31941859b7b65e42927e4c52f26c2", "destructive": false},
+  {"file": "0268_tenant_discovery_functions.sql", "sha256": "c66cd0fdfa65d33453e73db9eb5c64dfdedadb64b8eb61e44c2ccbad4cdff005", "destructive": false},
   {"file": "0270_due_work_discovery.sql", "sha256": "f68e280dad6b3b8785e339a9a5f7b09bc8cfa4f686a4caad23961f567f8770b8", "destructive": false}
 ]
