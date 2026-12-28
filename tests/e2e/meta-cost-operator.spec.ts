@@ -51,8 +51,8 @@ async function setup(page:Page){
  });
  const origin=new URL(platformUrl!).origin;
  await page.context().addCookies([{name:'wasalx_locale',value:locale,url:origin}]);
- await page.goto(platformUrl!);
- await openPlatformWorkspace(page,tenantName);
+ await test.step("Navigate to platform tenants",()=>page.goto(platformUrl!));
+ await test.step("Open the workspace",()=>openPlatformWorkspace(page,tenantName));
  await page.getByRole('main').getByRole('link',{name:t('operator.navigation.costs'),exact:true}).click();
  const dialog=page.getByRole('main').locator('#costs');await expect(dialog).toBeVisible();
  await expect(dialog.getByRole('combobox',{name:t('platform.form.workspace'),exact:true}).locator('option:checked')).toHaveText(tenantName);
