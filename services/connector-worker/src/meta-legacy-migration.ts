@@ -73,7 +73,7 @@ export async function executeMetaLegacyMigration(job: ConnectionOperationJob, le
   // A different Graph ID requires an independently reviewed provider mapping;
   // display-phone equality and account portfolio observations are insufficient.
   const secret = await secrets.resolve(context.destination.secretReference,
-    { kind: 'meta-connection', tenantId: job.tenantId, connectionId: context.destination.connectionId });
+    { kind: 'meta-connection', tenantId: job.tenantId, connectionId: context.destination.connectionId }, { bypassCache: true });
   const accessToken = secret.accessToken ?? secret.token ?? secret.value;
   if (!accessToken || !assertMetaCredentialProof(context.destination.credentialProof, { appId, accessToken })) throw held();
   const contextSha = context.contextSha256;
@@ -116,7 +116,7 @@ export async function executeMetaLegacyMigration(job: ConnectionOperationJob, le
       || admission.evidenceMode !== 'SIMULATED' || execution.mode !== 'SIMULATED'
       || admission.runtimeEvidenceReceiptId !== execution.runtimeEvidenceReceiptId || !secret.registrationPin) throw held();
     const sourceSecret = await secrets.resolve(context.source.secretReference,
-      { kind: 'meta-connection', tenantId: job.tenantId, connectionId: context.source.connectionId });
+      { kind: 'meta-connection', tenantId: job.tenantId, connectionId: context.source.connectionId }, { bypassCache: true });
     const sourceToken = sourceSecret.accessToken ?? sourceSecret.token ?? sourceSecret.value;
     if (!sourceToken || !assertMetaCredentialProof(context.source.credentialProof, { appId, accessToken: sourceToken })) throw held();
     const sourceAdapter = new MetaGroupsAdapter({ accessToken: sourceToken, graphVersion: context.graphVersion,
