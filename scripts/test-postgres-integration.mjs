@@ -54,6 +54,7 @@ import { executeMigrationSql,migrate } from "../services/control-api/dist/migrat
 import { PostgresProviderStore } from "../services/workspace-provider/dist/repository.js";
 import { verifyGroupQuoteProjection, verifyTicketEventTargets } from "../tests/group-quote-postgres.mjs";
 import { verifyGroupParticipantDedup } from "../tests/group-participant-dedup-postgres.mjs";
+import { verifyGroupMemberRoutingBulk } from "../tests/group-member-routing-bulk-postgres.mjs";
 import { verifyDirectKeepOpenConstraints } from "../tests/direct-keep-open-postgres.mjs";
 import { verifyTenantRoleConstraints } from "../tests/tenant-roles-postgres.mjs";
 import { verifyTeamNumberValidation } from "../tests/team-numbers-postgres.mjs";
@@ -6214,6 +6215,7 @@ if (shouldRun("caseWorkspaceHealth")) {
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
 if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeMembership",()=>verifyNativeMembership(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native membership PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
+if(shouldRun("groupMemberRoutingBulk"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("groupMemberRoutingBulk",()=>verifyGroupMemberRoutingBulk(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Group member routing bulk PostgreSQL failed",error)}
 if (shouldRun("platformSettings")) {
   try {
     const result = await runRegisteredScenario("platformSettings", () =>

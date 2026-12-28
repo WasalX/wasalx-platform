@@ -267,5 +267,6 @@
   {"file": "0266_inbound_event_message_index.sql", "sha256": "948c93cd2e91086bb34ff6fa587901744f7890830a3d277a0dd77a0678340c1d", "destructive": false},
   {"file": "0267_tenant_discovery_indexes.sql", "sha256": "dd806d57f862a26b70e4b5b8f9a2ff2802b31941859b7b65e42927e4c52f26c2", "destructive": false},
   {"file": "0268_tenant_discovery_functions.sql", "sha256": "c66cd0fdfa65d33453e73db9eb5c64dfdedadb64b8eb61e44c2ccbad4cdff005", "destructive": false},
-  {"file": "0269_group_chat_read_indexes.sql", "sha256": "832c5c3faf544b7b7de62e5953d26c2bbba63de4083c6fc4ecd859787a6a0f04", "destructive": false}
+  {"file": "0269_group_member_routing_sync_indexes.sql", "sha256": "d5c2299717575d2937a50d968e5ceec2420711076d5f39e388a207453d455c5a", "destructive": false},
+  {"file": "0270_group_chat_read_indexes.sql", "sha256": "832c5c3faf544b7b7de62e5953d26c2bbba63de4083c6fc4ecd859787a6a0f04", "destructive": false}
 ]
