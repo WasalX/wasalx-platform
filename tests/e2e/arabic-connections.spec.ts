@@ -10,6 +10,7 @@ import {
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerConnectionDetailStateJourneys } from "./connection-detail-states.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
+import { registerConnectionFormJourneys } from "./connection-forms.fixture";
 import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
 import { registerConnectNumberStepTwoJourneys } from "./connect-number-step-2.fixture";
 import {
@@ -210,6 +211,7 @@ registerConnectionAccessJourneys("ar", role, expectBackendError);
 registerConnectionDetailStateJourneys("ar", role, open);
 registerConnectionTabletJourneys("ar", role, open);
 registerConnectionFieldErrorJourneys("ar", role, open, expectBackendError);
+registerConnectionFormJourneys("ar", role);
 registerDialogFocusJourneys("ar", role, open, expectBackendError);
 registerConnectionNotFoundJourneys("ar", role, expectBackendError);
 registerConnectNumberStepTwoJourneys("ar", role, open, expectBackendError);

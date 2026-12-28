@@ -515,3 +515,33 @@ div.quiet {
 .costs > div {
   padding: 0;
 }
+
+.policyChange {
+  padding: 0 var(--wx-space-4) var(--wx-space-3);
+}
+
+.policyChange label {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.policyChange input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  block-size: var(--wx-control-height);
+  padding: 0 var(--wx-space-3);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.policyActions {
+  margin-block-start: 0;
+  padding: 0 var(--wx-space-4) var(--wx-space-4);
+}

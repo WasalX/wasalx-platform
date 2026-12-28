@@ -153,20 +153,22 @@ test("tenant operators can change only the existing audited group-initiation pol
   assert.match(screen,/canWriteSettings={canWriteSettings}/);
   assert.match(screen,/detail\.provider === "WAHA" && !revoked && canReadSettings/);
   assert.match(screen,/canWrite={canWriteSettings}/);
-  assert.match(screen,/headers:\{\.\.\.mutationHeaders,"idempotency-key":saveAttempt\.current\.key\}/);
-  assert.match(screen,/saveAttempt\.current\?\.fingerprint!==fingerprint/);
+  assert.match(screen,/headers:\s*\{\s*\.\.\.mutationHeaders,\s*"idempotency-key":\s*saveAttempt\.current\.key,?\s*\}/);
+  assert.match(screen,/saveAttempt\.current\?\.fingerprint\s*!==\s*fingerprint/);
   assert.match(screen,/aria-expanded=\{dirty\}/);
   assert.match(screen,/aria-controls="waha-send-policy-change"/);
   assert.doesNotMatch(screen,/autoFocus/);
   assert.match(permissions,/tenant_admin:[\s\S]*"settings:read"/);
   assert.doesNotMatch(permissions,/tenant_admin:\[[^\]]*"settings:write"/);
   assert.doesNotMatch(permissions,/agent:\[[^\]]*"settings:read"/);
-  assert.match(screen,/allowHumanGroupWorkspaceInitiation:enabled/);
+  assert.match(screen,/allowHumanGroupWorkspaceInitiation:\s*enabled/);
   for(const field of ["inboundResponseOnly","responseWindowSeconds","connectionCapacity","connectionRefillTokens","connectionRefillSeconds","numberCapacity","numberRefillTokens","numberRefillSeconds","minimumSpacingSeconds"]){
-    assert.match(screen,new RegExp(`${field}:policy\\.`));
+    assert.match(screen,new RegExp(`${field}:\\s*policy\\.`));
   }
-  assert.match(screen,/reason\.trim\(\)\.length<3/);
-  assert.match(screen,/data-unsaved=\{dirty\|\|undefined\}/);
+  assert.match(screen,/trimmedReason\.length\s*<\s*3/);
+  assert.match(screen,/id="waha-send-policy-reason-error"/);
+  assert.match(screen,/data-unsaved=\{dirty\s*\|\|\s*undefined\}\s+noValidate/);
+  assert.doesNotMatch(screen,/disabled=\{reason\.trim\(\)\.length\s*<\s*3\}/);
 });
 
 test("the platform stop holds official WhatsApp API replies in the queue",async()=>{
