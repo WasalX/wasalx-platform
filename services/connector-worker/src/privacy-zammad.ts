@@ -87,8 +87,12 @@ export class PrivacyZammadClient {
         },
         signal: controller.signal,
       });
-      if (options.allowNotFound && response.status === 404) return null;
+      if (options.allowNotFound && response.status === 404) {
+        void response.body?.cancel().catch(() => undefined);
+        return null;
+      }
       if (!response.ok) {
+        void response.body?.cancel().catch(() => undefined);
         const retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500;
         throw new PrivacyZammadError(
           response.status === 401 || response.status === 403
@@ -99,7 +103,10 @@ export class PrivacyZammadClient {
           response.status,
         );
       }
-      if (response.status === 204 || init.method === "DELETE") return null;
+      if (response.status === 204 || init.method === "DELETE") {
+        void response.body?.cancel().catch(() => undefined);
+        return null;
+      }
       const bytes = await boundedResponse(response, options.maximumBytes ?? 10_000_000);
       try {
         return JSON.parse(new TextDecoder().decode(bytes)) as T;
@@ -137,6 +144,7 @@ function requireNumericId(value: string, label: string) {
 async function boundedResponse(response: Response, maximumBytes: number) {
   const lengthValue = response.headers.get("content-length");
   if (lengthValue && Number(lengthValue) > maximumBytes) {
+    void response.body?.cancel().catch(() => undefined);
     throw new PrivacyZammadError("Zammad privacy response is too large", "ZAMMAD_PRIVACY_RESPONSE_TOO_LARGE", false);
   }
   if (!response.body) return new Uint8Array();

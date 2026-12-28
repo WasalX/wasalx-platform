@@ -174,6 +174,43 @@ export async function verifyAuditFilters(f, database) {
     [...first, ...second].map((row) => Number(row.target_id)),
     Array.from({ length: 150 }, (_, n) => 150 - n),
   );
+
+  // The workspace area merges every root that no other area names, page after page.
+  await withFixtureTenant(f.admin, f.tenantId, () =>
+    f.admin.query(
+      `INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,created_at)
+       SELECT $1,'USER',$2,(ARRAY['aaa.first','calendar.updated','bot.updated','zzz.last'])[1+n%4],'fixture',n::text,n::text,
+              '2025-04-02T00:00:00Z'::timestamptz+n*interval '1 second'
+         FROM generate_series(1,200) n`,
+      [f.tenantId, f.actorId],
+    ),
+  );
+  const workspacePage = (last) =>
+    audit.list(
+      f.request,
+      last?.created_at.toISOString(),
+      last?.id,
+      undefined,
+      undefined,
+      {
+        area: "workspace",
+        from: "2025-04-02T00:00:00.000Z",
+        to: "2025-04-03T00:00:00.000Z",
+      },
+    );
+  const workspaceFirst = await workspacePage();
+  const workspaceRows = [
+    ...workspaceFirst,
+    ...(await workspacePage(workspaceFirst.at(-1))),
+  ];
+  assert.deepEqual(
+    workspaceRows.map((row) => Number(row.target_id)),
+    Array.from({ length: 200 }, (_, n) => 200 - n).filter((n) => n % 4 !== 2),
+  );
+  assert.equal(
+    new Set(workspaceRows.map((row) => row.actor_display_name)).size,
+    1,
+  );
 }
 
 /** The operators' own log, through the platform operations role. */

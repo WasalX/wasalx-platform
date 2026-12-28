@@ -37,7 +37,7 @@ function fixture(stage='INITIATE'){
   recordTransitionObservation:async(_job,_lease,value)=>{trace.push(['observe',value]);return true;},
   reconcileTransition:async()=>{trace.push(['reconcile']);return true;},finishTransition:async()=>{trace.push(['finish']);}};
  return{context,store,trace,checkpoint:()=>checkpoint,setCheckpoint:value=>{checkpoint=value;},
-  secrets:{resolve:async()=>({accessToken:token})},dependencies:{readTransport:async()=>({transportBindingSha256:'c'.repeat(64)}),readRuntime:async()=>undefined}};
+  secrets:{resolve:async(_reference,_owner,options)=>{assert.deepEqual(options,{bypassCache:true});return{accessToken:token};}},dependencies:{readTransport:async()=>({transportBindingSha256:'c'.repeat(64)}),readRuntime:async()=>undefined}};
 }
 async function run(f){return executeMetaAccountTransition(job,'lease',appId,f.store,f.secrets,f.dependencies);}
 
@@ -157,7 +157,7 @@ test('captured renewed observer is used for readback and cannot silently fall ba
  f.context.observers[id]={operationId:'10000000-0000-4000-8000-000000000008',secretReference:reference,
   credentialFingerprint:hash(newToken),accountProof:proof,observerAccountId:'111',phoneNumberId:'333',appId};
  f.context.secretReference=reference;f.context.accountProof=proof;
- const resolved=[];f.secrets.resolve=async ref=>{resolved.push(ref);assert.equal(ref,reference);return{accessToken:newToken};};
+ const resolved=[];f.secrets.resolve=async(ref,_owner,options)=>{assert.deepEqual(options,{bypassCache:true});resolved.push(ref);assert.equal(ref,reference);return{accessToken:newToken};};
  globalThis.fetch=async(raw,init)=>{assert.equal(init.method,'GET');assert.equal(init.headers.authorization,`Bearer ${newToken}`);
   const url=new URL(String(raw));if(url.pathname==='/v24.0/mig_one')return Response.json({id:'mig_one',status:'READY_TO_COMPLETE',destination_waba:{id:'222',currency:'EUR'}});
   if(url.pathname.endsWith('/subscribed_apps'))return Response.json({data:[{whatsapp_business_api_data:{id:appId}}]});

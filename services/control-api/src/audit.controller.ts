@@ -33,18 +33,52 @@ type AuditRow = {
   created_at: string | Date;
 };
 
-const AUDIT_SELECT = `SELECT a.id,a.actor_type,a.actor_id,
-  app.audit_actor_display_name(a.actor_id) AS actor_display_name,a.action,a.target_type,a.target_id,
-  a.previous_value,a.new_value,a.request_id,a.created_at
-  FROM audit_events a`;
+// Steps through the action roots that exist, using the area index.
+const AUDIT_ROOTS = `roots AS (
+      (SELECT app.audit_action_root(a.action) AS root FROM audit_events a
+        WHERE a.tenant_id=$1 ORDER BY 1 LIMIT 1)
+      UNION ALL
+      SELECT (SELECT app.audit_action_root(a.action) FROM audit_events a
+        WHERE a.tenant_id=$1 AND app.audit_action_root(a.action)>roots.root ORDER BY 1 LIMIT 1)
+      FROM roots WHERE roots.root IS NOT NULL
+    )`;
+
+/**
+ * One page of events, newest first. Each actor's name is resolved once per page, not once per event.
+ * `namedRoots` is the parameter that holds the roots to leave out, for the workspace area only.
+ */
+function auditPageSql(where: string, limit: string, namedRoots?: string) {
+  const events = (condition = "") => `SELECT a.* FROM audit_events a
+      WHERE ${where} ${condition}
+      ORDER BY a.created_at DESC,a.id DESC LIMIT ${limit}`;
+  const page =
+    namedRoots === undefined
+      ? `page AS MATERIALIZED (${events()})`
+      : `${AUDIT_ROOTS}, page AS MATERIALIZED (
+      SELECT found.* FROM roots CROSS JOIN LATERAL (
+        ${events("AND app.audit_action_root(a.action)=roots.root")}
+      ) found
+       WHERE roots.root<>ALL(${namedRoots}::text[])
+       ORDER BY found.created_at DESC,found.id DESC LIMIT ${limit}
+    )`;
+  return `WITH RECURSIVE ${page}, names AS MATERIALIZED (
+      SELECT actor_id,app.audit_actor_display_name(actor_id) AS display_name
+        FROM (SELECT DISTINCT actor_id FROM page) actors
+    )
+    SELECT page.id,page.actor_type,page.actor_id,names.display_name AS actor_display_name,page.action,
+      page.target_type,page.target_id,page.previous_value,page.new_value,page.request_id,page.created_at
+      FROM page JOIN names ON names.actor_id=page.actor_id
+     ORDER BY page.created_at DESC,page.id DESC`;
+}
 
 const AUDIT_TARGET_FILTER = `AND app.audit_target_hash(a.target_id) = app.audit_target_hash($5)
   AND app.audit_target_key(a.target_id) COLLATE "C" = app.audit_target_key($5)`;
 
 // The cursor's own row keeps the microseconds that its JSON timestamp loses. Without them, the
-// next page would skip events recorded in the same millisecond.
-const AUDIT_CURSOR_FILTER = `AND (a.created_at,a.id)<(COALESCE((SELECT last.created_at FROM audit_events last
-    WHERE last.tenant_id=$1 AND last.id=$3::uuid),$2::timestamptz),$3::uuid)`;
+// next page would skip events recorded in the same millisecond. Row-level security keeps COALESCE out
+// of the index condition, so it stays inside the subquery.
+const AUDIT_CURSOR_FILTER = `AND (a.created_at,a.id)<((SELECT COALESCE((SELECT last.created_at FROM audit_events last
+    WHERE last.tenant_id=$1 AND last.id=$3::uuid),$2::timestamptz)),$3::uuid)`;
 
 const ACTOR_GROUP_FILTERS: Readonly<Record<AuditActorGroup, string>> = {
   support: "AND a.actor_type='PLATFORM_OPERATOR'",
@@ -107,15 +141,15 @@ export class AuditController {
       query.to === undefined ? undefined : isoTimestamp(query.to, "to");
     if (from && to && from >= to)
       throw new BadRequestException("Audit from must be earlier than to");
-    const filters = [
+    const range = [
       from ? `AND a.created_at>=$${values.push(from)}` : "",
       to ? `AND a.created_at<$${values.push(to)}` : "",
-      auditFilters(query, values),
     ].join(" ");
+    const { conditions, namedRoots } = auditFilters(query, values);
     const rows = await this.database.rows<AuditRow>(
       request.principal.tenantId,
-      `${AUDIT_SELECT}
-       WHERE a.tenant_id=$1
+      auditPageSql(
+        `a.tenant_id=$1
          ${parsedCursor ? AUDIT_CURSOR_FILTER : "AND $2::timestamptz IS NULL AND $3::uuid IS NULL"}
          AND ($4::boolean OR NOT (
            a.actor_type='SYSTEM'
@@ -140,8 +174,10 @@ export class AuditController {
            AND COALESCE(a.new_value->>'unmatchedDiagnostics','0')='0'
          ))
          ${targetId === undefined ? "" : AUDIT_TARGET_FILTER}
-         ${filters}
-       ORDER BY a.created_at DESC,a.id DESC LIMIT 100`,
+         ${range} ${conditions}`,
+        "100",
+        namedRoots,
+      ),
       values,
     );
     return rows.map(projectAuditRow);
@@ -201,17 +237,19 @@ export class AuditController {
       limit,
       ...(targetId === undefined ? [] : [targetId]),
     ];
-    const filters = auditFilters(query, values);
+    const { conditions, namedRoots } = auditFilters(query, values);
     const rows = await this.database.withTenant(
       request.principal.tenantId,
       async (client) => {
         const exported = (
           await client.query<AuditRow>(
-            `${AUDIT_SELECT}
-             WHERE a.tenant_id=$1 AND a.created_at>=$2 AND a.created_at<$3
+            auditPageSql(
+              `a.tenant_id=$1 AND a.created_at>=$2 AND a.created_at<$3
              ${targetId === undefined ? "" : AUDIT_TARGET_FILTER}
-             ${filters}
-             ORDER BY a.created_at DESC,a.id DESC LIMIT $4`,
+             ${conditions}`,
+              "$4",
+              namedRoots,
+            ),
             values,
           )
         ).rows;
@@ -347,18 +385,22 @@ function publicAuditValue(value: unknown): unknown {
   );
 }
 
-/** Area and actor conditions shared by the list and the export. Adds their parameters to `values`. */
+/**
+ * Area and actor conditions shared by the list and the export. Adds their parameters to `values`.
+ * The workspace area is every root that no other area names, so it returns those as `namedRoots`.
+ */
 function auditFilters(query: Record<string, unknown>, values: unknown[]) {
   const conditions: string[] = [];
+  let namedRoots: string | undefined;
   const { area, actor } = query;
   if (area !== undefined) {
     if (!isAuditArea(area))
       throw new BadRequestException("Audit area is invalid");
-    conditions.push(
-      area === "workspace"
-        ? `AND app.audit_action_root(a.action)<>ALL($${values.push(AUDIT_NAMED_ROOTS)}::text[])`
-        : `AND app.audit_action_root(a.action)=ANY($${values.push(AUDIT_AREA_ROOTS[area])}::text[])`,
-    );
+    if (area === "workspace") namedRoots = `$${values.push(AUDIT_NAMED_ROOTS)}`;
+    else
+      conditions.push(
+        `AND app.audit_action_root(a.action)=ANY($${values.push(AUDIT_AREA_ROOTS[area])}::text[])`,
+      );
   }
   if (actor !== undefined) {
     const group = AUDIT_ACTOR_GROUPS.find((value) => value === actor);
@@ -368,7 +410,7 @@ function auditFilters(query: Record<string, unknown>, values: unknown[]) {
         : `AND a.actor_type='USER' AND a.actor_id=$${values.push(uuid(actor, "actor"))}`,
     );
   }
-  return conditions.join(" ");
+  return { conditions: conditions.join(" "), namedRoots };
 }
 
 export function isoTimestamp(value: unknown, label: string) {

@@ -25,6 +25,7 @@ import {
   type ProviderSessionLease,
 } from "./connection-operation-repository.js";
 import { SecretResolutionError, type SecretResolver } from "./secrets.js";
+import { settleAll } from "./settle.js";
 import { createHash } from "node:crypto";
 import { assertMetaCredentialProof, MetaCredentialMetadataError, sameMetaConnectionBinding, type MetaAccountProof, type MetaConnectionBinding } from "../../../packages/core/src/meta-account-relation.js";
 import { observeDuration, recordMetric } from "@wasalx/observability";
@@ -37,7 +38,12 @@ export type ConnectionOperationProcessorConfig = {
   metaAppId?: string;
   publicWebhookBaseUrl: string;
   workerIdentity?: string;
+  /** Operations claimed per batch, clamped to 1..25 and never above `concurrency`. */
   claimLimit?: number;
+  /** Connections processed at once for one tenant, clamped to 1..25. */
+  concurrency?: number;
+  /** Claim batches one drain may run before yielding its queue slot, clamped to 1..25. */
+  maxBatches?: number;
   leaseForSeconds?: number;
   maxGroupPages?: number;
   maxGroups?: number;
@@ -93,6 +99,8 @@ const ROUTE_TOKEN = /^[A-Za-z0-9_-]{32,256}$/;
 export class ConnectionOperationProcessor {
   private readonly workerIdentity: string;
   private readonly claimLimit: number;
+  private readonly concurrency: number;
+  private readonly maxBatches: number;
   private readonly leaseForSeconds: number;
   private readonly maxGroupPages: number;
   private readonly maxGroups: number;
@@ -104,10 +112,12 @@ export class ConnectionOperationProcessor {
     private readonly config: ConnectionOperationProcessorConfig,
   ) {
     this.workerIdentity = boundedWorkerIdentity(config.workerIdentity ?? `connection-worker:${crypto.randomUUID()}`);
+    this.concurrency = clampedInteger(config.concurrency ?? 5, 1, 25, "concurrency");
     // Each operation can make several provider calls and synchronize many
-    // group pages. Claiming one row at a time prevents later rows from losing
-    // their database lease before this worker can begin executing them.
-    this.claimLimit = boundedInteger(config.claimLimit ?? 1, 1, 1, "claimLimit");
+    // group pages. Never claiming more rows than can start immediately keeps
+    // later rows from losing their database lease while they wait.
+    this.claimLimit = Math.min(clampedInteger(config.claimLimit ?? 5, 1, 25, "claimLimit"), this.concurrency);
+    this.maxBatches = clampedInteger(config.maxBatches ?? 5, 1, 25, "maxBatches");
     this.leaseForSeconds = boundedInteger(config.leaseForSeconds ?? 120, 30, 300, "leaseForSeconds");
     this.maxGroupPages = boundedInteger(config.maxGroupPages ?? 1_000, 1, 10_000, "maxGroupPages");
     this.maxGroups = boundedInteger(config.maxGroups ?? 100_000, 1, 1_000_000, "maxGroups");
@@ -118,26 +128,49 @@ export class ConnectionOperationProcessor {
   }
 
   async drainTenant(tenantId: string): Promise<ConnectionOperationDrainResult> {
-    const operationLeaseId = crypto.randomUUID();
-    const jobs = await this.repository.claim(tenantId, operationLeaseId, this.claimLimit);
     const result: ConnectionOperationDrainResult = {
-      claimed: jobs.length,
+      claimed: 0,
       succeeded: 0,
       failedRetryable: 0,
       failedTerminal: 0,
       leaseLost: 0,
     };
 
-    // Processing in claim order avoids racing two lifecycle commands for the
-    // same connection while still allowing BullMQ to parallelize tenants.
-    for (const job of jobs) {
-      const state = await this.process(job, operationLeaseId);
-      if (state === "succeeded") result.succeeded++;
-      else if (state === "failed-retryable") result.failedRetryable++;
-      else if (state === "failed-terminal") result.failedTerminal++;
-      else result.leaseLost++;
+    for (let batch = 0; batch < this.maxBatches; batch++) {
+      const operationLeaseId = crypto.randomUUID();
+      const jobs = await this.repository.claim(tenantId, operationLeaseId, this.claimLimit);
+      result.claimed += jobs.length;
+      await this.processBatch(jobs, operationLeaseId, result);
+      // A short batch means nothing else was claimable when it was taken.
+      if (jobs.length < this.claimLimit) break;
     }
     return result;
+  }
+
+  private async processBatch(jobs: ConnectionOperationJob[], operationLeaseId: string, result: ConnectionOperationDrainResult) {
+    // The claim returns at most one operation per connection. Grouping keeps
+    // claim order within a connection even if that ever changes, so two
+    // lifecycle commands never race for the same session.
+    const byConnection = new Map<string, ConnectionOperationJob[]>();
+    for (const job of jobs) {
+      const lane = byConnection.get(job.connectionId);
+      if (lane) lane.push(job);
+      else byConnection.set(job.connectionId, [job]);
+    }
+    const lanes = byConnection.values();
+    const drainLanes = async () => {
+      // Runners share one iterator, so each connection has exactly one owner.
+      for (const lane of lanes) {
+        for (const job of lane) {
+          const state = await this.process(job, operationLeaseId);
+          if (state === "succeeded") result.succeeded++;
+          else if (state === "failed-retryable") result.failedRetryable++;
+          else if (state === "failed-terminal") result.failedTerminal++;
+          else result.leaseLost++;
+        }
+      }
+    };
+    await settleAll(Array.from({ length: Math.min(this.concurrency, byConnection.size) }, drainLanes));
   }
 
   private async process(job: ConnectionOperationJob, operationLeaseId: string): Promise<ProcessResult> {
@@ -1313,6 +1346,11 @@ function boundedInteger(value: number, minimum: number, maximum: number, name: s
     throw new Error(`${name} must be an integer between ${minimum} and ${maximum}`);
   }
   return value;
+}
+
+function clampedInteger(value: number, minimum: number, maximum: number, name: string) {
+  if (!Number.isInteger(value)) throw new Error(`${name} must be an integer`);
+  return Math.min(maximum, Math.max(minimum, value));
 }
 
 function boundedWorkerIdentity(value: string) {
