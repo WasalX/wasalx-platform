@@ -68,6 +68,12 @@ export type RuleMatch = {
 };
 
 const MAX_PATTERN_LENGTH = 240;
+// RE2-WASM uses a fixed 16 MiB heap. Compilation can allocate substantially
+// more than the source length for Unicode properties and nested repetition,
+// and a failed constructor cannot return a handle to free those allocations.
+// Reject patterns whose conservative estimate is above a small fraction of
+// that heap before entering the WASM module.
+const MAX_ESTIMATED_RE2_BYTES = 1_000_000;
 const MAX_DIGIT_LENGTH = 64;
 const MAX_MATCHES_PER_RULE = 1_000;
 const MAX_TOTAL_OCCURRENCES = 10_000;
@@ -99,6 +105,23 @@ type NativeGroupNames = NativeHandle & { keys(): NativeHandle };
 type NativeMatcher = NativeHandle & {
   capturingGroupNames(): NativeGroupNames;
 };
+
+function estimatedRe2Bytes(pattern: string): number {
+  let estimate = Math.max(1, pattern.length) * 1_024;
+  const unicodePropertyCount = pattern.match(/\\p\{[^}]+\}/gu)?.length ?? 0;
+  for (let index = 0; index < unicodePropertyCount; index += 1) estimate *= 8;
+  for (const match of pattern.matchAll(/\{(\d+)(?:,(\d*)?)?\}/gu)) {
+    const upper = match[2] ? Number(match[2]) : Number(match[1]);
+    // A large flat repetition is cheap in RE2. Cap its contribution here so
+    // this guard focuses on the nested/Unicode combinations that expand the
+    // compiler's intermediate representation.
+    estimate *= Math.min(32, Math.max(2, Number.isSafeInteger(upper) ? upper : 2));
+    if (estimate > MAX_ESTIMATED_RE2_BYTES) return estimate;
+  }
+  const repeatedAtomCount = pattern.match(/[+*]/gu)?.length ?? 0;
+  for (let index = 0; index < repeatedAtomCount; index += 1) estimate *= 2;
+  return estimate;
+}
 
 /**
  * Compiles an expression while recording every WASM allocation RE2 makes.
@@ -140,6 +163,9 @@ export function withAdvancedMatcher<T>(
   if (!rule.pattern) throw new Error("Expression is required.");
   if (rule.pattern.length > MAX_PATTERN_LENGTH) {
     throw new Error(`Expression exceeds ${MAX_PATTERN_LENGTH} characters.`);
+  }
+  if (estimatedRe2Bytes(rule.pattern) > MAX_ESTIMATED_RE2_BYTES) {
+    throw new Error("Expression exceeds the safe RE2 compilation limit.");
   }
   const owned: NativeHandle[] = [];
   try {

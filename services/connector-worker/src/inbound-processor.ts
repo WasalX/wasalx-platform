@@ -90,6 +90,7 @@ export class InboundProcessor {
   private readonly customerCacheTtlMs: number;
   private readonly customerCacheMaxEntries: number;
   private readonly now: () => number;
+  private readonly localDrainTails = new Map<string, Promise<void>>();
 
   constructor(
     private readonly repository: InboundRepository,
@@ -116,6 +117,26 @@ export class InboundProcessor {
   }
 
   async drainTenant(tenantId: string) {
+    const run = () => this.drainTenantUnlocked(tenantId);
+    if (typeof this.repository.withTenantDrainLock === "function") {
+      return this.repository.withTenantDrainLock(tenantId, run);
+    }
+    // Unit-only repositories are intentionally lightweight. Keep their
+    // behavior faithful to the production fence when two drains overlap.
+    const previous = this.localDrainTails.get(tenantId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => { release = resolve; });
+    const queued = previous.then(() => current);
+    this.localDrainTails.set(tenantId, queued);
+    await previous;
+    try { return await run(); }
+    finally {
+      release();
+      if (this.localDrainTails.get(tenantId) === queued) this.localDrainTails.delete(tenantId);
+    }
+  }
+
+  private async drainTenantUnlocked(tenantId: string) {
     const startedAt = this.now();
     let totalEvents = 0;
     let totalAcknowledgements = 0;

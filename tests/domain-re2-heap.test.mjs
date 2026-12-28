@@ -95,6 +95,17 @@ test("matchers are freed when the expression is rejected after allocation", () =
   assert.deepEqual(values("abc", { pattern: "b" }), ["b"]);
 });
 
+test("oversized advanced expressions are rejected before they can poison the RE2 heap", () => {
+  const oversized = String.raw`(?:\p{L}{1,29}[0-9]+){1,3}`;
+  for (let index = 0; index < 50; index += 1) {
+    assert.throws(
+      () => values("abc123", { pattern: oversized }),
+      /safe RE2 compilation limit/u,
+    );
+  }
+  assert.deepEqual(values("abc123", { pattern: "[a-z]+[0-9]+" }), ["abc123"]);
+});
+
 test("validation messages are unchanged", () => {
   const long = "a".repeat(241);
   for (const [overrides, message] of [

@@ -40,6 +40,7 @@ import {
 } from "./waha-worker-registry.js";
 import { verifyDrainJob } from "./tenant-job.js";
 import type { DrainJob } from "./types.js";
+import { connectorWorkerPoolOptions } from "./pool-options.js";
 import {
   currentTraceCarrier,
   recordAuthorizationAnomaly,
@@ -56,6 +57,7 @@ const jobSecret = required("WORKER_JOB_JWT_SECRET");
 const poolOptions = {
   connectionString: databaseUrl,
   max: Number(process.env.DATABASE_POOL_SIZE ?? 10),
+  ...connectorWorkerPoolOptions,
   statement_timeout: 15_000,
   // Compiling plans costs more than these short claims take.
   options: "-c role=wasalx_connector_worker -c jit=off",

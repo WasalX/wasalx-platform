@@ -49,6 +49,21 @@ export type QuarantineReason="IDENTIFIER_LIMIT_EXCEEDED"|"MEDIA_MALWARE_DETECTED
 export class InboundRepository{
   private readonly pool:Pool;
   constructor(pool:Pool){this.pool=pool}
+  /**
+   * Keep the tenant drain fence on a checked-out session for the full drain.
+   * Advisory locks are visible across worker replicas, unlike an in-process
+   * promise queue, and the lock is released even when processing fails.
+   */
+  async withTenantDrainLock<T>(tenantId:string, operation:()=>Promise<T>):Promise<T>{
+    const client=await this.pool.connect();
+    try{
+      await client.query("SELECT pg_advisory_lock(hashtextextended('inbound-drain:'||$1::text,0))",[tenantId]);
+      return await operation();
+    }finally{
+      try{await client.query("SELECT pg_advisory_unlock(hashtextextended('inbound-drain:'||$1::text,0))",[tenantId]);}
+      finally{client.release();}
+    }
+  }
   async projectCoexistence(event: InboundEvent, leaseId: string, appId: string) {
     return this.tenant(event.tenantId, client => projectCoexistence(client, event, leaseId, appId));
   }
