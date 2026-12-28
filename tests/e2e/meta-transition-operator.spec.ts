@@ -29,6 +29,7 @@ import type {
   MetaTransitionOperatorAction,
 } from "../../packages/core/src/meta-transition-operator-contract.ts";
 import { captureViewport } from "./viewport-capture";
+import { journeyCapturePath } from "./journey-captures.mjs";
 import { expectFieldError } from "./field-errors";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
@@ -339,11 +340,53 @@ async function screenshot(
   });
 }
 
+async function setOperatorTheme(page: Page, theme: "dark" | "light") {
+  const shell = page.locator(`[data-console].theme-${theme}`);
+  if (await shell.isVisible()) return;
+  await openPlatformAccount(page);
+  await page.getByRole("button", {
+    name: t(theme === "dark" ? "platform.theme.useDarkLabel" : "platform.theme.useLightLabel"),
+    exact: true,
+  }).click();
+  await expect(shell).toBeVisible();
+  const account = page.locator('button[aria-controls="platform-account"]');
+  if ((await account.getAttribute("aria-expanded")) === "true")
+    await account.click();
+  await expect(account).toHaveAttribute("aria-expanded", "false");
+}
+
+async function journeyScreenshot(page: Page, info: TestInfo, name: string, theme: "dark" | "light", subject: Locator, ...details: Locator[]) {
+  await captureViewport(page, subject, details, {
+    path: journeyCapturePath(name, info.project.name, theme, locale),
+    animations: "disabled",
+    caret: "hide",
+    scale: "css",
+  });
+}
+
 test("operator records three explicit local reviews and independently selected managed target terms", async ({
   page,
 }, info) => {
   const x = await setup(page),
     h = x.h;
+  for (const [theme, switchTo] of [["dark", null], ["light", "light"]] as const) {
+    if (switchTo) {
+      await x.dialog().getByRole("button", { name: t("platform.actions.closeDialog"), exact: true }).click();
+      await setOperatorTheme(page, switchTo);
+      await x.open(false);
+    }
+    await journeyScreenshot(page, info, "platform-meta-transition-before-review", theme, x.dialog().getByRole("heading", { name: h.current.name, exact: true }));
+    await prepare(page, "PREREQUISITES");
+    await x.dialog().getByRole("button", { name: text("review"), exact: true }).click();
+    const confirmation = x.dialog().getByText(text("confirmBody"), { exact: true });
+    await expect(confirmation).toBeVisible();
+    await journeyScreenshot(page, info, "platform-meta-transition-cancel", theme, confirmation);
+    await x.dialog().getByRole("button", { name: t("platform.actions.cancel"), exact: true }).click();
+    expect(h.writes).toHaveLength(0);
+  }
+  await x.dialog().getByRole("button", { name: t("platform.actions.closeDialog"), exact: true }).click();
+  await expect(x.dialog()).toHaveCount(0);
+  await x.open(false);
   // #1510: Review stays enabled with no approval chosen; pressing it names the
   // select, links the catalogue error and moves focus to it.
   const kind = x

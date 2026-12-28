@@ -167,7 +167,7 @@ test("tenant search retries a failed cursor and reaches workspace 201 without du
 
 test("workspace creation enforces name limits and distinguishes accepted and rejected writes", async ({
   page,
-}) => {
+}, info) => {
   const writes: unknown[] = [];
   const options = {
     zammadVersions: ["9.1.0", "9.0.2"],
@@ -230,6 +230,19 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
     name: t("platform.form.ownerOidc"),
     exact: true,
   });
+  for (const theme of ["dark", "light"] as const) {
+    await setPlatformTheme(page, theme);
+    await open.click();
+    await dialog.getByRole("textbox", { name: t("platform.form.ownerName"), exact: true }).fill(workspace.owner.displayName);
+    await dialog.getByRole("textbox", { name: t("platform.form.ownerEmail"), exact: true }).fill(workspace.owner.email);
+    await capturePlatformState(page, info, "platform-workspace-creation", theme, dialog);
+    await discardPlatformDialog(dialog);
+    await expect(dialog).toHaveCount(0);
+  }
+  // The capture pass intentionally opens the same form before the
+  // rejection-path assertions. Restore the first-read failure so the
+  // original retry journey still exercises its unavailable-options branch.
+  optionReads = 0;
   for (const rejected of [false, true]) {
     await open.click();
     await dialog
@@ -406,10 +419,7 @@ test("a workspace shows its first owner's invitation and sends it again once per
   expect(keys[1]).toBe(keys[0]);
 });
 
-test(
-  "worker drain and reactivate send current versions and keep a rejected write open",
-  { tag: "@tablet" },
-  async ({ page }) => {
+test("worker drain and reactivate send current versions and keep a rejected write open", async ({ page }, info) => {
     const overviewResponse = await page.request.get(
       `${api}/operations/overview`,
     );
@@ -420,12 +430,22 @@ test(
     )!;
     let current = seeded;
     const writes: unknown[] = [];
+    let capturePass = false;
     await page.route(`**${api}/operations/overview`, (route) =>
       route.fulfill({ json: { ...overview, workers: [current] } }),
     );
     await page.route(`**${api}/waha-workers/${worker}/mode`, (route) => {
       if (route.request().method() !== "PATCH") return route.fallback();
-      writes.push(route.request().postDataJSON());
+      const body = route.request().postDataJSON();
+      if (capturePass) {
+        current = {
+          ...current,
+          lifecycle_state: body.lifecycleState,
+          version: Number(current.version) + 1,
+        };
+        return route.fulfill({ json: { ok: true } });
+      }
+      writes.push(body);
       if (writes.length === 3) {
         current = { ...current, lifecycle_state: "DRAINING", version: 10 };
         return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
@@ -450,6 +470,33 @@ test(
     });
     const dialog = page.getByRole("dialog");
     const reason = "Fixture worker maintenance";
+    capturePass = true;
+    for (const theme of ["dark", "light"] as const) {
+      await setPlatformTheme(page, theme);
+      current = { ...seeded, lifecycle_state: "ACTIVE" };
+      await gotoPlatform(page, `worker-${theme}-active`);
+      await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
+      await openPlatformPlace(page, "capacity");
+      await drain.click();
+      await expect(dialog).toBeVisible();
+      await capturePlatformState(page, info, "platform-worker-mode", theme, dialog);
+      await dialog.getByRole("textbox", { name: t("platform.form.operationalReason"), exact: true }).fill(reason);
+      await dialog.getByRole("button", { name: t("platform.actions.beginDrain"), exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(reactivate).toBeVisible();
+      await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
+      await openPlatformPlace(page, "capacity");
+      await reactivate.click();
+      await expect(dialog).toBeVisible();
+      await capturePlatformState(page, info, "platform-worker-reactivate", theme, dialog);
+      await dialog.getByRole("button", { name: t("platform.actions.cancel"), exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+    }
+    capturePass = false;
+    writes.length = 0;
+    current = seeded;
+    await gotoPlatform(page, "worker-final");
+    await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
     await openPlatformPlace(page, "capacity");
     for (const [action, status] of [
       ["drain", 200],
@@ -524,42 +571,39 @@ test(
 
 test("a support creation conflict directs the operator to review existing access", async ({
   page,
-}) => {
+}, info) => {
   await page.route(`**${api}/support-access`, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
   });
 
-  await openPlatformPlace(page, "support");
-  await page
-    .getByRole("button", {
-      name: t("platform.support.newRequest"),
-      exact: true,
-    })
-    .click();
   const dialog = page.getByRole("dialog", {
     name: t("platform.dialog.support.title"),
   });
-  await dialog
-    .getByRole("combobox", { name: t("platform.form.workspace") })
-    .selectOption(process.env.WASALX_E2E_PLATFORM_TENANT_ID!);
-  await dialog
-    .getByRole("textbox", { name: t("platform.form.operationalReason") })
-    .fill("Fixture support request");
-  await dialog
-    .getByRole("button", {
+  for (const theme of ["dark", "light"] as const) {
+    await setPlatformTheme(page, theme);
+    await openPlatformPlace(page, "support");
+    await page.getByRole("button", {
+      name: t("platform.support.newRequest"),
+      exact: true,
+    }).click();
+    await dialog.getByRole("combobox", { name: t("platform.form.workspace") }).selectOption(process.env.WASALX_E2E_PLATFORM_TENANT_ID!);
+    await dialog.getByRole("textbox", { name: t("platform.form.operationalReason") }).fill("Fixture support request");
+    await dialog.getByRole("button", {
       name: t("platform.actions.sendRequest"),
       exact: true,
-    })
-    .click();
-  await expect(dialog.getByRole("alert")).toHaveText(
-    t("platform.feedback.supportRequestConflict"),
-  );
+    }).click();
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toHaveText(t("platform.feedback.supportRequestConflict"));
+    await capturePlatformState(page, info, "platform-support-creation-conflict", theme, alert, dialog);
+    await discardPlatformDialog(dialog);
+    await expect(dialog).toHaveCount(0);
+  }
 });
 
 test("a support cancellation conflict reloads the open request", async ({
   page,
-}) => {
+}, info) => {
   const overviewResponse = await page.request.get(`${api}/operations/overview`);
   expect(overviewResponse.ok()).toBe(true);
   const overview = (await overviewResponse.json()) as PlatformOverview;
@@ -590,38 +634,36 @@ test("a support cancellation conflict reloads the open request", async ({
     return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
   });
 
-  await page.clock.runFor(30_100);
-  await openPlatformPlace(page, "support");
-  await page
-    .getByRole("button", {
-      name: t("platform.support.inspectLabel", { tenant: tenantName! }),
-      exact: true,
-    })
-    .click();
   const drawer = page.getByRole("dialog", { name: tenantName!, exact: true });
-  await expect(
-    drawer.getByText(t("platform.states.pending"), { exact: true }),
-  ).toBeVisible();
   const cancel = drawer.getByRole("button", {
     name: t("platform.actions.cancelSupport"),
     exact: true,
   });
-  await cancel.click();
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", {
+  for (const theme of ["dark", "light"] as const) {
+    conflicted = false;
+    await setPlatformTheme(page, theme);
+    await gotoPlatform(page, `support-${theme}`);
+    await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
+    await page.clock.runFor(30_100);
+    await openPlatformPlace(page, "support");
+    await page.getByRole("button", {
+      name: t("platform.support.inspectLabel", { tenant: tenantName! }),
+      exact: true,
+    }).click();
+    await expect(drawer.getByText(t("platform.states.pending"), { exact: true })).toBeVisible();
+    await cancel.click();
+    await page.getByRole("alertdialog").getByRole("button", {
       name: t("platform.actions.cancelSupport"),
       exact: true,
-    })
-    .click();
-
-  await expect(
-    drawer.getByText(t("platform.states.cancelled"), { exact: true }),
-  ).toBeVisible();
-  await expect(drawer.getByRole("alert")).toHaveText(
-    t("platform.feedback.conflict"),
-  );
-  await expect(cancel).toHaveCount(0);
+    }).click();
+    await expect(drawer.getByText(t("platform.states.cancelled"), { exact: true })).toBeVisible();
+    const alert = drawer.getByRole("alert");
+    await expect(alert).toHaveText(t("platform.feedback.conflict"));
+    await capturePlatformState(page, info, "platform-support-cancellation-conflict", theme, alert, drawer);
+    await expect(cancel).toHaveCount(0);
+    await drawer.getByRole("button", { name: t("platform.actions.close"), exact: true }).click();
+    await expect(drawer).toHaveCount(0);
+  }
 });
 
 // WCAG 2.5.3 Label in Name (#1508): while the request loads, the button keeps
@@ -923,6 +965,54 @@ async function expectNoTracking(targets: Record<string, Locator>) {
     for (const spacing of spacings)
       expect(spacing, `${name} has no Arabic letter-spacing`).toBe("normal");
   }
+}
+
+async function setPlatformTheme(page: Page, theme: "dark" | "light") {
+  const shell = page.locator(`[data-console].theme-${theme}`);
+  if (await shell.isVisible()) return;
+  await openPlatformAccount(page);
+  await page.getByRole("button", {
+    name: t(theme === "dark" ? "platform.theme.useDarkLabel" : "platform.theme.useLightLabel"),
+    exact: true,
+  }).click();
+  await expect(shell).toBeVisible();
+  const account = page.locator('button[aria-controls="platform-account"]');
+  if ((await account.getAttribute("aria-expanded")) === "true")
+    await account.click();
+  await expect(account).toHaveAttribute("aria-expanded", "false");
+}
+
+async function gotoPlatform(page: Page, marker: string) {
+  const target = new URL(platformUrl!);
+  target.searchParams.set("journey", marker);
+  // A paused Playwright clock also pauses the platform's streamed shell
+  // scheduler during a full navigation. Let the shell hydrate, then return
+  // to the controlled timeline used by these journeys.
+  await page.clock.resume();
+  await page.goto(target.href);
+  await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+}
+
+async function discardPlatformDialog(dialog: Locator) {
+  await dialog
+    .getByRole("button", { name: t("platform.actions.closeDialog"), exact: true })
+    .click();
+  const discard = dialog.getByRole("button", {
+    name: t("platform.dialog.discard.discard"),
+    exact: true,
+  });
+  if (await discard.count()) await discard.click();
+}
+
+async function capturePlatformState(page: Page, info: TestInfo, name: string, theme: "dark" | "light", subject: Locator, ...details: Locator[]) {
+  await expect(subject).toBeVisible();
+  await captureViewport(page, subject, details, {
+    path: journeyCapturePath(name, info.project.name, theme, locale),
+    animations: "disabled",
+    caret: "hide",
+    scale: "css",
+  });
 }
 
 async function verifyStaleDialogPolish(dialog: Locator, conflict: Locator) {
