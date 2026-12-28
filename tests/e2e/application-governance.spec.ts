@@ -5,6 +5,7 @@ import {
   auditWorkspaceJourney,
   registerAuditPagingJourney,
 } from "./audit-workspace.fixture";
+import { registerPrivacyFormJourneys } from "./privacy-forms.fixture";
 import { registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
 import { supportScopeJourney } from "./workspace-access.fixture";
 import { registerTeamActionJourneys } from "./team-actions.fixture";
@@ -14,6 +15,7 @@ import { registerDeliveryCaseFormJourneys } from "./deliveries-cases-forms.fixtu
 import { registerStoredAlertJourney } from "./stored-alerts.fixture";
 import { registerHelpDeskHealthJourney } from "./help-desk-health.fixture";
 import {
+  expectPathFailure,
   installApplicationHooks,
   navigationLink,
   open,
@@ -26,6 +28,7 @@ if (role === "tenant_admin") registerStoredAlertJourney("en", open);
 // Owner shards have no spare time (#527); an administrator sees the same Home.
 if (role === "tenant_admin") registerHelpDeskHealthJourney("en", open);
 registerPrivacySettingsJourneys("en", role);
+registerPrivacyFormJourneys("en", role, expectPathFailure);
 registerAuditPagingJourney("en", role);
 
 test(

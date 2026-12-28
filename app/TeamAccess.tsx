@@ -467,14 +467,12 @@ export function TeamAccess({
     rowHeight: 64,
     mobileRowHeight: 132,
     overscan: 8,
-    threshold: 50,
   });
   const pastWindow = useTableWindow<HTMLTableElement>({
     count: past.length,
     rowHeight: 64,
     mobileRowHeight: 132,
     overscan: 8,
-    threshold: 50,
   });
   const visiblePeopleEntries = peopleWindow.virtualized
     ? peopleEntries.slice(peopleWindow.startIndex, peopleWindow.endIndex)
