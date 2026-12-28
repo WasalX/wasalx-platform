@@ -148,7 +148,7 @@ export function registerDeliveryCaseFormJourneys(
     ]);
   });
 
-  test("cases paging and detach keep focus while busy on virtualized rows", async ({
+  test("cases paging and detach keep focus while busy on a multi-page list", async ({
     page,
   }) => {
     const firstPage = Array.from({ length: 200 }, (_, i) => makeCaseRow(i + 1));
@@ -178,7 +178,7 @@ export function registerDeliveryCaseFormJourneys(
       method: "GET",
       settled: async () => {
         await expect(loadOlder).toHaveCount(0);
-        await expectFocusOn(page, page.locator(".wide-table").first());
+        await expectFocusOn(page, page.locator(".table-scroll").first());
       },
     });
 

@@ -644,7 +644,7 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
   return <Dialog context={tenant.name} title={t("platform.metaRouting.title")} busy={busy} close={close} feedback={feedback}>{requestClose => <>
     <p className={styles.routingDetails}>{t("platform.metaRouting.boundary")}</p>
     <form className={styles.formGrid} noValidate onSubmit={event => { event.preventDefault(); void resolve(event.currentTarget); }}>
-      <label><span id="meta-routing-connection-label">{t("platform.metaRouting.connectionReference")} <small aria-hidden="true">{t("common.forms.required")}</small></span><input dir="ltr" required value={reference} disabled={busy || held} aria-labelledby="meta-routing-connection-label" aria-invalid={Boolean(referenceError) || undefined} aria-describedby={referenceError ? "meta-routing-connection-error" : undefined} onChange={event => {
+      <label><span><span id="meta-routing-connection-label">{t("platform.metaRouting.connectionReference")}</span> <small aria-hidden="true">{t("common.forms.required")}</small></span><input dir="ltr" required value={reference} disabled={busy || held} aria-labelledby="meta-routing-connection-label" aria-invalid={Boolean(referenceError) || undefined} aria-describedby={referenceError ? "meta-routing-connection-error" : undefined} onChange={event => {
         const next = event.target.value;
         generation.current++; setReference(next); setData(null); setFeedback(undefined); setSaved(false); pending.current = null;
         if (referenceError && !connectionReferenceProblem(next)) setReferenceError(null);

@@ -440,25 +440,44 @@ for (const [locale, width] of [
         return route.fulfill({ json: { connectionId, sessionId, phoneNumberId: "100000000000001", accountId: "200000000000001", declaration: null, review: null } });
       }
       if (path === `operations/tenants/${tenantId}/meta/account-transitions`) {
-        return route.fulfill({ json: { tenantId, plans: [{ id: planId, name: reviewState.name, phase: reviewState.phase, requestedMode: reviewState.requestedMode, revision: reviewState.revision }] } });
+        return route.fulfill({ json: { tenantId, plans: [{ id: planId, name: reviewState.name, phase: reviewState.phase, requestedMode: reviewState.requestedMode, revision: reviewState.revision, sourceCurrency: reviewState.sourceCurrency, targetCurrency: reviewState.targetCurrency }] } });
       }
       if (path === `operations/tenants/${tenantId}/meta/account-transitions/${planId}/review`) {
         return route.fulfill({ json: reviewState });
       }
       if (path === `operations/tenants/${tenantId}/meta/account-transitions/${planId}/review/target`) {
-        const key = request.headers()["idempotency-key"] ?? "key";
-        const settled = { id: "17000000-0000-4000-8000-000000000001", key, action: "TARGET", state: "APPLIED" };
+        const key = request.headers()["idempotency-key"] ?? "17000000-0000-4000-8000-000000000009";
+        const body = writes.at(-1)!.body;
+        const settled = {
+          tenantId,
+          planId,
+          requestKey: key,
+          action: "TARGET",
+          state: "APPLIED",
+          commandReceiptId: "17000000-0000-4000-8000-000000000001",
+          approvalReceiptId: "18000000-0000-4000-8000-000000000001",
+          duplicate: false,
+          request: body,
+        };
         reviewState = { ...reviewState, revision: 2, actions: { ...reviewState.actions, TARGET: false }, pendingCommand: settled };
         return route.fulfill({ json: settled });
       }
-      if (path === `meta-costs/tenants/${tenantId}/usage`) {
+      if (path === `meta-costs/tenants/${tenantId}`) {
+        const url = new URL(request.url());
+        const selectedAccount = url.searchParams.get("accountId");
         return route.fulfill({
           json: {
-            from: "2026-12-01T00:00:00Z",
-            to: "2026-12-31T23:59:59Z",
-            accounts: [{ id: accountId, label: "Main Meta account", currency: "USD" }],
+            complete: true,
+            selectedCount: 0,
+            selectedSha256: "1".repeat(64),
+            accountId: selectedAccount === "unattributed" ? null : selectedAccount,
+            from: url.searchParams.get("from") ?? "2026-12-01T00:00:00Z",
+            to: url.searchParams.get("to") ?? "2026-12-31T23:59:59Z",
+            accounts: [{ id: accountId, names: ["Main Meta account"] }],
             rows: [],
-            tariffs: [
+            totals: [],
+            coverage: [],
+            tariffs: selectedAccount === accountId ? [
               {
                 id: tariffId,
                 state: tariffActive ? "ACTIVE" : "DRAFT",
@@ -472,15 +491,20 @@ for (const [locale, width] of [
                   purpose: "UPSTREAM_REFERENCE",
                   evidenceMode: "SIMULATED",
                   currency: "USD",
+                  minorUnits: 2,
                   rounding: "LINE",
+                  product: "CLOUD_API",
+                  unit: "DELIVERED_MESSAGE",
+                  pricingModel: "PMP",
+                  policyFamily: "ORDINARY_BUSINESS_MESSAGING",
                   effectiveFrom: "2026-12-01T00:00:00Z",
                   effectiveTo: "2027-01-01T00:00:00Z",
                   timezone: "UTC",
                   sourceSha256: digest,
-                  rates: [{ category: "MARKETING", schedule: "STANDARD", pricingType: "REGULAR", market: "SA", tier: "T1", unitPrice: "0.0125", billable: true }],
+                  rates: [{ category: "utility", schedule: "ORDINARY", pricingType: "regular", market: "SA", tier: "ALL", unitPrice: "0.0125", billable: true }],
                 },
               },
-            ],
+            ] : [],
           },
         });
       }
@@ -489,7 +513,7 @@ for (const [locale, width] of [
         return route.fulfill({ json: { ok: true } });
       }
       if (path === `meta-costs/tenants/${tenantId}/statements`) {
-        return route.fulfill({ json: { items: [] } });
+        return route.fulfill({ json: { statements: [] } });
       }
       if (path === `tenants/${tenantId}/closure`) {
         return route.fulfill({ json: { closure: null } });
@@ -526,6 +550,7 @@ for (const [locale, width] of [
       },
     });
     await dialog.getByRole("button", { name: t("platform.actions.close"), exact: true }).click();
+    await dialog.getByRole("button", { name: t("platform.dialog.discard.discard"), exact: true }).click();
     await expect(dialog).toHaveCount(0);
 
     // 2. MetaTransitionOperator all 8 required fields + busy Save approval (#1516, #1529)
@@ -589,6 +614,7 @@ for (const [locale, width] of [
 
     // 3. MetaCostManagement Activate keeps focus while busy without disabling via ancestor fieldset (#1529)
     await page.evaluate((id) => { window.location.hash = `costs/${id}`; }, tenantId);
+    await root.locator("#costs").getByRole("combobox", { name: t("cost.account"), exact: true }).selectOption(accountId);
     const toggleDraft = root.locator(`button[data-record="${tariffId}"]`);
     await toggleDraft.click();
     const activate = root.getByRole("button", { name: t("cost.manage.activate"), exact: true });

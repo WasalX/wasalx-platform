@@ -6,7 +6,7 @@ import { operatorFailure, operatorFailureMessage, createLatestRequestFence, oper
 import { isAbortError } from "../lib/bot-conversations";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { ModalDialog } from "./ModalDialog";
+import { focusResult, ModalDialog } from "./ModalDialog";
 import { AssignList } from "./cases/AssignList";
 import { CaseDetails } from "./cases/CaseDetails";
 import { EmptyNote, Segmented } from "./design-system/kit";
@@ -205,7 +205,10 @@ export function CaseLifecycle({
       setCanLoadOlder(hasMore);
       if (focused && !hasMore) {
         window.requestAnimationFrame(() => {
-          panelRef.current?.querySelector<HTMLElement>(".wide-table")?.focus();
+          focusResult(
+            panelRef.current?.querySelector<HTMLElement>(".table-scroll") ??
+              null,
+          );
         });
       }
     } catch (loadError) {
