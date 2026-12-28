@@ -114,7 +114,14 @@ test("a route refuses a workspace without its feature, and the portal can read w
     withTenant: async (tenant, run) => {
       tenants.push(tenant);
       return run({
-        query: async (_sql, [key]) => ({ rows: [{ enabled: on.has(key) }] }),
+        query: async (sql, values) => {
+          if (sql.includes("unnest")) {
+            const [keys] = values;
+            return { rows: keys.map((key) => ({ key, enabled: on.has(key) })) };
+          }
+          const [key] = values;
+          return { rows: [{ enabled: on.has(key) }] };
+        },
       });
     },
   };
