@@ -1381,6 +1381,7 @@ export const arabicTenantMessages = {
     "تنتقل كل مجموعة تستخدم هذه القواعد إلى هذا الإصدار.",
   "tenant.rules.operation.restoreBody":
     "يُنسخ إلى إصدار جديد ويُنشر. يبقى القديم في القائمة.",
+  "tenant.rules.operation.confirmationLabel": "عبارة التأكيد",
   "tenant.rules.operation.typeRollback": "اكتب",
   "tenant.rules.operation.rollbackConfirmation": "ROLLBACK",
   "tenant.rules.operation.typeRollbackSuffix": "لاستعادة هذا الإصدار.",

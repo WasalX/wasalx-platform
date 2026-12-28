@@ -1,6 +1,13 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { InlineConfirmation, ModalDialog } from "./ModalDialog";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { busyButton } from "./design-system/primitives";
+import { focusResult, InlineConfirmation, ModalDialog } from "./ModalDialog";
 import { describeRuleChange } from "../lib/rule-version-diff";
 import { ruleSetFamily, type RuleSetVersion } from "../lib/rule-editing";
 import { useI18n } from "./I18nProvider";
@@ -83,15 +90,27 @@ export function RuleGovernanceDialog({
   const [confirmation, setConfirmation] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const readinessTarget = useRef<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const noticeElement = useRef<HTMLDivElement>(null);
+  const firstOlder = useRef<string | null>(null);
+  // A new list can remove the button that asked for it, such as Retry or Publish.
+  useLayoutEffect(() => {
+    if (!versions) return;
+    const older =
+      firstOlder.current &&
+      document.getElementById(`rule-version-${firstOlder.current}`);
+    firstOlder.current = null;
+    focusResult(older || noticeElement.current || heading.current);
+  }, [notice, versions]);
   const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
     try {
       const response = await fetch("/api/rule-sets?limit=200", {
         cache: "no-store",
       });
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const value = (await response.json()) as RuleSetVersion[];
+      setError(null);
       setVersions(value);
       setCanLoadOlder(value.length === 200);
       const active = value.find((item) => item.state === "ACTIVE");
@@ -136,6 +155,7 @@ export function RuleGovernanceDialog({
       );
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const next = (await response.json()) as RuleSetVersion[];
+      firstOlder.current = next[0]?.id ?? null;
       setVersions((current) => [
         ...(current ?? []),
         ...next.filter(
@@ -299,10 +319,11 @@ export function RuleGovernanceDialog({
       }
       const result = (await response.json()) as { resultId: string };
       cloneRequest.current = null;
-      setCloneSourceId(null);
       setNotice(t("tenant.rules.notice.cloned"));
       setLeftId(result.resultId);
       await load();
+      // Only now: its button stays the busy one until the list is read again.
+      setCloneSourceId(null);
       changed();
     } catch (problem) {
       setError(operatorFailureMessage(problem, t("common.errors.network")));
@@ -374,7 +395,7 @@ export function RuleGovernanceDialog({
       <div className="modal rule-governance-dialog">
         <div className="modal-head">
           <div>
-            <h2 id="rule-history-title">
+            <h2 id="rule-history-title" ref={heading} tabIndex={-1}>
               {t("tenant.rules.governance.title")}
             </h2>
           </div>
@@ -387,7 +408,12 @@ export function RuleGovernanceDialog({
           </button>
         </div>
         {notice ? (
-          <div className="settings-feedback success" role="status">
+          <div
+            className="settings-feedback success"
+            ref={noticeElement}
+            role="status"
+            tabIndex={-1}
+          >
             <span>✓</span>
             <p>{notice}</p>
           </div>
@@ -399,10 +425,10 @@ export function RuleGovernanceDialog({
             {versions === null ? (
               <button
                 className="button small"
-                disabled={loading}
+                {...busyButton(loading)}
                 onClick={() => void load()}
               >
-                {t("common.actions.retry")}
+                {t(loading ? "common.status.loading" : "common.actions.retry")}
               </button>
             ) : (
               <button className="text-button" onClick={() => setError(null)}>
@@ -411,7 +437,7 @@ export function RuleGovernanceDialog({
             )}
           </div>
         ) : null}
-        {loading && versions === null ? (
+        {loading && versions === null && !error ? (
           <div className="review-loading" role="status">
             <span />
             <span />
@@ -431,7 +457,7 @@ export function RuleGovernanceDialog({
                 </div>
                 <button
                   className="button small secondary"
-                  disabled={loading}
+                  {...busyButton(loading)}
                   onClick={() => void load()}
                 >
                   {t(
@@ -442,7 +468,11 @@ export function RuleGovernanceDialog({
                 </button>
               </div>
               {items.map((item) => (
-                <article key={item.id}>
+                <article
+                  id={`rule-version-${item.id}`}
+                  key={item.id}
+                  tabIndex={-1}
+                >
                   <span className="rule-version-number">
                     {t("tenant.rules.versionShort")}
                     <bdi>{formatNumber(item.version, locale)}</bdi>
@@ -502,9 +532,11 @@ export function RuleGovernanceDialog({
                       <button
                         className="button small secondary"
                         disabled={
-                          operating ||
-                          Boolean(cloneSourceId && cloneSourceId !== item.id)
+                          cloneSourceId === null
+                            ? operating
+                            : cloneSourceId !== item.id
                         }
+                        {...busyButton(operating && cloneSourceId === item.id)}
                         onClick={() => void cloneVersion(item)}
                       >
                         {t(
@@ -560,7 +592,7 @@ export function RuleGovernanceDialog({
                 <div className="audit-pagination">
                   <button
                     className="button secondary"
-                    disabled={loadingOlder}
+                    {...busyButton(loadingOlder)}
                     onClick={() => void loadOlder()}
                   >
                     {t(
@@ -636,8 +668,9 @@ export function RuleGovernanceDialog({
                 <button
                   className="button primary"
                   disabled={
-                    !leftId || !rightId || leftId === rightId || comparing
+                    !comparing && (!leftId || !rightId || leftId === rightId)
                   }
+                  {...busyButton(comparing)}
                   onClick={() => void compare()}
                 >
                   {t(
@@ -800,18 +833,27 @@ export function RuleGovernanceDialog({
                   </ul>
                 ) : null}
                 {operation.kind === "rollback" ? (
-                  <label className="rule-rollback-confirmation">
-                    {t("tenant.rules.operation.typeRollback")}{" "}
-                    <code>
-                      {t("tenant.rules.operation.rollbackConfirmation")}
-                    </code>{" "}
-                    {t("tenant.rules.operation.typeRollbackSuffix")}
+                  <div className="rule-rollback-confirmation">
+                    <span id="rule-rollback-instruction">
+                      {t("tenant.rules.operation.typeRollback")}{" "}
+                      <code dir="ltr">
+                        {t("tenant.rules.operation.rollbackConfirmation")}
+                      </code>{" "}
+                      {t("tenant.rules.operation.typeRollbackSuffix")}
+                    </span>
+                    <label htmlFor="rule-rollback-phrase">
+                      {t("tenant.rules.operation.confirmationLabel")}
+                    </label>
                     <input
-                      value={confirmation}
-                      onChange={(event) => setConfirmation(event.target.value)}
+                      aria-describedby="rule-rollback-instruction"
                       autoComplete="off"
+                      dir="ltr"
+                      id="rule-rollback-phrase"
+                      onChange={(event) => setConfirmation(event.target.value)}
+                      spellCheck={false}
+                      value={confirmation}
                     />
-                  </label>
+                  </div>
                 ) : null}
                 <div className="modal-actions">
                   <button
@@ -833,11 +875,12 @@ export function RuleGovernanceDialog({
                         : "button connection-detail-danger-button"
                     }
                     disabled={
-                      operating ||
-                      readiness?.ready !== true ||
-                      (operation.kind === "rollback" &&
-                        confirmation !== "ROLLBACK")
+                      !operating &&
+                      (readiness?.ready !== true ||
+                        (operation.kind === "rollback" &&
+                          confirmation !== "ROLLBACK"))
                     }
+                    {...busyButton(operating)}
                     onClick={() => void execute()}
                   >
                     {t(

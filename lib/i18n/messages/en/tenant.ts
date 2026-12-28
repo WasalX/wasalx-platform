@@ -1437,6 +1437,7 @@ export const englishTenantMessages = {
     "Every group that uses these rules changes to this version.",
   "tenant.rules.operation.restoreBody":
     "It is copied into a new version and published. The old one stays in the list.",
+  "tenant.rules.operation.confirmationLabel": "Confirmation phrase",
   "tenant.rules.operation.typeRollback": "Type",
   "tenant.rules.operation.rollbackConfirmation": "ROLLBACK",
   "tenant.rules.operation.typeRollbackSuffix": "to restore this version.",

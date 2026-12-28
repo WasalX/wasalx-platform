@@ -627,7 +627,9 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /inspect\(String\(row\.id\)\)/u);
 
   assert.match(app, /safeTestCurrent/u);
-  assert.match(app, /disabled=\{\s*!form\.name\.trim\(\) \|\|\s*!safeTestCurrent \|\|\s*saving \|\|/u);
+  // Publish stays on and names what is missing (#1516); an untried rule is still never sent.
+  assert.match(app, /publishing && !safeTestCurrent\s*\? t\("tenant\.rules\.errors\.testBeforeSave"\)/u);
+  assert.match(app, /if \(saving \|\| rejects\("publish"\)\) return;\s*setSaving\(true\);/u);
   assert.match(app, /\bsavedExamples:\s*\[tested\]/u);
   assert.match(app, /t\(\s*rows\.length\s*\? "tenant\.rules\.activeSet"\s*: "tenant\.rules\.noActiveSet",?\s*\)/u);
   assertDictionaryCopy(messages, "tenant.rules.activeSet", "Rules in use");

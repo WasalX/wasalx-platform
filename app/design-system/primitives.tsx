@@ -7,6 +7,16 @@ export function guardBusyButton(event: MouseEvent<HTMLButtonElement>) {
   event.stopPropagation();
 }
 
+/** A plain button that runs its own action keeps focus while it does. Leave `disabled` for other reasons. */
+export const busyButton = (busy: boolean) =>
+  busy
+    ? {
+        "aria-busy": true,
+        "aria-disabled": true,
+        onClickCapture: guardBusyButton,
+      }
+    : {};
+
 export type ButtonVariant = "secondary" | "primary" | "danger";
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
