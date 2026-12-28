@@ -1,5 +1,11 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { isOwnedSecretReference } from "@wasalx/core/secret-reference";
+import {
+  SecretCache,
+  type SecretCacheKey,
+  type SecretCacheOptions,
+  type SecretCacheRefreshResult,
+} from "./secret-cache.js";
 
 const MAX_RESPONSE_BYTES = 16_384;
 
@@ -8,6 +14,7 @@ export class ZammadServiceSecretService implements OnModuleDestroy {
   private readonly baseUrl: URL;
   private readonly bearerToken: string;
   private readonly controller = new AbortController();
+  private signingSecretCache = new SecretCache<string>();
 
   constructor() {
     this.baseUrl = new URL(required("SECRET_SIDECAR_URL"));
@@ -17,8 +24,31 @@ export class ZammadServiceSecretService implements OnModuleDestroy {
     }
   }
 
+  configureSigningSecretCache(options: SecretCacheOptions) {
+    this.signingSecretCache = new SecretCache<string>(options);
+  }
+
+  clearSigningSecretCache() {
+    this.signingSecretCache.clear();
+  }
+
   async resolveSigningSecret(reference: string, owner: { tenantId: string; instanceId: string }) {
-    return (await this.resolveCredentials(reference, owner)).jwtSecret;
+    const cacheKey = signingSecretCacheKey(reference, owner);
+    return this.signingSecretCache.getOrLoad(
+      cacheKey,
+      async () => (await this.resolveCredentials(reference, owner)).jwtSecret,
+    );
+  }
+
+  async refreshSigningSecret(
+    reference: string,
+    owner: { tenantId: string; instanceId: string },
+  ): Promise<SecretCacheRefreshResult<string>> {
+    const cacheKey = signingSecretCacheKey(reference, owner);
+    return this.signingSecretCache.refresh(
+      cacheKey,
+      async () => (await this.resolveCredentials(reference, owner)).jwtSecret,
+    );
   }
 
   async resolveApiToken(reference: string, owner: { tenantId: string; instanceId: string }, signal?: AbortSignal) {
@@ -104,8 +134,29 @@ export class ZammadServiceSecretService implements OnModuleDestroy {
   }
 
   onModuleDestroy() {
+    this.signingSecretCache.clear();
     this.controller.abort();
   }
+}
+
+function signingSecretCacheKey(
+  reference: string,
+  owner: { tenantId: string; instanceId: string },
+): SecretCacheKey {
+  if (typeof reference !== "string" || !owner || typeof owner.tenantId !== "string" || typeof owner.instanceId !== "string") {
+    throw invalidSecret();
+  }
+  validateReference(reference);
+  validateInstanceId(owner.instanceId);
+  if (!isOwnedSecretReference(reference, { kind: "zammad", tenantId: owner.tenantId, purpose: "service" })) {
+    throw invalidSecret();
+  }
+  return {
+    ownerKind: "zammad",
+    tenantId: owner.tenantId,
+    scopeId: owner.instanceId,
+    reference,
+  };
 }
 
 class ZammadServiceSecretError extends Error {

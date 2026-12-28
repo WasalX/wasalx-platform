@@ -275,6 +275,10 @@
     "./product-release": {
       "types": "./dist/product-release.d.ts",
       "default": "./dist/product-release.js"
+    },
+    "./http-pool": {
+      "types": "./dist/http-pool.d.ts",
+      "default": "./dist/http-pool.js"
     }
   },
   "files": [
@@ -285,7 +289,8 @@
     "typecheck": "tsc -p tsconfig.package.json --noEmit && tsc -p tsconfig.domain.json --noEmit"
   },
   "dependencies": {
-    "re2-wasm": "1.0.2"
+    "re2-wasm": "1.0.2",
+    "undici": "7.30.2"
   },
   "devDependencies": {
     "typescript": "5.9.3"
