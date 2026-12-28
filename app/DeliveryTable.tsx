@@ -122,7 +122,6 @@ export function DeliveryTable({
     rowHeight: 60,
     mobileRowHeight: 152,
     overscan: 8,
-    threshold: 50,
   });
   const colSpan = compact ? 5 : 6;
   const hideRevealed = useCallback((id: string) => {

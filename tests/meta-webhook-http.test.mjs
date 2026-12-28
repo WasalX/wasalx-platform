@@ -637,12 +637,14 @@ test("signed messages HTTP projection preserves account context without rewritin
   database.resolveMetaWebhookRoute=async key=>!pausedRoute&&key===phoneNumberId?route:undefined;
   database.resolveMetaIdentityWebhookRoute=async key=>{pausedLookups++;return pausedRoute&&key===phoneNumberId?route:undefined;};
   database.withTenant=async(tenant,work)=>{assert.equal(tenant,route.tenant_id);return work({query:async(sql,values=[])=>{
-    if(sql.includes("lock_current_active_tenant_for_event_admission"))return{rows:[{active:true}],rowCount:1};
-    if(sql.includes("pg_advisory_xact_lock"))return{rows:[],rowCount:1};
     if(sql.startsWith("SELECT id,event_type,payload_sha256 FROM event_inbox")){const found=stored.get(values[3]);return{rows:found?[found]:[],rowCount:found?1:0};}
-    if(sql.startsWith("SELECT provider,engine,state FROM connections"))return{rows:[{provider:"META",engine:"CLOUD_API",state:"WORKING"}],rowCount:1};
-    if(sql.startsWith("SELECT state FROM webhook_routes")){if(pausedRoute)assert.equal(values[5],true,"Paused route lock requires an identity marker");return{rows:[{state:pausedRoute?"PAUSED":"ACTIVE"}],rowCount:1};}
-    if(sql.startsWith("SELECT id,state,opaque_session_id"))return{rows:[{id:asset.providerSessionId,state:"WORKING",opaque_session_id:phoneNumberId,waba_id:wabaId}],rowCount:1};
+    if(sql.startsWith("SELECT * FROM app.begin_webhook_admission")){
+      const found=stored.get(values[2]);
+      if(found)return{rows:[{tenant_active:true,duplicate_id:found.id,duplicate_event_type:found.event_type,duplicate_payload_sha256:found.payload_sha256}],rowCount:1};
+      if(pausedRoute)assert.equal(values[7],true,"Paused route lock requires an identity marker");
+      return{rows:[{tenant_active:true,duplicate_id:null,connection_provider:"META",connection_engine:"CLOUD_API",connection_state:"WORKING",heartbeat_due:true,
+        route_count:1,route_state:pausedRoute?"PAUSED":"ACTIVE",session_count:1,session_id:asset.providerSessionId,session_state:"WORKING",opaque_session_id:phoneNumberId,waba_id:wabaId}],rowCount:1};
+    }
     if(sql.startsWith("SELECT app.resolve_meta_identity_source_asset")){
       assert.deepEqual([values[0],values[1],values[3]],[route.connection_id,phoneNumberId,process.env.META_APP_ID]);
       if(pausedRoute){assert.equal(values[2],wabaId);return{rows:[{resolution:pausedProof&&values[3]==="123456789"?{asset,attributed:true}:null}],rowCount:1};}
