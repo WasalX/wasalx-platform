@@ -7,6 +7,9 @@ export const arabicPlatformMessages = {
   "platform.metaRouting.boundary":
     "حدّد الاتصال بدقة، ثم سجّل الإعداد الذي لاحظته شخصيًا. لا يغيّر ذلك إعدادات Meta أو يعيّن التحكم بالمحادثة أو يثبت ملكية العميل أو يفعّل الفوترة. استخدم مرجع دليل غير حساس وبصمته فقط؛ لا تُدخل بيانات اعتماد.",
   "platform.metaRouting.connectionReference": "مرجع الاتصال",
+  "platform.metaRouting.connectionReferenceRequired": "أدخل مرجع الاتصال.",
+  "platform.metaRouting.connectionReferenceInvalid":
+    "أدخل مرجع اتصال صالحًا.",
   "platform.metaRouting.resolve": "تحميل الاتصال الحالي",
   "platform.metaRouting.phone": "أصل رقم الهاتف",
   "platform.metaRouting.account": "حساب واتساب",
@@ -387,23 +390,45 @@ export const arabicPlatformMessages = {
   "platform.metaTransition.reviewKind": "الموافقة",
   "platform.metaTransition.reviewKindRequired": "اختر الموافقة.",
   "platform.metaTransition.evidence": "بصمة الأدلة (SHA-256)",
+  "platform.metaTransition.evidenceRequired": "أدخل بصمة الأدلة (SHA-256).",
+  "platform.metaTransition.evidenceInvalid":
+    "أدخل بصمة SHA-256 مكونة من ٦٤ حرفًا ست عشريًا صغيرًا.",
   "platform.metaTransition.originalGrant":
     "سبقت الموافقة على بيانات الدفع ولا يمكن تغييرها هنا.",
   "platform.metaTransition.sourcePayment": "طريقة الدفع الحالية",
+  "platform.metaTransition.sourcePaymentRequired": "اختر طريقة الدفع الحالية.",
   "platform.metaTransition.payment.CARD": "بطاقة",
   "platform.metaTransition.payment.LINE": "خط ائتمان",
   "platform.metaTransition.arrangement": "ترتيب الدفع",
+  "platform.metaTransition.arrangementRequired": "اختر ترتيب الدفع.",
   "platform.metaTransition.arrangementExpiry": "تنتهي الصلاحية في",
   "platform.metaTransition.originalArrangement": "تمت الموافقة عليه سابقًا",
   "platform.metaTransition.receiver": "معرّف النشاط المستلم",
+  "platform.metaTransition.receiverRequired": "أدخل معرّف النشاط المستلم.",
+  "platform.metaTransition.receiverInvalid":
+    "أدخل أرقامًا فقط لمعرّف النشاط المستلم.",
+  "platform.metaTransition.receiverTooLong":
+    "اختصر معرّف النشاط المستلم إلى {max} رقمًا أو أقل.",
   "platform.metaTransition.termsVersion": "إصدار الشروط",
+  "platform.metaTransition.termsVersionRequired": "أدخل إصدار الشروط.",
+  "platform.metaTransition.termsVersionInvalid":
+    "استخدم الأحرف أو الأرقام أو النقاط أو الشرطات أو الشرطات السفلية فقط.",
+  "platform.metaTransition.termsVersionTooLong":
+    "اختصر إصدار الشروط إلى {max} حرف أو أقل.",
   "platform.metaTransition.terms": "شروط الدفع الجديدة",
+  "platform.metaTransition.termsRequired": "أدخل شروط الدفع الجديدة.",
+  "platform.metaTransition.termsTooLong":
+    "اختصر شروط الدفع الجديدة إلى {max} بايت أو أقل.",
   "platform.metaTransition.acceptTerms":
     "راجعت النشاط المستلم وشروط الدفع هذه.",
   "platform.metaTransition.acceptTermsRequired":
     "أكّد أنك راجعت النشاط المستلم والشروط.",
   "platform.metaTransition.templates": "بصمة أدلة القوالب (SHA-256)",
+  "platform.metaTransition.templatesRequired":
+    "أدخل بصمة أدلة القوالب (SHA-256).",
   "platform.metaTransition.flows": "بصمة أدلة التدفقات (SHA-256)",
+  "platform.metaTransition.flowsRequired":
+    "أدخل بصمة أدلة التدفقات (SHA-256).",
   "platform.metaTransition.confirmEvidence":
     "راجعت الأدلة الخاصة بهذه الموافقة.",
   "platform.metaTransition.confirmEvidenceRequired": "أكّد أنك راجعت الأدلة.",

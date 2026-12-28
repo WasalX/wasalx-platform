@@ -143,3 +143,64 @@ export function metaNumericIdProblem(value: unknown): FieldProblem | null {
   if (typeof value !== "string" || !value) return "required";
   return /^\d{5,32}$/u.test(value) ? null : "format";
 }
+
+export const REVIEW_REFERENCE_MAX_LENGTH = 256;
+
+/** Corrected reference submitted to reprocess a review item: 1-256 UTF-16 units after NFC and trimming, no C0/DEL controls. */
+export function reviewReferenceProblem(value: unknown): FieldProblem | null {
+  if (typeof value !== "string") return "required";
+  const cleaned = value.normalize("NFC").trim();
+  if (!cleaned) return "required";
+  if (cleaned.length > REVIEW_REFERENCE_MAX_LENGTH) return "long";
+  return hasControlCharacters(cleaned) ? "control" : null;
+}
+
+const UUID_REFERENCE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+/** Trimmed connection UUID entered to load a Meta routing observation. */
+export function connectionReferenceProblem(
+  value: unknown,
+): FieldProblem | null {
+  if (typeof value !== "string" || !value.trim()) return "required";
+  return UUID_REFERENCE.test(value.trim()) ? null : "format";
+}
+
+export const META_TRANSITION_RECEIVER_MAX_LENGTH = 32;
+export const META_TRANSITION_TERMS_VERSION_MAX_LENGTH = 128;
+export const META_TRANSITION_TERMS_TEXT_MAX_BYTES = 32_768;
+
+/** Lowercase 64-character SHA-256 digest used by Meta transition review evidence fields. */
+export function sha256HexProblem(value: unknown): FieldProblem | null {
+  if (typeof value !== "string" || !value) return "required";
+  return /^[a-f0-9]{64}$/u.test(value) ? null : "format";
+}
+
+/** Receiving Meta business ID on a managed transition grant: 1-32 ASCII digits. */
+export function metaTransitionReceiverIdProblem(
+  value: unknown,
+): FieldProblem | null {
+  if (typeof value !== "string" || !value) return "required";
+  if (!/^\d+$/u.test(value)) return "format";
+  return value.length > META_TRANSITION_RECEIVER_MAX_LENGTH ? "long" : null;
+}
+
+/** Managed transition terms version: 1-128 ASCII letters, digits, dots, underscores, or hyphens. */
+export function metaTransitionTermsVersionProblem(
+  value: unknown,
+): FieldProblem | null {
+  if (typeof value !== "string" || !value) return "required";
+  if (value.length > META_TRANSITION_TERMS_VERSION_MAX_LENGTH) return "long";
+  return /^[A-Za-z0-9._-]+$/u.test(value) ? null : "format";
+}
+
+/** Managed transition terms document text: 1-32,768 UTF-8 bytes. */
+export function metaTransitionTermsTextProblem(
+  value: unknown,
+): FieldProblem | null {
+  if (typeof value !== "string" || value.length < 1) return "required";
+  return new TextEncoder().encode(value).byteLength >
+    META_TRANSITION_TERMS_TEXT_MAX_BYTES
+    ? "long"
+    : null;
+}

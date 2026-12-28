@@ -11,6 +11,7 @@ import { supportScopeJourney } from "./workspace-access.fixture";
 import { registerTeamActionJourneys } from "./team-actions.fixture";
 import { registerTeamFieldErrorJourneys } from "./team-field-errors.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
+import { registerDeliveryCaseFormJourneys } from "./deliveries-cases-forms.fixture";
 import { registerStoredAlertJourney } from "./stored-alerts.fixture";
 import { registerHelpDeskHealthJourney } from "./help-desk-health.fixture";
 import {
@@ -110,3 +111,4 @@ test(
 registerTeamActionJourneys("en", role, open);
 registerTeamFieldErrorJourneys("en", role, open);
 registerSettingsControlJourneys("en", role);
+registerDeliveryCaseFormJourneys("en", role, open);

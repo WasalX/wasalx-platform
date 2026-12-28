@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
+import { connectionReferenceProblem } from "../../packages/core/src/operator-field-rules.ts";
 import { formatCurrency, formatDateTime, formatDuration, formatInitials, formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
 import { pluralCategory } from "../../lib/i18n/translate.ts";
 import { planName } from "../billing/presentation";
@@ -9,28 +11,35 @@ import { NativeDateField, ScrollRegion } from "../tenant-ui";
 import { LocaleSwitcher } from "../LocaleSwitcher";
 import { MarketingIcon, type IconName } from "../MarketingIcon";
 import { EmptyNote, IconTile, Tag } from "../design-system/kit";
-import { PlatformAudit } from "./PlatformAudit";
-import { MetaDeletionReview } from "./MetaDeletionReview";
-import { InlineConfirmation, ModalDialog } from "../ModalDialog";
+import { busyButton } from "../design-system/primitives";
+import { focusFirstInvalidField } from "../EditorForm";
+import { focusResult, InlineConfirmation, ModalDialog } from "../ModalDialog";
+import { useIncrementalWindow } from "../table-window";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import { useShellTheme, type ThemeMode } from "../boundary-preferences.ts";
-import { MetaTransitionOperator } from "./MetaTransitionOperator";
-import { OwnerInvitation } from "./OwnerInvitation";
 import { platformFailureCode, platformRequest } from "../../lib/platform-client";
-import { PlatformSettings } from "./PlatformSettings";
-import { ReleaseManagement } from "./ReleaseManagement";
-import { PlatformMetaCosts } from "./MetaCostManagement";
-import { OperatorRoles } from "./OperatorRoles";
 import { Dialog, DialogActions, type DialogProps } from "./PlatformDialog";
-import { SendingStop } from "./SendingStop";
-import { CloseWorkspace, ClosingProgress, useWorkspaceClosing } from "./WorkspaceClosing";
+import { useWorkspaceClosing } from "./use-workspace-closing";
 import type { PlatformPermission } from "../../packages/core/src/platform-permissions.ts";
-import { PlatformBilling } from "./PlatformBilling";
 import styles from "./PlatformConsole.module.css";
 import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantDeploymentOptions, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
 
 import { META_ROUTING_ROLES, type MetaRoutingOperatorDto, type MetaRoutingReviewBody, type MetaRoutingReviewResult, type MetaRoutingRole } from "../../lib/meta-routing-contract";
 import { validMetaRoutingAssetId, validMetaRoutingReviewEvidence } from "../../lib/meta-routing-input";
+
+// The console opens on the workspace list; every other place loads when it is opened.
+const PlatformAudit = lazy(async () => ({ default: (await import("./PlatformAudit")).PlatformAudit }));
+const MetaDeletionReview = lazy(async () => ({ default: (await import("./MetaDeletionReview")).MetaDeletionReview }));
+const MetaTransitionOperator = lazy(async () => ({ default: (await import("./MetaTransitionOperator")).MetaTransitionOperator }));
+const OwnerInvitation = lazy(async () => ({ default: (await import("./OwnerInvitation")).OwnerInvitation }));
+const PlatformSettings = lazy(async () => ({ default: (await import("./PlatformSettings")).PlatformSettings }));
+const ReleaseManagement = lazy(async () => ({ default: (await import("./ReleaseManagement")).ReleaseManagement }));
+const PlatformMetaCosts = lazy(async () => ({ default: (await import("./MetaCostManagement")).PlatformMetaCosts }));
+const OperatorRoles = lazy(async () => ({ default: (await import("./OperatorRoles")).OperatorRoles }));
+const SendingStop = lazy(async () => ({ default: (await import("./SendingStop")).SendingStop }));
+const PlatformBilling = lazy(async () => ({ default: (await import("./PlatformBilling")).PlatformBilling }));
+const ClosingProgress = lazy(async () => ({ default: (await import("./WorkspaceClosing")).ClosingProgress }));
+const CloseWorkspace = lazy(async () => ({ default: (await import("./WorkspaceClosing")).CloseWorkspace }));
 
 type Operator = { subject: string; permissions: readonly PlatformPermission[]; displayName: string; email: string; authenticatedAt: number; expiresAt: number; csrfToken: string; recoveryScope: string };
 type Modal =
@@ -95,6 +104,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [tenantFailure, setTenantFailure] = useState(false);
   const { theme, chooseTheme } = useShellTheme("platform", initialTheme);
   const [requestedView, setView] = useState<PlatformView>({ place: "tenants" });
+  // Releases and reviews load when first opened and then stay mounted.
+  const [openedPlaces, setOpenedPlaces] = useState<ReadonlySet<PlatformPlace>>(new Set<PlatformPlace>());
   // Keeps an open workspace when the list filter no longer includes it.
   const [openedTenant, setOpenedTenant] = useState<TenantOperation>();
   const [costTenantId, setCostTenantId] = useState<string>();
@@ -107,6 +118,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const filterInitialized = useRef(false);
   const filterRequest = useRef(0);
   const visibleTenants = tenants.items;
+  const { limit: tenantsShown, hasMore: moreTenants, bindEnd: bindTenantsEnd } = useIncrementalWindow(visibleTenants.length);
   const showsNumbers = visibleTenants.some((tenant) => tenant.number_count !== undefined);
   const captureLag = overview.metering_capture ? number(overview.metering_capture.lag_seconds) : undefined;
   const captureState = captureLag === undefined ? "UNKNOWN" : captureLag === 0 ? "HEALTHY" : "STALE";
@@ -122,10 +134,17 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   ] as const;
   const title = view.place === "tenants" ? workspace?.name ?? t("platform.navigation.tenants") : t(PLACE_TITLES[view.place]);
 
+  const sectionLoading = <p className={styles.count} role="status">{t("platform.loading")}</p>;
+  const openTenant = useCallback((tenant: TenantOperation) => {
+    setOpenedTenant(tenant);
+    window.location.hash = `tenants/${tenant.tenant_id}`;
+  }, []);
+
   useEffect(() => {
     const syncView = () => {
       const next = viewFromHash(window.location.hash);
       setView(next);
+      setOpenedPlaces((current) => (current.has(next.place) ? current : new Set([...current, next.place])));
       if (next.place === "costs" && next.tenantId) setCostTenantId(next.tenantId);
     };
     const changeView = () => {
@@ -206,12 +225,22 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     };
   }, [operator, query, stateFilter]);
 
+  const loadMoreTenantsRef = useRef<HTMLButtonElement>(null);
+  const focusTenantsAfterLoadMore = useRef(false);
+  useLayoutEffect(() => {
+    if (tenants.next_cursor || !focusTenantsAfterLoadMore.current) return;
+    focusTenantsAfterLoadMore.current = false;
+    focusResult(document.querySelector<HTMLElement>("#tenants [tabindex='0']"));
+  }, [tenants.next_cursor]);
+
   async function loadMoreTenants() {
     if (!tenants.next_cursor || loadingTenants) return;
     setLoadingTenants(true);
     setTenantFailure(false);
     try {
       const next = await platformRequest<TenantOperationsPage>(operator, tenantListPath(query, stateFilter, tenants.next_cursor));
+      focusTenantsAfterLoadMore.current =
+        !next.next_cursor && document.activeElement === loadMoreTenantsRef.current;
       setTenants((current) => ({
         ...next,
         items: [...current.items, ...next.items.filter((item) => !current.items.some((currentItem) => currentItem.tenant_id === item.tenant_id))],
@@ -401,30 +430,25 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                 >
                   <table className={`stacked-table ${styles.tenantsTable}`} data-has-numbers={showsNumbers || undefined}>
                     <thead><tr><th scope="col">{t("platform.tenants.columns.workspace")}</th>{showsNumbers ? <th scope="col">{t("operator.columns.plan")}</th> : null}<th scope="col">{t("operator.columns.status")}</th>{showsNumbers ? <th scope="col">{t("operator.columns.connectedNumbers")}</th> : null}<th scope="col" className={styles.wideOnly}>{t("platform.tenants.columns.progress")}</th><th scope="col" className={styles.wideOnly}>{t("platform.tenants.columns.updated")}</th></tr></thead>
-                    <tbody>{visibleTenants.map((tenant) => (
-                      <tr key={tenant.tenant_id} className={styles.opens}>
-                        <td className={styles.tenantName}><button type="button" dir="auto" disabled={loadingTenants} onClick={() => { setOpenedTenant(tenant); window.location.hash = `tenants/${tenant.tenant_id}`; }}>{tenant.name}</button></td>
-                        {showsNumbers ? <td className={styles.tenantPlan}>{tenant.plan ? <bdi>{planName(tenant.plan, locale)}</bdi> : null}</td> : null}
-                        <td className={styles.tenantStatus} data-column="status"><WorkspaceStatus tenant={tenant} /></td>
-                        {showsNumbers ? <td className={`${styles.numbers} ${styles.tenantNumbers}`}>{tenant.number_count === undefined ? null : t(`library.count.numbers.${pluralCategory(locale, tenant.number_count)}`, { count: formatNumber(tenant.number_count, locale) })}</td> : null}
-                        <td className={`${styles.wideOnly} ${styles.tenantProgress}`}>{Number(tenant.progress_percent ?? 100) < 100 || tenant.safe_error ? <Progress tenant={tenant} /> : null}</td>
-                        <td className={`${styles.wideOnly} ${styles.tenantUpdated}`}><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
-                      </tr>
+                    <tbody>{visibleTenants.slice(0, tenantsShown).map((tenant) => (
+                      <TenantRow key={tenant.tenant_id} tenant={tenant} showsNumbers={showsNumbers} disabled={loadingTenants} renderedAt={renderedAt} open={openTenant} />
                     ))}</tbody>
                   </table>
                 </ScrollRegion>
+                {moreTenants ? <div ref={bindTenantsEnd} aria-hidden="true" /> : null}
                 {!visibleTenants.length ? <EmptyNote icon="box" title={t("platform.tenants.empty")} /> : null}
-                {tenantFailure ? <div className={styles.pagination} role="alert"><span>{t("platform.tenants.loadFailed")}</span><button type="button" className={styles.secondaryButton} disabled={loadingTenants} onClick={() => void retryTenantLoad()}>{t("platform.error.retry")}</button></div> : null}
-                {!tenantFailure && tenants.next_cursor ? <div className={styles.pagination}><button type="button" className={styles.secondaryButton} disabled={loadingTenants} onClick={() => void loadMoreTenants()}>{t(loadingTenants ? "platform.tenants.loadingMore" : "platform.tenants.loadMore")}</button></div> : null}
+                {tenantFailure ? <div className={styles.pagination} role="alert"><span>{t("platform.tenants.loadFailed")}</span><button type="button" className={styles.secondaryButton} {...busyButton(loadingTenants)} onClick={() => void retryTenantLoad()}>{t("platform.error.retry")}</button></div> : null}
+                {!tenantFailure && tenants.next_cursor ? <div className={styles.pagination}><button ref={loadMoreTenantsRef} type="button" className={styles.secondaryButton} {...busyButton(loadingTenants)} onClick={() => void loadMoreTenants()}>{t(loadingTenants ? "platform.tenants.loadingMore" : "platform.tenants.loadMore")}</button></div> : null}
               </div>
             </section>
           </> : null}
 
           {view.place === "tenants" && view.tenantId ? workspace ? <>
-            <ClosingProgress closing={closing} mayClose={can("workspaces:close")} />
+            <Suspense fallback={null}><ClosingProgress closing={closing} mayClose={can("workspaces:close")} /></Suspense>
             <WorkspaceView
               tenant={workspace}
               disabled={loadingTenants || busy}
+              busy={busy}
               can={can}
               loadingUsage={loadingUsage === workspace.tenant_id}
               operator={operator}
@@ -432,12 +456,14 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               open={(kind) => setModal(kind === "support" ? { kind, tenantId: workspace.tenant_id } : { kind, tenant: workspace })}
               retry={() => void mutate(`tenants/${workspace.tenant_id}/provisioning/retry`, {})}
             />
-            {can("workspaces:close") && workspace.allowed_actions?.includes("SUSPEND") ? <CloseWorkspace key={workspace.tenant_id} tenant={workspace} closing={closing} /> : null}
+            {can("workspaces:close") && workspace.allowed_actions?.includes("SUSPEND") ? <Suspense fallback={null}><CloseWorkspace key={workspace.tenant_id} tenant={workspace} closing={closing} /></Suspense> : null}
           </> : <div className={styles.panel}><EmptyNote icon="box" title={t("operator.workspace.missing")} action={<a className={styles.secondaryButton} href="#tenants">{t("operator.workspace.back")}</a>} /></div> : null}
 
           {view.place === "capacity" ? (
             <section className={styles.stack} id="capacity" aria-label={t("platform.workers.title")}>
-              <SendingStop operator={operator} mayChange={can("sending:control")} />
+              <Suspense fallback={sectionLoading}>
+                <SendingStop operator={operator} mayChange={can("sending:control")} />
+              </Suspense>
               <div className={`${styles.panel} ${styles.workerList}`}>
                 {overview.workers.length ? <div className={styles.workerColumns} aria-hidden="true"><span>{t("platform.workers.keyLabel")}</span><span>{t("operator.columns.numbers")}</span><span>{t("operator.columns.status")}</span></div> : null}
                 {overview.workers.map((worker) => {
@@ -469,10 +495,10 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   <h2 id={`support-${id}`}>{t(`operator.support.${id}`)}</h2>
                   {items.map((request) => <article key={request.id}>
                     <IconTile icon={id === "waiting" ? "clock" : "support"} hue={id === "open" ? "teal" : id === "waiting" ? "amber" : "gray"} />
-                    <span><button type="button" dir="auto" className={styles.supportOpen} disabled={loadingSupport === request.id} aria-busy={loadingSupport === request.id || undefined} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}><span aria-hidden="true" className={loadingSupport === request.id ? "wx-spinner" : undefined} />{request.tenant_name}</button>{id === "open" && request.access_expires_at ? <time dateTime={request.access_expires_at}>{t("operator.support.ends", { time: formatRelativeTime(request.access_expires_at, locale, renderedAt) })}</time> : <small dir="auto">{request.reason}</small>}</span>
+                    <span><button type="button" dir="auto" className={styles.supportOpen} {...busyButton(loadingSupport === request.id)} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}><span aria-hidden="true" className={loadingSupport === request.id ? "wx-spinner" : undefined} />{request.tenant_name}</button>{id === "open" && request.access_expires_at ? <time dateTime={request.access_expires_at}>{t("operator.support.ends", { time: formatRelativeTime(request.access_expires_at, locale, renderedAt) })}</time> : <small dir="auto">{request.reason}</small>}</span>
                     <span className={styles.supportActions}>
                       {id === "earlier" ? <Status value={request.state} /> : null}
-                      {id !== "earlier" ? <button type="button" className={styles.secondaryButton} disabled={loadingSupport === request.id} aria-label={t(id === "open" ? "operator.support.endLabel" : "operator.support.cancelLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request, true)}>{t(id === "open" ? "operator.support.end" : "platform.actions.cancel")}</button> : null}
+                      {id !== "earlier" ? <button type="button" className={styles.secondaryButton} {...busyButton(loadingSupport === request.id)} aria-label={t(id === "open" ? "operator.support.endLabel" : "operator.support.cancelLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request, true)}>{t(id === "open" ? "operator.support.end" : "platform.actions.cancel")}</button> : null}
                     </span>
                   </article>)}
                 </section>
@@ -481,14 +507,16 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
           ) : null}
 
-          {view.place === "audit" ? <PlatformAudit csrfToken={operator.csrfToken} tenants={tenants.items} /> : null}
+          {view.place === "audit" ? <Suspense fallback={sectionLoading}><PlatformAudit csrfToken={operator.csrfToken} tenants={tenants.items} /></Suspense> : null}
           {view.place === "billing" ? (
             <section className={styles.stack} id="billing" aria-label={t("operatorBilling.title")}>
-              <PlatformBilling canManage={can("costs:manage")} operator={operator} tenantId={view.tenantId} picker={<TenantSelect tenants={tenants.items} opened={openedTenant} value={view.tenantId ?? ""} change={(tenantId) => { window.location.hash = `billing/${tenantId}`; }} />} />
+              <Suspense fallback={sectionLoading}>
+                <PlatformBilling canManage={can("costs:manage")} operator={operator} tenantId={view.tenantId} picker={<TenantSelect tenants={tenants.items} opened={openedTenant} value={view.tenantId ?? ""} change={(tenantId) => { window.location.hash = `billing/${tenantId}`; }} />} />
+              </Suspense>
             </section>
           ) : null}
           <section className={styles.stack} id="releases" hidden={view.place !== "releases"} aria-label={t("operator.navigation.releases")}>
-            <ReleaseManagement operator={operator} canManage={can("settings:manage")} active={view.place === "releases"} />
+            {openedPlaces.has("releases") ? <Suspense fallback={sectionLoading}><ReleaseManagement operator={operator} canManage={can("settings:manage")} active={view.place === "releases"} /></Suspense> : null}
           </section>
 
           {/* Costs and reviews stay mounted once opened: they hold requests whose result is not confirmed yet. */}
@@ -501,24 +529,26 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             <div className={styles.toolbar}>
               <TenantSelect tenants={tenants.items} opened={openedTenant} value={costTenantId ?? ""} change={(tenantId) => { window.location.hash = `costs/${tenantId}`; }} />
             </div>
-            {costTenantId ? <div className={styles.stack}><PlatformMetaCosts key={costTenantId} tenantId={costTenantId} csrfToken={operator.csrfToken} canManage={can("costs:manage")} /></div> : null}
+            <Suspense fallback={sectionLoading}>
+              {costTenantId ? <div className={styles.stack}><PlatformMetaCosts key={costTenantId} tenantId={costTenantId} csrfToken={operator.csrfToken} canManage={can("costs:manage")} /></div> : null}
+            </Suspense>
           </section>
 
-          {can("reviews:manage") ? <div className={styles.stack} id="reviews" hidden={view.place !== "reviews"}>
+          {can("reviews:manage") && openedPlaces.has("reviews") ? <Suspense fallback={view.place === "reviews" ? sectionLoading : null}><div className={styles.stack} id="reviews" hidden={view.place !== "reviews"}>
             <MetaDeletionReview csrfToken={operator.csrfToken} active={view.place === "reviews"} />
             <MoveReview tenants={tenants.items} disabled={loadingTenants || busy} review={(tenant) => setModal({ kind: "meta-transition", tenant })} />
-          </div> : null}
+          </div></Suspense> : null}
 
-          {view.place === "operators" ? <OperatorRoles operator={operator} /> : null}
+          {view.place === "operators" ? <Suspense fallback={sectionLoading}><OperatorRoles operator={operator} /></Suspense> : null}
 
-          {view.place === "settings" && can("settings:manage") ? <PlatformSettings operator={operator} /> : null}
+          {view.place === "settings" && can("settings:manage") ? <Suspense fallback={sectionLoading}><PlatformSettings operator={operator} /></Suspense> : null}
         </div>
       </main>
 
       {usage ? <UsageDrawer key={usage.tenant.id} usage={usage} close={() => setUsage(null)} /> : null}
       {supportInspection ? <SupportInspectionDrawer inspection={supportInspection} busy={busy} feedback={feedback} close={() => setSupportInspection(null)} cancel={() => cancelSupport(supportInspection.request)} /> : null}
       {modal?.kind === "meta-routing" ? <MetaRoutingReviewDialog key={`${modal.tenant.tenant_id}:${operator.csrfToken}`} tenant={modal.tenant} operator={operator} close={() => setModal(null)} /> : null}
-      {modal?.kind === "meta-transition" ? <MetaTransitionOperator key={`${operator.recoveryScope}:${operator.csrfToken}:${modal.tenant.tenant_id}`} tenantId={modal.tenant.tenant_id} tenantName={modal.tenant.name} recoveryScope={operator.recoveryScope} request={(path, options) => platformRequest(operator, path, options)} close={() => setModal(null)} /> : null}
+      {modal?.kind === "meta-transition" ? <Suspense fallback={null}><MetaTransitionOperator key={`${operator.recoveryScope}:${operator.csrfToken}:${modal.tenant.tenant_id}`} tenantId={modal.tenant.tenant_id} tenantName={modal.tenant.name} recoveryScope={operator.recoveryScope} request={(path, options) => platformRequest(operator, path, options)} close={() => setModal(null)} /></Suspense> : null}
       {modal?.kind === "workspace" ? <WorkspaceDialog operator={operator} ownerIdRequired={ownerIdRequired} busy={busy} feedback={feedback} close={() => setModal(null)} submit={(body) => mutate("tenants", body)} /> : null}
       {modal?.kind === "support" ? <SupportDialog busy={busy} feedback={feedback} tenants={tenants.items} tenantId={modal.tenantId} close={() => setModal(null)} submit={(body) => mutate("support-access", body)} /> : null}
       {modal?.kind === "suspend" ? <SuspendDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/suspend`, body)} /> : null}
@@ -531,9 +561,11 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
 function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOperation; operator: Operator; close: () => void }) {
   const { t, locale } = useI18n();
   const [reference, setReference] = useState("");
+  const [referenceError, setReferenceError] = useState<string | null>(null);
   const [data, setData] = useState<MetaRoutingOperatorDto | null>(null);
   const [busy, setBusy] = useState(false), [held, setHeld] = useState(false), [saved, setSaved] = useState(false);
   const [feedback, setFeedback] = useState<string>();
+  const savedRef = useRef<HTMLDivElement>(null);
   const alive = useRef(false), writing = useRef(false), generation = useRef(0);
   const pending = useRef<{ key: string; body: MetaRoutingReviewBody } | null>(null);
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -543,12 +575,27 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
     alive.current = true; const counter = generation;
     return () => { alive.current = false; counter.current++; };
   }, []);
+  useLayoutEffect(() => {
+    if (saved) focusResult(savedRef.current);
+  }, [saved]);
   function safeFailure(failure: unknown) {
     const status = failureStatus(failure);
     return t(status === 401 || status === 403 ? "platform.metaRouting.authority" : status === 404 ? "platform.metaRouting.notFound" : status === 409 ? "platform.metaRouting.conflict" : "platform.metaRouting.unavailable");
   }
-  async function resolve() {
-    if (!uuid.test(connectionId) || writing.current) return;
+  function referenceProblemText(value: string) {
+    const problem = connectionReferenceProblem(value);
+    if (!problem) return null;
+    return t(problem === "required" ? "platform.metaRouting.connectionReferenceRequired" : "platform.metaRouting.connectionReferenceInvalid");
+  }
+  async function resolve(form: HTMLFormElement) {
+    if (busy || writing.current || held) return;
+    const problem = referenceProblemText(reference);
+    if (problem) {
+      flushSync(() => setReferenceError(problem));
+      focusFirstInvalidField(form);
+      return;
+    }
+    setReferenceError(null);
     const version = ++generation.current; setBusy(true); setFeedback(undefined); setSaved(false);
     try {
       const result = await platformRequest<MetaRoutingOperatorDto>(operator, path, { signal: AbortSignal.timeout(20_000) });
@@ -613,14 +660,16 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
   }
   return <Dialog context={tenant.name} title={t("platform.metaRouting.title")} busy={busy} close={close} feedback={feedback}>{requestClose => <>
     <p className={styles.routingDetails}>{t("platform.metaRouting.boundary")}</p>
-    <form className={styles.formGrid} onSubmit={event => { event.preventDefault(); void resolve(); }}>
-      <label>{t("platform.metaRouting.connectionReference")}<input dir="ltr" required maxLength={36} value={reference} disabled={busy || held} onChange={event => {
-        generation.current++; setReference(event.target.value); setData(null); setFeedback(undefined); setSaved(false); pending.current = null;
-      }} /></label>
-      <button type="submit" className={styles.secondaryButton} disabled={busy || !uuid.test(connectionId)}>{t("platform.metaRouting.resolve")}</button>
+    <form className={styles.formGrid} noValidate onSubmit={event => { event.preventDefault(); void resolve(event.currentTarget); }}>
+      <label><span><span id="meta-routing-connection-label">{t("platform.metaRouting.connectionReference")}</span> <small aria-hidden="true">{t("common.forms.required")}</small></span><input dir="ltr" required value={reference} disabled={busy || held} aria-labelledby="meta-routing-connection-label" aria-invalid={Boolean(referenceError) || undefined} aria-describedby={referenceError ? "meta-routing-connection-error" : undefined} onChange={event => {
+        const next = event.target.value;
+        generation.current++; setReference(next); setData(null); setFeedback(undefined); setSaved(false); pending.current = null;
+        if (referenceError && !connectionReferenceProblem(next)) setReferenceError(null);
+      }} />{referenceError ? <small id="meta-routing-connection-error" className="field-error">{referenceError}</small> : null}</label>
+      <button type="submit" className={styles.secondaryButton} disabled={held && !busy} {...busyButton(busy)}>{t("platform.metaRouting.resolve")}</button>
     </form>
     {held ? <p role="status">{t("platform.metaRouting.unknown")}</p> : null}
-    {saved ? <div className={styles.routingDetails}><div className={styles.feedback} role="status">{t("platform.metaRouting.saved")}</div></div> : null}
+    {saved ? <div className={styles.routingDetails}><div ref={savedRef} tabIndex={-1} className={styles.feedback} role="status">{t("platform.metaRouting.saved")}</div></div> : null}
     {data ? <>
       <dl className={`${styles.detailGrid} ${styles.routingDetails}`}>
         <div><dt>{t("platform.metaRouting.phone")}</dt><dd><bdi dir="ltr">{data.phoneNumberId}</bdi></dd></div>
@@ -643,7 +692,7 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
           <label>{t("platform.metaRouting.evidenceHash")}<input name="evidenceSha256" dir="ltr" required pattern="[0-9A-Fa-f]{64}" maxLength={64} autoComplete="off" /></label>
           <label><input type="checkbox" name="personallyObserved" required />{t("platform.metaRouting.personallyObserved")}</label>
         </fieldset>
-        <footer className={`${styles.dialogActions} ${styles.routingActions}`}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={requestClose}>{t("platform.actions.close")}</button><button type="submit" className={styles.primaryButton} disabled={busy || held}>{t("platform.metaRouting.save")}</button></footer>
+        <footer className={`${styles.dialogActions} ${styles.routingActions}`}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={requestClose}>{t("platform.actions.close")}</button><button type="submit" className={styles.primaryButton} disabled={held && !busy} {...busyButton(busy)}>{t("platform.metaRouting.save")}</button></footer>
       </form>
     </> : <footer className={styles.dialogActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={requestClose}>{t("platform.actions.close")}</button></footer>}
   </>}</Dialog>;
@@ -687,7 +736,7 @@ function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { op
       <small>{t("platform.topbar.expires", { time: formatDateTime(operator.expiresAt * 1_000, locale, clock) })}</small>
       <LocaleSwitcher locale={locale} label={t("common.locale.label")} errorMessage={t("common.errors.generic")} className={styles.localeSwitcher} />
       <button type="button" aria-label={t(theme === "dark" ? "platform.theme.useLightLabel" : "platform.theme.useDarkLabel")} className={styles.accountAction} onClick={toggleTheme}><MarketingIcon name={theme === "dark" ? "sun" : "moon"} />{t(theme === "dark" ? "platform.theme.light" : "platform.theme.dark")}</button>
-      <button type="button" aria-label={t("platform.actions.signOut")} className={styles.accountAction} disabled={signingOut} onClick={() => void signOut()}><MarketingIcon name="signOut" />{t("operator.account.signOut")}</button>
+      <button type="button" aria-label={t("platform.actions.signOut")} className={styles.accountAction} {...busyButton(signingOut)} onClick={() => void signOut()}><MarketingIcon name="signOut" />{t("operator.account.signOut")}</button>
     </div>
   </div>;
 }
@@ -695,6 +744,20 @@ function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { op
 function Metric({ label, value, attention = false }: { label: string; value: string | number; attention?: boolean }) {
   return <article className={attention ? styles.metricAttention : undefined}><span>{label}</span><strong>{value}</strong></article>;
 }
+
+const TenantRow = memo(function TenantRow({ tenant, showsNumbers, disabled, renderedAt, open }: { tenant: TenantOperation; showsNumbers: boolean; disabled: boolean; renderedAt: number; open: (tenant: TenantOperation) => void }) {
+  const { locale, t } = useI18n();
+  return (
+    <tr className={styles.opens}>
+      <td className={styles.tenantName}><button type="button" dir="auto" disabled={disabled} onClick={() => open(tenant)}>{tenant.name}</button></td>
+      {showsNumbers ? <td className={styles.tenantPlan}>{tenant.plan ? <bdi>{planName(tenant.plan, locale)}</bdi> : null}</td> : null}
+      <td className={styles.tenantStatus} data-column="status"><WorkspaceStatus tenant={tenant} /></td>
+      {showsNumbers ? <td className={`${styles.numbers} ${styles.tenantNumbers}`}>{tenant.number_count === undefined ? null : t(`library.count.numbers.${pluralCategory(locale, tenant.number_count)}`, { count: formatNumber(tenant.number_count, locale) })}</td> : null}
+      <td className={`${styles.wideOnly} ${styles.tenantProgress}`}>{Number(tenant.progress_percent ?? 100) < 100 || tenant.safe_error ? <Progress tenant={tenant} /> : null}</td>
+      <td className={`${styles.wideOnly} ${styles.tenantUpdated}`}><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
+    </tr>
+  );
+});
 
 function TenantSelect({ tenants, opened, value, change }: { tenants: TenantOperation[]; opened?: TenantOperation; value: string; change: (tenantId: string) => void }) {
   const { t } = useI18n();
@@ -720,7 +783,7 @@ function MoveReview({ tenants, disabled, review }: { tenants: TenantOperation[];
   </section>;
 }
 
-function WorkspaceView({ tenant, operator, can, disabled, loadingUsage, inspectUsage, open, retry }: { tenant: TenantOperation; operator: { csrfToken: string }; can: (permission: PlatformPermission) => boolean; disabled: boolean; loadingUsage: boolean; inspectUsage: () => void; open: (kind: "meta-routing" | "meta-transition" | "support" | "suspend" | "resume") => void; retry: () => void }) {
+function WorkspaceView({ tenant, operator, can, disabled, busy, loadingUsage, inspectUsage, open, retry }: { tenant: TenantOperation; operator: { csrfToken: string }; can: (permission: PlatformPermission) => boolean; disabled: boolean; busy: boolean; loadingUsage: boolean; inspectUsage: () => void; open: (kind: "meta-routing" | "meta-transition" | "support" | "suspend" | "resume") => void; retry: () => void }) {
   const { locale, t } = useI18n();
   const renderedAt = useRelativeClock();
   const allowedActions = new Set(tenant.allowed_actions ?? []);
@@ -731,7 +794,7 @@ function WorkspaceView({ tenant, operator, can, disabled, loadingUsage, inspectU
     {failed || tenant.safe_error ? <section className={styles.alert} aria-label={t("operator.workspace.attention")}>
       <MarketingIcon name="alert" />
       <span><b>{stateLabel(state, t)}</b><small>{t("platform.tenants.operationFailed")}</small>{tenant.attempts !== undefined && tenant.max_attempts !== undefined ? <small>{t("platform.tenants.attempts", { attempts: formatNumber(tenant.attempts, locale), maximum: formatNumber(tenant.max_attempts, locale) })}</small> : null}</span>
-      {can("workspaces:manage") && allowedActions.has("RETRY") ? <button type="button" className={styles.primaryButton} disabled={disabled} onClick={retry}>{t("platform.actions.retryLifecycle")}</button> : null}
+      {can("workspaces:manage") && allowedActions.has("RETRY") ? <button type="button" className={styles.primaryButton} disabled={disabled && !busy} {...busyButton(busy)} onClick={retry}>{t("platform.actions.retryLifecycle")}</button> : null}
     </section> : null}
     <div className={styles.twoColumn}>
       <div className={styles.stack}>
@@ -744,7 +807,9 @@ function WorkspaceView({ tenant, operator, can, disabled, loadingUsage, inspectU
             <div><dt>{t("platform.tenants.columns.updated")}</dt><dd><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></dd></div>
           </dl>
         </section>
-        <OwnerInvitation key={tenant.tenant_id} operator={operator} tenantId={tenant.tenant_id} revision={tenant.updated_at} canResend={can("workspaces:manage")} />
+        <Suspense fallback={null}>
+          <OwnerInvitation key={tenant.tenant_id} operator={operator} tenantId={tenant.tenant_id} revision={tenant.updated_at} canResend={can("workspaces:manage")} />
+        </Suspense>
         {tenant.action !== "SUSPEND" && tenant.action !== "REMOVE" && tenant.completed_steps ? <section className={styles.panel} aria-labelledby="platform-setup-title">
           <div className={styles.panelHeader}><h2 id="platform-setup-title">{t("operator.workspace.setup")}</h2></div>
           <ol className={styles.steps}>{SETUP_STEPS.map((step) => {
@@ -755,7 +820,7 @@ function WorkspaceView({ tenant, operator, can, disabled, loadingUsage, inspectU
       </div>
       <section className={`${styles.panel} ${styles.workspaceActions}`} aria-label={t("platform.tenants.columns.actions")}>
         {can("support:request") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("support")}>{t("operator.workspace.askSupport")}</button> : null}
-        <button type="button" className={styles.secondaryButton} disabled={disabled || loadingUsage} onClick={inspectUsage}>{loadingUsage ? t("platform.actions.loadingUsage") : t("platform.navigation.usage")}</button>
+        <button type="button" className={styles.secondaryButton} disabled={disabled && !loadingUsage} {...busyButton(loadingUsage)} onClick={inspectUsage}>{loadingUsage ? t("platform.actions.loadingUsage") : t("platform.navigation.usage")}</button>
         <a className={styles.secondaryButton} href={`#billing/${tenant.tenant_id}`}>{t("operatorBilling.title")}</a>
         <a className={styles.secondaryButton} href={`#costs/${tenant.tenant_id}`}>{t("operator.navigation.costs")}</a>
         {can("reviews:manage") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-routing")}>{t("platform.metaRouting.open")}</button> : null}
@@ -850,7 +915,7 @@ function WorkspaceDialog({ busy, close, submit, feedback, operator, ownerIdRequi
       <label>{t("platform.form.retentionDays")}<input name="retentionDays" required type="number" min={1} max={3650} defaultValue={90} /></label>
     </fieldset>
     {step === 2 && options === "failed" ? <div className={styles.warningBox} role="alert"><span aria-hidden="true">!</span><p><b>{t("operator.new.optionsFailed")}</b><small>{t("operator.new.optionsFailedHelp")}</small><button type="button" className={styles.secondaryButton} onClick={() => { setOptions("loading"); setOptionsAttempt((attempt) => attempt + 1); }}>{t("platform.error.retry")}</button></p></div> : null}
-    <footer className={`${styles.dialogActions} ${styles.wideActions}`}>{step === 2 ? <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => goTo(1)}>{t("operator.new.back")}</button> : null}<button type="submit" className={styles.primaryButton} disabled={busy || (step === 2 && !deployment)}>{t(busy ? "platform.actions.submitting" : step === 1 ? "operator.new.next" : "platform.actions.startProvisioning")}</button></footer>
+    <footer className={`${styles.dialogActions} ${styles.wideActions}`}>{step === 2 ? <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => goTo(1)}>{t("operator.new.back")}</button> : null}<button type="submit" className={styles.primaryButton} disabled={!busy && step === 2 && !deployment} {...busyButton(busy)}>{t(busy ? "platform.actions.submitting" : step === 1 ? "operator.new.next" : "platform.actions.startProvisioning")}</button></footer>
   </form>}</Dialog>;
 }
 
@@ -903,7 +968,7 @@ function SupportInspectionDrawer({ inspection, busy, feedback, close, cancel }: 
     await cancel();
     setConfirmCancel(false);
   }
-  return <ModalDialog close={busy ? () => {} : close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="support-inspection-title"><aside className={styles.drawer}><header><div><h2 id="support-inspection-title" dir="auto">{request.tenant_name ?? t("platform.support.workspaceFallback")}</h2><p>{t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</p></div><button type="button" disabled={busy} aria-label={t("platform.actions.closeSupport")} onClick={close}><span aria-hidden="true">×</span></button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}<div className={styles.usageSummary}><span><small>{t("platform.support.state")}</small><Status value={request.state} /></span><span><small>{t("platform.support.duration")}</small><b>{formatDuration(number(request.requested_duration_seconds ?? 0), locale)}</b></span><span><small>{t(request.state === "APPROVED" ? "platform.support.accessExpires" : "platform.support.requestExpires")}</small><b>{formatDateTime(request.state === "APPROVED" && request.access_expires_at ? request.access_expires_at : request.request_expires_at, locale, { dateStyle: "medium", timeStyle: "short" })}</b></span></div><section className={styles.detailSection}><h3>{t("platform.support.reason")}</h3><p dir="auto">{request.reason}</p></section>{overview ? <section className={styles.detailSection}><h3>{t("platform.support.authorizedMetadata")}</h3><dl className={styles.detailGrid}><div><dt>{t("platform.support.tenantState")}</dt><dd><Status value={overview.tenant.state} /></dd></div><div><dt>{t("platform.states.zammad")}</dt><dd><Status value={overview.zammad?.state ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.provisioningState")}</dt><dd><Status value={overview.provisioning?.status ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.connections")}</dt><dd>{formatNumber(overview.connections.length, locale)}</dd></div><div><dt>{t("platform.support.deliveries")}</dt><dd>{formatNumber(recordTotal(overview.delivery_summary), locale)}</dd></div><div><dt>{t("platform.support.inboundEvents")}</dt><dd>{formatNumber(recordTotal(overview.inbound_summary), locale)}</dd></div></dl></section> : request.state === "APPROVED" && inspection.overviewUnavailable ? <div className={styles.dialogFeedback} role="alert">{t("platform.support.overviewUnavailable")}</div> : <section className={styles.detailSection}><h3>{t("platform.support.authorization")}</h3><p>{t(request.state === "PENDING" ? "platform.support.awaitingApproval" : "platform.support.inactive")}</p></section>}{confirmCancel && cancelable ? <InlineConfirmation busy={busy} className={styles.supportConfirmation} aria-labelledby="platform-support-cancel-title" cancel={() => setConfirmCancel(false)}><div><b id="platform-support-cancel-title">{t(request.state === "APPROVED" ? "platform.support.endConfirmTitle" : "platform.support.cancelConfirmTitle")}</b><p>{t(request.state === "APPROVED" ? "platform.support.endConfirmBody" : "platform.support.cancelConfirmBody")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus disabled={busy} onClick={() => setConfirmCancel(false)}>{t("platform.actions.keepSupport")}</button><button type="button" className={styles.dangerButton} disabled={busy} onClick={() => void submitCancellation()}>{busy ? t("platform.actions.submitting") : t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button></div></InlineConfirmation> : <footer className={styles.drawerActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.close")}</button>{cancelable ? <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => setConfirmCancel(true)}>{t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button> : null}</footer>}</aside></ModalDialog>;
+  return <ModalDialog close={busy ? () => {} : close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="support-inspection-title"><aside className={styles.drawer}><header><div><h2 id="support-inspection-title" dir="auto">{request.tenant_name ?? t("platform.support.workspaceFallback")}</h2><p>{t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</p></div><button type="button" disabled={busy} aria-label={t("platform.actions.closeSupport")} onClick={close}><span aria-hidden="true">×</span></button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}<div className={styles.usageSummary}><span><small>{t("platform.support.state")}</small><Status value={request.state} /></span><span><small>{t("platform.support.duration")}</small><b>{formatDuration(number(request.requested_duration_seconds ?? 0), locale)}</b></span><span><small>{t(request.state === "APPROVED" ? "platform.support.accessExpires" : "platform.support.requestExpires")}</small><b>{formatDateTime(request.state === "APPROVED" && request.access_expires_at ? request.access_expires_at : request.request_expires_at, locale, { dateStyle: "medium", timeStyle: "short" })}</b></span></div><section className={styles.detailSection}><h3>{t("platform.support.reason")}</h3><p dir="auto">{request.reason}</p></section>{overview ? <section className={styles.detailSection}><h3>{t("platform.support.authorizedMetadata")}</h3><dl className={styles.detailGrid}><div><dt>{t("platform.support.tenantState")}</dt><dd><Status value={overview.tenant.state} /></dd></div><div><dt>{t("platform.states.zammad")}</dt><dd><Status value={overview.zammad?.state ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.provisioningState")}</dt><dd><Status value={overview.provisioning?.status ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.connections")}</dt><dd>{formatNumber(overview.connections.length, locale)}</dd></div><div><dt>{t("platform.support.deliveries")}</dt><dd>{formatNumber(recordTotal(overview.delivery_summary), locale)}</dd></div><div><dt>{t("platform.support.inboundEvents")}</dt><dd>{formatNumber(recordTotal(overview.inbound_summary), locale)}</dd></div></dl></section> : request.state === "APPROVED" && inspection.overviewUnavailable ? <div className={styles.dialogFeedback} role="alert">{t("platform.support.overviewUnavailable")}</div> : <section className={styles.detailSection}><h3>{t("platform.support.authorization")}</h3><p>{t(request.state === "PENDING" ? "platform.support.awaitingApproval" : "platform.support.inactive")}</p></section>}{confirmCancel && cancelable ? <InlineConfirmation busy={busy} className={styles.supportConfirmation} aria-labelledby="platform-support-cancel-title" cancel={() => setConfirmCancel(false)}><div><b id="platform-support-cancel-title">{t(request.state === "APPROVED" ? "platform.support.endConfirmTitle" : "platform.support.cancelConfirmTitle")}</b><p>{t(request.state === "APPROVED" ? "platform.support.endConfirmBody" : "platform.support.cancelConfirmBody")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus disabled={busy} onClick={() => setConfirmCancel(false)}>{t("platform.actions.keepSupport")}</button><button type="button" className={styles.dangerButton} {...busyButton(busy)} onClick={() => void submitCancellation()}>{busy ? t("platform.actions.submitting") : t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button></div></InlineConfirmation> : <footer className={styles.drawerActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.close")}</button>{cancelable ? <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => setConfirmCancel(true)}>{t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button> : null}</footer>}</aside></ModalDialog>;
 }
 
 async function loadTenantPages(operator: Operator, query: string, state: string, pageCount: number, signal?: AbortSignal) {

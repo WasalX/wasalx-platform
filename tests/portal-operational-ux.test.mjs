@@ -1003,7 +1003,7 @@ test("Connections manages shared OAuth data-service bindings",async()=>{
     read("lib/i18n/messages/en/automation.ts"),
     read("lib/i18n/messages/ar/automation.ts"),
   ]);
-  assert.match(app,/const ConnectedDataServices = lazy\(async \(\) => \(\{[\s\S]*import\("\.\/ClientRouting"\)/u);
+  assert.match(app,/const ConnectedDataServices = lazy\(async \(\) => \(\{\s*default: \(await import\("\.\/customers\/ConnectedDataServices"\)\)\s*\.ConnectedDataServices,?\s*\}\)\)/u);
   assert.match(app, /<ConnectedDataServices\s+canWrite=\{\s*canConfigure\s*\}\s+mutationHeaders=\{\s*mutationHeaders\s*\}\s*\/>/u);
   assert.match(routing,/export function ConnectedDataServices/u);
   assert.match(routing, /Promise\.all\(\s*\[\s*routingCapabilitiesData\(\s*requestError\s*,\s*controller\.signal\s*,?\s*\),\s*routingIntegrationData\(\s*requestError\s*,\s*controller\.signal\s*,?\s*\)/u);

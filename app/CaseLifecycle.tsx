@@ -1,15 +1,16 @@
 "use client";
 
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatNumber, formatPastRelativeTime, isolate } from "../lib/i18n/format";
 import { operatorFailure, operatorFailureMessage, createLatestRequestFence, operatorResponseFailure, type OperatorFailure } from "../lib/operator-ui";
 import { isAbortError } from "../lib/bot-conversations";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { ModalDialog } from "./ModalDialog";
+import { focusResult, ModalDialog } from "./ModalDialog";
 import { AssignList } from "./cases/AssignList";
 import { CaseDetails } from "./cases/CaseDetails";
 import { EmptyNote, Segmented } from "./design-system/kit";
+import { busyButton } from "./design-system/primitives";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { createAbortableRequestFence, spacerCellStyle, spacerRowStyle, useDebouncedValue, useTableWindow } from "./table-window";
 import { WideTable } from "./tenant-ui";
@@ -90,6 +91,9 @@ export function CaseLifecycle({
   const [mutationError, setMutationError] = useState<OperatorFailure | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const loadOlderRef = useRef<HTMLButtonElement>(null);
+  const focusTableAfterLoadOlder = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
   const previousTargetTicket = useRef(normalizedTargetTicket);
   const loadFence = useRef(createLatestRequestFence());
   const olderFence = useRef(createAbortableRequestFence());
@@ -181,6 +185,14 @@ export function CaseLifecycle({
   }, [load]);
   useVisibleRefresh((signal) => load(true, signal), !pending);
 
+  useLayoutEffect(() => {
+    if (canLoadOlder || !focusTableAfterLoadOlder.current) return;
+    focusTableAfterLoadOlder.current = false;
+    focusResult(
+      panelRef.current?.querySelector<HTMLElement>(".table-scroll") ?? null,
+    );
+  }, [canLoadOlder]);
+
   const loadOlder = async () => {
     const cursor = rows.at(-1)?.id;
     if (!cursor || loadingOlder) return;
@@ -193,11 +205,14 @@ export function CaseLifecycle({
       if (!response.ok) throw await operatorResponseFailure(response, t("cases.errors.request", { status: response.status }), locale);
       const next = await response.json() as CaseRow[];
       if (!request.isCurrent()) return;
+      const hasMore = next.length === 200;
+      focusTableAfterLoadOlder.current =
+        !hasMore && document.activeElement === loadOlderRef.current;
       setRows((current) => {
         const existingIds = new Set(current.map((item) => item.id));
         return [...current, ...next.filter((row) => !existingIds.has(row.id))];
       });
-      setCanLoadOlder(next.length === 200);
+      setCanLoadOlder(hasMore);
     } catch (loadError) {
       if (request.isCurrent() && !isAbortError(loadError)) setOlderError(operatorFailureMessage(loadError, t("cases.errors.load")));
     } finally {
@@ -300,7 +315,7 @@ export function CaseLifecycle({
       <Segmented className={styles.filters} label={t("cases.filter.label")} onChange={updateStateFilter} options={filters} value={state} />
       {!loading && !error && !assigning ? <span className="sr-only" role="status">{t(visible.length === 1 ? "caseList.count.one" : "caseList.count.other", { count: formatNumber(visible.length, locale) })}</span> : null}
     </div>
-    {assigning && execute && recoveryScope ? <AssignList key={recoveryScope} execute={execute} recoveryScope={recoveryScope} query={query} openTicket={openTicket} openGroup={openGroup} /> : <section className={`panel table-panel ${styles.panel}`} aria-label={t("cases.list.label")}>
+    {assigning && execute && recoveryScope ? <AssignList key={recoveryScope} execute={execute} recoveryScope={recoveryScope} query={query} openTicket={openTicket} openGroup={openGroup} /> : <section ref={panelRef} className={`panel table-panel ${styles.panel}`} aria-label={t("cases.list.label")}>
       {targetFilterActive && !loading && !error ? <div className={`bulk-feedback ${targetedCase ? "success" : "error"}`} role={targetedCase ? "status" : "alert"} aria-live="polite"><span>{targetedCase ? "✓" : "!"}</span><p>{t(targetedCase ? "cases.target.showing" : "cases.target.missing", { ticket: isolate(`#${normalizedTargetTicket}`) })}</p></div> : null}
       {error ? <div className={styles.loadError} role="alert"><span>!</span><div><b>{t("cases.unavailable")}</b><p>{error}</p></div><button className="wx-button" onClick={() => void load()}>{t("cases.tryAgain")}</button></div> : null}
       {loading ? <div className={styles.skeleton} aria-busy="true"><p className="sr-only" role="status" aria-label={t("cases.loading")}>{t("cases.loading")}</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div> : null}
@@ -326,7 +341,7 @@ export function CaseLifecycle({
         </tbody>
       </table></WideTable> : null}
       {!loading && !error && !visible.length ? <EmptyNote icon="cases" title={t(rows.length ? "cases.empty.filteredTitle" : "cases.empty.title")} /> : null}
-      {!loading && !error && canLoadOlder ? <div className="audit-pagination"><button className="wx-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "cases.loadingOlder" : "cases.loadOlder")}</button></div> : null}
+      {!loading && !error && canLoadOlder ? <div className="audit-pagination"><button ref={loadOlderRef} type="button" className="wx-button" {...busyButton(loadingOlder)} onClick={() => void loadOlder()}>{t(loadingOlder ? "cases.loadingOlder" : "cases.loadOlder")}</button></div> : null}
       {olderError ? <p className="audit-load-error" role="alert">{olderError}</p> : null}
     </section>}
 
@@ -338,7 +353,7 @@ export function CaseLifecycle({
         <p id="detach-description">{t("cases.dialog.description", { reference: isolate(selected.normalized_reference), ticket: isolate(`#${selected.zammad_ticket_number}`), generation: formatNumber(Number(selected.generation) + 1, locale) })}</p>
         <div className={styles.guardrail}><b>{t("cases.dialog.guardrail")}</b><span>{t("cases.dialog.reauthHelp")}</span></div>
         {mutationError ? <div className={styles.mutationError} role="alert"><span>!</span><p>{mutationError.message}</p>{mutationError.code === "REAUTHENTICATION_REQUIRED" ? <a href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dcases">{t("cases.dialog.reauthenticate")}</a> : null}</div> : null}
-        <div className={styles.dialogActions}><button data-modal-initial-focus className="wx-button" onClick={closeDetach} disabled={pending}>{t("cases.dialog.cancel")}</button><button className={"wx-button wx-button-danger"} onClick={() => void detach()} disabled={pending}>{pending ? t("cases.dialog.starting") : t("cases.dialog.confirm", { generation: formatNumber(Number(selected.generation) + 1, locale) })}</button></div>
+        <div className={styles.dialogActions}><button type="button" data-modal-initial-focus className="wx-button" onClick={closeDetach} disabled={pending}>{t("cases.dialog.cancel")}</button><button type="button" className={"wx-button wx-button-danger"} {...busyButton(pending)} onClick={() => void detach()}>{pending ? t("cases.dialog.starting") : t("cases.dialog.confirm", { generation: formatNumber(Number(selected.generation) + 1, locale) })}</button></div>
       </section>
     </ModalDialog> : null}
   </div>;

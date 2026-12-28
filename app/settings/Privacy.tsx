@@ -1,9 +1,11 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -27,6 +29,7 @@ import {
 import { EditorField, focusFirstInvalidField } from "../EditorForm";
 import { useI18n } from "../I18nProvider";
 import { ListPagingControl, useListPaging } from "../list-paging";
+import { useIncrementalWindow } from "../table-window";
 import { MarketingIcon } from "../MarketingIcon";
 import { focusResult, ModalDialog } from "../ModalDialog";
 import {
@@ -581,6 +584,96 @@ export function PrivacySettings({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  const {
+    limit: requestsShown,
+    hasMore: moreRequests,
+    bindEnd: bindRequestsEnd,
+  } = useIncrementalWindow(requests.length);
+  const {
+    limit: holdsShown,
+    hasMore: moreHolds,
+    bindEnd: bindHoldsEnd,
+  } = useIncrementalWindow(holds.length);
+  // Stable handlers, so a memoized row is not drawn again while something else on the page changes.
+  const openDialog = useCallback((open: () => void) => {
+    setError(null);
+    setNotice(null);
+    privacyLoadFence.current.invalidate();
+    setLoading(false);
+    open();
+  }, []);
+  const openRequest = useCallback((request: PrivacyRequest) => {
+    privacyLoadFence.current.invalidate();
+    setLoading(false);
+    setDetailId(request.id);
+  }, []);
+  const askRetry = useCallback(
+    (request: PrivacyRequest) => openDialog(() => setRetryRequest(request)),
+    [openDialog],
+  );
+  const askRelease = useCallback(
+    (hold: PrivacyHold) => openDialog(() => setReleaseHold(hold)),
+    [openDialog],
+  );
+  const prepareDownload = useCallback(
+    async (request: PrivacyRequest) => {
+      if (busy) return;
+      setBusy(`download:${request.id}`);
+      setError(null);
+      setDownload(null);
+      try {
+        const response = await fetch(
+          `/api/privacy/requests/${encodeURIComponent(request.id)}/download`,
+          { method: "POST", headers: mutationHeaders, body: "{}" },
+        );
+        if (!response.ok) throw operatorLocalFailure(await apiError(response));
+        const result = (await response.json()) as {
+          url?: string;
+          expiresIn?: number;
+        };
+        const ttl = Number(result.expiresIn);
+        if (
+          !result.url ||
+          !Number.isInteger(ttl) ||
+          ttl < 1 ||
+          ttl > 300 ||
+          new URL(result.url).protocol !== "https:"
+        )
+          throw operatorLocalFailure(t("tenant.privacy.error.invalidDownload"));
+        setDownload({ requestId: request.id, url: result.url, expiresIn: ttl });
+        window.setTimeout(
+          () =>
+            setDownload((current) =>
+              current?.url === result.url ? null : current,
+            ),
+          ttl * 1000,
+        );
+        setNotice(t("tenant.privacy.notice.downloadReady"));
+      } catch (downloadError) {
+        setError(
+          operatorFailureMessage(
+            downloadError,
+            t("tenant.privacy.error.prepareDownload"),
+          ),
+        );
+      } finally {
+        setBusy(null);
+      }
+    },
+    [busy, mutationHeaders, t],
+  );
+  const scopeNames = useMemo<Record<string, string>>(
+    () => ({
+      TENANT: t("tenant.privacy.scope.tenant"),
+      ZAMMAD_TICKET: t("tenant.privacy.scope.case"),
+      REFERENCE: t("tenant.privacy.scope.reference"),
+      PARTICIPANT: t("tenant.privacy.scope.participant"),
+      GROUP_BINDING: t("tenant.privacy.scope.group"),
+      WHATSAPP_GROUP: t("tenant.privacy.scope.groupHistory"),
+      ZAMMAD_USER: t("tenant.privacy.scope.user"),
+    }),
+    [t],
+  );
   if (isPrivateDemo)
     return (
       <section
@@ -652,15 +745,6 @@ export function PrivacySettings({
         </div>
       </section>
     );
-  const scopeNames: Record<string, string> = {
-    TENANT: t("tenant.privacy.scope.tenant"),
-    ZAMMAD_TICKET: t("tenant.privacy.scope.case"),
-    REFERENCE: t("tenant.privacy.scope.reference"),
-    PARTICIPANT: t("tenant.privacy.scope.participant"),
-    GROUP_BINDING: t("tenant.privacy.scope.group"),
-    WHATSAPP_GROUP: t("tenant.privacy.scope.groupHistory"),
-    ZAMMAD_USER: t("tenant.privacy.scope.user"),
-  };
   const policyErrors: Partial<Record<keyof PrivacyPolicyForm, string>> = {};
   for (const [field, min, max, name] of [
     ["resolvedCaseDays", 1, 3650, t("tenant.privacy.policy.resolvedRetention")],
@@ -815,57 +899,6 @@ export function PrivacySettings({
     } finally {
       setBusy(null);
     }
-  };
-  const prepareDownload = async (request: PrivacyRequest) => {
-    if (busy) return;
-    setBusy(`download:${request.id}`);
-    setError(null);
-    setDownload(null);
-    try {
-      const response = await fetch(
-        `/api/privacy/requests/${encodeURIComponent(request.id)}/download`,
-        { method: "POST", headers: mutationHeaders, body: "{}" },
-      );
-      if (!response.ok) throw operatorLocalFailure(await apiError(response));
-      const result = (await response.json()) as {
-        url?: string;
-        expiresIn?: number;
-      };
-      const ttl = Number(result.expiresIn);
-      if (
-        !result.url ||
-        !Number.isInteger(ttl) ||
-        ttl < 1 ||
-        ttl > 300 ||
-        new URL(result.url).protocol !== "https:"
-      )
-        throw operatorLocalFailure(t("tenant.privacy.error.invalidDownload"));
-      setDownload({ requestId: request.id, url: result.url, expiresIn: ttl });
-      window.setTimeout(
-        () =>
-          setDownload((current) =>
-            current?.url === result.url ? null : current,
-          ),
-        ttl * 1000,
-      );
-      setNotice(t("tenant.privacy.notice.downloadReady"));
-    } catch (downloadError) {
-      setError(
-        operatorFailureMessage(
-          downloadError,
-          t("tenant.privacy.error.prepareDownload"),
-        ),
-      );
-    } finally {
-      setBusy(null);
-    }
-  };
-  const openDialog = (open: () => void) => {
-    setError(null);
-    setNotice(null);
-    privacyLoadFence.current.invalidate();
-    setLoading(false);
-    open();
   };
   const closeEditor = () => {
     if (
@@ -1211,95 +1244,24 @@ export function PrivacySettings({
         />
         {requests.length ? (
           <ul className={styles.list}>
-            {requests.map((request) => {
-              const failed = [
-                "FAILED_RETRYABLE",
-                "FAILED_TERMINAL",
-                "BLOCKED_LEGAL_HOLD",
-              ].includes(request.state);
-              const isExport = request.request_type === "EXPORT";
-              const kind = targetKind(request.scope_type, request.scope_value);
-              return (
-                <li key={request.id}>
-                  <Row
-                    lead={<IconTile icon={isExport ? "file" : "trash"} />}
-                    title={
-                      <>
-                        {t(
-                          isExport
-                            ? "security.privacy.exportFor"
-                            : "security.privacy.deleteFor",
-                        )}{" "}
-                        <bdi className="privacy-readback">
-                          {target(request.scope_type, request.scope_value)}
-                        </bdi>
-                      </>
-                    }
-                    onOpen={() => {
-                      privacyLoadFence.current.invalidate();
-                      setLoading(false);
-                      setDetailId(request.id);
-                    }}
-                    detail={
-                      <>
-                        {kind ? <>{kind} · </> : null}
-                        {request.export_part ? (
-                          <>
-                            {t("tenant.privacy.requests.part", {
-                              number: request.export_part,
-                            })}{" "}
-                            ·{" "}
-                          </>
-                        ) : null}
-                        {request.artifact_id ? (
-                          <>
-                            {formatBytes(request.artifact_byte_size, locale)} ·{" "}
-                            {t("tenant.privacy.requests.expires")}{" "}
-                            <RelativeTime value={request.artifact_expires_at} />
-                          </>
-                        ) : (
-                          <RelativeTime value={request.updated_at} pastOnly />
-                        )}
-                      </>
-                    }
-                    end={
-                      <>
-                        <Status value={request.state} />
-                        {canExport &&
-                        isExport &&
-                        request.state === "SUCCEEDED" &&
-                        request.artifact_expires_at ? (
-                          <Button
-                            disabled={busy !== null}
-                            loading={busy === `download:${request.id}`}
-                            onClick={() => void prepareDownload(request)}
-                          >
-                            {t("tenant.privacy.action.download")}
-                          </Button>
-                        ) : null}
-                        {failed &&
-                        ((isExport && canExport) ||
-                          (request.request_type === "DELETE" && canDelete)) ? (
-                          <Button
-                            onClick={() =>
-                              openDialog(() => setRetryRequest(request))
-                            }
-                          >
-                            {t("tenant.privacy.action.retry")}
-                          </Button>
-                        ) : null}
-                      </>
-                    }
-                  >
-                    {request.safe_error ? (
-                      <small className={styles.dangerNote}>
-                        {t("tenant.errors.privacyReview")}
-                      </small>
-                    ) : null}
-                  </Row>
-                </li>
-              );
-            })}
+            {requests.slice(0, requestsShown).map((request) => (
+              <PrivacyRequestRow
+                key={request.id}
+                request={request}
+                locale={locale}
+                busy={busy}
+                canExport={canExport}
+                canDelete={canDelete}
+                targetLabel={target(request.scope_type, request.scope_value)}
+                kindLabel={targetKind(request.scope_type, request.scope_value)}
+                onOpen={openRequest}
+                onDownload={prepareDownload}
+                onRetry={askRetry}
+              />
+            ))}
+            {moreRequests ? (
+              <li ref={bindRequestsEnd} aria-hidden="true" />
+            ) : null}
           </ul>
         ) : (
           <p className={styles.empty}>
@@ -1329,53 +1291,18 @@ export function PrivacySettings({
         />
         {holds.length ? (
           <ul className={styles.list}>
-            {holds.map((hold) => {
-              const kind = targetKind(hold.scope_type, hold.scope_value);
-              return (
-                <li key={hold.id}>
-                  <Row
-                    lead={<IconTile icon="lock" hue="amber" />}
-                    title={
-                      <bdi className="privacy-readback">
-                        {target(hold.scope_type, hold.scope_value)}
-                      </bdi>
-                    }
-                    detail={
-                      <>
-                        {kind ? <>{kind} · </> : null}
-                        <bdi>{hold.reason}</bdi>
-                        {" · "}
-                        {hold.expires_at ? (
-                          <>
-                            {t("security.privacy.until")}{" "}
-                            <time dateTime={hold.expires_at}>
-                              {exactTime(
-                                hold.expires_at,
-                                locale,
-                                t("tenant.time.invalid"),
-                              )}
-                            </time>
-                          </>
-                        ) : (
-                          t("tenant.privacy.holds.noExpiry")
-                        )}
-                      </>
-                    }
-                    end={
-                      canManageHolds && hold.state === "ACTIVE" ? (
-                        <Button
-                          onClick={() => openDialog(() => setReleaseHold(hold))}
-                        >
-                          {t("tenant.privacy.action.release")}
-                        </Button>
-                      ) : (
-                        <Status value={hold.state} />
-                      )
-                    }
-                  />
-                </li>
-              );
-            })}
+            {holds.slice(0, holdsShown).map((hold) => (
+              <PrivacyHoldRow
+                key={hold.id}
+                hold={hold}
+                locale={locale}
+                canManageHolds={canManageHolds}
+                targetLabel={target(hold.scope_type, hold.scope_value)}
+                kindLabel={targetKind(hold.scope_type, hold.scope_value)}
+                onRelease={askRelease}
+              />
+            ))}
+            {moreHolds ? <li ref={bindHoldsEnd} aria-hidden="true" /> : null}
           </ul>
         ) : (
           <p className={styles.empty}>{t("tenant.privacy.holds.emptyTitle")}</p>
@@ -1542,6 +1469,160 @@ export function PrivacySettings({
 }
 
 type PrivacySubmissionKind = "EXPORT" | "DELETE" | "HOLD";
+
+const PrivacyRequestRow = memo(function PrivacyRequestRow({
+  request,
+  locale,
+  busy,
+  canExport,
+  canDelete,
+  targetLabel,
+  kindLabel,
+  onOpen,
+  onDownload,
+  onRetry,
+}: {
+  request: PrivacyRequest;
+  locale: "en" | "ar";
+  busy: string | null;
+  canExport: boolean;
+  canDelete: boolean;
+  targetLabel: string;
+  kindLabel: string | null;
+  onOpen: (request: PrivacyRequest) => void;
+  onDownload: (request: PrivacyRequest) => void;
+  onRetry: (request: PrivacyRequest) => void;
+}) {
+  const { t } = useI18n();
+  const failed = [
+    "FAILED_RETRYABLE",
+    "FAILED_TERMINAL",
+    "BLOCKED_LEGAL_HOLD",
+  ].includes(request.state);
+  const isExport = request.request_type === "EXPORT";
+  return (
+    <li>
+      <Row
+        lead={<IconTile icon={isExport ? "file" : "trash"} />}
+        title={
+          <>
+            {t(
+              isExport
+                ? "security.privacy.exportFor"
+                : "security.privacy.deleteFor",
+            )}{" "}
+            <bdi className="privacy-readback">{targetLabel}</bdi>
+          </>
+        }
+        onOpen={() => onOpen(request)}
+        detail={
+          <>
+            {kindLabel ? <>{kindLabel} · </> : null}
+            {request.export_part ? (
+              <>
+                {t("tenant.privacy.requests.part", {
+                  number: request.export_part,
+                })}{" "}
+                ·{" "}
+              </>
+            ) : null}
+            {request.artifact_id ? (
+              <>
+                {formatBytes(request.artifact_byte_size, locale)} ·{" "}
+                {t("tenant.privacy.requests.expires")}{" "}
+                <RelativeTime value={request.artifact_expires_at} />
+              </>
+            ) : (
+              <RelativeTime value={request.updated_at} pastOnly />
+            )}
+          </>
+        }
+        end={
+          <>
+            <Status value={request.state} />
+            {canExport &&
+            isExport &&
+            request.state === "SUCCEEDED" &&
+            request.artifact_expires_at ? (
+              <Button
+                disabled={busy !== null}
+                loading={busy === `download:${request.id}`}
+                onClick={() => onDownload(request)}
+              >
+                {t("tenant.privacy.action.download")}
+              </Button>
+            ) : null}
+            {failed &&
+            ((isExport && canExport) ||
+              (request.request_type === "DELETE" && canDelete)) ? (
+              <Button onClick={() => onRetry(request)}>
+                {t("tenant.privacy.action.retry")}
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        {request.safe_error ? (
+          <small className={styles.dangerNote}>
+            {t("tenant.errors.privacyReview")}
+          </small>
+        ) : null}
+      </Row>
+    </li>
+  );
+});
+
+const PrivacyHoldRow = memo(function PrivacyHoldRow({
+  hold,
+  locale,
+  canManageHolds,
+  targetLabel,
+  kindLabel,
+  onRelease,
+}: {
+  hold: PrivacyHold;
+  locale: "en" | "ar";
+  canManageHolds: boolean;
+  targetLabel: string;
+  kindLabel: string | null;
+  onRelease: (hold: PrivacyHold) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <li>
+      <Row
+        lead={<IconTile icon="lock" hue="amber" />}
+        title={<bdi className="privacy-readback">{targetLabel}</bdi>}
+        detail={
+          <>
+            {kindLabel ? <>{kindLabel} · </> : null}
+            <bdi>{hold.reason}</bdi>
+            {" · "}
+            {hold.expires_at ? (
+              <>
+                {t("security.privacy.until")}{" "}
+                <time dateTime={hold.expires_at}>
+                  {exactTime(hold.expires_at, locale, t("tenant.time.invalid"))}
+                </time>
+              </>
+            ) : (
+              t("tenant.privacy.holds.noExpiry")
+            )}
+          </>
+        }
+        end={
+          canManageHolds && hold.state === "ACTIVE" ? (
+            <Button onClick={() => onRelease(hold)}>
+              {t("tenant.privacy.action.release")}
+            </Button>
+          ) : (
+            <Status value={hold.state} />
+          )
+        }
+      />
+    </li>
+  );
+});
 type PrivacyPendingSubmission = {
   operationId: string;
   kind: PrivacySubmissionKind;
