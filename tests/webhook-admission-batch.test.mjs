@@ -258,7 +258,9 @@ function service(fail) {
   }));
   return {
     statements,
-    accept: () => database.acceptWebhookEvents(routes[firstPhone], inputs),
+    inputs,
+    accept: (override = inputs) =>
+      database.acceptWebhookEvents(routes[firstPhone], override),
   };
 }
 
@@ -279,6 +281,16 @@ test("a group is stored in one transaction", async () => {
     "store group",
     "COMMIT",
   ]);
+});
+
+test("events with a different route or session key fall back to single admission", async () => {
+  for (const field of ["routeKey", "providerSessionKey"]) {
+    const { statements, inputs, accept } = service();
+    const mismatched = [inputs[0], { ...inputs[1], [field]: secondPhone }];
+    assert.deepEqual(await accept(mismatched), STORED);
+    const single = ["BEGIN", "begin one", "store one", "COMMIT"];
+    assert.deepEqual(statements, [...single, ...single]);
+  }
 });
 
 test("a group that cannot be stored is rolled back and admitted one by one", async () => {

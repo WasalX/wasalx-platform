@@ -490,26 +490,64 @@ async function verifyTwoTenants({ admin, tenants, controller, database }) {
 
 async function verifyLookup({ admin, tenants, controller, database }) {
   const line = await connect(admin, tenants);
-  await send(controller, webhook(line, names("history", 200).map(message)));
+  const history = names("history", 200);
+  await send(controller, webhook(line, history.map(message)));
   await admin.query("ANALYZE event_inbox");
-  const { rows } = await database.withTenant(line.tenantId, async (client) => {
-    await client.query(
-      "SELECT count(*) FROM app.begin_webhook_admission_batch($1,'META',$2,$3,$4,$4,NULL)",
-      [
-        line.connectionId,
-        names("new", GROUP),
-        line.route.hmac_secret_reference,
-        line.phoneId,
-      ],
+  const readCounts = async (client) =>
+    (
+      await client.query(
+        "SELECT seq_tup_read::int AS seq, idx_tup_fetch::int AS idx FROM pg_stat_xact_all_tables WHERE relid='public.event_inbox'::regclass",
+      )
+    ).rows[0];
+  // Measure deltas inside one transaction: in PostgreSQL 15+, seq_tup_read and
+  // idx_tup_fetch in pg_stat_xact_all_tables reflect unflushed backend counters
+  // until pgstat_report_stat() flushes, so earlier checks on the pooled client
+  // (such as verifyOverlappingWebhooks' 30 duplicate fetches) can still be
+  // pending before this call runs.
+  for (const mode of ["auto", "force_generic_plan"]) {
+    const delta = await database.withTenant(line.tenantId, async (client) => {
+      await client.query(`SET LOCAL plan_cache_mode = ${mode}`);
+      const before = await readCounts(client);
+      await client.query(
+        "SELECT count(*) FROM app.begin_webhook_admission_batch($1,'META',$2,$3,$4,$4,NULL)",
+        [
+          line.connectionId,
+          names("new", GROUP),
+          line.route.hmac_secret_reference,
+          line.phoneId,
+        ],
+      );
+      const after = await readCounts(client);
+      return { seq: after.seq - before.seq, idx: after.idx - before.idx };
+    });
+    assert.deepEqual(
+      delta,
+      { seq: 0, idx: 0 },
+      `Looking up new events must not read the connection's stored events (${mode})`,
     );
-    return client.query(
-      "SELECT (seq_tup_read+idx_tup_fetch)::int AS events FROM pg_stat_xact_all_tables WHERE relid='public.event_inbox'::regclass",
-    );
-  });
+  }
+  const mixed = [...history.slice(0, 30), ...names("mixed", 15)];
+  const mixedDelta = await database.withTenant(
+    line.tenantId,
+    async (client) => {
+      const before = await readCounts(client);
+      await client.query(
+        "SELECT count(*) FROM app.begin_webhook_admission_batch($1,'META',$2,$3,$4,$4,NULL)",
+        [
+          line.connectionId,
+          mixed,
+          line.route.hmac_secret_reference,
+          line.phoneId,
+        ],
+      );
+      const after = await readCounts(client);
+      return { seq: after.seq - before.seq, idx: after.idx - before.idx };
+    },
+  );
   assert.deepEqual(
-    rows,
-    [{ events: 0 }],
-    "Looking up new events must not read the connection's stored events",
+    mixedDelta,
+    { seq: 0, idx: 30 },
+    "A mixed batch must look up duplicates in a single pass without re-reading them",
   );
 }
 

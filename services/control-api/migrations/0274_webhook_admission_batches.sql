@@ -1,10 +1,3 @@
--- RLS adds tenant_id as a security predicate. Keep that predicate in the
--- lookup index, and cover the duplicate projection, so nonexistent digests
--- never fall back to a heap scan when this table is small.
-CREATE INDEX event_inbox_tenant_provider_event_digest_idx
-  ON public.event_inbox (tenant_id,provider,connection_id,provider_event_id_sha256)
-  INCLUDE (id,event_type,payload_sha256);
-
 -- Admits a group of new events for one connection under one set of locks.
 -- The tenant comes first, then every event lock in key order, so two webhooks
 -- that share events cannot deadlock. app.begin_webhook_admission then locks and
@@ -35,6 +28,8 @@ DECLARE
   tenant_value uuid := app.current_tenant_id();
   event_digests text[];
   event_lock bigint;
+  matched_positions integer[] := ARRAY[]::integer[];
+  duplicate_row record;
   new_event text;
 BEGIN
   IF app.lock_current_active_tenant_for_event_admission() IS NOT TRUE THEN
@@ -52,31 +47,31 @@ BEGIN
 
   -- A new snapshot: this sees events committed while the locks were awaited.
   -- Comparing a computed digest, and LIMIT 1, make this one index lookup per
-  -- event. Otherwise row-level security or the planner reads every stored event
-  -- of the connection.
-  RETURN QUERY
-    SELECT event.position::integer,true,inbox.id,inbox.event_type,inbox.payload_sha256,
-           NULL::text,NULL::text,NULL::text,NULL::boolean,NULL::integer,NULL::text,
-           NULL::integer,NULL::uuid,NULL::text,NULL::text,NULL::text
+  -- event in a single pass using event_inbox_provider_event_digest_unique.
+  FOR duplicate_row IN
+    SELECT event.position::integer AS pos,inbox.id,inbox.event_type,inbox.payload_sha256
       FROM unnest(event_digests) WITH ORDINALITY AS event(digest,position)
      CROSS JOIN LATERAL (
        SELECT stored.id,stored.event_type,stored.payload_sha256 FROM public.event_inbox stored
-        WHERE stored.tenant_id=app.current_tenant_id() AND stored.connection_id=connection_value
+        WHERE stored.tenant_id=tenant_value AND stored.connection_id=connection_value
           AND stored.provider=provider_value AND stored.provider_event_id_sha256=event.digest
         LIMIT 1
-     ) inbox;
+     ) inbox
+  LOOP
+    matched_positions := array_append(matched_positions,duplicate_row.pos);
+    event_position := duplicate_row.pos;
+    tenant_active := true;
+    duplicate_id := duplicate_row.id;
+    duplicate_event_type := duplicate_row.event_type;
+    duplicate_payload_sha256 := duplicate_row.payload_sha256;
+    RETURN NEXT;
+  END LOOP;
 
   -- Events that are all stored already are answered without the connection lock.
-  SELECT event_values[event.position] INTO new_event
-    FROM unnest(event_digests) WITH ORDINALITY AS event(digest,position)
-    LEFT JOIN LATERAL (
-      SELECT stored.id FROM public.event_inbox stored
-       WHERE stored.tenant_id=app.current_tenant_id() AND stored.connection_id=connection_value
-         AND stored.provider=provider_value AND stored.provider_event_id_sha256=event.digest
-       LIMIT 1
-    ) inbox ON true
-   WHERE inbox.id IS NULL
-   ORDER BY event.position LIMIT 1;
+  SELECT event_values[pos] INTO new_event
+    FROM generate_subscripts(event_values,1) AS pos
+   WHERE NOT (pos=ANY(matched_positions))
+   ORDER BY pos LIMIT 1;
   IF NOT FOUND THEN RETURN; END IF;
 
   RETURN QUERY

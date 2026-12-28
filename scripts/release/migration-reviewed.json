@@ -272,5 +272,5 @@
   {"file": "0271_due_work_discovery.sql", "sha256": "2475d9737e0f98d9c578b72456144eb5dd5c9c3cc23f6ca4601719efb9ed08f7", "destructive": false},
   {"file": "0272_notification_dispatch_backoff.sql", "sha256": "95b08b66acf319fca2648a8641370f592e6075a8d76f9d84fc2039a4fa461247", "destructive": false},
   {"file": "0273_privacy_target_lookup_index.sql", "sha256": "55ef02cc9d858315696129ac233a6a86d38105926069b346e63f317db0be0248", "destructive": false},
-  {"file": "0274_webhook_admission_batches.sql", "sha256": "4970600dd4e803884d188da0f981e2a0378a76e224e194df787b3caf70704995", "destructive": false}
+  {"file": "0274_webhook_admission_batches.sql", "sha256": "ebfe173b5b4f5594c1cc41a85903caadaa07a1b5debfba9196197e8fa6ae6285", "destructive": false}
 ]
