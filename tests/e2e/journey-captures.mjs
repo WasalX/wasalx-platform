@@ -13,6 +13,10 @@ export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
 export const privacyExportCaptureTitle =
   "Tenant administrator captures the privacy export dialog";
+export const emailMatcherCaptureTitle =
+  "rejects a malformed routing draft and names the rejected client row";
+export const mailboxJourneyTitle =
+  "mailbox editing validates address and port and reconciles a stale draft before retry";
 export const ownerAccessCaptureTitle =
   "Workspace Access retains enabled, adopted and reconciled accounts";
 export const publicReceiptCaptureTitle =
@@ -71,6 +75,18 @@ const deletionReviewCapture = {
   title: () => `Meta deletion review ${deletionReviewCaptureTitle}`,
 };
 
+// Mailboxes need settings:write, so the owner produces them; client routing stays with the administrator.
+const mailboxCapture = {
+  ...standardCapture,
+  file: "slice-six.fixture.ts",
+  title: () => mailboxJourneyTitle,
+};
+const emailMatcherCapture = {
+  ...standardCapture,
+  file: "slice-one-admin-access.fixture.ts",
+  title: () => emailMatcherCaptureTitle,
+};
+
 const publicSiteSpec = "public-site.spec.ts";
 const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
 const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
@@ -118,6 +134,17 @@ const applicationCaptures = {
   "connection-authorization": connections,
   "meta-signup-start": connections,
   "meta-signup-return": connections,
+  "mailbox-empty": mailboxCapture,
+  "mailbox-editor": mailboxCapture,
+  "mailbox-test-unknown": mailboxCapture,
+  "mailbox-mail-not-ready": mailboxCapture,
+  "mailbox-activation-blocked": mailboxCapture,
+  "mailbox-working": mailboxCapture,
+  "mailbox-outcome-unknown": mailboxCapture,
+  "mailbox-signature": mailboxCapture,
+  "mailbox-paged": mailboxCapture,
+  "mailbox-invalid-address": mailboxCapture,
+  "mailbox-invalid-port": mailboxCapture,
 };
 const platformCaptures = {
   "platform-console": platformCapture,
@@ -131,6 +158,8 @@ const platformCaptures = {
   "public-deletion-receipt-expired": publicReceiptCapture,
 };
 const adminCaptures = {
+  "client-routing-email-rejected": emailMatcherCapture,
+  "client-routing-email-reason": emailMatcherCapture,
   "support-access": adminCapture,
   "support-access-review": adminCapture,
   "support-teams": adminCapture,
@@ -205,26 +234,28 @@ export function journeyCapturePaths(locale, shard, cases = []) {
       ),
     );
   }
+  if (shard === "tenant-owner") {
+    // A job answers only for the captures whose own case ran in it.
+    return journeyCaptureProducers(locale, shard)
+      .filter((producer) =>
+        cases.some(
+          ({ project, file, title }) =>
+            project === producer.project &&
+            file === producer.file &&
+            title === producer.title,
+        ),
+      )
+      .map(({ path }) => path);
+  }
   const platform = shard === "platform";
-  const ownerShard = shard === "tenant-owner";
-  const ownerViewport = platform || ownerShard ? undefined : shard;
+  const ownerViewport = platform ? undefined : shard;
   if (ownerViewport !== undefined && !Object.hasOwn(standardViewports, ownerViewport)) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
   return Object.entries(captureSet).flatMap(([capture, entry]) =>
     Object.entries(entry.viewports).flatMap(([owner, viewport]) =>
-      (ownerViewport === undefined || ownerViewport === owner) &&
-      (!ownerShard ||
-        cases.some(
-          ({ project, file, title }) =>
-            project === (entry.project ?? owner) &&
-            (entry.project
-              ? file === entry.file && title === entry.title()
-              : entry.file === publicSiteSpec
-                ? file === publicSiteSpec
-                : file === "application.spec.ts" || file === "arabic.spec.ts"),
-        ))
+      ownerViewport === undefined || ownerViewport === owner
         ? entry.themes.map((theme) =>
             journeyCapturePath(capture, viewport, theme, locale),
           )

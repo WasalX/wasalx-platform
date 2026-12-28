@@ -11,6 +11,8 @@ import { formatNumber } from "../../lib/i18n/format";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
+import { emailMatcherCaptureTitle } from "./journey-captures.mjs";
+import { captureInBothThemes } from "./theme-capture";
 import {
   arabicTicketEventStepJourney,
   ticketEventWorkflowJourney,
@@ -126,10 +128,7 @@ export function registerSliceOneAdminAndAccessJourneys(
     return editor;
   };
 
-  test("rejects a malformed routing draft and names the rejected client row", async ({
-    page,
-    request,
-  }) => {
+  test(emailMatcherCaptureTitle, async ({ page, request }, testInfo) => {
     await page.clock.setFixedTime(now);
     const before = await readRoutingCatalog(request);
     const writes: string[] = [];
@@ -162,15 +161,55 @@ export function registerSliceOneAdminAndAccessJourneys(
       .click();
     const matcher = group.locator(".routing-matcher-row").last();
     await matcher.getByLabel(t("routing.editor.type")).selectOption("EMAIL");
-    await matcher.getByLabel(t("routing.editor.value")).fill("invalid-email");
-    await editor
-      .getByRole("button", { name: t("routing.editor.create"), exact: true })
-      .click();
+    const value = matcher.getByLabel(t("routing.editor.value"));
+    await value.fill("invalid-email");
+    const create = editor.getByRole("button", {
+      name: t("routing.editor.create"),
+      exact: true,
+    });
+    await create.click();
     const error = editor.getByRole("alert");
     await expect(error).toBeVisible();
     expect(writes).toEqual([]);
     expect(await readRoutingCatalog(request)).toEqual(before);
     await expect(error).toContainText(rejectedRow);
+    // A phone cannot show the value and its reason together, so each has a frame.
+    for (const [name, subject] of [
+      ["client-routing-email-rejected", value],
+      ["client-routing-email-reason", error],
+    ] as const)
+      await captureInBothThemes(page, {
+        name,
+        viewport: testInfo.project.name,
+        locale,
+        subject,
+        shown: [subject],
+      });
+
+    // The corrected address saves once, as a new draft beside the untouched versions.
+    const email = "accounts@routing-client.example";
+    await value.fill(email);
+    await create.click();
+    await expect(editor).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    const after = await readRoutingCatalog(request);
+    const known = new Set(before.map((row) => row.id));
+    const drafts = after.filter((row) => !known.has(row.id));
+    expect(drafts).toEqual([
+      expect.objectContaining({ state: "DRAFT", revision: 1 }),
+    ]);
+    expect(after.filter((row) => known.has(row.id))).toEqual(before);
+    await page.reload();
+    await page.locator(`#routing-version-${drafts[0]!.id}`).click();
+    const raw = page.locator("details.routing-raw");
+    await raw.locator("summary").click();
+    await expect(raw.locator("pre")).toContainText(rejectedRow);
+    const saved = JSON.parse(await raw.locator("pre").innerText()) as {
+      clients: { id: string; matchers: { kind: string; value: string }[] }[];
+    };
+    expect(
+      saved.clients.find((client) => client.id === rejectedRow)?.matchers.at(-1),
+    ).toMatchObject({ kind: "EMAIL", value: email });
   });
 
   test("names the rejected client row when raw routing JSON is applied", async ({
