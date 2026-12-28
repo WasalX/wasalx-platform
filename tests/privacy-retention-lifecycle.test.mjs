@@ -942,6 +942,47 @@ test('privacy ticket target discovery keeps insert statement count bounded', asy
   assert.deepEqual(inserts.map(({ values }) => values[2].length), [100, 100, 50]);
 });
 
+test('public privacy claim updates claimed request rows in one statement', async () => {
+  const first = job({ requestId: "20000000-0000-4000-8000-000000000001" });
+  const second = job({ id: "30000000-0000-4000-8000-000000000002", requestId: "20000000-0000-4000-8000-000000000002" });
+  const row = current => ({
+    id: current.id,
+    tenant_id: current.tenantId,
+    request_id: current.requestId,
+    job_type: current.jobType,
+    scope_type: current.scopeType,
+    scope_value: current.scopeValue,
+    disposition: current.disposition,
+    state: current.state,
+    stage: current.stage,
+    attempts: current.attempts,
+    max_attempts: current.maxAttempts,
+    fencing_token: current.fencingToken,
+    created_at: current.createdAt,
+    zammad_base_url: current.zammadBaseUrl,
+    zammad_privacy_secret_reference: current.zammadPrivacySecretReference,
+    unmatched_diagnostic_hours: current.unmatchedDiagnosticHours,
+    export_ttl_hours: current.exportTtlHours,
+    export_part_number: null,
+    export_part_cursors: null,
+  });
+  const queries = [];
+  const client = {
+    query: async (sql, values = []) => {
+      queries.push({ sql, values });
+      if (sql.includes("WITH claimed AS (SELECT * FROM app.claim_privacy_jobs")) return { rows: [row(first), row(second)] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {},
+  };
+  const repository = new PrivacyRepository({ connect: async () => client });
+  const claimed = await repository.claim(tenantId, "40000000-0000-4000-8000-000000000001", 100);
+  assert.deepEqual(claimed.map(item => item.id), [first.id, second.id]);
+  const updates = queries.filter(({ sql }) => sql.includes("UPDATE privacy_requests SET state='RUNNING'"));
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0].values, [tenantId, [first.requestId, second.requestId]]);
+});
+
 test("tenant signup metadata reaches uploaded bytes and count-only completion", async () => {
   const history=[{id:"signup-history-1",name:"Authorized signup name",status:"OUTCOME_UNKNOWN",selectedAsset:null},
     {id:"signup-history-2",name:"[removed]",status:"COMPLETED",selectedAsset:{phoneId:"5555555",proofSha256:"c".repeat(64)}}];

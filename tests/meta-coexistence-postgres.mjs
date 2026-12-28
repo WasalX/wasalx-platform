@@ -79,7 +79,28 @@ async function verifyCoexistenceJourney(fixture, progress) {
   const history = (chunk, items, progress = 50) => ({ history: [{ metadata: { phase: 0, chunk_order: chunk, progress }, threads: [
     ...new Set(items.map(item => item.from)),
   ].map(subject => ({ id: subject, messages: items.filter(item => item.from === subject) })) }] });
-  const pool = new Pool(workerConfig), inbound = new InboundRepository(pool), readApi = new MetaCoexistenceController(db);
+  const holdCheck = { queries: 0, subjects: 0 };
+  const pool = new Pool(workerConfig);
+  const poolConnect = pool.connect.bind(pool);
+  const wrappedClients = new WeakSet();
+  pool.connect = async (...args) => {
+    const client = await poolConnect(...args), query = client.query.bind(client);
+    if (wrappedClients.has(client)) return client;
+    wrappedClients.add(client);
+    client.query = (sql, values, ...rest) => {
+      if (typeof sql === "string" && sql.includes("meta_coexistence_subject_blocked")
+        && sql.includes("jsonb_to_recordset($3::jsonb) input(subject text,timestamp bigint)")) {
+        const subjects = JSON.parse(values[2]).filter(entry => entry.subject.startsWith("1555557"));
+        if (subjects.length) {
+          holdCheck.queries++;
+          holdCheck.subjects += subjects.length;
+        }
+      }
+      return query(sql, values, ...rest);
+    };
+    return client;
+  };
+  const inbound = new InboundRepository(pool), readApi = new MetaCoexistenceController(db);
   const drain = new InboundProcessor(inbound, { resolve: async () => assert.fail("inert projection must not resolve any provider/native secret") }, undefined, 8, undefined, appId);
   try {
     progress.phase = "read-authority";
@@ -211,6 +232,55 @@ async function verifyCoexistenceJourney(fixture, progress) {
       "two tenants retain the same external ID independently");
     assert.equal((await admin.query("SELECT status FROM event_inbox WHERE tenant_id=$1 AND id=$2", [secondFixture.tenantId, secondEvent.id])).rows[0].status, "PROCESSED");
     await admin.query("UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1", [mixedHold, request.principal.userId]);
+    const deletedBlockedPhone = "15555550990", blockedDelete = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: deletedBlockedPhone,
+      createdAt: new Date().toISOString(), stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", unmatchedDiagnosticHours: 24, exportTtlHours: 24, attempts: 1, maxAttempts: 25 };
+    await insertPrivacyJob(admin, blockedDelete, randomUUID());
+    await admission("history", history(14, [message("wamid.deleted-blocked", deletedBlockedPhone)]));
+    await drain.drainTenant(tenantId);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND external_message_id='wamid.deleted-blocked'", [tenantId, context.id])).rows[0].n, 0,
+      "an active participant deletion blocks the subject");
+    await admin.query("DELETE FROM privacy_jobs WHERE id=$1", [blockedDelete.id]);
+
+    const botFamilyId = randomUUID(), botVersionId = randomUUID(), botAssignmentId = randomUUID();
+    await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantId]);
+    try {
+      await admin.query(`INSERT INTO bot_flow_families(id,tenant_id,name,created_by) VALUES($1,$2,$3,$4)`, [botFamilyId, tenantId, `Timeout regression ${botFamilyId}`, request.principal.userId]);
+      await admin.query(`INSERT INTO bot_flow_versions(id,tenant_id,family_id,version,state,definition,snapshot_sha256,created_by,activated_by,activated_at)
+        VALUES($1,$2,$3,1,'ACTIVE',$4,repeat('a',64),$5,$5,clock_timestamp())`, [botVersionId, tenantId, botFamilyId, { schemaVersion: "1", nodes: [{ id: "done", type: "END" }] }, request.principal.userId]);
+      await admin.query(`INSERT INTO bot_assignments(id,tenant_id,connection_id,flow_family_id,flow_version_id,zammad_group_id,state,created_by,updated_by)
+        VALUES($1,$2,$3,$4,$5,'synthetic-timeout','ACTIVE',$6,$6)`, [botAssignmentId, tenantId, connectionId, botFamilyId, botVersionId, request.principal.userId]);
+      await admin.query(`INSERT INTO bot_conversations(tenant_id,assignment_id,connection_id,flow_version_id,external_chat_id,state,current_node_id,normalized_reference,last_activity_at)
+        SELECT $1,$2,$3,$4,'1555556'||lpad(source::text,6,'0'),'HUMAN','done','BOT-'||lpad(source::text,12,'0'),clock_timestamp()
+        FROM generate_series(1,2000) source`, [tenantId, botAssignmentId, connectionId, botVersionId]);
+    } finally { await admin.query("SELECT set_config('app.tenant_id','',false)"); }
+    const unrelatedHold = randomUUID();
+    await admin.query(`INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+      VALUES($1,$2,'ZAMMAD_TICKET','unrelated-ticket',repeat('f',64),'Synthetic timeout regression hold',$3)`, [unrelatedHold, tenantId, request.principal.userId]);
+    await admin.query("UPDATE retention_policies SET resolved_case_days=30 WHERE tenant_id=$1", [tenantId]);
+    holdCheck.queries = 0; holdCheck.subjects = 0;
+    const largeSubjects = Array.from({ length: 160 }, (_, index) => `1555557${String(index).padStart(5, "0")}`);
+    const largeMessages = largeSubjects.map((subject, index) => ({ ...message(`wamid.large-${index}`, subject), timestamp: String(now - (index < 150 ? 60 * 86400 : 60)) }));
+    const largeStarted = Date.now();
+    const [largeEventId] = await admission("history", history(15, largeMessages));
+    await admin.query("UPDATE event_inbox SET available_at=clock_timestamp()-interval '100 years' WHERE tenant_id=$1 AND id=$2", [tenantId, largeEventId.id]);
+    const largeLease = randomUUID(), [largeEvent] = await inbound.claim(tenantId, largeLease);
+    assert.equal(largeEvent.id, largeEventId.id);
+    await inbound.projectCoexistence(largeEvent, largeLease, appId);
+    const largeElapsedMs = Date.now() - largeStarted;
+    assert.equal((await admin.query("SELECT status FROM event_inbox WHERE tenant_id=$1 AND event_type='meta.coexistence.history' ORDER BY received_at DESC LIMIT 1", [tenantId])).rows[0].status, "PROCESSED");
+    assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND subject_phone=ANY($3::text[])", [tenantId, context.id, largeSubjects])).rows[0].n, 10,
+      "only the recent messages survive the retention cutoff");
+    assert.equal(holdCheck.subjects, largeSubjects.length, "each distinct subject gets one batched hold decision");
+    assert.equal(holdCheck.queries, Math.ceil(largeSubjects.length / 25), "hold decisions stay in bounded groups");
+    console.log(JSON.stringify({ metaCoexistenceBatchEvidence: { messages: largeSubjects.length, storedRecent: 10, holdDecisionQueries: holdCheck.queries, elapsedMs: largeElapsedMs } }));
+    await admin.query("DELETE FROM privacy_legal_holds WHERE id=$1", [unrelatedHold]);
+    await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantId]);
+    try {
+      await admin.query("DELETE FROM bot_conversations WHERE tenant_id=$1 AND external_chat_id LIKE '1555556%'", [tenantId]);
+      await admin.query("DELETE FROM bot_assignments WHERE id=$1", [botAssignmentId]);
+      await admin.query("DELETE FROM bot_flow_versions WHERE id=$1", [botVersionId]);
+      await admin.query("DELETE FROM bot_flow_families WHERE id=$1", [botFamilyId]);
+    } finally { await admin.query("SELECT set_config('app.tenant_id','',false)"); }
     await admin.query("UPDATE retention_policies SET resolved_case_days=$2 WHERE tenant_id=$1", [tenantId, originalResolvedDays]);
     await admin.query("UPDATE meta_coexistence_contexts SET hold_reason='REVIEW_REQUIRED' WHERE tenant_id=$1 AND id=$2", [tenantId, context.id]);
     await withCoexistenceLookupClient(fixture, "app", async client => {
@@ -220,8 +290,8 @@ async function verifyCoexistenceJourney(fixture, progress) {
       await client.query("SELECT set_config('app.tenant_id',$1,true)", [randomUUID()]);
       assert.deepEqual((await client.query("SELECT external_message_id FROM meta_coexistence_messages WHERE external_message_id='wamid.history'")).rows, [], "same external IDs cannot cross tenant RLS");
     });
-    // Fixed rows from the former per-row projector. This mixed matrix keeps the
-    // equivalence contract visible while the implementation uses set-based SQL.
+    // Hand-written expected rows keep the equivalence contract visible while the
+    // implementation uses set-based SQL.
     const mixedRows = (await admin.query(`SELECT external_message_id,subject_phone,message_type,media_id,echo_observed
       FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2
       AND external_message_id IN ('wamid.history','wamid.other','wamid.media','wamid.batch-conflict')

@@ -3,6 +3,7 @@ import { coexistenceHash, coexistenceSubjectDigest, type CoexistenceUnit } from 
 import type { InboundEvent } from "./types.js";
 
 const COEXISTENCE_BATCH_SIZE = 100;
+const COEXISTENCE_PRIVACY_BATCH_SIZE = 25;
 
 type MessageState = {
   id: string;
@@ -175,39 +176,44 @@ export async function projectCoexistence(client: PoolClient, event: InboundEvent
 }
 async function loadSubjectDecisions(client: PoolClient, contextId: string, kind: string, messages: CoexistenceUnit["messages"], retentionActive: boolean, resolvedCaseDays: number) {
   if (!messages.length) return [] as { message: CoexistenceUnit["messages"][number]; blocked: boolean; expired: boolean }[];
-  const values = JSON.stringify(messages.map((message) => ({ subject: message.subject, timestamp: message.timestamp })));
-  const rows = (await client.query<{ subject: string; timestamp: number; blocked: boolean; expired: boolean }>(
-    `WITH decisions AS (
-       SELECT input.subject,input.timestamp,
-         COALESCE(app.meta_coexistence_subject_blocked($1,input.subject,$2,to_timestamp(input.timestamp)),true) AS blocked
-         FROM jsonb_to_recordset($5::jsonb) input(subject text,timestamp bigint)
-     ) SELECT decisions.subject,decisions.timestamp,decisions.blocked,
-       ($3::boolean AND NOT decisions.blocked AND to_timestamp(decisions.timestamp)<clock_timestamp()-make_interval(days=>$4)
-         AND NOT app.has_applicable_privacy_hold('PARTICIPANT',decisions.subject)) AS expired
-       FROM decisions ORDER BY decisions.subject,decisions.timestamp`, [contextId, kind, retentionActive, resolvedCaseDays, values])).rows;
-  const byKey = new Map(rows.map((row) => [`${row.subject}\0${row.timestamp}`, row]));
+  const privacy = await loadPrivacySubjectDecisions(client, contextId, kind, messages.map((message) => ({ subject: message.subject, timestamp: message.timestamp })), retentionActive);
   return messages.map((message) => {
-    const row = byKey.get(`${message.subject}\0${message.timestamp}`);
-    return { message, blocked: row?.blocked !== false, expired: row?.expired === true };
+    const row = privacy.get(message.subject);
+    const expired = retentionActive && row?.blocked === false && row.held === false
+      && message.timestamp * 1000 < row.evaluatedAt.getTime() - resolvedCaseDays * 86_400_000;
+    return { message, blocked: row?.blocked !== false, expired };
   });
 }
 
 async function loadContactDecisions(client: PoolClient, contextId: string, contacts: CoexistenceUnit["contacts"], retentionActive: boolean, resolvedCaseDays: number) {
   if (!contacts.length) return [] as { contact: CoexistenceUnit["contacts"][number]; blocked: boolean; expired: boolean }[];
-  const rows = (await client.query<{ subject: string; timestamp: number; blocked: boolean; expired: boolean }>(
-    `WITH decisions AS (
-       SELECT input.subject,input.timestamp,
-         COALESCE(app.meta_coexistence_subject_blocked($1,input.subject,'CONTACTS',to_timestamp(input.timestamp)),true) AS blocked
-         FROM jsonb_to_recordset($4::jsonb) input(subject text,timestamp bigint)
-     ) SELECT decisions.subject,decisions.timestamp,decisions.blocked,
-       ($2::boolean AND NOT decisions.blocked AND to_timestamp(decisions.timestamp)<clock_timestamp()-make_interval(days=>$3)
-         AND NOT app.has_applicable_privacy_hold('PARTICIPANT',decisions.subject)) AS expired
-       FROM decisions ORDER BY decisions.subject,decisions.timestamp`, [contextId, retentionActive, resolvedCaseDays, JSON.stringify(contacts.map((contact) => ({ subject: contact.subject, timestamp: contact.timestamp })))] )).rows;
-  const byKey = new Map(rows.map((row) => [`${row.subject}\0${row.timestamp}`, row]));
+  const privacy = await loadPrivacySubjectDecisions(client, contextId, "CONTACTS", contacts.map((contact) => ({ subject: contact.subject, timestamp: contact.timestamp })), retentionActive);
   return contacts.map((contact) => {
-    const row = byKey.get(`${contact.subject}\0${contact.timestamp}`);
-    return { contact, blocked: row?.blocked !== false, expired: row?.expired === true };
+    const row = privacy.get(contact.subject);
+    const expired = retentionActive && row?.blocked === false && row.held === false
+      && contact.timestamp * 1000 < row.evaluatedAt.getTime() - resolvedCaseDays * 86_400_000;
+    return { contact, blocked: row?.blocked !== false, expired };
   });
+}
+
+async function loadPrivacySubjectDecisions(client: PoolClient, contextId: string, kind: string, subjects: { subject: string; timestamp: number }[], retentionActive: boolean) {
+  const unique = [...new Map(subjects.map((entry) => [entry.subject, entry])).values()];
+  const decisions = new Map<string, { blocked: boolean; held: boolean; evaluatedAt: Date }>();
+  for (let offset = 0; offset < unique.length; offset += COEXISTENCE_PRIVACY_BATCH_SIZE) {
+    const batch = unique.slice(offset, offset + COEXISTENCE_PRIVACY_BATCH_SIZE);
+    const rows = (await client.query<{ subject: string; blocked: boolean; held: boolean; evaluated_at: Date }>(
+      `WITH blocked AS MATERIALIZED (
+         SELECT input.subject,
+           COALESCE(app.meta_coexistence_subject_blocked($1,input.subject,$2,to_timestamp(input.timestamp)),true) AS blocked
+         FROM jsonb_to_recordset($3::jsonb) input(subject text,timestamp bigint)
+       ) SELECT blocked.subject,blocked.blocked,
+         CASE WHEN $4::boolean AND NOT blocked.blocked
+           THEN app.has_applicable_privacy_hold('PARTICIPANT',blocked.subject) ELSE false END AS held,
+         clock_timestamp() AS evaluated_at
+       FROM blocked ORDER BY blocked.subject`, [contextId, kind, JSON.stringify(batch), retentionActive] )).rows;
+    for (const row of rows) decisions.set(row.subject, { blocked: row.blocked, held: row.held, evaluatedAt: row.evaluated_at });
+  }
+  return decisions;
 }
 
 async function writeMessageInserts(client: PoolClient, event: InboundEvent, context: { id: string }, sourceSha256: string, writes: MessageInsert[]) {
