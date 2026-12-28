@@ -150,12 +150,12 @@ const UTC_MICROSECONDS=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u;
 const utcSql=(value:string)=>`to_char(${value} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 // A delivery that also came back as a captured message is shown once, as that message. The message is looked up by
 // its unique ID first (OFFSET 0 keeps the steps apart); otherwise each delivery is compared with the whole group.
-const deliveryNotEchoedSql=(enabledAt:string)=>`NOT EXISTS (SELECT 1 FROM (
+const deliveryNotEchoedSql=(enabledAt:string,groupAlias="g")=>`NOT EXISTS (SELECT 1 FROM (
     SELECT echo_message.external_group_id,echo_message.history_captured_at,echo_message.provider_timestamp
     FROM normalized_messages echo_message WHERE echo_message.tenant_id=delivery.tenant_id
       AND echo_message.connection_id=delivery.connection_id
       AND echo_message.external_message_id=delivery.external_message_id OFFSET 0) echo
-  WHERE echo.external_group_id=g.external_group_id
+  WHERE echo.external_group_id=${groupAlias}.external_group_id
     AND echo.history_captured_at IS NOT NULL AND echo.provider_timestamp>=${enabledAt})`;
 // The newest delivery on one route of group g. A binding is found first, so that its own history index gives the order.
 const latestRoutedDeliverySql=(route:string,match:string)=>`(SELECT delivery.created_at AS at,delivery.id AS message_id,delivery.message_body AS body,NULL::text AS author,
@@ -729,6 +729,10 @@ export class ZammadGroupWorkspaceController{
         WHERE delivery.tenant_id=route_group.tenant_id AND delivery.connection_id=route_group.connection_id
           AND delivery.group_workspace_group_id=route_group.id AND delivery.created_at>=route_group.enabled_at AND delivery.content_redacted_at IS NULL
           AND ($3::uuid IS NULL OR (delivery.created_at,delivery.id)<((SELECT provider_timestamp FROM cursor),(SELECT id FROM cursor)))
+          AND delivery.content_type<>'${GROUP_REACTION_CONTENT_TYPE}' AND delivery.content_redacted_at IS NULL
+          AND (btrim(delivery.message_body)<>'' OR EXISTS (SELECT 1 FROM delivery_media visible_media
+            WHERE visible_media.tenant_id=delivery.tenant_id AND visible_media.delivery_id=delivery.id))
+          AND ${deliveryNotEchoedSql("route_group.enabled_at","route_group")}
         ORDER BY delivery.created_at DESC,delivery.id DESC LIMIT $4) routed
       UNION ALL
       SELECT routed.* FROM accessible_group route_group
@@ -737,6 +741,10 @@ export class ZammadGroupWorkspaceController{
         WHERE delivery.tenant_id=route_group.tenant_id AND delivery.connection_id=route_group.connection_id
           AND delivery.group_binding_id=binding.id AND delivery.created_at>=route_group.enabled_at AND delivery.content_redacted_at IS NULL
           AND ($3::uuid IS NULL OR (delivery.created_at,delivery.id)<((SELECT provider_timestamp FROM cursor),(SELECT id FROM cursor)))
+          AND delivery.content_type<>'${GROUP_REACTION_CONTENT_TYPE}' AND delivery.content_redacted_at IS NULL
+          AND (btrim(delivery.message_body)<>'' OR EXISTS (SELECT 1 FROM delivery_media visible_media
+            WHERE visible_media.tenant_id=delivery.tenant_id AND visible_media.delivery_id=delivery.id))
+          AND ${deliveryNotEchoedSql("route_group.enabled_at","route_group")}
         ORDER BY delivery.created_at DESC,delivery.id DESC LIMIT $4) routed
     ), items AS (
     SELECT message.id,message.external_message_id,sent_delivery.id AS delivery_id,

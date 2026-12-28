@@ -137,7 +137,7 @@ export class PrivacyController {
       await this.database.rows<Record<string, unknown>>(
         request.principal.tenantId,
         `SELECT state,resolved_case_days,include_open_cases,media_days,
-                unmatched_diagnostic_hours,export_ttl_hours,next_sweep_at,version,updated_at,
+                unmatched_diagnostic_hours,export_ttl_hours,connection_operation_days,next_sweep_at,version,updated_at,
                 EXISTS (
                   SELECT 1 FROM zammad_instances z
                    WHERE z.tenant_id=retention_policies.tenant_id
@@ -164,6 +164,7 @@ export class PrivacyController {
       mediaDays?: number;
       unmatchedDiagnosticHours?: number;
       exportTtlHours?: number;
+      connectionOperationDays?: number;
       expectedVersion?: number;
     },
   ) {
@@ -174,7 +175,7 @@ export class PrivacyController {
       const previous = (
         await client.query<Record<string, unknown>>(
           `SELECT state,resolved_case_days,include_open_cases,media_days,
-                  unmatched_diagnostic_hours,export_ttl_hours,version
+                  unmatched_diagnostic_hours,export_ttl_hours,connection_operation_days,version
              FROM retention_policies
             WHERE tenant_id=$1 FOR UPDATE`,
           [request.principal.tenantId],
@@ -184,15 +185,18 @@ export class PrivacyController {
       if (Number(previous.version) !== input.expectedVersion) {
         throw new ConflictException("The retention policy changed; reload it before saving");
       }
+      const connectionOperationDays = input.connectionOperationDays === undefined
+        ? Number(previous.connection_operation_days)
+        : input.connectionOperationDays;
       const updated = (
         await client.query<Record<string, unknown>>(
           `UPDATE retention_policies
               SET state=$2,resolved_case_days=$3,include_open_cases=$4,media_days=$5,
-                  unmatched_diagnostic_hours=$6,export_ttl_hours=$7,next_sweep_at=now(),
-                  version=version+1,updated_by=$8,updated_at=now()
+                  unmatched_diagnostic_hours=$6,export_ttl_hours=$7,connection_operation_days=$8,next_sweep_at=now(),
+                  version=version+1,updated_by=$9,updated_at=now()
             WHERE tenant_id=$1
         RETURNING state,resolved_case_days,include_open_cases,media_days,
-                  unmatched_diagnostic_hours,export_ttl_hours,next_sweep_at,version,updated_at`,
+                unmatched_diagnostic_hours,export_ttl_hours,connection_operation_days,next_sweep_at,version,updated_at`,
           [
             request.principal.tenantId,
             input.state,
@@ -201,6 +205,7 @@ export class PrivacyController {
             input.mediaDays,
             input.unmatchedDiagnosticHours,
             input.exportTtlHours,
+            connectionOperationDays,
             request.principal.userId,
           ],
         )
@@ -632,6 +637,7 @@ function validatedPolicy(body: {
   mediaDays?: number;
   unmatchedDiagnosticHours?: number;
   exportTtlHours?: number;
+  connectionOperationDays?: number;
   expectedVersion?: number;
 }) {
   if (body.state !== "ACTIVE" && body.state !== "PAUSED") throw new BadRequestException("Policy state is invalid");
@@ -639,9 +645,12 @@ function validatedPolicy(body: {
   const mediaDays = boundedInteger(body.mediaDays, 1, 3650, "Media retention");
   const unmatchedDiagnosticHours = boundedInteger(body.unmatchedDiagnosticHours, 1, 24, "Unmatched diagnostic retention");
   const exportTtlHours = boundedInteger(body.exportTtlHours, 1, 168, "Export lifetime");
+  const connectionOperationDays = body.connectionOperationDays === undefined
+    ? undefined
+    : boundedInteger(body.connectionOperationDays, 1, 3650, "Connection operation retention");
   const expectedVersion = boundedInteger(body.expectedVersion, 1, Number.MAX_SAFE_INTEGER, "Policy version");
   if (typeof body.includeOpenCases !== "boolean") throw new BadRequestException("Open-case retention choice is required");
-  return { state: body.state, resolvedCaseDays, includeOpenCases: body.includeOpenCases, mediaDays, unmatchedDiagnosticHours, exportTtlHours, expectedVersion };
+  return { state: body.state, resolvedCaseDays, includeOpenCases: body.includeOpenCases, mediaDays, unmatchedDiagnosticHours, exportTtlHours, connectionOperationDays, expectedVersion };
 }
 
 function validatedScope(tenantId: string, rawType: string | undefined, rawValue: string | undefined, allowGroup: boolean) {

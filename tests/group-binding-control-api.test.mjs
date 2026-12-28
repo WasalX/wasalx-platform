@@ -74,6 +74,7 @@ test("group activation fails closed when any runtime dependency is not ready", a
       if (sql.includes("FOR UPDATE OF c,g")) return { rows: [{ id: groupId }] };
       if (sql.includes("FOR UPDATE OF b")) return { rows: [{ id: "binding-1", state: "DRAFT", revision: 1 }] };
       if (sql.includes("enabled_rule_count")) {
+        assert.match(sql, /rule_stats AS MATERIALIZED/);
         return {
           rows: [{
             binding_id: "binding-1",

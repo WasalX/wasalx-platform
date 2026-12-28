@@ -144,6 +144,7 @@ export class ConnectionOperationProcessor {
       // A short batch means nothing else was claimable when it was taken.
       if (jobs.length < this.claimLimit) break;
     }
+    await this.repository.cleanupFinished?.(tenantId, 100);
     return result;
   }
 
