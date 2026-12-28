@@ -10,6 +10,7 @@ import {
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
+import { registerGroupCaptures } from "./group-captures.fixture";
 import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupFormJourneys } from "./group-forms.fixture";
@@ -112,6 +113,7 @@ registerGroupDetailsJourneys("ar", role, open, (page, url) =>
 );
 registerGroupInviteJourneys("ar", role, open);
 registerGroupNoteJourneys("ar", role, expectBackendError);
+registerGroupCaptures("ar", role, open);
 registerQuickJumpJourneys("ar", role, open);
 registerSliceOneJourneys("ar", role, open, expectBackendError);
 registerSliceOneInboxJourneys("ar", role, open, expectBackendError);
