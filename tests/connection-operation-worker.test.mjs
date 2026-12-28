@@ -1235,6 +1235,7 @@ test("synchronizeGroups deduplicates duplicate groups and participants, sorts de
     const staleUpdate = statements.find((entry) => entry.sql.includes("SET sync_state = 'STALE'"));
     assert.ok(staleUpdate);
     assert.match(staleUpdate.sql, /AND sync_state <> 'STALE'/u);
+    assert.match(staleUpdate.sql, /ORDER BY id\s+FOR UPDATE/u);
     assert.match(staleUpdate.sql, /NOT EXISTS[\s\S]*unnest\(\$3::text\[\]\)/u);
     assert.deepEqual(staleUpdate.values[2], ["120363000000001@g.us", "120363000000002@g.us"]);
 
@@ -1259,6 +1260,18 @@ test("synchronizeGroups deduplicates duplicate groups and participants, sorts de
     await synchronizeGroups(client, job, bulkGroups);
     const bulkInserts = statements.filter((entry) => entry.sql.includes("INSERT INTO whatsapp_groups"));
     assert.deepEqual(bulkInserts.map((entry) => entry.values[2].length), [1000, 1000, 500]);
+
+    statements.length = 0;
+    const oversizedRoster = Array.from({ length: 2100 }, (_, index) => ({
+      id: `1202555${String(1000000 + index)}@c.us`,
+      normalizedPhone: `+1202555${String(1000000 + index)}`,
+      displayName: `Member ${index}`,
+    }));
+    await synchronizeGroups(client, job, [
+      { id: "120363000000001@g.us", name: "Oversized", participants: 2100, participantRoster: oversizedRoster },
+    ]);
+    const chunkedInserts = statements.filter((entry) => entry.sql.includes("INSERT INTO group_workspace_participants"));
+    assert.deepEqual(chunkedInserts.map((entry) => entry.values[3].length), [2000, 100]);
   } finally {
     if (previous === undefined) delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
     else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previous;

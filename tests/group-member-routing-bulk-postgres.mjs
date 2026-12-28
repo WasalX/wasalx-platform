@@ -159,7 +159,7 @@ export async function verifyGroupMemberRoutingBulk(adminUrl, appUrl, connectorWo
     ]);
 
     const groupsA = (await admin.query(
-      "SELECT external_group_id, display_name, sync_state FROM whatsapp_groups WHERE tenant_id = $1 ORDER BY external_group_id",
+      "SELECT external_group_id, display_name, sync_state, provider_metadata FROM whatsapp_groups WHERE tenant_id = $1 ORDER BY external_group_id",
       [tenantA],
     )).rows;
     const groupsB = (await admin.query(
@@ -167,13 +167,23 @@ export async function verifyGroupMemberRoutingBulk(adminUrl, appUrl, connectorWo
       [tenantB],
     )).rows;
     assert.deepEqual(groupsA, [
-      { external_group_id: overlapGroup1, display_name: "Tenant A Final Name", sync_state: "ACTIVE" },
-      { external_group_id: overlapGroup2, display_name: "Tenant A Second Group", sync_state: "STALE" },
+      { external_group_id: overlapGroup1, display_name: "Tenant A Final Name", sync_state: "ACTIVE", provider_metadata: {} },
+      { external_group_id: overlapGroup2, display_name: "Tenant A Second Group", sync_state: "STALE", provider_metadata: {} },
     ]);
     assert.deepEqual(groupsB, [
       { external_group_id: overlapGroup1, display_name: "Tenant B Group One", sync_state: "ACTIVE" },
       { external_group_id: overlapGroup2, display_name: "Tenant B Group Two", sync_state: "ACTIVE" },
     ]);
+
+    // Verify pictureUrl JSONB[] serialization persists cleanly through unnest($7::jsonb[])
+    await syncAsWorker(tenantA, connA, [
+      { id: overlapGroup1, name: "Tenant A Final Name", participants: 1, pictureUrl: "https://media.example.invalid/final.jpg?tag=a&q=1" },
+    ]);
+    const pictureMeta = (await admin.query(
+      "SELECT provider_metadata FROM whatsapp_groups WHERE tenant_id = $1 AND external_group_id = $2",
+      [tenantA, overlapGroup1],
+    )).rows[0].provider_metadata;
+    assert.deepEqual(pictureMeta, { pictureUrl: "https://media.example.invalid/final.jpg?tag=a&q=1" });
 
     const participantsA = (await admin.query(
       `SELECT external_participant_id, normalized_phone, display_name
@@ -360,11 +370,62 @@ export async function verifyGroupMemberRoutingBulk(adminUrl, appUrl, connectorWo
     )).rows[0].count);
     assert.equal(persistedFlowPins, actionCount);
 
+    // 3. Plan-shape regression checks for 0262 sync & list indexes as wasalx_app with RLS active
+    const expectedIndexes = [
+      "native_membership_projections_pending_idx",
+      "tenant_invitation_email_outbox_latest_idx",
+      "group_bindings_tenant_rule_set_idx",
+    ];
+    const indexState = (await admin.query(
+      `SELECT index_class.relname AS name, idx.indisvalid, idx.indisready
+         FROM pg_class index_class
+         JOIN pg_namespace ns ON ns.oid = index_class.relnamespace AND ns.nspname = 'public'
+         JOIN pg_index idx ON idx.indexrelid = index_class.oid
+        WHERE index_class.relname = ANY($1::text[])
+        ORDER BY index_class.relname`,
+      [expectedIndexes],
+    )).rows;
+    assert.deepEqual(
+      indexState,
+      [...expectedIndexes].sort().map((name) => ({ name, indisvalid: true, indisready: true })),
+    );
+
+    const explainPlanText = async (sql, params) => {
+      const { result } = await withAppTx(async (tracker) => {
+        await tracker.client.query("SET LOCAL enable_seqscan = off");
+        const res = await tracker.client.query(`EXPLAIN (FORMAT JSON) ${sql}`, params);
+        return JSON.stringify(res.rows[0]["QUERY PLAN"]);
+      });
+      return result;
+    };
+    const pendingPlan = await explainPlanText(
+      `SELECT * FROM native_membership_projections
+        WHERE tenant_id = $1 AND sync_state = 'PENDING'
+        ORDER BY updated_at, user_id FOR UPDATE SKIP LOCKED LIMIT 1`,
+      [tenantA],
+    );
+    assert.match(pendingPlan, /native_membership_projections_pending_idx/u);
+    const outboxPlan = await explainPlanText(
+      `SELECT state, attempts, error_code, safe_error, updated_at
+         FROM tenant_invitation_email_outbox
+        WHERE tenant_id = $1 AND invitation_id = $2
+        ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [tenantA, randomUUID()],
+    );
+    assert.match(outboxPlan, /tenant_invitation_email_outbox_latest_idx/u);
+    const bindingPlan = await explainPlanText(
+      `SELECT id, revision FROM group_bindings
+        WHERE tenant_id = $1 AND rule_set_id = $2`,
+      [tenantA, activatedV2.id],
+    );
+    assert.match(bindingPlan, /group_bindings_tenant_rule_set_idx/u);
+
     return {
       duplicate_batch_sync: "passed",
       overlapping_tenant_sync: "passed",
       rule_pin_and_binding_batching: "passed",
       bot_flow_pin_batching: "passed",
+      index_plan_shapes: "passed",
     };
   } finally {
     if (previousAllowlist === undefined) delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
