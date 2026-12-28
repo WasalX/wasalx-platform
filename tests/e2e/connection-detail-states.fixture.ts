@@ -271,7 +271,7 @@ export function registerConnectionDetailStateJourneys(
       await route.fallback();
     });
 
-    await page.clock.install({ time: start });
+    await page.clock.setFixedTime(new Date(start));
     await page.goto(`/app?view=connections&connection=${revokedMetaId}`);
     await waitForTenantView(page, "connections");
     const dialog = page.getByRole("dialog", {
@@ -281,7 +281,6 @@ export function registerConnectionDetailStateJourneys(
     await expect(
       dialog.getByRole("heading", { level: 2, name: "Official Desk" }),
     ).toBeVisible();
-    await page.clock.pauseAt(start + 1_000);
 
     const disconnectOpen = dialog.getByRole("button", {
       name: t("tenant.connection.disconnect.open"),
@@ -374,6 +373,15 @@ export function registerConnectionDetailStateJourneys(
       .getByRole("tab", { name: t("number.tab.templates"), exact: true })
       .click();
     await expect(
+      dialog.getByRole("heading", {
+        name: t("messageTemplates.title"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(t("messageTemplates.loading"), { exact: true }),
+    ).toHaveCount(0);
+    await expect(
       dialog.getByRole("button", {
         name: t("messageTemplates.new"),
         exact: true,
@@ -411,17 +419,16 @@ export function registerConnectionDetailStateJourneys(
     // section holds focus, focus moves to the next-step heading, never body.
     revoked = false;
     await page.goto(`/app?view=connections&connection=${revokedMetaId}`);
+    await waitForTenantView(page, "connections");
     await expect(
       dialog.getByRole("heading", { level: 2, name: "Official Desk" }),
     ).toBeVisible();
-    await page.clock.runFor(32);
     await expect(disconnectOpen).toBeVisible();
     await disconnectOpen.focus();
     await expectFocusOn(page, disconnectOpen);
 
     revoked = true;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.clock.runFor(32);
     await expect(disconnectOpen).toHaveCount(0);
     await expectFocusOn(page, nextStepHeading);
   });

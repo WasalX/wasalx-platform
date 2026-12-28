@@ -1,10 +1,12 @@
 import type { TraceCarrier } from "@wasalx/observability";
+import type { DirectTicketRead } from "../../../packages/core/src/delivery.js";
 
 export type DrainJob = {
   tenantId: string;
   token: string;
   metaTransitionEventIds?: string[];
   telemetry?: TraceCarrier;
+  directTicketRead?: DirectTicketRead;
 };
 export type DeliveryMedia = {
   id: string;
