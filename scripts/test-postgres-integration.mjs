@@ -1,5 +1,6 @@
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
+import { verifyLastOwnerConcurrency } from "../tests/last-owner-concurrency-postgres.mjs";
 import {verifyCompanySignIn} from "../tests/company-sign-in-postgres.mjs";
 import { verifyProductReleases } from "../tests/product-releases-postgres.mjs";
 import {verifyOwnAccount} from "../tests/own-account-postgres.mjs";
@@ -1877,6 +1878,7 @@ try{
     error=>error.code==="42501",
   );
   await verifyOwnerInvitation(adminUrl,{deployment:{zammadVersion:"7.1.3",release:provisioningRelease}});
+  await verifyLastOwnerConcurrency(adminUrl,appUrl);
   await verifyCompanySignIn(adminUrl);
   await verifyOwnAccount(adminUrl);
   await verifyGroupDetails(adminUrl);

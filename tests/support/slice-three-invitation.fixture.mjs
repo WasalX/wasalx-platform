@@ -379,8 +379,9 @@ export async function assertSignedInvitationBrowserJourneys(
           );
           await barrier.query("BEGIN");
           barrierOpen = true;
-          // Hold FOR SHARE on the tenant row so both PATCH transactions pass auth and
-          // member row locks and meet inside preserve_last_active_tenant_owner().
+          // Hold FOR SHARE on the tenant row so the winning PATCH transaction blocks
+          // inside preserve_last_active_tenant_owner() while holding the tenant
+          // membership serialization lock, and the second PATCH blocks on that lock.
           await barrier.query("SELECT 1 FROM tenants WHERE id=$1 FOR SHARE", [
             raceTenantId,
           ]);
@@ -446,31 +447,68 @@ export async function assertSignedInvitationBrowserJourneys(
           barrierOpen = false;
 
           const responses = await Promise.all(pendingResponses);
-          assert.equal(
-            blockedCount,
-            2,
-            "Both concurrent owner suspensions must contend on the last-owner database lock",
+
+          // Assert the saved database outcome first, then HTTP statuses, and only
+          // then the lock contention count so a lost last owner is reported directly.
+          phase(`concurrent-last-owner-db-readback-${locale}`);
+          const savedMembers = await waitBounded(
+            `concurrent-last-owner-db-members-${locale}`,
+            () =>
+              admin.query(
+                "SELECT id, role, state, version::int FROM tenant_memberships WHERE tenant_id=$1 ORDER BY state, id",
+                [raceTenantId],
+              ),
           );
+          const activeOwners = savedMembers.rows.filter(
+            (row) => row.role === "tenant_owner" && row.state === "ACTIVE",
+          );
+          assert.equal(
+            activeOwners.length,
+            1,
+            `Expected exactly 1 active owner after concurrent mutual suspension, found ${activeOwners.length} (${JSON.stringify(savedMembers.rows)})`,
+          );
+
           const outcomes = actors.map((actor, index) => ({
             ...actor,
             response: responses[index],
           }));
+          const statuses = outcomes.map((outcome) => outcome.response.status()).sort((left, right) => left - right);
           assert.deepEqual(
-            outcomes.map((outcome) => outcome.response.status()).sort(),
-            [200, 409],
+            statuses,
+            [200, 403],
+            `Expected one accepted suspension (200) and one inactive-actor refusal (403), got ${JSON.stringify(statuses)}`,
+          );
+          assert.equal(
+            blockedCount,
+            2,
+            "Both concurrent owner suspensions must contend on the tenant membership lock chain",
           );
           const winner = outcomes.find(
             (outcome) => outcome.response.status() === 200,
           );
           const loser = outcomes.find(
-            (outcome) => outcome.response.status() === 409,
+            (outcome) => outcome.response.status() === 403,
           );
           assert.ok(winner && loser);
           const loserBody = await waitBounded(
             `concurrent-last-owner-loser-json-${locale}`,
             () => loser.response.json(),
           );
-          assert.match(loserBody.error, /at least one active owner/u);
+          assert.match(loserBody.error, /active tenant membership is required/u);
+          assert.deepEqual(savedMembers.rows, [
+            {
+              id: winner.self.memberId,
+              role: "tenant_owner",
+              state: "ACTIVE",
+              version: 1,
+            },
+            {
+              id: loser.self.memberId,
+              role: "tenant_owner",
+              state: "SUSPENDED",
+              version: 2,
+            },
+          ]);
 
           phase(`concurrent-last-owner-ui-readback-${locale}`);
           await expect(winner.dialog).toHaveCount(0, { timeout: 10_000 });
@@ -482,7 +520,7 @@ export async function assertSignedInvitationBrowserJourneys(
           await expect(
             loser.dialog
               .getByRole("alert")
-              .getByText(localizedUiError(locale, { status: 409 }).message, {
+              .getByText(localizedUiError(locale, { status: 403 }).message, {
                 exact: true,
               }),
           ).toBeVisible({ timeout: 10_000 });
@@ -527,29 +565,6 @@ export async function assertSignedInvitationBrowserJourneys(
           );
           assert.equal(loserTeam.status(), 403);
 
-          phase(`concurrent-last-owner-db-readback-${locale}`);
-          const savedMembers = await waitBounded(
-            `concurrent-last-owner-db-members-${locale}`,
-            () =>
-              admin.query(
-                "SELECT id, role, state, version::int FROM tenant_memberships WHERE tenant_id=$1 ORDER BY state, id",
-                [raceTenantId],
-              ),
-          );
-          assert.deepEqual(savedMembers.rows, [
-            {
-              id: winner.self.memberId,
-              role: "tenant_owner",
-              state: "ACTIVE",
-              version: 1,
-            },
-            {
-              id: loser.self.memberId,
-              role: "tenant_owner",
-              state: "SUSPENDED",
-              version: 2,
-            },
-          ]);
           const audit = await waitBounded(
             `concurrent-last-owner-db-audit-${locale}`,
             () =>
