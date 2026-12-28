@@ -6,6 +6,25 @@ const CURRENT = "app.list_due_worker_tenants";
 // The definition that this change replaced, created only inside this test's transaction.
 const BEFORE = "app.list_due_worker_tenants_before";
 const BACKLOG = 3_000;
+const WRITTEN_TABLES = [
+  "tenants",
+  "retention_policies",
+  "zammad_instances",
+  "connections",
+  "provider_sessions",
+  "group_bindings",
+  "group_workspace_settings",
+  "bot_conversations",
+  "event_inbox",
+  "delivery_outbox",
+  "zammad_status_outbox",
+  "zammad_conversation_state_outbox",
+  "bot_action_jobs",
+  "bot_handoff_jobs",
+  "connection_operations",
+  "privacy_jobs",
+  "client_routing_sync_jobs",
+];
 const id = (kind, tenant, row = 1) =>
   `d0e${kind}-${String(tenant).padStart(4, "0")}-4000-8000-${String(row).padStart(12, "0")}`;
 const tenantId = (tenant) => id("00001", tenant);
@@ -121,6 +140,45 @@ const WORKSPACES = [
       message(-20, "SENDING", lease.expired),
     ],
     { inbound: -30, delivery: -20 },
+  ],
+  // A lease without an end never expires.
+  [
+    "leases without an end",
+    {},
+    [
+      event(690, "PROCESSING", null),
+      message(690, "CLAIMED", null),
+      message(690, "SENDING", null),
+    ],
+    {},
+  ],
+  // Due times at the ends of time: minutes of Infinity is '-infinity', and the reverse.
+  [
+    "always due",
+    {},
+    [event(Infinity), message(Infinity)],
+    { inbound: Infinity, delivery: Infinity },
+  ],
+  [
+    "never due",
+    { sweep: -Infinity },
+    [
+      event(-Infinity),
+      message(-Infinity),
+      message(-Infinity, "FAILED_RETRYABLE"),
+      job("connection_operations", -Infinity),
+    ],
+    {},
+  ],
+  [
+    "never due but the lease expired",
+    {},
+    [
+      event(-Infinity, "PROCESSING", lease.expired),
+      message(-Infinity, "SENDING", lease.expired),
+      message(-Infinity, "CLAIMED", lease.expired),
+    ],
+    { inbound: -Infinity, delivery: -Infinity },
   ],
   [
     "live leases",
@@ -335,7 +393,8 @@ export async function verifyDueWorkDiscovery({ adminUrl, workerConfig }) {
       )
         .sort(
           (a, b) =>
-            b.minutes - a.minutes ||
+            // Not a subtraction: two infinite due times are equal.
+            Number(b.minutes > a.minutes) - Number(b.minutes < a.minutes) ||
             a.tenant - b.tenant ||
             (a.type < b.type ? -1 : 1),
         )
@@ -358,6 +417,9 @@ export async function verifyDueWorkDiscovery({ adminUrl, workerConfig }) {
       };
     } finally {
       await admin.query("ROLLBACK");
+      // A rollback keeps the dead rows, larger indexes and table sizes, which later plans would see.
+      for (const table of WRITTEN_TABLES)
+        await admin.query(`VACUUM (FULL) ${table}`);
     }
   } finally {
     await Promise.all([admin.end(), worker.end()]);
@@ -427,10 +489,13 @@ const analyze = (admin) =>
     "ANALYZE tenants,event_inbox,delivery_outbox,connections,provider_sessions,group_bindings,zammad_instances,retention_policies",
   );
 
-/** The scan stops at a workspace's first due row, so it may not read through a long queue. */
+/** The scan stops at a workspace's first due row, and skips messages that no connection can send. */
 async function verifyBacklogReads(admin, run) {
-  const tenant = WORKSPACES.find(({ name }) => name === "delivery").tenant;
-  await seedBacklog(admin, tenant);
+  for (const queue of ["delivery", "paused connection"])
+    await seedBacklog(
+      admin,
+      WORKSPACES.find(({ name }) => name === queue).tenant,
+    );
   await analyze(admin);
   const queueRows = async () =>
     Number(
@@ -450,7 +515,7 @@ async function verifyBacklogReads(admin, run) {
   const bounded = (rows) => rows < BACKLOG / 5;
   assert.ok(
     bounded(current),
-    `the scan read ${current} rows of two queues with ${BACKLOG} waiting in each`,
+    `the scan read ${current} queue rows with ${BACKLOG} events and messages waiting in each of two workspaces`,
   );
   assert.equal(
     bounded(previous),
@@ -468,18 +533,23 @@ async function verifyCrowd(admin, run) {
       tenant,
       name: `crowd ${tenant}`,
       settings: {},
-      // Older than every other fixture, and the highest number has waited longest.
+      // Older than every other fixture with a time, and the highest number has waited longest.
       work: [message(1_000_000 + tenant)],
     });
   await analyze(admin);
-  const page = await run(CURRENT, 200);
-  assert.deepEqual(
-    page,
-    Array.from({ length: 200 }, (_, index) => ({
+  const { tenant: always } = WORKSPACES.find(
+    ({ name }) => name === "always due",
+  );
+  assert.deepEqual(await run(CURRENT, 200), [
+    ...["delivery", "inbound"].map((type) => ({
+      tenant_id: tenantId(always),
+      work_type: type,
+    })),
+    ...Array.from({ length: 198 }, (_, index) => ({
       tenant_id: tenantId(first + count - 1 - index),
       work_type: "delivery",
     })),
-  );
+  ]);
   return count;
 }
 
@@ -587,7 +657,7 @@ async function verifyGroupSyncs(admin, role) {
   return due.length;
 }
 
-const due = "now()-$1*interval '1 minute'";
+const due = "now()-$1::float8*interval '1 minute'";
 
 async function seedWorkspace(admin, { tenant, name, settings, work }) {
   const at = tenantId(tenant);

@@ -43,6 +43,10 @@ BEGIN
             SELECT delivery.tenant_id,delivery.connection_id,delivery.group_binding_id,delivery.bot_conversation_id,delivery.group_workspace_group_id,delivery.available_at
               FROM delivery_outbox delivery
              WHERE delivery.tenant_id=queued_tenants.id AND delivery.state IN ('QUEUED','FAILED_RETRYABLE') AND delivery.available_at<=now()
+               -- Names no column of this queue, so it is checked once, before the first message is read. As a
+               -- condition beside the help desk and retention ones, it could run after the whole queue was read.
+               AND EXISTS (SELECT 1 FROM connections connection WHERE connection.tenant_id=queued_tenants.id AND connection.state='WORKING'
+                 AND EXISTS (SELECT 1 FROM provider_sessions session WHERE session.tenant_id=connection.tenant_id AND session.connection_id=connection.id AND session.ownership_state='ACTIVE' AND session.state='WORKING'))
              ORDER BY delivery.available_at OFFSET 0) waiting
            -- The workspace's usable connections are read once, not once per message.
            WHERE waiting.connection_id=ANY(ARRAY(
