@@ -51,6 +51,7 @@ import { ZammadInternalController } from "../services/control-api/dist/zammad-in
 import { ZammadTicketStateController } from "../services/control-api/dist/zammad-ticket-state.controller.js";
 import { executeMigrationSql,migrate } from "../services/control-api/dist/migrate.js";
 import { PostgresProviderStore } from "../services/workspace-provider/dist/repository.js";
+import { verifyTicketEventFeedbackInserts } from "../tests/ticket-event-feedback-postgres.mjs";
 import { verifyGroupQuoteProjection, verifyTicketEventTargets } from "../tests/group-quote-postgres.mjs";
 import { verifyGroupParticipantDedup } from "../tests/group-participant-dedup-postgres.mjs";
 import { verifyGroupMemberRoutingBulk } from "../tests/group-member-routing-bulk-postgres.mjs";
@@ -81,6 +82,7 @@ import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
 import { verifyDueWorkDiscovery } from "../tests/due-work-discovery-postgres.mjs";
+import { verifyInboundClaimOrder } from "../tests/inbound-claim-order-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
 import { verifyMetaPricingReceipts } from "../tests/meta-pricing-postgres.mjs";
@@ -6333,8 +6335,10 @@ if (shouldRun("workspaceClosure")) {
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
     ["deliveryClaimScale",()=>verifyDeliveryClaimScale({adminUrl,workerConfig:connectorWorkerConfig})],
-    ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
+    ["ticketEventFeedbackInserts",()=>verifyTicketEventFeedbackInserts({adminUrl})],
+    ["inboundClaimOrder",()=>verifyInboundClaimOrder({adminUrl,workerConfig:connectorWorkerConfig})],
     ["tenantDiscovery", () => verifyTenantDiscovery({ adminUrl, appUrl })],
+    ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){

@@ -161,6 +161,7 @@ export class HttpWahaAuthorizationClient implements WahaAuthorizationClient {
         signal: controller.signal,
       });
       if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
         const retryable =
           response.status === 408 ||
           response.status === 425 ||
@@ -182,12 +183,10 @@ export class HttpWahaAuthorizationClient implements WahaAuthorizationClient {
       }
       const declaredLength = Number(response.headers.get("content-length"));
       if (Number.isFinite(declaredLength) && declaredLength > MAX_JSON_BYTES) {
+        await response.body?.cancel().catch(() => undefined);
         throw invalidResponse("WAHA returned an oversized authorization response.");
       }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength > MAX_JSON_BYTES) {
-        throw invalidResponse("WAHA returned an oversized authorization response.");
-      }
+      const bytes = await boundedResponseBytes(response);
       if (bytes.byteLength === 0) return undefined;
       try {
         return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
@@ -409,6 +408,38 @@ function invalidResponse(message: string) {
     undefined,
     true,
   );
+}
+
+async function boundedResponseBytes(response: Response): Promise<Uint8Array> {
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let completed = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        completed = true;
+        break;
+      }
+      total += value.byteLength;
+      if (total > MAX_JSON_BYTES) {
+        throw invalidResponse("WAHA returned an oversized authorization response.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    if (!completed) await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 
 function validatedApiKey(value: string) {
