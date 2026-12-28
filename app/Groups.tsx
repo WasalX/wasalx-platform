@@ -243,7 +243,6 @@ export function Groups({
     rowHeight: 62,
     mobileRowHeight: 168,
     overscan: 8,
-    threshold: 50,
   });
   const apiPageAvailable=olderRows.length?olderPageAvailable:rows.length===200;
   const canLoadOlder=visibleGroupCount<filtered.length||(remoteFilter?filterPageAvailable:apiPageAvailable);
