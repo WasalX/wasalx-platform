@@ -39,8 +39,8 @@ const held=()=>new ProviderError("Approved funding access is held.",false,"META_
  * It never changes connection/session state and never automatically revokes. */
 export async function executeMetaManagedFunding(job:ConnectionOperationJob,leaseId:string,appId:string,store:ManagedFundingStore,secrets:SecretResolver,dependencies:ManagedFundingDependencies={readTransport:currentMetaTransportBinding,readRuntime:currentMetaRuntimeCandidate}):Promise<ManagedFundingObservation>{
  const context=await store.managedFundingContext(job,leaseId,appId);
- const connectionSecret=await secrets.resolve(context.connectionSecretReference,{kind:"meta-connection",tenantId:job.tenantId,connectionId:job.connectionId});
- const financialSecret=await secrets.resolve(context.financialSecretReference,{kind:"exact",expectedReference:context.financialSecretReference});
+ const connectionSecret=await secrets.resolve(context.connectionSecretReference,{kind:"meta-connection",tenantId:job.tenantId,connectionId:job.connectionId},{bypassCache:true});
+ const financialSecret=await secrets.resolve(context.financialSecretReference,{kind:"exact",expectedReference:context.financialSecretReference},{bypassCache:true});
  const accountToken=connectionSecret.accessToken??connectionSecret.token??connectionSecret.value;
  const financialToken=financialSecret.accessToken??financialSecret.token??financialSecret.value;
  if(!accountToken||!financialToken||createHash("sha256").update(financialToken).digest("hex")!==context.financialCredentialFingerprint)throw held();

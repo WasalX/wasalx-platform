@@ -200,6 +200,10 @@ prove any of them. Preserve the previous verified manifest/config pair for rollb
 
 The signing workflows, release promotion and DEV pull verifier use the same
 [Cosign version and Linux amd64 SHA-256](../../scripts/release/cosign-pin.json).
+The [shared Cosign setup](../../.github/actions/cosign/action.yml) drops a
+download that receives almost nothing for 15 seconds, so one stalled request
+cannot use up the installer's 120-second retry budget. The checksum still has
+to match before anything is signed or verified.
 The installer requires this exact certificate identity for hosted admission.
 
 `https://github.com/WasalX/wasalx-platform/.github/workflows/branch-image.yml@refs/heads/main`
@@ -419,9 +423,10 @@ attested explicitly instead.
 Cold Wolfi builds use the [shared APK installer](../../infra/docker/full/keycloak/apk-add-with-retry.sh).
 It bounds each install attempt and retries once after a short delay on a
 temporary fetch error or timeout. Both attempts use the same package
-constraints, signature verification and cache-free install. Failure logs
-report the failure category, attempt and exit status with repository details
-redacted.
+constraints, signature verification and cache-free install. A failed signature
+or a pinned version missing from the repository fails at once, because a retry
+cannot fix it. Update the pin in that case. Failure logs report the category,
+attempt, exit status and APK's own error lines with repository URLs redacted.
 
 The Prometheus build resolves the pinned gRPC module and fetches the command's
 dependencies with Go checksum verification before compiling offline. A TLS

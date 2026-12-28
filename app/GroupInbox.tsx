@@ -1,7 +1,7 @@
 "use client";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { Conversation, ConversationPage } from "../lib/conversations-contract";
 import { isAbortError } from "../lib/bot-conversations";
 import { formatNumber } from "../lib/i18n/format";
@@ -11,12 +11,12 @@ import { ConversationHeader } from "./conversation/ConversationHeader";
 import type { MenuAction } from "./conversation/contracts";
 import { notifyConversationsChanged } from "./conversation/conversations-changed";
 import { EmojiPicker } from "./conversation/EmojiPicker";
-import { GroupCaseDialog } from "./conversation/GroupCaseDialog";
 import { GroupDetails } from "./conversation/GroupDetails";
 import { firstUnread, groupMentionAppears, joinNotes, mentionAtCaret, mentionUsable } from "./conversation/group-logic";
 import { GroupThread } from "./conversation/GroupThread";
 import { GroupAttachButton, GroupComposerContext, GroupMentionList, GroupRecording } from "./conversation/GroupComposerParts";
 import type { Group, GroupMessage as Message, GroupMessagePage as MessagePage, GroupNote as Note, GroupParticipant as Participant, GroupTicket as Ticket, GroupUpload as Upload, Page } from "./conversation/group-types";
+import { onDemand } from "./conversation/on-demand";
 import { SavedReplyChips, SavedReplyPicker, useSavedReplies } from "./conversation/SavedReplyPicker";
 import { canRecord } from "./conversation/VoiceNote";
 import { EmptyNote, IconButton } from "./design-system/kit";
@@ -27,6 +27,8 @@ import { ScrollRegion } from "./tenant-ui";
 import { useMediaQuery } from "./use-media-query";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import "./GroupInbox.css";
+
+const GroupCaseDialog = onDemand(async () => (await import("./conversation/GroupCaseDialog")).GroupCaseDialog);
 
 type SendInput = { group_id: string; request_token: string; message: string;
   reply_to_message_id?: string; mentions: string[]; upload_cache_id: string; upload_store_ids: string[] };
@@ -65,7 +67,8 @@ type Recording = { instance: MediaRecorder; stream: MediaStream; discard: boolea
 type NoteDraft = { text: string; token: string };
 const NO_PEOPLE: Participant[] = [], NO_NOTES: Note[] = [];
 const emptyDraft = (): Draft => ({ text: "", quote: null, mentions: [], attachments: [], cache: crypto.randomUUID() });
-const mergeById = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter(item => !a.some(old => old.id === item.id))];
+const byId = <T extends { id: string }>(items: T[]) => new Map(items.map(item => [item.id, item]));
+const mergeById = <T extends { id: string }>(a: T[], b: T[]) => { const known = byId(a); return [...a, ...b.filter(item => !known.has(item.id))]; };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 export function groupDraftMatchesSend(value: Draft, input: SendInput) {
   return value.text === input.message && value.cache === input.upload_cache_id && value.quote?.id === input.reply_to_message_id
@@ -160,6 +163,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const pendingScroll = useRef<{ height: number; top: number } | "latest" | null>(null);
   const recoveryRef = useRef(recovery);
   const followingRef = useRef(following);
+  // A chat that opened at an older message stays there.
+  const [follow] = useState<RefObject<boolean>>(() => ({ get current() { return followingRef.current && !current.current.context; } }));
   useLayoutEffect(() => {
     current.current = { ...current.current, group: selectedGroup, scope, active, canWrite };
     messagesRef.current = messages;
@@ -300,9 +305,10 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       : !contextId && followingRef.current ? "latest" : null;
     if (before) setMessages(mergeById(values, page.items));
     else if (!followingRef.current && !contextId) {
-      page.items.filter(item => !values.some(old => old.id === item.id)).forEach(item => unreadSnapshot.current.add(item.id));
+      const known = byId(values), fresh = byId(page.items);
+      page.items.filter(item => !known.has(item.id)).forEach(item => unreadSnapshot.current.add(item.id));
       setIncoming(unreadSnapshot.current.size);
-      setMessages(values.map(old => page.items.find(item => item.id === old.id) ?? old));
+      setMessages(values.map(old => fresh.get(old.id) ?? old));
     } else setMessages(page.items);
     // Behind new messages, a new note waits with them for the jump to the latest.
     if (page.notes) { const read = page.notes; setNotes(shown => before ? joinNotes(shown ?? [], read) : !shown || contextId || followingRef.current ? read : shown); }
@@ -330,6 +336,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     const region = timeline.current, place = pendingScroll.current;
     if (!region || !place) return;
     pendingScroll.current = null;
+    // A windowed list already kept its place.
+    if (place !== "latest" && region.querySelector("[data-windowed]")) return;
     region.scrollTop = place === "latest" ? region.scrollHeight : place.top + region.scrollHeight - place.height;
   }, [messages, group?.id, loading]);
   const shownGroup = group?.id;
@@ -647,7 +655,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     return () => controller.abort();
   }, [active, shownGroup, groupName, execute]);
   const detailsShown = Boolean(group) && (wide ? detailsColumn : detailsOverlay);
-  const peopleWanted = Boolean(active && shownGroup && people === null && (detailsShown || messages.some(item => item.message_text && /@[0-9]/u.test(item.message_text))));
+  const mentioned = useMemo(() => messages.some(item => item.message_text && /@[0-9]/u.test(item.message_text)), [messages]);
+  const peopleWanted = Boolean(active && shownGroup && people === null && (detailsShown || mentioned));
   useEffect(() => {
     if (!peopleWanted || !shownGroup) return;
     const controller = new AbortController();
@@ -805,7 +814,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
             <div className="wx-group-scroll">
               {older ? <button type="button" className={`${button} wx-group-older`} disabled={busy} onClick={() => void run(() => loadMessages(undefined, older))}>{t("groups.older")}</button> : null}
               {messages.length || notes?.length ? <GroupThread groupId={group.id} messages={messages} notes={notes ?? NO_NOTES} tickets={tickets} people={Array.isArray(people) ? people : NO_PEOPLE} newFrom={newFrom}
-                highlighted={contextTarget?.id ?? null} latestRef={latest} canWrite={canWrite} ready={ready} writable={writable} reactions={group.reactions_available}
+                highlighted={contextTarget?.id ?? null} follow={follow} latestRef={latest} canWrite={canWrite} ready={ready} writable={writable} reactions={group.reactions_available}
                 active={active} headers={mutationHeaders} {...onHistory} /> : <EmptyNote icon="chat" title={t("groups.noMessages")} />}
             </div>
           </ScrollRegion>
@@ -858,9 +867,9 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
         notifyConversationsChanged();
       } } : undefined}
       onSetUp={onSetUpGroup ? () => onSetUpGroup(group.id) : undefined} onClose={() => setDetailsOverlay(false)} /> : null}
-    {action && group ? <GroupCaseDialog key={`${action.message.id}:${action.mode}`} mode={action.mode} cases={tickets} moreCases={Boolean(ticketCursor)} teams={teams} initialTitle={caseTitle(action.message)}
+    {action && group ? <Suspense fallback={null}><GroupCaseDialog key={`${action.message.id}:${action.mode}`} mode={action.mode} cases={tickets} moreCases={Boolean(ticketCursor)} teams={teams} initialTitle={caseTitle(action.message)}
       busy={busy} disabled={!ready || action.message.latest_mutation === "REVOKED"} error={error} onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))}
       onLink={number => void run(() => mutate({ operation: "GROUP_LINK_TICKET", input: { group_id: group.id, message_id: action.message.id, request_token: crypto.randomUUID(), ticket_number: number } }))}
-      onNew={() => openCase(action.message)} onCreate={(title, team) => void run(() => createCase(action.message, title, team))} onClose={() => { setAction(null); setError(null); }} /> : null}
+      onNew={() => openCase(action.message)} onCreate={(title, team) => void run(() => createCase(action.message, title, team))} onClose={() => { setAction(null); setError(null); }} /></Suspense> : null}
   </section>;
 }

@@ -21,14 +21,55 @@ export type PrivacyProcessorResult = {
   persistenceFailed: number;
 };
 
+export type PrivacyProcessorOptions = {
+  /** Bounded concurrency for ZAMMAD_TICKET external deletions (clamped 1..16, default 4). */
+  zammadTicketDeleteConcurrency?: number;
+  /** Bounded concurrency for private object deletions (clamped 1..32, default 8). */
+  objectDeleteConcurrency?: number;
+  /** Bounded concurrency for Zammad export ticket hydration (clamped 1..16, default 5). */
+  exportHydrationConcurrency?: number;
+  /** Maximum target-fetch rounds per job run before deferring (clamped 1..100, default 20). */
+  maxDeletionRounds?: number;
+  /** Maximum wall-clock budget (ms) for deletion drain rounds per run before deferring (default 10 min). */
+  deletionDrainBudgetMs?: number;
+  /** Minimum interval (ms) between throttled lease renewals during export hydration (default 30 s). */
+  leaseRenewIntervalMs?: number;
+  /** Optional clock for deterministic tests; defaults to Date.now(). */
+  now?: () => number;
+};
+
+const TARGET_FETCH_BATCH_SIZE = 25;
+const DEFAULT_MAX_DELETION_ROUNDS = 20;
+const DEFAULT_DELETION_DRAIN_BUDGET_MS = 10 * 60_000;
+const DEFAULT_ZAMMAD_TICKET_DELETE_CONCURRENCY = 4;
+const DEFAULT_OBJECT_DELETE_CONCURRENCY = 8;
+const DEFAULT_EXPORT_HYDRATION_CONCURRENCY = 5;
+const DEFAULT_LEASE_RENEW_INTERVAL_MS = 30_000;
+
 export class PrivacyProcessor {
+  private readonly zammadTicketDeleteConcurrency: number;
+  private readonly objectDeleteConcurrency: number;
+  private readonly exportHydrationConcurrency: number;
+  private readonly maxDeletionRounds: number;
+  private readonly deletionDrainBudgetMs: number;
+  private readonly leaseRenewIntervalMs: number;
+  private readonly now: () => number;
+
   constructor(
     private readonly repository: PrivacyRepository,
     private readonly secrets: SecretResolver,
     private readonly storage: PrivacyObjectStorage,
     private readonly batchSize = 5,
+    options: PrivacyProcessorOptions = {},
   ) {
     if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 25) throw new Error("Privacy batch size is invalid");
+    this.zammadTicketDeleteConcurrency = clampInt(options.zammadTicketDeleteConcurrency, DEFAULT_ZAMMAD_TICKET_DELETE_CONCURRENCY, 1, 16);
+    this.objectDeleteConcurrency = clampInt(options.objectDeleteConcurrency, DEFAULT_OBJECT_DELETE_CONCURRENCY, 1, 32);
+    this.exportHydrationConcurrency = clampInt(options.exportHydrationConcurrency, DEFAULT_EXPORT_HYDRATION_CONCURRENCY, 1, 16);
+    this.maxDeletionRounds = clampInt(options.maxDeletionRounds, DEFAULT_MAX_DELETION_ROUNDS, 1, 100);
+    this.deletionDrainBudgetMs = clampInt(options.deletionDrainBudgetMs, DEFAULT_DELETION_DRAIN_BUDGET_MS, 1, 12 * 60_000);
+    this.leaseRenewIntervalMs = clampInt(options.leaseRenewIntervalMs, DEFAULT_LEASE_RENEW_INTERVAL_MS, 1_000, 120_000);
+    this.now = options.now ?? (() => Date.now());
   }
 
   async drainTenant(tenantId: string): Promise<PrivacyProcessorResult> {
@@ -127,32 +168,53 @@ export class PrivacyProcessor {
 
     if(await this.repository.hasPendingFinanceReview(job))throw new PrivacyRepositoryError(
       "FINANCE_SOURCE_REVIEW_REQUIRED","A retained financial source requires review before privacy processing can continue",false);
-    const targets = await this.repository.targets(job);
+    const drainStartedAt = this.now();
+    const processedTargetIds = new Set<string>();
     let client: PrivacyZammadClient | undefined;
-    for (const target of targets) {
-      if (target.state !== "PENDING" || target.type === "NORMALIZED_MESSAGE") continue;
-      if (target.type === "ZAMMAD_TICKET") {
+    for (let round = 0; round < this.maxDeletionRounds; round += 1) {
+      if (round > 0 && this.now() - drainStartedAt >= this.deletionDrainBudgetMs) break;
+      const fetched = await this.repository.targets(job);
+      const pending = fetched.filter(
+        (target) => target.state === "PENDING" && target.type !== "NORMALIZED_MESSAGE" && !processedTargetIds.has(target.id),
+      );
+      if (pending.length === 0) break;
+      for (const target of pending) processedTargetIds.add(target.id);
+
+      const ticketTargets = pending.filter((target) => target.type === "ZAMMAD_TICKET");
+      const userTargets = pending.filter((target) => target.type === "ZAMMAD_USER");
+      const objectTargets = pending.filter((target) => isPrivacyObjectTarget(target));
+
+      if (ticketTargets.length > 0) {
         client ??= await this.zammad(job, leaseId);
-        const attempts = await this.repository.beginTargetExternal(job, leaseId, target);
-        await observeZammad("privacy_delete_ticket", () => client!.deleteTicket(target.targetId, { id: target.id, attempts }));
-        await this.repository.markTargetExternal(job, leaseId, target);
-        continue;
+        const zammadClient = client;
+        await runBounded(ticketTargets, this.zammadTicketDeleteConcurrency, async (target) => {
+          const attempts = await this.repository.beginTargetExternal(job, leaseId, target);
+          await observeZammad("privacy_delete_ticket", () => zammadClient.deleteTicket(target.targetId, { id: target.id, attempts }));
+          await this.repository.markTargetExternal(job, leaseId, target);
+        });
       }
-      if (target.type === "ZAMMAD_USER") {
+
+      if (userTargets.length > 0) {
         client ??= await this.zammad(job, leaseId);
-        const deferred = await this.processUserPrivacyTask(job, leaseId, target, client);
-        if (deferred) return "deferred";
-        continue;
+        for (const target of userTargets) {
+          const deferred = await this.processUserPrivacyTask(job, leaseId, target, client);
+          if (deferred) return "deferred";
+        }
       }
-      if (target.type === "MEDIA_OBJECT" || target.type === "EXPORT_ARTIFACT" || target.type === "EXPORT_OBJECT" || target.type === "META_COST_SOURCE") {
-        assertPrivacyObjectKey(job, target);
-        await this.repository.beginTargetExternal(job, leaseId, target);
-        await this.storage.delete(target.objectKey!);
-        await this.repository.markTargetExternal(job, leaseId, target);
+
+      if (objectTargets.length > 0) {
+        for (const target of objectTargets) assertPrivacyObjectKey(job, target);
+        await runBounded(objectTargets, this.objectDeleteConcurrency, async (target) => {
+          await this.repository.beginTargetExternal(job, leaseId, target);
+          await this.storage.delete(target.objectKey!);
+          await this.repository.markTargetExternal(job, leaseId, target);
+        });
       }
+
+      if (fetched.length < TARGET_FETCH_BATCH_SIZE) break;
     }
     if (await this.repository.hasPendingExternalTargets(job)) {
-      if (!await this.repository.defer(job, leaseId, new Date(Date.now() + 1_000).toISOString())) throw new Error("Privacy job lease was lost while deferring");
+      if (!await this.repository.defer(job, leaseId, new Date(this.now() + 1_000).toISOString())) throw new Error("Privacy job lease was lost while deferring");
       return "deferred";
     }
     const local = await this.repository.finalize(job, leaseId);
@@ -165,35 +227,48 @@ export class PrivacyProcessor {
     const metaCoexistence = local.metaCoexistence ?? { messages: [], contacts: [] };
     const metaRouting = local.metaRouting ?? { events: [], actions: [] };
     const zammad = await this.zammad(job, leaseId);
+    let lastRenewedAt: number | undefined;
+    const renewLease = async (force = false) => {
+      const now = this.now();
+      if (!force && lastRenewedAt !== undefined && now - lastRenewedAt < this.leaseRenewIntervalMs) return;
+      await this.repository.renew(job, leaseId);
+      lastRenewedAt = this.now();
+    };
+    const textEncoder = new TextEncoder();
     const tickets: Array<Record<string, unknown>> = [];
     let zammadBytes = 0;
     // A part that is full stops early; the next part continues after its last case.
     const zammadLimit = job.exportPart ? 25_000_000 : 40_000_000;
     let lastTicketId: string | undefined;
     let moreTickets = local.ticketIds.length === EXPORT_PART_TICKETS;
-    for (const ticketId of local.ticketIds) {
-      await this.repository.renew(job, leaseId);
-      const ticket = await observeZammad("privacy_get_ticket", () => zammad.getTicket(ticketId));
-      if (!ticket) {
-        tickets.push({ id: ticketId, unavailable: true });
-        lastTicketId = ticketId;
-        continue;
+    let stoppedEarly = false;
+    if (local.ticketIds.length > 0) {
+      await renewLease(true);
+    }
+    for (let offset = 0; offset < local.ticketIds.length && !stoppedEarly; offset += this.exportHydrationConcurrency) {
+      if (offset > 0) await renewLease();
+      const chunk = local.ticketIds.slice(offset, offset + this.exportHydrationConcurrency);
+      const settledChunk = await Promise.allSettled(chunk.map((ticketId) => hydrateExportTicket(zammad, ticketId)));
+      for (const settled of settledChunk) {
+        if (settled.status === "rejected") throw settled.reason;
+        const hydrated = settled.value;
+        if (hydrated.unavailable) {
+          tickets.push({ id: hydrated.ticketId, unavailable: true });
+          lastTicketId = hydrated.ticketId;
+          continue;
+        }
+        zammadBytes += textEncoder.encode(JSON.stringify(hydrated.value)).byteLength;
+        if (zammadBytes > zammadLimit && job.exportPart && tickets.length > 0) {
+          moreTickets = true;
+          stoppedEarly = true;
+          break;
+        }
+        if (zammadBytes > zammadLimit && !job.exportPart) {
+          throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export is too large; choose a narrower scope", false);
+        }
+        tickets.push(hydrated.value);
+        lastTicketId = hydrated.ticketId;
       }
-      await this.repository.renew(job, leaseId);
-      const value = {
-        ticket,
-        articles: await observeZammad("privacy_get_articles", () => zammad.getTicketArticles(ticketId)),
-      };
-      zammadBytes += new TextEncoder().encode(JSON.stringify(value)).byteLength;
-      if (zammadBytes > zammadLimit && job.exportPart && tickets.length > 0) {
-        moreTickets = true;
-        break;
-      }
-      if (zammadBytes > zammadLimit && !job.exportPart) {
-        throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export is too large; choose a narrower scope", false);
-      }
-      tickets.push(value);
-      lastTicketId = ticketId;
     }
     const nextCursors = job.exportPart
       ? { ...local.nextCursors, tickets: moreTickets && lastTicketId ? lastTicketId : null }
@@ -202,7 +277,7 @@ export class PrivacyProcessor {
       schemaVersion: 1,
       tenantId: job.tenantId,
       requestId: job.requestId,
-      generatedAt: new Date().toISOString(),
+      generatedAt: new Date(this.now()).toISOString(),
       scope: { type: job.scopeType, value: job.scopeValue },
       ...(job.exportPart && nextCursors
         ? { part: { number: job.exportPart.number, last: Object.values(nextCursors).every((cursor) => cursor === null) } }
@@ -236,14 +311,14 @@ export class PrivacyProcessor {
       },
       zammad: { tickets },
     };
-    const bytes = new TextEncoder().encode(JSON.stringify(bundle));
+    const bytes = textEncoder.encode(JSON.stringify(bundle));
     if (bytes.byteLength < 2 || bytes.byteLength > 52_428_800) {
       throw new PrivacyRepositoryError("EXPORT_SIZE_INVALID", "Export is too large; choose a narrower scope", false);
     }
     const objectKey = `tenants/${job.tenantId}/privacy-exports/${job.requestId}-${job.fencingToken}.json`;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     await this.repository.reserveArtifactUpload(job, leaseId, objectKey);
-    await this.repository.renew(job, leaseId);
+    await renewLease(true);
     await this.storage.put(objectKey, bytes, {
         mime_type: "application/json",
         tenant_id: job.tenantId,
@@ -301,7 +376,7 @@ export class PrivacyProcessor {
       await this.repository.setTargetOperation(job, leaseId, target, operationId);
     } else {
       const startedAt = target.externalStartedAt ? new Date(target.externalStartedAt).getTime() : Number.NaN;
-      if (!Number.isFinite(startedAt) || Date.now() - startedAt > 24 * 60 * 60 * 1_000) {
+      if (!Number.isFinite(startedAt) || this.now() - startedAt > 24 * 60 * 60 * 1_000) {
         throw new PrivacyZammadError(
           "Zammad data-privacy task requires operator reconciliation",
           "ZAMMAD_PRIVACY_OUTCOME_UNKNOWN",
@@ -321,7 +396,7 @@ export class PrivacyProcessor {
     if (["failed", "error", "cancelled", "canceled"].includes(state)) {
       throw new PrivacyZammadError("Zammad data-privacy task failed", "ZAMMAD_PRIVACY_TASK_FAILED", false);
     }
-    const next = new Date(Date.now() + 30_000).toISOString();
+    const next = new Date(this.now() + 30_000).toISOString();
     if (!await this.repository.defer(job, leaseId, next)) throw new Error("Privacy job lease was lost while deferring");
     return true;
   }
@@ -464,4 +539,70 @@ function isStorageError(value: unknown): value is { code?: string; retryable?: b
 function stringField(value: object, field: string) {
   const entry = (value as Record<string, unknown>)[field];
   return typeof entry === "string" ? entry : undefined;
+}
+
+type HydratedExportTicket =
+  | { ticketId: string; unavailable: true }
+  | { ticketId: string; unavailable: false; value: { ticket: Record<string, unknown>; articles: Array<Record<string, unknown>> } };
+
+async function hydrateExportTicket(zammad: PrivacyZammadClient, ticketId: string): Promise<HydratedExportTicket> {
+  const [ticketResult, articlesResult] = await Promise.allSettled([
+    observeZammad("privacy_get_ticket", () => zammad.getTicket(ticketId)),
+    observeZammad("privacy_get_articles", () => zammad.getTicketArticles(ticketId)),
+  ]);
+  if (ticketResult.status === "rejected") throw ticketResult.reason;
+  const ticket = ticketResult.value;
+  if (!ticket) return { ticketId, unavailable: true };
+  if (articlesResult.status === "rejected") throw articlesResult.reason;
+  return { ticketId, unavailable: false, value: { ticket, articles: articlesResult.value } };
+}
+
+function isPrivacyObjectTarget(target: PrivacyTarget): boolean {
+  return (
+    target.type === "MEDIA_OBJECT"
+    || target.type === "EXPORT_ARTIFACT"
+    || target.type === "EXPORT_OBJECT"
+    || target.type === "META_COST_SOURCE"
+  );
+}
+
+function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+async function runBounded<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let nextIndex = 0;
+  let firstErrorIndex = Number.POSITIVE_INFINITY;
+  let firstError: unknown;
+  let aborted = false;
+
+  const runner = async () => {
+    while (!aborted) {
+      const index = nextIndex;
+      if (index >= items.length) return;
+      nextIndex += 1;
+      try {
+        await worker(items[index]!, index);
+      } catch (error) {
+        aborted = true;
+        if (index < firstErrorIndex) {
+          firstErrorIndex = index;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => runner()));
+  if (firstErrorIndex !== Number.POSITIVE_INFINITY) {
+    throw firstError;
+  }
 }

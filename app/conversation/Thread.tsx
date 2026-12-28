@@ -21,6 +21,7 @@ import { MarketingIcon } from "../MarketingIcon";
 import { ScrollRegion } from "../tenant-ui";
 import { FullTicketArticle } from "../TicketInbox";
 import { ArrivalStatus } from "./ArrivalStatus";
+import { createBlobCache } from "./blob-cache";
 import type { MenuAction } from "./contracts";
 import styles from "./Conversation.module.css";
 import { MessageBubble, MessageText } from "./MessageBubble";
@@ -31,7 +32,9 @@ import {
   dayLabel,
   firstUnanswered,
   threadEntries,
+  type ThreadEntry,
 } from "./thread-model";
+import { placeProps, spaceProps, useVirtualWindow } from "./virtual-window";
 import { ThreadAttachments } from "./ThreadAttachments";
 import { ThreadMarker } from "./ThreadMarker";
 
@@ -44,6 +47,7 @@ export type PendingMessage = {
 };
 
 const NEAR_END = 48;
+const NEW_LINE = ["new"];
 const CASE_NUMBER = /(^|[\s(،,:])(#\d{3,15})(?!\d)/u;
 
 /** Case numbers in the text open that case. The bubble links the addresses. */
@@ -70,24 +74,7 @@ function withCaseLinks(
   );
 }
 
-/** Mount with a key per conversation: the scroll position belongs to one conversation. */
-export const Thread = memo(function Thread({
-  articles,
-  canLoadOlder,
-  detail,
-  loadingOlder,
-  loadAttachment,
-  now,
-  onDownload,
-  onOlder,
-  onOpenCase,
-  onRetry,
-  onSource,
-  pending,
-  readFull,
-  scope,
-  end,
-}: {
+type ThreadProps = {
   /** Newest first, as the server sends them. */
   articles: readonly InboxArticle[];
   canLoadOlder: boolean;
@@ -113,7 +100,34 @@ export const Thread = memo(function Thread({
   scope: string;
   /** After the last message, such as the closed card. */
   end?: ReactNode;
-}) {
+};
+
+/** The likely height of a row that was never drawn. */
+const estimateEntry = (entry: ThreadEntry) =>
+  entry.type === "message"
+    ? 44 +
+      20 * Math.min(20, Math.ceil(entry.article.body.length / 48)) +
+      (entry.article.attachments.length ? 80 : 0)
+    : 32;
+
+/** Mount with a key per conversation: the scroll position belongs to one conversation. */
+export const Thread = memo(function Thread({
+  articles,
+  canLoadOlder,
+  detail,
+  loadingOlder,
+  loadAttachment,
+  now,
+  onDownload,
+  onOlder,
+  onOpenCase,
+  onRetry,
+  onSource,
+  pending,
+  readFull,
+  scope,
+  end,
+}: ThreadProps) {
   const { t, locale } = useI18n();
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -143,19 +157,42 @@ export const Thread = memo(function Thread({
     () => threadEntries(ordered, newFrom, locale),
     [ordered, newFrom, locale],
   );
+  const keys = useMemo(() => entries.map((entry) => entry.key), [entries]);
+  const { list, slots, sync, windowed } = useVirtualWindow({
+    keys,
+    estimate: (index) => estimateEntry(entries[index]!),
+    opensAt: "end",
+    follow: following,
+    // The conversation may open at this line, so it must be in the page.
+    pinned: NEW_LINE,
+  });
+  const [keep] = useState(createBlobCache);
+  const loadKept = useCallback<ThreadProps["loadAttachment"]>(
+    (article, file, signal) =>
+      keep(`${article.id}:${file.id}`, () =>
+        loadAttachment(article, file, signal),
+      ),
+    [keep, loadAttachment],
+  );
   const seenIndex = articles.findIndex((article) => article.id === seen);
   const unseen = away && seenIndex > 0 ? seenIndex : 0;
 
-  const toEnd = useCallback((smooth = false) => {
-    const element = viewport.current;
-    if (!element) return;
-    following.current = true;
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    element.scrollTo({
-      top: element.scrollHeight,
-      behavior: smooth && !calm ? "smooth" : "instant",
-    });
-  }, []);
+  const toEnd = useCallback(
+    (smooth = false) => {
+      const element = viewport.current;
+      if (!element) return;
+      following.current = true;
+      const calm = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      element.scrollTo({
+        top: element.scrollHeight,
+        // Rows are measured on the way, which would stop a long smooth scroll halfway.
+        behavior: smooth && !calm && !windowed ? "smooth" : "instant",
+      });
+    },
+    [windowed],
+  );
 
   // A conversation opens at its end, or at the New line when that stands higher.
   useLayoutEffect(() => {
@@ -169,8 +206,9 @@ export const Thread = memo(function Thread({
     if (offset < 0) {
       element.scrollTop += offset;
       following.current = false;
+      sync();
     }
-  }, []);
+  }, [sync]);
 
   // Earlier messages keep the message being read in place.
   const first = ordered[0]?.id ?? null;
@@ -179,10 +217,12 @@ export const Thread = memo(function Thread({
     const before = oldest.current;
     if (!element) return;
     if (before && first !== before.id) {
-      element.scrollTop = before.top + element.scrollHeight - before.height;
+      // A windowed list already kept its place.
+      if (!windowed)
+        element.scrollTop = before.top + element.scrollHeight - before.height;
       oldest.current = null;
     } else if (following.current) element.scrollTop = element.scrollHeight;
-  }, [first, newest, pending, end]);
+  }, [first, newest, pending, end, windowed]);
 
   // The button leaves after the first message is loaded; focus stays in the history.
   useLayoutEffect(() => {
@@ -233,103 +273,6 @@ export const Thread = memo(function Thread({
     lastTop.current = top;
   };
 
-  const message = (article: InboxArticle, starts: boolean) => {
-    const side = articleSide(article);
-    const automatic = side === "bot" && detail.channel === "whatsapp";
-    const failed = article.delivery_state === "FAILED";
-    // Your own replies stand on your side; only other people need a name.
-    const mine =
-      side === "team" &&
-      Boolean(viewer) &&
-      articleAuthor(article, t) === viewer;
-    const menu: MenuAction[] = [];
-    if (article.body && article.body_complete)
-      menu.push({
-        id: "copy",
-        icon: "copy",
-        label: t("conversation.copy"),
-        onSelect: () =>
-          void navigator.clipboard?.writeText(article.body).catch(() => {}),
-      });
-    if (article.has_source && onSource)
-      menu.push({
-        id: "source",
-        icon: "message",
-        label: t("groups.sourceMessage"),
-        onSelect: () => onSource(article),
-      });
-    return (
-      <>
-        <span className="wx-visually-hidden">{t(articleKind(article))}</span>
-        <MessageBubble
-          attachments={
-            article.attachments.length ? (
-              <ThreadAttachments
-                attachments={article.attachments}
-                load={(file, signal) => loadAttachment(article, file, signal)}
-                onDownload={(file) => onDownload(article, file)}
-              />
-            ) : undefined
-          }
-          author={automatic ? t("conversation.bot") : articleAuthor(article, t)}
-          delivery={
-            // "Not sent" stands under the message.
-            failed
-              ? null
-              : (article.delivery_state ??
-                (article.delivery?.state === "SENT" ? "SENT" : null))
-          }
-          filesLast={detail.channel === "email"}
-          footer={
-            failed || article.delivery ? (
-              <>
-                {failed ? (
-                  <span className={styles.failed}>
-                    <MarketingIcon name="alert" />
-                    {t("conversation.notSent")}
-                    {onRetry && side === "team" && article.body_complete ? (
-                      <button onClick={() => onRetry(article)} type="button">
-                        {t("conversation.tryAgain")}
-                      </button>
-                    ) : null}
-                  </span>
-                ) : null}
-                <EmailDelivery article={article} />
-              </>
-            ) : undefined
-          }
-          menu={menu.length ? menu : undefined}
-          moment={{
-            iso: article.created_at,
-            label: formatDateTime(article.created_at, locale),
-          }}
-          showAuthor={starts && side !== "customer" && !mine}
-          side={side}
-          time={formatDateTime(article.created_at, locale, {
-            timeStyle: "short",
-          })}
-        >
-          {article.body_complete ? (
-            article.body &&
-            withCaseLinks(article.body, onOpenCase, detail.number)
-          ) : (
-            <FullTicketArticle
-              articleId={article.id}
-              body={article.body}
-              bodySha256={article.body_sha256}
-              complete={article.body_complete}
-              key={`${scope}:${detail.id}:${article.id}`}
-              read={readFull}
-              scope={scope}
-              ticketId={detail.id}
-              totalCharacters={article.total_characters}
-            />
-          )}
-        </MessageBubble>
-      </>
-    );
-  };
-
   return (
     <div className={styles.threadFrame}>
       <ArrivalStatus messages={arrivals} />
@@ -363,52 +306,83 @@ export const Thread = memo(function Thread({
               <bdi dir="auto">{detail.title}</bdi>
             </p>
           ) : null}
-          <ol className={styles.articles}>
-            {entries.map((entry) =>
-              entry.type === "day" ? (
-                <li key={entry.key}>
-                  <ThreadMarker kind="day">
-                    {dayLabel(entry.at, now, locale, t)}
-                  </ThreadMarker>
-                </li>
-              ) : entry.type === "new" ? (
-                <li data-new-marker="" key={entry.key}>
-                  <ThreadMarker kind="new">
-                    {t("conversation.new")}
-                  </ThreadMarker>
-                </li>
-              ) : entry.type === "event" ? (
+          <ol
+            className={styles.articles}
+            data-windowed={windowed || undefined}
+            ref={list}
+          >
+            {slots.map(({ key, index, space }) => {
+              if (space !== null)
+                return <li key={key} {...spaceProps(space)} />;
+              const entry = entries[index]!;
+              const place = placeProps(windowed, index, entries.length);
+              if (entry.type === "day")
+                return (
+                  <li key={key} {...place}>
+                    <ThreadMarker kind="day">
+                      {dayLabel(entry.at, now, locale, t)}
+                    </ThreadMarker>
+                  </li>
+                );
+              if (entry.type === "new")
+                return (
+                  <li data-new-marker="" key={key} {...place}>
+                    <ThreadMarker kind="new">
+                      {t("conversation.new")}
+                    </ThreadMarker>
+                  </li>
+                );
+              const { article } = entry;
+              if (entry.type === "event")
+                return (
+                  <li
+                    data-article-id={article.id}
+                    data-created-at={article.created_at}
+                    data-internal="true"
+                    key={key}
+                    {...place}
+                  >
+                    <ThreadMarker kind="event">
+                      {article.body.trim() ? (
+                        <bdi dir="auto">
+                          {withCaseLinks(
+                            article.body.trim(),
+                            onOpenCase,
+                            detail.number,
+                          )}
+                        </bdi>
+                      ) : null}
+                      <EmailDelivery article={article} />
+                    </ThreadMarker>
+                  </li>
+                );
+              return (
                 <li
-                  data-article-id={entry.article.id}
-                  data-created-at={entry.article.created_at}
-                  data-internal="true"
-                  key={entry.key}
-                >
-                  <ThreadMarker kind="event">
-                    {entry.article.body.trim() ? (
-                      <bdi dir="auto">
-                        {withCaseLinks(
-                          entry.article.body.trim(),
-                          onOpenCase,
-                          detail.number,
-                        )}
-                      </bdi>
-                    ) : null}
-                    <EmailDelivery article={entry.article} />
-                  </ThreadMarker>
-                </li>
-              ) : (
-                <li
-                  data-article-id={entry.article.id}
-                  data-created-at={entry.article.created_at}
-                  data-internal={entry.article.internal}
+                  data-article-id={article.id}
+                  data-created-at={article.created_at}
+                  data-internal={article.internal}
                   data-starts={entry.starts}
-                  key={entry.key}
+                  key={key}
+                  {...place}
                 >
-                  {message(entry.article, entry.starts)}
+                  <ArticleMessage
+                    article={article}
+                    caseNumber={detail.number}
+                    channel={detail.channel}
+                    loadAttachment={loadKept}
+                    onDownload={onDownload}
+                    onOpenCase={onOpenCase}
+                    onRetry={onRetry}
+                    onSource={onSource}
+                    readFull={readFull}
+                    scope={scope}
+                    starts={entry.starts}
+                    ticketId={detail.id}
+                    viewer={viewer}
+                  />
                 </li>
-              ),
-            )}
+              );
+            })}
             {pending ? (
               <li data-pending-message={pending.state} data-starts="true">
                 <MessageBubble
@@ -443,6 +417,132 @@ export const Thread = memo(function Thread({
         </button>
       ) : null}
     </div>
+  );
+});
+
+/** One message. It draws again only when the message itself or what may be done with it changes. */
+const ArticleMessage = memo(function ArticleMessage({
+  article,
+  caseNumber,
+  channel,
+  loadAttachment,
+  onDownload,
+  onOpenCase,
+  onRetry,
+  onSource,
+  readFull,
+  scope,
+  starts,
+  ticketId,
+  viewer,
+}: Pick<
+  ThreadProps,
+  | "loadAttachment"
+  | "onDownload"
+  | "onOpenCase"
+  | "onRetry"
+  | "onSource"
+  | "readFull"
+  | "scope"
+> & {
+  article: InboxArticle;
+  caseNumber: string;
+  channel: InboxDetail["channel"];
+  starts: boolean;
+  ticketId: string;
+  viewer: string | undefined;
+}) {
+  const { t, locale } = useI18n();
+  const side = articleSide(article);
+  const automatic = side === "bot" && channel === "whatsapp";
+  const failed = article.delivery_state === "FAILED";
+  // Your own replies stand on your side; only other people need a name.
+  const mine =
+    side === "team" && Boolean(viewer) && articleAuthor(article, t) === viewer;
+  const menu: MenuAction[] = [];
+  if (article.body && article.body_complete)
+    menu.push({
+      id: "copy",
+      icon: "copy",
+      label: t("conversation.copy"),
+      onSelect: () =>
+        void navigator.clipboard?.writeText(article.body).catch(() => {}),
+    });
+  if (article.has_source && onSource)
+    menu.push({
+      id: "source",
+      icon: "message",
+      label: t("groups.sourceMessage"),
+      onSelect: () => onSource(article),
+    });
+  return (
+    <>
+      <span className="wx-visually-hidden">{t(articleKind(article))}</span>
+      <MessageBubble
+        attachments={
+          article.attachments.length ? (
+            <ThreadAttachments
+              attachments={article.attachments}
+              load={(file, signal) => loadAttachment(article, file, signal)}
+              onDownload={(file) => onDownload(article, file)}
+            />
+          ) : undefined
+        }
+        author={automatic ? t("conversation.bot") : articleAuthor(article, t)}
+        delivery={
+          // "Not sent" stands under the message.
+          failed
+            ? null
+            : (article.delivery_state ??
+              (article.delivery?.state === "SENT" ? "SENT" : null))
+        }
+        filesLast={channel === "email"}
+        footer={
+          failed || article.delivery ? (
+            <>
+              {failed ? (
+                <span className={styles.failed}>
+                  <MarketingIcon name="alert" />
+                  {t("conversation.notSent")}
+                  {onRetry && side === "team" && article.body_complete ? (
+                    <button onClick={() => onRetry(article)} type="button">
+                      {t("conversation.tryAgain")}
+                    </button>
+                  ) : null}
+                </span>
+              ) : null}
+              <EmailDelivery article={article} />
+            </>
+          ) : undefined
+        }
+        menu={menu.length ? menu : undefined}
+        moment={{
+          iso: article.created_at,
+          label: formatDateTime(article.created_at, locale),
+        }}
+        showAuthor={starts && side !== "customer" && !mine}
+        side={side}
+        time={formatDateTime(article.created_at, locale, {
+          timeStyle: "short",
+        })}
+      >
+        {article.body_complete ? (
+          article.body && withCaseLinks(article.body, onOpenCase, caseNumber)
+        ) : (
+          <FullTicketArticle
+            articleId={article.id}
+            body={article.body}
+            bodySha256={article.body_sha256}
+            complete={article.body_complete}
+            key={`${scope}:${ticketId}:${article.id}`}
+            read={readFull}
+            scope={scope}
+            ticketId={ticketId}
+            totalCharacters={article.total_characters}
+          />
+        )}
+      </MessageBubble>
+    </>
   );
 });
 

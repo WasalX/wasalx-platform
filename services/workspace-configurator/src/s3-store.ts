@@ -5,18 +5,38 @@ import { startupRequest } from "./startup-request.js";
 import type { BackupStorageConfig } from "./config.js";
 import { ConfiguratorRuntimeError } from "./zammad-client.js";
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+export type S3BackupStoreTimeouts = {
+  requestTimeoutMs?: number;
+  backupTimeoutMs?: number;
+  transferTimeoutMs?: number;
+};
+
 type StoredObject = {
   objectVersionId: string;
   requestId: string;
 };
 
 export class S3BackupStore {
+  private readonly requestTimeoutMs: number;
+  private readonly transferTimeoutMs: number;
+
   constructor(
     private readonly config: BackupStorageConfig,
-    private readonly timeoutMs: number,
+    timeouts: number | S3BackupStoreTimeouts = DEFAULT_REQUEST_TIMEOUT_MS,
     private readonly request: typeof fetch = fetch,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    if (typeof timeouts === "number") {
+      this.requestTimeoutMs = Math.min(timeouts, DEFAULT_REQUEST_TIMEOUT_MS);
+      this.transferTimeoutMs = timeouts;
+    } else {
+      const requestTimeoutMs = timeouts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+      this.requestTimeoutMs = requestTimeoutMs;
+      this.transferTimeoutMs = timeouts.transferTimeoutMs ?? timeouts.backupTimeoutMs ?? requestTimeoutMs;
+    }
+  }
 
   async protectionEvidence() {
     const [versioning, encryption, lifecycle] = await Promise.all([
@@ -45,14 +65,14 @@ export class S3BackupStore {
   }
 
   async putFileAndVerify(objectKey: string, filePath: string, sha256: string, sizeBytes: number): Promise<StoredObject> {
-    const stored = await this.put(objectKey, createReadStream(filePath), sha256, sizeBytes, "application/octet-stream");
-    await this.verifyReadback(objectKey, stored.objectVersionId, sha256, sizeBytes);
+    const stored = await this.put(objectKey, createReadStream(filePath), sha256, sizeBytes, "application/octet-stream", this.transferTimeoutMs);
+    await this.verifyReadback(objectKey, stored.objectVersionId, sha256, sizeBytes, this.transferTimeoutMs);
     return stored;
   }
 
   async putBytesAndVerify(objectKey: string, bytes: Uint8Array, sha256: string): Promise<StoredObject> {
-    const stored = await this.put(objectKey, bytes, sha256, bytes.byteLength, "application/json");
-    await this.verifyReadback(objectKey, stored.objectVersionId, sha256, bytes.byteLength);
+    const stored = await this.put(objectKey, bytes, sha256, bytes.byteLength, "application/json", this.requestTimeoutMs);
+    await this.verifyReadback(objectKey, stored.objectVersionId, sha256, bytes.byteLength, this.requestTimeoutMs);
     return stored;
   }
 
@@ -62,10 +82,12 @@ export class S3BackupStore {
     sha256: string,
     sizeBytes: number,
     contentType: string,
+    timeoutMs: number,
   ): Promise<StoredObject> {
     return this.signedRequest("PUT", objectKey, new URLSearchParams(), {
       body,
       payloadSha256: sha256,
+      timeoutMs,
       headers: {
         "content-length": String(sizeBytes),
         "content-type": contentType,
@@ -84,9 +106,16 @@ export class S3BackupStore {
     });
   }
 
-  private async verifyReadback(objectKey: string, versionId: string, expectedSha256: string, expectedSize: number) {
+  private async verifyReadback(
+    objectKey: string,
+    versionId: string,
+    expectedSha256: string,
+    expectedSize: number,
+    timeoutMs: number,
+  ) {
     await this.signedRequest("GET", objectKey, new URLSearchParams({ versionId }), {
       payloadSha256: emptySha256(),
+      timeoutMs,
       headers: {},
     }, async (response) => {
       if (!response.body) fail("STORAGE_READBACK_EMPTY");
@@ -105,7 +134,11 @@ export class S3BackupStore {
   }
 
   private async xmlRequest(method: "GET", objectKey: string, query: URLSearchParams) {
-    return this.signedRequest(method, objectKey, query, { payloadSha256: emptySha256(), headers: {} }, async (response) => {
+    return this.signedRequest(method, objectKey, query, {
+      payloadSha256: emptySha256(),
+      timeoutMs: this.requestTimeoutMs,
+      headers: {},
+    }, async (response) => {
       const body = new TextDecoder("utf-8", { fatal: true }).decode(await boundedBytes(response, 1_048_576));
       return { body, requestId: response.headers.get("x-amz-request-id") ?? response.headers.get("x-minio-deployment-id") ?? "" };
     });
@@ -115,7 +148,7 @@ export class S3BackupStore {
     method: string,
     objectKey: string,
     query: URLSearchParams,
-    options: { payloadSha256: string; headers: Record<string, string>; body?: unknown },
+    options: { payloadSha256: string; headers: Record<string, string>; body?: unknown; timeoutMs: number },
     consume: (response: Response) => Promise<T>,
   ): Promise<T> {
     const date = this.now();
@@ -143,7 +176,7 @@ export class S3BackupStore {
       .digest("hex");
     headers.authorization = `AWS4-HMAC-SHA256 Credential=${this.config.accessKeyId}/${scope}, SignedHeaders=${signedHeaderNames.join(";")}, Signature=${signature}`;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs * 4);
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
     try {
       const init = {
         method,

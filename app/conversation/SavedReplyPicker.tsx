@@ -1,29 +1,29 @@
 "use client";
 
 import {
+  Suspense,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from "react";
 import type {
   SavedReplyList,
   SavedReplyRow,
 } from "../../lib/saved-replies-contract";
-import { EmptyNote, IconButton } from "../design-system/kit";
+import { IconButton } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import type { SavedReplyPickerProps } from "./contracts";
+import { onDemand } from "./on-demand";
 import {
   expandSavedReply,
   fillSavedReply,
   matchSavedReply,
   orderSavedReplies,
-  searchSavedReplies,
   type SavedReplyValues,
 } from "./saved-replies";
 import styles from "./SavedReplyPicker.module.css";
@@ -37,6 +37,9 @@ export type SavedReplies = {
   ready: boolean;
 };
 
+const SavedReplyPanel = onDemand(
+  async () => (await import("./SavedReplyPanel")).SavedReplyPanel,
+);
 const MAX_PAGES = 5;
 
 /** Loads the replies of one team once. A failure stays quiet: the composer works without them. */
@@ -96,16 +99,16 @@ export function useSavedReplies(
   }, [loaded, locale, scope]);
 }
 
-const step = (index: number, key: string, count: number) =>
+export const step = (index: number, key: string, count: number) =>
   key === "ArrowDown"
     ? (index + 1) % count
     : key === "ArrowUp"
       ? (index - 1 + count) % count
       : index;
 
-const optionId = (listId: string, index: number) => `${listId}-${index}`;
+export const optionId = (listId: string, index: number) => `${listId}-${index}`;
 
-function ReplyOptions({
+export function ReplyOptions({
   active,
   id,
   items,
@@ -165,107 +168,6 @@ function ReplyOptions({
         </li>
       ))}
     </ul>
-  );
-}
-
-function PickerPanel({
-  close,
-  onPick,
-  source,
-  values,
-}: {
-  close: () => void;
-  onPick: (text: string) => void;
-  source: SavedReplies;
-  values: SavedReplyValues;
-}) {
-  const { t } = useI18n();
-  const listId = useId();
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const panel = useRef<HTMLDivElement>(null);
-  const search = useRef<HTMLInputElement>(null);
-  const items = useMemo(
-    () => searchSavedReplies(query, source.replies),
-    [query, source.replies],
-  );
-  // On a phone the keyboard would cover the sheet, so the search waits for a tap.
-  useEffect(() => {
-    const phone = window.matchMedia("(max-width: 760px)").matches;
-    (phone ? panel.current : (search.current ?? panel.current))?.focus();
-  }, []);
-
-  const pick = (reply: SavedReplyRow) => {
-    close();
-    onPick(fillSavedReply(reply.body, values));
-  };
-  const onKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
-    if (!items.length) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      setActive(step(active, event.key, items.length));
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      pick(items[active] ?? items[0]!);
-    }
-  };
-
-  return (
-    // Collects the keys of the search field, and of the sheet itself while the search waits.
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div
-      className={styles.panel}
-      onKeyDown={onKeyDown}
-      ref={panel}
-      tabIndex={-1}
-    >
-      {source.replies.length ? (
-        <>
-          <input
-            aria-activedescendant={
-              items.length ? optionId(listId, active) : undefined
-            }
-            aria-autocomplete="list"
-            aria-controls={listId}
-            aria-expanded={items.length > 0}
-            aria-label={t("quickReplies.saved.search")}
-            autoComplete="off"
-            className={styles.search}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setActive(0);
-            }}
-            placeholder={t("quickReplies.saved.search")}
-            ref={search}
-            role="combobox"
-            type="search"
-            value={query}
-          />
-          {items.length ? (
-            <ReplyOptions
-              active={active}
-              id={listId}
-              items={items}
-              onActive={setActive}
-              onPick={pick}
-              values={values}
-            />
-          ) : null}
-          <p className={styles.none} role="status">
-            {items.length ? "" : t("quickReplies.saved.noMatch")}
-          </p>
-        </>
-      ) : (
-        <EmptyNote icon="message" title={t("quickReplies.saved.none")} />
-      )}
-    </div>
   );
 }
 
@@ -347,12 +249,14 @@ export function SavedReplyPicker({
         role="group"
       >
         {open ? (
-          <PickerPanel
-            close={() => popover.current?.hidePopover()}
-            onPick={onPick}
-            source={saved}
-            values={values}
-          />
+          <Suspense fallback={null}>
+            <SavedReplyPanel
+              close={() => popover.current?.hidePopover()}
+              onPick={onPick}
+              source={saved}
+              values={values}
+            />
+          </Suspense>
         ) : null}
       </div>
     </>

@@ -65,7 +65,8 @@ export const arabicCaseMessages = {
   "inbox.systemMessage": "رسالة النظام",
   "inbox.replyUnavailable":
     "الرد على العميل غير متاح لهذه المحادثة. يمكنك إضافة ملاحظة داخلية.",
-  "inbox.readOnly": "يمكنك قراءة هذه المحادثة. يتطلب تعديلها صلاحية الفريق.",
+  "inbox.readOnly":
+    "يمكنك قراءة هذه المحادثة فقط. يستطيع {owner} أو {admin} منحك صلاحية «{access}» من «{teams}».",
   "inbox.choose": "اختر محادثة",
   "inbox.unavailable": "هذه المحادثة غير متاحة لك.",
   "inbox.unknown":
