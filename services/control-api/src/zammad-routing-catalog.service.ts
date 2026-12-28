@@ -73,6 +73,7 @@ type CacheEntry = { expiresAt: number; value: ZammadRoutingCatalog };
 export class ZammadRoutingCatalogService {
   private readonly cache = new Map<string, CacheEntry>();
   private readonly pending = new Map<string, Promise<ZammadRoutingCatalog>>();
+  private readonly generations = new Map<string, number>();
   private readonly ttlMs = boundedTtl(process.env.ZAMMAD_ROUTING_CATALOG_TTL_MS);
 
   constructor(
@@ -83,14 +84,26 @@ export class ZammadRoutingCatalogService {
   async get(tenantId: string, refresh = false) {
     const instance = await this.instance(tenantId);
     const key = `${tenantId}:${instance.id}`;
-    const cached = this.cache.get(key);
-    if (!refresh && cached && cached.expiresAt > Date.now()) return cached.value;
-    const inFlight = this.pending.get(key);
-    if (inFlight) return inFlight;
-    const load = this.load(instance).then((catalog) => {
-      this.insert(key, catalog);
-      return catalog;
-    }).finally(() => this.pending.delete(key));
+    if (!refresh) {
+      const cached = this.cache.get(key);
+      if (cached && cached.expiresAt > Date.now()) return cached.value;
+      const inFlight = this.pending.get(key);
+      if (inFlight) return inFlight;
+    }
+    const generation = this.nextGeneration(key);
+    const load = this.load(instance)
+      .then((catalog) => {
+        if (this.generations.get(key) === generation) {
+          this.insert(key, catalog);
+        }
+        return catalog;
+      })
+      .finally(() => {
+        if (this.pending.get(key) === load) {
+          this.pending.delete(key);
+        }
+        this.pruneGenerations();
+      });
     this.pending.set(key, load);
     return load;
   }
@@ -225,6 +238,24 @@ export class ZammadRoutingCatalogService {
     };
   }
 
+  private nextGeneration(key: string) {
+    const generation = (this.generations.get(key) ?? 0) + 1;
+    this.generations.delete(key);
+    this.generations.set(key, generation);
+    this.pruneGenerations();
+    return generation;
+  }
+
+  private pruneGenerations() {
+    if (this.generations.size <= MAX_CACHE_ENTRIES) return;
+    for (const candidate of this.generations.keys()) {
+      if (this.generations.size <= MAX_CACHE_ENTRIES) break;
+      if (!this.pending.has(candidate) && !this.cache.has(candidate)) {
+        this.generations.delete(candidate);
+      }
+    }
+  }
+
   private insert(key: string, value: ZammadRoutingCatalog) {
     this.cache.delete(key);
     this.cache.set(key, { value, expiresAt: Date.parse(value.expiresAt) });
@@ -232,12 +263,16 @@ export class ZammadRoutingCatalogService {
       const oldest = this.cache.keys().next().value as string | undefined;
       if (!oldest) break;
       this.cache.delete(oldest);
+      if (!this.pending.has(oldest)) this.generations.delete(oldest);
     }
   }
 }
 
 class ReadOnlyZammadCatalogClient {
-  constructor(private readonly baseUrl: string, private readonly token: string) {}
+  private readonly baseOriginUrl: URL;
+  constructor(private readonly baseUrl: string, private readonly token: string) {
+    this.baseOriginUrl = new URL(baseUrl);
+  }
 
   async one(path: string) {
     const value = await this.request(path);
@@ -259,7 +294,7 @@ class ReadOnlyZammadCatalogClient {
 
   private async request(path: string): Promise<unknown> {
     const url = new URL(path, this.baseUrl);
-    if (url.origin !== new URL(this.baseUrl).origin || url.protocol !== new URL(this.baseUrl).protocol) {
+    if (url.origin !== this.baseOriginUrl.origin || url.protocol !== this.baseOriginUrl.protocol) {
       throw new Error("Invalid Zammad routing URL");
     }
     const response = await fetch(url, {
@@ -268,12 +303,19 @@ class ReadOnlyZammadCatalogClient {
       redirect: "error",
       signal: AbortSignal.timeout(8_000),
     });
-    if (!response.ok) throw new Error(`Zammad catalog request failed (${response.status})`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`Zammad catalog request failed (${response.status})`);
+    }
     if ((response.headers.get("content-type") ?? "").split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error("Zammad catalog response content type is invalid");
     }
     const declared = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) throw new Error("Zammad catalog response is too large");
+    if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error("Zammad catalog response is too large");
+    }
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await boundedBody(response)));
   }
 }
@@ -283,18 +325,22 @@ async function boundedBody(response: Response) {
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let completed = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        completed = true;
+        break;
+      }
       total += value.byteLength;
       if (total > MAX_RESPONSE_BYTES) {
-        await reader.cancel().catch(() => undefined);
         throw new Error("Zammad catalog response is too large");
       }
       chunks.push(value);
     }
   } finally {
+    if (!completed) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
   const result = new Uint8Array(total);

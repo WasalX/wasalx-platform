@@ -166,8 +166,23 @@ export class ZatcaClient {
         redirect: "manual",
         signal: AbortSignal.timeout(30_000),
       });
-      const text = await response.text();
-      if (text.length > MAX_ANSWER_BYTES) throw new Error("answer too large");
+      const mediaType = (response.headers.get("content-type") ?? "")
+        .split(";", 1)[0]
+        ?.trim()
+        .toLowerCase();
+      if (
+        response.status === 303 ||
+        (!response.ok && !mediaType.includes("json"))
+      ) {
+        await response.body?.cancel().catch(() => undefined);
+        return { status: response.status, body: {} };
+      }
+      const declared = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error("answer too large");
+      }
+      const text = await boundedAnswerText(response);
       let parsed: unknown = null;
       try {
         parsed = JSON.parse(text);
@@ -179,6 +194,38 @@ export class ZatcaClient {
       throw new ZatcaRefusal(0, [{ code: "UNREACHABLE", text: "" }]);
     }
   }
+}
+
+async function boundedAnswerText(response: Response): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let completed = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        completed = true;
+        break;
+      }
+      total += value.byteLength;
+      if (total > MAX_ANSWER_BYTES) {
+        throw new Error("answer too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    if (!completed) await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(bytes);
 }
 
 const signedIn = ({ secret, token }: ZatcaCredentials) => ({

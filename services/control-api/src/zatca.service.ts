@@ -52,6 +52,10 @@ type Claim = {
 export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
+  private readonly clients = new Map<
+    ZatcaEnvironment,
+    { apiUrl: string | undefined; client: ZatcaClient }
+  >();
 
   constructor(
     private readonly billing: BillingRepository,
@@ -94,7 +98,7 @@ export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
       });
     const connectionId = randomUUID();
     const privateKey = newSigningKey();
-    const client = new ZatcaClient(input.environment);
+    const client = this.client(input.environment);
     let certificate, expiresAt;
     try {
       const compliance = await client.complianceCertificate(
@@ -244,7 +248,7 @@ export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
       ]);
       attempt = { id, ...stamped };
     }
-    const answer = await new ZatcaClient(claim.environment).clear(
+    const answer = await this.client(claim.environment).clear(
       unit,
       attempt,
       issued.uuid,
@@ -262,6 +266,15 @@ export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
         error_code: firstCode(answer.messages),
       });
     return answer.state !== "RETRY";
+  }
+
+  private client(environment: ZatcaEnvironment) {
+    const apiUrl = process.env.ZATCA_API_URL;
+    const cached = this.clients.get(environment);
+    if (cached && cached.apiUrl === apiUrl) return cached.client;
+    const created = new ZatcaClient(environment);
+    this.clients.set(environment, { apiUrl, client: created });
+    return created;
   }
 }
 
