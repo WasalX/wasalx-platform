@@ -330,6 +330,6 @@ test("native membership fence combines unavailable state and instance binding in
   );
   assert.equal(fenceUpdates.length, 1, "fence transaction must emit a single UPDATE statement");
   assert.match(fenceUpdates[0].sql, /zammad_instance_id=COALESCE\(zammad_instance_id,\$3\)/u);
-  assert.equal(row.zammad_instance_id, instanceId);
+  assert.deepEqual(fenceUpdates[0].values, [tenantId, userId, instanceId]);
   assert.equal(row.sync_state, "READY");
 });

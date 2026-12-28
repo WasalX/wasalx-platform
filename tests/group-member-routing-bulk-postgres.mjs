@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { pollFor } from "./support/poll-for.mjs";
 import { synchronizeGroups } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
 import { BotFlowsService } from "../services/control-api/dist/bot-flows.service.js";
 import { RuleGovernanceService } from "../services/control-api/dist/rule-governance.service.js";
@@ -37,6 +38,7 @@ export async function verifyGroupMemberRoutingBulk(
   const connB = randomUUID();
   const previousAllowlist = process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
   process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = "*";
+  let primaryError = null;
 
   try {
     await admin.query(
@@ -624,25 +626,198 @@ export async function verifyGroupMemberRoutingBulk(
     );
     assert.match(bindingPlan, /group_bindings_tenant_rule_set_idx/u);
 
+    // 4. Deadlock regression: external IDs (1, 2, 3) mapped to reverse internal UUIDs (8, 7, 6)
+    //    while a concurrent transaction locks group 7 then group 8 in id order (activation order).
+    //    Without pre-locking touched groups in ORDER BY id, the upsert locks 8 then waits on 7 -> 40P01.
+    const connLock = randomUUID();
+    await admin.query(
+      `INSERT INTO connections (id, tenant_id, name, provider, engine, state, secret_reference)
+       VALUES ($1, $2, 'Lock Order Conn', 'WAHA', 'GOWS', 'WORKING', $3)`,
+      [connLock, tenantA, `secret://${tenantA}/connections/${connLock}/waha`],
+    );
+    const idPrefix = randomUUID().slice(0, 24);
+    const lockId6 = `${idPrefix}000000000006`;
+    const lockId7 = `${idPrefix}000000000007`;
+    const lockId8 = `${idPrefix}000000000008`;
+    const lockExt1 = "120363990000101@g.us";
+    const lockExt2 = "120363990000102@g.us";
+    const lockExt3 = "120363990000103@g.us";
+    await admin.query(
+      `INSERT INTO whatsapp_groups
+         (id, tenant_id, connection_id, external_group_id, display_name, participant_count, sync_state)
+       VALUES
+         ($1, $4, $5, $6, 'Initial 1', 1, 'ACTIVE'),
+         ($2, $4, $5, $7, 'Initial 2', 2, 'ACTIVE'),
+         ($3, $4, $5, $8, 'Initial 3', 3, 'ACTIVE')`,
+      [
+        lockId8,
+        lockId7,
+        lockId6,
+        tenantA,
+        connLock,
+        lockExt1,
+        lockExt2,
+        lockExt3,
+      ],
+    );
+
+    const appPid = (await app.query("SELECT pg_backend_pid() AS pid")).rows[0]
+      .pid;
+    const workerPid = (await worker.query("SELECT pg_backend_pid() AS pid"))
+      .rows[0].pid;
+    await app.query("BEGIN");
+    let syncPromise = null;
+    try {
+      await app.query("SELECT set_config('app.tenant_id', $1, true)", [
+        tenantA,
+      ]);
+      await app.query(
+        `SELECT id FROM whatsapp_groups
+          WHERE tenant_id = $1 AND id = $2
+          FOR UPDATE`,
+        [tenantA, lockId7],
+      );
+      syncPromise = syncAsWorker(tenantA, connLock, [
+        { id: lockExt1, name: "Updated 1", participants: 11 },
+        { id: lockExt2, name: "Updated 2", participants: 12 },
+        { id: lockExt3, name: "Updated 3", participants: 13 },
+      ]);
+      await pollFor(
+        async () =>
+          (
+            await admin.query(
+              "SELECT $1::integer = ANY(pg_blocking_pids($2::integer)) AS blocked",
+              [appPid, workerPid],
+            )
+          ).rows[0].blocked === true,
+        "Group sync did not wait on group 7 lock held by activation-order transaction",
+        5_000,
+        10,
+      );
+      await app.query(
+        `SELECT id FROM whatsapp_groups
+          WHERE tenant_id = $1 AND id = $2
+          FOR UPDATE`,
+        [tenantA, lockId8],
+      );
+      await app.query("COMMIT");
+    } catch (error) {
+      await app.query("ROLLBACK").catch(() => undefined);
+      if (syncPromise) await syncPromise.catch(() => undefined);
+      throw error;
+    }
+    await syncPromise;
+    const syncedLockGroups = (
+      await admin.query(
+        `SELECT external_group_id, display_name, participant_count
+           FROM whatsapp_groups
+          WHERE tenant_id = $1 AND connection_id = $2
+          ORDER BY external_group_id`,
+        [tenantA, connLock],
+      )
+    ).rows;
+    assert.deepEqual(syncedLockGroups, [
+      {
+        external_group_id: lockExt1,
+        display_name: "Updated 1",
+        participant_count: 11,
+      },
+      {
+        external_group_id: lockExt2,
+        display_name: "Updated 2",
+        participant_count: 12,
+      },
+      {
+        external_group_id: lockExt3,
+        display_name: "Updated 3",
+        participant_count: 13,
+      },
+    ]);
+
     return {
       duplicate_batch_sync: "passed",
       overlapping_tenant_sync: "passed",
       rule_pin_and_binding_batching: "passed",
       bot_flow_pin_batching: "passed",
       index_plan_shapes: "passed",
+      deadlock_lock_order: "passed",
     };
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
     if (previousAllowlist === undefined)
       delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
     else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previousAllowlist;
-    await admin
-      .query("DELETE FROM tenants WHERE id = ANY($1::uuid[])", [
-        [tenantA, tenantB],
-      ])
-      .catch(() => undefined);
-    await admin
-      .query("DELETE FROM users WHERE id = ANY($1::uuid[])", [[ownerA, ownerB]])
-      .catch(() => undefined);
-    await Promise.all([admin.end(), app.end(), worker.end()]);
+    try {
+      await admin.query("BEGIN");
+      await admin.query("SET LOCAL session_replication_role = 'replica'");
+      await admin.query(
+        "DELETE FROM audit_events WHERE tenant_id = ANY($1::uuid[])",
+        [[tenantA, tenantB]],
+      );
+      await admin.query(
+        "DELETE FROM group_binding_versions WHERE tenant_id = ANY($1::uuid[])",
+        [[tenantA, tenantB]],
+      );
+      await admin.query(
+        "DELETE FROM automation_action_revision_pins WHERE tenant_id = ANY($1::uuid[])",
+        [[tenantA, tenantB]],
+      );
+      await admin.query(
+        "DELETE FROM bot_action_revisions WHERE tenant_id = ANY($1::uuid[])",
+        [[tenantA, tenantB]],
+      );
+      await admin.query(
+        "DELETE FROM bot_action_definitions WHERE tenant_id = ANY($1::uuid[])",
+        [[tenantA, tenantB]],
+      );
+      await admin.query(
+        "DELETE FROM bot_flow_versions WHERE tenant_id = ANY($1::uuid[])",
+        [[tenantA, tenantB]],
+      );
+      await admin.query(
+        "DELETE FROM rule_sets WHERE tenant_id = ANY($1::uuid[])",
+        [[tenantA, tenantB]],
+      );
+      await admin.query("SET LOCAL session_replication_role = 'origin'");
+      const deletedTenants = await admin.query(
+        "DELETE FROM tenants WHERE id = ANY($1::uuid[])",
+        [[tenantA, tenantB]],
+      );
+      const deletedUsers = await admin.query(
+        "DELETE FROM users WHERE id = ANY($1::uuid[])",
+        [[ownerA, ownerB]],
+      );
+      await admin.query("COMMIT");
+      assert.equal(
+        deletedTenants.rowCount,
+        2,
+        "cleanup must delete both test tenants",
+      );
+      assert.equal(
+        deletedUsers.rowCount,
+        2,
+        "cleanup must delete both test users",
+      );
+      const leftoverGroups = Number(
+        (
+          await admin.query(
+            "SELECT count(*) FROM whatsapp_groups WHERE tenant_id = ANY($1::uuid[])",
+            [[tenantA, tenantB]],
+          )
+        ).rows[0].count,
+      );
+      assert.equal(leftoverGroups, 0, "cleanup must leave zero test groups");
+    } catch (cleanupError) {
+      await admin.query("ROLLBACK").catch(() => undefined);
+      if (!primaryError) throw cleanupError;
+      console.error(
+        "groupMemberRoutingBulk cleanup failed after primary error",
+        cleanupError,
+      );
+    } finally {
+      await Promise.all([admin.end(), app.end(), worker.end()]);
+    }
   }
 }

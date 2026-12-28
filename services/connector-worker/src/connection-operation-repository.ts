@@ -1341,6 +1341,20 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
   const captureGroupByExternalId = new Map(captureGroups.map(group => [group.external_group_id, group.id]));
   const incomingGroupIds = uniqueGroups.map(group => group.id);
   await client.query(
+    `SELECT id
+       FROM whatsapp_groups
+      WHERE tenant_id = $1
+        AND connection_id = $2
+        ${scopedGroupIds === undefined ? "" : "AND external_group_id=ANY($4::text[])"}
+        AND (
+          sync_state <> 'STALE'
+          OR external_group_id = ANY($3::text[])
+        )
+      ORDER BY id
+      FOR NO KEY UPDATE`,
+    [job.tenantId, job.connectionId, incomingGroupIds, ...(scopedGroupIds === undefined ? [] : [scopedGroupIds])],
+  );
+  await client.query(
     `WITH stale_targets AS (
        SELECT id
          FROM whatsapp_groups
@@ -1354,7 +1368,7 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
              WHERE incoming.external_group_id = whatsapp_groups.external_group_id
           )
         ORDER BY id
-        FOR UPDATE
+        FOR NO KEY UPDATE
      )
      UPDATE whatsapp_groups
         SET sync_state = 'STALE', updated_at = now()
@@ -1429,7 +1443,7 @@ export async function synchronizeGroups(client: PoolClient, job: ConnectionOpera
         const existing = uniqueParticipants.get(participant.id);
         uniqueParticipants.set(participant.id, {
           id: participant.id,
-          normalizedPhone: participant.normalizedPhone ?? null,
+          normalizedPhone: participant.normalizedPhone ?? existing?.normalizedPhone ?? null,
           displayName: participant.displayName ?? existing?.displayName ?? null,
         });
       }

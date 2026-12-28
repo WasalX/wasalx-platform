@@ -1223,6 +1223,8 @@ test("synchronizeGroups deduplicates duplicate groups and participants, sorts de
           { id: "12025550102@c.us", normalizedPhone: "+12025550102", displayName: "Beta" },
           { id: "12025550101@c.us", normalizedPhone: "+12025550101", displayName: "Alpha Original" },
           { id: "12025550101@c.us", normalizedPhone: "+12025550109", displayName: null },
+          { id: "12025550103@c.us", normalizedPhone: "+12025550103", displayName: "Gamma Original" },
+          { id: "12025550103@c.us", normalizedPhone: null, displayName: null },
         ],
       },
       {
@@ -1232,10 +1234,21 @@ test("synchronizeGroups deduplicates duplicate groups and participants, sorts de
       },
     ];
     await synchronizeGroups(client, job, groups);
-    const staleUpdate = statements.find((entry) => entry.sql.includes("SET sync_state = 'STALE'"));
+    const preLockIndex = statements.findIndex(
+      (entry) => entry.sql.includes("FROM whatsapp_groups") && entry.sql.includes("FOR NO KEY UPDATE") && !entry.sql.includes("UPDATE whatsapp_groups"),
+    );
+    const staleIndex = statements.findIndex((entry) => entry.sql.includes("SET sync_state = 'STALE'"));
+    assert.ok(preLockIndex >= 0, "must pre-lock all existing touched groups in id order");
+    assert.ok(staleIndex > preLockIndex, "pre-lock must run before the stale update");
+    const preLock = statements[preLockIndex];
+    assert.match(preLock.sql, /ORDER BY id\s+FOR NO KEY UPDATE/u);
+    assert.match(preLock.sql, /sync_state <> 'STALE'\s+OR external_group_id = ANY\(\$3::text\[\]\)/u);
+    assert.deepEqual(preLock.values[2], ["120363000000001@g.us", "120363000000002@g.us"]);
+
+    const staleUpdate = statements[staleIndex];
     assert.ok(staleUpdate);
     assert.match(staleUpdate.sql, /AND sync_state <> 'STALE'/u);
-    assert.match(staleUpdate.sql, /ORDER BY id\s+FOR UPDATE/u);
+    assert.match(staleUpdate.sql, /ORDER BY id\s+FOR NO KEY UPDATE/u);
     assert.match(staleUpdate.sql, /NOT EXISTS[\s\S]*unnest\(\$3::text\[\]\)/u);
     assert.deepEqual(staleUpdate.values[2], ["120363000000001@g.us", "120363000000002@g.us"]);
 
@@ -1247,9 +1260,9 @@ test("synchronizeGroups deduplicates duplicate groups and participants, sorts de
 
     const participantSyncs = statements.filter((entry) => entry.sql.includes("INSERT INTO group_workspace_participants"));
     assert.equal(participantSyncs.length, 1);
-    assert.deepEqual(participantSyncs[0].values[4], ["12025550101@c.us", "12025550102@c.us"]);
-    assert.deepEqual(participantSyncs[0].values[5], ["+12025550109", "+12025550102"]);
-    assert.deepEqual(participantSyncs[0].values[6], ["Alpha Original", "Beta"]);
+    assert.deepEqual(participantSyncs[0].values[4], ["12025550101@c.us", "12025550102@c.us", "12025550103@c.us"]);
+    assert.deepEqual(participantSyncs[0].values[5], ["+12025550109", "+12025550102", "+12025550103"]);
+    assert.deepEqual(participantSyncs[0].values[6], ["Alpha Original", "Beta", "Gamma Original"]);
 
     statements.length = 0;
     const bulkGroups = Array.from({ length: 2500 }, (_, index) => ({
