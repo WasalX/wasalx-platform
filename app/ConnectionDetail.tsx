@@ -1896,7 +1896,10 @@ export function ConnectionDetail({
                           {accountVisited ? <MetaCustomerPaymentPolicy key={`policy-${tenantId}-${actorId}-${id}`} tenantId={tenantId} actorId={actorId} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} /> : null}
                         </Fold>
                         <Fold id="groups" title={t("number.official.groups")}>
-                          {accountVisited ? <MetaOfficialGroups
+                          {/* Groups eligibility is part of the overview's account health. Keep its
+                              probe mounted while the account tab is hidden so failures can mark
+                              the tab and the folded section before an operator opens it. */}
+                          <MetaOfficialGroups
                             connectionId={id}
                             connectionState={state}
                             canConfigure={canConfigure}
@@ -1904,7 +1907,7 @@ export function ConnectionDetail({
                             refreshKey={metaCredentialRevision + (detail.disclosure_version ? 1 : 0)}
                             draftChanged={(dirty) => setDraftDirty("group", dirty)}
                             committed={() => setDraftDirty("group", false)}
-                          /> : null}
+                          />
                         </Fold>
                         {canConfigure ? <Fold id="phone-app" title={t("number.official.phoneApp")}>
                           {accountVisited && canConfigure && !sessionExpired ? <MetaCoexistence connectionId={id} mutationHeaders={mutationHeaders} /> : null}
