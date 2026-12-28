@@ -1,12 +1,25 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
-import { NotFoundException, ServiceUnavailableException, UnauthorizedException } from "../services/control-api/node_modules/@nestjs/common/index.js";
-import { SecretCache, buildSecretCacheKey } from "../services/control-api/dist/secret-cache.js";
-import { WebhookSecretResolutionError, WebhookSecretService } from "../services/control-api/dist/webhook-secret.service.js";
+import {
+  NotFoundException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from "../services/control-api/node_modules/@nestjs/common/index.js";
+import {
+  SecretCache,
+  buildSecretCacheKey,
+} from "../services/control-api/dist/secret-cache.js";
+import {
+  WebhookSecretResolutionError,
+  WebhookSecretService,
+} from "../services/control-api/dist/webhook-secret.service.js";
 import { ZammadServiceSecretService } from "../services/control-api/dist/zammad-service-secret.service.js";
 import { WebhookIngressController } from "../services/control-api/dist/webhook-ingress.controller.js";
-import { sha256Hex, verifyProviderHmac } from "../services/control-api/dist/webhook-security.js";
+import {
+  sha256Hex,
+  verifyProviderHmac,
+} from "../services/control-api/dist/webhook-security.js";
 
 const TENANT_A = "10000000-0000-4000-8000-000000000001";
 const TENANT_B = "20000000-0000-4000-8000-000000000002";
@@ -60,7 +73,12 @@ function deferred() {
 test("SecretCache coalesces 1,000 sequential and 100 concurrent lookups into 1 store read", async () => {
   const now = 1_000_000;
   const cache = new SecretCache({ now: () => now });
-  const key = { ownerKind: "waha-webhook", tenantId: TENANT_A, scopeId: CONNECTION_A, reference: `secret://${TENANT_A}/connections/${CONNECTION_A}/webhook` };
+  const key = {
+    ownerKind: "waha-webhook",
+    tenantId: TENANT_A,
+    scopeId: CONNECTION_A,
+    reference: `secret://${TENANT_A}/connections/${CONNECTION_A}/webhook`,
+  };
 
   let sequentialReads = 0;
   for (let i = 0; i < 1_000; i++) {
@@ -85,13 +103,20 @@ test("SecretCache coalesces 1,000 sequential and 100 concurrent lookups into 1 s
   gate.resolve("secret-value-concurrent");
   const values = await Promise.all(promises);
   assert.equal(concurrentReads, 1);
-  assert.equal(values.every((value) => value === "secret-value-concurrent"), true);
+  assert.equal(
+    values.every((value) => value === "secret-value-concurrent"),
+    true,
+  );
 });
 
 test("SecretCache enforces strict 30s TTL expiry, never caches errors, and fails closed when store is down", async () => {
   let now = 10_000;
   const cache = new SecretCache({ ttlMs: 30_000, now: () => now });
-  const key = { ownerKind: "exact", tenantId: "", reference: "secret://meta/app-1" };
+  const key = {
+    ownerKind: "exact",
+    tenantId: "",
+    reference: "secret://meta/app-1",
+  };
 
   let reads = 0;
   let storeAvailable = false;
@@ -136,15 +161,27 @@ test("SecretCache isolates keys by ownerKind/tenantId/reference and returns clon
   const now = 5_000;
   const cache = new SecretCache({ now: () => now });
   const sharedRef = "secret://shared/ref";
-  const keyA = { ownerKind: "waha-webhook", tenantId: TENANT_A, reference: sharedRef };
-  const keyB = { ownerKind: "waha-webhook", tenantId: TENANT_B, reference: sharedRef };
+  const keyA = {
+    ownerKind: "waha-webhook",
+    tenantId: TENANT_A,
+    reference: sharedRef,
+  };
+  const keyB = {
+    ownerKind: "waha-webhook",
+    tenantId: TENANT_B,
+    reference: sharedRef,
+  };
   const keyExact = { ownerKind: "exact", tenantId: "", reference: sharedRef };
 
   assert.notEqual(buildSecretCacheKey(keyA), buildSecretCacheKey(keyB));
   assert.notEqual(buildSecretCacheKey(keyA), buildSecretCacheKey(keyExact));
 
-  const bufA = await cache.getOrLoad(keyA, async () => Buffer.from("tenant-a-secret", "utf8"));
-  const bufB = await cache.getOrLoad(keyB, async () => Buffer.from("tenant-b-secret", "utf8"));
+  const bufA = await cache.getOrLoad(keyA, async () =>
+    Buffer.from("tenant-a-secret", "utf8"),
+  );
+  const bufB = await cache.getOrLoad(keyB, async () =>
+    Buffer.from("tenant-b-secret", "utf8"),
+  );
   assert.equal(bufA.toString("utf8"), "tenant-a-secret");
   assert.equal(bufB.toString("utf8"), "tenant-b-secret");
 
@@ -158,8 +195,16 @@ test("SecretCache isolates keys by ownerKind/tenantId/reference and returns clon
 
 test("SecretCache evicts least-recently-used entry deterministically at entry 1,001", async () => {
   const now = 1_000;
-  const cache = new SecretCache({ maxEntries: 1_000, ttlMs: 30_000, now: () => now });
-  const keyFor = (i) => ({ ownerKind: "exact", tenantId: "", reference: `secret://item/${i}` });
+  const cache = new SecretCache({
+    maxEntries: 1_000,
+    ttlMs: 30_000,
+    now: () => now,
+  });
+  const keyFor = (i) => ({
+    ownerKind: "exact",
+    tenantId: "",
+    reference: `secret://item/${i}`,
+  });
 
   const loads = new Map();
   const load = async (i) => {
@@ -168,7 +213,10 @@ test("SecretCache evicts least-recently-used entry deterministically at entry 1,
   };
 
   for (let i = 1; i <= 1_000; i++) {
-    assert.equal(await cache.getOrLoad(keyFor(i), () => load(i)), `secret-${i}`);
+    assert.equal(
+      await cache.getOrLoad(keyFor(i), () => load(i)),
+      `secret-${i}`,
+    );
   }
   assert.equal(cache.size, 1_000);
 
@@ -177,7 +225,10 @@ test("SecretCache evicts least-recently-used entry deterministically at entry 1,
   assert.equal(loads.get(1), 1);
 
   // Entry 1,001 evicts entry 2 (LRU), keeping entry 1 warm.
-  assert.equal(await cache.getOrLoad(keyFor(1_001), () => load(1_001)), "secret-1001");
+  assert.equal(
+    await cache.getOrLoad(keyFor(1_001), () => load(1_001)),
+    "secret-1001",
+  );
   assert.equal(cache.size, 1_000);
 
   assert.equal(await cache.getOrLoad(keyFor(1), () => load(1)), "secret-1");
@@ -189,8 +240,16 @@ test("SecretCache evicts least-recently-used entry deterministically at entry 1,
 
 test("SecretCache rate-limits forced refresh to 1 per 5s per key and coalesces concurrent refreshes", async () => {
   let now = 50_000;
-  const cache = new SecretCache({ ttlMs: 30_000, refreshCooldownMs: 5_000, now: () => now });
-  const key = { ownerKind: "exact", tenantId: "", reference: "secret://meta/rotatable" };
+  const cache = new SecretCache({
+    ttlMs: 30_000,
+    refreshCooldownMs: 5_000,
+    now: () => now,
+  });
+  const key = {
+    ownerKind: "exact",
+    tenantId: "",
+    reference: "secret://meta/rotatable",
+  };
 
   let version = 1;
   let reads = 0;
@@ -215,7 +274,10 @@ test("SecretCache rate-limits forced refresh to 1 per 5s per key and coalesces c
   gate.resolve("key-v2");
   const refreshResults = await Promise.all(concurrentRefreshes);
   assert.equal(reads - refreshReadsStart, 1);
-  assert.equal(refreshResults.every((r) => r.refreshed && r.value === "key-v2"), true);
+  assert.equal(
+    refreshResults.every((r) => r.refreshed && r.value === "key-v2"),
+    true,
+  );
 
   // 1,000 subsequent mismatch refreshes within 5,000 ms trigger 0 store reads.
   now += 4_999;
@@ -228,7 +290,10 @@ test("SecretCache rate-limits forced refresh to 1 per 5s per key and coalesces c
   // At exact 5,000 ms boundary, cooldown expires and 1 new refresh is allowed.
   now += 1;
   version = 3;
-  assert.deepEqual(await cache.refresh(key, load), { refreshed: true, value: "key-v3" });
+  assert.deepEqual(await cache.refresh(key, load), {
+    refreshed: true,
+    value: "key-v3",
+  });
   assert.equal(reads, 3);
 });
 
@@ -243,25 +308,53 @@ test("WebhookSecretService checks ownership BEFORE cache read, caches only verif
     if (sidecarDown) throw new Error("sidecar offline");
     const { reference } = JSON.parse(String(init?.body ?? "{}"));
     if (reference.includes("/zatca/")) {
-      return new Response(JSON.stringify({ privateKey: "pk-test-value-1234", secret: "zatca-secret-1234", token: "zatca-token-123456" }), {
-        headers: { "content-type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          privateKey: "pk-test-value-1234",
+          secret: "zatca-secret-1234",
+          token: "zatca-token-123456",
+        }),
+        {
+          headers: { "content-type": "application/json" },
+        },
+      );
     }
-    return new Response(JSON.stringify({ hmacKey: activeSecret, accessToken: "routing-access-token" }), {
-      headers: { "content-type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({
+        hmacKey: activeSecret,
+        accessToken: "routing-access-token",
+      }),
+      {
+        headers: { "content-type": "application/json" },
+      },
+    );
   };
 
   const service = new WebhookSecretService();
-  service.configureVerificationCache({ ttlMs: 30_000, refreshCooldownMs: 5_000, now: () => now });
+  service.configureVerificationCache({
+    ttlMs: 30_000,
+    refreshCooldownMs: 5_000,
+    now: () => now,
+  });
   t.after(() => service.onModuleDestroy());
 
   const wahaRefA = `secret://${TENANT_A}/connections/${CONNECTION_A}/webhook`;
-  const ownerA = { kind: "waha-webhook", tenantId: TENANT_A, connectionId: CONNECTION_A };
-  const wrongTenantOwner = { kind: "waha-webhook", tenantId: TENANT_B, connectionId: CONNECTION_A };
+  const ownerA = {
+    kind: "waha-webhook",
+    tenantId: TENANT_A,
+    connectionId: CONNECTION_A,
+  };
+  const wrongTenantOwner = {
+    kind: "waha-webhook",
+    tenantId: TENANT_B,
+    connectionId: CONNECTION_A,
+  };
 
   // Warm cache for Tenant A.
-  assert.deepEqual(await service.resolveVerificationHmac(wahaRefA, ownerA), { value: activeSecret, fromCache: false });
+  assert.deepEqual(await service.resolveVerificationHmac(wahaRefA, ownerA), {
+    value: activeSecret,
+    fromCache: false,
+  });
   assert.equal(fetches, 1);
 
   // 1,000 sequential verification reads hit cache (0 additional fetches).
@@ -284,7 +377,11 @@ test("WebhookSecretService checks ownership BEFORE cache read, caches only verif
   // Disallowed owner kind (routing) MUST reject BEFORE cache read with 0 fetches.
   const routingRef = `secret://tenants/${TENANT_A}/routing/notion`;
   await assert.rejects(
-    () => service.resolveVerificationHmac(routingRef, /** @type {any} */ ({ kind: "routing", tenantId: TENANT_A })),
+    () =>
+      service.resolveVerificationHmac(
+        routingRef,
+        /** @type {any} */ ({ kind: "routing", tenantId: TENANT_A }),
+      ),
     (err) => err instanceof WebhookSecretResolutionError && !err.retryable,
   );
   assert.equal(fetches, 1);
@@ -293,8 +390,14 @@ test("WebhookSecretService checks ownership BEFORE cache read, caches only verif
   assert.equal(await service.resolveHmac(wahaRefA, ownerA), activeSecret);
   assert.equal(await service.resolveHmac(wahaRefA, ownerA), activeSecret);
   assert.equal(fetches, 3);
-  await service.resolveRoutingCredential(routingRef, { kind: "routing", tenantId: TENANT_A });
-  await service.resolveRoutingCredential(routingRef, { kind: "routing", tenantId: TENANT_A });
+  await service.resolveRoutingCredential(routingRef, {
+    kind: "routing",
+    tenantId: TENANT_A,
+  });
+  await service.resolveRoutingCredential(routingRef, {
+    kind: "routing",
+    tenantId: TENANT_A,
+  });
   assert.equal(fetches, 5);
   await service.routingRouteToken(routingRef, TENANT_A, "notion");
   await service.routingRouteToken(routingRef, TENANT_A, "notion");
@@ -327,24 +430,44 @@ test("ZammadServiceSecretService caches only JWT signing key with pre-cache owne
     if (sidecarDown) throw new Error("sidecar down");
     const { reference } = JSON.parse(String(init?.body ?? "{}"));
     if (reference.endsWith("/privacy")) {
-      return new Response(JSON.stringify({ token: privacyToken }), { headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ token: privacyToken }), {
+        headers: { "content-type": "application/json" },
+      });
     }
-    return new Response(JSON.stringify({ jwt_secret: jwtSecret, token: apiToken, instance_id: INSTANCE_A }), {
-      headers: { "content-type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({
+        jwt_secret: jwtSecret,
+        token: apiToken,
+        instance_id: INSTANCE_A,
+      }),
+      {
+        headers: { "content-type": "application/json" },
+      },
+    );
   };
 
   const service = new ZammadServiceSecretService();
-  service.configureSigningSecretCache({ ttlMs: 30_000, refreshCooldownMs: 5_000, now: () => now });
+  service.configureSigningSecretCache({
+    ttlMs: 30_000,
+    refreshCooldownMs: 5_000,
+    now: () => now,
+  });
   t.after(() => service.onModuleDestroy());
 
   const refA = `secret://tenants/${TENANT_A}/zammad/service`;
   const ownerA = { tenantId: TENANT_A, instanceId: INSTANCE_A };
 
   // 100 concurrent calls coalesce to 1 sidecar fetch.
-  const concurrent = await Promise.all(Array.from({ length: 100 }, () => service.resolveSigningSecret(refA, ownerA)));
+  const concurrent = await Promise.all(
+    Array.from({ length: 100 }, () =>
+      service.resolveSigningSecret(refA, ownerA),
+    ),
+  );
   assert.equal(fetches, 1);
-  assert.equal(concurrent.every((value) => value === jwtSecret), true);
+  assert.equal(
+    concurrent.every((value) => value === jwtSecret),
+    true,
+  );
 
   // 1,000 sequential calls stay at 1 fetch.
   for (let i = 0; i < 1_000; i++) {
@@ -353,35 +476,69 @@ test("ZammadServiceSecretService caches only JWT signing key with pre-cache owne
   assert.equal(fetches, 1);
 
   // CRITICAL: Wrong tenant or invalid instanceId with warm cache rejects with 0 fetches.
-  await assert.rejects(() => service.resolveSigningSecret(refA, { tenantId: TENANT_B, instanceId: INSTANCE_A }));
-  await assert.rejects(() => service.refreshSigningSecret(refA, { tenantId: TENANT_B, instanceId: INSTANCE_A }));
-  await assert.rejects(() => service.resolveSigningSecret(refA, { tenantId: TENANT_A, instanceId: "not-a-uuid" }));
+  await assert.rejects(() =>
+    service.resolveSigningSecret(refA, {
+      tenantId: TENANT_B,
+      instanceId: INSTANCE_A,
+    }),
+  );
+  await assert.rejects(() =>
+    service.refreshSigningSecret(refA, {
+      tenantId: TENANT_B,
+      instanceId: INSTANCE_A,
+    }),
+  );
+  await assert.rejects(() =>
+    service.resolveSigningSecret(refA, {
+      tenantId: TENANT_A,
+      instanceId: "not-a-uuid",
+    }),
+  );
   assert.equal(fetches, 1);
 
   // API token, resolveCredentials, and privacy token remain strictly UNCACHED.
   assert.equal(await service.resolveApiToken(refA, ownerA), apiToken);
   assert.equal(await service.resolveApiToken(refA, ownerA), apiToken);
   assert.equal(fetches, 3);
-  assert.deepEqual(await service.resolveCredentials(refA, ownerA), { jwtSecret, apiToken });
+  assert.deepEqual(await service.resolveCredentials(refA, ownerA), {
+    jwtSecret,
+    apiToken,
+  });
   assert.equal(fetches, 4);
   const privacyRefA = `secret://tenants/${TENANT_A}/zammad/privacy`;
-  assert.equal(await service.resolvePrivacyToken(privacyRefA, ownerA), privacyToken);
-  assert.equal(await service.resolvePrivacyToken(privacyRefA, ownerA), privacyToken);
+  assert.equal(
+    await service.resolvePrivacyToken(privacyRefA, ownerA),
+    privacyToken,
+  );
+  assert.equal(
+    await service.resolvePrivacyToken(privacyRefA, ownerA),
+    privacyToken,
+  );
   assert.equal(fetches, 6);
 
   // Rate-limited refresh picks up rotated signing key and caps bad-signature floods to 1 per 5s.
   jwtSecret = "zammad-jwt-signing-secret-v2-000000000000000000000002";
-  assert.deepEqual(await service.refreshSigningSecret(refA, ownerA), { refreshed: true, value: jwtSecret });
+  assert.deepEqual(await service.refreshSigningSecret(refA, ownerA), {
+    refreshed: true,
+    value: jwtSecret,
+  });
   assert.equal(fetches, 7);
   assert.equal(await service.resolveSigningSecret(refA, ownerA), jwtSecret);
   assert.equal(fetches, 7);
   for (let i = 0; i < 1_000; i++) {
-    assert.deepEqual(await service.refreshSigningSecret(refA, ownerA), { refreshed: false });
+    assert.deepEqual(await service.refreshSigningSecret(refA, ownerA), {
+      refreshed: false,
+    });
   }
   assert.equal(fetches, 7);
 
   // Wrong instanceId in sidecar payload still rejects on miss (never leaks instance A's key to instance B).
-  await assert.rejects(() => service.resolveSigningSecret(refA, { tenantId: TENANT_A, instanceId: INSTANCE_B }));
+  await assert.rejects(() =>
+    service.resolveSigningSecret(refA, {
+      tenantId: TENANT_A,
+      instanceId: INSTANCE_B,
+    }),
+  );
   assert.equal(fetches, 8);
 
   // TTL expiry at 30s with sidecar down MUST reject (fail closed).
@@ -407,7 +564,11 @@ test("WebhookIngressController WAHA handles key rotation on first mismatch, caps
   };
 
   const secretService = new WebhookSecretService();
-  secretService.configureVerificationCache({ ttlMs: 30_000, refreshCooldownMs: 5_000, now: () => now });
+  secretService.configureVerificationCache({
+    ttlMs: 30_000,
+    refreshCooldownMs: 5_000,
+    now: () => now,
+  });
   t.after(() => secretService.onModuleDestroy());
 
   const route = {
@@ -423,7 +584,9 @@ test("WebhookIngressController WAHA handles key rotation on first mismatch, caps
     },
     acceptWebhookEvent: async () => ({ id: "evt-1", duplicate: false }),
   };
-  const controller = new WebhookIngressController(database, secretService, { wakeInbound: async () => {} });
+  const controller = new WebhookIngressController(database, secretService, {
+    wakeInbound: async () => {},
+  });
 
   const makeWahaRequest = (signingSecret, id) => {
     const body = {
@@ -436,7 +599,9 @@ test("WebhookIngressController WAHA handles key rotation on first mismatch, caps
       payload: { id: `m-${id}` },
     };
     const raw = Buffer.from(JSON.stringify(body), "utf8");
-    const signature = createHmac("sha512", signingSecret).update(raw).digest("hex");
+    const signature = createHmac("sha512", signingSecret)
+      .update(raw)
+      .digest("hex");
     return {
       body,
       request: {
@@ -452,19 +617,30 @@ test("WebhookIngressController WAHA handles key rotation on first mismatch, caps
 
   // Warm cache with key-v1 (1 fetch).
   const first = makeWahaRequest(activeSecret, "evt-warm");
-  assert.equal((await controller.waha("a".repeat(48), first.request, first.body)).accepted, true);
+  assert.equal(
+    (await controller.waha("a".repeat(48), first.request, first.body)).accepted,
+    true,
+  );
   assert.equal(fetches, 1);
 
   // Subsequent valid request uses cache (0 extra fetches), still checks DB route.
   const cachedReq = makeWahaRequest(activeSecret, "evt-cached");
-  assert.equal((await controller.waha("a".repeat(48), cachedReq.request, cachedReq.body)).accepted, true);
+  assert.equal(
+    (await controller.waha("a".repeat(48), cachedReq.request, cachedReq.body))
+      .accepted,
+    true,
+  );
   assert.equal(fetches, 1);
   assert.equal(routeLookups, 2);
 
   // Rotate key to v2: first mismatch triggers 1 fresh lookup and succeeds immediately!
   activeSecret = "waha-webhook-key-v2-000000000002";
   const rotatedReq = makeWahaRequest(activeSecret, "evt-rotated");
-  assert.equal((await controller.waha("a".repeat(48), rotatedReq.request, rotatedReq.body)).accepted, true);
+  assert.equal(
+    (await controller.waha("a".repeat(48), rotatedReq.request, rotatedReq.body))
+      .accepted,
+    true,
+  );
   assert.equal(fetches, 2);
 
   // After 5s cooldown elapses, flood 1,000 invalid signatures -> at most 1 extra fetch!
@@ -472,14 +648,21 @@ test("WebhookIngressController WAHA handles key rotation on first mismatch, caps
   const fetchesBeforeFlood = fetches;
   const badReq = makeWahaRequest("attacker-wrong-secret-0000000000", "evt-bad");
   for (let i = 0; i < 1_000; i++) {
-    await assert.rejects(() => controller.waha("a".repeat(48), badReq.request, badReq.body), UnauthorizedException);
+    await assert.rejects(
+      () => controller.waha("a".repeat(48), badReq.request, badReq.body),
+      UnauthorizedException,
+    );
   }
   assert.equal(fetches - fetchesBeforeFlood, 1);
 
   // DB route revocation takes effect immediately even with warm cache.
   routeRevoked = true;
   const afterRevoke = makeWahaRequest(activeSecret, "evt-revoked");
-  await assert.rejects(() => controller.waha("a".repeat(48), afterRevoke.request, afterRevoke.body), NotFoundException);
+  await assert.rejects(
+    () =>
+      controller.waha("a".repeat(48), afterRevoke.request, afterRevoke.body),
+    NotFoundException,
+  );
   assert.equal(fetches - fetchesBeforeFlood, 1);
 });
 
@@ -501,19 +684,27 @@ test("WebhookIngressController Meta handles key rotation on first mismatch and c
   };
 
   const secretService = new WebhookSecretService();
-  secretService.configureVerificationCache({ ttlMs: 30_000, refreshCooldownMs: 5_000, now: () => now });
+  secretService.configureVerificationCache({
+    ttlMs: 30_000,
+    refreshCooldownMs: 5_000,
+    now: () => now,
+  });
   t.after(() => secretService.onModuleDestroy());
 
   const database = {
     resolveMetaWebhookRoute: async () => null,
     resolveMetaIdentityWebhookRoute: async () => null,
   };
-  const controller = new WebhookIngressController(database, secretService, { wakeInbound: async () => {} });
+  const controller = new WebhookIngressController(database, secretService, {
+    wakeInbound: async () => {},
+  });
 
   const makeMetaRequest = (signingSecret) => {
     const body = {
       object: "whatsapp_business_account",
-      entry: [{ id: "30001", changes: [{ field: "unknown_field", value: {} }] }],
+      entry: [
+        { id: "30001", changes: [{ field: "unknown_field", value: {} }] },
+      ],
     };
     const raw = Buffer.from(JSON.stringify(body), "utf8");
     const sig = createHmac("sha256", signingSecret).update(raw).digest("hex");
@@ -533,7 +724,14 @@ test("WebhookIngressController Meta handles key rotation on first mismatch and c
 
   // Malformed/empty signature header MUST NOT trigger a refresh or burn the 5s cooldown.
   await assert.rejects(
-    () => controller.meta({ rawBody: warm.request.rawBody, headers: { "x-hub-signature-256": "not-valid-hex" } }, warm.body),
+    () =>
+      controller.meta(
+        {
+          rawBody: warm.request.rawBody,
+          headers: { "x-hub-signature-256": "not-valid-hex" },
+        },
+        warm.body,
+      ),
     UnauthorizedException,
   );
   assert.equal(fetches, 1);
@@ -541,7 +739,10 @@ test("WebhookIngressController Meta handles key rotation on first mismatch and c
   // Key rotates to v2 -> 1 fresh fetch and succeeds!
   activeSecret = "meta-app-secret-v2-0000000000002";
   const rotated = makeMetaRequest(activeSecret);
-  assert.equal((await controller.meta(rotated.request, rotated.body)).accepted, true);
+  assert.equal(
+    (await controller.meta(rotated.request, rotated.body)).accepted,
+    true,
+  );
   assert.equal(fetches, 2);
 
   // Advance past 5s cooldown, then flood 1,000 bad signatures -> at most 1 extra fetch!
@@ -549,7 +750,10 @@ test("WebhookIngressController Meta handles key rotation on first mismatch and c
   const fetchesBeforeFlood = fetches;
   const bad = makeMetaRequest("wrong-meta-secret-00000000000000");
   for (let i = 0; i < 1_000; i++) {
-    await assert.rejects(() => controller.meta(bad.request, bad.body), UnauthorizedException);
+    await assert.rejects(
+      () => controller.meta(bad.request, bad.body),
+      UnauthorizedException,
+    );
   }
   assert.equal(fetches - fetchesBeforeFlood, 1);
 
@@ -559,7 +763,10 @@ test("WebhookIngressController Meta handles key rotation on first mismatch and c
     throw new Error("sidecar unreachable");
   };
   const afterExpiry = makeMetaRequest(activeSecret);
-  await assert.rejects(() => controller.meta(afterExpiry.request, afterExpiry.body), ServiceUnavailableException);
+  await assert.rejects(
+    () => controller.meta(afterExpiry.request, afterExpiry.body),
+    ServiceUnavailableException,
+  );
 });
 
 test("Zero-copy node:crypto verifyProviderHmac and sha256Hex match WebCrypto for 2 KB and 3 MB payloads", async () => {
@@ -572,7 +779,10 @@ test("Zero-copy node:crypto verifyProviderHmac and sha256Hex match WebCrypto for
       false,
       ["sign"],
     );
-    return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+    return Array.from(
+      new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes)),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
   };
 
   for (const size of [2_048, 3_000_000]) {
@@ -590,13 +800,42 @@ test("Zero-copy node:crypto verifyProviderHmac and sha256Hex match WebCrypto for
     for (const algorithm of ["sha256", "sha512"]) {
       const validHex = await webCryptoSign(algorithm, payload);
       // Valid: lowercase, uppercase, and prefixed.
-      assert.deepEqual(await verifyProviderHmac({ rawBody: payload, secret, provided: validHex, algorithm }), { valid: true });
-      assert.deepEqual(await verifyProviderHmac({ rawBody: payload, secret, provided: validHex.toUpperCase(), algorithm }), { valid: true });
-      assert.deepEqual(await verifyProviderHmac({ rawBody: payload, secret, provided: `${algorithm}=${validHex}`, algorithm }), { valid: true });
+      assert.deepEqual(
+        await verifyProviderHmac({
+          rawBody: payload,
+          secret,
+          provided: validHex,
+          algorithm,
+        }),
+        { valid: true },
+      );
+      assert.deepEqual(
+        await verifyProviderHmac({
+          rawBody: payload,
+          secret,
+          provided: validHex.toUpperCase(),
+          algorithm,
+        }),
+        { valid: true },
+      );
+      assert.deepEqual(
+        await verifyProviderHmac({
+          rawBody: payload,
+          secret,
+          provided: `${algorithm}=${validHex}`,
+          algorithm,
+        }),
+        { valid: true },
+      );
 
       // Invalid: wrong key.
       assert.deepEqual(
-        await verifyProviderHmac({ rawBody: payload, secret: "different-secret-0000000000000000", provided: validHex, algorithm }),
+        await verifyProviderHmac({
+          rawBody: payload,
+          secret: "different-secret-0000000000000000",
+          provided: validHex,
+          algorithm,
+        }),
         { valid: false, reason: "signature" },
       );
 
@@ -604,7 +843,12 @@ test("Zero-copy node:crypto verifyProviderHmac and sha256Hex match WebCrypto for
       const tampered = Uint8Array.from(payload);
       tampered[Math.floor(size / 2)] ^= 0x01;
       assert.deepEqual(
-        await verifyProviderHmac({ rawBody: tampered, secret, provided: validHex, algorithm }),
+        await verifyProviderHmac({
+          rawBody: tampered,
+          secret,
+          provided: validHex,
+          algorithm,
+        }),
         { valid: false, reason: "signature" },
       );
 
@@ -617,12 +861,22 @@ test("Zero-copy node:crypto verifyProviderHmac and sha256Hex match WebCrypto for
         `${algorithm}=${validHex.slice(0, 10)}`,
       ]) {
         assert.deepEqual(
-          await verifyProviderHmac({ rawBody: payload, secret, provided: badSig, algorithm }),
+          await verifyProviderHmac({
+            rawBody: payload,
+            secret,
+            provided: badSig,
+            algorithm,
+          }),
           { valid: false, reason: "signature" },
         );
       }
       assert.deepEqual(
-        await verifyProviderHmac({ rawBody: payload, secret: "", provided: validHex, algorithm }),
+        await verifyProviderHmac({
+          rawBody: payload,
+          secret: "",
+          provided: validHex,
+          algorithm,
+        }),
         { valid: false, reason: "signature" },
       );
     }

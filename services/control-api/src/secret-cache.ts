@@ -34,7 +34,12 @@ interface CacheEntry<T> {
 }
 
 export function buildSecretCacheKey(key: SecretCacheKey): string {
-  return JSON.stringify([key.ownerKind, key.tenantId ?? "", key.scopeId ?? "", key.reference]);
+  return JSON.stringify([
+    key.ownerKind,
+    key.tenantId ?? "",
+    key.scopeId ?? "",
+    key.reference,
+  ]);
 }
 
 export class SecretCache<T> {
@@ -52,15 +57,22 @@ export class SecretCache<T> {
   constructor(options: SecretCacheOptions = {}) {
     const maxEntries = options.maxEntries ?? DEFAULT_SECRET_CACHE_MAX_ENTRIES;
     const ttlMs = options.ttlMs ?? DEFAULT_SECRET_CACHE_TTL_MS;
-    const refreshCooldownMs = options.refreshCooldownMs ?? DEFAULT_SECRET_CACHE_REFRESH_COOLDOWN_MS;
+    const refreshCooldownMs =
+      options.refreshCooldownMs ?? DEFAULT_SECRET_CACHE_REFRESH_COOLDOWN_MS;
     if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
-      throw new RangeError("SecretCache maxEntries must be a positive safe integer");
+      throw new RangeError(
+        "SecretCache maxEntries must be a positive safe integer",
+      );
     }
     if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
-      throw new RangeError("SecretCache ttlMs must be a positive finite number");
+      throw new RangeError(
+        "SecretCache ttlMs must be a positive finite number",
+      );
     }
     if (!Number.isFinite(refreshCooldownMs) || refreshCooldownMs < 0) {
-      throw new RangeError("SecretCache refreshCooldownMs must be a non-negative finite number");
+      throw new RangeError(
+        "SecretCache refreshCooldownMs must be a non-negative finite number",
+      );
     }
     this.maxEntries = maxEntries;
     this.ttlMs = ttlMs;
@@ -84,14 +96,18 @@ export class SecretCache<T> {
     return (await this.getOrLoadEntry(key, loader)).value;
   }
 
-  async getOrLoadEntry(key: SecretCacheKey, loader: () => Promise<T>): Promise<SecretCacheLookupResult<T>> {
+  async getOrLoadEntry(
+    key: SecretCacheKey,
+    loader: () => Promise<T>,
+  ): Promise<SecretCacheLookupResult<T>> {
     const cacheKey = buildSecretCacheKey(key);
     const currentTime = this.now();
     const cached = this.readFresh(cacheKey, currentTime);
     if (cached.hit) {
       return { value: cached.value, fromCache: true };
     }
-    const existing = this.inFlight.get(cacheKey) ?? this.inFlightRefresh.get(cacheKey);
+    const existing =
+      this.inFlight.get(cacheKey) ?? this.inFlightRefresh.get(cacheKey);
     if (existing) {
       return { value: cloneSecretValue(await existing), fromCache: false };
     }
@@ -111,11 +127,17 @@ export class SecretCache<T> {
     }
   }
 
-  async refresh(key: SecretCacheKey, loader: () => Promise<T>): Promise<SecretCacheRefreshResult<T>> {
+  async refresh(
+    key: SecretCacheKey,
+    loader: () => Promise<T>,
+  ): Promise<SecretCacheRefreshResult<T>> {
     const cacheKey = buildSecretCacheKey(key);
     const existingRefresh = this.inFlightRefresh.get(cacheKey);
     if (existingRefresh) {
-      return { refreshed: true, value: cloneSecretValue(await existingRefresh) };
+      return {
+        refreshed: true,
+        value: cloneSecretValue(await existingRefresh),
+      };
     }
     const currentTime = this.now();
     const lastRefresh = this.lastRefreshAt.get(cacheKey);
@@ -143,7 +165,10 @@ export class SecretCache<T> {
     }
   }
 
-  private readFresh(cacheKey: string, currentTime: number): { hit: true; value: T } | { hit: false } {
+  private readFresh(
+    cacheKey: string,
+    currentTime: number,
+  ): { hit: true; value: T } | { hit: false } {
     const entry = this.entries.get(cacheKey);
     if (!entry) return { hit: false };
     // Never serve expired entries, and fail closed if the clock steps backward.
@@ -156,7 +181,12 @@ export class SecretCache<T> {
     return { hit: true, value: cloneSecretValue(entry.value) };
   }
 
-  private store(cacheKey: string, value: T, startedAt: number, version: number): void {
+  private store(
+    cacheKey: string,
+    value: T,
+    startedAt: number,
+    version: number,
+  ): void {
     const expiresAt = startedAt + this.ttlMs;
     const completedAt = this.now();
     if (completedAt >= expiresAt || completedAt < startedAt) {
@@ -185,7 +215,10 @@ export class SecretCache<T> {
     this.lastRefreshAt.set(cacheKey, currentTime);
     if (this.lastRefreshAt.size <= this.maxCooldownEntries) return;
     for (const [key, timestamp] of this.lastRefreshAt) {
-      if (currentTime < timestamp || currentTime - timestamp >= this.refreshCooldownMs) {
+      if (
+        currentTime < timestamp ||
+        currentTime - timestamp >= this.refreshCooldownMs
+      ) {
         this.lastRefreshAt.delete(key);
       }
     }
@@ -200,6 +233,7 @@ export class SecretCache<T> {
 function cloneSecretValue<T>(value: T): T {
   if (value === null || typeof value !== "object") return value;
   if (Buffer.isBuffer(value)) return Buffer.from(value) as unknown as T;
-  if (value instanceof Uint8Array) return Uint8Array.from(value) as unknown as T;
+  if (value instanceof Uint8Array)
+    return Uint8Array.from(value) as unknown as T;
   return structuredClone(value);
 }
