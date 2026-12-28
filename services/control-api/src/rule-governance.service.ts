@@ -86,6 +86,8 @@ type ExpectedActive = {
 const MAXIMUM_RULES_PER_SET = 100;
 const MAXIMUM_EXAMPLES_PER_RULE = 50;
 const MAXIMUM_SAVED_EXAMPLE_BYTES = 50_000;
+const BINDING_VERSION_BATCH_SIZE = 1_000;
+const ACTION_PIN_BATCH_SIZE = 500;
 
 @Injectable()
 export class RuleGovernanceService {
@@ -848,10 +850,21 @@ async function activateSnapshot(
         [target.set.id, principal.tenantId, active.id],
       )
     : { rows:[] as Array<{id:string;revision:string|number}>,rowCount: 0 };
-  for(const binding of bindingUpdate.rows){
-    await client.query("SELECT app.record_group_binding_version($1,$2,$3,$4)",[
-      binding.id,Number(binding.revision),principal.userId,requestId,
-    ]);
+  const migratedBindings = [...bindingUpdate.rows].sort((left, right) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+  );
+  for (let offset = 0; offset < migratedBindings.length; offset += BINDING_VERSION_BATCH_SIZE) {
+    const batch = migratedBindings.slice(offset, offset + BINDING_VERSION_BATCH_SIZE);
+    await client.query(
+      `SELECT app.record_group_binding_version(updated.id, updated.revision, $3, $4)
+         FROM unnest($1::uuid[], $2::bigint[]) AS updated(id, revision)`,
+      [
+        batch.map((binding) => binding.id),
+        batch.map((binding) => Number(binding.revision)),
+        principal.userId,
+        requestId,
+      ],
+    );
   }
   const activated = (
     await client.query<{
@@ -1016,11 +1029,26 @@ async function validateGroupCommandActions(client:PoolClient,tenantId:string,rul
   const missingActionIds=actionIds.filter(actionId=>!pinned.some(action=>action.action_key===actionId));
   if(missingActionIds.length){
     const available=(await client.query<PinnedAction>(`SELECT id,action_key,active_revision_id,response_mapping,kind,endpoint_url,http_method,auth_scheme,secret_reference
-      FROM bot_action_definitions WHERE tenant_id=$1 AND action_key=ANY($2::text[]) AND state='ACTIVE' FOR SHARE`,[tenantId,missingActionIds])).rows;
-    for(const action of available)await client.query(`INSERT INTO automation_action_revision_pins
-      (tenant_id,rule_set_id,action_definition_id,action_revision_id)
-      VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[tenantId,ruleSetId,action.id,action.active_revision_id]);
-    pinned=(await readPinned()).rows;
+      FROM bot_action_definitions WHERE tenant_id=$1 AND action_key=ANY($2::text[]) AND state='ACTIVE' ORDER BY id FOR SHARE`,[tenantId,missingActionIds])).rows;
+    if(available.length){
+      const uniqueActions=[...new Map(available.map(action=>[action.id,action])).values()].sort((left,right)=>
+        left.id<right.id?-1:left.id>right.id?1:0,
+      );
+      for(let offset=0;offset<uniqueActions.length;offset+=ACTION_PIN_BATCH_SIZE){
+        const batch=uniqueActions.slice(offset,offset+ACTION_PIN_BATCH_SIZE);
+        await client.query(`INSERT INTO automation_action_revision_pins
+          (tenant_id,rule_set_id,action_definition_id,action_revision_id)
+          SELECT $1,$2,pin.action_definition_id,pin.action_revision_id
+            FROM unnest($3::uuid[],$4::uuid[]) AS pin(action_definition_id,action_revision_id)
+          ON CONFLICT DO NOTHING`,[
+          tenantId,
+          ruleSetId,
+          batch.map(action=>action.id),
+          batch.map(action=>action.active_revision_id),
+        ]);
+      }
+      pinned=(await readPinned()).rows;
+    }
   }
   for(const {rule,command} of commands){
     const actionId=String(command.actionId??"");

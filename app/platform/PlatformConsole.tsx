@@ -399,16 +399,16 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   className={styles.tableScroll}
                   aria-label={t("platform.tenants.tableLabel")}
                 >
-                  <table>
+                  <table className={`stacked-table ${styles.tenantsTable}`} data-has-numbers={showsNumbers || undefined}>
                     <thead><tr><th scope="col">{t("platform.tenants.columns.workspace")}</th>{showsNumbers ? <th scope="col">{t("operator.columns.plan")}</th> : null}<th scope="col">{t("operator.columns.status")}</th>{showsNumbers ? <th scope="col">{t("operator.columns.connectedNumbers")}</th> : null}<th scope="col" className={styles.wideOnly}>{t("platform.tenants.columns.progress")}</th><th scope="col" className={styles.wideOnly}>{t("platform.tenants.columns.updated")}</th></tr></thead>
                     <tbody>{visibleTenants.map((tenant) => (
                       <tr key={tenant.tenant_id} className={styles.opens}>
-                        <td><button type="button" dir="auto" disabled={loadingTenants} onClick={() => { setOpenedTenant(tenant); window.location.hash = `tenants/${tenant.tenant_id}`; }}>{tenant.name}</button></td>
-                        {showsNumbers ? <td>{tenant.plan ? <bdi>{planName(tenant.plan, locale)}</bdi> : null}</td> : null}
-                        <td><WorkspaceStatus tenant={tenant} /></td>
-                        {showsNumbers ? <td className={styles.numbers}>{tenant.number_count === undefined ? null : t(`library.count.numbers.${pluralCategory(locale, tenant.number_count)}`, { count: formatNumber(tenant.number_count, locale) })}</td> : null}
-                        <td className={styles.wideOnly}>{Number(tenant.progress_percent ?? 100) < 100 || tenant.safe_error ? <Progress tenant={tenant} /> : null}</td>
-                        <td className={styles.wideOnly}><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
+                        <td className={styles.tenantName}><button type="button" dir="auto" disabled={loadingTenants} onClick={() => { setOpenedTenant(tenant); window.location.hash = `tenants/${tenant.tenant_id}`; }}>{tenant.name}</button></td>
+                        {showsNumbers ? <td className={styles.tenantPlan}>{tenant.plan ? <bdi>{planName(tenant.plan, locale)}</bdi> : null}</td> : null}
+                        <td className={styles.tenantStatus} data-column="status"><WorkspaceStatus tenant={tenant} /></td>
+                        {showsNumbers ? <td className={`${styles.numbers} ${styles.tenantNumbers}`}>{tenant.number_count === undefined ? null : t(`library.count.numbers.${pluralCategory(locale, tenant.number_count)}`, { count: formatNumber(tenant.number_count, locale) })}</td> : null}
+                        <td className={`${styles.wideOnly} ${styles.tenantProgress}`}>{Number(tenant.progress_percent ?? 100) < 100 || tenant.safe_error ? <Progress tenant={tenant} /> : null}</td>
+                        <td className={`${styles.wideOnly} ${styles.tenantUpdated}`}><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
                       </tr>
                     ))}</tbody>
                   </table>

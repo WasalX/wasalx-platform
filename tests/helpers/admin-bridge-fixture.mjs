@@ -184,7 +184,8 @@ export function adminFixture() {
       reads.push(operation);
       return {
         items: clone(input.before ? mailboxes.slice(2) : mailboxes.slice(0, 2)),
-        next_cursor: input.before ? null : "12",
+        next_cursor:
+          input.before || mailboxes.length <= 2 ? null : mailboxes[1].id,
         can_create: control.canCreate,
         mail_ready: control.setupReady,
       };
