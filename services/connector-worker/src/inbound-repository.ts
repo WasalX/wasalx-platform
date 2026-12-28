@@ -99,11 +99,16 @@ export class InboundRepository{
       ticketId:candidate.ticketId,provider:input.provider,reactions:input.provider==='WAHA',variables:{},quotes:{},preparedPlan:feedback});return result.queued;
   });}
 
+  /**
+   * Returns events in arrival order: each chat is worked through in this order, and the claim
+   * function's UPDATE ... RETURNING has none. received_at never changes; available_at moves on a retry.
+   */
   async claim(tenantId:string,leaseId:string,limit=25):Promise<InboundEvent[]>{
     return this.tenant(tenantId,async client=>(await client.query<InboundRow>(`SELECT inbox.id,inbox.tenant_id,inbox.connection_id,inbox.provider,
       connection.engine,inbox.provider_event_id,inbox.event_type,inbox.payload,inbox.attempts,inbox.received_at,inbox.meta_webhook_app_id
       FROM app.claim_inbound_events($1,$2) AS inbox
-      JOIN connections AS connection ON connection.tenant_id=inbox.tenant_id AND connection.id=inbox.connection_id`,[leaseId,limit])).rows.map(row=>({
+      JOIN connections AS connection ON connection.tenant_id=inbox.tenant_id AND connection.id=inbox.connection_id
+      ORDER BY inbox.received_at,inbox.id`,[leaseId,limit])).rows.map(row=>({
       id:row.id,tenantId:row.tenant_id,connectionId:row.connection_id,provider:row.provider.toLowerCase() as "waha"|"meta",providerEngine:row.engine,
       providerEventId:row.provider_event_id,eventType:row.event_type,payload:row.payload,attempts:row.attempts,
       receivedAt:new Date(row.received_at).toISOString(),...(row.meta_webhook_app_id?{metaWebhookAppId:row.meta_webhook_app_id}:{}),
