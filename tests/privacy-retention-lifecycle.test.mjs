@@ -344,6 +344,11 @@ test("privacy repository applies media retention, expires holds with audit, and 
   assert.match(repository, /SET state='EXPIRED',released_at=expires_at/);
   assert.match(repository, /app\.has_applicable_privacy_hold\('PARTICIPANT'/);
   assert.match(repository, /app\.has_applicable_privacy_hold\('ZAMMAD_TICKET'/);
+  const coexistence = await readFile(new URL("../services/connector-worker/src/meta-coexistence-repository.ts", import.meta.url), "utf8");
+  const cutoffSql = coexistence.slice(coexistence.indexOf("WITH blocked AS MATERIALIZED"), coexistence.indexOf("for (const row of rows)"));
+  assert.equal((cutoffSql.match(/clock_timestamp\(\)/g) ?? []).length, 1);
+  assert.match(cutoffSql, /to_timestamp\(blocked\.min_timestamp\) < blocked\.cutoff_at/);
+  assert.equal((coexistence.match(/(?:message|contact)\.timestamp \* 1000 < row\.cutoffAt\.getTime\(\)/g) ?? []).length, 2);
   assert.match(repository, /make_interval\(days=>policy\.media_days\)/);
   assert.match(repository, /message\.provider_metadata-'media_object_id'/);
   assert.match(repository, /Related media expired under the tenant retention policy/);

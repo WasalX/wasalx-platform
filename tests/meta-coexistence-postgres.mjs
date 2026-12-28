@@ -241,7 +241,7 @@ async function verifyCoexistenceJourney(fixture, progress) {
     const deletedBlockedPhone = ["1555555", "0990"].join("");
     const [blockedEventId] = await admission("history", history(14, [message("wamid.deleted-blocked", deletedBlockedPhone)]));
     const blockedDelete = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: deletedBlockedPhone,
-      createdAt: new Date().toISOString(), stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", unmatchedDiagnosticHours: 24, exportTtlHours: 24, attempts: 1, maxAttempts: 25 };
+      createdAt: new Date(Date.now() + 1000).toISOString(), stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", unmatchedDiagnosticHours: 24, exportTtlHours: 24, attempts: 1, maxAttempts: 25 };
     await insertPrivacyJob(admin, blockedDelete, randomUUID());
     await drain.drainTenant(tenantId);
     assert.equal((await admin.query("SELECT status FROM event_inbox WHERE tenant_id=$1 AND id=$2", [tenantId, blockedEventId.id])).rows[0].status, "PROCESSED",

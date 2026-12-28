@@ -180,7 +180,7 @@ async function loadSubjectDecisions(client: PoolClient, contextId: string, kind:
   return messages.map((message) => {
     const row = privacy.get(message.subject);
     const expired = retentionActive && row?.blocked === false && row.held === false
-      && message.timestamp * 1000 < row.evaluatedAt.getTime() - resolvedCaseDays * 86_400_000;
+      && message.timestamp * 1000 < row.cutoffAt.getTime();
     return { message, blocked: row?.blocked !== false, expired };
   });
 }
@@ -191,7 +191,7 @@ async function loadContactDecisions(client: PoolClient, contextId: string, conta
   return contacts.map((contact) => {
     const row = privacy.get(contact.subject);
     const expired = retentionActive && row?.blocked === false && row.held === false
-      && contact.timestamp * 1000 < row.evaluatedAt.getTime() - resolvedCaseDays * 86_400_000;
+      && contact.timestamp * 1000 < row.cutoffAt.getTime();
     return { contact, blocked: row?.blocked !== false, expired };
   });
 }
@@ -203,21 +203,22 @@ async function loadPrivacySubjectDecisions(client: PoolClient, contextId: string
     if (!current || entry.timestamp < current.timestamp) uniqueBySubject.set(entry.subject, entry);
   }
   const unique = [...uniqueBySubject.values()];
-  const decisions = new Map<string, { blocked: boolean; held: boolean; evaluatedAt: Date }>();
+  const decisions = new Map<string, { blocked: boolean; held: boolean; cutoffAt: Date }>();
   for (let offset = 0; offset < unique.length; offset += COEXISTENCE_PRIVACY_BATCH_SIZE) {
     const batch = unique.slice(offset, offset + COEXISTENCE_PRIVACY_BATCH_SIZE);
-    const rows = (await client.query<{ subject: string; blocked: boolean; held: boolean; evaluated_at: Date }>(
+    const rows = (await client.query<{ subject: string; blocked: boolean; held: boolean; cutoff_at: Date }>(
       `WITH blocked AS MATERIALIZED (
          SELECT input.subject,input.timestamp AS min_timestamp,
-           COALESCE(app.meta_coexistence_subject_blocked($1,input.subject,$2,to_timestamp(input.timestamp)),true) AS blocked
+           COALESCE(app.meta_coexistence_subject_blocked($1,input.subject,$2,to_timestamp(input.timestamp)),true) AS blocked,
+           clock_timestamp() - make_interval(days => COALESCE($5::int,0)) AS cutoff_at
          FROM jsonb_to_recordset($3::jsonb) input(subject text,timestamp bigint)
        ) SELECT blocked.subject,blocked.blocked,
          CASE WHEN $4::boolean AND NOT blocked.blocked
-           AND to_timestamp(blocked.min_timestamp) < clock_timestamp() - make_interval(days => $5)
+           AND to_timestamp(blocked.min_timestamp) < blocked.cutoff_at
            THEN app.has_applicable_privacy_hold('PARTICIPANT',blocked.subject) ELSE false END AS held,
-         clock_timestamp() AS evaluated_at
+         blocked.cutoff_at
        FROM blocked ORDER BY blocked.subject`, [contextId, kind, JSON.stringify(batch), retentionActive, resolvedCaseDays] )).rows;
-    for (const row of rows) decisions.set(row.subject, { blocked: row.blocked, held: row.held, evaluatedAt: row.evaluated_at });
+    for (const row of rows) decisions.set(row.subject, { blocked: row.blocked, held: row.held, cutoffAt: row.cutoff_at });
   }
   return decisions;
 }
