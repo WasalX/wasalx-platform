@@ -46,6 +46,9 @@ const areaByRoot = new Map<string, AuditArea>(
 
 export const AUDIT_NAMED_ROOTS = [...areaByRoot.keys()];
 
+/** Maximum accepted audit target identifier length across API and local fallbacks. */
+export const AUDIT_TARGET_ID_MAX_LENGTH = 4096;
+
 export function auditActionRoot(action: string) {
   return (
     /^(?:bot_action|workspace_email)(?=\.)/u.exec(action)?.[0] ??

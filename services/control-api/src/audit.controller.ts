@@ -11,6 +11,7 @@ import {
   AUDIT_ACTOR_GROUPS,
   AUDIT_AREA_ROOTS,
   AUDIT_NAMED_ROOTS,
+  AUDIT_TARGET_ID_MAX_LENGTH,
   isAuditArea,
   type AuditActorGroup,
 } from "@wasalx/core/audit-areas";
@@ -72,7 +73,6 @@ function auditPageSql(where: string, limit: string, namedRoots?: string) {
 }
 
 const AUDIT_TARGET_LOOKUP_MAX_BYTES = 2048;
-const AUDIT_TARGET_ID_MAX_LENGTH = 4096;
 
 function auditTargetFilter(targetId: string, parameter = "$5") {
   if (Buffer.byteLength(targetId, "utf8") <= AUDIT_TARGET_LOOKUP_MAX_BYTES) {

@@ -51,6 +51,7 @@ test("demo audit list and CSV match UUID targets before limiting and preserve op
   await getAuditEvents();
   const uuid = "aBc00000-0000-4000-8000-000000000001";
   const opaque = "Ticket:CaseSensitive";
+  const longOpaque = "opaque-" + "x".repeat(3000);
   const from = "2026-11-23T00:00:00.000Z";
   const to = "2026-11-26T00:00:00.000Z";
   const insert = sqlite.prepare(`INSERT INTO audit_events
@@ -58,6 +59,7 @@ test("demo audit list and CSV match UUID targets before limiting and preserve op
     VALUES (?,'tenant_northstar','fixture','fixture.audit',?,'fixture',?,?)`);
   insert.run("audit-demo-uuid", uuid, "request-uuid", from);
   insert.run("audit-demo-opaque", opaque, "request-opaque", "2026-11-24T00:00:00.000Z");
+  insert.run("audit-demo-long-opaque", longOpaque, "request-long-opaque", "2026-11-25T00:00:00.000Z");
 
   for (const [input, expected] of [[uuid.toLowerCase(), [uuid]], [opaque, [opaque]], [opaque.toLowerCase(), []]]) {
     assert.deepEqual((await getAuditEvents(undefined, "include", input)).map(({ target }) => target), expected);
@@ -67,6 +69,7 @@ test("demo audit list and CSV match UUID targets before limiting and preserve op
       expected.map((target) => `"${target}"`),
     );
   }
+  assert.deepEqual((await getAuditEvents(undefined, "include", longOpaque)).map(({ target }) => target), [longOpaque]);
 });
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
