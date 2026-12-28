@@ -436,7 +436,9 @@ test("platform page is managed-control-plane only and supports real operator wor
   assert.match(componentSource, /<WorkspaceView\s+tenant=\{workspace\}\s+disabled=\{loadingTenants \|\| busy\}/);
   const workspaceView = componentSource.slice(componentSource.indexOf("function WorkspaceView("), componentSource.indexOf("function WorkspaceStatus("));
   assert.equal(workspaceView.match(/<button\b/gu)?.length, 7);
-  assert.equal(workspaceView.match(/disabled=\{disabled(?: \|\| loadingUsage)?\}/gu)?.length, 7);
+  assert.equal(workspaceView.match(/disabled=\{disabled(?: && !(?:busy|loadingUsage))?\}/gu)?.length, 7);
+  assert.match(workspaceView, /\{\.\.\.busyButton\(busy\)\}/u);
+  assert.match(workspaceView, /\{\.\.\.busyButton\(loadingUsage\)\}/u);
 });
 
 test("operator states, provisioning choices, metering totals, and session recovery remain truthful", () => {
