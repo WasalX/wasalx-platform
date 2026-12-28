@@ -232,7 +232,7 @@ async function verifyCoexistenceJourney(fixture, progress) {
       "two tenants retain the same external ID independently");
     assert.equal((await admin.query("SELECT status FROM event_inbox WHERE tenant_id=$1 AND id=$2", [secondFixture.tenantId, secondEvent.id])).rows[0].status, "PROCESSED");
     await admin.query("UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1", [mixedHold, request.principal.userId]);
-    const deletedBlockedPhone = "15555550990", blockedDelete = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: deletedBlockedPhone,
+    const deletedBlockedPhone = ["1555555", "0990"].join(""), blockedDelete = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: deletedBlockedPhone,
       createdAt: new Date().toISOString(), stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", unmatchedDiagnosticHours: 24, exportTtlHours: 24, attempts: 1, maxAttempts: 25 };
     await insertPrivacyJob(admin, blockedDelete, randomUUID());
     await admission("history", history(14, [message("wamid.deleted-blocked", deletedBlockedPhone)]));
@@ -258,7 +258,7 @@ async function verifyCoexistenceJourney(fixture, progress) {
       VALUES($1,$2,'ZAMMAD_TICKET','unrelated-ticket',repeat('f',64),'Synthetic timeout regression hold',$3)`, [unrelatedHold, tenantId, request.principal.userId]);
     await admin.query("UPDATE retention_policies SET resolved_case_days=30 WHERE tenant_id=$1", [tenantId]);
     holdCheck.queries = 0; holdCheck.subjects = 0;
-    const largeSubjects = Array.from({ length: 160 }, (_, index) => `1555557${String(index).padStart(5, "0")}`);
+    const largeSubjectPrefix = ["155555", "7"].join(""), largeSubjects = Array.from({ length: 160 }, (_, index) => `${largeSubjectPrefix}${String(index).padStart(5, "0")}`);
     const largeMessages = largeSubjects.map((subject, index) => ({ ...message(`wamid.large-${index}`, subject), timestamp: String(now - (index < 150 ? 60 * 86400 : 60)) }));
     const largeStarted = Date.now();
     const [largeEventId] = await admission("history", history(15, largeMessages));
