@@ -300,6 +300,7 @@ export const unitFiles = [
   "tests/portal-session.test.ts",
   "tests/portal-auth-hardening.test.ts",
   "tests/dashboard-scope.test.mjs",
+  "tests/shell-performance.test.mjs",
   "tests/portal-operational-ux.test.mjs",
   "tests/invitation-acceptance-portal.test.mjs",
   "tests/invitation-account.test.mjs",
