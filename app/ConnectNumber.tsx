@@ -9,12 +9,7 @@ import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { ConnectPhone, type PhoneLinkPhase } from "./ConnectPhone";
 import { IconTile } from "./design-system/kit";
-import {
-  apiError,
-  SectionLoading,
-  Status,
-  type TenantTranslator,
-} from "./tenant-ui";
+import { apiError, SectionLoading, Status } from "./tenant-ui";
 import {
   useDialogCloseGuard,
   DirtyCloseConfirmation,
@@ -28,36 +23,15 @@ import {
   CONNECTION_NAME_ERROR,
   CONNECTION_NAME_MAX_LENGTH,
   connectionNameProblem,
-  META_ACCESS_TOKEN_LENGTH,
   META_NUMERIC_ID_DIGITS,
-  metaAccessTokenProblem,
   metaNumericIdProblem,
 } from "../packages/core/src/operator-field-rules.ts";
+import { metaAccessTokenError } from "./meta-access-token-error";
 import styles from "./ConnectNumber.module.css";
 
 const MetaSignup = lazy(async () => ({
   default: (await import("./MetaSignup")).MetaSignup,
 }));
-
-// One catalogue sentence per answer of the control API's own token rule, for Connect number and token replacement.
-export function metaAccessTokenError(
-  token: string,
-  t: TenantTranslator,
-  locale: Parameters<typeof formatNumber>[1],
-) {
-  const problem = metaAccessTokenProblem(token);
-  return problem === "required"
-    ? t("tenant.setup.fieldErrors.tokenRequired")
-    : problem === "short"
-      ? t("tenant.setup.fieldErrors.tokenShort")
-      : problem === "long"
-        ? t("common.forms.tooLong", {
-            max: formatNumber(META_ACCESS_TOKEN_LENGTH.max, locale),
-          })
-        : problem === "control"
-          ? t("common.forms.controlCharacters")
-          : null;
-}
 
 type MetaCapabilityState =
   | { status: "idle" }

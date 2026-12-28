@@ -1924,6 +1924,8 @@ export const arabicTenantMessages = {
     "خطوة مفتاح المرور يدويًا",
   "tenant.connection.authorization.passkey.assertionLabel":
     "الرد من واتساب ويب",
+  "tenant.connection.authorization.passkey.assertionRequired":
+    "الصق الرد من واتساب ويب.",
   "tenant.connection.authorization.passkey.assertionPlaceholder":
     '{"id":"…","rawId":"…","type":"public-key","response":{…}}',
   "tenant.connection.authorization.passkey.challengeCopied":
@@ -2007,6 +2009,7 @@ export const arabicTenantMessages = {
   "tenant.dialog.discard.keepEditing": "متابعة التعديل",
   "tenant.dialog.discard.confirm": "تجاهل التغييرات",
   "tenant.connection.disconnect.confirm": "قطع اتصال واتساب",
+  "tenant.connection.disconnect.confirmationLabel": "عبارة التأكيد",
   "tenant.connection.disconnect.open": "قطع الاتصال",
   "tenant.connection.disconnect.phrase": "DISCONNECT",
   "tenant.connection.disconnect.typePrefix": "اكتب",
@@ -2107,6 +2110,8 @@ export const arabicTenantMessages = {
     "يمكن لموظفي الدعم بدء رسائل في المجموعات",
   "tenant.connection.sendPolicy.reason": "سبب هذا التغيير",
   "tenant.connection.sendPolicy.reasonHelp": "يُحفظ في سجل التدقيق.",
+  "tenant.connection.sendPolicy.reasonTooShort":
+    "أدخل سببًا لا يقل عن {min} أحرف.",
   "tenant.connection.sendPolicy.loading": "جارٍ التحميل…",
   "tenant.connection.sendPolicy.saved": "تم الحفظ.",
   "tenant.connection.sendPolicy.readOnly": "يمكنك رؤية هذا الإعداد دون تغييره.",

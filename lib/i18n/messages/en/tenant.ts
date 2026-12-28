@@ -1999,6 +1999,8 @@ export const englishTenantMessages = {
     "Passkey step by hand",
   "tenant.connection.authorization.passkey.assertionLabel":
     "Answer from WhatsApp Web",
+  "tenant.connection.authorization.passkey.assertionRequired":
+    "Paste the answer from WhatsApp Web.",
   "tenant.connection.authorization.passkey.assertionPlaceholder":
     '{"id":"…","rawId":"…","type":"public-key","response":{…}}',
   "tenant.connection.authorization.passkey.challengeCopied":
@@ -2086,6 +2088,7 @@ export const englishTenantMessages = {
   "tenant.dialog.discard.keepEditing": "Keep editing",
   "tenant.dialog.discard.confirm": "Discard changes",
   "tenant.connection.disconnect.confirm": "Disconnect WhatsApp",
+  "tenant.connection.disconnect.confirmationLabel": "Confirmation phrase",
   "tenant.connection.disconnect.open": "Disconnect",
   "tenant.connection.disconnect.phrase": "DISCONNECT",
   "tenant.connection.disconnect.typePrefix": "Type",
@@ -2204,6 +2207,8 @@ export const englishTenantMessages = {
     "Agents can start messages in groups",
   "tenant.connection.sendPolicy.reason": "Reason for this change",
   "tenant.connection.sendPolicy.reasonHelp": "Saved in the audit log.",
+  "tenant.connection.sendPolicy.reasonTooShort":
+    "Enter a reason of at least {min} characters.",
   "tenant.connection.sendPolicy.loading": "Loading…",
   "tenant.connection.sendPolicy.saved": "Saved.",
   "tenant.connection.sendPolicy.readOnly":

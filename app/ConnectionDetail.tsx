@@ -1,27 +1,28 @@
 "use client";
 import { createReplaceableRequestController } from "../lib/meta-capability-request";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentProps, lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { MetaGroupsCapability } from "../lib/control-plane-data";
 import { ModalDialog, usePreserveSectionFocus } from "./ModalDialog";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 import { RecordHead, RecordPage, RecordSheet } from "./RecordPage";
 import { useI18n } from "./I18nProvider";
 import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
-import { isAbortError } from "../lib/bot-conversations";
 import { connectionAuthorizationState, connectionInboundIsReady, connectionTransportIsReady } from "../lib/connection-readiness.ts";
 import { type ConnectionDetailRow, type RecordRow, isDuplicateIdentityRejection, RelativeTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, DetailNotFound, SectionLoading } from "./tenant-ui";
-import { ConnectionModal, metaAccessTokenError } from "./ConnectNumber";
 import { Card, IconButton } from "./design-system/kit";
 import { MarketingIcon } from "./MarketingIcon";
 import { Fold, isNumberTab, NUMBER_TAB_KEY, NumberTabs, type NumberTab, ReadyToUse, RecentChanges, UsedIn } from "./number/NumberSections";
+import { WahaGroupInitiationPolicy } from "./number/WahaGroupInitiationPolicy";
 import { phoneNumberText } from "./number/number-sources";
 import styles from "./number/number.module.css";
 import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
+import { metaAccessTokenError } from "./meta-access-token-error";
 import { metaAccessTokenProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
 
+const ConnectNumberDialog = lazy(async () => ({ default: (await import("./ConnectNumber")).ConnectionModal }));
 const MetaSignup = lazy(async () => ({ default: (await import("./MetaSignup")).MetaSignup }));
 const MetaNumberRelease = lazy(async () => ({ default: (await import("./MetaNumberRelease")).MetaNumberRelease }));
 // Once the Meta section code is cached its slot no longer suspends, so the number-release slot must announce instead (#325).
@@ -34,7 +35,7 @@ const MetaBillingDiagnostics = lazy(async () => ({ default: (await import("./Met
 const MetaCostUsage = lazy(async () => ({ default: (await import("./MetaCostUsage")).MetaCostUsage }));
 const MetaCustomerPaymentPolicy = lazy(async () => ({ default: (await import("./MetaCustomerPaymentPolicy")).MetaCustomerPaymentPolicy }));
 const MetaRoutingConfiguration = lazy(async () => ({ default: (await import("./MetaRouting")).MetaRoutingConfiguration }));
-const MetaSavedAccessActivation = lazy(async () => ({ default: (await import("./MetaSavedAccessActivation")).MetaSavedAccessActivation }));
+const MetaSavedAccessActivation = lazy(async () => { const { MetaSavedAccessActivation: loaded } = await import("./MetaSavedAccessActivation"); metaSectionLoaded = true; return { default: loaded }; });
 
 type LifecycleAction = "start" | "restart" | "pause" | "disconnect" | "sync";
 
@@ -290,12 +291,12 @@ function passkeyAssertionFromUnknown(value: unknown): PasskeyAssertionPayload {
   const response = record?.response && typeof record.response === "object" && !Array.isArray(record.response)
     ? record.response as Record<string, unknown>
     : null;
-  const base64 = (candidate: unknown) =>
-    typeof candidate === "string" && candidate.length > 0 && candidate.length <= 65_536 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(candidate)
+  const base64 = (candidate: unknown, maxLength = 65_536) =>
+    typeof candidate === "string" && candidate.length > 0 && candidate.length <= maxLength && /^[A-Za-z0-9+/_-]+={0,2}$/.test(candidate)
       ? candidate
       : null;
-  const id = base64(record?.id);
-  const rawId = base64(record?.rawId);
+  const id = base64(record?.id, 16_384);
+  const rawId = base64(record?.rawId, 16_384);
   const clientDataJSON = base64(response?.clientDataJSON);
   const authenticatorData = base64(response?.authenticatorData);
   const signature = base64(response?.signature);
@@ -311,7 +312,10 @@ function passkeyAssertionFromUnknown(value: unknown): PasskeyAssertionPayload {
   };
 }
 
-export { ConnectionModal };
+/** WasalXApp loads this export on demand, so it stays a real component: a lazy object inside lazy() crashes React. */
+export function ConnectionModal(props: ComponentProps<typeof ConnectNumberDialog>) {
+  return <Suspense fallback={null}><ConnectNumberDialog {...props} /></Suspense>;
+}
 
 export function ConnectionDetail({
   id,
@@ -390,6 +394,8 @@ export function ConnectionDetail({
       return null;
     }
   });
+  // A tab loads when it is first shown and then stays mounted, so its drafts and pending requests survive a tab change.
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<NumberTab>>(new Set<NumberTab>());
   const chooseTab = (next: NumberTab) => {
     setChosenTab(next);
     try { sessionStorage.setItem(NUMBER_TAB_KEY, next); } catch { /* The tab just is not remembered. */ }
@@ -443,10 +449,15 @@ export function ConnectionDetail({
   const [sessionExpired, setSessionExpired] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
   const [pairingPhone, setPairingPhone] = useState("");
+  const [showPairingPhoneError, setShowPairingPhoneError] = useState(false);
+  const pairingPhoneInput = useRef<HTMLInputElement>(null);
+  const pairingSubmitButton = useRef<HTMLButtonElement>(null);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [passkeyConfirmationCode, setPasskeyConfirmationCode] = useState<string | null>(null);
   const [passkeyChallenge, setPasskeyChallenge] = useState<PasskeyChallengePayload | null>(null);
   const [manualAssertion, setManualAssertion] = useState("");
+  const [showManualAssertionError, setShowManualAssertionError] = useState(false);
+  const manualAssertionInput = useRef<HTMLTextAreaElement>(null);
   const [advancedPasskeyOpen, setAdvancedPasskeyOpen] = useState(false);
   const [authorizationRetry, setAuthorizationRetry] = useState<AuthorizationRetry | null>(null);
   const [metaCredentialRevision, setMetaCredentialRevision] = useState(0);
@@ -508,7 +519,9 @@ export function ConnectionDetail({
           restoreDisconnectFocus.current = false;
           setPairingOpen(false);
           setPairingPhone("");
+          setShowPairingPhoneError(false);
           setManualAssertion("");
+          setShowManualAssertionError(false);
           setMetaReconnectOpen(false);
           restoreMetaReconnectFocus.current = false;
           setMetaGroupsAccepted(false);
@@ -724,6 +737,7 @@ export function ConnectionDetail({
       const result = (await response.json()) as { code: string };
       setPairingCode(result.code);
       setAuthorizationRetry(null);
+      setShowPairingPhoneError(false);
       setDraftDirty("authorization", false);
       setAuthorizationNotice(t("tenant.connection.authorization.pairing.issued"));
     } catch (error) {
@@ -758,13 +772,25 @@ export function ConnectionDetail({
     }
   };
 
-  const requestPairingCode = () => {
-    const phoneNumber = pairingPhone.trim();
-    if (!/^\+[1-9]\d{5,19}$/.test(phoneNumber.replace(/[\s()-]/g, ""))) {
-      setAuthorizationError(t("tenant.connection.authorization.pairing.invalidNumber"));
+  const pairingPhoneTrimmed = pairingPhone.trim();
+  const pairingPhoneError = /^\+[1-9]\d{5,19}$/.test(pairingPhoneTrimmed.replace(/[\s()-]/g, ""))
+    ? null
+    : t("tenant.connection.authorization.pairing.invalidNumber");
+  const shownPairingPhoneError = showPairingPhoneError ? pairingPhoneError : null;
+
+  const requestPairingCode = (event?: React.FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    if (authorizationPending) return;
+    if (pairingPhoneError) {
+      // Render the field error and its description before focus lands on the phone input (WCAG 3.3.1).
+      flushSync(() => setShowPairingPhoneError(true));
+      pairingPhoneInput.current?.focus();
       return;
     }
-    void sendPairingCode({ kind: "pairing", key: crypto.randomUUID(), phoneNumber });
+    setShowPairingPhoneError(false);
+    // Enter in the phone field submits too; focus the busy button before the input disables.
+    ((event?.nativeEvent as SubmitEvent | undefined)?.submitter ?? pairingSubmitButton.current)?.focus();
+    void sendPairingCode({ kind: "pairing", key: crypto.randomUUID(), phoneNumber: pairingPhoneTrimmed });
   };
 
   const sendPasskey = async (intent: Extract<AuthorizationRetry, { kind: "passkey" }>) => {
@@ -783,6 +809,7 @@ export function ConnectionDetail({
       );
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       setAuthorizationRetry(null);
+      setShowManualAssertionError(false);
       setDraftDirty("authorization", false);
       setAuthorizationNotice(t("tenant.connection.authorization.passkey.accepted"));
       await refresh();
@@ -837,13 +864,39 @@ export function ConnectionDetail({
     }
   };
 
-  const submitManualPasskeyAssertion = () => {
-    try {
-      const assertion = passkeyAssertionFromUnknown(JSON.parse(manualAssertion));
-      void sendPasskey({ kind: "passkey", key: crypto.randomUUID(), assertion });
-    } catch {
-      setAuthorizationError(t("tenant.connection.errors.assertionInvalid"));
+  const parsedManualAssertion = (() => {
+    if (!manualAssertion.trim()) {
+      return {
+        assertion: null,
+        error: t("tenant.connection.authorization.passkey.assertionRequired"),
+      };
     }
+    try {
+      return {
+        assertion: passkeyAssertionFromUnknown(JSON.parse(manualAssertion)),
+        error: null,
+      };
+    } catch {
+      return {
+        assertion: null,
+        error: t("tenant.connection.errors.assertionInvalid"),
+      };
+    }
+  })();
+  const shownManualAssertionError = showManualAssertionError
+    ? parsedManualAssertion.error
+    : null;
+
+  const submitManualPasskeyAssertion = () => {
+    if (authorizationPending) return;
+    if (!parsedManualAssertion.assertion) {
+      // Render the field error and its description before focus lands on the assertion field (WCAG 3.3.1).
+      flushSync(() => setShowManualAssertionError(true));
+      manualAssertionInput.current?.focus();
+      return;
+    }
+    setShowManualAssertionError(false);
+    void sendPasskey({ kind: "passkey", key: crypto.randomUUID(), assertion: parsedManualAssertion.assertion });
   };
 
   const loadPasskeyConfirmation = async () => {
@@ -1033,6 +1086,7 @@ export function ConnectionDetail({
         setQrExpanded(false);
         setPairingCode(null);
         setPairingOpen(false);
+        setShowPairingPhoneError(false);
       }
       if (providerState !== "PASSKEY_CONFIRMATION_REQUIRED") {
         setPasskeyConfirmationCode(null);
@@ -1040,6 +1094,7 @@ export function ConnectionDetail({
       if (providerState !== "PASSKEY_REQUIRED") {
         setPasskeyChallenge(null);
         setManualAssertion("");
+        setShowManualAssertionError(false);
         setAdvancedPasskeyOpen(false);
       }
     }, 0);
@@ -1151,6 +1206,13 @@ export function ConnectionDetail({
   const accountNeeded = ["ACTION_REQUIRED", "REVOKED"].includes(state) || state === "WORKING" && transportReady && routingHeld;
   const tab: NumberTab = !official ? "overview"
     : chosenTab && (chosenTab !== "costs" || canReadCosts) ? chosenTab : accountNeeded ? "account" : "overview";
+  const tabVisited = (target: NumberTab) => tab === target || visitedTabs.has(target);
+  // The first tab shown loads at once. The account tab opened later loads in a transition, so its sections stay
+  // on screen and can take focus while their contents arrive.
+  const accountVisited = visitedTabs.has("account") || tab === "account" && visitedTabs.size === 0;
+  useEffect(() => {
+    queueMicrotask(() => startTransition(() => setVisitedTabs((current) => (current.has(tab) ? current : new Set([...current, tab])))));
+  }, [tab]);
   const runBannerAction = () => {
     if (bannerAction === "connect") onConnect?.();
     else if (bannerAction === "check") void checkState();
@@ -1289,7 +1351,11 @@ export function ConnectionDetail({
                 {sessionExpired ? (
                   <a className="button small secondary" href={signInHref}>{t("tenant.connection.signInAgain")}</a>
                 ) : (
-                  <button type="button" onClick={() => void refresh()}>{t("tenant.connection.retryRefresh")}</button>
+                  <button
+                    type="button"
+                    {...busyButton(checkingState)}
+                    onClick={() => void checkState()}
+                  >{t("tenant.connection.retryRefresh")}</button>
                 )}
               </div>
             ) : null}
@@ -1470,19 +1536,38 @@ export function ConnectionDetail({
                         className="button"
                         aria-pressed={pairingOpen}
                         disabled={!authorizationReady || authorizationPending}
-                        onClick={() => setPairingOpen((value) => !value)}
+                        onClick={() => {
+                          setPairingOpen((value) => {
+                            if (value) setShowPairingPhoneError(false);
+                            return !value;
+                          });
+                        }}
                       >
                         {t("tenant.connection.authorization.pairing.useInstead")}
                       </button>
                     </div>
                     {pairingOpen ? (
-                      <div className="connection-detail-pairing">
-                        <label>
-                          {t("tenant.connection.authorization.pairing.number")}
+                      <form
+                        className="connection-detail-pairing"
+                        noValidate
+                        onSubmit={requestPairingCode}
+                      >
+                        <label htmlFor="connection-pairing-phone">
+                          <span id="connection-pairing-phone-label">
+                            {t("tenant.connection.authorization.pairing.number")}{" "}
+                            <small aria-hidden="true">{t("common.forms.required")}</small>
+                          </span>
                           <input
+                            ref={pairingPhoneInput}
+                            id="connection-pairing-phone"
                             type="tel"
                             inputMode="tel"
                             autoComplete="tel"
+                            dir="ltr"
+                            required
+                            aria-labelledby="connection-pairing-phone-label"
+                            aria-invalid={Boolean(shownPairingPhoneError) || undefined}
+                            aria-describedby={shownPairingPhoneError ? "connection-pairing-phone-error" : undefined}
                             placeholder={t("tenant.connection.authorization.pairing.numberExample")}
                             value={pairingPhone}
                             onChange={(event) => {
@@ -1491,19 +1576,21 @@ export function ConnectionDetail({
                             }}
                             disabled={authorizationPending}
                           />
+                          {shownPairingPhoneError ? (
+                            <small id="connection-pairing-phone-error" className="field-error">
+                              {shownPairingPhoneError}
+                            </small>
+                          ) : null}
                         </label>
                         <button
-                          type="button"
+                          ref={pairingSubmitButton}
+                          type="submit"
                           className="button"
-                          disabled={!pairingPhone.trim()}
-                          aria-busy={authorizationPending || undefined}
-                          aria-disabled={authorizationPending || undefined}
-                          onClickCapture={guardBusyButton}
-                          onClick={requestPairingCode}
+                          {...busyButton(authorizationPending)}
                         >
                           {t("tenant.connection.authorization.pairing.request")}
                         </button>
-                      </div>
+                      </form>
                     ) : null}
                     {pairingCode ? (
                       <div className="connection-detail-auth-code" role="status" aria-live="polite">
@@ -1554,7 +1641,12 @@ export function ConnectionDetail({
                       type="button"
                       className="text-button connection-detail-advanced-toggle"
                       aria-expanded={advancedPasskeyOpen}
-                      onClick={() => setAdvancedPasskeyOpen((value) => !value)}
+                      onClick={() => {
+                        setAdvancedPasskeyOpen((value) => {
+                          if (value) setShowManualAssertionError(false);
+                          return !value;
+                        });
+                      }}
                     >
                       {t(advancedPasskeyOpen ? "tenant.connection.authorization.passkey.hideAdvanced" : "tenant.connection.authorization.passkey.showAdvanced")}
                     </button>
@@ -1600,10 +1692,19 @@ export function ConnectionDetail({
                             spellCheck={false}
                           />
                         ) : null}
-                        <label>
-                          {t("tenant.connection.authorization.passkey.assertionLabel")}
+                        <label htmlFor="connection-passkey-assertion">
+                          <span id="connection-passkey-assertion-label">
+                            {t("tenant.connection.authorization.passkey.assertionLabel")}{" "}
+                            <small aria-hidden="true">{t("common.forms.required")}</small>
+                          </span>
                           <textarea
+                            ref={manualAssertionInput}
+                            id="connection-passkey-assertion"
                             dir="ltr"
+                            required
+                            aria-labelledby="connection-passkey-assertion-label"
+                            aria-invalid={Boolean(shownManualAssertionError) || undefined}
+                            aria-describedby={shownManualAssertionError ? "connection-passkey-assertion-error" : undefined}
                             value={manualAssertion}
                             onChange={(event) => {
                               setManualAssertion(event.target.value);
@@ -1613,14 +1714,16 @@ export function ConnectionDetail({
                             spellCheck={false}
                             autoComplete="off"
                           />
+                          {shownManualAssertionError ? (
+                            <small id="connection-passkey-assertion-error" className="field-error">
+                              {shownManualAssertionError}
+                            </small>
+                          ) : null}
                         </label>
                         <button
                           type="button"
                           className="button"
-                          disabled={!manualAssertion.trim()}
-                          aria-busy={authorizationPending || undefined}
-                          aria-disabled={authorizationPending || undefined}
-                          onClickCapture={guardBusyButton}
+                          {...busyButton(authorizationPending)}
                           onClick={submitManualPasskeyAssertion}
                         >
                           {t("tenant.connection.authorization.passkey.submitAssertion")}
@@ -1779,20 +1882,21 @@ export function ConnectionDetail({
                     await refresh();
                   }}
                 /> : null}
-                      {!metaReconnectOpen ? <MetaSavedAccessActivation connectionId={id} canConfigure={canConfigure} connectionRevoked={revoked}
+                      {accountVisited && !metaReconnectOpen ? <MetaSavedAccessActivation connectionId={id} canConfigure={canConfigure} connectionRevoked={revoked}
                   mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} changed={refresh}/> : null}
                     </Fold>
                     {!revoked ? (
                       <>
                         <Fold id="routing" title={t("number.official.routing")} attention={state === "WORKING" && transportReady && routingHeld}>
-                          {!sessionExpired ? <MetaRoutingConfiguration connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                          {accountVisited && !sessionExpired ? <MetaRoutingConfiguration connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} /> : null}
                         </Fold>
                         <Fold id="payment" title={t("number.official.payment")}>
+                          {/* The overview shows the payment state this check reports, so it does not wait for its tab. */}
                           <MetaBillingDiagnostics key={id} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} observed={setPayment} />
-                          <MetaCustomerPaymentPolicy key={`policy-${tenantId}-${actorId}-${id}`} tenantId={tenantId} actorId={actorId} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} />
+                          {accountVisited ? <MetaCustomerPaymentPolicy key={`policy-${tenantId}-${actorId}-${id}`} tenantId={tenantId} actorId={actorId} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} /> : null}
                         </Fold>
                         <Fold id="groups" title={t("number.official.groups")}>
-                          <MetaOfficialGroups
+                          {accountVisited ? <MetaOfficialGroups
                             connectionId={id}
                             connectionState={state}
                             canConfigure={canConfigure}
@@ -1800,13 +1904,13 @@ export function ConnectionDetail({
                             refreshKey={metaCredentialRevision + (detail.disclosure_version ? 1 : 0)}
                             draftChanged={(dirty) => setDraftDirty("group", dirty)}
                             committed={() => setDraftDirty("group", false)}
-                          />
+                          /> : null}
                         </Fold>
                         {canConfigure ? <Fold id="phone-app" title={t("number.official.phoneApp")}>
-                          {canConfigure && !sessionExpired ? <MetaCoexistence connectionId={id} mutationHeaders={mutationHeaders} /> : null}
+                          {accountVisited && canConfigure && !sessionExpired ? <MetaCoexistence connectionId={id} mutationHeaders={mutationHeaders} /> : null}
                         </Fold> : null}
                         <Fold id="move" title={t("number.official.move")}>
-                          {!sessionExpired ? <MetaLegacyMigration connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                          {accountVisited && !sessionExpired ? <MetaLegacyMigration connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
                         </Fold>
                       </>
                     ) : null}
@@ -1814,7 +1918,7 @@ export function ConnectionDetail({
                   </Card>
                   </div>
                 ) : null}
-                {official ? (
+                {official && tabVisited("templates") ? (
                   <div className={styles.templates} data-number-templates hidden={tab !== "templates"}>
                     {revoked ? <p className={styles.quiet}>{t("number.official.revokedNote")}</p> : null}
                     <Suspense fallback={<SectionLoading />}>
@@ -1823,7 +1927,7 @@ export function ConnectionDetail({
                     </Suspense>
                   </div>
                 ) : null}
-                {official && canReadCosts && !sessionExpired ? (
+                {official && canReadCosts && !sessionExpired && tabVisited("costs") ? (
                   <div className={styles.costs} hidden={tab !== "costs"}>
                     <Suspense fallback={<SectionLoading />}>
                       <MetaCostUsage open={tab === "costs"} canExport={canExportCosts} connectionName={String(detail.name ?? "")} />
@@ -1982,12 +2086,16 @@ export function ConnectionDetail({
                     <IconButton icon="close" label={t("common.actions.close")} disabled={actionPending} onClick={cancelDisconnect} />
                   </div>
                   <p>{t("number.disconnect.body")}</p>
-                  <label>
-                    <span>{t("tenant.connection.disconnect.typePrefix")} <code>{t("tenant.connection.disconnect.phrase")}</code> {t("tenant.connection.disconnect.typeSuffix")}</span>
+                  <label htmlFor="connection-disconnect-phrase">
+                    <span id="connection-disconnect-label">{t("tenant.connection.disconnect.confirmationLabel")}</span>
+                    <small id="connection-disconnect-instruction">{t("tenant.connection.disconnect.typePrefix")} <code dir="ltr">{t("tenant.connection.disconnect.phrase")}</code> {t("tenant.connection.disconnect.typeSuffix")}</small>
                     <input
                       ref={disconnectInput}
+                      id="connection-disconnect-phrase"
                       dir="ltr"
                       data-modal-initial-focus
+                      aria-labelledby="connection-disconnect-label"
+                      aria-describedby="connection-disconnect-instruction"
                       value={confirmation}
                       onChange={(event) => {
                         setConfirmation(event.target.value);
@@ -2006,6 +2114,7 @@ export function ConnectionDetail({
                       type="button"
                       className={`button ${styles.danger}`}
                       disabled={pendingAction !== "disconnect" && (metaReconnectOpen || confirmation !== "DISCONNECT" || actionPending || authorizationPending)}
+                      aria-describedby={confirmation !== "DISCONNECT" ? "connection-disconnect-instruction" : undefined}
                       aria-busy={(pendingAction === "disconnect") || undefined}
                       aria-disabled={(pendingAction === "disconnect") || undefined}
                       onClickCapture={captureAction}
@@ -2022,45 +2131,6 @@ export function ConnectionDetail({
       </RecordSheet>
     </RecordPage>
   );
-}
-
-type WahaOutboundPolicy={
-  connection_id:string;enabled:boolean;inbound_response_only:boolean;allow_human_group_workspace_initiation:boolean;
-  response_window_seconds:number;connection_capacity:number;connection_refill_tokens:number;connection_refill_seconds:number;
-  number_capacity:number;number_refill_tokens:number;number_refill_seconds:number;minimum_spacing_seconds:number;version:number;
-};
-
-/** The slower of the number's two sending limits. */
-function sendingLimit(policy: WahaOutboundPolicy, t: TenantTranslator, locale: Parameters<typeof formatNumber>[1]) {
-  if (!policy.enabled) return t("number.limitOff");
-  const perHour = Math.min(
-    policy.connection_refill_tokens * 3_600 / policy.connection_refill_seconds,
-    policy.number_refill_tokens * 3_600 / policy.number_refill_seconds,
-  );
-  const minutes = perHour >= 60;
-  return t(minutes ? "number.limitMinute" : "number.limitHour", {
-    count: formatNumber(perHour / (minutes ? 60 : 1), locale, { maximumFractionDigits: 1 }),
-  });
-}
-
-function WahaGroupInitiationPolicy({connectionId,canWrite,mutationHeaders,draftChanged}:{connectionId:string;canWrite:boolean;mutationHeaders:Record<string,string>;draftChanged:(dirty:boolean)=>void}){
-  const{t,locale}=useI18n();const[policy,setPolicy]=useState<WahaOutboundPolicy|null>(null);const[enabled,setEnabled]=useState(false);const[reason,setReason]=useState("");const[loading,setLoading]=useState(true);const[pending,setPending]=useState(false);const[error,setError]=useState<string|null>(null);const[notice,setNotice]=useState<string|null>(null);const toggleRef=useRef<HTMLButtonElement>(null);const loadGeneration=useRef(0);const saveAttempt=useRef<{fingerprint:string;key:string}|null>(null);
-  const dirty=Boolean(policy&&enabled!==policy.allow_human_group_workspace_initiation);
-  const load=useCallback(async(background=false,signal?:AbortSignal)=>{const generation=++loadGeneration.current;if(!background)setLoading(true);try{const response=await fetch("/api/waha-outbound-safety",{cache:"no-store",signal});if(!response.ok)throw operatorLocalFailure(await apiError(response));const body=await response.json() as{policies?:WahaOutboundPolicy[]};const next=body.policies?.find(item=>item.connection_id===connectionId);if(!next)throw operatorLocalFailure(t("tenant.connection.sendPolicy.unavailable"));if(signal?.aborted||generation!==loadGeneration.current)return;setPolicy(next);setEnabled(next.allow_human_group_workspace_initiation);setReason("");setError(null)}catch(loadError){if(isAbortError(loadError)||signal?.aborted||generation!==loadGeneration.current)return;setError(operatorFailureMessage(loadError, t("tenant.connection.sendPolicy.errors.load")))}finally{if(!background&&generation===loadGeneration.current)setLoading(false)}},[connectionId,t]);
-  useEffect(()=>{const controller=new AbortController();const timer=window.setTimeout(()=>void load(false,controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer)}},[load]);
-  useVisibleRefresh(signal=>load(true,signal),!dirty&&!pending);
-  useEffect(()=>{draftChanged(dirty);return()=>draftChanged(false)},[dirty,draftChanged]);
-  const focusAfterSave=useRef(false);
-  useEffect(()=>{
-    if(!pending&&!dirty&&focusAfterSave.current){
-      focusAfterSave.current=false;
-      toggleRef.current?.focus({preventScroll:true});
-    }
-  },[pending,dirty]);
-  const restoreToggleFocus=()=>window.requestAnimationFrame(()=>toggleRef.current?.focus({preventScroll:true}));
-  const discard=()=>{setEnabled(policy?.allow_human_group_workspace_initiation??false);setReason("");setError(null);setNotice(null);saveAttempt.current=null;restoreToggleFocus()};
-  const save=async(event:React.FormEvent<HTMLFormElement>)=>{event.preventDefault();if(!policy||!dirty||!canWrite||pending||reason.trim().length<3)return;const body={connectionId,expectedVersion:policy.version,enabled:policy.enabled,inboundResponseOnly:policy.inbound_response_only,allowHumanGroupWorkspaceInitiation:enabled,responseWindowSeconds:policy.response_window_seconds,connectionCapacity:policy.connection_capacity,connectionRefillTokens:policy.connection_refill_tokens,connectionRefillSeconds:policy.connection_refill_seconds,numberCapacity:policy.number_capacity,numberRefillTokens:policy.number_refill_tokens,numberRefillSeconds:policy.number_refill_seconds,minimumSpacingSeconds:policy.minimum_spacing_seconds,reason:reason.trim()};const fingerprint=JSON.stringify(body);if(saveAttempt.current?.fingerprint!==fingerprint)saveAttempt.current={fingerprint,key:crypto.randomUUID()};setPending(true);setError(null);setNotice(null);try{const response=await fetch("/api/waha-outbound-safety",{method:"PATCH",headers:{...mutationHeaders,"idempotency-key":saveAttempt.current.key},body:fingerprint});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as WahaOutboundPolicy;saveAttempt.current=null;setPolicy(next);setEnabled(next.allow_human_group_workspace_initiation);setReason("");setNotice(t("tenant.connection.sendPolicy.saved"));focusAfterSave.current=true}catch(saveError){setError(operatorFailureMessage(saveError, t("tenant.connection.sendPolicy.errors.save")))}finally{setPending(false)}};
-  return <section className="connection-detail-section" aria-labelledby="waha-send-policy-title"><div className="connection-detail-section-head"><div><h3 id="waha-send-policy-title">{t("tenant.connection.sendPolicy.title")}</h3></div></div>{loading?<p className="connection-detail-note" role="status">{t("tenant.connection.sendPolicy.loading")}</p>:policy?<><dl className={styles.facts}><div><dt>{t("number.limit")}</dt><dd>{sendingLimit(policy,t,locale)}</dd></div></dl><form data-unsaved={dirty||undefined} onSubmit={save}><div className="setting-row"><span><b>{t("tenant.connection.sendPolicy.initiationTitle")}</b><small id="waha-group-initiation-help">{t("tenant.connection.sendPolicy.initiationBody")}</small></span><button ref={toggleRef} type="button" className={`switch ${enabled?"on":""}`} aria-pressed={enabled} aria-expanded={dirty} aria-controls="waha-send-policy-change" aria-describedby="waha-group-initiation-help" aria-label={t("tenant.connection.sendPolicy.initiationToggle")} disabled={!canWrite||pending} onClick={()=>{setEnabled(value=>!value);setReason("");setError(null);setNotice(null)}}><span/></button></div>{dirty?<div id="waha-send-policy-change" role="status" aria-live="polite"><label htmlFor="waha-send-policy-reason">{t("tenant.connection.sendPolicy.reason")}<input id="waha-send-policy-reason" value={reason} minLength={3} maxLength={500} required dir="auto" aria-describedby="waha-send-policy-reason-help" onChange={event=>setReason(event.target.value)}/><small id="waha-send-policy-reason-help">{t("tenant.connection.sendPolicy.reasonHelp")}</small></label></div>:null}{!canWrite?<p className="connection-detail-note">{t("tenant.connection.sendPolicy.readOnly")}</p>:null}{error?<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><p>{error}</p></div>:null}{notice?<div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite"><span aria-hidden="true">✓</span><p>{notice}</p></div>:null}{dirty?<div className="connection-detail-inline-actions"><button type="button" className="button secondary" disabled={pending} onClick={discard}>{t("tenant.settings.actions.discard")}</button><button className="button primary" type="submit" disabled={reason.trim().length < 3} aria-busy={pending || undefined} aria-disabled={pending || undefined} onClickCapture={guardBusyButton}>{t(pending?"tenant.settings.actions.saving":"tenant.settings.actions.save")}</button></div>:null}</form></>:<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.connection.sendPolicy.unavailableTitle")}</b><p>{error}</p><button type="button" className="button small" onClick={()=>void load()}>{t("common.actions.retry")}</button></div></div>}</section>;
 }
 
 function MetaCredentialRotation({
@@ -2085,6 +2155,7 @@ function MetaCredentialRotation({
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
   const [showTokenError, setShowTokenError] = useState(false);
   const tokenInput = useRef<HTMLInputElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
   const inputId = `meta-access-token-${connectionId}`;
   const helpId = `${inputId}-help`;
   const errorId = `${inputId}-error`;
@@ -2092,7 +2163,7 @@ function MetaCredentialRotation({
   const tokenError = attemptToken !== null ? null : metaAccessTokenError(accessToken, t, locale);
   const shownTokenError = showTokenError ? tokenError : null;
 
-  const replace = async () => {
+  const replace = async (submitter?: HTMLElement | null) => {
     if (tokenError) {
       // Render the error and its description before focus lands on the token.
       flushSync(() => setShowTokenError(true));
@@ -2101,6 +2172,8 @@ function MetaCredentialRotation({
     }
     const token = attemptToken ?? accessToken;
     if (!canConfigure || metaAccessTokenProblem(token) !== null || pending) return;
+    // Enter in the token field submits too; focus the busy button before the input disables.
+    (submitter ?? submitButton.current)?.focus();
     setShowTokenError(false);
     setAttemptToken(token);
     setPending(true);
@@ -2155,7 +2228,7 @@ function MetaCredentialRotation({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            void replace();
+            void replace((event.nativeEvent as SubmitEvent | undefined)?.submitter);
           }}
         >
           <label className="meta-token-field" htmlFor={inputId}>
@@ -2190,11 +2263,10 @@ function MetaCredentialRotation({
               </button>
             ) : null}
             <button
+              ref={submitButton}
               className="button primary"
               type="submit"
-              aria-busy={pending || undefined}
-              aria-disabled={pending || undefined}
-              onClickCapture={guardBusyButton}
+              {...busyButton(pending)}
             >
               {t(pending
                 ? "tenant.connection.metaCredential.replacing"
