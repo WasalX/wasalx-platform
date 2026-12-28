@@ -11,6 +11,8 @@ import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
+import { expectFieldError } from "./field-errors";
+import { runHeldAction } from "./held-action";
 import {
   openSettingsSection,
   tenantWorkspace,
@@ -198,6 +200,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       exact: true,
     });
     await expect(input).toHaveValue("");
+    await expect(input).toHaveAccessibleDescription(new RegExp(phrase, "u"));
     // The exact phrase first proves the action can enable, so each near miss disables it.
     for (const value of [
       phrase,
@@ -583,17 +586,21 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         ] as const) {
           for (const invalid of ["0", "3651"]) {
             await field.fill(invalid);
-            await expect(save).toBeDisabled();
-            await expect(
-              panel.getByText(
-                t("tenant.privacy.validation.range", {
-                  name: label,
-                  min: formatNumber(1, locale),
-                  max: formatNumber(3650, locale),
-                }),
-                { exact: true },
-              ),
-            ).toBeVisible();
+            await save.click();
+            await expect(field).toBeFocused();
+            const id = await field.getAttribute("id");
+            await expectFieldError(
+              locale,
+              panel,
+              field,
+              `${id}-error`,
+              t("tenant.privacy.validation.range", {
+                name: label,
+                min: formatNumber(1, locale),
+                max: formatNumber(3650, locale),
+              }),
+              field === resolved ? `${id}-error ${id}-help` : `${id}-error`,
+            );
           }
           await field.fill(valid);
           await expect(save).toBeEnabled();
@@ -603,6 +610,8 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         await save.click();
         await expect(saved).toBeVisible();
         await expect(save).toHaveCount(0);
+        // Save goes with the unsaved change, so the result takes focus (#1529).
+        await expect(saved).toBeFocused();
         const submitted = {
           state: "ACTIVE",
           resolvedCaseDays: 1,
@@ -868,17 +877,20 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         const release = panel.getByRole("dialog", {
           name: t("tenant.privacy.release.title"),
         });
-        await release
-          .getByRole("button", {
-            name: t("tenant.privacy.action.releaseHold"),
-            exact: true,
-          })
-          .click();
-        await expect(
-          panel.getByText(t("tenant.privacy.notice.holdReleased"), {
-            exact: true,
-          }),
-        ).toBeVisible();
+        await runHeldAction(
+          page,
+          release.locator(".modal-actions > button").last(),
+          {
+            path: /^\/api\/privacy\/holds\/[^/]+\/release$/u,
+            settled: () =>
+              expect(
+                panel.getByText(t("tenant.privacy.notice.holdReleased"), {
+                  exact: true,
+                }),
+              ).toBeVisible(),
+          },
+        );
+        await expect(page.locator("body")).not.toBeFocused();
         await expect(
           holdRow.getByRole("button", {
             name: t("tenant.privacy.action.release"),
