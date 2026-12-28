@@ -319,7 +319,7 @@ python3() {
           DISABLE_NETWORK: "0",
           ASSET_618: "none",
           CHECKSUM_URL: "",
-          ACTIONLINT_VERSION: "1.7.12",
+          ACTIONLINT_VERSION: "1.17.1",
           SHELLCHECK_VERSION: "0.11.0",
           PYFLAKES_VERSION: "3.4.0",
           MISSING: "",

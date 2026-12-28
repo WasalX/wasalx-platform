@@ -66,6 +66,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   assert.deepEqual(jobs["nightly-guard"].permissions, { actions: "read" });
   assert.deepEqual(jobs["nightly-guard"].concurrency, {
     group: "nightly-install-admission",
+    queue: "max",
   });
   assert.equal(jobs["frozen-disk-qemu"], undefined);
   assert.equal(jobs["zammad-compatibility"], undefined);
@@ -3160,6 +3161,7 @@ test("main alias updates report independently and use the exact successful CI at
   assert.deepEqual(aliases.concurrency, {
     group: "release-main",
     "cancel-in-progress": false,
+    queue: "max",
   });
   assert.equal(aliases["continue-on-error"], undefined);
   assert.deepEqual(

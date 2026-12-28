@@ -100,6 +100,7 @@ test("deploy records only manifests admitted by the selected environment", async
     group:
       "${{ github.event_name == 'workflow_dispatch' && format('deploy-{0}', inputs.environment) || format('release-{0}', github.ref) }}",
     "cancel-in-progress": false,
+    queue: "max",
   });
   assert.deepEqual(job.permissions, {
     actions: "read",

@@ -30,7 +30,7 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 
 - Run `pnpm run check:changed` for affected local checks, or `pnpm run lint`, `pnpm run typecheck`, and `pnpm test` directly (see [docs/development.md](docs/development.md)).
 - [Pre-commit hooks](.pre-commit-config.yaml) check JS/TS, CSS, YAML, Python, Ruby, shell, SQL, Java, FreeMarker, and Dockerfiles.
-- The required workflow-lint job scans the four checked-in workflows with pinned upstream actionlint, ShellCheck, and Pyflakes. Embedded shell and Python findings fail the job.
+- The required workflow-lint job scans the four checked-in workflows with the pinned actionlint fork, ShellCheck, and Pyflakes. Embedded shell and Python findings fail the job. The fork remains pinned while upstream actionlint#657 lacks `concurrency.queue` support.
 - Service migrations must be additive and consecutively numbered against `main`, with SHA-256 and destructive flags recorded in [migration-reviewed.json](scripts/release/migration-reviewed.json).
 
 ## Environments
@@ -83,7 +83,7 @@ An ordinary replay checks the entire status history of the matching deployment. 
 
 1. Acquire an exclusive `flock` on the DEV agent's `$STATE_DIRECTORY/tick.lock` and hold it across verification, dispatch and GitHub readback. Use the agent's state directory and keep the locked descriptor open throughout. An overlapping scheduled tick exits before discovery and writes no receipt. Resolve any unfinished install or recovery before proceeding.
 2. Leave the installer's configured `lock_file` to the installer. Run its `verify` action on the running candidate directory with `--target dev` and require `DEV_DEPLOY_HEALTHY`. Compare the commit and image digests with the active Compose model and the retained successful record for that cutover. After recovery, use the verified restored build's record. Stop if the running build or publication attempt is ambiguous.
-3. Use the verified `DEPLOYED` record from `records/` as `$record`. Set `ref` to its `commit` and `dev_receipt_id` to its `id`. For `dev_receipt`, supply only the JSON emitted by `jq -c '{run, attempt, result, images}' "$record"`. This keeps local record metadata out of the workflow input. Start a fresh [release and deployment workflow](.github/workflows/release.yml) dispatch from `main` with environment `dev` and `dev_current` enabled. The shared DEV concurrency group serializes receipts and cutovers. The receiver retires superseded successes and marks only the verified deployment successful.
+3. Use the verified `DEPLOYED` record from `records/` as `$record`. Set `ref` to its `commit` and `dev_receipt_id` to its `id`. For `dev_receipt`, supply only the JSON emitted by `jq -c '{run, attempt, result, images}' "$record"`. This keeps local record metadata out of the workflow input. Start a fresh [release and deployment workflow](.github/workflows/release.yml) dispatch from `main` with environment `dev` and `dev_current` enabled. The shared DEV queue serializes receipts and cutovers. The receiver retires superseded successes and marks only the verified deployment successful.
 4. Before releasing `tick.lock`, check workflow completion, confirm the verified deployment is the sole unattended DEV deployment whose latest status is `success`, and compare its payload with the verified commit and digests. If recording stops partway, reverify under the same lock and send a fresh dispatch. Completed writes are reused. GitHub's rerun action cannot reuse an earlier cutover attestation.
 
 ### Production backup and restore evidence

@@ -35,9 +35,10 @@ on:
 permissions: {contents: read}
 
 concurrency:
-  # Reconciliation and receipt recording share one DEV concurrency group.
+  # Reconciliation and receipt recording share the DEV queue across attempts.
   group: ${{ github.event_name == 'workflow_dispatch' && format('deploy-{0}', inputs.environment) || format('release-{0}', github.ref) }}
   cancel-in-progress: false
+  queue: max
 
 defaults:
   run:
