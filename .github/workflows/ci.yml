@@ -1596,7 +1596,7 @@ jobs:
           retention-days: 7
 
   ci-gate:
-    if: always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    if: always()
     needs:
       - changes
       - workflow-lint
@@ -1621,6 +1621,7 @@ jobs:
       - clamav-runtime
       - codeql
       - code-scanning-gate
+      - test-coverage
       - publish
     runs-on: ubuntu-slim
     timeout-minutes: 3
@@ -1633,6 +1634,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           TIER3: *tier3-full
+          MAINTENANCE: ${{ github.event_name == 'workflow_dispatch' && inputs.maintenance_only }}
           PUBLICATION_EXPECTED: ${{ github.repository == 'WasalX/wasalx-platform' }}
           PUBLICATION: ${{ needs.publish.result }}
           REQUIRED_JOBS: ${{ toJSON(needs) }}
@@ -1662,7 +1664,7 @@ jobs:
             exit 1
           fi
 
-          jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
+          jq -er --arg event "$EVENT" --arg tier3 "$TIER3" --arg maintenance "$MAINTENANCE" '
             ["changes", "dependency-review", "checks"] as $pr
             | ["workflow-lint", "infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
@@ -1671,7 +1673,7 @@ jobs:
                "images", "installer-portal", "zammad-compatibility", "zammad-source-checks",
                "zammad-database-upgrade"] as $suites
             | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
-            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish"]) as $known
+            | ($pr + $selected + $prSelected + $suites + $qualification + ["test-coverage", "publish"]) as $known
             | . as $needs
             | def selection:
                 $needs.changes.outputs as $outputs
@@ -1691,6 +1693,7 @@ jobs:
                      + (["images"] | map(select($outputs["pr-images"] == "true")))
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
                ["changes", "checks"] + $selected + $suites + $qualification
+             elif $maintenance == "true" and $event == "workflow_dispatch" then ["test-coverage"]
              else error("Unexpected CI event: " + $event)
              end) as $required
             | ($known + keys_unsorted | unique)
@@ -1703,5 +1706,6 @@ jobs:
               elif $event == "pull_request" then
                 "Tier 1 checks passed (PR selection: \($needs.changes.outputs.reason))."
               elif $event == "schedule" then "Scheduled Tier 3 checks passed."
+              elif $required == ["test-coverage"] then "Maintenance unit coverage passed."
               else "Manual Tier 3 checks passed." end
           ' <<< "$REQUIRED_JOBS" >> "$GITHUB_STEP_SUMMARY"
