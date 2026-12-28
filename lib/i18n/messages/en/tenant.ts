@@ -2216,6 +2216,9 @@ export const englishTenantMessages = {
   "tenant.connection.lifecycle.state.revoked": "disconnected",
   "tenant.connection.lifecycle.state.running": "in progress",
   "tenant.connection.lifecycle.state.working": "connected",
+  "tenant.connection.next.check": "Check status now",
+  "tenant.connection.next.authorize": "Authorize this number",
+  "tenant.connection.next.metaAccess": "Review Meta access",
   "tenant.connection.lifecycle.syncUnavailable":
     "You can refresh groups here only if the automatic refresh fails.",
   "tenant.connection.loadingLatestState": "Loading…",
