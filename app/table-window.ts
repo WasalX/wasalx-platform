@@ -393,3 +393,30 @@ export function useTableWindow<T extends HTMLElement = HTMLTableElement>({
     rowIndex,
   };
 }
+
+/**
+ * Renders a very long list in steps: the next rows appear as the end marker scrolls near.
+ * A list up to the shared threshold stays whole, like the windowed tables.
+ */
+export function useIncrementalWindow(
+  count: number,
+  step = DEFAULT_TABLE_WINDOW_THRESHOLD,
+) {
+  const [limit, setLimit] = useState(step);
+  const [end, bindEnd] = useState<HTMLElement | null>(null);
+  const hasMore = count > limit;
+  useEffect(() => {
+    if (!hasMore || !end) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting))
+          setLimit((current) => current + step);
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(end);
+    return () => observer.disconnect();
+    // A new limit observes again, so a marker that is still in view keeps adding rows.
+  }, [end, hasMore, limit, step]);
+  return { limit, hasMore, bindEnd };
+}
