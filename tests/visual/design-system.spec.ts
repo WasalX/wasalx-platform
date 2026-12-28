@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
+import { expectFieldError } from "../e2e/field-errors";
+import { expectFocusOn, runHeldAction } from "../e2e/held-action";
 import { expect, test } from "@playwright/test";
 
 const visualStories = [
@@ -544,5 +546,280 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await expect(root.getByText(t("operator.closing.attention.REMOVE_FAILED"), { exact: true })).toBeVisible();
     await expect(button(root, "operator.closing.cancel")).toHaveCount(0);
     await evidence("closing-storage-failed");
+  });
+}
+
+for (const [locale, width] of [
+  ["en", 1440],
+  ["en", 390],
+  ["ar", 1440],
+  ["ar", 390],
+] as const) {
+  const storyId = `product-platform-operations--${locale === "ar" ? "arabic" : "dark"}`;
+  const tenantId = "10000000-0000-4000-8000-000000000001";
+  const stepTimeout = { timeout: 10_000 };
+
+  test(`platform Meta routing lookup validates connection reference and keeps focus while busy in ${locale} at ${width}px`, async ({ page }) => {
+    const t = createTranslator(getMessages(locale));
+    const connectionId = "11000000-0000-4000-8000-000000000001";
+    const sessionId = "12000000-0000-4000-8000-000000000001";
+    await page.route("**/api/platform-console/**", (route) => {
+      const path = new URL(route.request().url()).pathname.replace("/api/platform-console/", "");
+      if (path === `operations/tenants/${tenantId}/connections/${connectionId}/meta-routing-review`) {
+        return route.fulfill({ json: { connectionId, sessionId, phoneNumberId: "100000000000001", accountId: "200000000000001", declaration: null, review: null } });
+      }
+      if (path === `tenants/${tenantId}/closure`) {
+        return route.fulfill({ json: { closure: null } });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/iframe.html?id=${storyId}&viewMode=story&globals=a11y.manual:!true#tenants/${tenantId}`);
+    const root = page.locator("#storybook-root");
+    const dialog = root.getByRole("dialog");
+
+    await root.getByRole("button", { name: t("platform.metaRouting.open"), exact: true }).click(stepTimeout);
+    const connInput = dialog.getByRole("textbox", { name: t("platform.metaRouting.connectionReference"), exact: true });
+    const resolveBtn = dialog.getByRole("button", { name: t("platform.metaRouting.resolve"), exact: true });
+    await expect(resolveBtn).toBeEnabled(stepTimeout);
+    await resolveBtn.click(stepTimeout);
+    await expectFieldError(locale, dialog, connInput, "meta-routing-connection-error", t("platform.metaRouting.connectionReferenceRequired"));
+    await expectFocusOn(page, connInput);
+    const badRef = "not-a-uuid-at-all-12345678901234567890123";
+    await connInput.fill(badRef);
+    await expect(connInput).toHaveValue(badRef);
+    await resolveBtn.click(stepTimeout);
+    await expectFieldError(locale, dialog, connInput, "meta-routing-connection-error", t("platform.metaRouting.connectionReferenceInvalid"));
+    await expectFocusOn(page, connInput);
+    await connInput.fill(connectionId);
+    await runHeldAction(page, resolveBtn, {
+      path: `/api/platform-console/operations/tenants/${tenantId}/connections/${connectionId}/meta-routing-review`,
+      method: "GET",
+      settled: async () => {
+        await expect(dialog.getByText("100000000000001")).toBeVisible(stepTimeout);
+        await expectFocusOn(page, resolveBtn);
+      },
+    });
+    await dialog.getByRole("button", { name: t("platform.actions.close"), exact: true }).click(stepTimeout);
+    await dialog.getByRole("button", { name: t("platform.dialog.discard.discard"), exact: true }).click(stepTimeout);
+    await expect(dialog).toHaveCount(0, stepTimeout);
+  });
+
+  test(`platform Meta transition review validates required fields and keeps focus while busy in ${locale} at ${width}px`, async ({ page }) => {
+    const t = createTranslator(getMessages(locale));
+    const planId = "13000000-0000-4000-8000-000000000001";
+    const arrangementId = "14000000-0000-4000-8000-000000000001";
+    const digest = "a".repeat(64);
+    const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
+    let reviewState = {
+      tenantId,
+      id: planId,
+      name: "Northstar line move",
+      phase: "IN_PROGRESS",
+      requestedMode: "WASALX_MANAGED",
+      sourceCurrency: "SAR",
+      targetCurrency: "USD",
+      evidenceMode: "SIMULATED",
+      connectionCount: 1,
+      connectionNames: ["Support line"],
+      providerStatus: null,
+      revision: 1,
+      reviewSha256: "b".repeat(64),
+      proof: { sourceScope: "CURRENT", targetAccess: "CLONE", payment: "VERIFIED", renewedObserver: "CURRENT", prerequisiteApproval: "MISSING", targetReview: "MISSING" },
+      checkpoints: [],
+      reasons: [],
+      actions: { PREREQUISITES: true, TARGET: true, COMPLETION: false },
+      arrangements: [{ id: arrangementId, label: "Standard line", expiresAt: "2027-06-01T00:00:00Z" }],
+      originalGrant: null,
+      pendingCommand: null as Record<string, unknown> | null,
+    };
+    await page.route("**/api/platform-console/**", (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname.replace("/api/platform-console/", "");
+      if (request.method() === "POST") {
+        writes.push({ path, body: request.postDataJSON() as Record<string, unknown> });
+      }
+      if (path === `operations/tenants/${tenantId}/meta/account-transitions`) {
+        return route.fulfill({ json: { tenantId, plans: [{ id: planId, name: reviewState.name, phase: reviewState.phase, requestedMode: reviewState.requestedMode, revision: reviewState.revision, sourceCurrency: reviewState.sourceCurrency, targetCurrency: reviewState.targetCurrency }] } });
+      }
+      if (path === `operations/tenants/${tenantId}/meta/account-transitions/${planId}/review`) {
+        return route.fulfill({ json: reviewState });
+      }
+      if (path === `operations/tenants/${tenantId}/meta/account-transitions/${planId}/review/target`) {
+        const key = request.headers()["idempotency-key"] ?? "17000000-0000-4000-8000-000000000009";
+        const body = writes.at(-1)!.body;
+        const settled = {
+          tenantId,
+          planId,
+          requestKey: key,
+          action: "TARGET",
+          state: "APPLIED",
+          commandReceiptId: "17000000-0000-4000-8000-000000000001",
+          approvalReceiptId: "18000000-0000-4000-8000-000000000001",
+          duplicate: false,
+          request: body,
+        };
+        reviewState = { ...reviewState, revision: 2, actions: { ...reviewState.actions, TARGET: false }, pendingCommand: settled };
+        return route.fulfill({ json: settled });
+      }
+      if (path === `tenants/${tenantId}/closure`) {
+        return route.fulfill({ json: { closure: null } });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/iframe.html?id=${storyId}&viewMode=story&globals=a11y.manual:!true#tenants/${tenantId}`);
+    const root = page.locator("#storybook-root");
+    const dialog = root.getByRole("dialog");
+
+    await root.getByRole("button", { name: t("platform.metaTransition.open"), exact: true }).click(stepTimeout);
+    await dialog.getByRole("combobox", { name: t("platform.metaTransition.plan"), exact: true }).selectOption(planId, stepTimeout);
+    const kind = dialog.getByRole("combobox", { name: t("platform.metaTransition.reviewKind"), exact: true });
+    await expect(kind).toBeVisible(stepTimeout);
+    const reviewBtn = dialog.getByRole("button", { name: t("platform.metaTransition.review"), exact: true });
+    await kind.selectOption("PREREQUISITES", stepTimeout);
+    await reviewBtn.click(stepTimeout);
+    const evidence = dialog.getByLabel(t("platform.metaTransition.evidence"), { exact: true });
+    await expectFieldError(locale, dialog, evidence, "transition-evidence-input-error", t("platform.metaTransition.evidenceRequired"));
+    await expectFieldError(locale, dialog, dialog.getByRole("combobox", { name: t("platform.metaTransition.sourcePayment"), exact: true }), "transition-source-payment-error", t("platform.metaTransition.sourcePaymentRequired"));
+    await expectFieldError(locale, dialog, dialog.getByRole("combobox", { name: t("platform.metaTransition.arrangement"), exact: true }), "transition-arrangement-error", t("platform.metaTransition.arrangementRequired"));
+    const receiver = dialog.getByLabel(t("platform.metaTransition.receiver"), { exact: true });
+    const termsVersion = dialog.getByLabel(t("platform.metaTransition.termsVersion"), { exact: true });
+    const terms = dialog.getByLabel(t("platform.metaTransition.terms"), { exact: true });
+    await expectFieldError(locale, dialog, receiver, "transition-receiver-error", t("platform.metaTransition.receiverRequired"));
+    await expectFieldError(locale, dialog, termsVersion, "transition-terms-version-error", t("platform.metaTransition.termsVersionRequired"));
+    await expectFieldError(locale, dialog, terms, "transition-terms-text-error", t("platform.metaTransition.termsRequired"));
+    await expectFieldError(locale, dialog, dialog.getByRole("checkbox", { name: t("platform.metaTransition.acceptTerms"), exact: true }), "transition-terms-error", t("platform.metaTransition.acceptTermsRequired"));
+    await expectFieldError(locale, dialog, dialog.getByRole("checkbox", { name: t("platform.metaTransition.confirmEvidence"), exact: true }), "transition-evidence-error", t("platform.metaTransition.confirmEvidenceRequired"));
+    await expectFocusOn(page, evidence);
+    const overlongReceiver = "9".repeat(33);
+    await receiver.fill(overlongReceiver);
+    await expect(receiver).toHaveValue(overlongReceiver);
+    await termsVersion.fill("bad version!");
+    await reviewBtn.click(stepTimeout);
+    await expectFieldError(locale, dialog, receiver, "transition-receiver-error", t("platform.metaTransition.receiverTooLong", { max: formatNumber(32, locale) }));
+    await expectFieldError(locale, dialog, termsVersion, "transition-terms-version-error", t("platform.metaTransition.termsVersionInvalid"));
+
+    await kind.selectOption("TARGET", stepTimeout);
+    await reviewBtn.click(stepTimeout);
+    const templates = dialog.getByLabel(t("platform.metaTransition.templates"), { exact: true });
+    const flows = dialog.getByLabel(t("platform.metaTransition.flows"), { exact: true });
+    await expectFieldError(locale, dialog, evidence, "transition-evidence-input-error", t("platform.metaTransition.evidenceRequired"));
+    await expectFieldError(locale, dialog, templates, "transition-templates-error", t("platform.metaTransition.templatesRequired"));
+    await expectFieldError(locale, dialog, flows, "transition-flows-error", t("platform.metaTransition.flowsRequired"));
+    await expectFocusOn(page, evidence);
+    await evidence.fill(digest);
+    await templates.fill(digest);
+    await flows.fill(digest);
+    await dialog.getByRole("checkbox", { name: t("platform.metaTransition.confirmEvidence"), exact: true }).check(stepTimeout);
+    await reviewBtn.click(stepTimeout);
+    const recordBtn = dialog.getByRole("button", { name: t("platform.metaTransition.record"), exact: true });
+    await runHeldAction(page, recordBtn, {
+      path: `/api/platform-console/operations/tenants/${tenantId}/meta/account-transitions/${planId}/review/target`,
+      settled: async () => {
+        const applied = dialog.getByText(t("platform.metaTransition.result.APPLIED"));
+        await expect(applied).toBeVisible(stepTimeout);
+        await expectFocusOn(page, applied);
+      },
+    });
+    expect(writes.at(-1)).toMatchObject({
+      path: `operations/tenants/${tenantId}/meta/account-transitions/${planId}/review/target`,
+      body: { expectedRevision: 1, expectedReviewSha256: "b".repeat(64), evidenceSha256: digest, templateEvidenceSha256: digest, flowEvidenceSha256: digest, confirmed: true },
+    });
+    const { violations } = await (await axeOnReady(page, "dialog[open]")).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(violations).toEqual([]);
+    await dialog.getByRole("button", { name: t("platform.actions.closeDialog"), exact: true }).click(stepTimeout);
+    await expect(dialog).toHaveCount(0, stepTimeout);
+  });
+
+  test(`platform Meta cost activation keeps focus while busy in ${locale} at ${width}px`, async ({ page }) => {
+    const t = createTranslator(getMessages(locale));
+    const tariffId = "15000000-0000-4000-8000-000000000001";
+    const accountId = "16000000-0000-4000-8000-000000000001";
+    const digest = "a".repeat(64);
+    const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
+    let tariffActive = false;
+    await page.route("**/api/platform-console/**", (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname.replace("/api/platform-console/", "");
+      if (request.method() === "POST") {
+        writes.push({ path, body: request.postDataJSON() as Record<string, unknown> });
+      }
+      if (path === `meta-costs/tenants/${tenantId}`) {
+        const url = new URL(request.url());
+        const selectedAccount = url.searchParams.get("accountId");
+        return route.fulfill({
+          json: {
+            complete: true,
+            selectedCount: 0,
+            selectedSha256: "1".repeat(64),
+            accountId: selectedAccount === "unattributed" ? null : selectedAccount,
+            from: url.searchParams.get("from") ?? "2026-12-01T00:00:00Z",
+            to: url.searchParams.get("to") ?? "2026-12-31T23:59:59Z",
+            accounts: [{ id: accountId, names: ["Main Meta account"] }],
+            rows: [],
+            totals: [],
+            coverage: [],
+            tariffs: selectedAccount === accountId ? [
+              {
+                id: tariffId,
+                state: tariffActive ? "ACTIVE" : "DRAFT",
+                definition_sha256: digest,
+                supersedes_id: null,
+                created_at: "2026-12-01T09:00:00Z",
+                accepted_policies: [],
+                definition: {
+                  tenantId,
+                  accountId,
+                  purpose: "UPSTREAM_REFERENCE",
+                  evidenceMode: "SIMULATED",
+                  currency: "USD",
+                  minorUnits: 2,
+                  rounding: "LINE",
+                  product: "CLOUD_API",
+                  unit: "DELIVERED_MESSAGE",
+                  pricingModel: "PMP",
+                  policyFamily: "ORDINARY_BUSINESS_MESSAGING",
+                  effectiveFrom: "2026-12-01T00:00:00Z",
+                  effectiveTo: "2027-01-01T00:00:00Z",
+                  timezone: "UTC",
+                  sourceSha256: digest,
+                  rates: [{ category: "utility", schedule: "ORDINARY", pricingType: "regular", market: "SA", tier: "ALL", unitPrice: "0.0125", billable: true }],
+                },
+              },
+            ] : [],
+          },
+        });
+      }
+      if (path === `meta-costs/tenants/${tenantId}/tariffs/${tariffId}/activate`) {
+        tariffActive = true;
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (path === `meta-costs/tenants/${tenantId}/statements`) {
+        return route.fulfill({ json: { statements: [] } });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/iframe.html?id=${storyId}&viewMode=story&globals=a11y.manual:!true#costs/${tenantId}`);
+    const root = page.locator("#storybook-root");
+    await root.locator("#costs").getByRole("combobox", { name: t("cost.account"), exact: true }).selectOption(accountId, stepTimeout);
+    const toggleDraft = root.locator(`button[data-record="${tariffId}"]`);
+    await toggleDraft.click(stepTimeout);
+    const activate = root.getByRole("button", { name: t("cost.manage.activate"), exact: true });
+    await runHeldAction(page, activate, {
+      path: `/api/platform-console/meta-costs/tenants/${tenantId}/tariffs/${tariffId}/activate`,
+      settled: async () => {
+        await expect(activate).toHaveCount(0, stepTimeout);
+        await expectFocusOn(page, toggleDraft);
+      },
+    });
+    expect(writes.at(-1)).toMatchObject({
+      path: `meta-costs/tenants/${tenantId}/tariffs/${tariffId}/activate`,
+      body: { expectedDefinitionSha256: digest, policyVersionId: null },
+    });
   });
 }
