@@ -931,7 +931,7 @@ jobs:
           # Playwright assigns whole test groups using these relative shard sizes.
           - roles: tenant_owner
             shard: 1
-            shard_weights: &owner-shard-weights '43:44:13'
+            shard_weights: &owner-shard-weights '42:44:14'
             timeout_minutes: &owner-shard-timeout 11
           - roles: tenant_owner
             shard: 2
@@ -958,6 +958,11 @@ jobs:
             shard_weights: ''
             timeout_minutes: *application-default-timeout
         locale: [en, ar]
+        include:
+          - locale: en
+            owner_shard_weights: '42:44:14'
+          - locale: ar
+            owner_shard_weights: '42:42:16'
     steps:
       - *integration-checkout
       - &browser-evidence-clock
@@ -980,7 +985,7 @@ jobs:
           WASALX_E2E_SKIP_BUILD: '1'
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
           WASALX_E2E_ROLES: ${{ matrix.suite.roles }}
-          PWTEST_SHARD_WEIGHTS: ${{ matrix.suite.shard_weights }}
+          PWTEST_SHARD_WEIGHTS: ${{ matrix.suite.roles == 'tenant_owner' && matrix.owner_shard_weights || matrix.suite.shard_weights }}
           CI_BROWSER_SHARD: ${{ matrix.suite.shard }}
         run: |
           if [[ -n "$CI_BROWSER_SHARD" ]]; then
