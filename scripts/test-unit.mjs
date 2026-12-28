@@ -289,6 +289,7 @@ export const unitFiles = [
   "tests/mailbox-tls-fixture-protocol.test.mjs",
   "tests/mailbox-tls-fixture-prepare.test.mjs",
   "tests/domain.test.ts",
+  "tests/domain-re2-heap.test.mjs",
   "tests/literal-matcher.test.ts",
   "tests/marketing-workspace.test.ts",
   "tests/core.test.ts",
