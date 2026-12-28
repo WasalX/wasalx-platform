@@ -42,7 +42,11 @@ test("operator fixture setup fails during execution without skipping cases", asy
     ["meta-cost-operator", "tablet-820"],
     ["meta-deletion-operator", "tablet-820"],
     ["meta-transition-operator", "tablet-820"],
-    ["platform-operations", "tablet-820"],
+    [
+      "platform-operations",
+      "desktop",
+      "tenant search retries a failed cursor",
+    ],
     ["platform-releases", "desktop"],
     ["platform-worker-conflict", "desktop"],
   ];
@@ -68,13 +72,18 @@ test("operator fixture setup fails during execution without skipping cases", asy
     WASALX_E2E_REUSE_SERVER: "1",
   };
   // The variadic --project option consumes positional arguments that follow it.
-  const operatorCase = (name, project) => [
+  const operatorCase = (name, project, grep) => [
     `${name}.spec.ts`,
+    ...(grep ? ["--grep", grep] : []),
     "--project",
     project,
   ];
   const workerCase = operatorCase("platform-worker-conflict", "desktop");
-  const operationsCase = operatorCase("platform-operations", "tablet-820");
+  const operationsCase = operatorCase(
+    "platform-operations",
+    "desktop",
+    "tenant search retries a failed cursor",
+  );
   const storageState = join(baseDir, "state.json");
   await writeFile(storageState, JSON.stringify({ cookies: [], origins: [] }));
   const seededEnv = {
@@ -90,8 +99,8 @@ test("operator fixture setup fails during execution without skipping cases", asy
   };
 
   const cases = [
-    ...operatorSpecs.map(([name, project]) => [
-      operatorCase(name, project),
+    ...operatorSpecs.map(([name, project, grep]) => [
+      operatorCase(name, project, grep),
       operatorEnv,
       "Missing E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE.",
     ]),

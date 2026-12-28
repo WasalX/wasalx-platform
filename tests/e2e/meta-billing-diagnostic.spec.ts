@@ -358,23 +358,25 @@ test(
       )
     ).analyze();
     expect(axe.violations).toEqual([]);
-    for (const theme of ["dark", "light"] as const) {
-      // The connection details dialog owns the page focus trap, so close it
-      // before opening the account controls used by setTheme. Reopen the
-      // same connection after the theme change to keep the capture subject
-      // deterministic.
-      await page.keyboard.press("Escape");
-      await expect(details).toHaveCount(0);
-      await setTheme(page, theme);
-      await page.goto(`/app?view=connections&connection=${alpha}`);
-      await waitForTenantView(page, "connections");
-      await expect(section).toBeVisible();
-      await captureViewport(page, section, [], {
-        path: journeyCapturePath("meta-payment-diagnostic", testInfo.project.name, theme, locale),
-        animations: "disabled",
-        caret: "hide",
-        scale: "css",
-      });
+    if (role === "tenant_admin") {
+      for (const theme of ["dark", "light"] as const) {
+        // The connection details dialog owns the page focus trap, so close it
+        // before opening the account controls used by setTheme. Reopen the
+        // same connection after the theme change to keep the capture subject
+        // deterministic.
+        await page.keyboard.press("Escape");
+        await expect(details).toHaveCount(0);
+        await setTheme(page, theme);
+        await page.goto(`/app?view=connections&connection=${alpha}`);
+        await waitForTenantView(page, "connections");
+        await expect(section).toBeVisible();
+        await captureViewport(page, section, [], {
+          path: journeyCapturePath("meta-payment-diagnostic", testInfo.project.name, theme, locale),
+          animations: "disabled",
+          caret: "hide",
+          scale: "css",
+        });
+      }
     }
     expect(problems).toEqual([]);
     expect(expectedFailures).toEqual([]);

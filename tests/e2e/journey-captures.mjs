@@ -129,6 +129,7 @@ const deletionReviewCapture = {
 };
 const paymentDiagnosticCapture = {
   ...standardCapture,
+  role: "tenant_admin",
   file: "meta-billing-diagnostic.spec.ts",
   title: () => paymentDiagnosticCaptureTitle,
 };
@@ -363,6 +364,7 @@ export function journeyCaptureProducers(locale, shard) {
         file: entry.file ?? applicationSpec,
         project: entry.project ?? project,
         title: entry.title(theme, locale),
+        role: entry.role,
         shard: entry.shard,
       })),
     ),
@@ -371,10 +373,16 @@ export function journeyCaptureProducers(locale, shard) {
 
 const producedBy =
   (producer) =>
-  ({ project, file, title }) =>
-    project === producer.project &&
-    file === producer.file &&
-    title === producer.title;
+  (row) => {
+    const { project, file, title } = row;
+    const role = row.id?.split("/")[1];
+    return (
+      (!producer.role || role === producer.role) &&
+      project === producer.project &&
+      file === producer.file &&
+      title === producer.title
+    );
+  };
 
 export function journeyCapturePaths(locale, shard, cases = []) {
   if (shard === "keycloak-identity") {
