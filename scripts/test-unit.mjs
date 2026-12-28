@@ -344,6 +344,7 @@ export const unitFiles = [
   "tests/meta-groups-control-api.test.mjs",
   "tests/meta-account-relation.test.mjs",
   "tests/meta-signup.test.mjs",
+  "tests/meta-signup-throughput.test.mjs",
   "tests/meta-coexistence.test.mjs",
   "tests/meta-signup-portal.test.mjs",
   "tests/meta-signup-sdk.test.mjs",

@@ -35,6 +35,7 @@ export const tenantPortalFiles = [
   "app/ConnectNumber.tsx",
   "app/ConnectPhone.tsx",
   "app/ConnectionDetail.tsx",
+  "app/number/WahaGroupInitiationPolicy.tsx",
   "app/Groups.tsx",
   "app/groups/model.ts",
   "app/groups/RoutingCatalogSelect.tsx",
