@@ -80,6 +80,7 @@ import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
+import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
 import { verifyDueWorkDiscovery } from "../tests/due-work-discovery-postgres.mjs";
@@ -6346,6 +6347,8 @@ if (shouldRun("workspaceClosure")) {
     ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
     // After the scenarios above: it empties the shared work queues first.
     ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl })],
+    // Last in shard 4, running in its own temporary database so plans stay isolated.
+    ["databaseScale",()=>verifyDatabaseScale({adminUrl,appUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
