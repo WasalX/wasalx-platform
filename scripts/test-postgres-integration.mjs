@@ -92,6 +92,7 @@ import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
+import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 import { verifyMetaWebhookBatches } from "../tests/meta-webhook-batch-postgres.mjs";
@@ -6214,6 +6215,7 @@ if (shouldRun("caseWorkspaceHealth")) {
 }
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
 if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeMembership",()=>verifyNativeMembership(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native membership PostgreSQL failed",error)}
+if(shouldRun("clientRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("clientRouting",()=>verifyClientRoutingPostgres(adminUrl,appUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Client routing PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
 if(shouldRun("groupMemberRoutingBulk"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("groupMemberRoutingBulk",()=>verifyGroupMemberRoutingBulk(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Group member routing bulk PostgreSQL failed",error)}
 if (shouldRun("platformSettings")) {
