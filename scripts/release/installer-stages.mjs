@@ -765,14 +765,21 @@ export function createCandidatePlan(catalog, compose, project) {
   return plan;
 }
 
-export async function writeCandidateComposeOverlay({ directory, model, plan }) {
+export async function writeCandidateComposeOverlay({ directory, model, plan, project }) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const services = {};
   for (const image of plan) {
     for (const service of imageServices(model, image.dockerfile)) services[service] = { image: image.reference };
   }
-  const path = resolve(directory, "candidate-images.compose.json");
-  await writeFile(path, `${JSON.stringify({ services })}\n`, { flag: "wx", mode: 0o600 });
+  if (project !== undefined) assert.match(project, /^[a-z0-9][a-z0-9_.-]{0,62}$/u, "invalid Compose project name");
+  const path = resolve(directory, project === undefined
+    ? "candidate-images.compose.json" : `candidate-images.${project}.compose.json`);
+  const contents = `${JSON.stringify({ services })}\n`;
+  try { await writeFile(path, contents, { flag: "wx", mode: 0o600 }); }
+  catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    assert.equal(await readFile(path, "utf8"), contents, "candidate Compose overlay differs from the current Compose model");
+  }
   return path;
 }
 
@@ -1125,8 +1132,9 @@ async function main() {
   const catalogBytes = await readFile(resolve(repository, "release/installer-images.json"));
   const catalog = JSON.parse(catalogBytes.toString("utf8"));
   const plan = createCandidatePlan(catalog, safeCompose, project);
+  const privateDirectory = resolve(homedir(), `.local/state/wasalx-compose/${candidateSha}/${project}`);
   const candidateComposeOverlay = await writeCandidateComposeOverlay({
-    directory: resolve(repository, `output/release-evidence/${candidateSha}`), model: safeCompose, plan,
+    directory: privateDirectory, model: safeCompose, plan, project,
   });
   const candidateComposeArguments = [...composeArguments, "--file", candidateComposeOverlay];
 
@@ -1139,7 +1147,7 @@ async function main() {
         hostedImages, hostedImagesSha256, hostedTrustedRoot, imageSource, localRegistry, target,
         devSkipPublicWebhookPreflight, devFreshHeld, devSimulator,
         project, envFile, repository, capturePreimage: rest.includes("--capture-preimage"),
-        privateDirectory: resolve(homedir(), `.local/state/wasalx-compose/${candidateSha}/${project}`),
+        privateDirectory,
         nativePackage: catalog.tenantProvisioning.package, model: safeCompose, directory: resolve(repository, `output/release-evidence/${candidateSha}`),
         devPreimagesFile, devPreimagesSha256, captureDevPreimagesFile, devReviewAuthOrigins, service, drained: rest.includes("--drained"), retryReviewed: rest.includes("--retry-reviewed"),
         progress: stage === "admit-hosted" ? admissionProgress() : undefined });

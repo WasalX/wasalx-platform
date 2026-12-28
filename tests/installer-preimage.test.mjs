@@ -12,7 +12,7 @@ import { assertRetainedPreimage, composePreimage, composeServiceHash, preserveRe
 import { assertRollbackInventory, rollbackStatePath } from "../scripts/release/installer-rollback-state.mjs";
 import { diagnosePreimageRerender } from "../scripts/release/diagnose-preimage-rerender.mjs";
 import { devValueDigest } from "../scripts/release/installer-stack.mjs";
-import { executeStage } from "../scripts/release/installer-stages.mjs";
+import { executeStage, writeCandidateComposeOverlay } from "../scripts/release/installer-stages.mjs";
 import { formatComposeFailure, waitForComposeBinary } from "./support/compose-readiness.mjs";
 
 const id = "c".repeat(64);
@@ -233,6 +233,7 @@ test("signed dev preflight overlaps four reads and retains evidence in census or
     enterComposeStageLock: () => null, repository: root, statfs: () => ({ bavail: 20, bsize: 1024 ** 3 }),
     verifyBuildContext: () => Buffer.from("fixture"), readFile: () => Buffer.from('{"tenantProvisioning":{}}'),
     sha256, createCandidatePlan: empty, homedir: () => root,
+    writeCandidateComposeOverlay,
     run(program, args) {
       if (program === "node") return 0;
       if (args[0] === "context") return "default";

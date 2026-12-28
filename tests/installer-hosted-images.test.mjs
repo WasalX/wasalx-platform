@@ -37,6 +37,26 @@ test("candidate image references are isolated per Compose project", async t => {
   assert.deepEqual(JSON.parse(await readFile(overlay)), { services: { portal: { image: portalOne } } });
 });
 
+test("candidate Compose overlays are reusable per stage and isolated per project", async t => {
+  const root = await mkdtemp(join(tmpdir(), "candidate-compose-overlays-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const candidateSha = "a".repeat(40), directory = join(root, candidateSha);
+  const model = { services: { portal: { image: "wasalx/portal:local", build: { dockerfile: "Dockerfile.portal" } } } };
+  const one = createCandidatePlan(catalog, model, "wasalx-dev-one");
+  const two = createCandidatePlan(catalog, model, "wasalx-dev-two");
+  const firstPath = await writeCandidateComposeOverlay({ directory, model, plan: one, project: "wasalx-dev-one" });
+  for (const stage of ["preflight", "preload-hosted", "build", "replace", "smoke", "rollback"]) {
+    assert.equal(await writeCandidateComposeOverlay({ directory, model, plan: one, project: "wasalx-dev-one" }), firstPath,
+      `${stage} must reuse the project overlay`);
+  }
+  const secondPath = await writeCandidateComposeOverlay({ directory, model, plan: two, project: "wasalx-dev-two" });
+  assert.notEqual(secondPath, firstPath);
+  assert.match(firstPath, /candidate-images\.wasalx-dev-one\.compose\.json$/u);
+  assert.match(secondPath, /candidate-images\.wasalx-dev-two\.compose\.json$/u);
+  assert.notEqual(await readFile(firstPath, "utf8"), await readFile(secondPath, "utf8"));
+  await assert.rejects(writeCandidateComposeOverlay({ directory, model, plan: two, project: "wasalx-dev-one" }), /overlay differs/u);
+});
+
 test("local registry only accepts loopback and explicitly allowed endpoints", () => {
   assertLocalRegistry(localRegistry, {});
   const endpoint = "registry.example.invalid:5000";
