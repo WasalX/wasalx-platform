@@ -344,6 +344,11 @@ test("privacy repository applies media retention, expires holds with audit, and 
   assert.match(repository, /SET state='EXPIRED',released_at=expires_at/);
   assert.match(repository, /app\.has_applicable_privacy_hold\('PARTICIPANT'/);
   assert.match(repository, /app\.has_applicable_privacy_hold\('ZAMMAD_TICKET'/);
+  const coexistence = await readFile(new URL("../services/connector-worker/src/meta-coexistence-repository.ts", import.meta.url), "utf8");
+  const cutoffSql = coexistence.slice(coexistence.indexOf("WITH blocked AS MATERIALIZED"), coexistence.indexOf("for (const row of rows)"));
+  assert.equal((cutoffSql.match(/clock_timestamp\(\)/g) ?? []).length, 1);
+  assert.match(cutoffSql, /to_timestamp\(blocked\.min_timestamp\) < blocked\.cutoff_at/);
+  assert.equal((coexistence.match(/(?:message|contact)\.timestamp \* 1000 < row\.cutoffAt\.getTime\(\)/g) ?? []).length, 2);
   assert.match(repository, /make_interval\(days=>policy\.media_days\)/);
   assert.match(repository, /message\.provider_metadata-'media_object_id'/);
   assert.match(repository, /Related media expired under the tenant retention policy/);
@@ -912,7 +917,9 @@ test('user export discovers ticket read targets and finalizes without business m
   }, release() {} };
   const repository = new PrivacyRepository({ connect: async () => client });
   repository.ticketIdsForScope = async () => ['77'];
-  repository.insertTarget = async (_client, _job, type, id) => { targets.push({ type, id }); };
+  repository.insertTicketTargetsBatch = async (_client, _job, ids) => {
+    targets.push(...ids.map((id) => ({ type: "ZAMMAD_TICKET", id })));
+  };
   repository.targetCounts = async () => ({ ZAMMAD_TICKET: 1 });
   const current = job({ jobType: 'EXPORT', stage: 'DISCOVER', disposition: 'EXPORT_ONLY', scopeType: 'ZAMMAD_USER', scopeValue: '77' });
   await repository.discover(current, 'lease-a');
@@ -925,6 +932,77 @@ test('user export discovers ticket read targets and finalizes without business m
   assert.equal(calls.some(call => /^\s*(INSERT|UPDATE|DELETE)/u.test(call.sql)), false);
   repository.targetCounts = async () => ({ ZAMMAD_TICKET: 1, NORMALIZED_MESSAGE: 1 });
   await assert.rejects(repository.finalize({ ...current, stage: 'LOCAL' }, 'lease-a'), /destructive target/);
+});
+
+test('privacy ticket target discovery keeps insert statement count bounded', async () => {
+  const queries = [];
+  const client = { query: async (sql, values = []) => {
+    queries.push({ sql, values });
+    return { rows: [], rowCount: 0 };
+  } };
+  const repository = new PrivacyRepository({ connect: async () => client });
+  await repository.insertTicketTargetsBatch(client, job(), Array.from({ length: 250 }, (_, index) => String(index)));
+  const inserts = queries.filter(({ sql }) => sql.includes('INSERT INTO privacy_job_targets'));
+  assert.equal(inserts.length, 3);
+  assert.deepEqual(inserts.map(({ values }) => values[2].length), [100, 100, 50]);
+});
+
+test('privacy ticket hold checks batch 25 IDs and stop on a later held ticket', async () => {
+  const queries = [];
+  const client = {
+    query: async (sql, values = []) => {
+      queries.push({ sql, values });
+      const held = values[1]?.includes("held-ticket");
+      return { rows: held ? [{ ticket_id: "held-ticket" }] : [], rowCount: held ? 1 : 0 };
+    },
+  };
+  const repository = new PrivacyRepository({ connect: async () => client });
+  const ticketIds = Array.from({ length: 51 }, (_, index) => `ticket-${index}`);
+  ticketIds[42] = "held-ticket";
+  await assert.rejects(() => repository.assertTicketsUnheld(client, job(), ticketIds), PrivacyLegalHoldError);
+  assert.deepEqual(queries.map(({ values }) => values[1].length), [25, 25]);
+  assert.ok(queries.every(({ sql }) => /LIMIT 1/u.test(sql) && !/ORDER BY requested\.ticket_id/u.test(sql)));
+});
+
+test('public privacy claim updates claimed request rows in one statement', async () => {
+  const first = job({ requestId: "20000000-0000-4000-8000-000000000001" });
+  const second = job({ id: "30000000-0000-4000-8000-000000000002", requestId: "20000000-0000-4000-8000-000000000002" });
+  const row = current => ({
+    id: current.id,
+    tenant_id: current.tenantId,
+    request_id: current.requestId,
+    job_type: current.jobType,
+    scope_type: current.scopeType,
+    scope_value: current.scopeValue,
+    disposition: current.disposition,
+    state: current.state,
+    stage: current.stage,
+    attempts: current.attempts,
+    max_attempts: current.maxAttempts,
+    fencing_token: current.fencingToken,
+    created_at: current.createdAt,
+    zammad_base_url: current.zammadBaseUrl,
+    zammad_privacy_secret_reference: current.zammadPrivacySecretReference,
+    unmatched_diagnostic_hours: current.unmatchedDiagnosticHours,
+    export_ttl_hours: current.exportTtlHours,
+    export_part_number: null,
+    export_part_cursors: null,
+  });
+  const queries = [];
+  const client = {
+    query: async (sql, values = []) => {
+      queries.push({ sql, values });
+      if (sql.includes("WITH claimed AS (SELECT * FROM app.claim_privacy_jobs")) return { rows: [row(first), row(second)] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {},
+  };
+  const repository = new PrivacyRepository({ connect: async () => client });
+  const claimed = await repository.claim(tenantId, "40000000-0000-4000-8000-000000000001", 100);
+  assert.deepEqual(claimed.map(item => item.id), [first.id, second.id]);
+  const updates = queries.filter(({ sql }) => sql.includes("UPDATE privacy_requests SET state='RUNNING'"));
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0].values, [tenantId, [first.requestId, second.requestId]]);
 });
 
 test("tenant signup metadata reaches uploaded bytes and count-only completion", async () => {
