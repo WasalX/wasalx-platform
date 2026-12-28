@@ -29,6 +29,7 @@ import type {
   MetaTransitionOperatorAction,
 } from "../../packages/core/src/meta-transition-operator-contract.ts";
 import { captureViewport } from "./viewport-capture";
+import { expectFieldError } from "./field-errors";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 // A signed operator session opens the real platform. Only transition APIs are mocked.
@@ -547,26 +548,56 @@ test("operator records three explicit local reviews and independently selected m
     exact: true,
   });
   const evidence = dialog.getByLabel(text("evidence"), { exact: true });
-  const alert = dialog.getByRole("alert").filter({ hasText: /\S/u });
   await test.step("Validate required evidence field", async () => {
     await evidenceConfirmation.uncheck();
     await evidence.fill("");
     await pressWhenReady(reviewApproval, "Enter");
     await expect(evidence).toBeFocused();
-    await expect(alert).toHaveCount(0);
+    await expectFieldError(
+      locale,
+      dialog,
+      evidence,
+      "transition-evidence-input-error",
+      text("evidenceRequired"),
+    );
+    await expectFieldError(
+      locale,
+      dialog,
+      termsConfirmation,
+      "transition-terms-error",
+      text("acceptTermsRequired"),
+    );
+    await expectFieldError(
+      locale,
+      dialog,
+      evidenceConfirmation,
+      "transition-evidence-error",
+      text("confirmEvidenceRequired"),
+    );
     await expect(recordApproval).toHaveCount(0);
     expect(h.writes).toHaveLength(3);
+    await evidence.fill("not-a-digest");
+    await pressWhenReady(reviewApproval, "Enter");
+    await expect(evidence).toBeFocused();
+    await expectFieldError(
+      locale,
+      dialog,
+      evidence,
+      "transition-evidence-input-error",
+      text("evidenceInvalid"),
+    );
     await evidence.fill("b".repeat(64));
+    await expect(evidence).not.toHaveAttribute("aria-invalid");
   });
 
-  for (const [checkbox, message] of [
-    [termsConfirmation, "acceptTermsRequired"],
-    [evidenceConfirmation, "confirmEvidenceRequired"],
+  for (const [checkbox, errorId, message] of [
+    [termsConfirmation, "transition-terms-error", "acceptTermsRequired"],
+    [evidenceConfirmation, "transition-evidence-error", "confirmEvidenceRequired"],
   ] as const) {
     await test.step(`Validate and recover ${message}`, async () => {
       await pressWhenReady(reviewApproval, "Enter");
       await expect(checkbox).toBeFocused();
-      await expect(checkbox).toHaveAttribute("aria-invalid", "true");
+      await expectFieldError(locale, dialog, checkbox, errorId, text(message));
       // The shared aria-invalid rule beats this screen's currentColor focus ring (issue 919).
       const ring = await checkbox.evaluate((input) => {
         const probe = document.createElement("span");
@@ -578,17 +609,16 @@ test("operator records three explicit local reviews and independently selected m
         return [style.outlineColor, style.outlineStyle, danger];
       });
       expect(ring.slice(0, 2)).toEqual([ring[2], "solid"]);
-      await expect(checkbox).toHaveAccessibleDescription(text(message));
-      await expect(alert).toHaveText(text(message));
-      await expect(alert).toBeInViewport();
+      const errorText = dialog.locator(`#${errorId}`);
+      await expect(errorText).toBeInViewport();
       await expect(recordApproval).toHaveCount(0);
       expect(h.writes).toHaveLength(3);
-      await screenshot(page, info, message, alert, checkbox);
+      await screenshot(page, info, message, errorText, checkbox);
 
       await page.keyboard.press("Space");
       await expect(checkbox).toBeChecked();
       await expect(checkbox).toHaveAccessibleDescription("");
-      await expect(alert).toHaveCount(0);
+      await expect(errorText).toHaveCount(0);
     });
   }
   await screenshot(

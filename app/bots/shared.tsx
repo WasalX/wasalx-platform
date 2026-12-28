@@ -27,6 +27,18 @@ export type BotMediaAsset = {
   state: string;
 };
 
+export function isTicketEventFlowRow(row: Row) {
+  return (
+    row.kind === "TICKET_EVENT" ||
+    Boolean(
+      row.definition &&
+      typeof row.definition === "object" &&
+      "kind" in row.definition &&
+      row.definition.kind === "TICKET_EVENT",
+    )
+  );
+}
+
 export function State({ value }: { value: unknown }) {
   const { t } = useI18n();
   const normalized = String(value).toLowerCase();

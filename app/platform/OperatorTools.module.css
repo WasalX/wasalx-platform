@@ -124,8 +124,14 @@
   font-weight: var(--wx-weight-medium);
 }
 
+.tools :is(.primary, .secondary):disabled,
+.tools :is(.primary, .secondary)[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.56;
+}
+
 .tools .primary,
-.tools .primary:hover:not(:disabled) {
+.tools .primary:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--wx-color-accent-solid);
   background: var(--wx-color-accent-solid);
   color: var(--wx-color-on-solid);

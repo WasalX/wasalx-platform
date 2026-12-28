@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { formatNumber } from "../../lib/i18n/format";
 import { Card, EmptyNote, IconTile, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
+import { useIncrementalWindow } from "../table-window";
 import type { Row } from "./shared";
 import styles from "./bots.module.css";
 
@@ -104,6 +105,20 @@ export function BotList({
 }) {
   const { locale, t } = useI18n();
   const [starter, setStarter] = useState<BotStarter>("support");
+  const {
+    limit: botsShown,
+    hasMore: moreBots,
+    bindEnd: bindBotsEnd,
+  } = useIncrementalWindow(families.length);
+  const activeNumberCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const assignment of assignments) {
+      if (assignment.state !== "ACTIVE") continue;
+      const id = String(assignment.flow_family_id);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }, [assignments]);
   return (
     <div className={styles.stack}>
       {canWrite ? (
@@ -148,41 +163,20 @@ export function BotList({
               <span>{t("botList.column.status")}</span>
               <span />
             </div>
-            {families.map((family) => {
-              const numbers = assignments.filter(
-                (assignment) =>
-                  assignment.state === "ACTIVE" &&
-                  String(assignment.flow_family_id) === family.id,
-              ).length;
-              return (
-                <article className={styles.item} key={family.id}>
-                  <div className={styles.name}>
-                    <IconTile hue="violet" icon="bot" />
-                    <span>
-                      <b>{family.name}</b>
-                    </span>
-                  </div>
-                  <span className={styles.quiet}>
-                    {t(
-                      numbers === 1 ? "botList.numbersOne" : "botList.numbers",
-                      { count: formatNumber(numbers, locale) },
-                    )}
-                  </span>
-                  <span className={styles.quiet}>
-                    {t("botList.people", { count: talkingTo(family.id) })}
-                  </span>
-                  <BotStateTags assignments={assignments} family={family} />
-                  <button
-                    aria-label={t("botList.open", { name: family.name })}
-                    className={styles.open}
-                    onClick={() => open(family.id)}
-                    type="button"
-                  >
-                    <MarketingIcon name="chevronend" />
-                  </button>
-                </article>
-              );
-            })}
+            {families.slice(0, botsShown).map((family) => (
+              <BotListRow
+                key={family.id}
+                family={family}
+                assignments={assignments}
+                numbers={activeNumberCounts.get(family.id) ?? 0}
+                peopleText={t("botList.people", {
+                  count: talkingTo(family.id),
+                })}
+                locale={locale}
+                open={open}
+              />
+            ))}
+            {moreBots ? <div ref={bindBotsEnd} aria-hidden="true" /> : null}
           </>
         ) : (
           <EmptyNote icon="bot" title={t("bot.flows.emptyTitle")} />
@@ -208,3 +202,46 @@ export function BotList({
     </div>
   );
 }
+
+const BotListRow = memo(function BotListRow({
+  family,
+  assignments,
+  numbers,
+  peopleText,
+  locale,
+  open,
+}: {
+  family: BotFamily;
+  assignments: Row[];
+  numbers: number;
+  peopleText: string;
+  locale: "en" | "ar";
+  open: (familyId: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <article className={styles.item}>
+      <div className={styles.name}>
+        <IconTile hue="violet" icon="bot" />
+        <span>
+          <b>{family.name}</b>
+        </span>
+      </div>
+      <span className={styles.quiet}>
+        {t(numbers === 1 ? "botList.numbersOne" : "botList.numbers", {
+          count: formatNumber(numbers, locale),
+        })}
+      </span>
+      <span className={styles.quiet}>{peopleText}</span>
+      <BotStateTags assignments={assignments} family={family} />
+      <button
+        aria-label={t("botList.open", { name: family.name })}
+        className={styles.open}
+        onClick={() => open(family.id)}
+        type="button"
+      >
+        <MarketingIcon name="chevronend" />
+      </button>
+    </article>
+  );
+});
