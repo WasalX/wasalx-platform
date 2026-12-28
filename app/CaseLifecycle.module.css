@@ -5,6 +5,7 @@
 }
 .panel {
   overflow: hidden;
+  contain: layout style;
 }
 .toolbar {
   display: flex;
@@ -261,6 +262,9 @@
   }
   .table td:nth-child(6) {
     grid-area: action;
+  }
+  .table tbody tr:not([data-table-window-spacer]) {
+    contain: layout style;
   }
   .table td {
     padding: 0;
