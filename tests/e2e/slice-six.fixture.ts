@@ -6,6 +6,8 @@ import {
 } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { localeMetadata } from "../../lib/i18n/locales";
+import { formatNumber } from "../../lib/i18n/format";
+import { expectFieldError } from "./field-errors";
 import {
   openSettingsSection,
   tenantWorkspace,
@@ -1195,6 +1197,21 @@ export function registerSliceSixJourneys(
             name: t("tenant.settings.actions.save"),
             exact: true,
           });
+        // #1516: a rejected value is named under the field and never sent; the version check below proves it.
+        await retention.fill("3651");
+        await save.click();
+        await expect(retention).toBeFocused();
+        await expectFieldError(
+          locale,
+          tenantWorkspace(page).locator("#settings-panel"),
+          retention,
+          "group-history-default-retention-error",
+          t("tenant.group.configuration.blockers.retention", {
+            min: formatNumber(1, locale),
+            max: formatNumber(3650, locale),
+          }),
+          "group-history-default-retention-error group-history-default-retention-help",
+        );
         for (const [index, days] of bounds.entries()) {
           await retention.fill(String(days));
           const pending = page.waitForResponse(
@@ -1209,11 +1226,12 @@ export function registerSliceSixJourneys(
             retentionDays: days,
             expectedVersion: defaults.version + index,
           });
+          // Save goes with the unsaved change, so the result takes focus (#1529).
           await expect(
-            page.getByText(t("tenant.settings.groupHistory.saved"), {
-              exact: true,
-            }),
-          ).toBeVisible();
+            page
+              .getByRole("status")
+              .filter({ hasText: t("tenant.settings.groupHistory.saved") }),
+          ).toBeFocused();
           expect(await (await request.get(defaultsPath)).json()).toMatchObject({
             group_history_default_retention_days: days,
           });

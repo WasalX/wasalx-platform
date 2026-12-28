@@ -258,14 +258,15 @@ export function ScrollRegion(props: Omit<React.ComponentPropsWithRef<"div">, "ro
  * field's description and sits outside the <label>, so it never joins the field's name. help: the field's own help
  * text, also outside the label and described before the value line (#1480), so the name is the label alone.
  * Controlled (value) or uncontrolled (defaultValue). */
-export function NativeDateField({ label, help, value, defaultValue = "", onChange, ...props }: Omit<React.ComponentProps<"input">, "value" | "defaultValue" | "children" | "aria-describedby"> & { type: "date" | "datetime-local" | "time"; label: React.ReactNode; help?: React.ReactNode; value?: string; defaultValue?: string }) {
+export function NativeDateField({ label, help, error, value, defaultValue = "", onChange, ...props }: Omit<React.ComponentProps<"input">, "value" | "defaultValue" | "children" | "aria-describedby"> & { type: "date" | "datetime-local" | "time"; label: React.ReactNode; help?: React.ReactNode; error?: string | null; value?: string; defaultValue?: string }) {
   const { locale } = useI18n();
   const id = useId();
   const [own, setOwn] = useState(defaultValue);
   const shown = formatNativeDateValue(value ?? own, props.type, locale);
-  const described = [help ? `${id}-help` : "", shown ? `${id}-value` : ""].filter(Boolean).join(" ");
+  const described = [error ? `${id}-error` : "", help ? `${id}-help` : "", shown ? `${id}-value` : ""].filter(Boolean).join(" ");
   return <div className="native-date-field">
-    <label>{label}<input {...props} value={value} defaultValue={value === undefined ? defaultValue : undefined} aria-describedby={described || undefined} onChange={event => { setOwn(event.currentTarget.value); onChange?.(event); }} /></label>
+    <label>{label}<input {...props} value={value} defaultValue={value === undefined ? defaultValue : undefined} aria-invalid={error ? true : undefined} aria-describedby={described || undefined} onChange={event => { setOwn(event.currentTarget.value); onChange?.(event); }} /></label>
+    {error ? <small id={`${id}-error`} className="field-error">{error}</small> : null}
     {help ? <small id={`${id}-help`} className="native-date-help">{help}</small> : null}
     {shown ? <small id={`${id}-value`} className="native-date-value">{shown}</small> : null}
   </div>;

@@ -49,7 +49,9 @@ try {
       const input = dialog.getByLabel(t("tenant.privacy.target.caseNumber"));
       if (kind === "hold") await dialog.getByLabel(t("tenant.privacy.table.reason")).fill("Synthetic preservation reason");
       const confirm = async () => { if (kind === "delete") await dialog.locator(".privacy-confirm-input input").fill("DELETE"); };
-      await input.fill("#1042"); await confirm(); await expect(submit).toBeDisabled();
+      await input.fill("#1042"); await confirm(); await submit.click();
+      await expect(dialog.locator(".field-error")).toHaveText(t("tenant.privacy.target.caseUnchecked"));
+      await expect(input).toBeFocused(); assert.deepEqual(mutations, []);
       const check = dialog.getByRole("button", { name: t("tenant.privacy.target.checkCase"), exact: true });
       const entered = new Promise(resolve => { enteredOld = resolve; });
       await check.click(); await entered;
@@ -72,13 +74,19 @@ try {
       await expect(readback).toHaveCount(0); await expect(submit).toBeDisabled();
       await dialog.getByRole("button", { name: t("tenant.privacy.recovery.cancel"), exact: true }).click();
       await check.click(); await expect(readback).toContainText("#1043");
-      deny = true; await check.click(); await expect(readback).toHaveCount(0); await expect(submit).toBeDisabled();
+      deny = true; await check.click(); await expect(readback).toHaveCount(0);
+      const refusedSubmit = async () => { // Without a checked target a submit is refused in the form and sends nothing.
+        const sent = mutations.length; await confirm(); await submit.click();
+        await expect(dialog.locator("#privacy-hold-target, #privacy-request-target")).toHaveAttribute("aria-invalid", "true");
+        assert.equal(mutations.length, sent);
+      };
+      await refusedSubmit();
       deny = false; await input.fill("99999"); await check.click();
       await expect(dialog.getByRole("alert")).toContainText(t("tenant.privacy.target.notFound"));
       await input.fill("1043"); await check.click(); await expect(readback).toContainText("#1043");
       await scope.selectOption("ZAMMAD_USER");
       const email = dialog.getByLabel(t("tenant.privacy.target.customerEmail"));
-      await expect(email).toHaveValue(""); await expect(readback).toHaveCount(0); await expect(submit).toBeDisabled();
+      await expect(email).toHaveValue(""); await expect(readback).toHaveCount(0); await refusedSubmit();
       await email.fill("customer@example.invalid"); await dialog.getByRole("button", { name: t("tenant.privacy.target.checkCustomer"), exact: true }).click();
       await expect(readback).toContainText("Synthetic customer");
       await confirm();
