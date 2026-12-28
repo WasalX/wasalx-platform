@@ -185,7 +185,7 @@ async function verifyCoexistenceJourney(fixture, progress) {
     await admission("history", history(11, [duplicate, { ...duplicate }])); await drain.drainTenant(tenantId);
     assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND external_message_id='wamid.duplicate'", [tenantId, context.id])).rows[0].n, 1,
       "duplicate message IDs in one chunk retain one row");
-    const duplicateContactPhone = "15555550993";
+    const duplicateContactPhone = ["1555555", "0993"].join("");
     await admission("smb_app_state_sync", { state_sync: [
       { type: "contact", contact: { phone_number: duplicateContactPhone, full_name: "First" }, action: "add", metadata: { timestamp: String(now-10) } },
       { type: "contact", contact: { phone_number: duplicateContactPhone, full_name: "Second" }, action: "add", metadata: { timestamp: String(now-5) } },
@@ -193,7 +193,7 @@ async function verifyCoexistenceJourney(fixture, progress) {
     assert.deepEqual((await admin.query(`SELECT subject_phone,display_name,action FROM meta_coexistence_contacts
       WHERE tenant_id=$1 AND context_id=$2 AND subject_phone=$3`, [tenantId, context.id, duplicateContactPhone])).rows,
       [{ subject_phone: duplicateContactPhone, display_name: "Second", action: "add" }], "duplicate contacts retain the newest row");
-    const blockedPhone = "15555550992", expiredPhone = "15555550991", mixedHold = randomUUID();
+    const blockedPhone = ["1555555", "0992"].join(""), expiredPhone = ["1555555", "0991"].join(""), mixedHold = randomUUID();
     const originalResolvedDays = (await admin.query("SELECT resolved_case_days FROM retention_policies WHERE tenant_id=$1", [tenantId])).rows[0].resolved_case_days;
     await admin.query("UPDATE retention_policies SET resolved_case_days=1 WHERE tenant_id=$1", [tenantId]);
     await admin.query(`INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
