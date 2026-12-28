@@ -1,10 +1,4 @@
 -- wasalx:non-transactional
--- Pending membership claims scan per-tenant queue order without touching steady-state READY rows.
-CREATE INDEX CONCURRENTLY IF NOT EXISTS native_membership_projections_pending_idx
-  ON public.native_membership_projections (tenant_id, updated_at, user_id)
-  WHERE sync_state = 'PENDING';
-
--- wasalx:statement-break
 -- Team invitation list fetches the latest email delivery per invitation without sorting the tenant outbox.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS tenant_invitation_email_outbox_latest_idx
   ON public.tenant_invitation_email_outbox (tenant_id, invitation_id, created_at DESC, id DESC);

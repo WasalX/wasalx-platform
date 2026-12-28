@@ -577,7 +577,6 @@ export async function verifyGroupMemberRoutingBulk(
 
     // 3. Plan-shape regression checks for 0262 sync & list indexes as wasalx_app with RLS active
     const expectedIndexes = [
-      "native_membership_projections_pending_idx",
       "tenant_invitation_email_outbox_latest_idx",
       "group_bindings_tenant_rule_set_idx",
     ];
@@ -610,13 +609,6 @@ export async function verifyGroupMemberRoutingBulk(
       });
       return result;
     };
-    const pendingPlan = await explainPlanText(
-      `SELECT * FROM native_membership_projections
-        WHERE tenant_id = $1 AND sync_state = 'PENDING'
-        ORDER BY updated_at, user_id FOR UPDATE SKIP LOCKED LIMIT 1`,
-      [tenantA],
-    );
-    assert.match(pendingPlan, /native_membership_projections_pending_idx/u);
     const outboxPlan = await explainPlanText(
       `SELECT state, attempts, error_code, safe_error, updated_at
          FROM tenant_invitation_email_outbox
