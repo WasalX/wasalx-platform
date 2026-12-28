@@ -1449,3 +1449,64 @@ test("automation ticket navigation preserves the canonical role permission and n
   assert.equal(can("auditor", "ticket:read"), false);
   assert.equal(can("agent", "ticket:read"), true);
 });
+
+test("bot flow activation inserts all action revision pins in a single set-based statement", async () => {
+  const actions = Array.from({ length: 50 }, (_, index) => ({
+    id: `45000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    action_key: `orders.flow_action_${index + 1}`,
+    active_revision_id: `45100000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    response_mapping: { "action.status": "/status" },
+    kind: "HTTP_JSON",
+    endpoint_url: `https://orders.example/v1/${index + 1}`,
+    http_method: "GET",
+    auth_scheme: "NONE",
+    secret_reference: null,
+  }));
+  const nodes = actions.map((action, index) => ({
+    id: `step_${index + 1}`,
+    type: "action",
+    actionId: action.action_key,
+    input: {},
+    onSuccess: index + 1 < actions.length ? `step_${index + 2}` : "done",
+    onFailure: "done",
+  }));
+  nodes.push({ id: "done", type: "end" });
+  const flowDef = { schemaVersion: 1, name: "Bulk actions flow", start: "step_1", maxSteps: 20, nodes };
+  const pinInserts = [];
+  const client = {
+    query: async (sql, values = []) => {
+      if (sql.includes("pg_advisory_xact_lock") || sql.includes("FROM bot_flow_operations") || sql.includes("INSERT INTO bot_flow_operations") || sql.includes("INSERT INTO audit_events")) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("FROM bot_flow_versions WHERE")) {
+        return { rows: [{ definition: flowDef, family_id: familyId, supersedes_flow_version_id: null, snapshot_sha256: "a".repeat(64) }] };
+      }
+      if (sql.includes("FROM automation_action_revision_pins pin")) return { rows: [] };
+      if (sql.includes("FROM bot_action_definitions") && sql.includes("state='ACTIVE'")) {
+        assert.match(sql, /ORDER BY id FOR SHARE/u);
+        return { rows: actions };
+      }
+      if (sql.includes("INSERT INTO automation_action_revision_pins")) {
+        pinInserts.push({ sql, values });
+        return { rows: [], rowCount: actions.length };
+      }
+      if (sql.includes("app.activate_bot_flow_version")) {
+        return { rows: [{ active_flow_version_id: versionId, retired_flow_version_id: null, revision: 2, assignments_migrated: 0 }] };
+      }
+      throw new Error(`Unexpected bulk bot flow activation query: ${sql}`);
+    },
+  };
+  const service = new BotFlowsService({
+    withTenant: async (_tenant, callback) => callback(client),
+    rows: async (_tenant, sql, values) => (await client.query(sql, values)).rows,
+  });
+  const result = await service.activate(principal, versionId, "activate-bulk-flow-pins", "request-bulk-flow", {
+    expectedRevision: 1,
+    expectedActiveFlowVersionId: null,
+  });
+  assert.equal(result.flowVersionId, versionId);
+  assert.equal(pinInserts.length, 1, "all 50 action pins must insert in a single set-based statement");
+  assert.match(pinInserts[0].sql, /unnest\(\$3::uuid\[\],\$4::uuid\[\]\)/u);
+  assert.deepEqual(pinInserts[0].values[2], actions.map((action) => action.id));
+  assert.deepEqual(pinInserts[0].values[3], actions.map((action) => action.active_revision_id));
+});

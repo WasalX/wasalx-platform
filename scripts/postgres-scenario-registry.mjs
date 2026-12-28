@@ -6,7 +6,7 @@ import { join } from "node:path";
 export const postgresScenarioGroups = [
   // Keep the shared fixtures and the direct-identity history from before migration 0171 together.
   [ // 88.4 s
-    "migrations", "sharedCore", "metaDirectIdentity", "metaTemplatePreparation", "messageTemplates", "listPaging",
+    "migrations", "sharedCore", "lastOwnerConcurrency", "metaDirectIdentity", "metaTemplatePreparation", "messageTemplates", "listPaging",
     "metaAccountIdentitySuccessor", "metaCostHistoricalRepair", "metaLegacyNullBilling",
     "metaCostFactInterleavings", "metaAccountPolicy", "metaCostProducer", "metaCostTariffAdmissions",
     "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting", "tenantIsolation",
@@ -15,6 +15,7 @@ export const postgresScenarioGroups = [
     "metaLegacyMigration", "metaManagedSoftware", "metaTransitionOperatorReviews",
     "metaPublicTariffAcceptance", "postgresLoadRecovery", "metaCostRetention", "metaCostCustomerHistory",
     "metaLifecycle/worker", "qualificationFixtures", "notifications", "developerAccess", "caseWorkspaceHealth",
+    "tenantDiscovery",
   ],
   [ // 88.2 s
     "metaCostStatements", "metaSignup", "metaDeletion", "accessRequests", "metaCostAgedExpiry", "metaCostMoney",
@@ -26,7 +27,7 @@ export const postgresScenarioGroups = [
     "metaCostFactAndBatchBounds", "metaNumberRelease", "metaCostSnapshotBound",
     "metaTransitionObserverRenewal", "metaCostLookupPrivacy", "metaCostCausalOrders",
     "operatorUuidReplay", "metaTransitionExecution", "metaCostActivationInterleaving", "metaLifecycle/consumers",
-    "metaLifecycle/ingress", "deliveryClaimScale", "metaWebhookBatches",
+    "metaLifecycle/ingress", "deliveryClaimScale", "groupMemberRoutingBulk", "metaWebhookBatches",
   ],
 ];
 

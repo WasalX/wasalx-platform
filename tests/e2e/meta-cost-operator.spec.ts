@@ -1,5 +1,5 @@
 import {openPlatformWorkspace} from "../support/platform-console.mjs";
-import { axeOnReady, pressWhenReady, readStableLayout } from "../helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady, readStableLayout, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Page,type Route,type Locator} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import { createHash } from "node:crypto";
@@ -126,8 +126,18 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
   await page.keyboard.press("Tab");await expect(tableScroll).toBeFocused();
   await expect(tableScroll).toHaveCSS("outline-style","solid");await expect(tableScroll).toHaveCSS("outline-width","2px");
   const scroll=await tableScroll.evaluate(element=>({left:element.scrollLeft,max:element.scrollWidth-element.clientWidth,rtl:getComputedStyle(element).direction==="rtl"}));
-  // #1458: while this wide table is unstacked it must overflow at 390 px, so the keyboard-scroll check below always runs; stacking it moves this guard to another wide table.
-  if(info.project.name==="mobile-390")expect(scroll.max,"the cost preview overflows its region at 390 px").toBeGreaterThan(1);
+  // #1458: at 390 px the tariff preview stacks into cards, so the price fits without sideways scroll; the wide-table keyboard-scroll guard lives in the tablet-820 case below.
+  if(info.project.name==="mobile-390"){
+   expect(scroll.max,"the stacked tariff preview must not scroll sideways at 390 px").toBeLessThanOrEqual(1);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth),"the page must not scroll sideways at 390 px").toBeLessThanOrEqual(1);
+   const rowDisplay=await tableScroll.locator("tbody tr").first().evaluate(row=>getComputedStyle(row).display);
+   expect(rowDisplay,"tariff preview rows stack as grid cards at 390 px").toBe("grid");
+   const priceCell=tableScroll.getByText("USD 0.123456789012",{exact:true});
+   await expect(priceCell,"tariff preview price is wholly on screen at 390 px").toBeInViewport({ratio:1});
+   const [regionBox,priceBox]=await Promise.all([readyBoundingBox(tableScroll),readyBoundingBox(priceCell)]);
+   expect(priceBox!.x).toBeGreaterThanOrEqual(regionBox!.x-1);
+   expect(priceBox!.x+priceBox!.width).toBeLessThanOrEqual(regionBox!.x+regionBox!.width+1);
+  }
   if(scroll.max>1){
    const key=scroll.rtl?(scroll.left>-scroll.max+1?"ArrowLeft":"ArrowRight"):(scroll.left<scroll.max-1?"ArrowRight":"ArrowLeft");
    await page.keyboard.press(key);
@@ -370,6 +380,28 @@ test(
     expect(page.viewportSize()?.width).toBe(820);
     await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
     expect((await page.request.get("/api/meta-costs/accounts")).status()).toBe(401);
+
+    // #1458: moved from the now-stacked tariff preview; at 820 px the operator cost usage table stays wide and unstacked, guarding keyboard sideways-scroll coverage.
+    const wideUsage = h.dialog.getByRole("region", { name: t("cost.tableCaption"), exact: true });
+    await expect(wideUsage).toBeVisible();
+    await wideUsage.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(wideUsage).not.toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(wideUsage).toBeFocused();
+    await expect(wideUsage).toHaveCSS("outline-style", "solid");
+    await expect(wideUsage).toHaveCSS("outline-width", "2px");
+    const wideScroll = await wideUsage.evaluate((element) => ({
+      left: element.scrollLeft,
+      max: element.scrollWidth - element.clientWidth,
+      rtl: getComputedStyle(element).direction === "rtl",
+    }));
+    expect(wideScroll.max, "the wide cost usage table overflows its scroll region at tablet-820").toBeGreaterThan(1);
+    const scrollKey = wideScroll.rtl
+      ? (wideScroll.left > -wideScroll.max + 1 ? "ArrowLeft" : "ArrowRight")
+      : (wideScroll.left < wideScroll.max - 1 ? "ArrowRight" : "ArrowLeft");
+    await page.keyboard.press(scrollKey);
+    await expect.poll(() => wideUsage.evaluate((element) => element.scrollLeft)).not.toBe(wideScroll.left);
 
     const reassess = h.management.getByRole("group", { name: t("cost.manage.reassess"), exact: true });
     const pager = reassess.getByRole("navigation", { name: t("cost.manage.reassessPages"), exact: true });
