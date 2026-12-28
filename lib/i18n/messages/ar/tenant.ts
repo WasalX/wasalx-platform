@@ -1284,6 +1284,8 @@ export const arabicTenantMessages = {
   "tenant.privacy.holdDialog.expiryHelp": "اتركه فارغًا لتبقى الحماية حتى يرفعها أحد.",
   "tenant.privacy.holdDialog.optionalExpiry": "حتى (اختياري)",
   "tenant.privacy.holdDialog.protectedScope": "أي بيانات",
+  "tenant.privacy.holdDialog.expiryInvalid": "اختر تاريخًا كاملًا بدءًا من {date}، أو اترك الحقل فارغًا.",
+  "tenant.privacy.holdDialog.reasonInvalid": "أدخل سببًا لا يقل عن {min} أحرف.",
   "tenant.privacy.holdDialog.scopeHelp":
     "يرى المدققون فقط أن هناك قيمة محمية.",
   "tenant.privacy.holdDialog.title": "حماية بيانات من الحذف",
@@ -1381,6 +1383,7 @@ export const arabicTenantMessages = {
     "تنتقل كل مجموعة تستخدم هذه القواعد إلى هذا الإصدار.",
   "tenant.rules.operation.restoreBody":
     "يُنسخ إلى إصدار جديد ويُنشر. يبقى القديم في القائمة.",
+  "tenant.rules.operation.confirmationLabel": "عبارة التأكيد",
   "tenant.rules.operation.typeRollback": "اكتب",
   "tenant.rules.operation.rollbackConfirmation": "ROLLBACK",
   "tenant.rules.operation.typeRollbackSuffix": "لاستعادة هذا الإصدار.",
@@ -1863,6 +1866,10 @@ export const arabicTenantMessages = {
   "tenant.privacy.target.caseHelp": "استخدم الرقم الظاهر في الوارد.",
   "tenant.privacy.target.customerHelp":
     "استخدم البريد الإلكتروني للعميل كما هو.",
+  "tenant.privacy.target.caseInvalid": "أدخل رقم الحالة بالأرقام فقط.",
+  "tenant.privacy.target.customerInvalid": "أدخل البريد الإلكتروني الكامل للعميل.",
+  "tenant.privacy.target.caseUnchecked": "تحقّق من هذه الحالة قبل المتابعة.",
+  "tenant.privacy.target.customerUnchecked": "تحقّق من هذا العميل قبل المتابعة.",
   "tenant.privacy.target.checkCase": "تحقّق من الحالة",
   "tenant.privacy.target.checkCustomer": "تحقّق من العميل",
   "tenant.privacy.target.loading": "جارٍ التحقق…",
@@ -1913,6 +1920,8 @@ export const arabicTenantMessages = {
     "خطوة مفتاح المرور يدويًا",
   "tenant.connection.authorization.passkey.assertionLabel":
     "الرد من واتساب ويب",
+  "tenant.connection.authorization.passkey.assertionRequired":
+    "الصق الرد من واتساب ويب.",
   "tenant.connection.authorization.passkey.assertionPlaceholder":
     '{"id":"…","rawId":"…","type":"public-key","response":{…}}',
   "tenant.connection.authorization.passkey.challengeCopied":
@@ -1996,6 +2005,7 @@ export const arabicTenantMessages = {
   "tenant.dialog.discard.keepEditing": "متابعة التعديل",
   "tenant.dialog.discard.confirm": "تجاهل التغييرات",
   "tenant.connection.disconnect.confirm": "قطع اتصال واتساب",
+  "tenant.connection.disconnect.confirmationLabel": "عبارة التأكيد",
   "tenant.connection.disconnect.open": "قطع الاتصال",
   "tenant.connection.disconnect.phrase": "DISCONNECT",
   "tenant.connection.disconnect.typePrefix": "اكتب",
@@ -2096,6 +2106,8 @@ export const arabicTenantMessages = {
     "يمكن لموظفي الدعم بدء رسائل في المجموعات",
   "tenant.connection.sendPolicy.reason": "سبب هذا التغيير",
   "tenant.connection.sendPolicy.reasonHelp": "يُحفظ في سجل التدقيق.",
+  "tenant.connection.sendPolicy.reasonTooShort":
+    "أدخل سببًا لا يقل عن {min} أحرف.",
   "tenant.connection.sendPolicy.loading": "جارٍ التحميل…",
   "tenant.connection.sendPolicy.saved": "تم الحفظ.",
   "tenant.connection.sendPolicy.readOnly": "يمكنك رؤية هذا الإعداد دون تغييره.",
@@ -2117,6 +2129,9 @@ export const arabicTenantMessages = {
   "tenant.connection.lifecycle.state.revoked": "مقطوع",
   "tenant.connection.lifecycle.state.running": "قيد التنفيذ",
   "tenant.connection.lifecycle.state.working": "متصل",
+  "tenant.connection.next.check": "التحقق من الحالة الآن",
+  "tenant.connection.next.authorize": "تفويض هذا الرقم",
+  "tenant.connection.next.metaAccess": "مراجعة الوصول إلى Meta",
   "tenant.connection.lifecycle.syncUnavailable":
     "يمكنك تحديث المجموعات هنا فقط إذا فشل التحديث التلقائي.",
   "tenant.connection.loadingLatestState": "جارٍ التحميل…",

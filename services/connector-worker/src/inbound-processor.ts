@@ -7,9 +7,9 @@ import { MetaDirectIdentityError } from "../../../packages/core/src/meta-direct-
 import type { DirectProviderMessage, ProviderMessage, ProviderMessageMutation } from "../../../packages/connectors/src/types.js";
 import { WahaAdapter, normalizeWahaPhone, type WahaReceiptRejection } from "../../../packages/connectors/src/waha.js";
 import { backoffMs } from "../../../packages/core/src/delivery.js";
-import { isWithinBusinessHours, type BusinessCalendar } from "../../../packages/core/src/business-hours.js";
+import { isWithinBusinessHours, type BusinessCalendar, type CalendarWeekday } from "../../../packages/core/src/business-hours.js";
 import { assertMetaCredentialProof, assertMetaLifecycleAccess, MetaLifecycleError, MetaCredentialMetadataError } from "../../../packages/core/src/meta-account-relation.js";
-import type { ZammadAttachment } from "../../../packages/zammad/src/client.js";
+import type { ZammadAttachment, ZammadUser } from "../../../packages/zammad/src/client.js";
 import { formatZammadTicketTitle, ZammadClient, ZammadError } from "../../../packages/zammad/src/client.js";
 import { normalizeMessage, rulesAllowUnmatchedAssociation, testRules, type RuleMatch, type TriggerRule } from "../../../lib/domain.js";
 import {
@@ -35,13 +35,61 @@ import {
 import { isBotActionSecretReference, SecretResolutionError, type SecretResolver } from "./secrets.js";
 import type { DirectBotContext, InboundContext, InboundEvent, InboundMediaContext } from "./types.js";
 
+const DEFAULT_CLAIM_LIMIT = 25;
+const DEFAULT_MAX_BATCHES = 8;
+const DEFAULT_CHAT_CONCURRENCY = 8;
+const DEFAULT_MEDIA_CONCURRENCY = 4;
+const DEFAULT_ZAMMAD_CONCURRENCY = 4;
+const DEFAULT_DRAIN_BUDGET_MS = 80_000;
 const CALENDAR_TTL_MS = 30_000;
+const CALENDAR_ERROR_BACKOFF_MS = 3_000;
 const MAX_CACHED_CALENDARS = 256;
+const CUSTOMER_CACHE_TTL_MS = 60_000;
+const MAX_CACHED_CUSTOMERS = 1_000;
+const CALENDAR_CATALOG_TIMEOUT_MS = 15_000;
+const MAX_CALENDAR_CATALOG_BYTES = 1_048_576;
 const RATING_ANSWER = /^\s*[1-5١-٥۱-۵]\s*$/u;
 
+export type InboundProcessorOptions = {
+  claimLimit?: number;
+  maxBatches?: number;
+  chatConcurrency?: number;
+  mediaConcurrency?: number;
+  zammadConcurrency?: number;
+  drainBudgetMs?: number;
+  calendarTtlMs?: number;
+  calendarErrorBackoffMs?: number;
+  calendarCacheMaxEntries?: number;
+  customerCacheTtlMs?: number;
+  customerCacheMaxEntries?: number;
+  now?: () => number;
+};
+
+type CalendarCatalogEntry =
+  | { kind: "ok"; expiresAt: number; calendars: ReadonlyMap<string, BusinessCalendar> }
+  | { kind: "error"; expiresAt: number };
+
+type ZammadCalendarCatalogClient = ZammadClient & {
+  businessCalendars?: () => Promise<ReadonlyMap<string, BusinessCalendar>>;
+};
+
 export class InboundProcessor {
-  private readonly calendars = new Map<string, { expiresAt: number; value: BusinessCalendar | null }>();
-  private readonly pendingCalendars = new Map<string, Promise<BusinessCalendar | null>>();
+  private readonly calendarCatalogs = new Map<string, CalendarCatalogEntry>();
+  private readonly pendingCalendarCatalogs = new Map<string, Promise<ReadonlyMap<string, BusinessCalendar> | null>>();
+  private readonly customers = new Map<string, { expiresAt: number; value: ZammadUser }>();
+  private readonly pendingCustomers = new Map<string, Promise<ZammadUser>>();
+  private readonly mediaSlots: AsyncSemaphore;
+  private readonly claimLimit: number;
+  private readonly maxBatches: number;
+  private readonly chatConcurrency: number;
+  private readonly zammadConcurrency: number;
+  private readonly drainBudgetMs: number;
+  private readonly calendarTtlMs: number;
+  private readonly calendarErrorBackoffMs: number;
+  private readonly calendarCacheMaxEntries: number;
+  private readonly customerCacheTtlMs: number;
+  private readonly customerCacheMaxEntries: number;
+  private readonly now: () => number;
 
   constructor(
     private readonly repository: InboundRepository,
@@ -50,13 +98,56 @@ export class InboundProcessor {
     private readonly maxAttempts = 8,
     private readonly actionTransport?:BotActionTransport,
     private readonly appId=process.env.META_APP_ID,
-  ) {}
+    options?: InboundProcessorOptions,
+  ) {
+    this.claimLimit = boundedIntegerOption(options?.claimLimit, process.env.INBOUND_CLAIM_LIMIT, DEFAULT_CLAIM_LIMIT, 1, 100);
+    this.maxBatches = boundedIntegerOption(options?.maxBatches, process.env.INBOUND_MAX_BATCHES, DEFAULT_MAX_BATCHES, 1, 20);
+    this.chatConcurrency = boundedIntegerOption(options?.chatConcurrency, process.env.INBOUND_CHAT_CONCURRENCY, DEFAULT_CHAT_CONCURRENCY, 1, 16);
+    const mediaConcurrency = boundedIntegerOption(options?.mediaConcurrency, process.env.INBOUND_MEDIA_CONCURRENCY, DEFAULT_MEDIA_CONCURRENCY, 1, 16);
+    this.zammadConcurrency = boundedIntegerOption(options?.zammadConcurrency, process.env.INBOUND_ZAMMAD_CONCURRENCY, DEFAULT_ZAMMAD_CONCURRENCY, 1, 8);
+    this.drainBudgetMs = boundedIntegerOption(options?.drainBudgetMs, process.env.INBOUND_DRAIN_BUDGET_MS, DEFAULT_DRAIN_BUDGET_MS, 1_000, 110_000);
+    this.calendarTtlMs = boundedIntegerOption(options?.calendarTtlMs, undefined, CALENDAR_TTL_MS, 1_000, 300_000);
+    this.calendarErrorBackoffMs = boundedIntegerOption(options?.calendarErrorBackoffMs, process.env.INBOUND_CALENDAR_ERROR_BACKOFF_MS, CALENDAR_ERROR_BACKOFF_MS, 500, 10_000);
+    this.calendarCacheMaxEntries = boundedIntegerOption(options?.calendarCacheMaxEntries, undefined, MAX_CACHED_CALENDARS, 1, 2_048);
+    this.customerCacheTtlMs = boundedIntegerOption(options?.customerCacheTtlMs, process.env.INBOUND_CUSTOMER_CACHE_TTL_MS, CUSTOMER_CACHE_TTL_MS, 1_000, 300_000);
+    this.customerCacheMaxEntries = boundedIntegerOption(options?.customerCacheMaxEntries, undefined, MAX_CACHED_CUSTOMERS, 1, 10_000);
+    this.now = options?.now ?? (() => Date.now());
+    this.mediaSlots = new AsyncSemaphore(mediaConcurrency);
+  }
 
   async drainTenant(tenantId: string) {
-    const leaseId = crypto.randomUUID();
-    const events = await this.repository.claim(tenantId, leaseId);
-    const results = await Promise.all(events.map((event) => this.process(event, leaseId)));
-    return { events: events.length, acknowledgements: results.filter(Boolean).length };
+    const startedAt = this.now();
+    let totalEvents = 0;
+    let totalAcknowledgements = 0;
+    for (let batch = 0; batch < this.maxBatches; batch += 1) {
+      if (batch > 0 && this.now() - startedAt >= this.drainBudgetMs) break;
+      const leaseId = crypto.randomUUID();
+      const events = await this.repository.claim(tenantId, leaseId, this.claimLimit);
+      if (events.length === 0) break;
+      const acknowledgements = await this.processBatch(events, leaseId);
+      totalEvents += events.length;
+      totalAcknowledgements += acknowledgements;
+      if (events.length < this.claimLimit) break;
+    }
+    return { events: totalEvents, acknowledgements: totalAcknowledgements };
+  }
+
+  private async processBatch(events: readonly InboundEvent[], leaseId: string) {
+    const queues = new Map<string, InboundEvent[]>();
+    for (const event of events) {
+      const key = inboundConversationKey(event);
+      const queue = queues.get(key);
+      if (queue) queue.push(event);
+      else queues.set(key, [event]);
+    }
+    const counts = await mapBounded([...queues.values()], this.chatConcurrency, async (chatEvents) => {
+      let acknowledgements = 0;
+      for (const event of chatEvents) {
+        if (await this.process(event, leaseId)) acknowledgements += 1;
+      }
+      return acknowledgements;
+    });
+    return counts.reduce((sum, count) => sum + count, 0);
   }
 
   private async process(event: InboundEvent, leaseId: string) {
@@ -194,24 +285,24 @@ export class InboundProcessor {
         const secret = await this.secrets.resolve(context.zammadSecretReference,{kind:"zammad",tenantId:event.tenantId,purpose:"service"});
         if (!secret.token) throw new InboundValidationError("Zammad service token is missing");
         const zammad = new ZammadClient({ baseUrl: context.zammadBaseUrl, token: secret.token });
-        for (const ticketId of new Set(recorded.ticketIds)) {
+        await mapBounded([...new Set(recorded.ticketIds)], this.zammadConcurrency, async (ticketId) => {
           const numericTicketId=ticketNumber(ticketId);
           const exists=await observeZammad(
             "find_message_mutation",
             () => zammad.hasTicketArticlePreference(numericTicketId,"wasalx_mutation_event_id",event.providerEventId),
           );
-          if(exists)continue;
+          if(exists)return;
           await observeZammad("add_message_mutation",() => zammad.addArticle(
             numericTicketId,
             mutationArticle(mutation,event.providerEventId,recorded.targetExternalMessageId),
           ));
-        }
+        });
         await this.repository.complete(event, leaseId, "PROCESSED", true);
         return false;
       }
 
       if(event.provider==="meta"&&event.eventType==="messages"){
-        const change=await new MetaGroupsAdapter({accessToken:"unused-token-value",graphVersion:"v1.0",phoneNumberIdFor:()=>"unused"})
+        const change=await getMetaNormalizer()
           .normalizeIdentityChangeWebhook(event.connectionId,event.payload);
         if(change){
           await this.repository.applyMetaIdentityTransition(event,leaseId,change.change,appId);
@@ -256,38 +347,53 @@ export class InboundProcessor {
         reviewContext=context;reviewMessage=providerMessage;
         const preparedMedia=await this.prepareMedia(event,context,providerMessage,assertIdentity);
         const customerLogin=await zammadCustomerLogin(event,customerIdentity);
+        const customerFirstname=zammadCustomerName(customerIdentity);
         const customerMobile=zammadCustomerMobile(customerIdentity);
-        const customer=await observeZammad("ensure_direct_customer",()=>zammad.ensureCustomer({
-          login:customerLogin,
-          firstname:zammadCustomerName(customerIdentity),
-          ...(customerMobile?{mobile:customerMobile}:{}),
-        }));
-        const desiredTitle=formatZammadTicketTitle({kind:"direct",customerName:zammadCustomerName(customerIdentity)});
+        const customerCacheKey=customerLookupCacheKey(
+          event.tenantId,
+          context.zammadBaseUrl,
+          context.zammadSecretReference,
+          customerLogin,
+          customerFirstname,
+          customerMobile,
+        );
+        const customer=await this.ensureCachedCustomer(
+          "ensure_direct_customer",
+          customerCacheKey,
+          zammad,
+          {
+            login:customerLogin,
+            firstname:customerFirstname,
+            ...(customerMobile?{mobile:customerMobile}:{}),
+          },
+          event.provider==="meta"?assertIdentity:undefined,
+        );
+        const desiredTitle=formatZammadTicketTitle({kind:"direct",customerName:customerFirstname});
         const replaceableTitles=new Set([formatZammadTicketTitle({kind:"direct"}),...(customerMobile?[formatZammadTicketTitle({kind:"direct",customerName:customerMobile})]:[])]);
         const refreshDirectTicket=async(existing:{id:number;state:string;title:string})=>{
           const changes:Record<string,string>={wasalx_latest_external_message_id:providerMessage.messageId};
           if(existing.state.trim().toLocaleLowerCase("en-US")==="closed")changes.state="open";
           if(replaceableTitles.has(existing.title)&&existing.title!==desiredTitle)changes.title=desiredTitle;
-          await observeZammad("refresh_direct_ticket",()=>zammad.updateTicket(existing.id,changes));
+          await this.observeZammadWithCustomerInvalidation("refresh_direct_ticket",customerCacheKey,()=>zammad.updateTicket(existing.id,changes));
         };
         const appendDirectArticle=async(ticketId:string,skipRefresh=false)=>{
           const numeric=ticketNumber(ticketId);
-          if(!skipRefresh)await refreshDirectTicket(await observeZammad("get_direct_ticket",()=>zammad.getTicket(numeric)));
-          const existing=await observeZammad("find_direct_article",()=>zammad.findTicketArticlePreference(numeric,"wasalx_external_message_id",providerMessage.messageId));
+          if(!skipRefresh)await refreshDirectTicket(await this.observeZammadWithCustomerInvalidation("get_direct_ticket",customerCacheKey,()=>zammad.getTicket(numeric)));
+          const existing=await this.observeZammadWithCustomerInvalidation("find_direct_article",customerCacheKey,()=>zammad.findTicketArticlePreference(numeric,"wasalx_external_message_id",providerMessage.messageId));
           if(existing)return String(existing.id);
-          const added=await observeZammad("append_direct_article",()=>zammad.addArticle(numeric,directArticle(providerMessage,customer.id,preparedMedia?.attachment)));
+          const added=await this.observeZammadWithCustomerInvalidation("append_direct_article",customerCacheKey,()=>zammad.addArticle(numeric,directArticle(providerMessage,customer.id,preparedMedia?.attachment)));
           return String(added.id);
         };
         const result=await this.repository.processDirectMessage(event,context,direct,{id:customer.id,login:customer.login},{
           create:async(correlationKey,reference)=>{
-            const existing=await observeZammad("find_direct_conversation",()=>zammad.findByCorrelationKey(correlationKey));
+            const existing=await this.observeZammadWithCustomerInvalidation("find_direct_conversation",customerCacheKey,()=>zammad.findByCorrelationKey(correlationKey));
             if(existing){
               await refreshDirectTicket(existing);
               const articleId=await appendDirectArticle(String(existing.id),true);
               return{id:String(existing.id),number:existing.number,...(articleId?{articleId}:{})};
             }
-            const created=await observeZammad("create_direct_ticket",()=>zammad.createTicket({
-              title:formatZammadTicketTitle({kind:"direct",customerName:zammadCustomerName(customerIdentity)}),group:context.zammadGroup,customerId:customer.id,
+            const created=await this.observeZammadWithCustomerInvalidation("create_direct_ticket",customerCacheKey,()=>zammad.createTicket({
+              title:formatZammadTicketTitle({kind:"direct",customerName:customerFirstname}),group:context.zammadGroup,customerId:customer.id,
               body:messageBody(providerMessage),reference,priority:"2 normal",ownerId:directOwnerId(context),
               articleSender:providerMessage.fromMe?"Agent":"Customer",
               articlePreferences:providerArticlePreferences(providerMessage),
@@ -297,7 +403,7 @@ export class InboundProcessor {
                 wasalx_source_message_id:providerMessage.messageId,wasalx_latest_external_message_id:providerMessage.messageId,
                 wasalx_bot_conversation:"true",wasalx_bot_state:"BOT",...clientRoutingMetadata(context.clientRoute)},
             }));
-            const createdArticle=await observeZammad("find_created_direct_article",()=>zammad.findTicketArticlePreference(created.id,"wasalx_external_message_id",providerMessage.messageId));
+            const createdArticle=await this.observeZammadWithCustomerInvalidation("find_created_direct_article",customerCacheKey,()=>zammad.findTicketArticlePreference(created.id,"wasalx_external_message_id",providerMessage.messageId));
             return{id:String(created.id),number:created.number,...(createdArticle?{articleId:String(createdArticle.id)}:{})};
           },
           append:appendDirectArticle,
@@ -445,52 +551,66 @@ export class InboundProcessor {
       if(!preparedMedia&&message.media){preparedMedia=await this.prepareMedia(event,context,message);if(preparedMedia)await this.repository.linkMediaObject(event,message,preparedMedia.mediaObjectId,preparedMedia.attachment.filename,preparedMedia.attachment["mime-type"])}
       const secret = await this.secrets.resolve(context.zammadSecretReference,{kind:"zammad",tenantId:event.tenantId,purpose:"service"});
       if (!secret.token) throw new InboundValidationError("Zammad service token is missing");
-      const zammad = new ZammadClient({ baseUrl: context.zammadBaseUrl, token: secret.token });
+      const zammadToken = secret.token;
+      const zammad = new ZammadClient({ baseUrl: context.zammadBaseUrl, token: zammadToken });
+      const customerLogin = await zammadCustomerLogin(event, message);
+      const customerFirstname = zammadCustomerName(message);
       const customerMobile=zammadCustomerMobile(message);
-      const customer = await observeZammad("ensure_customer",async () => zammad.ensureCustomer({
-        login: await zammadCustomerLogin(event, message),
-        firstname: zammadCustomerName(message),
+      const customerCacheKey = customerLookupCacheKey(
+        event.tenantId,
+        context.zammadBaseUrl,
+        context.zammadSecretReference,
+        customerLogin,
+        customerFirstname,
+        customerMobile,
+      );
+      const customer = await this.ensureCachedCustomer("ensure_customer", customerCacheKey, zammad, {
+        login: customerLogin,
+        firstname: customerFirstname,
         ...(customerMobile?{mobile:customerMobile}:{}),
-      }));
+      });
       await this.repository.linkZammadCustomer(event, message, { id: customer.id, login: customer.login });
 
       if (quotedTickets.length>0 || references.length === 0) {
-        let feedbackQueued=false;
-        for (const ticketId of new Set([...quotedTickets, ...caseTickets])) {
-          const linked=await this.repository.linkQuotedMessage(event,message,ticketId,context,{
-            reopen:()=>observeZammad("reopen_ticket",()=>zammad.updateTicket(
+        const linkedResults = await mapBounded(
+          [...new Set([...quotedTickets, ...caseTickets])],
+          this.zammadConcurrency,
+          async (ticketId) => this.repository.linkQuotedMessage(event,message,ticketId,context,{
+            reopen:()=>this.observeZammadWithCustomerInvalidation("reopen_ticket",customerCacheKey,()=>zammad.updateTicket(
               ticketNumber(ticketId),{state:"open",wasalx_correlation_status:"OPEN"},
             )).then(ticket=>ticket.updated_at),
             append:async () => {
-            const existing=await observeZammad("find_quoted_article",()=>zammad.findTicketArticlePreference(
-              ticketNumber(ticketId),"wasalx_external_message_id",message.messageId,
-            ));
-            if(existing)return String(existing.id);
-            const added=await observeZammad("add_quoted_article",() => zammad.addArticle(
-              ticketNumber(ticketId),
-              article(message, customer.id, preparedMedia?.attachment),
-            ));
-            return String(added.id);
+              const existing=await this.observeZammadWithCustomerInvalidation("find_quoted_article",customerCacheKey,()=>zammad.findTicketArticlePreference(
+                ticketNumber(ticketId),"wasalx_external_message_id",message.messageId,
+              ));
+              if(existing)return String(existing.id);
+              const added=await this.observeZammadWithCustomerInvalidation("add_quoted_article",customerCacheKey,() => zammad.addArticle(
+                ticketNumber(ticketId),
+                article(message, customer.id, preparedMedia?.attachment),
+              ));
+              return String(added.id);
             },
-          },matchedReferences);
-          feedbackQueued ||= linked?.feedbackQueued===true;
-        }
+          },matchedReferences),
+        );
+        const feedbackQueued = linkedResults.some((linked) => linked?.feedbackQueued === true);
         observeInboundToZammad(event);
         await this.repository.complete(event, leaseId, "PROCESSED", false);
         return feedbackQueued;
       }
 
       let afterHours: Promise<boolean> | undefined;
-      const tickets: Awaited<ReturnType<InboundRepository["correlate"]>>[] = [];
-      for (const reference of references) {
-        const ticket = await this.repository.correlate(event, context, message, reference, {
+      const tickets = await mapBounded(
+        references,
+        this.zammadConcurrency,
+        async (reference) => this.repository.correlate(event, context, message, reference, {
           create: async (rawKey) => {
             const correlationKey = await sha256(rawKey);
-            const existing = await observeZammad(
+            const existing = await this.observeZammadWithCustomerInvalidation(
               "find_correlation",
+              customerCacheKey,
               () => zammad.findByCorrelationKey(correlationKey),
             );
-            const outsideHours = await (afterHours ??= this.isAfterHours(event, context, message, zammad));
+            const outsideHours = await (afterHours ??= this.isAfterHours(event, context, message, zammad, zammadToken));
             const destination = outsideHours && context.afterHoursZammadGroupId
               ? context.afterHoursZammadGroupId : context.zammadGroup;
             const assignment = destination !== context.zammadGroup && context.assignmentMode === "fixed_owner"
@@ -498,13 +618,15 @@ export class InboundProcessor {
             const afterHoursAcknowledgementTemplate = outsideHours && !message.fromMe && !commandRule?.groupCommand
               ? context.afterHoursAcknowledgementTemplate : undefined;
             if (existing) {
-              const article = await observeZammad("find_existing_correlation_article", () => zammad.findTicketArticlePreference(
-                existing.id, "wasalx_external_message_id", message.messageId,
-              ));
+              const article = await this.observeZammadWithCustomerInvalidation(
+                "find_existing_correlation_article",
+                customerCacheKey,
+                () => zammad.findTicketArticlePreference(existing.id, "wasalx_external_message_id", message.messageId),
+              );
               return { id: String(existing.id), number: existing.number, articleId: article ? String(article.id) : undefined,
                 afterHoursAcknowledgementTemplate };
             }
-            const created = await observeZammad("create_ticket",() => zammad.createTicket({
+            const created = await this.observeZammadWithCustomerInvalidation("create_ticket", customerCacheKey, () => zammad.createTicket({
               title:formatZammadTicketTitle({kind:"group",groupName:context.groupName,
                 ruleName:matches.find(match=>match.normalizedValue===reference)?.ruleName,reference}),
               group: destination,
@@ -528,27 +650,31 @@ export class InboundProcessor {
                 ...zammadRoutingMetadata(assignment),
               },
             }));
-            const createdArticle=await observeZammad("find_created_article",()=>zammad.findTicketArticlePreference(created.id,"wasalx_external_message_id",message.messageId));
+            const createdArticle=await this.observeZammadWithCustomerInvalidation(
+              "find_created_article",
+              customerCacheKey,
+              ()=>zammad.findTicketArticlePreference(created.id,"wasalx_external_message_id",message.messageId),
+            );
             return { id: String(created.id), number: created.number, ...(createdArticle?{articleId:String(createdArticle.id)}:{}), afterHoursAcknowledgementTemplate };
           },
           append: async (ticketId) => {
-            const existing=await observeZammad("find_article",()=>zammad.findTicketArticlePreference(
+            const existing=await this.observeZammadWithCustomerInvalidation("find_article",customerCacheKey,()=>zammad.findTicketArticlePreference(
               ticketNumber(ticketId),"wasalx_external_message_id",message.messageId,
             ));
             if(existing)return String(existing.id);
-            const added=await observeZammad("add_article",() => zammad.addArticle(
+            const added=await this.observeZammadWithCustomerInvalidation("add_article",customerCacheKey,() => zammad.addArticle(
               ticketNumber(ticketId),
               article(message, customer.id, preparedMedia?.attachment),
             ));
             return String(added.id);
           },
-          reopen: (ticketId) => observeZammad(
+          reopen: (ticketId) => this.observeZammadWithCustomerInvalidation(
             "reopen_ticket",
+            customerCacheKey,
             () => zammad.updateTicket(ticketNumber(ticketId), { state: "open", wasalx_correlation_status: "OPEN" }),
           ).then((ticket) => ticket.updated_at),
-        },undefined,matchedReferences.includes(reference));
-        tickets.push(ticket);
-      }
+        },undefined,matchedReferences.includes(reference)),
+      );
 
       let queued = tickets.some(ticket=>ticket.feedbackQueued===true);
       if (!message.fromMe) {
@@ -556,7 +682,7 @@ export class InboundProcessor {
         const renderLegacy = (ids: readonly string[]) =>
           renderTicketAcknowledgements(context.acknowledgementTemplate, tickets.filter((ticket) => ids.includes(ticket.id)));
         const response=commandRule?.groupCommand
-          ?await this.runGroupCommand(event,context,message,commandMatch!,commandRule.groupCommand,tickets,{id:String(customer.id),login:customer.login,name:zammadCustomerName(message)},zammad)
+          ?await this.runGroupCommand(event,context,message,commandMatch!,commandRule.groupCommand,tickets,{id:String(customer.id),login:customer.login,name:customerFirstname},zammad,customerCacheKey)
           :renderLegacy(ticketIds);
         const acknowledgement=await this.repository.enqueueAcknowledgement(
           event,
@@ -654,15 +780,21 @@ export class InboundProcessor {
     }
   }
 
-  private async isAfterHours(event: InboundEvent, context: InboundContext, message: ProviderMessage, zammad: ZammadClient) {
+  private async isAfterHours(
+    event: InboundEvent,
+    context: InboundContext,
+    message: ProviderMessage,
+    zammad: ZammadClient,
+    zammadToken: string,
+  ) {
     if (context.businessHoursMode !== "ZAMMAD_CALENDAR"
       || (!context.afterHoursZammadGroupId && !context.afterHoursAcknowledgementTemplate)) return false;
 
     const id = context.businessHoursCalendarId;
     try {
       if (!id) throw new Error("Zammad calendar ID is missing");
-      const key = JSON.stringify([event.tenantId, context.zammadBaseUrl, context.zammadSecretReference, id]);
-      const calendar = await this.businessCalendar(key, id, zammad);
+      const catalogKey = JSON.stringify([event.tenantId, context.zammadBaseUrl, context.zammadSecretReference]);
+      const calendar = await this.businessCalendar(catalogKey, id, context.zammadBaseUrl, zammadToken, zammad);
       if (!calendar) throw new Error("Zammad calendar schedule is unavailable");
       // Initial arrival stays fixed when a queued message crosses a calendar boundary.
       return !isWithinBusinessHours(calendar, new Date(event.receivedAt ?? message.timestamp));
@@ -678,20 +810,117 @@ export class InboundProcessor {
     }
   }
 
-  private async businessCalendar(key: string, id: string, zammad: ZammadClient) {
-    const cached = this.calendars.get(key);
-    if (cached && cached.expiresAt > Date.now()) return cached.value;
-    const pending = this.pendingCalendars.get(key);
-    if (pending) return pending;
-    const load = zammad.businessCalendar(id).catch(() => null).then((value) => {
-      this.calendars.delete(key);
-      this.calendars.set(key, { expiresAt: Date.now() + CALENDAR_TTL_MS, value });
-      const oldest = this.calendars.keys().next().value;
-      if (this.calendars.size > MAX_CACHED_CALENDARS && oldest !== undefined) this.calendars.delete(oldest);
+  private async businessCalendar(
+    catalogKey: string,
+    id: string,
+    zammadBaseUrl: string,
+    zammadToken: string,
+    zammad: ZammadClient,
+  ): Promise<BusinessCalendar | null> {
+    const now = this.now();
+    const cached = this.calendarCatalogs.get(catalogKey);
+    if (cached && cached.expiresAt > now) {
+      this.calendarCatalogs.delete(catalogKey);
+      this.calendarCatalogs.set(catalogKey, cached);
+      return cached.kind === "ok" ? (cached.calendars.get(id) ?? null) : null;
+    }
+    if (cached) this.calendarCatalogs.delete(catalogKey);
+    const pending = this.pendingCalendarCatalogs.get(catalogKey);
+    if (pending) {
+      const calendars = await pending;
+      return calendars?.get(id) ?? null;
+    }
+    const catalogClient = zammad as ZammadCalendarCatalogClient;
+    const load = (typeof catalogClient.businessCalendars === "function"
+      ? catalogClient.businessCalendars()
+      : fetchBusinessCalendarCatalog(zammadBaseUrl, zammadToken)
+    ).then((calendars) => {
+      this.setCalendarCatalogCache(catalogKey, {
+        kind: "ok",
+        expiresAt: this.now() + this.calendarTtlMs,
+        calendars,
+      });
+      return calendars;
+    }).catch(() => {
+      this.setCalendarCatalogCache(catalogKey, {
+        kind: "error",
+        expiresAt: this.now() + this.calendarErrorBackoffMs,
+      });
+      return null;
+    }).finally(() => {
+      this.pendingCalendarCatalogs.delete(catalogKey);
+    });
+    this.pendingCalendarCatalogs.set(catalogKey, load);
+    const calendars = await load;
+    return calendars?.get(id) ?? null;
+  }
+
+  private setCalendarCatalogCache(key: string, entry: CalendarCatalogEntry) {
+    this.calendarCatalogs.delete(key);
+    this.calendarCatalogs.set(key, entry);
+    const oldest = this.calendarCatalogs.keys().next().value;
+    if (this.calendarCatalogs.size > this.calendarCacheMaxEntries && oldest !== undefined) {
+      this.calendarCatalogs.delete(oldest);
+    }
+  }
+
+  private async ensureCachedCustomer(
+    operation: "ensure_customer" | "ensure_direct_customer",
+    cacheKey: string,
+    zammad: ZammadClient,
+    input: { login: string; firstname: string; mobile?: string },
+    beforeCacheHit?: () => Promise<void>,
+  ): Promise<ZammadUser> {
+    const now = this.now();
+    const cached = this.customers.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      this.customers.delete(cacheKey);
+      this.customers.set(cacheKey, cached);
+      await beforeCacheHit?.();
+      return cached.value;
+    }
+    if (cached) this.customers.delete(cacheKey);
+    const pending = this.pendingCustomers.get(cacheKey);
+    if (pending) {
+      const value = await pending;
+      await beforeCacheHit?.();
       return value;
-    }).finally(() => this.pendingCalendars.delete(key));
-    this.pendingCalendars.set(key, load);
+    }
+    const load = observeZammad(operation, () => zammad.ensureCustomer(input))
+      .then((value) => {
+        this.customers.delete(cacheKey);
+        this.customers.set(cacheKey, {
+          expiresAt: this.now() + this.customerCacheTtlMs,
+          value,
+        });
+        const oldest = this.customers.keys().next().value;
+        if (this.customers.size > this.customerCacheMaxEntries && oldest !== undefined) {
+          this.customers.delete(oldest);
+        }
+        return value;
+      })
+      .finally(() => {
+        this.pendingCustomers.delete(cacheKey);
+      });
+    this.pendingCustomers.set(cacheKey, load);
     return load;
+  }
+
+  private observeZammadWithCustomerInvalidation<T>(
+    operation: string,
+    customerCacheKey: string,
+    task: () => Promise<T>,
+  ) {
+    return observeZammad(operation, async () => {
+      try {
+        return await task();
+      } catch (error) {
+        if (error instanceof ZammadError && (error.status === 404 || error.status === 422)) {
+          this.customers.delete(customerCacheKey);
+        }
+        throw error;
+      }
+    });
   }
 
   private async runQuotedTicketCommand(event:InboundEvent,leaseId:string,context:InboundContext,message:ProviderMessage){
@@ -776,6 +1005,7 @@ export class InboundProcessor {
     tickets:Array<{id:string;number:string}>,
     customer:{id:string;login:string;name:string},
     zammad:ZammadClient,
+    customerCacheKey:string,
   ){
     const variables={
       "channel.kind":"group","channel.provider":event.provider,"channel.connection_id":event.connectionId,
@@ -802,38 +1032,379 @@ export class InboundProcessor {
     const response=execution.state==="SUCCEEDED"
       ?renderGroupCommand(command.successReply,{...variables,...execution.responseVariables})
       :renderGroupCommand(command.failureReply,{...variables,"action.error":execution.safeError??"Group action failed"});
-    for(const ticket of tickets){
+    await mapBounded(tickets, this.zammadConcurrency, async (ticket) => {
       const ticketId=ticketNumber(ticket.id);const key=`group-command:${event.id}:${match.ruleId}`;
-      if(!await observeZammad("find_group_command_reply",()=>zammad.hasTicketArticlePreference(ticketId,"wasalx_group_command_key",key)))await observeZammad("add_group_command_reply",()=>zammad.addArticle(ticketId,{body:response,content_type:"text/plain",type:"note",internal:false,sender:"Agent",subject:"WasalX group automation",preferences:{wasalx_origin:"bot",wasalx_group_command_key:key}}));
-    }
+      if(!await this.observeZammadWithCustomerInvalidation("find_group_command_reply",customerCacheKey,()=>zammad.hasTicketArticlePreference(ticketId,"wasalx_group_command_key",key))){
+        await this.observeZammadWithCustomerInvalidation("add_group_command_reply",customerCacheKey,()=>zammad.addArticle(ticketId,{body:response,content_type:"text/plain",type:"note",internal:false,sender:"Agent",subject:"WasalX group automation",preferences:{wasalx_origin:"bot",wasalx_group_command_key:key}}));
+      }
+    });
     return response;
   }
 
   private async prepareMedia(event: InboundEvent, context: InboundMediaContext, message: ProviderMessage, beforeIdentityRequest?:()=>Promise<void>): Promise<PreparedInboundMedia | undefined> {
     if (!message.media || context.mediaEnabled === false) return undefined;
     if (!this.media) throw new MediaRuntimeError("Inbound media processing is unavailable", "MEDIA_RUNTIME_UNAVAILABLE", false);
-    const providerContext = event.provider === "waha"
-      ? await this.repository.renewWahaWorkerAssignment(event, context)
-      : context;
-    const beforeMetaRequest=event.provider==="meta"?async(accessToken:string)=>{
-      await beforeIdentityRequest?.();
-      if(!providerContext.metaCredentialContext)throw new InboundValidationError("Meta credential context is unavailable");
-      assertMetaLifecycleAccess(providerContext.metaCredentialContext.lifecycle);
-      const proof=await this.repository.currentMetaCredentialProof(event,providerContext.connectionSecretReference,providerContext.metaCredentialContext);
-      assertMetaCredentialProof(proof,{appId:event.metaWebhookAppId??this.appId??"",accessToken});
-    }:undefined;
-    return this.media.prepare({
-      tenantId: event.tenantId,
-      connectionId: event.connectionId,
-      provider: event.provider,
-      connectionSecretReference: providerContext.connectionSecretReference,
-      providerBaseUrl: providerContext.providerBaseUrl,
-      providerSessionId: providerContext.providerSessionId,
-      ...(beforeMetaRequest?{beforeMetaRequest}:{}),
-      retentionDays: context.retentionDays,
-      media: message.media,
+    const media = this.media;
+    const messageMedia = message.media;
+    return this.mediaSlots.run(async () => {
+      const providerContext = event.provider === "waha"
+        ? await this.repository.renewWahaWorkerAssignment(event, context)
+        : context;
+      const beforeMetaRequest=event.provider==="meta"?async(accessToken:string)=>{
+        await beforeIdentityRequest?.();
+        if(!providerContext.metaCredentialContext)throw new InboundValidationError("Meta credential context is unavailable");
+        assertMetaLifecycleAccess(providerContext.metaCredentialContext.lifecycle);
+        const proof=await this.repository.currentMetaCredentialProof(event,providerContext.connectionSecretReference,providerContext.metaCredentialContext);
+        assertMetaCredentialProof(proof,{appId:event.metaWebhookAppId??this.appId??"",accessToken});
+      }:undefined;
+      return media.prepare({
+        tenantId: event.tenantId,
+        connectionId: event.connectionId,
+        provider: event.provider,
+        connectionSecretReference: providerContext.connectionSecretReference,
+        providerBaseUrl: providerContext.providerBaseUrl,
+        providerSessionId: providerContext.providerSessionId,
+        ...(beforeMetaRequest?{beforeMetaRequest}:{}),
+        retentionDays: context.retentionDays,
+        media: messageMedia,
+      });
     });
   }
+}
+
+class AsyncSemaphore {
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+  constructor(private readonly maximum: number) {}
+  private acquire() {
+    if (this.active < this.maximum) {
+      this.active += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.waiters.push(() => {
+        this.active += 1;
+        resolve();
+      });
+    });
+  }
+  async run<T>(operation: () => Promise<T>): Promise<T> {
+    await this.acquire();
+    try {
+      return await operation();
+    } finally {
+      this.active -= 1;
+      this.waiters.shift()?.();
+    }
+  }
+}
+
+async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const concurrency = Math.max(1, Math.min(limit, items.length));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  let firstError: unknown;
+  let hasError = false;
+
+  const runWorker = async () => {
+    while (!hasError) {
+      const index = nextIndex;
+      if (index >= items.length) return;
+      nextIndex += 1;
+      try {
+        results[index] = await worker(items[index]!, index);
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+  if (hasError) throw firstError;
+  return results;
+}
+
+function boundedIntegerOption(
+  value: number | undefined,
+  envValue: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+) {
+  const candidate = value !== undefined
+    ? value
+    : envValue !== undefined && envValue.trim() !== ""
+      ? Number(envValue)
+      : fallback;
+  if (!Number.isFinite(candidate)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(candidate)));
+}
+
+function customerLookupCacheKey(
+  tenantId: string,
+  zammadBaseUrl: string,
+  zammadSecretReference: string,
+  login: string,
+  firstname: string,
+  mobile: string | undefined,
+) {
+  return JSON.stringify([tenantId, zammadBaseUrl, zammadSecretReference, login, firstname, mobile ?? ""]);
+}
+
+const WAHA_MESSAGE_ID_CHAT = /^(?:true|false)_([^_\s]{1,512})_[A-Za-z0-9-]{1,256}(?:_[^\s]{1,256})?$/u;
+
+export function inboundConversationKey(event: InboundEvent): string {
+  const connectionId = event.connectionId ?? "";
+  const payload = asRecord(event.payload);
+  if (event.eventType === "quarantine.reprocess") {
+    const groupId = nonEmptyString(payload?.externalGroupId);
+    if (groupId) return JSON.stringify([connectionId, "chat", groupId]);
+  }
+  if (event.eventType === "session.status") {
+    return JSON.stringify([connectionId, "session"]);
+  }
+  if (
+    event.eventType.startsWith("meta.coexistence.")
+    || event.eventType === "meta.routing.passive"
+    || event.eventType === "meta.routing.unresolved"
+    || event.eventType.startsWith("meta.account.lifecycle.")
+    || event.eventType === "meta.error"
+  ) {
+    return JSON.stringify([connectionId, "control"]);
+  }
+  if (event.provider === "waha" && payload) {
+    const eventName = nonEmptyString(payload.event);
+    const inner = asRecord(payload.payload) ?? payload;
+    let chatId: string | undefined;
+    if (eventName === "poll.vote") {
+      chatId = nonEmptyString(asRecord(inner.vote)?.from);
+    } else if (eventName === "message.revoked") {
+      const after = asRecord(inner.after);
+      chatId = nonEmptyString(after?.chatId)
+        ?? nonEmptyString(after?.from)
+        ?? wahaChatIdFromMessageId(after?.id);
+    } else {
+      chatId = nonEmptyString(inner.chatId)
+        ?? nonEmptyString(inner.from)
+        ?? wahaChatIdFromMessageId(inner.id);
+    }
+    if (chatId) {
+      const normalizedChatId = chatId.endsWith("@s.whatsapp.net")
+        ? `${chatId.slice(0, -"@s.whatsapp.net".length)}@c.us`
+        : chatId;
+      return JSON.stringify([connectionId, "chat", normalizedChatId]);
+    }
+  }
+  if (event.provider === "meta" && payload) {
+    const entries = Array.isArray(payload.entry) ? payload.entry : undefined;
+    const firstEntry = entries ? asRecord(entries[0]) : undefined;
+    const changes = Array.isArray(firstEntry?.changes) ? firstEntry.changes : undefined;
+    const firstChange = changes ? asRecord(changes[0]) : undefined;
+    const value = asRecord(firstChange?.value);
+    const messages = Array.isArray(value?.messages) ? value.messages : undefined;
+    const firstMessage = messages ? asRecord(messages[0]) : undefined;
+    if (firstMessage) {
+      const system = asRecord(firstMessage.system);
+      const chatId = nonEmptyString(firstMessage.group_id)
+        ?? nonEmptyString(firstMessage.from)
+        ?? nonEmptyString(firstMessage.from_user_id)
+        ?? nonEmptyString(firstMessage.from_parent_user_id)
+        ?? nonEmptyString(system?.wa_id)
+        ?? nonEmptyString(system?.user_id);
+      if (chatId) return JSON.stringify([connectionId, "chat", chatId]);
+    }
+    const statuses = Array.isArray(value?.statuses) ? value.statuses : undefined;
+    if (statuses && statuses.length === 1) {
+      const firstStatus = asRecord(statuses[0]);
+      const recipientId = nonEmptyString(firstStatus?.recipient_id)
+        ?? nonEmptyString(firstStatus?.recipient_user_id)
+        ?? nonEmptyString(firstStatus?.recipient_parent_user_id);
+      if (recipientId) return JSON.stringify([connectionId, "chat", recipientId]);
+    } else if (statuses && statuses.length > 1) {
+      return JSON.stringify([connectionId, "receipts"]);
+    }
+  }
+  return JSON.stringify([connectionId, "control"]);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function wahaChatIdFromMessageId(value: unknown): string | undefined {
+  const raw = typeof value === "string"
+    ? value
+    : nonEmptyString(asRecord(value)?._serialized) ?? nonEmptyString(asRecord(value)?.id);
+  const match = raw ? WAHA_MESSAGE_ID_CHAT.exec(raw) : null;
+  return match?.[1];
+}
+
+const CALENDAR_DAYS = new Set<CalendarWeekday>(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+const CALENDAR_TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u;
+
+async function fetchBusinessCalendarCatalog(
+  baseUrl: string,
+  token: string,
+): Promise<ReadonlyMap<string, BusinessCalendar>> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), CALENDAR_CATALOG_TIMEOUT_MS);
+  try {
+    const response = await fetch(new URL("/api/v1/wasalx/service/catalog", baseUrl), {
+      headers: {
+        authorization: `Token token=${token}`,
+        "content-type": "application/json",
+      },
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new ZammadError(
+        `Zammad request failed (${response.status})`,
+        response.status === 408 || response.status === 429 || response.status >= 500,
+        response.status,
+      );
+    }
+    const contentLength = response.headers.get("content-length");
+    if (!response.body || (contentLength !== null && Number(contentLength) > MAX_CALENDAR_CATALOG_BYTES)) {
+      throw new ZammadError("Zammad response size is outside the allowed range", false);
+    }
+    const bytes = await readBoundedStream(response.body, MAX_CALENDAR_CATALOG_BYTES);
+    let catalog: unknown;
+    try {
+      catalog = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      throw new ZammadError("Zammad calendar catalog is invalid", false);
+    }
+    const record = asRecord(catalog);
+    if (!record || !Array.isArray(record.calendars)) {
+      throw new ZammadError("Zammad calendar catalog is invalid", false);
+    }
+    const calendars = new Map<string, BusinessCalendar>();
+    for (const item of record.calendars) {
+      const calendarRecord = asRecord(item);
+      if (!calendarRecord) continue;
+      const calendarId = typeof calendarRecord.id === "string"
+        ? calendarRecord.id
+        : typeof calendarRecord.id === "number" && Number.isSafeInteger(calendarRecord.id)
+          ? String(calendarRecord.id)
+          : undefined;
+      if (!calendarId) continue;
+      const parsed = parseBusinessCalendar(calendarRecord);
+      if (parsed) calendars.set(calendarId, parsed);
+    }
+    return calendars;
+  } catch (error) {
+    if (error instanceof ZammadError) throw error;
+    throw new ZammadError("Zammad request timed out or the network was unavailable", true);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function readBoundedStream(stream: ReadableStream<Uint8Array>, maximum: number): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value?.length) continue;
+      total += value.length;
+      if (total > maximum) {
+        await reader.cancel();
+        throw new ZammadError("Zammad response size is outside the allowed range", false);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (total === 0) throw new ZammadError("Zammad response was empty", true);
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return result;
+}
+
+function parseBusinessCalendar(record: Record<string, unknown>): BusinessCalendar | null {
+  if (record.active === false) return null;
+  const { timezone, business_hours, public_holidays } = record;
+  const businessHours = asRecord(business_hours);
+  const publicHolidays = asRecord(public_holidays);
+  if (
+    typeof timezone !== "string"
+    || !/^[a-z][a-z0-9_+/-]*$/iu.test(timezone)
+    || !businessHours
+    || !publicHolidays
+  ) return null;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: timezone });
+  } catch {
+    return null;
+  }
+
+  const workingHours: BusinessCalendar["workingHours"] = {};
+  for (const [weekday, value] of Object.entries(businessHours)) {
+    const dayRecord = asRecord(value);
+    if (!CALENDAR_DAYS.has(weekday as CalendarWeekday) || !dayRecord || typeof dayRecord.active !== "boolean") {
+      return null;
+    }
+    if (!dayRecord.active) continue;
+    if (!Array.isArray(dayRecord.timeframes)) return null;
+    const windows: Array<readonly [string, string]> = [];
+    for (const interval of dayRecord.timeframes) {
+      if (!Array.isArray(interval) || interval.length !== 2) return null;
+      const [start, end] = interval;
+      if (
+        typeof start !== "string"
+        || typeof end !== "string"
+        || !CALENDAR_TIME.test(start)
+        || (!CALENDAR_TIME.test(end) && end !== "24:00")
+      ) return null;
+      const exclusiveEnd = end === "23:59" ? "24:00" : end;
+      if (start >= exclusiveEnd) return null;
+      windows.push([start, exclusiveEnd] as const);
+    }
+    workingHours[weekday as CalendarWeekday] = windows;
+  }
+  if (!Object.values(workingHours).some((windows) => windows.length > 0)) return null;
+
+  const holidays = new Set<string>();
+  for (const [day, value] of Object.entries(publicHolidays)) {
+    if (value === null) continue;
+    const holidayRecord = asRecord(value);
+    if (
+      !holidayRecord
+      || typeof holidayRecord.active !== "boolean"
+      || (holidayRecord.removed != null && typeof holidayRecord.removed !== "boolean")
+    ) return null;
+    if (!holidayRecord.active || holidayRecord.removed) continue;
+    const date = new Date(`${day}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(day) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day) {
+      return null;
+    }
+    holidays.add(day);
+  }
+  return { timeZone: timezone, workingHours, holidays };
 }
 
 function observeInboundToZammad(event:InboundEvent){
@@ -866,30 +1437,47 @@ function asRules(context: InboundContext): TriggerRule[] {
   return context.rules.map((rule) => ({ ...rule, matchCount: 0 }));
 }
 
+const EMPTY_HEADERS = new Headers();
+let wahaNormalizer: WahaAdapter | undefined;
+let metaNormalizer: MetaGroupsAdapter | undefined;
+
+function getWahaNormalizer() {
+  return (wahaNormalizer ??= new WahaAdapter({
+    baseUrl: "http://private.invalid",
+    apiKey: "unused",
+    sessionFor: () => "unused",
+  }));
+}
+
+function getMetaNormalizer() {
+  return (metaNormalizer ??= new MetaGroupsAdapter({
+    accessToken: "unused-token-value",
+    graphVersion: "v1.0",
+    phoneNumberIdFor: () => "unused",
+  }));
+}
+
 async function normalize(event: InboundEvent): Promise<ProviderMessage | null> {
   if (event.provider === "waha") {
-    return new WahaAdapter({ baseUrl: "http://private.invalid", apiKey: "unused", sessionFor: () => "unused" })
-      .normalizeWebhook(event.connectionId, event.payload, new Headers());
+    return getWahaNormalizer().normalizeWebhook(event.connectionId, event.payload, EMPTY_HEADERS);
   }
-  return new MetaGroupsAdapter({ accessToken: "unused-token-value", graphVersion: "v1.0", phoneNumberIdFor: () => "unused" })
-    .normalizeWebhook(event.connectionId, event.payload);
+  return getMetaNormalizer().normalizeWebhook(event.connectionId, event.payload);
 }
 
 async function normalizeDirect(event:InboundEvent):Promise<DirectProviderMessage|null>{
   if(event.eventType==="quarantine.reprocess"||event.eventType==="session.status")return null;
-  if(event.provider==="waha")return new WahaAdapter({baseUrl:"http://private.invalid",apiKey:"unused",sessionFor:()=>"unused"}).normalizeDirectWebhook(event.connectionId,event.payload,new Headers());
-  return new MetaGroupsAdapter({accessToken:"unused-token-value",graphVersion:"v1.0",phoneNumberIdFor:()=>"unused"}).normalizeDirectWebhook(event.connectionId,event.payload);
+  if(event.provider==="waha")return getWahaNormalizer().normalizeDirectWebhook(event.connectionId,event.payload,EMPTY_HEADERS);
+  return getMetaNormalizer().normalizeDirectWebhook(event.connectionId,event.payload);
 }
 
 async function normalizeReceipts(event:InboundEvent,reject?:(reason:WahaReceiptRejection)=>void){
-  if(event.provider==="waha")return new WahaAdapter({baseUrl:"http://private.invalid",apiKey:"unused",sessionFor:()=>"unused"}).normalizeReceipts(event.connectionId,event.payload,event.receivedAt,event.providerEngine==="GOWS"||event.providerEngine==="NOWEB"?event.providerEngine:undefined,reject);
-  return new MetaGroupsAdapter({accessToken:"unused-token-value",graphVersion:"v1.0",phoneNumberIdFor:()=>"unused"}).normalizeReceipts(event.connectionId,event.payload);
+  if(event.provider==="waha")return getWahaNormalizer().normalizeReceipts(event.connectionId,event.payload,event.receivedAt,event.providerEngine==="GOWS"||event.providerEngine==="NOWEB"?event.providerEngine:undefined,reject);
+  return getMetaNormalizer().normalizeReceipts(event.connectionId,event.payload);
 }
 
 async function normalizeMutation(event:InboundEvent):Promise<ProviderMessageMutation|null>{
   if(event.provider!=="waha")return null;
-  return new WahaAdapter({baseUrl:"http://private.invalid",apiKey:"unused",sessionFor:()=>"unused"})
-    .normalizeMutationWebhook(event.connectionId,event.payload,new Headers());
+  return getWahaNormalizer().normalizeMutationWebhook(event.connectionId,event.payload,EMPTY_HEADERS);
 }
 
 function orderReceipts<T extends {timestamp:string;status:string;receiptKey:string}>(receipts:T[]){

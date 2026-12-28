@@ -46,6 +46,7 @@
 
 .days {
   padding-block: var(--wx-space-1);
+  contain: layout style;
 }
 
 .day {
@@ -71,6 +72,7 @@
   align-items: flex-start;
   gap: var(--wx-space-3);
   padding-block: var(--wx-space-3);
+  contain: layout style;
 }
 
 .row + .row {

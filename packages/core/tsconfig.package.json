@@ -78,7 +78,8 @@
     "src/company-sign-in.ts",
     "src/feature-flags.ts",
     "src/workspace-sizes.ts",
-    "src/product-features.ts"
+    "src/product-features.ts",
+    "src/http-pool.ts"
   ],
   "exclude": [
     "node_modules",

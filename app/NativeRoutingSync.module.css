@@ -12,11 +12,27 @@
   flex: 1;
 }
 
+/* In a group's Team sync card, that card already draws the border and the inset. */
+details > .panel {
+  overflow: visible;
+  margin-block: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+details > .panel > :first-child {
+  padding: 0;
+}
+
 .body {
   display: grid;
   gap: var(--wx-space-3);
   padding: var(--wx-space-4);
   font-size: var(--wx-font-size-2);
+}
+
+details > .panel > .body {
+  padding: var(--wx-space-3) 0 0;
 }
 
 .body > [role="status"] > b {

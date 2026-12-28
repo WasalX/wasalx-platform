@@ -179,6 +179,9 @@ importers:
       re2-wasm:
         specifier: 1.0.2
         version: 1.0.2
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
     devDependencies:
       typescript:
         specifier: 5.9.3
@@ -232,6 +235,9 @@ importers:
       re2-wasm:
         specifier: 1.0.2
         version: 1.0.2
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
     devDependencies:
       '@types/pg':
         specifier: ^8.23.1

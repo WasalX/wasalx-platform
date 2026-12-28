@@ -1,5 +1,5 @@
 "use client";
-import { lazy, memo, type ReactNode, Suspense, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { PageActions } from "./PageActions";
@@ -85,40 +85,19 @@ export function Connections({
       Boolean(bots?.length),
   );
   const [state, setState] = useState("ALL");
-  const deferredQuery = useDeferredValue(query);
   const filterable = rows.length >= FILTERS_FROM;
-  const states = useMemo(
-    () => [...new Set(rows.map((row) => stateOf(row).id))].sort(),
-    [rows],
-  );
+  const states = [...new Set(rows.map((row) => stateOf(row).id))].sort();
   // A filter whose option disappeared after a state change falls back to "All" instead of hiding every row.
   const activeState = filterable && states.includes(state) ? state : "ALL";
-  const search = filterable ? deferredQuery.trim().toLowerCase() : "";
-  const kind = useCallback(
-    (row: RecordRow) =>
-      t(isOfficial(row) ? "channels.kind.official" : "channels.kind.phone"),
-    [t],
-  );
-  const groupsByConnection = useMemo(() => {
-    const grouped = new Map<string, RecordRow[]>();
-    for (const group of groups) {
-      const key = String(group.connection_id ?? "");
-      const existing = grouped.get(key);
-      if (existing) existing.push(group);
-      else grouped.set(key, [group]);
-    }
-    return grouped;
-  }, [groups]);
-  const filtered = useMemo(
-    () =>
-      rows.filter(
-        (row) =>
-          (activeState === "ALL" || stateOf(row).id === activeState) &&
-          `${row.name} ${row.phone ?? ""} ${phoneNumberText(row.phone)} ${kind(row)}`
-            .toLowerCase()
-            .includes(search),
-      ),
-    [activeState, kind, rows, search],
+  const search = filterable ? query.trim().toLowerCase() : "";
+  const kind = (row: RecordRow) =>
+    t(isOfficial(row) ? "channels.kind.official" : "channels.kind.phone");
+  const filtered = rows.filter(
+    (row) =>
+      (activeState === "ALL" || stateOf(row).id === activeState) &&
+      `${row.name} ${row.phone ?? ""} ${phoneNumberText(row.phone)} ${kind(row)}`
+        .toLowerCase()
+        .includes(search),
   );
   return (
     <div className={styles.page}>
@@ -174,23 +153,22 @@ export function Connections({
               <span>{t("channels.columns.team")}</span>
             </div>
             <ul className={styles.list}>
-              {filtered.map((row) => {
-                const rowId = String(row.id);
-                return (
-                  <NumberCard
-                    key={rowId}
-                    row={row}
-                    kind={kind(row)}
-                    canConfigure={canConfigure}
-                    open={open}
-                    groups={groupsByConnection.get(rowId) ?? EMPTY_GROUPS}
-                    bots={activeBots(bots, rowId)}
-                    teamNames={teamNames}
-                    openBots={openBots}
-                    openGroups={openGroups}
-                  />
-                );
-              })}
+              {filtered.map((row) => (
+                <NumberCard
+                  key={String(row.id)}
+                  row={row}
+                  kind={kind(row)}
+                  canConfigure={canConfigure}
+                  open={() => open(String(row.id))}
+                  groups={groups.filter(
+                    (group) => group.connection_id === row.id,
+                  )}
+                  bots={activeBots(bots, String(row.id))}
+                  teamNames={teamNames}
+                  openBots={openBots}
+                  openGroups={openGroups}
+                />
+              ))}
             </ul>
           </>
         ) : (
@@ -212,9 +190,7 @@ export function Connections({
   );
 }
 
-const EMPTY_GROUPS: RecordRow[] = [];
-
-const NumberCard = memo(function NumberCard({
+function NumberCard({
   row,
   kind,
   canConfigure,
@@ -228,7 +204,7 @@ const NumberCard = memo(function NumberCard({
   row: RecordRow;
   kind: string;
   canConfigure: boolean;
-  open: (id: string) => void;
+  open: () => void;
   groups: RecordRow[];
   bots: RecordRow[] | null;
   teamNames: ReadonlyMap<string, string>;
@@ -237,7 +213,6 @@ const NumberCard = memo(function NumberCard({
 }) {
   const { t, locale } = useI18n();
   const id = String(row.id);
-  const openSelf = useCallback(() => open(id), [id, open]);
   const name = String(row.name);
   const state = stateOf(row);
   const action = canConfigure ? state.action : null;
@@ -265,7 +240,7 @@ const NumberCard = memo(function NumberCard({
             type="button"
             data-connection-action={id}
             aria-label={t("tenant.connections.viewNamed", { name })}
-            onClick={openSelf}
+            onClick={open}
           >
             <bdi>{name}</bdi>
           </button>
@@ -303,7 +278,7 @@ const NumberCard = memo(function NumberCard({
               className="button primary"
               type="button"
               aria-label={t(`channels.action.${action}Named`, { name })}
-              onClick={openSelf}
+              onClick={open}
             >
               {t(`channels.action.${action}`)}
             </button>
@@ -327,7 +302,7 @@ const NumberCard = memo(function NumberCard({
         icon="user"
         label={t("number.privateChats")}
         name={t("channels.privateChatsNamed", { name })}
-        open={openBots ?? openSelf}
+        open={openBots ?? open}
         handledBy={
           bot ? (
             <Tag hue="violet" icon="bot">
@@ -386,7 +361,7 @@ const NumberCard = memo(function NumberCard({
       ) : null}
     </Card>
   );
-});
+}
 
 /** One kind of conversation on a number: what it is, what handles it, and the team it goes to. */
 function Route({

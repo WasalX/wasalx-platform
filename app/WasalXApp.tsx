@@ -40,6 +40,14 @@ import { BoundaryThemeScope } from "./boundary-router.ts";
 import { canAccessTenantView, hasOpenModalDialog, type TenantViewId } from "./quick-jump-access.ts";
 import { canAccessSettingsTab, landingView, placeOf, settingsSectionOf, visiblePlaces, visibleSettingsGroups, type SettingsTab } from "./places.ts";
 import { PlacesNavigation, SectionTabs, SettingsNavigation, type SectionViewId } from "./ShellNavigation";
+import {
+  dashboardScopeCache,
+  invalidateShellCaches,
+  prefetchAccountPanel,
+  prefetchQuickJump,
+  prefetchTenantView,
+  workspaceFeaturesCache,
+} from "./view-prefetch";
 import styles from "./Shell.module.css";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
@@ -124,6 +132,13 @@ const NAV = [
   ["releases", "shell.settings.releases", "bell"],
   ["settings", "shell.place.settings", "sliders"],
 ] as const;
+
+const EMPTY_PLACE_VIEWS: readonly TenantViewId[] = [];
+
+function filterVisibleNavigation(role: TenantRole, isPrivateDemo: boolean) {
+  const visibleNavigation = NAV.filter(([id]) => canAccessTenantView(id, role, isPrivateDemo));
+  return visibleNavigation;
+}
 
 /** Views whose sections the shell itself switches through the `tab` in the address. */
 const hasSections = (view: string) => view === "settings" || view === "team";
@@ -312,8 +327,9 @@ function TenantWasalXApp({
   const canReadBilling = !isPrivateDemo && can(role, "billing:read");
   const canReadSupport = !isPrivateDemo && can(role, "support:read");
   const canApproveSupport = can(role, "support:approve");
-  const visibleNavigation = NAV.filter(([id]) => canAccessTenantView(id, role, isPrivateDemo));
-  const places = visiblePlaces(role, isPrivateDemo);
+  const visibleNavigation = useMemo(() => filterVisibleNavigation(role, isPrivateDemo), [role, isPrivateDemo]);
+  const places = useMemo(() => visiblePlaces(role, isPrivateDemo), [role, isPrivateDemo]);
+  const settingsGroups = useMemo(() => visibleSettingsGroups(role, isPrivateDemo), [role, isPrivateDemo]);
   const landing = landingView(role, isPrivateDemo);
   const canReadBots = !isPrivateDemo && can(role, "bot:read");
   const canReadInbox = !isPrivateDemo && can(role, "ticket:read");
@@ -323,7 +339,7 @@ function TenantWasalXApp({
   useEffect(() => setWorkspaceTimeZone(workspaceTimeZone), [setWorkspaceTimeZone, workspaceTimeZone]);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
   const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView! : landing);
-  const screenFeatureOn = useWorkspaceFeature(isPrivateDemo ? null : view === "routing" ? "routing.customer" : view === "plugins" ? "automation.plugin-actions" : null);
+  const screenFeatureOn = useWorkspaceFeature(isPrivateDemo ? null : view === "routing" ? "routing.customer" : view === "plugins" ? "automation.plugin-actions" : null, inboxScope);
   const [sectionTab, setSectionTab] = useState<string | null>(() => validSectionTab(view, initialTab, role, isPrivateDemo));
   const [accountOpen, setAccountOpen] = useState(false);
   const accountHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -389,8 +405,20 @@ function TenantWasalXApp({
   const shellVerified=useRef(shellValidationState==="ready");
   const accessCheck=useRef<Promise<boolean>|null>(null);
   useLayoutEffect(() => {
+    dashboardScopeCache.write(inboxScope, initialData, {
+      tenantId: String(initialData.tenant.id),
+      role,
+    });
+    return () => {
+      invalidateShellCaches(inboxScope);
+    };
+  }, [inboxScope, initialData, role]);
+  useLayoutEffect(() => {
     const expire = (event: Event) => {
       workspaceLoadFence.current.invalidate();
+      openReviewsLoadFence.current.invalidate();
+      dashboardLoadFence.current.invalidate();
+      invalidateShellCaches();
       cancelWorkspacePage();
       accessCheck.current = null;
       shellVerified.current = false;
@@ -447,6 +475,7 @@ function TenantWasalXApp({
       if (error instanceof Error && error.message === "workspace_changed") {
         // The session now belongs to another workspace or role: cover the page and let the server render the current one.
         if(isCurrent()){
+          invalidateShellCaches();
           applicationRootRef.current?.setAttribute("data-shell-validation","checking");
           setShellValidationState("checking");
           window.location.reload();
@@ -455,6 +484,7 @@ function TenantWasalXApp({
       }
       if (error instanceof Error && error.message === "workspace_access_changed") {
         if(isCurrent()){
+          invalidateShellCaches();
           applicationRootRef.current?.setAttribute("data-shell-validation","checking");
           setShellValidationState("checking");
           window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, {
@@ -479,6 +509,7 @@ function TenantWasalXApp({
   const maskShell=useCallback(()=>{
     if(runtime!=="CONTROL_PLANE")return;
     workspaceLoadFence.current.invalidate();
+    invalidateShellCaches();
     cancelWorkspacePage();
     accessCheck.current=null;shellVerified.current=false;
     applicationRootRef.current?.setAttribute("data-shell-validation","checking");
@@ -638,7 +669,11 @@ function TenantWasalXApp({
     return () => { active = false; controller.abort();fence.invalidate() };
   }, [canReadReview, loadOpenReviews, runtime]);
   const dashboardView = useRef(view);
-  useLayoutEffect(() => { dashboardView.current = view; }, [view]);
+  const navStateRef = useRef({ view, sectionTab, accountOpen, liveScope: liveData.scope });
+  useLayoutEffect(() => {
+    dashboardView.current = view;
+    navStateRef.current = { view, sectionTab, accountOpen, liveScope: liveData.scope };
+  }, [accountOpen, liveData.scope, sectionTab, view]);
   const loadDashboard = useCallback(async (signal?: AbortSignal) => {
     const request=dashboardLoadFence.current.begin();
     const isCurrent=()=>!signal?.aborted&&dashboardLoadFence.current.isCurrent(request);
@@ -653,9 +688,11 @@ function TenantWasalXApp({
       if(!isCurrent())return false;
       if(!result.data){setDashboardFreshness("stale");return false}
       if(String(result.data.tenant?.id??"")!==String(initialData.tenant.id)||String(result.data.tenant?.role??"")!==role){
+        invalidateShellCaches();
         window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT,{detail:{returnTo:`${location.pathname}${location.search}${location.hash}`}}));
         return false;
       }
+      dashboardScopeCache.write(inboxScope, result.data, { tenantId: String(initialData.tenant.id), role });
       setLiveData(result.data);
       setConnectionOverrides({});
       setDashboardFreshness("confirmed");
@@ -664,34 +701,68 @@ function TenantWasalXApp({
       if (isCurrent() && !isAbortError(problem)) setDashboardFreshness("stale");
       return false;
     }
-  }, [initialData.tenant.id,role]);
+  }, [inboxScope, initialData.tenant.id, role]);
+  const refreshDashboard = useCallback((signal?: AbortSignal) => {
+    dashboardScopeCache.invalidate(inboxScope);
+    return loadDashboard(signal);
+  }, [inboxScope, loadDashboard]);
   useVisibleRefresh(async (signal) => {
-    if (shouldPauseAutomaticRefresh()) return;
     // Coming back to the window already started a check; join it instead of replacing it.
+    if (shouldPauseAutomaticRefresh()) return;
     if(!await (accessCheck.current??verifyWorkspaces(signal)))return;
-    if(await loadDashboard(signal))await loadOpenReviews(signal);
+    const reviewsRefresh = loadOpenReviews(signal);
+    if (await loadDashboard(signal)) await reviewsRefresh;
+    else await reviewsRefresh;
   }, !signingOut && expiredSessionReturnTo === null && !connectionModal);
   // The page and each refresh carry only what the open view reads, so another view may have to load more first.
-  const viewLoaded = dashboardCovers(liveData.scope, dashboardScope(view));
+  const neededScope = dashboardScope(view);
+  const viewLoaded = dashboardCovers(liveData.scope, neededScope);
   useEffect(() => {
     if (viewLoaded) return;
     const controller = new AbortController();
-    queueMicrotask(() => { if (!controller.signal.aborted) void loadDashboard(controller.signal); });
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      const cached = dashboardScopeCache.read(inboxScope, neededScope);
+      if (cached) {
+        setLiveData(cached.data);
+        setConnectionOverrides({});
+        setDashboardFreshness("confirmed");
+        if (cached.fresh) return;
+      }
+      const pending = dashboardScopeCache.pending(inboxScope, neededScope);
+      if (pending) {
+        void pending.then((data) => {
+          if (controller.signal.aborted) return;
+          if (data) {
+            setLiveData(data);
+            setConnectionOverrides({});
+            setDashboardFreshness("confirmed");
+          } else {
+            void loadDashboard(controller.signal);
+          }
+        });
+        return;
+      }
+      void loadDashboard(controller.signal);
+    });
     return () => controller.abort();
-  }, [loadDashboard, viewLoaded]);
-  const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
-  // Only a failure counts here; how old a good reading is, HelpDeskNotCheckedTag says.
-  const caseWorkspace = caseWorkspaceHealth(liveData.health, 0).state;
-  const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && caseWorkspace !== "none" && caseWorkspace !== "attention";
+  }, [inboxScope, loadDashboard, neededScope, viewLoaded]);
   // Shown beside the title only when this is not a live, healthy workspace with fresh data.
-  const environment = isPrivateDemo
-    ? { label: t("tenant.preview.title"), detail: t("tenant.preview.body"), hue: "gray" as const }
-    : runtime === "FIXTURE"
-      ? { label: t("tenant.environment.previewReadOnly"), hue: "gray" as const }
-      : dashboardFreshness === "stale"
-        ? { label: t("tenant.environment.lastConfirmed"), hue: "amber" as const }
-        : coreHealthy ? null : { label: t("tenant.environment.liveAttention"), hue: caseWorkspace === "attention" ? "coral" as const : "amber" as const };
-  const visibleViewIds = visibleNavigation.map(([id]) => id).join(",");
+  const environment = useMemo(() => {
+    const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
+    // Only a failure counts here; how old a good reading is, HelpDeskNotCheckedTag says.
+    const caseWorkspace = caseWorkspaceHealth(liveData.health, 0).state;
+    const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && caseWorkspace !== "none" && caseWorkspace !== "attention";
+    const environment = isPrivateDemo
+      ? { label: t("tenant.preview.title"), detail: t("tenant.preview.body"), hue: "gray" as const }
+      : runtime === "FIXTURE"
+        ? { label: t("tenant.environment.previewReadOnly"), hue: "gray" as const }
+        : dashboardFreshness === "stale"
+          ? { label: t("tenant.environment.lastConfirmed"), hue: "amber" as const }
+          : coreHealthy ? null : { label: t("tenant.environment.liveAttention"), hue: caseWorkspace === "attention" ? "coral" as const : "amber" as const };
+    return environment;
+  }, [dashboardFreshness, isPrivateDemo, liveData.health, runtime, t]);
+  const visibleViewIds = useMemo(() => visibleNavigation.map(([id]) => id).join(","), [visibleNavigation]);
   const applyNavigationTarget = useCallback((nextView: string, target: NavigationTarget = {}) => {
     setSelectedConnectionId(nextView === "connections" ? safeNavigationTarget(target.connection ?? null,"connection") : null);
     setSelectedDeliveryId(nextView === "deliveries" ? safeNavigationTarget(target.delivery ?? null,"delivery") : null);
@@ -709,9 +780,10 @@ function TenantWasalXApp({
   const focusPageHeading = useCallback(() => {
     window.requestAnimationFrame(() => pageHeadingRef.current?.focus({ preventScroll: true }));
   }, []);
-  const navigate = (requestedView: string, target: NavigationTarget = {}, replace = false) => {
+  const navigate = useCallback((requestedView: string, target: NavigationTarget = {}, replace = false) => {
+    const { view: currentView, sectionTab: currentSectionTab, accountOpen, liveScope } = navStateRef.current;
     const nextView = visibleViewIds.split(",").includes(requestedView) ? requestedView : landing;
-    const viewChanged = nextView !== view;
+    const viewChanged = nextView !== currentView;
     const normalizedTarget: NavigationTarget = {
       connection: safeNavigationTarget(target.connection ?? null,"connection") ?? undefined,
       delivery: safeNavigationTarget(target.delivery ?? null,"delivery") ?? undefined,
@@ -726,8 +798,21 @@ function TenantWasalXApp({
     if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
     const nextTab = validSectionTab(nextView, normalizedTarget.tab, role, isPrivateDemo);
     if (hasSections(nextView)) normalizedTarget.tab = nextTab ?? undefined;
-    const sectionChanged = !viewChanged && nextTab !== sectionTab;
+    const sectionChanged = !viewChanged && nextTab !== currentSectionTab;
     if ((viewChanged || sectionChanged || normalizedTarget.tab !== undefined) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
+    const targetScope = dashboardScope(nextView);
+    if (!dashboardCovers(liveScope, targetScope)) {
+      const cached = dashboardScopeCache.read(inboxScope, targetScope);
+      if (cached) {
+        setLiveData(cached.data);
+        setConnectionOverrides({});
+        setDashboardFreshness("confirmed");
+        if (!cached.fresh) {
+          dashboardView.current = nextView;
+          void loadDashboard();
+        }
+      }
+    }
     setView(nextView);
     setSectionTab(nextTab);
     setAccountOpen(false);
@@ -739,13 +824,58 @@ function TenantWasalXApp({
       if (!viewChanged && (sectionChanged || normalizedTarget.tab !== undefined)) window.dispatchEvent(new Event("wasalx:settings-tab"));
       if (viewChanged || sectionChanged || accountOpen) focusPageHeading();
     }
-  };
-  const openGroups = (target: GroupsTarget & { fromChat?: boolean }) => {
+  }, [applyNavigationTarget, canReadReview, focusPageHeading, inboxScope, isPrivateDemo, landing, loadDashboard, role, t, visibleViewIds]);
+  const openGroups = useCallback((target: GroupsTarget & { fromChat?: boolean }) => {
     navigate("groups");
     if (target.group || target.add) setGroupsStart(target);
     // The groups screen reads its number filter from the address when it opens.
     else syncUrlViewParams({ filter: target.connection }, "groups");
-  };
+  }, [navigate]);
+  const canPrefetchData = shellValidationState === "ready" && expiredSessionReturnTo === null && !signingOut;
+  const handlePrefetchView = useCallback((targetView: string, tab?: string) => {
+    prefetchTenantView(targetView, tab);
+    if (!canPrefetchData) return;
+    const targetScope = dashboardScope(targetView);
+    if (!dashboardCovers(navStateRef.current.liveScope, targetScope)) {
+      void dashboardScopeCache.prefetch(
+        inboxScope,
+        targetScope,
+        async (signal) => {
+          const response = await fetch("/api/dashboard", {
+            cache: "no-store",
+            signal,
+            headers: { [DASHBOARD_VIEW_HEADER]: targetView },
+          });
+          if (!response.ok) return null;
+          const result = await response.json() as { data?: DashboardData };
+          if (!result.data) return null;
+          if (
+            String(result.data.tenant?.id ?? "") !== String(initialData.tenant.id) ||
+            String(result.data.tenant?.role ?? "") !== role
+          ) {
+            invalidateShellCaches();
+            window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, {
+              detail: { returnTo: `${location.pathname}${location.search}${location.hash}` },
+            }));
+            return null;
+          }
+          return result.data;
+        },
+        { tenantId: String(initialData.tenant.id), role },
+      );
+    }
+    if (!isPrivateDemo && (targetView === "routing" || targetView === "plugins")) {
+      const cachedFeatures = workspaceFeaturesCache.read(inboxScope);
+      if (!cachedFeatures?.fresh) {
+        void workspaceFeaturesCache.fetch(inboxScope, async (signal) => {
+          const response = await fetch("/api/features", { cache: "no-store", signal });
+          if (!response.ok) return null;
+          const { features } = await response.json() as { features?: Partial<Record<string, boolean>> };
+          return features ?? {};
+        });
+      }
+    }
+  }, [canPrefetchData, inboxScope, initialData.tenant.id, isPrivateDemo, role]);
   useLayoutEffect(() => {
     const restore = (event?: PopStateEvent) => {
       const requested = new URL(window.location.href).searchParams.get("view") ?? landing;
@@ -858,16 +988,17 @@ function TenantWasalXApp({
     }
     if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) queueMicrotask(() => setAccountOpen(true));
   }, []);
-  const openAccount = () => {
-    if (accountOpen) return;
-    window.history.pushState({ ...window.history.state, wasalxView: view, wasalxAccount: true }, "", window.location.href);
+  const openAccount = useCallback(() => {
+    const current = navStateRef.current;
+    if (current.accountOpen) return;
+    window.history.pushState({ ...window.history.state, wasalxView: current.view, wasalxAccount: true }, "", window.location.href);
     setAccountOpen(true);
     window.requestAnimationFrame(() => accountHeadingRef.current?.focus({ preventScroll: true }));
-  };
-  const closeAccount = () => {
+  }, []);
+  const closeAccount = useCallback(() => {
     if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) window.history.back();
     else setAccountOpen(false);
-  };
+  }, []);
   const [supportTeamCount, setSupportTeamCount] = useState<{ scope: string; count: number; hasMore: boolean } | null>(null);
   const reportSupportTeamCount = useCallback((summary: { count: number; hasMore: boolean } | null) => {
     setSupportTeamCount(summary === null ? null : { scope: inboxScope, ...summary });
@@ -886,6 +1017,7 @@ function TenantWasalXApp({
   const signOut = async () => {
     if (leavingConfirmed.current || !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     leavingConfirmed.current = true;
+    invalidateShellCaches();
     cancelWorkspacePage();
     setMoreState("idle");
     // A kept Inbox reply is customer-facing text; it must not outlive the session on a shared machine.
@@ -910,17 +1042,40 @@ function TenantWasalXApp({
       });
     }
   };
-  const initialConnectionIds = new Set(liveData.connections.map((connection) => String(connection.id)));
-  const connections = [
-    ...Object.values(connectionOverrides).filter((connection) => !initialConnectionIds.has(String(connection.id))),
-    ...liveData.connections.map((connection) => ({
-      ...connection,
-      ...connectionOverrides[String(connection.id)],
-    })),
-  ];
-  const connectionActionCount = connections.filter((c) => c.state === "ACTION_REQUIRED" && !isDuplicateIdentityRejection(c.action_reason)).length;
-  const assignableConnections = connections.filter((connection) => String(connection.state).toUpperCase() !== "REVOKED");
-  const dashboardData = { ...liveData, connections, reviews: openReviews, reviewSummary, reviewQueueAvailable };
+  const connections = useMemo(() => {
+    const initialConnectionIds = new Set(liveData.connections.map((connection) => String(connection.id)));
+    return [
+      ...Object.values(connectionOverrides).filter((connection) => !initialConnectionIds.has(String(connection.id))),
+      ...liveData.connections.map((connection) => ({
+        ...connection,
+        ...connectionOverrides[String(connection.id)],
+      })),
+    ];
+  }, [liveData.connections, connectionOverrides]);
+  const connectionActionCount = useMemo(
+    () => connections.filter((c) => c.state === "ACTION_REQUIRED" && !isDuplicateIdentityRejection(c.action_reason)).length,
+    [connections],
+  );
+  const assignableConnections = useMemo(
+    () => connections.filter((connection) => String(connection.state).toUpperCase() !== "REVOKED"),
+    [connections],
+  );
+  const dashboardData = useMemo(
+    () => ({ ...liveData, connections, reviews: openReviews, reviewSummary, reviewQueueAvailable }),
+    [liveData, connections, openReviews, reviewSummary, reviewQueueAvailable],
+  );
+  const homeAttentionCount = useMemo(
+    () => (role === "agent" ? 0 : attentionCount(dashboardData, canReadReview)),
+    [role, dashboardData, canReadReview],
+  );
+  const placeCounts = useMemo(
+    () => ({ inbox: waitingCount ?? 0, home: homeAttentionCount, channels: connectionActionCount }),
+    [waitingCount, homeAttentionCount, connectionActionCount],
+  );
+  const attentionDeliveryCount = useMemo(
+    () => issueDeliveryCount(dashboardData),
+    [dashboardData],
+  );
   const reconcileConnection = useCallback((detail: ConnectionDetailRow) => {
     dashboardLoadFence.current.invalidate();
     setConnectionOverrides((current) => ({
@@ -949,7 +1104,12 @@ function TenantWasalXApp({
       },
     }));
   }, []);
-  const showToast = (notice: ToastNotice) => {
+  useEffect(() => {
+    if (Object.keys(connectionOverrides).length > 0) {
+      dashboardScopeCache.invalidate(inboxScope);
+    }
+  }, [connectionOverrides, inboxScope]);
+  const showToast = useCallback((notice: ToastNotice) => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     setToast(notice);
     if (notice.tone === "success") {
@@ -958,22 +1118,23 @@ function TenantWasalXApp({
         toastTimer.current = null;
       }, 3500);
     }
-  };
+  }, []);
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
   }, []);
-  const switchWorkspace = (tenantId: string) => {
+  const switchWorkspace = useCallback((tenantId: string) => {
     if (!workspacePage || !workspaceLoadFence.current.isCurrent(workspacePage.request) || !shellVerified.current ||
       accessCheck.current || leavingConfirmed.current || !workspaces.some(workspace => workspace.id === tenantId && !workspace.current)) return;
     if (!confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     leavingConfirmed.current = true;
+    invalidateShellCaches();
     maskShell();
     const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Full navigation to OIDC login route handler, not a Next.js page.
     window.location.assign(`/auth/login?tenant_id=${encodeURIComponent(tenantId)}&return_to=${encodeURIComponent(returnTo)}`);
-  };
+  }, [maskShell, t, workspacePage, workspaces]);
 
-  const mutate = (
+  const mutate = useCallback((
     url: string,
     body: Record<string, unknown>,
     success: string,
@@ -997,7 +1158,7 @@ function TenantWasalXApp({
         if (!response.ok) throw operatorLocalFailure(await apiError(response));
         operation.completed = true;
         showToast({ message: success, tone: "success" });
-        await loadDashboard();
+        await refreshDashboard();
       } catch (problem) {
         const detail = operatorFailureMessage(problem, t("common.errors.network"));
         showToast({ message: detail, tone: "error", retry: () => void attempt() });
@@ -1007,7 +1168,7 @@ function TenantWasalXApp({
       }
     };
     void attempt();
-  };
+  }, [mutationHeaders, refreshDashboard, showToast, t]);
 
   const canOpenQuickJump = shellValidationState === "ready" && expiredSessionReturnTo === null && !signingOut;
   useEffect(() => {
@@ -1037,8 +1198,19 @@ function TenantWasalXApp({
 
   const place = placeOf(view);
   // An agent may open "What's new" without having the Settings place.
-  const settingsPlace = places.some((item) => item.id === "settings");
-  const placeViews = places.find((item) => item.id === place)?.views ?? [];
+  const settingsPlace = useMemo(() => places.some((item) => item.id === "settings"), [places]);
+  const currentPlace = useMemo(() => (places.some((item) => item.id === place) ? place : null), [places, place]);
+  const placeViews = useMemo(() => places.find((item) => item.id === place)?.views ?? EMPTY_PLACE_VIEWS, [places, place]);
+  const settingsAccountNode = useMemo(
+    () => (
+      <button type="button" className={styles.person} onClick={openAccount}>
+        <Avatar initials={userInitials} name={user.displayName} />
+        <b dir="auto" title={user.displayName}>{user.displayName}</b>
+        <span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span>
+      </button>
+    ),
+    [openAccount, user.displayName, userInitials],
+  );
   const settingsSection = settingsSectionOf(view, sectionTab, role, isPrivateDemo);
   // On phones Settings opens as a list; choosing a section adds its tab to the address.
   const settingsRoot = view === "settings" && sectionTab === null;
@@ -1100,8 +1272,8 @@ function TenantWasalXApp({
       <div className={`app-shell ${styles.shell}`} inert={shellValidationState!=="ready"||undefined} aria-hidden={shellValidationState!=="ready"||undefined} data-place={accountOpen ? "account" : place} data-settings={!accountOpen && place === "settings" ? (settingsRoot ? "list" : "section") : undefined}>
         <div className={styles.rail}>
           <span className={styles.logo} role="img" aria-label="WasalX">W</span>
-          <PlacesNavigation places={places} current={places.some(item => item.id === place) ? place : null} navigate={navigate}
-            counts={{ inbox: waitingCount ?? 0, home: role === "agent" ? 0 : attentionCount(dashboardData, canReadReview), channels: connectionActionCount }} />
+          <PlacesNavigation places={places} current={currentPlace} navigate={navigate} onPrefetch={handlePrefetchView}
+            counts={placeCounts} />
           <div className={styles.tools}>
             <button
               type="button"
@@ -1112,6 +1284,9 @@ function TenantWasalXApp({
               aria-expanded={quickJumpOpen && canOpenQuickJump}
               aria-keyshortcuts="Control+K Meta+K"
               disabled={!canOpenQuickJump}
+              onMouseEnter={prefetchQuickJump}
+              onFocus={prefetchQuickJump}
+              onTouchStart={prefetchQuickJump}
               onClick={() => {
                 if (!canOpenQuickJump) return;
                 setQuickJumpOpen(true);
@@ -1121,7 +1296,7 @@ function TenantWasalXApp({
             </button>
             <NotificationCenter canManageTeam={canReadTeam && canManageTeam} data={dashboardData} navigate={navigate} canReadReview={canReadReview} mutationHeaders={mutationHeaders} openPreferences={openAccount} />
             <button ref={accountTriggerRef} type="button" className={styles.account} title={t("shell.account")}
-              aria-current={accountOpen ? "page" : undefined} onClick={openAccount}>
+              aria-current={accountOpen ? "page" : undefined} onMouseEnter={prefetchAccountPanel} onFocus={prefetchAccountPanel} onTouchStart={prefetchAccountPanel} onClick={openAccount}>
               <Avatar initials={userInitials} name={user.displayName} />
               <span className="wx-visually-hidden">{t("shell.account")}</span>
               {available ? <i aria-hidden="true" /> : null}
@@ -1176,13 +1351,13 @@ function TenantWasalXApp({
               <div id={PAGE_ACTIONS_ID} className={styles.actions} />
             </div>
             {place === "settings" && settingsPlace ? (
-              <SettingsNavigation groups={visibleSettingsGroups(role, isPrivateDemo)} current={settingsSection} navigate={navigate}
-                account={<button type="button" className={styles.person} onClick={openAccount}><Avatar initials={userInitials} name={user.displayName} /><b dir="auto" title={user.displayName}>{user.displayName}</b><span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span></button>} />
+              <SettingsNavigation groups={settingsGroups} current={settingsSection} navigate={navigate} onPrefetch={handlePrefetchView}
+                account={settingsAccountNode} />
             ) : view !== "library" && placeViews.length > 1 && placeViews.includes(view as TenantViewId) ? (
-              <SectionTabs views={placeViews} current={view} navigate={navigate} />
+              <SectionTabs views={placeViews} current={view} navigate={navigate} onPrefetch={handlePrefetchView} />
             ) : null}
           <section className={`content ${styles.content}`} aria-label={place === "home" || place === "channels" || place === "automation" ? t(`shell.view.${view as SectionViewId}`) : undefined}>
-            {runtime === "CONTROL_PLANE" && dashboardFreshness === "stale" ? <div className="connection-detail-alert connection-detail-alert-warning dashboard-refresh-alert" role="status"><span aria-hidden="true">!</span><p>{t("tenant.data.refreshFailed")}</p><button type="button" className="button small" onClick={() => void loadDashboard()}>{t("common.actions.retry")}</button></div> : null}
+            {runtime === "CONTROL_PLANE" && dashboardFreshness === "stale" ? <div className="connection-detail-alert connection-detail-alert-warning dashboard-refresh-alert" role="status"><span aria-hidden="true">!</span><p>{t("tenant.data.refreshFailed")}</p><button type="button" className="button small" onClick={() => void refreshDashboard()}>{t("common.actions.retry")}</button></div> : null}
             {viewLoaded ? null : <SectionLoading />}
             {viewLoaded && view === "overview" && (
               <WorkspaceView view={view}>
@@ -1258,9 +1433,9 @@ function TenantWasalXApp({
                 mutationHeaders={mutationHeaders}
                 onSaved={() => {
                   showToast({ message: t("tenant.groups.saved"), tone: "success" });
-                  void loadDashboard();
+                  void refreshDashboard();
                 }}
-                reload={() => void loadDashboard()}
+                reload={() => void refreshDashboard()}
                 start={groupsStart}
                 startClosed={() => groupsStart?.fromChat ? navigate("inbox", { workspace: "groups", group: groupsStart.group }) : navigate("connections")}
               />
@@ -1276,7 +1451,7 @@ function TenantWasalXApp({
                 canCreate={canConfigure}
                 onSaved={() => {
                   showToast({ message: t("tenant.rules.updated"), tone: "success" });
-                  void loadDashboard();
+                  void refreshDashboard();
                 }}
               />
               </WorkspaceView>
@@ -1440,7 +1615,7 @@ function TenantWasalXApp({
                 isPrivateDemo={isPrivateDemo}
                 isFixturePreview={runtime === "FIXTURE"}
                 mutationHeaders={mutationHeaders}
-                saved={() => void loadDashboard()}
+                saved={() => void refreshDashboard()}
                 mailboxAdministration={canWriteSettings ? <Suspense fallback={<SectionLoading />}>
                   <MailboxAdministration key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} />
                 </Suspense> : null}
@@ -1463,9 +1638,10 @@ function TenantWasalXApp({
               navigation={visibleNavigation}
               workspaces={workspaces}
               canSwitchWorkspace={Boolean(workspacePage && !signingOut && shellValidationState === "ready")}
-              attentionDeliveryCount={issueDeliveryCount(dashboardData)}
+              attentionDeliveryCount={attentionDeliveryCount}
               openReviewCount={reviewSummary?.open ?? openReviews.length}
               onNavigate={(targetView, target) => navigate(targetView, target)}
+              onPrefetch={handlePrefetchView}
               onSwitchWorkspace={switchWorkspace}
               execute={executeWorkspace}
               onOpenConversation={!isPrivateDemo && can(role, "ticket:read") ? conversation => navigate("inbox", conversation.kind === "group" ? { workspace: "groups", group: conversation.id } : { ticket: conversation.ticket_number ?? undefined }) : undefined}
@@ -1477,7 +1653,7 @@ function TenantWasalXApp({
           <Suspense fallback={null}>
           <ConnectionModal
             mutationHeaders={mutationHeaders}
-            dashboardChanged={loadDashboard}
+            dashboardChanged={refreshDashboard}
             close={() => setConnectionModal(false)}
             created={(id) => {
               setConnectionModal(false);
@@ -1502,6 +1678,7 @@ function TenantWasalXApp({
             canExportCosts={can(role, "billing:export")}
             groups={liveData.groups}
             openView={target => target === "groups" ? openGroups({ connection: selectedConnectionId }) : navigate(target)}
+            onConnect={canConfigure ? () => { navigate("connections"); setConnectionModal(true); } : undefined}
             mutationHeaders={mutationHeaders}
             updated={reconcileConnection}
             close={() => navigate("connections")}

@@ -1,16 +1,15 @@
 "use client";
 
 import {
-  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { isAbortError } from "../../lib/bot-conversations";
-import { formatNumber } from "../../lib/i18n/format.ts";
+import { formatNativeDateValue, formatNumber } from "../../lib/i18n/format.ts";
 import { listAccessDenied } from "../../lib/list-page.ts";
 import { createReplaceableRequestController } from "../../lib/meta-capability-request";
 import {
@@ -20,15 +19,16 @@ import {
   operatorLocalFailure,
 } from "../../lib/operator-ui.ts";
 import { Card, IconTile, Row, SectionHead } from "../design-system/kit";
-import { Button } from "../design-system/primitives";
+import { Button, busyButton } from "../design-system/primitives";
 import {
   DirtyCloseConfirmation,
   useDialogCloseGuard,
 } from "../dialog-close-guard";
+import { EditorField, focusFirstInvalidField } from "../EditorForm";
 import { useI18n } from "../I18nProvider";
 import { ListPagingControl, useListPaging } from "../list-paging";
 import { MarketingIcon } from "../MarketingIcon";
-import { ModalDialog } from "../ModalDialog";
+import { focusResult, ModalDialog } from "../ModalDialog";
 import {
   DetailNotFound,
   NativeDateField,
@@ -71,6 +71,11 @@ export function GroupHistoryDefaults({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const saveKey = useRef<string | null>(null);
+  const noticeElement = useRef<HTMLDivElement>(null);
+  // Saving removes the Save button with the unsaved change.
+  useLayoutEffect(() => {
+    if (notice) focusResult(noticeElement.current);
+  }, [notice]);
   const load = useCallback(
     async (background = false, signal?: AbortSignal) => {
       if (!background) setLoading(true);
@@ -132,7 +137,11 @@ export function GroupHistoryDefaults({
   };
   const save = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!settings || !form || !editable || saving || retentionInvalid) return;
+    if (!settings || !form || !editable || saving) return;
+    if (retentionInvalid) {
+      focusFirstInvalidField(event.currentTarget);
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -214,6 +223,7 @@ export function GroupHistoryDefaults({
       className={styles.editGroup}
       aria-labelledby="group-history-defaults-title"
       data-unsaved={dirty || undefined}
+      noValidate
       onSubmit={save}
     >
       <SectionHead
@@ -226,27 +236,28 @@ export function GroupHistoryDefaults({
         toggle={() => update("enabled", !form.enabled)}
       />
       <div className={`settings-fields ${styles.fields}`}>
-        <label htmlFor="group-history-default-retention">
-          {t("tenant.settings.groupHistory.retention")}
+        <EditorField
+          label={t("tenant.settings.groupHistory.retention")}
+          help={t("tenant.settings.groupHistory.retentionHelp")}
+          immediateError={
+            retentionInvalid
+              ? t("tenant.group.configuration.blockers.retention", {
+                  min: formatNumber(1, locale),
+                  max: formatNumber(3650, locale),
+                })
+              : null
+          }
+        >
           <input
             id="group-history-default-retention"
             type="number"
             min="1"
             max="3650"
+            required
             value={form.retentionDays}
-            aria-invalid={retentionInvalid || undefined}
-            aria-describedby="group-history-default-retention-help"
             onChange={(event) => update("retentionDays", event.target.value)}
           />
-          <small id="group-history-default-retention-help">
-            {retentionInvalid
-              ? t("tenant.group.configuration.blockers.retention", {
-                  min: formatNumber(1, locale),
-                  max: formatNumber(3650, locale),
-                })
-              : t("tenant.settings.groupHistory.retentionHelp")}
-          </small>
-        </label>
+        </EditorField>
         <label htmlFor="group-history-default-visibility">
           {t("tenant.settings.groupHistory.visibility")}
           <select
@@ -283,7 +294,9 @@ export function GroupHistoryDefaults({
       {notice ? (
         <div
           className={`settings-feedback success ${styles.feedback}`}
+          ref={noticeElement}
           role="status"
+          tabIndex={-1}
         >
           <span aria-hidden="true">✓</span>
           <p>{notice}</p>
@@ -294,12 +307,7 @@ export function GroupHistoryDefaults({
           <Button onClick={() => setForm(saved)}>
             {t("tenant.settings.actions.discard")}
           </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={saving}
-            disabled={retentionInvalid}
-          >
+          <Button type="submit" variant="primary" loading={saving}>
             {t("tenant.settings.actions.save")}
           </Button>
         </div>
@@ -428,10 +436,6 @@ export function PrivacySettings({
   const [retryRequest, setRetryRequest] = useState<PrivacyRequest | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [requestWindow, setRequestWindow] = useState(60);
-  const [holdWindow, setHoldWindow] = useState(60);
-  const requestSentinel = useRef<HTMLLIElement | null>(null);
-  const holdSentinel = useRef<HTMLLIElement | null>(null);
   const [download, setDownload] = useState<{
     requestId: string;
     url: string;
@@ -443,6 +447,12 @@ export function PrivacySettings({
   const canDelete = role === "tenant_owner";
   const privacyLoadFence = useRef(createLatestRequestFence());
   const privacyLifetime = useRef({ mounted: false });
+  const policyFields = useRef<HTMLDivElement>(null);
+  const noticeElement = useRef<HTMLDivElement>(null);
+  // Saving the policy removes its Save button with the unsaved change.
+  useLayoutEffect(() => {
+    if (notice) focusResult(noticeElement.current);
+  }, [notice]);
   const dirty = Boolean(
     policyForm &&
     savedPolicyForm &&
@@ -571,92 +581,6 @@ export function PrivacySettings({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  useEffect(() => {
-    if (requests.length <= requestWindow) return;
-    const node = requestSentinel.current;
-    if (!node || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setRequestWindow((current) => Math.min(requests.length, current + 60));
-        }
-      },
-      { rootMargin: "240px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [requestWindow, requests.length]);
-  useEffect(() => {
-    if (holds.length <= holdWindow) return;
-    const node = holdSentinel.current;
-    if (!node || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setHoldWindow((current) => Math.min(holds.length, current + 60));
-        }
-      },
-      { rootMargin: "240px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [holdWindow, holds.length]);
-  const scopeNames = useMemo<Record<string, string>>(
-    () => ({
-      TENANT: t("tenant.privacy.scope.tenant"),
-      ZAMMAD_TICKET: t("tenant.privacy.scope.case"),
-      REFERENCE: t("tenant.privacy.scope.reference"),
-      PARTICIPANT: t("tenant.privacy.scope.participant"),
-      GROUP_BINDING: t("tenant.privacy.scope.group"),
-      WHATSAPP_GROUP: t("tenant.privacy.scope.groupHistory"),
-      ZAMMAD_USER: t("tenant.privacy.scope.user"),
-    }),
-    [t],
-  );
-  const windowedRequests = useMemo(
-    () => (requests.length > requestWindow ? requests.slice(0, requestWindow) : requests),
-    [requestWindow, requests],
-  );
-  const windowedHolds = useMemo(
-    () => (holds.length > holdWindow ? holds.slice(0, holdWindow) : holds),
-    [holdWindow, holds],
-  );
-  const policyBlockers = useMemo(() => {
-    if (!policyForm) return [];
-    const blockers: string[] = [];
-    for (const [value, min, max, name] of [
-      [
-        policyForm.resolvedCaseDays,
-        1,
-        3650,
-        t("tenant.privacy.policy.resolvedRetention"),
-      ],
-      [policyForm.mediaDays, 1, 3650, t("tenant.privacy.policy.mediaRetention")],
-      [
-        policyForm.unmatchedDiagnosticHours,
-        1,
-        24,
-        t("tenant.privacy.policy.unmatchedDiagnostics"),
-      ],
-      [
-        policyForm.exportTtlHours,
-        1,
-        168,
-        t("tenant.privacy.policy.exportLifetime"),
-      ],
-    ] as const) {
-      const number = Number(value);
-      if (!Number.isInteger(number) || number < min || number > max)
-        blockers.push(
-          t("tenant.privacy.validation.range", {
-            name,
-            min: formatNumber(min, locale),
-            max: formatNumber(max, locale),
-          }),
-        );
-    }
-    return blockers;
-  }, [locale, policyForm, t]);
   if (isPrivateDemo)
     return (
       <section
@@ -728,6 +652,36 @@ export function PrivacySettings({
         </div>
       </section>
     );
+  const scopeNames: Record<string, string> = {
+    TENANT: t("tenant.privacy.scope.tenant"),
+    ZAMMAD_TICKET: t("tenant.privacy.scope.case"),
+    REFERENCE: t("tenant.privacy.scope.reference"),
+    PARTICIPANT: t("tenant.privacy.scope.participant"),
+    GROUP_BINDING: t("tenant.privacy.scope.group"),
+    WHATSAPP_GROUP: t("tenant.privacy.scope.groupHistory"),
+    ZAMMAD_USER: t("tenant.privacy.scope.user"),
+  };
+  const policyErrors: Partial<Record<keyof PrivacyPolicyForm, string>> = {};
+  for (const [field, min, max, name] of [
+    ["resolvedCaseDays", 1, 3650, t("tenant.privacy.policy.resolvedRetention")],
+    ["mediaDays", 1, 3650, t("tenant.privacy.policy.mediaRetention")],
+    [
+      "unmatchedDiagnosticHours",
+      1,
+      24,
+      t("tenant.privacy.policy.unmatchedDiagnostics"),
+    ],
+    ["exportTtlHours", 1, 168, t("tenant.privacy.policy.exportLifetime")],
+  ] as const) {
+    const number = Number(policyForm[field]);
+    if (!Number.isInteger(number) || number < min || number > max)
+      policyErrors[field] = t("tenant.privacy.validation.range", {
+        name,
+        min: formatNumber(min, locale),
+        max: formatNumber(max, locale),
+      });
+  }
+  const policyBlockers = Object.values(policyErrors);
   const updatePolicy = <K extends keyof PrivacyPolicyForm>(
     key: K,
     value: PrivacyPolicyForm[K],
@@ -741,7 +695,11 @@ export function PrivacySettings({
     setNotice(null);
   };
   const savePolicy = async () => {
-    if (!canManagePolicy || !dirty || policyBlockers.length || busy) return;
+    if (!canManagePolicy || !dirty || busy) return;
+    if (policyBlockers.length) {
+      if (policyFields.current) focusFirstInvalidField(policyFields.current);
+      return;
+    }
     privacyLoadFence.current.invalidate();
     setBusy("policy");
     setError(null);
@@ -961,7 +919,9 @@ export function PrivacySettings({
       {notice ? (
         <div
           className="settings-feedback success privacy-feedback"
+          ref={noticeElement}
           role="status"
+          tabIndex={-1}
         >
           <span aria-hidden="true">✓</span>
           <p>{notice}</p>
@@ -1039,10 +999,17 @@ export function PrivacySettings({
           )}
           {editing ? (
             <>
-              <div className={`privacy-policy-fields ${styles.fields}`}>
-                <label>
-                  {t("tenant.privacy.policy.resolvedDays")}
+              <div
+                className={`privacy-policy-fields ${styles.fields}`}
+                ref={policyFields}
+              >
+                <EditorField
+                  label={t("tenant.privacy.policy.resolvedDays")}
+                  help={t("tenant.privacy.policy.resolvedHelp")}
+                  immediateError={policyErrors.resolvedCaseDays}
+                >
                   <input
+                    required
                     type="number"
                     min={1}
                     max={3650}
@@ -1053,11 +1020,13 @@ export function PrivacySettings({
                       updatePolicy("resolvedCaseDays", event.target.value)
                     }
                   />
-                  <small>{t("tenant.privacy.policy.resolvedHelp")}</small>
-                </label>
-                <label>
-                  {t("tenant.privacy.policy.mediaDays")}
+                </EditorField>
+                <EditorField
+                  label={t("tenant.privacy.policy.mediaDays")}
+                  immediateError={policyErrors.mediaDays}
+                >
                   <input
+                    required
                     type="number"
                     min={1}
                     max={3650}
@@ -1068,10 +1037,13 @@ export function PrivacySettings({
                       updatePolicy("mediaDays", event.target.value)
                     }
                   />
-                </label>
-                <label>
-                  {t("tenant.privacy.policy.exportHours")}
+                </EditorField>
+                <EditorField
+                  label={t("tenant.privacy.policy.exportHours")}
+                  immediateError={policyErrors.exportTtlHours}
+                >
                   <input
+                    required
                     type="number"
                     min={1}
                     max={168}
@@ -1082,10 +1054,13 @@ export function PrivacySettings({
                       updatePolicy("exportTtlHours", event.target.value)
                     }
                   />
-                </label>
-                <label>
-                  {t("tenant.privacy.policy.diagnosticHours")}
+                </EditorField>
+                <EditorField
+                  label={t("tenant.privacy.policy.diagnosticHours")}
+                  immediateError={policyErrors.unmatchedDiagnosticHours}
+                >
                   <input
+                    required
                     type="number"
                     min={1}
                     max={24}
@@ -1099,7 +1074,7 @@ export function PrivacySettings({
                       )
                     }
                   />
-                </label>
+                </EditorField>
                 <label>
                   {t("tenant.privacy.policy.lifecycle")}
                   <select
@@ -1129,18 +1104,6 @@ export function PrivacySettings({
                   updatePolicy("includeOpenCases", !policyForm.includeOpenCases)
                 }
               />
-              {policyBlockers.length ? (
-                <div
-                  className={`settings-validation ${styles.feedback}`}
-                  role="status"
-                >
-                  <ul>
-                    {policyBlockers.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
               {dirty ? (
                 <div className={styles.save}>
                   <Button
@@ -1156,12 +1119,7 @@ export function PrivacySettings({
                   <Button
                     variant="primary"
                     loading={busy === "policy"}
-                    disabled={
-                      !canManagePolicy ||
-                      !dirty ||
-                      Boolean(policyBlockers.length) ||
-                      busy !== null
-                    }
+                    disabled={!canManagePolicy || busy !== null}
                     onClick={() => void savePolicy()}
                   >
                     {t("tenant.privacy.action.savePolicy")}
@@ -1253,28 +1211,95 @@ export function PrivacySettings({
         />
         {requests.length ? (
           <ul className={styles.list}>
-            {windowedRequests.map((request) => (
-              <PrivacyRequestRow
-                key={request.id}
-                request={request}
-                locale={locale}
-                busy={busy}
-                canExport={canExport}
-                canDelete={canDelete}
-                targetLabel={target(request.scope_type, request.scope_value)}
-                kindLabel={targetKind(request.scope_type, request.scope_value)}
-                onOpen={() => {
-                  privacyLoadFence.current.invalidate();
-                  setLoading(false);
-                  setDetailId(request.id);
-                }}
-                onDownload={() => void prepareDownload(request)}
-                onRetry={() => openDialog(() => setRetryRequest(request))}
-              />
-            ))}
-            {requests.length > windowedRequests.length ? (
-              <li ref={requestSentinel} aria-hidden="true" />
-            ) : null}
+            {requests.map((request) => {
+              const failed = [
+                "FAILED_RETRYABLE",
+                "FAILED_TERMINAL",
+                "BLOCKED_LEGAL_HOLD",
+              ].includes(request.state);
+              const isExport = request.request_type === "EXPORT";
+              const kind = targetKind(request.scope_type, request.scope_value);
+              return (
+                <li key={request.id}>
+                  <Row
+                    lead={<IconTile icon={isExport ? "file" : "trash"} />}
+                    title={
+                      <>
+                        {t(
+                          isExport
+                            ? "security.privacy.exportFor"
+                            : "security.privacy.deleteFor",
+                        )}{" "}
+                        <bdi className="privacy-readback">
+                          {target(request.scope_type, request.scope_value)}
+                        </bdi>
+                      </>
+                    }
+                    onOpen={() => {
+                      privacyLoadFence.current.invalidate();
+                      setLoading(false);
+                      setDetailId(request.id);
+                    }}
+                    detail={
+                      <>
+                        {kind ? <>{kind} · </> : null}
+                        {request.export_part ? (
+                          <>
+                            {t("tenant.privacy.requests.part", {
+                              number: request.export_part,
+                            })}{" "}
+                            ·{" "}
+                          </>
+                        ) : null}
+                        {request.artifact_id ? (
+                          <>
+                            {formatBytes(request.artifact_byte_size, locale)} ·{" "}
+                            {t("tenant.privacy.requests.expires")}{" "}
+                            <RelativeTime value={request.artifact_expires_at} />
+                          </>
+                        ) : (
+                          <RelativeTime value={request.updated_at} pastOnly />
+                        )}
+                      </>
+                    }
+                    end={
+                      <>
+                        <Status value={request.state} />
+                        {canExport &&
+                        isExport &&
+                        request.state === "SUCCEEDED" &&
+                        request.artifact_expires_at ? (
+                          <Button
+                            disabled={busy !== null}
+                            loading={busy === `download:${request.id}`}
+                            onClick={() => void prepareDownload(request)}
+                          >
+                            {t("tenant.privacy.action.download")}
+                          </Button>
+                        ) : null}
+                        {failed &&
+                        ((isExport && canExport) ||
+                          (request.request_type === "DELETE" && canDelete)) ? (
+                          <Button
+                            onClick={() =>
+                              openDialog(() => setRetryRequest(request))
+                            }
+                          >
+                            {t("tenant.privacy.action.retry")}
+                          </Button>
+                        ) : null}
+                      </>
+                    }
+                  >
+                    {request.safe_error ? (
+                      <small className={styles.dangerNote}>
+                        {t("tenant.errors.privacyReview")}
+                      </small>
+                    ) : null}
+                  </Row>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className={styles.empty}>
@@ -1304,20 +1329,53 @@ export function PrivacySettings({
         />
         {holds.length ? (
           <ul className={styles.list}>
-            {windowedHolds.map((hold) => (
-              <PrivacyHoldRow
-                key={hold.id}
-                hold={hold}
-                locale={locale}
-                canManageHolds={canManageHolds}
-                targetLabel={target(hold.scope_type, hold.scope_value)}
-                kindLabel={targetKind(hold.scope_type, hold.scope_value)}
-                onRelease={() => openDialog(() => setReleaseHold(hold))}
-              />
-            ))}
-            {holds.length > windowedHolds.length ? (
-              <li ref={holdSentinel} aria-hidden="true" />
-            ) : null}
+            {holds.map((hold) => {
+              const kind = targetKind(hold.scope_type, hold.scope_value);
+              return (
+                <li key={hold.id}>
+                  <Row
+                    lead={<IconTile icon="lock" hue="amber" />}
+                    title={
+                      <bdi className="privacy-readback">
+                        {target(hold.scope_type, hold.scope_value)}
+                      </bdi>
+                    }
+                    detail={
+                      <>
+                        {kind ? <>{kind} · </> : null}
+                        <bdi>{hold.reason}</bdi>
+                        {" · "}
+                        {hold.expires_at ? (
+                          <>
+                            {t("security.privacy.until")}{" "}
+                            <time dateTime={hold.expires_at}>
+                              {exactTime(
+                                hold.expires_at,
+                                locale,
+                                t("tenant.time.invalid"),
+                              )}
+                            </time>
+                          </>
+                        ) : (
+                          t("tenant.privacy.holds.noExpiry")
+                        )}
+                      </>
+                    }
+                    end={
+                      canManageHolds && hold.state === "ACTIVE" ? (
+                        <Button
+                          onClick={() => openDialog(() => setReleaseHold(hold))}
+                        >
+                          {t("tenant.privacy.action.release")}
+                        </Button>
+                      ) : (
+                        <Status value={hold.state} />
+                      )
+                    }
+                  />
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className={styles.empty}>{t("tenant.privacy.holds.emptyTitle")}</p>
@@ -1451,7 +1509,8 @@ export function PrivacySettings({
               </button>
               <button
                 className="button connection-detail-danger-button"
-                disabled={busy !== null}
+                disabled={busy !== null && busy !== `hold:${releaseHold.id}`}
+                {...busyButton(busy === `hold:${releaseHold.id}`)}
                 onClick={() => void release()}
               >
                 {busy === `hold:${releaseHold.id}`
@@ -1465,7 +1524,8 @@ export function PrivacySettings({
       {retryRequest ? (
         <PrivacyRetryDialog
           request={retryRequest}
-          busy={busy !== null}
+          blocked={busy !== null}
+          busy={busy === `retry:${retryRequest.id}`}
           close={() => setRetryRequest(null)}
           retry={retry}
         />
@@ -1482,158 +1542,6 @@ export function PrivacySettings({
 }
 
 type PrivacySubmissionKind = "EXPORT" | "DELETE" | "HOLD";
-
-const PrivacyRequestRow = memo(function PrivacyRequestRow({
-  request,
-  locale,
-  busy,
-  canExport,
-  canDelete,
-  targetLabel,
-  kindLabel,
-  onOpen,
-  onDownload,
-  onRetry,
-}: {
-  request: PrivacyRequest;
-  locale: "en" | "ar";
-  busy: string | null;
-  canExport: boolean;
-  canDelete: boolean;
-  targetLabel: string;
-  kindLabel: string | null;
-  onOpen: () => void;
-  onDownload: () => void;
-  onRetry: () => void;
-}) {
-  const { t } = useI18n();
-  const failed = [
-    "FAILED_RETRYABLE",
-    "FAILED_TERMINAL",
-    "BLOCKED_LEGAL_HOLD",
-  ].includes(request.state);
-  const isExport = request.request_type === "EXPORT";
-  return (
-    <li>
-      <Row
-        lead={<IconTile icon={isExport ? "file" : "trash"} />}
-        title={
-          <>
-            {t(
-              isExport
-                ? "security.privacy.exportFor"
-                : "security.privacy.deleteFor",
-            )}{" "}
-            <bdi className="privacy-readback">{targetLabel}</bdi>
-          </>
-        }
-        onOpen={onOpen}
-        detail={
-          <>
-            {kindLabel ? <>{kindLabel} · </> : null}
-            {request.export_part ? (
-              <>
-                {t("tenant.privacy.requests.part", {
-                  number: request.export_part,
-                })}{" "}
-                ·{" "}
-              </>
-            ) : null}
-            {request.artifact_id ? (
-              <>
-                {formatBytes(request.artifact_byte_size, locale)} ·{" "}
-                {t("tenant.privacy.requests.expires")}{" "}
-                <RelativeTime value={request.artifact_expires_at} />
-              </>
-            ) : (
-              <RelativeTime value={request.updated_at} pastOnly />
-            )}
-          </>
-        }
-        end={
-          <>
-            <Status value={request.state} />
-            {canExport &&
-            isExport &&
-            request.state === "SUCCEEDED" &&
-            request.artifact_expires_at ? (
-              <Button
-                disabled={busy !== null}
-                loading={busy === `download:${request.id}`}
-                onClick={onDownload}
-              >
-                {t("tenant.privacy.action.download")}
-              </Button>
-            ) : null}
-            {failed &&
-            ((isExport && canExport) ||
-              (request.request_type === "DELETE" && canDelete)) ? (
-              <Button onClick={onRetry}>{t("tenant.privacy.action.retry")}</Button>
-            ) : null}
-          </>
-        }
-      >
-        {request.safe_error ? (
-          <small className={styles.dangerNote}>
-            {t("tenant.errors.privacyReview")}
-          </small>
-        ) : null}
-      </Row>
-    </li>
-  );
-});
-
-const PrivacyHoldRow = memo(function PrivacyHoldRow({
-  hold,
-  locale,
-  canManageHolds,
-  targetLabel,
-  kindLabel,
-  onRelease,
-}: {
-  hold: PrivacyHold;
-  locale: "en" | "ar";
-  canManageHolds: boolean;
-  targetLabel: string;
-  kindLabel: string | null;
-  onRelease: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <li>
-      <Row
-        lead={<IconTile icon="lock" hue="amber" />}
-        title={<bdi className="privacy-readback">{targetLabel}</bdi>}
-        detail={
-          <>
-            {kindLabel ? <>{kindLabel} · </> : null}
-            <bdi>{hold.reason}</bdi>
-            {" · "}
-            {hold.expires_at ? (
-              <>
-                {t("security.privacy.until")}{" "}
-                <time dateTime={hold.expires_at}>
-                  {exactTime(hold.expires_at, locale, t("tenant.time.invalid"))}
-                </time>
-              </>
-            ) : (
-              t("tenant.privacy.holds.noExpiry")
-            )}
-          </>
-        }
-        end={
-          canManageHolds && hold.state === "ACTIVE" ? (
-            <Button onClick={onRelease}>
-              {t("tenant.privacy.action.release")}
-            </Button>
-          ) : (
-            <Status value={hold.state} />
-          )
-        }
-      />
-    </li>
-  );
-});
 type PrivacyPendingSubmission = {
   operationId: string;
   kind: PrivacySubmissionKind;
@@ -1894,6 +1802,21 @@ function PrivacySubmissionRecovery({
   saving: boolean;
 }) {
   const { t } = useI18n();
+  const [action, setAction] = useState<"check" | "cancel">("check");
+  const noticeElement = useRef<HTMLParagraphElement>(null);
+  // A confirmed cancellation removes both buttons.
+  useLayoutEffect(() => {
+    if (recovery.notice) focusResult(noticeElement.current);
+  }, [recovery.notice]);
+  const run = (next: typeof action) => {
+    setAction(next);
+    void recovery.reconcile(next === "cancel");
+  };
+  const button = (name: typeof action) => ({
+    disabled: saving || (recovery.checking && action !== name),
+    onClick: () => run(name),
+    ...busyButton(recovery.checking && action === name),
+  });
   if (!recovery.pending && !recovery.error && !recovery.notice) return null;
   return (
     <div className="privacy-dialog-wide">
@@ -1907,22 +1830,24 @@ function PrivacySubmissionRecovery({
           <button
             type="button"
             className="button small secondary"
-            disabled={saving || recovery.checking}
-            onClick={() => void recovery.reconcile(false)}
+            {...button("check")}
           >
             {t("tenant.privacy.recovery.check")}
           </button>
           <button
             type="button"
             className="button small secondary"
-            disabled={saving || recovery.checking}
-            onClick={() => void recovery.reconcile(true)}
+            {...button("cancel")}
           >
             {t("tenant.privacy.recovery.cancel")}
           </button>
         </div>
       ) : null}
-      {recovery.notice ? <p role="status">{recovery.notice}</p> : null}
+      {recovery.notice ? (
+        <p ref={noticeElement} role="status" tabIndex={-1}>
+          {recovery.notice}
+        </p>
+      ) : null}
       {recovery.error ? (
         <div className="settings-feedback error" role="alert">
           <p>{recovery.error}</p>
@@ -2100,11 +2025,47 @@ function usePrivacyTargetSelection(
   };
 }
 
+/** What the target still needs, shown once the button that needs it is pressed. */
+function usePrivacyScopeError(
+  target: ReturnType<typeof usePrivacyTargetSelection>,
+  scopeType: string,
+  scopeValue: string,
+) {
+  const { t } = useI18n();
+  const [pressed, setPressed] = useState<{
+    button: "check" | "submit";
+    scopeType: string;
+  } | null>(null);
+  const customer = scopeType === "ZAMMAD_USER";
+  let error: string | null = null;
+  if (scopeType !== "TENANT" && pressed?.scopeType === scopeType) {
+    if (!target.native)
+      error = scopeValue.trim() ? null : t("automation.fields.enter");
+    else if (!target.canLookup)
+      error = t(
+        customer
+          ? "tenant.privacy.target.customerInvalid"
+          : "tenant.privacy.target.caseInvalid",
+      );
+    else if (pressed.button === "submit" && !target.ready && !target.loading)
+      error = t(
+        customer
+          ? "tenant.privacy.target.customerUnchecked"
+          : "tenant.privacy.target.caseUnchecked",
+      );
+  }
+  return {
+    error,
+    press: (button: "check" | "submit") => setPressed({ button, scopeType }),
+  };
+}
+
 function PrivacyScopeTarget({
   scopeType,
   scopeValue,
   change,
   target,
+  scope,
   disabled,
   hold,
 }: {
@@ -2112,6 +2073,7 @@ function PrivacyScopeTarget({
   scopeValue: string;
   change: (value: string) => void;
   target: ReturnType<typeof usePrivacyTargetSelection>;
+  scope: ReturnType<typeof usePrivacyScopeError>;
   disabled: boolean;
   hold: boolean;
 }) {
@@ -2120,14 +2082,25 @@ function PrivacyScopeTarget({
   const inputId = hold ? "privacy-hold-target" : "privacy-request-target";
   return (
     <>
-      <label htmlFor={inputId}>
-        {t(
+      <EditorField
+        label={t(
           target.native
             ? customer
               ? "tenant.privacy.target.customerEmail"
               : "tenant.privacy.target.caseNumber"
             : "tenant.privacy.common.exactScope",
         )}
+        help={t(
+          target.native
+            ? customer
+              ? "tenant.privacy.target.customerHelp"
+              : "tenant.privacy.target.caseHelp"
+            : hold
+              ? "tenant.privacy.holdDialog.scopeHelp"
+              : "tenant.privacy.requestDialog.scopeHelp",
+        )}
+        immediateError={scope.error}
+      >
         <input
           id={inputId}
           required
@@ -2144,27 +2117,21 @@ function PrivacyScopeTarget({
           disabled={disabled}
           value={scopeValue}
           onChange={(event) => change(event.target.value)}
-          aria-describedby={`${inputId}-help`}
         />
-        <small id={`${inputId}-help`}>
-          {t(
-            target.native
-              ? customer
-                ? "tenant.privacy.target.customerHelp"
-                : "tenant.privacy.target.caseHelp"
-              : hold
-                ? "tenant.privacy.holdDialog.scopeHelp"
-                : "tenant.privacy.requestDialog.scopeHelp",
-          )}
-        </small>
-      </label>
+      </EditorField>
       {target.native ? (
         <div className="privacy-dialog-wide">
           <button
             type="button"
             className="button secondary"
-            disabled={disabled || target.loading || !target.canLookup}
+            disabled={disabled}
+            {...busyButton(target.loading)}
             onClick={() => {
+              flushSync(() => scope.press("check"));
+              if (!target.canLookup) {
+                document.getElementById(inputId)?.focus();
+                return;
+              }
               change(scopeValue);
               void target.lookup();
             }}
@@ -2213,6 +2180,15 @@ function PrivacyScopeTarget({
   );
 }
 
+/** A failed submission stays pending, which turns its button off: focus moves to the reason. */
+function usePrivacyErrorFocus(error: string | null) {
+  const element = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (error) focusResult(element.current);
+  }, [error]);
+  return element;
+}
+
 export function PrivacyHoldDialog({
   mutationHeaders,
   close,
@@ -2238,12 +2214,17 @@ export function PrivacyHoldDialog({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rejected, setRejected] = useState(false);
+  const [expiryRejected, setExpiryRejected] = useState(false);
+  const expiryField = useRef<HTMLInputElement>(null);
+  const errorElement = usePrivacyErrorFocus(error);
   const target = usePrivacyTargetSelection(
     scopeType,
     scopeValue,
     "HOLD",
     mutationHeaders,
   );
+  const scope = usePrivacyScopeError(target, scopeType, scopeValue);
   const inFlight = useRef(false);
   const recovery = usePrivacySubmissionRecovery(
     recoveryScope,
@@ -2270,9 +2251,23 @@ export function PrivacyHoldDialog({
   );
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!valid || saving || inFlight.current) return;
+    // The browser alone knows that a date is only partly filled in.
+    const badExpiry = expiryField.current?.validity.valid === false;
+    if (!valid || badExpiry) {
+      const form = event.currentTarget;
+      flushSync(() => {
+        scope.press("submit");
+        setRejected(true);
+        setExpiryRejected(badExpiry);
+      });
+      focusFirstInvalidField(form);
+      return;
+    }
+    if (saving || inFlight.current) return;
     const intent = recovery.start();
     if (!intent) return;
+    // Enter in a field submits too, and the fields turn off while this runs.
+    (event.nativeEvent as SubmitEvent | undefined)?.submitter?.focus();
     beforeSubmit?.();
     const execution = target.begin();
     inFlight.current = true;
@@ -2348,6 +2343,7 @@ export function PrivacyHoldDialog({
       <form
         className="modal privacy-dialog"
         data-unsaved={closeGuard.dirty || undefined}
+        noValidate
         onSubmit={submit}
       >
         <div className="modal-head">
@@ -2366,7 +2362,12 @@ export function PrivacyHoldDialog({
         </div>
         <DirtyCloseConfirmation guard={closeGuard} />
         {error ? (
-          <div className="settings-feedback error" role="alert">
+          <div
+            className="settings-feedback error"
+            ref={errorElement}
+            role="alert"
+            tabIndex={-1}
+          >
             <span aria-hidden="true">!</span>
             <p>{error}</p>
             {requiresPrivilegedReauthentication(error) ? (
@@ -2419,6 +2420,7 @@ export function PrivacyHoldDialog({
               scopeType={scopeType}
               scopeValue={scopeValue}
               target={target}
+              scope={scope}
               disabled={saving}
               hold={true}
               change={(value) => {
@@ -2428,9 +2430,23 @@ export function PrivacyHoldDialog({
               }}
             />
           ) : null}
-          <label className="privacy-dialog-wide">
-            {t("tenant.privacy.table.reason")}
+          <EditorField
+            className="privacy-dialog-wide"
+            label={t("tenant.privacy.table.reason")}
+            help={t("tenant.privacy.common.characterCount", {
+              count: formatNumber(reason.length, locale),
+              max: formatNumber(500, locale),
+            })}
+            immediateError={
+              rejected && reason.trim().length < 3
+                ? t("tenant.privacy.holdDialog.reasonInvalid", {
+                    min: formatNumber(3, locale),
+                  })
+                : null
+            }
+          >
             <textarea
+              id="privacy-hold-reason"
               disabled={saving}
               required
               rows={4}
@@ -2442,13 +2458,7 @@ export function PrivacyHoldDialog({
               }}
               placeholder={t("tenant.privacy.placeholder.holdReason")}
             />
-            <small>
-              {t("tenant.privacy.common.characterCount", {
-                count: formatNumber(reason.length, locale),
-                max: formatNumber(500, locale),
-              })}
-            </small>
-          </label>
+          </EditorField>
           <NativeDateField
             label={t("tenant.privacy.holdDialog.optionalExpiry")}
             disabled={saving}
@@ -2456,8 +2466,17 @@ export function PrivacyHoldDialog({
             min={minimumExpiry}
             value={expiresAt}
             help={t("tenant.privacy.holdDialog.expiryHelp")}
+            error={
+              expiryRejected
+                ? t("tenant.privacy.holdDialog.expiryInvalid", {
+                    date: formatNativeDateValue(minimumExpiry, "date", locale),
+                  })
+                : null
+            }
+            ref={expiryField}
             onChange={(event) => {
               setExpiresAt(event.target.value);
+              setExpiryRejected(false);
               setError(null);
             }}
           />
@@ -2470,7 +2489,11 @@ export function PrivacyHoldDialog({
           >
             {t("tenant.privacy.action.cancel")}
           </button>
-          <button className="button primary" disabled={!valid || saving}>
+          <button
+            className="button primary"
+            disabled={!saving && (!recovery.ready || target.loading)}
+            {...busyButton(saving)}
+          >
             {saving
               ? t("tenant.privacy.action.creating")
               : t("tenant.privacy.action.createHold")}
@@ -2504,12 +2527,14 @@ export function PrivacyRequestDialog({
   const [confirmation, setConfirmation] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const errorElement = usePrivacyErrorFocus(error);
   const target = usePrivacyTargetSelection(
     scopeType,
     scopeValue,
     requestType,
     mutationHeaders,
   );
+  const scope = usePrivacyScopeError(target, scopeType, scopeValue);
   const inFlight = useRef(false);
   const recovery = usePrivacySubmissionRecovery(
     recoveryScope,
@@ -2537,9 +2562,17 @@ export function PrivacyRequestDialog({
   );
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!valid || saving || inFlight.current) return;
+    if (!valid) {
+      const form = event.currentTarget;
+      flushSync(() => scope.press("submit"));
+      focusFirstInvalidField(form);
+      return;
+    }
+    if (saving || inFlight.current) return;
     const intent = recovery.start();
     if (!intent) return;
+    // Enter in a field submits too, and the fields turn off while this runs.
+    (event.nativeEvent as SubmitEvent | undefined)?.submitter?.focus();
     beforeSubmit?.();
     const execution = target.begin();
     inFlight.current = true;
@@ -2635,6 +2668,7 @@ export function PrivacyRequestDialog({
       <form
         className={`modal privacy-dialog ${requestType === "DELETE" ? "privacy-delete-dialog" : ""}`}
         data-unsaved={closeGuard.dirty || undefined}
+        noValidate
         onSubmit={submit}
       >
         <div className="modal-head">
@@ -2657,7 +2691,12 @@ export function PrivacyRequestDialog({
         </div>
         <DirtyCloseConfirmation guard={closeGuard} />
         {error ? (
-          <div className="settings-feedback error" role="alert">
+          <div
+            className="settings-feedback error"
+            ref={errorElement}
+            role="alert"
+            tabIndex={-1}
+          >
             <span aria-hidden="true">!</span>
             <p>{error}</p>
             {requiresPrivilegedReauthentication(error) ? (
@@ -2705,6 +2744,7 @@ export function PrivacyRequestDialog({
               scopeType={scopeType}
               scopeValue={scopeValue}
               target={target}
+              scope={scope}
               disabled={saving}
               hold={false}
               change={(value) => {
@@ -2740,12 +2780,15 @@ export function PrivacyRequestDialog({
               </p>
             </div>
             <label className="privacy-confirm-input">
-              {t("tenant.privacy.requestDialog.typeToConfirm")}{" "}
-              <code dir="ltr">
-                <bdi>{phrase}</bdi>
-              </code>
+              <span id="privacy-request-instruction">
+                {t("tenant.privacy.requestDialog.typeToConfirm")}{" "}
+                <code dir="ltr">
+                  <bdi>{phrase}</bdi>
+                </code>
+              </span>
               <input
                 dir="ltr"
+                aria-describedby="privacy-request-instruction"
                 disabled={saving}
                 aria-label={t("tenant.privacy.requestDialog.confirmationAria", {
                   phrase,
@@ -2775,7 +2818,13 @@ export function PrivacyRequestDialog({
                 ? "button connection-detail-danger-button"
                 : "button primary"
             }
-            disabled={!valid || saving}
+            disabled={
+              !saving &&
+              (!recovery.ready ||
+                target.loading ||
+                (!isExport && confirmation !== phrase))
+            }
+            {...busyButton(saving)}
           >
             {saving
               ? t("tenant.privacy.action.submitting")
@@ -2793,11 +2842,14 @@ export function PrivacyRequestDialog({
 
 function PrivacyRetryDialog({
   request,
+  blocked,
   busy,
   close,
   retry,
 }: {
   request: PrivacyRequest;
+  /** Another privacy action runs. */
+  blocked: boolean;
   busy: boolean;
   close: () => void;
   retry: (
@@ -2851,12 +2903,15 @@ function PrivacyRetryDialog({
               </p>
             </div>
             <label className="privacy-confirm-input">
-              {t("tenant.privacy.requestDialog.typeToConfirm")}{" "}
-              <code dir="ltr">
-                <bdi>{phrase}</bdi>
-              </code>
+              <span id="privacy-retry-instruction">
+                {t("tenant.privacy.requestDialog.typeToConfirm")}{" "}
+                <code dir="ltr">
+                  <bdi>{phrase}</bdi>
+                </code>
+              </span>
               <input
                 dir="ltr"
+                aria-describedby="privacy-retry-instruction"
                 aria-label={t("tenant.privacy.requestDialog.confirmationAria", {
                   phrase,
                 })}
@@ -2886,7 +2941,10 @@ function PrivacyRetryDialog({
                 ? "button connection-detail-danger-button"
                 : "button primary"
             }
-            disabled={busy || (isDelete && confirmation !== phrase)}
+            disabled={
+              !busy && (blocked || (isDelete && confirmation !== phrase))
+            }
+            {...busyButton(busy)}
             onClick={() =>
               void retry(isDelete ? confirmation : undefined, idempotencyKey)
             }

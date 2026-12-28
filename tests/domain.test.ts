@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compileRule, normalizeMessage, testRules, type TriggerRule } from "../lib/domain.ts";
+import { normalizeMessage, testRules, withAdvancedMatcher, type TriggerRule } from "../lib/domain.ts";
 
 const tenDigits: TriggerRule = {
   id: "ten", name: "Ten digits", matcherType: "exact_length",
@@ -33,13 +33,13 @@ test("does not match digits embedded inside a longer number", () => {
 
 test("evaluates nested quantifiers with RE2 without backtracking", () => {
   const rule = { ...abc, matcherType: "advanced" as const, pattern: "(a+)+$" };
-  assert.doesNotThrow(() => compileRule(rule));
+  assert.doesNotThrow(() => withAdvancedMatcher(rule, () => undefined));
   assert.equal(testRules(`${"a".repeat(50_000)}!`, [rule]).matches.length, 0);
 });
 
 test("rejects expressions that RE2 cannot execute safely and consistently", () => {
   assert.throws(
-    () => compileRule({ ...abc, matcherType: "advanced", pattern: "(?<=ABC)\\d+" }),
+    () => withAdvancedMatcher({ ...abc, matcherType: "advanced", pattern: "(?<=ABC)\\d+" }, () => undefined),
     /safe RE2 engine/,
   );
 });

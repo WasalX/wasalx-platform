@@ -6,6 +6,8 @@ import {
 } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { localeMetadata } from "../../lib/i18n/locales";
+import { formatNumber } from "../../lib/i18n/format";
+import { expectFieldError } from "./field-errors";
 import {
   openSettingsSection,
   tenantWorkspace,
@@ -18,6 +20,9 @@ import {
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
+import { mailboxJourneyTitle } from "./journey-captures.mjs";
+import { verifyMailboxLifecycle } from "./mailbox-lifecycle.fixture";
+import { captureInBothThemes } from "./theme-capture";
 import { isWithinBusinessHours } from "../../packages/core/src/business-hours";
 
 const profilePath = "/api/settings";
@@ -919,9 +924,11 @@ export function registerSliceSixJourneys(
   }
 
   if (role === "tenant_owner") {
-    test("mailbox editing validates address and port and reconciles a stale draft before retry", async ({
-      page,
-    }) => {
+    test(mailboxJourneyTitle, async ({ page }, testInfo) => {
+      const viewport = testInfo.project.name;
+      // One case holds both journeys, so the owner shards list no new case (#527).
+      await test.step("An address goes from an empty list to a working, paged one", () =>
+        verifyMailboxLifecycle(page, viewport, locale, expectFailure));
       const fixture = adminFixture();
       const mailbox = fixture.mailboxes[0]!;
       const writes: { version: string; operationId: string }[] = [];
@@ -977,6 +984,13 @@ export function registerSliceSixJourneys(
         ),
       ).toBe(true);
       expect(writes).toEqual([]);
+      await captureInBothThemes(page, {
+        name: "mailbox-invalid-address",
+        viewport,
+        locale,
+        subject: address,
+        shown: [address],
+      });
       await address.fill(mailbox.config.email);
       await port.fill("65536");
       await save.click();
@@ -986,6 +1000,13 @@ export function registerSliceSixJourneys(
         ),
       ).toBe(true);
       expect(writes).toEqual([]);
+      await captureInBothThemes(page, {
+        name: "mailbox-invalid-port",
+        viewport,
+        locale,
+        subject: port,
+        shown: [port],
+      });
       await port.fill(String(mailbox.config.inbound.port));
 
       const originalVersion = mailbox.version;
@@ -1015,6 +1036,10 @@ export function registerSliceSixJourneys(
       await expect(
         region.getByText(t("mailboxes.cancelled"), { exact: true }),
       ).toBeVisible();
+      // The help desk recorded the cancellation, so the stale save cannot apply later.
+      expect(fixture.receipts.get(writes[0]!.operationId)).toEqual({
+        state: "CANCELLED",
+      });
       page.once("dialog", (confirmation) => void confirmation.accept());
       // The way back stands beside the page title, outside the section.
       await page
@@ -1195,6 +1220,21 @@ export function registerSliceSixJourneys(
             name: t("tenant.settings.actions.save"),
             exact: true,
           });
+        // #1516: a rejected value is named under the field and never sent; the version check below proves it.
+        await retention.fill("3651");
+        await save.click();
+        await expect(retention).toBeFocused();
+        await expectFieldError(
+          locale,
+          tenantWorkspace(page).locator("#settings-panel"),
+          retention,
+          "group-history-default-retention-error",
+          t("tenant.group.configuration.blockers.retention", {
+            min: formatNumber(1, locale),
+            max: formatNumber(3650, locale),
+          }),
+          "group-history-default-retention-error group-history-default-retention-help",
+        );
         for (const [index, days] of bounds.entries()) {
           await retention.fill(String(days));
           const pending = page.waitForResponse(
@@ -1209,11 +1249,12 @@ export function registerSliceSixJourneys(
             retentionDays: days,
             expectedVersion: defaults.version + index,
           });
+          // Save goes with the unsaved change, so the result takes focus (#1529).
           await expect(
-            page.getByText(t("tenant.settings.groupHistory.saved"), {
-              exact: true,
-            }),
-          ).toBeVisible();
+            page
+              .getByRole("status")
+              .filter({ hasText: t("tenant.settings.groupHistory.saved") }),
+          ).toBeFocused();
           expect(await (await request.get(defaultsPath)).json()).toMatchObject({
             group_history_default_retention_days: days,
           });

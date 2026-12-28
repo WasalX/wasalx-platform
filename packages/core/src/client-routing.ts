@@ -87,10 +87,138 @@ export type ClientRoutingTargetCatalog = {
   owners: Array<{ id: string; active: boolean; groupIds: string[] }>;
 };
 
+export type CompiledClientRoutingIndex = {
+  readonly definition: ClientRoutingDefinition;
+  readonly byWhatsappGroup: ReadonlyMap<
+    string,
+    ReadonlyMap<string, readonly ClientRoute[]>
+  >;
+  readonly byIdentifier: ReadonlyMap<
+    string,
+    ReadonlyMap<string, readonly ClientRoute[]>
+  >;
+  readonly byEmail: ReadonlyMap<string, readonly ClientRoute[]>;
+  readonly byDomain: ReadonlyMap<string, readonly ClientRoute[]>;
+  readonly hasEmailMatchers: boolean;
+  readonly hasDomainMatchers: boolean;
+  readonly firstEmailOrDomainKind: "EMAIL" | "DOMAIN" | null;
+};
+
 const ID = /^[a-z][a-z0-9_.-]{0,127}$/u;
 const SECRET = /^secret:\/\/[A-Za-z0-9][A-Za-z0-9._~:/-]*$/u;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+const parsedClientRoutings = new WeakSet<object>();
+const compiledClientRoutingCache = new WeakMap<
+  object,
+  CompiledClientRoutingIndex
+>();
+const undCollator = new Intl.Collator("und");
+
+function ensureParsedClientRouting(
+  definition: ClientRoutingDefinition,
+): ClientRoutingDefinition {
+  if (
+    definition &&
+    typeof definition === "object" &&
+    parsedClientRoutings.has(definition)
+  ) {
+    return definition;
+  }
+  return parseClientRouting(definition);
+}
+
+function appendUniqueClient(bucket: ClientRoute[], client: ClientRoute) {
+  if (bucket[bucket.length - 1] !== client) bucket.push(client);
+}
+
+function buildClientRoutingIndex(
+  routing: ClientRoutingDefinition,
+): CompiledClientRoutingIndex {
+  const byWhatsappGroup = new Map<string, Map<string, ClientRoute[]>>();
+  const byIdentifier = new Map<string, Map<string, ClientRoute[]>>();
+  const byEmail = new Map<string, ClientRoute[]>();
+  const byDomain = new Map<string, ClientRoute[]>();
+  let firstEmailOrDomainKind: "EMAIL" | "DOMAIN" | null = null;
+
+  for (const client of routing.clients) {
+    for (const matcher of client.matchers) {
+      if (matcher.kind === "WHATSAPP_GROUP") {
+        const connectionId = matcher.connectionId!;
+        let byGroup = byWhatsappGroup.get(connectionId);
+        if (!byGroup) {
+          byGroup = new Map<string, ClientRoute[]>();
+          byWhatsappGroup.set(connectionId, byGroup);
+        }
+        let bucket = byGroup.get(matcher.value);
+        if (!bucket) {
+          bucket = [];
+          byGroup.set(matcher.value, bucket);
+        }
+        appendUniqueClient(bucket, client);
+      } else if (matcher.kind === "CLIENT_IDENTIFIER") {
+        const namespace = matcher.namespace!;
+        let byValue = byIdentifier.get(namespace);
+        if (!byValue) {
+          byValue = new Map<string, ClientRoute[]>();
+          byIdentifier.set(namespace, byValue);
+        }
+        let bucket = byValue.get(matcher.value);
+        if (!bucket) {
+          bucket = [];
+          byValue.set(matcher.value, bucket);
+        }
+        appendUniqueClient(bucket, client);
+      } else if (matcher.kind === "EMAIL") {
+        firstEmailOrDomainKind ??= "EMAIL";
+        let bucket = byEmail.get(matcher.value);
+        if (!bucket) {
+          bucket = [];
+          byEmail.set(matcher.value, bucket);
+        }
+        appendUniqueClient(bucket, client);
+      } else {
+        firstEmailOrDomainKind ??= "DOMAIN";
+        let bucket = byDomain.get(matcher.value);
+        if (!bucket) {
+          bucket = [];
+          byDomain.set(matcher.value, bucket);
+        }
+        appendUniqueClient(bucket, client);
+      }
+    }
+  }
+
+  return {
+    definition: routing,
+    byWhatsappGroup,
+    byIdentifier,
+    byEmail,
+    byDomain,
+    hasEmailMatchers: byEmail.size > 0,
+    hasDomainMatchers: byDomain.size > 0,
+    firstEmailOrDomainKind,
+  };
+}
+
+export function compileClientRouting(
+  definition: ClientRoutingDefinition,
+): CompiledClientRoutingIndex {
+  if (definition && typeof definition === "object") {
+    const cached = compiledClientRoutingCache.get(definition);
+    if (cached) return cached;
+    if (parsedClientRoutings.has(definition)) {
+      const compiled = buildClientRoutingIndex(definition);
+      compiledClientRoutingCache.set(definition, compiled);
+      return compiled;
+    }
+  }
+  const routing = parseClientRouting(definition);
+  const compiled = buildClientRoutingIndex(routing);
+  compiledClientRoutingCache.set(routing, compiled);
+  return compiled;
+}
 
 export function parseClientRouting(value: unknown): ClientRoutingDefinition {
   const input = record(value, "Client routing");
@@ -164,7 +292,7 @@ export function parseClientRouting(value: unknown): ClientRoutingDefinition {
         );
       ownership.set(key, client.id);
     }
-  return {
+  const parsed: ClientRoutingDefinition = {
     schemaVersion: 1,
     name,
     ...(supportGroupIds === undefined ? {} : { supportGroupIds }),
@@ -172,6 +300,8 @@ export function parseClientRouting(value: unknown): ClientRoutingDefinition {
     sources,
     clients,
   };
+  parsedClientRoutings.add(parsed);
+  return parsed;
 }
 
 export function clientRoutingApplies(
@@ -184,44 +314,88 @@ export function clientRoutingApplies(
   );
 }
 
+function resolveBucket(
+  kind: ClientRouteMatcher["kind"],
+  bucket: readonly ClientRoute[],
+): ClientRoutingResult {
+  if (bucket.length > 1) {
+    return {
+      status: "CONFLICT",
+      client: null,
+      matchedBy: kind,
+      competingClientIds: bucket.map((client) => client.id).sort(),
+    };
+  }
+  return {
+    status: "MATCHED",
+    client: bucket[0]!,
+    matchedBy: kind,
+    competingClientIds: [],
+  };
+}
+
 export function resolveClientRoute(
   definition: ClientRoutingDefinition,
   input: ClientRoutingInput,
 ): ClientRoutingResult {
-  const routing = parseClientRouting(definition);
-  const candidates: Array<{
-    client: ClientRoute;
-    matcher: ClientRouteMatcher;
-    rank: number;
-  }> = [];
-  for (const client of routing.clients)
-    for (const matcher of client.matchers) {
-      const rank = matchRank(matcher, input);
-      if (rank) candidates.push({ client, matcher, rank });
+  const index = compileClientRouting(definition);
+
+  // Preserve exact invalid-email throw behavior: normalize only when email or domain
+  // matchers exist, evaluating whichever kind appears first in definition order.
+  let normalizedEmail: string | undefined;
+  let normalizedDomain: string | undefined;
+  if (input.email && index.firstEmailOrDomainKind !== null) {
+    if (index.firstEmailOrDomainKind === "EMAIL") {
+      normalizedEmail = normalizeEmail(input.email);
+      if (index.hasDomainMatchers) {
+        normalizedDomain = normalizedEmail.slice(
+          normalizedEmail.lastIndexOf("@") + 1,
+        );
+      }
+    } else {
+      normalizedDomain = normalizeDomain(input.email.split("@").at(-1) ?? "");
+      if (index.hasEmailMatchers) {
+        normalizedEmail = normalizeEmail(input.email);
+      }
     }
-  if (!candidates.length)
-    return {
-      status: "FALLBACK",
-      client: null,
-      matchedBy: "FALLBACK",
-      competingClientIds: [],
-    };
-  const rank = Math.max(...candidates.map((candidate) => candidate.rank));
-  const strongest = candidates.filter((candidate) => candidate.rank === rank);
-  const clientIds = [
-    ...new Set(strongest.map((candidate) => candidate.client.id)),
-  ];
-  if (clientIds.length > 1)
-    return {
-      status: "CONFLICT",
-      client: null,
-      matchedBy: strongest[0]!.matcher.kind,
-      competingClientIds: clientIds.sort(),
-    };
+  }
+
+  if (
+    typeof input.connectionId === "string" &&
+    typeof input.whatsappGroupId === "string" &&
+    index.byWhatsappGroup.size > 0
+  ) {
+    const bucket = index.byWhatsappGroup
+      .get(input.connectionId.toLowerCase())
+      ?.get(input.whatsappGroupId);
+    if (bucket?.length) return resolveBucket("WHATSAPP_GROUP", bucket);
+  }
+
+  if (
+    typeof input.identifierNamespace === "string" &&
+    typeof input.identifier === "string" &&
+    index.byIdentifier.size > 0
+  ) {
+    const bucket = index.byIdentifier
+      .get(input.identifierNamespace.trim().toLocaleLowerCase("und"))
+      ?.get(input.identifier.trim());
+    if (bucket?.length) return resolveBucket("CLIENT_IDENTIFIER", bucket);
+  }
+
+  if (normalizedEmail !== undefined) {
+    const bucket = index.byEmail.get(normalizedEmail);
+    if (bucket?.length) return resolveBucket("EMAIL", bucket);
+  }
+
+  if (normalizedDomain !== undefined) {
+    const bucket = index.byDomain.get(normalizedDomain);
+    if (bucket?.length) return resolveBucket("DOMAIN", bucket);
+  }
+
   return {
-    status: "MATCHED",
-    client: strongest[0]!.client,
-    matchedBy: strongest[0]!.matcher.kind,
+    status: "FALLBACK",
+    client: null,
+    matchedBy: "FALLBACK",
     competingClientIds: [],
   };
 }
@@ -300,7 +474,7 @@ export function deriveClientRoutingFromSourceSnapshots(
   definition: ClientRoutingDefinition,
   snapshots: ClientRoutingSourceSnapshot[],
 ): ClientRoutingDefinition {
-  const routing = parseClientRouting(definition);
+  const routing = ensureParsedClientRouting(definition);
   const sourceById = new Map(
     routing.sources.map((source) => [source.id, source]),
   );
@@ -402,11 +576,11 @@ export function deriveClientRoutingFromSourceSnapshots(
   return parseClientRouting({
     ...routing,
     clients: [...clients.values()]
-      .sort((left, right) => left.id.localeCompare(right.id, "und"))
+      .sort((left, right) => undCollator.compare(left.id, right.id))
       .map((client) => ({
         ...client,
         matchers: client.matchers.sort((left, right) =>
-          matcherKey(left).localeCompare(matcherKey(right), "und"),
+          undCollator.compare(matcherKey(left), matcherKey(right)),
         ),
       })),
   });
@@ -416,10 +590,17 @@ export function clientRoutingTargetBlockers(
   definition: ClientRoutingDefinition,
   catalog: ClientRoutingTargetCatalog,
 ) {
-  const routing = parseClientRouting(definition);
+  const routing = ensureParsedClientRouting(definition);
   const blockers: string[] = [];
+  const groupById = new Map(catalog.groups.map((item) => [item.id, item]));
+  const ownerById = new Map(
+    catalog.owners.map((item) => [
+      item.id,
+      { active: item.active, groupIds: new Set(item.groupIds) },
+    ]),
+  );
   const verify = (label: string, groupId: string, ownerId?: string) => {
-    const group = catalog.groups.find((item) => item.id === groupId);
+    const group = groupById.get(groupId);
     if (!group)
       blockers.push(`${label}: Zammad group ${groupId} does not exist`);
     else if (!group.active || !group.serviceIdentityCanCreate)
@@ -427,8 +608,8 @@ export function clientRoutingTargetBlockers(
         `${label}: Zammad group ${groupId} is not available to WasalX`,
       );
     if (ownerId) {
-      const owner = catalog.owners.find((item) => item.id === ownerId);
-      if (!owner || !owner.active || !owner.groupIds.includes(groupId))
+      const owner = ownerById.get(ownerId);
+      if (!owner || !owner.active || !owner.groupIds.has(groupId))
         blockers.push(
           `${label}: Zammad owner ${ownerId} is not active in group ${groupId}`,
         );
@@ -522,15 +703,24 @@ function groupSourceRows(rows: Record<string, unknown>[]) {
   const groups = new Map<string, Record<string, unknown>[]>();
   for (const row of rows) {
     const clientId = String(row.client_id);
-    groups.set(clientId, [...(groups.get(clientId) ?? []), row]);
+    let bucket = groups.get(clientId);
+    if (!bucket) {
+      bucket = [];
+      groups.set(clientId, bucket);
+    }
+    bucket.push(row);
   }
   return groups;
 }
 
 function canonicalRows(rows: Record<string, unknown>[]) {
-  return rows.sort((left, right) =>
-    JSON.stringify(left).localeCompare(JSON.stringify(right), "und"),
-  );
+  if (rows.length <= 1) return rows;
+  const keyed = rows.map((row) => ({ key: JSON.stringify(row), row }));
+  keyed.sort((left, right) => undCollator.compare(left.key, right.key));
+  for (let index = 0; index < keyed.length; index += 1) {
+    rows[index] = keyed[index]!.row;
+  }
+  return rows;
 }
 
 function routeFromSourceRows(
@@ -570,9 +760,8 @@ function routeFromSourceRows(
         }
       : {}),
   }));
-  if (
-    routes.some((route) => routeSignature(route) !== routeSignature(routes[0]!))
-  )
+  const firstSignature = routeSignature(routes[0]!);
+  if (routes.some((route) => routeSignature(route) !== firstSignature))
     throw new Error(`${clientId} source rows disagree on route fields`);
   return routes[0]!;
 }
@@ -781,35 +970,6 @@ function parseMatcher(value: unknown, label: string): ClientRouteMatcher {
     ...(namespace ? { namespace: namespace.toLocaleLowerCase("und") } : {}),
     ...(connectionId ? { connectionId: connectionId.toLowerCase() } : {}),
   };
-}
-
-function matchRank(matcher: ClientRouteMatcher, input: ClientRoutingInput) {
-  if (
-    matcher.kind === "WHATSAPP_GROUP" &&
-    matcher.connectionId === input.connectionId?.toLowerCase() &&
-    matcher.value === input.whatsappGroupId
-  )
-    return 400;
-  if (
-    matcher.kind === "CLIENT_IDENTIFIER" &&
-    matcher.namespace ===
-      input.identifierNamespace?.trim().toLocaleLowerCase("und") &&
-    matcher.value === input.identifier?.trim()
-  )
-    return 300;
-  if (
-    matcher.kind === "EMAIL" &&
-    input.email &&
-    matcher.value === normalizeEmail(input.email)
-  )
-    return 200;
-  if (
-    matcher.kind === "DOMAIN" &&
-    input.email &&
-    matcher.value === normalizeDomain(input.email.split("@").at(-1) ?? "")
-  )
-    return 100;
-  return 0;
 }
 
 function matcherKey(matcher: ClientRouteMatcher) {

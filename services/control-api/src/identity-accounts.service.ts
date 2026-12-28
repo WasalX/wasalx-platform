@@ -1,4 +1,8 @@
-import { Injectable, ServiceUnavailableException } from "@nestjs/common";
+import {
+  Injectable,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { recordStructuredLog } from "@wasalx/observability";
 
 /** The confidential Keycloak client that may only manage users of the staff realm. */
@@ -31,14 +35,23 @@ type IdentityUser = {
   requiredActions?: string[];
 };
 
+/** The epoch counts invalidations, so a token shows which ones it predates. */
+type AccessToken = { value: string; expiresAt: number; epoch: number };
+
 /**
  * Creates staff sign-in accounts in the identity provider. Without
  * IDENTITY_PROVISIONER_CLIENT_SECRET the installation keeps its accounts
  * elsewhere, and invitees are sent straight to sign-in.
  */
 @Injectable()
-export class IdentityAccountsService {
-  private token: { value: string; expiresAt: number } | undefined;
+export class IdentityAccountsService implements OnModuleDestroy {
+  private token: AccessToken | undefined;
+  private tokenRequest: Promise<AccessToken> | undefined;
+  private tokenEpoch = 0;
+
+  onModuleDestroy() {
+    this.forgetToken();
+  }
 
   get enabled() {
     return Boolean(process.env.IDENTITY_PROVISIONER_CLIENT_SECRET);
@@ -123,6 +136,7 @@ export class IdentityAccountsService {
       )
         return "password_rejected";
     }
+    discardBody(response);
     throw unavailable(`create_${response.status}`);
   }
 
@@ -210,24 +224,39 @@ export class IdentityAccountsService {
       throw unavailable(`remove_${response.status}`);
   }
 
+  /**
+   * Both fields are looked up at once, but a match by email address wins, and
+   * then the outcome of the user name lookup does not matter.
+   */
   private async find(email: string): Promise<IdentityUser | undefined> {
-    for (const field of ["email", "username"]) {
-      const query = new URLSearchParams({
-        [field]: email,
-        exact: "true",
-        max: "1",
-        briefRepresentation: "false",
-      });
-      const response = await this.admin("GET", `/users?${query}`);
-      const users =
-        response.status === 200 ? await boundedJson(response) : undefined;
-      if (!Array.isArray(users)) throw unavailable(`lookup_${response.status}`);
-      const user = users[0] as IdentityUser | undefined;
-      if (user && typeof user.id !== "string")
-        throw unavailable("lookup_invalid");
-      if (user) return user;
+    const byEmail = this.lookup("email", email);
+    const byUsername = this.lookup("username", email);
+    // Awaited only when needed; until then its failure must not be unhandled.
+    byUsername.catch(() => undefined);
+    return (await byEmail) ?? (await byUsername);
+  }
+
+  private async lookup(
+    field: "email" | "username",
+    value: string,
+  ): Promise<IdentityUser | undefined> {
+    const query = new URLSearchParams({
+      [field]: value,
+      exact: "true",
+      max: "1",
+      briefRepresentation: "false",
+    });
+    const response = await this.admin("GET", `/users?${query}`);
+    if (response.status !== 200) {
+      discardBody(response);
+      throw unavailable(`lookup_${response.status}`);
     }
-    return undefined;
+    const users = await boundedJson(response);
+    if (!Array.isArray(users)) throw unavailable("lookup_200");
+    const user = users[0] as IdentityUser | undefined;
+    if (user && typeof user.id !== "string")
+      throw unavailable("lookup_invalid");
+    return user || undefined;
   }
 
   /** Calls the staff realm's admin API as the provisioner client. */
@@ -237,27 +266,49 @@ export class IdentityAccountsService {
     body?: unknown,
   ) {
     const { base, realm } = identityRealm();
-    const send = async () =>
+    const send = (token: AccessToken) =>
       request(`${base}/admin/realms/${realm}${path}`, {
         method,
         headers: {
-          authorization: `Bearer ${await this.accessToken()}`,
+          authorization: `Bearer ${token.value}`,
           accept: "application/json",
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-    const response = await send();
+    const token = await this.accessToken();
+    const response = await send(token);
     if (response.status !== 401) return response;
     // The realm keys or the client secret changed since the token was issued.
-    await response.body?.cancel();
-    this.token = undefined;
-    return send();
+    discardBody(response);
+    // A token from an earlier epoch was already replaced after someone else's 401.
+    if (token.epoch === this.tokenEpoch) this.forgetToken();
+    return send(await this.accessToken());
   }
 
-  private async accessToken() {
-    if (this.token && this.token.expiresAt > Date.now())
-      return this.token.value;
+  /** Also disowns a running token request: nobody joins it and it stores nothing. */
+  private forgetToken() {
+    this.tokenEpoch += 1;
+    this.token = undefined;
+    this.tokenRequest = undefined;
+  }
+
+  /** Callers that need a new token at the same time share one request for it. */
+  private async accessToken(): Promise<AccessToken> {
+    if (this.token && this.token.expiresAt > Date.now()) return this.token;
+    if (this.tokenRequest) return this.tokenRequest;
+    const issuing = this.issueToken(this.tokenEpoch);
+    this.tokenRequest = issuing;
+    try {
+      const token = await issuing;
+      if (token.epoch === this.tokenEpoch) this.token = token;
+      return token;
+    } finally {
+      if (this.tokenRequest === issuing) this.tokenRequest = undefined;
+    }
+  }
+
+  private async issueToken(epoch: number): Promise<AccessToken> {
     const { base, realm } = identityRealm();
     const response = await request(
       `${base}/realms/${realm}/protocol/openid-connect/token`,
@@ -274,7 +325,10 @@ export class IdentityAccountsService {
         }),
       },
     );
-    if (response.status !== 200) throw unavailable(`token_${response.status}`);
+    if (response.status !== 200) {
+      discardBody(response);
+      throw unavailable(`token_${response.status}`);
+    }
     const issued = (await boundedJson(response)) as {
       access_token?: unknown;
       expires_in?: unknown;
@@ -282,12 +336,17 @@ export class IdentityAccountsService {
     if (typeof issued?.access_token !== "string" || !issued.access_token)
       throw unavailable("token_invalid");
     const lifetimeSeconds = Math.max(Number(issued.expires_in) || 0, 0);
-    this.token = {
+    return {
       value: issued.access_token,
       expiresAt: Date.now() + Math.max(lifetimeSeconds - 30, 0) * 1_000,
+      epoch,
     };
-    return issued.access_token;
   }
+}
+
+/** Releases the connection of a response whose body nobody reads. */
+function discardBody(response: Response) {
+  void response.body?.cancel().catch(() => undefined);
 }
 
 function reserved(user: IdentityUser) {

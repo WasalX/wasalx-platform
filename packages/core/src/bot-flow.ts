@@ -230,6 +230,25 @@ const FLOW_SCREEN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
+type ParsedBotFlowIndex = {
+  nodesById: Map<string, BotFlowNode>;
+  enabledCommandsByAlias: Map<string, { id: string; target: string }>;
+};
+
+const parsedBotFlowCache = new WeakMap<object, ParsedBotFlowIndex>();
+
+function ensureParsedBotFlow(definition: BotFlowDefinition): {
+  flow: BotFlowDefinition;
+  index: ParsedBotFlowIndex;
+} {
+  if (definition && typeof definition === "object") {
+    const cached = parsedBotFlowCache.get(definition);
+    if (cached) return { flow: definition, index: cached };
+  }
+  const flow = parseBotFlow(definition);
+  return { flow, index: parsedBotFlowCache.get(flow)! };
+}
+
 export function directMessageCapabilities(
   provider: "waha" | "meta",
 ): DirectMessageCapabilities {
@@ -291,16 +310,17 @@ export function parseBotFlow(value: unknown): BotFlowDefinition {
     throw new Error("Bot flow must contain between 1 and 100 nodes");
   }
   const nodes = flow.nodes.map(parseNode);
-  const ids = new Set<string>();
+  const nodesById = new Map<string, BotFlowNode>();
   for (const node of nodes) {
-    if (ids.has(node.id))
+    if (nodesById.has(node.id))
       throw new Error(`Bot flow node ${node.id} is duplicated`);
-    ids.add(node.id);
+    nodesById.set(node.id, node);
   }
-  if (!ids.has(start)) throw new Error("Bot flow start node does not exist");
+  if (!nodesById.has(start))
+    throw new Error("Bot flow start node does not exist");
   for (const node of nodes) {
     for (const next of transitions(node)) {
-      if (!ids.has(next))
+      if (!nodesById.has(next))
         throw new Error(
           `Bot flow node ${node.id} points to missing node ${next}`,
         );
@@ -314,20 +334,29 @@ export function parseBotFlow(value: unknown): BotFlowDefinition {
         : identifier(flow.mainMenuNodeId, "Bot flow main menu node");
   if (
     mainMenuNodeId != null &&
-    nodes.find((node) => node.id === mainMenuNodeId)?.type !== "choice"
+    nodesById.get(mainMenuNodeId)?.type !== "choice"
   )
     throw new Error("Bot flow main menu node must be an existing choice node");
+  const enabledCommandsByAlias = new Map<
+    string,
+    { id: string; target: string }
+  >();
   const entryCommands =
     flow.entryCommands === undefined
       ? undefined
-      : parseBotEntryCommands(flow.entryCommands, nodes);
+      : parseBotEntryCommands(
+          flow.entryCommands,
+          nodes,
+          nodesById,
+          enabledCommandsByAlias,
+        );
   const reachable = new Set<string>();
   const pending = botFlowEntryRoots({ start, entryCommands, mainMenuNodeId });
   while (pending.length) {
     const id = pending.pop()!;
     if (reachable.has(id)) continue;
     reachable.add(id);
-    const node = nodes.find((candidate) => candidate.id === id)!;
+    const node = nodesById.get(id)!;
     pending.push(...transitions(node));
   }
   const unreachable = nodes.find((node) => !reachable.has(node.id));
@@ -349,10 +378,7 @@ export function parseBotFlow(value: unknown): BotFlowDefinition {
             1,
             1440,
           );
-  if (
-    welcomeResendMinutes != null &&
-    nodes.find((node) => node.id === start)?.type !== "choice"
-  )
+  if (welcomeResendMinutes != null && nodesById.get(start)?.type !== "choice")
     throw new Error("Welcome resend requires a choice start node");
   if (
     nodes.some(
@@ -361,7 +387,7 @@ export function parseBotFlow(value: unknown): BotFlowDefinition {
     keepOpenPolicy?.mainMenu !== true
   )
     throw new Error("Handoff Main Menu requires the customer Main menu policy");
-  return {
+  const parsed: BotFlowDefinition = {
     schemaVersion: 1,
     name,
     start,
@@ -372,6 +398,8 @@ export function parseBotFlow(value: unknown): BotFlowDefinition {
     ...(mainMenuNodeId === undefined ? {} : { mainMenuNodeId }),
     ...(entryCommands === undefined ? {} : { entryCommands }),
   };
+  parsedBotFlowCache.set(parsed, { nodesById, enabledCommandsByAlias });
+  return parsed;
 }
 
 const BOT_MESSAGE_VARIABLES = [
@@ -409,8 +437,8 @@ export function validateBotFlowVariableProvenance(
   definition: BotFlowDefinition,
   actions: BotActionOutputSchemas,
 ) {
-  const flow = parseBotFlow(definition);
-  const nodes = new Map(flow.nodes.map((node) => [node.id, node]));
+  const { flow, index } = ensureParsedBotFlow(definition);
+  const nodes = index.nodesById;
   const base = new Set([
     ...BOT_MESSAGE_VARIABLES,
     ...flow.nodes
@@ -488,7 +516,14 @@ export function resolveBotEntryCommand(
 ): { id: string; target: string } | null {
   if (input?.type !== "text") return null;
   variables = withBotMessageDefaults(flow, variables);
-  const current = flow.nodes.find((node) => node.id === currentNodeId);
+  const cached =
+    flow && typeof flow === "object" ? parsedBotFlowCache.get(flow) : undefined;
+  const current =
+    currentNodeId === undefined
+      ? undefined
+      : cached
+        ? cached.nodesById.get(currentNodeId)
+        : flow.nodes.find((node) => node.id === currentNodeId);
   if (current?.type === "choice") {
     const options = current.options.map((option) => ({
       ...option,
@@ -497,6 +532,10 @@ export function resolveBotEntryCommand(
     if (choice(options, input)) return null;
   }
   const alias = normalizedChoiceLabel(input.text);
+  if (cached) {
+    const hit = cached.enabledCommandsByAlias.get(alias);
+    return hit ? { id: hit.id, target: hit.target } : null;
+  }
   const command = flow.entryCommands?.find(
     (command) =>
       command.enabled &&
@@ -508,18 +547,39 @@ export function resolveBotEntryCommand(
 function parseBotEntryCommands(
   value: unknown,
   nodes: BotFlowNode[],
+  nodesById: ReadonlyMap<string, BotFlowNode>,
+  enabledCommandsByAlias: Map<string, { id: string; target: string }>,
 ): BotEntryCommand[] {
   if (!Array.isArray(value) || value.length > 100)
     throw new Error("Bot flow must contain at most 100 entry commands");
   const ids = new Set<string>(),
-    aliases = new Set<string>(),
-    targets = new Set(nodes.map((node) => node.id));
+    aliases = new Set<string>();
   const reserved = new Set([
     "main menu",
     "القائمة الرئيسية",
     "resolve my ticket",
     "حل تذكرتي",
   ]);
+  // Pre-index normalized menu option IDs and labels once: value is the single target
+  // if every matching option shares one target, or null if options disagree on target.
+  const menuOptionTargets = new Map<string, string | null>();
+  const recordOptionTarget = (key: string, next: string) => {
+    const existing = menuOptionTargets.get(key);
+    if (existing === undefined) {
+      menuOptionTargets.set(key, next);
+    } else if (existing !== next) {
+      menuOptionTargets.set(key, null);
+    }
+  };
+  for (const node of nodes) {
+    if (node.type === "choice") {
+      for (const option of node.options) {
+        // option.id already matches /^[a-z][a-z0-9_-]{0,63}$/u (ASCII lowercase, NFKC-invariant).
+        recordOptionTarget(option.id, option.next);
+        recordOptionTarget(normalizedChoiceLabel(option.label), option.next);
+      }
+    }
+  }
   return value.map((item) => {
     const entry = record(item, "Bot entry command");
     if (
@@ -532,7 +592,7 @@ function parseBotEntryCommands(
       target = identifier(entry.target, "Bot entry command target");
     if (ids.has(id)) throw new Error("Bot entry command id is duplicated");
     ids.add(id);
-    if (!targets.has(target))
+    if (!nodesById.has(target))
       throw new Error("Bot entry command target does not exist");
     if (typeof entry.enabled !== "boolean")
       throw new Error("Bot entry command enabled is invalid");
@@ -558,19 +618,12 @@ function parseBotEntryCommands(
       if (aliases.has(normalized))
         throw new Error("Bot entry command alias is duplicated");
       aliases.add(normalized);
-      for (const node of nodes)
-        if (node.type === "choice")
-          for (const option of node.options) {
-            if (
-              option.next !== target &&
-              [option.id, option.label].some(
-                (value) => normalizedChoiceLabel(value) === normalized,
-              )
-            )
-              throw new Error(
-                "Bot entry command alias conflicts with a menu choice",
-              );
-          }
+      const menuTarget = menuOptionTargets.get(normalized);
+      if (menuTarget !== undefined && menuTarget !== target)
+        throw new Error("Bot entry command alias conflicts with a menu choice");
+      if (entry.enabled) {
+        enabledCommandsByAlias.set(normalized, { id, target });
+      }
       return label;
     });
     return { id, aliases: parsedAliases, target, enabled: entry.enabled };
@@ -583,9 +636,9 @@ export function advanceBotFlow(
   input?: BotFlowInput,
   variables: Record<string, string> = {},
 ): BotFlowAdvance {
-  const flow = parseBotFlow(definition);
+  const { flow, index } = ensureParsedBotFlow(definition);
   variables = withBotMessageDefaults(flow, variables);
-  const nodes = new Map(flow.nodes.map((node) => [node.id, node]));
+  const nodes = index.nodesById;
   if (!nodes.has(currentNodeId))
     throw new Error("Bot conversation points to a missing node");
   const effects: BotFlowEffect[] = [];
@@ -797,25 +850,23 @@ function choice(
   input: BotFlowInput | undefined,
 ) {
   if (!input) return undefined;
-  if (input.type === "choice")
-    return (
-      options.find((option) => option.id === input.choiceId) ??
-      options.find(
-        (option) =>
-          normalizedChoiceLabel(option.label) ===
-          normalizedChoiceLabel(input.choiceId),
-      )
+  if (input.type === "choice") {
+    const byId = options.find((option) => option.id === input.choiceId);
+    if (byId) return byId;
+    const normalizedId = normalizedChoiceLabel(input.choiceId);
+    return options.find(
+      (option) => normalizedChoiceLabel(option.label) === normalizedId,
     );
+  }
   if (input.type !== "text") return undefined;
   const value = input.text.trim();
   const position = botChoicePosition(value);
-  return (
-    options[position] ??
-    options.find((option) => option.id === value) ??
-    options.find(
-      (option) =>
-        normalizedChoiceLabel(option.label) === normalizedChoiceLabel(value),
-    )
+  const direct =
+    options[position] ?? options.find((option) => option.id === value);
+  if (direct) return direct;
+  const normalizedValue = normalizedChoiceLabel(value);
+  return options.find(
+    (option) => normalizedChoiceLabel(option.label) === normalizedValue,
   );
 }
 

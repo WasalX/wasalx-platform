@@ -11,8 +11,8 @@ import { metaRoutingUnits, type MetaRoutingEvidence } from "@wasalx/core/meta-ro
 import { metaDirectIdentityChangeEvidence } from "@wasalx/core/meta-direct-identity";
 import { metaPricingObservation, metaStatusPayloadSha256 } from "@wasalx/core/meta-pricing-observation";
 import { TenantDrainService } from "./tenant-drain.service.js";
-import { META_WEBHOOK_MAX_BYTES, sha256Hex, verifyProviderHmac, verifyWebhookTimestamp } from "./webhook-security.js";
-import { WebhookSecretService } from "./webhook-secret.service.js";
+import { isWellFormedHmacSignature, META_WEBHOOK_MAX_BYTES, sha256Hex, verifyProviderHmac, verifyWebhookTimestamp } from "./webhook-security.js";
+import { WebhookSecretService, type WebhookVerificationSecretOwner } from "./webhook-secret.service.js";
 import { recordWebhook } from "@wasalx/observability";
 import { RoutingConnectorsConfig } from "./routing-connectors.config.js";
 import { SecretProvisioningService } from "./secret-provisioning.service.js";
@@ -67,7 +67,7 @@ export class WebhookIngressController implements OnModuleInit{
     const timestamp=header(request,"x-webhook-timestamp");
     if(typeof body.timestamp!=="number"||!Number.isSafeInteger(body.timestamp)||body.timestamp<=0||timestamp!==String(body.timestamp))
       rejectWaha("timestamp",new UnauthorizedException("Invalid webhook timestamp"));
-    const secret=await this.resolveSecret(route.hmac_secret_reference,{kind:"waha-webhook",tenantId:route.tenant_id,connectionId:route.connection_id});const verification=await verifyProviderHmac({rawBody:raw,secret,provided:header(request,"x-webhook-hmac")??"",algorithm:"sha512",timestamp,requireTimestamp:true});
+    const verification=await this.verifyCachedHmac(route.hmac_secret_reference,{kind:"waha-webhook",tenantId:route.tenant_id,connectionId:route.connection_id},{rawBody:raw,provided:header(request,"x-webhook-hmac")??"",algorithm:"sha512",timestamp,requireTimestamp:true});
     if(!verification.valid)rejectWaha(verification.reason==="stale"?"stale":verification.reason==="timestamp"?"timestamp":"signature",new UnauthorizedException(verification.reason==="stale"?"Stale webhook request":verification.reason==="timestamp"?"Invalid webhook timestamp":"Invalid webhook signature"));
     const providerEventId=stringValue(body.id)??`body:${await sha256Hex(raw)}`;const eventType=stringValue(body.event);
     const providerSessionKey=boundedIdentifier(body.session,256);const providerEngine=body.engine===undefined?"GOWS":stringValue(body.engine)?.toUpperCase();const metadataConnectionId=stringValue(isRecord(body.metadata)?body.metadata.connectionId:undefined);
@@ -106,8 +106,8 @@ export class WebhookIngressController implements OnModuleInit{
     const reference=boundReference??process.env.META_APP_SECRET_REFERENCE;
     const appId=verifiedAppId??process.env.META_APP_ID;
     if(!reference)throw new ServiceUnavailableException("Meta webhook verification is unavailable");
-    const raw=rawBody(request,META_WEBHOOK_MAX_BYTES);const secret=await this.resolveMetaSecret(reference);
-    const verification=await verifyProviderHmac({rawBody:raw,secret,provided:header(request,"x-hub-signature-256")??"",algorithm:"sha256"});if(!verification.valid)throw new UnauthorizedException("Invalid webhook signature");
+    const raw=rawBody(request,META_WEBHOOK_MAX_BYTES);
+    const verification=await this.verifyCachedHmac(reference,{kind:"exact",expectedReference:reference},{rawBody:raw,provided:header(request,"x-hub-signature-256")??"",algorithm:"sha256"});if(!verification.valid)throw new UnauthorizedException("Invalid webhook signature");const secret=verification.secret;
     if(!isRecord(body))throw new BadRequestException("Meta webhook structure is invalid");
     if(this.testRecipients?.size===0)return{accepted:true,count:0,duplicates:0,unrouted:0};
     // Finish the full template safety scan, retaining its failure until the
@@ -398,6 +398,27 @@ export class WebhookIngressController implements OnModuleInit{
   private resolveMetaSecret(reference:string){return this.resolveSecret(reference,{kind:"exact",expectedReference:reference})}
   private resolveRoutingSecret(reference:string,tenantId:string){return this.resolveSecret(reference,{kind:"routing",tenantId})}
   private async resolveSecret(reference:string,owner:Parameters<WebhookSecretService["resolveHmac"]>[1]){try{return await this.secrets.resolveHmac(reference,owner)}catch{throw new ServiceUnavailableException("Webhook verification is temporarily unavailable")}}
+  private async verifyCachedHmac(
+    reference:string,
+    owner:WebhookVerificationSecretOwner,
+    input:Omit<Parameters<typeof verifyProviderHmac>[0],"secret">,
+  ):Promise<{valid:true;secret:string}|{valid:false;reason:"timestamp"|"stale"|"signature"}>{
+    let resolved:{value:string;fromCache:boolean};
+    try{
+      resolved=typeof this.secrets.resolveVerificationHmac==="function"
+        ?await this.secrets.resolveVerificationHmac(reference,owner)
+        :{value:await this.secrets.resolveHmac(reference,owner),fromCache:false};
+    }catch{throw new ServiceUnavailableException("Webhook verification is temporarily unavailable")}
+    const first=await verifyProviderHmac({...input,secret:resolved.value});
+    if(first.valid)return{valid:true,secret:resolved.value};
+    if(first.reason!=="signature"||!resolved.fromCache||!isWellFormedHmacSignature(input.provided,input.algorithm)||typeof this.secrets.refreshVerificationHmac!=="function")return first;
+    let refreshed:{refreshed:boolean;value?:string};
+    try{refreshed=await this.secrets.refreshVerificationHmac(reference,owner)}
+    catch{throw new ServiceUnavailableException("Webhook verification is temporarily unavailable")}
+    if(!refreshed.refreshed||refreshed.value===undefined||refreshed.value===resolved.value)return first;
+    const second=await verifyProviderHmac({...input,secret:refreshed.value});
+    return second.valid?{valid:true,secret:refreshed.value}:second;
+  }
 }
 
 function classifyLifecycle(value:unknown,appId:string){try{return classifyMetaLifecycleValue(value,appId)}catch{throw new BadRequestException("Meta lifecycle event is invalid")}}
@@ -405,7 +426,7 @@ function hashLifecycle(value:unknown){try{return metaLifecyclePayloadSha256(valu
 function metaLifecycleEntry(entry:{id?:string;time?:number},change:{field?:string;value?:Record<string,unknown>}){const now=Math.floor(Date.now()/1000);if(typeof entry.id!=="string"||!/^[0-9]{5,32}$/.test(entry.id)||!Number.isSafeInteger(entry.time)||Number(entry.time)<=0||Number(entry.time)>now+300)throw new BadRequestException("Meta lifecycle event is invalid");return{id:entry.id,time:entry.time!,changes:[{field:"account_update",value:change.value!}]}}
 function metaLifecycleWaba(entry:{id?:string},value:Record<string,unknown>){try{return metaLifecycleAccountId(entry.id,value)}catch{throw new BadRequestException("Meta lifecycle account is invalid")}}
 function metaLifecycleEventType(kind:"BLOCK"|"RECOVERY"|"OBSERVATION"):MetaLifecycleEventType{return kind==="BLOCK"?"meta.account.lifecycle.block":kind==="RECOVERY"?"meta.account.lifecycle.recovery":"meta.account.lifecycle.observation"}
-function rawBody(request:RawWebhookRequest,maxBytes=2_000_000){if(!request.rawBody)throw new ServiceUnavailableException("Raw webhook body is unavailable");if(request.rawBody.byteLength>maxBytes)throw new BadRequestException("Webhook body is too large");return Uint8Array.from(request.rawBody)}
+function rawBody(request:RawWebhookRequest,maxBytes=2_000_000){if(!request.rawBody)throw new ServiceUnavailableException("Raw webhook body is unavailable");if(request.rawBody.byteLength>maxBytes)throw new BadRequestException("Webhook body is too large");return request.rawBody}
 function header(request:RawWebhookRequest,name:string){const value=request.headers[name];return Array.isArray(value)?value[0]:value}
 function stringValue(value:unknown){return typeof value==="string"&&value.length?value:undefined}
 function metaExternalKey(value:Record<string,unknown>){const metadata=value.metadata as Record<string,unknown>|undefined;return stringValue(metadata?.phone_number_id)}

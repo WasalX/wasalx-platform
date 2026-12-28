@@ -109,10 +109,27 @@ export class WahaWorkerRegistryRepository implements WahaWorkerHeartbeatStore {
   }
 }
 
+const DEFAULT_PROBE_CONCURRENCY = 8;
+const MAX_PROBE_CONCURRENCY = 25;
+
+type QueuedObservation = { config: WahaWorkerConfig; done: () => void };
+
+/**
+ * Observes every configured worker once per interval. Each worker is tracked on
+ * its own: one still being observed is skipped by the next tick while the others
+ * are probed on time. Workers that were slow last time share at most half of the
+ * slots, so several hung workers cannot hold up the healthy ones either.
+ */
 export class WahaWorkerMonitor {
   private timer?: NodeJS.Timeout;
-  private running = false;
-  private completedFirstTick = false;
+  private readonly concurrency: number;
+  private readonly slowSlots: number;
+  private readonly queue: QueuedObservation[] = [];
+  private readonly pending = new Set<WahaWorkerConfig>();
+  private readonly slow = new Set<WahaWorkerConfig>();
+  private readonly persisted = new Set<WahaWorkerConfig>();
+  private active = 0;
+  private activeSlow = 0;
 
   constructor(
     private readonly configs: readonly WahaWorkerConfig[],
@@ -120,6 +137,7 @@ export class WahaWorkerMonitor {
     private readonly secrets: SecretResolver,
     private readonly intervalMs = 15_000,
     private readonly probeTimeoutMs = 5_000,
+    concurrency = Number(process.env.WAHA_WORKER_PROBE_CONCURRENCY ?? DEFAULT_PROBE_CONCURRENCY),
   ) {
     if (configs.length < 1 || configs.length > 100) {
       throw new Error("At least one and at most 100 WAHA workers must be configured");
@@ -130,6 +148,9 @@ export class WahaWorkerMonitor {
     if (!Number.isInteger(probeTimeoutMs) || probeTimeoutMs < 1_000 || probeTimeoutMs > 30_000) {
       throw new Error("WAHA worker probe timeout is invalid");
     }
+    if (!Number.isInteger(concurrency)) throw new Error("WAHA worker probe concurrency is invalid");
+    this.concurrency = Math.min(MAX_PROBE_CONCURRENCY, Math.max(1, concurrency));
+    this.slowSlots = Math.max(1, Math.floor(this.concurrency / 2));
   }
 
   start() {
@@ -142,65 +163,95 @@ export class WahaWorkerMonitor {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    // Observations that have not started must not reach a closing registry pool.
+    for (const { config, done } of this.queue.splice(0)) {
+      this.pending.delete(config);
+      done();
+    }
   }
 
+  // A persisted unhealthy probe is a valid reconciliation result, while a
+  // database/reporting failure is not. Readiness remains false until every
+  // configured node's latest observation is durable in the registry.
   ready() {
-    return this.completedFirstTick;
+    return this.persisted.size === this.configs.length;
   }
 
+  /** Resolves once every observation this tick scheduled has finished. */
   async tick() {
-    if (this.running) return;
-    this.running = true;
+    const scheduled = this.configs.filter((config) => !this.pending.has(config)).map((config) => {
+      this.pending.add(config);
+      return new Promise<void>((done) => this.queue.push({ config, done }));
+    });
+    this.startQueued();
+    await Promise.all(scheduled);
+  }
+
+  private startQueued() {
+    while (this.active < this.concurrency) {
+      const index = this.queue.findIndex(({ config }) => !this.slow.has(config) || this.activeSlow < this.slowSlots);
+      const next = index < 0 ? undefined : this.queue.splice(index, 1)[0];
+      if (!next) return;
+      void this.run(next, this.slow.has(next.config));
+    }
+  }
+
+  private async run({ config, done }: QueuedObservation, slow: boolean) {
+    this.active += 1;
+    if (slow) this.activeSlow += 1;
     try {
-      const results = await Promise.allSettled(
-        this.configs.map(async (config) => {
-          let result: WahaHealthProbeResult;
-          try {
-            const secret = await this.secrets.resolve(config.secretReference,{kind:"exact",expectedReference:config.secretReference});
-            if (!secret.apiKey || secret.apiKey.length > 4_096) {
-              result = { healthy: false, errorCode: "WAHA_SECRET_INVALID" };
-            } else {
-              result = await probeWahaWorker(config.baseUrl, secret.apiKey, this.probeTimeoutMs);
-            }
-          } catch (error) {
-            result = { healthy: false, errorCode: healthErrorCode(error) };
-          }
-          await this.repository.report(config, result);
-          try {
-            recordMetric("wasalx_waha_worker_health", result.healthy ? 1 : 0, {
-              worker: config.workerKey,
-              engine: config.engine.toLowerCase(),
-            });
-            recordMetric("wasalx_waha_worker_capacity", config.capacity, {
-              worker: config.workerKey,
-              engine: config.engine.toLowerCase(),
-            });
-          } catch (error) {
-            // Telemetry must never turn a successfully persisted heartbeat
-            // into a registry failure or block capacity reconciliation.
-            recordStructuredLog("error", "waha_worker.telemetry_failed", {
-              worker: config.workerKey,
-              error_code: safeErrorCode(error),
-            });
-          }
-          return result;
-        }),
-      );
-      for (let index = 0; index < results.length; index++) {
-        const result = results[index];
-        if (result?.status === "rejected") {
-          recordStructuredLog("error", "waha_worker.heartbeat_persist_failed", {
-            worker: this.configs[index]?.workerKey ?? "unknown",
-            error_code: safeErrorCode(result.reason),
-          });
-        }
-      }
-      // A persisted unhealthy probe is a valid reconciliation result, while a
-      // database/reporting failure is not. Readiness remains false until every
-      // configured node has at least one durable registry observation.
-      this.completedFirstTick = results.every((result) => result.status === "fulfilled");
+      await this.observe(config);
+      this.persisted.add(config);
+    } catch (error) {
+      this.persisted.delete(config);
+      recordStructuredLog("error", "waha_worker.heartbeat_persist_failed", {
+        worker: config.workerKey,
+        error_code: safeErrorCode(error),
+      });
     } finally {
-      this.running = false;
+      this.active -= 1;
+      if (slow) this.activeSlow -= 1;
+      this.pending.delete(config);
+      done();
+      this.startQueued();
+    }
+  }
+
+  private async observe(config: WahaWorkerConfig) {
+    const startedAt = performance.now();
+    let result: WahaHealthProbeResult;
+    try {
+      const secret = await this.secrets.resolve(config.secretReference,{kind:"exact",expectedReference:config.secretReference});
+      if (!secret.apiKey || secret.apiKey.length > 4_096) {
+        result = { healthy: false, errorCode: "WAHA_SECRET_INVALID" };
+      } else {
+        result = await probeWahaWorker(config.baseUrl, secret.apiKey, this.probeTimeoutMs);
+      }
+    } catch (error) {
+      result = { healthy: false, errorCode: healthErrorCode(error) };
+    }
+    if (result.errorCode === "WAHA_HEALTH_TIMEOUT" || performance.now() - startedAt >= this.intervalMs / 2) {
+      this.slow.add(config);
+    } else {
+      this.slow.delete(config);
+    }
+    await this.repository.report(config, result);
+    try {
+      recordMetric("wasalx_waha_worker_health", result.healthy ? 1 : 0, {
+        worker: config.workerKey,
+        engine: config.engine.toLowerCase(),
+      });
+      recordMetric("wasalx_waha_worker_capacity", config.capacity, {
+        worker: config.workerKey,
+        engine: config.engine.toLowerCase(),
+      });
+    } catch (error) {
+      // Telemetry must never turn a successfully persisted heartbeat
+      // into a registry failure or block capacity reconciliation.
+      recordStructuredLog("error", "waha_worker.telemetry_failed", {
+        worker: config.workerKey,
+        error_code: safeErrorCode(error),
+      });
     }
   }
 }
@@ -310,6 +361,7 @@ export async function probeWahaWorker(
   const statusController = new AbortController();
   const healthTimeout = setTimeout(() => healthController.abort(), timeoutMs);
   const statusTimeout = setTimeout(() => statusController.abort(), timeoutMs);
+  const requests: Promise<Response>[] = [];
   try {
     const headers = { "x-api-key": apiKey, accept: "application/json" };
     const healthUrl = new URL("/health", baseUrl);
@@ -317,20 +369,21 @@ export async function probeWahaWorker(
     // These endpoints are independent observations. Probe them concurrently so
     // a slow provider health calculation cannot consume the status check's
     // entire deadline and falsely expire an otherwise working assignment.
-    const [health, status] = await Promise.all([
-      fetcher(healthUrl, {
-        method: "GET",
-        headers,
-        redirect: "manual",
-        signal: healthController.signal,
-      }),
-      fetcher(statusUrl, {
-        method: "GET",
-        headers,
-        redirect: "manual",
-        signal: statusController.signal,
-      }),
-    ]);
+    const healthRequest = fetcher(healthUrl, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: healthController.signal,
+    });
+    requests.push(healthRequest);
+    const statusRequest = fetcher(statusUrl, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: statusController.signal,
+    });
+    requests.push(statusRequest);
+    const [health, status] = await Promise.all([healthRequest, statusRequest]);
     if (!health.ok) return { healthy: false, errorCode: safeHttpCode("WAHA_HEALTH_HTTP", health.status) };
     const healthBody = await boundedJson(health);
     if (!isRecord(healthBody) || healthBody.status !== "ok") {
@@ -345,10 +398,17 @@ export async function probeWahaWorker(
     }
     return { healthy: true, startedAt: new Date(started).toISOString() };
   } catch (error) {
+    // One request failed: end the other too, since its deadline is cleared below.
+    healthController.abort();
+    statusController.abort();
     return { healthy: false, errorCode: healthErrorCode(error) };
   } finally {
     clearTimeout(healthTimeout);
     clearTimeout(statusTimeout);
+    // Release every body that was not read, including one that arrives late.
+    for (const request of requests) {
+      void request.then((response) => response.body?.cancel()).catch(() => undefined);
+    }
   }
 }
 

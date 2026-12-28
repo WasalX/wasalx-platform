@@ -61,6 +61,11 @@
   padding-block-start: var(--wx-space-1);
 }
 
+/* The cards after the form keep its 16 px gap; the shared column around them has 12 px. */
+.form ~ :is(.narrow, .more) {
+  margin-block-start: var(--wx-space-1);
+}
+
 .columns {
   display: grid;
   align-items: start;

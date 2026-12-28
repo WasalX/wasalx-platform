@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { listedBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { boundedCommand } from "./support/bounded-command.mjs";
+import {
+  identityCapturePaths,
+  identityCaptureProducers,
+} from "./e2e/identity-captures.mjs";
+import { verifyIdentityCaptures } from "./identity-capture-archive.mjs";
 
 const identitySpec = fileURLToPath(
   new URL("./e2e/keycloak-signin.spec.ts", import.meta.url),
@@ -155,7 +161,8 @@ test("identity fixture setup fails during execution while Playwright can list ca
     identityEnv,
   );
   assert.equal(discovery.code, 0, discovery.output);
-  const { errors, suites } = JSON.parse(discovery.stdout);
+  const report = JSON.parse(discovery.stdout);
+  const { errors, suites } = report;
   assert.deepEqual(errors, []);
   assert(
     suites.some(
@@ -163,6 +170,26 @@ test("identity fixture setup fails during execution while Playwright can list ca
         suite.file === "keycloak-signin.spec.ts" && suite.specs.length > 0,
     ),
   );
+  const cases = listedBrowserCases(report, { locale: "all", role: "identity" });
+  for (const locale of ["en", "ar"]) {
+    const producers = identityCaptureProducers(locale);
+    assert.deepEqual(
+      producers.filter(
+        (producer) =>
+          !cases.some(
+            (test) =>
+              test.file === producer.file &&
+              test.project === producer.project &&
+              test.title === producer.title,
+          ),
+      ),
+      [],
+      `Captures without active Playwright producers for ${locale} / keycloak-identity`,
+    );
+    const paths = identityCapturePaths(locale);
+    assert.equal(paths.length, 16);
+    assert.equal(new Set(paths).size, paths.length);
+  }
 
   const identityCase =
     "native sign-in remains usable without appearance JavaScript";
@@ -226,4 +253,24 @@ test("identity fixture setup fails during execution while Playwright can list ca
   }
   const result = await runFailures(cwd, checks, identityEnv);
   assertSetupFailures(result, checks);
+});
+
+test("identity capture manifest stages all 32 real relative files", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "identity-capture-archive-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const paths = ["en", "ar"].flatMap(identityCapturePaths);
+  await mkdir(join(cwd, "output/playwright/journey-captures"), {
+    recursive: true,
+  });
+  for (const path of paths)
+    await writeFile(join(cwd, path), "synthetic capture");
+  const result = await verifyIdentityCaptures(cwd, { workspace: cwd });
+  assert.equal(result.captures, 32);
+  assert.match(result.archive, /keycloak-identity-captures\.zip$/u);
+  const missing = join(cwd, paths.at(-1));
+  await rm(missing);
+  await assert.rejects(
+    () => verifyIdentityCaptures(join(cwd, "negative"), { workspace: cwd }),
+    /Missing identity capture/u,
+  );
 });

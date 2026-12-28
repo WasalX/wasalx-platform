@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   appendBotConversationEventPage,
   botConversationTicketNumber,
@@ -13,19 +13,14 @@ import { formatNumber, formatPastRelativeTime } from "../../lib/i18n/format";
 import { Card, EmptyNote, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
+import { MetaThreadControl } from "../MetaRouting";
 import { RecordHead, RecordPage, RecordSheet } from "../RecordPage";
-import { ScrollRegion, SectionLoading } from "../tenant-ui";
+import { ScrollRegion } from "../tenant-ui";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import { flowDefinition, workflowEventLabel } from "./bot-text";
 import { workflowStepLabel } from "./editor/flow-model";
 import { formatTime, isolate, type Row } from "./shared";
 import styles from "./bots.module.css";
-
-const MetaThreadControl = lazy(async () => ({
-  default: (await import("../MetaRouting")).MetaThreadControl,
-}));
-
-const CHAT_WINDOW_STEP = 60;
 
 export type BotCommand =
   "RESUME_BOT" | "RETRY_ACTION" | "HANDOFF_TO_HUMAN" | "CLOSE";
@@ -250,49 +245,18 @@ export function BotChats({
         : undefined,
     Boolean(executionId) && !eventsLoading && !eventsLoadingMore,
   );
-  const [renderLimit, setRenderLimit] = useState(CHAT_WINDOW_STEP);
-  const windowSentinel = useRef<HTMLDivElement | null>(null);
-  const flowDefByVersionId = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof flowDefinition>>();
-    for (const flow of flows) {
-      map.set(String(flow.flow_version_id), flowDefinition(flow.definition));
-    }
-    return map;
-  }, [flows]);
-  useEffect(() => {
-    if (rows.length <= renderLimit) return;
-    const node = windowSentinel.current;
-    if (!node || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setRenderLimit((current) => Math.min(rows.length, current + CHAT_WINDOW_STEP));
-        }
-      },
-      { rootMargin: "240px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [renderLimit, rows.length]);
-  const windowedRows = useMemo(
-    () => (rows.length > renderLimit ? rows.slice(0, renderLimit) : rows),
-    [renderLimit, rows],
-  );
-  const openExecution = useCallback(
-    (row: Row) => {
-      eventController.current?.abort();
-      activeExecutionId.current = String(row.id);
-      activeExecutionVersion.current = String(row.flow_version_id);
-      setExecutionFlow(null);
-      eventPagesExtended.current = false;
-      setEventPage({ items: [], next_cursor: null, overlay_events: [] });
-      setExecutionTarget(row);
-      setEventsMoreError(false);
-      void loadEvents(String(row.id));
-    },
-    [loadEvents],
-  );
-  const closeExecution = useCallback(() => {
+  const openExecution = (row: Row) => {
+    eventController.current?.abort();
+    activeExecutionId.current = String(row.id);
+    activeExecutionVersion.current = String(row.flow_version_id);
+    setExecutionFlow(null);
+    eventPagesExtended.current = false;
+    setEventPage({ items: [], next_cursor: null, overlay_events: [] });
+    setExecutionTarget(row);
+    setEventsMoreError(false);
+    void loadEvents(String(row.id));
+  };
+  const closeExecution = () => {
     eventController.current?.abort();
     eventController.current = null;
     activeExecutionId.current = "";
@@ -300,55 +264,47 @@ export function BotChats({
     setExecutionFlow(null);
     setEventsError(false);
     setEventsMoreError(false);
-  }, []);
-  const caseTitle = useCallback(
-    (row: Row) =>
-      t("bot.conversations.case", {
-        ticket: isolate(
-          `#${String(row.zammad_ticket_number ?? t("bot.conversations.pending"))}`,
-        ),
-      }),
-    [t],
-  );
-  const retry = useCallback(
-    (row: Row) =>
-      void mutate(
-        `/api/bot-flows/conversations/${encodeURIComponent(String(row.id))}/command`,
-        {
-          action: "RETRY_HANDOFF",
-          expectedFencingToken: Number(row.fencing_token),
-        },
-        t("bot.conversations.retryNotice"),
-        true,
+  };
+  const caseTitle = (row: Row) =>
+    t("bot.conversations.case", {
+      ticket: isolate(
+        `#${String(row.zammad_ticket_number ?? t("bot.conversations.pending"))}`,
       ),
-    [mutate, t],
-  );
-  const nowAt = useCallback(
-    (row: Row) => {
-      if (row.state === "HUMAN") return t("botList.chat.handedOver");
-      if (row.state === "RESOLVED" || row.resolved_at)
-        return t("botList.chat.finished");
-      const definition = flowDefByVersionId.get(String(row.flow_version_id));
-      return definition?.nodes.some((node) => node.id === row.current_node_id)
-        ? workflowStepLabel(row.current_node_id, definition, "start", locale, t)
-        : t(
-            Number(row.step_count) === 1
-              ? "botList.chat.stepsOne"
-              : "botList.chat.steps",
-            { count: formatNumber(Number(row.step_count), locale) },
-          );
-    },
-    [flowDefByVersionId, locale, t],
-  );
-  const lastMessage = useCallback(
-    (row: Row) => {
-      const at = new Date(String(row.last_activity_at ?? ""));
-      return Number.isNaN(at.getTime())
-        ? t("automation.common.notRecorded")
-        : formatPastRelativeTime(at, locale, now);
-    },
-    [locale, now, t],
-  );
+    });
+  const retry = (row: Row) =>
+    void mutate(
+      `/api/bot-flows/conversations/${encodeURIComponent(String(row.id))}/command`,
+      {
+        action: "RETRY_HANDOFF",
+        expectedFencingToken: Number(row.fencing_token),
+      },
+      t("bot.conversations.retryNotice"),
+      true,
+    );
+  const nowAt = (row: Row) => {
+    if (row.state === "HUMAN") return t("botList.chat.handedOver");
+    if (row.state === "RESOLVED" || row.resolved_at)
+      return t("botList.chat.finished");
+    const definition = flowDefinition(
+      flows.find(
+        (flow) => String(flow.flow_version_id) === String(row.flow_version_id),
+      )?.definition,
+    );
+    return definition?.nodes.some((node) => node.id === row.current_node_id)
+      ? workflowStepLabel(row.current_node_id, definition, "start", locale, t)
+      : t(
+          Number(row.step_count) === 1
+            ? "botList.chat.stepsOne"
+            : "botList.chat.steps",
+          { count: formatNumber(Number(row.step_count), locale) },
+        );
+  };
+  const lastMessage = (row: Row) => {
+    const at = new Date(String(row.last_activity_at ?? ""));
+    return Number.isNaN(at.getTime())
+      ? t("automation.common.notRecorded")
+      : formatPastRelativeTime(at, locale, now);
+  };
   const needs = currentExecutionTarget
     ? conversationNeeds(currentExecutionTarget)
     : null;
@@ -379,24 +335,46 @@ export function BotChats({
               <span />
             </div>
             <div className="bot-conversation-list">
-              {windowedRows.map((row) => (
-                <BotChatRow
+              {rows.map((row) => (
+                <article
+                  className={styles.item}
+                  data-conversation-id={String(row.id)}
                   key={String(row.id)}
-                  row={row}
-                  title={caseTitle(row)}
-                  stepText={nowAt(row)}
-                  lastMessageText={lastMessage(row)}
-                  canOperate={canOperate}
-                  saving={saving}
-                  retry={retry}
-                  openExecution={openExecution}
-                  retryLabel={t("bot.conversations.retryHandoff")}
-                  viewLabel={t("bot.conversations.viewExecution")}
-                />
+                >
+                  <div className={styles.name}>
+                    <span>
+                      <b>{caseTitle(row)}</b>
+                      <small>
+                        <bdi>{String(row.flow_name)}</bdi> ·{" "}
+                        <bdi>{String(row.connection_name)}</bdi>
+                      </small>
+                    </span>
+                  </div>
+                  <span className={styles.cell}>{nowAt(row)}</span>
+                  <ConversationState row={row} />
+                  <span className={styles.quiet}>{lastMessage(row)}</span>
+                  <span className={styles.above}>
+                    {canOperate && conversationNeeds(row).retryable ? (
+                      <button
+                        className="button secondary small"
+                        disabled={saving}
+                        onClick={() => retry(row)}
+                        type="button"
+                      >
+                        {t("bot.conversations.retryHandoff")}
+                      </button>
+                    ) : null}
+                  </span>
+                  <button
+                    aria-label={t("bot.conversations.viewExecution")}
+                    className={styles.open}
+                    onClick={() => openExecution(row)}
+                    type="button"
+                  >
+                    <MarketingIcon name="chevronend" />
+                  </button>
+                </article>
               ))}
-              {rows.length > windowedRows.length ? (
-                <div ref={windowSentinel} aria-hidden="true" />
-              ) : null}
             </div>
           </>
         ) : (
@@ -678,15 +656,13 @@ export function BotChats({
                   </button>
                 ) : null}
                 {currentExecutionTarget.connection_provider === "META" ? (
-                  <Suspense fallback={<SectionLoading />}>
-                    <MetaThreadControl
-                      conversationId={String(currentExecutionTarget.id)}
-                      connectionId={String(currentExecutionTarget.connection_id)}
-                      workspaceId={workspaceId}
-                      label={`${String(currentExecutionTarget.connection_name)} · ${caseTitle(currentExecutionTarget)}`}
-                      mutationHeaders={mutationHeaders}
-                    />
-                  </Suspense>
+                  <MetaThreadControl
+                    conversationId={String(currentExecutionTarget.id)}
+                    connectionId={String(currentExecutionTarget.connection_id)}
+                    workspaceId={workspaceId}
+                    label={`${String(currentExecutionTarget.connection_name)} · ${caseTitle(currentExecutionTarget)}`}
+                    mutationHeaders={mutationHeaders}
+                  />
                 ) : null}
               </div>
             </ScrollRegion>
@@ -696,64 +672,3 @@ export function BotChats({
     </div>
   );
 }
-
-const BotChatRow = memo(function BotChatRow({
-  row,
-  title,
-  stepText,
-  lastMessageText,
-  canOperate,
-  saving,
-  retry,
-  openExecution,
-  retryLabel,
-  viewLabel,
-}: {
-  row: Row;
-  title: string;
-  stepText: string;
-  lastMessageText: string;
-  canOperate: boolean;
-  saving: boolean;
-  retry: (row: Row) => void;
-  openExecution: (row: Row) => void;
-  retryLabel: string;
-  viewLabel: string;
-}) {
-  return (
-    <article className={styles.item} data-conversation-id={String(row.id)}>
-      <div className={styles.name}>
-        <span>
-          <b>{title}</b>
-          <small>
-            <bdi>{String(row.flow_name)}</bdi> ·{" "}
-            <bdi>{String(row.connection_name)}</bdi>
-          </small>
-        </span>
-      </div>
-      <span className={styles.cell}>{stepText}</span>
-      <ConversationState row={row} />
-      <span className={styles.quiet}>{lastMessageText}</span>
-      <span className={styles.above}>
-        {canOperate && conversationNeeds(row).retryable ? (
-          <button
-            className="button secondary small"
-            disabled={saving}
-            onClick={() => retry(row)}
-            type="button"
-          >
-            {retryLabel}
-          </button>
-        ) : null}
-      </span>
-      <button
-        aria-label={viewLabel}
-        className={styles.open}
-        onClick={() => openExecution(row)}
-        type="button"
-      >
-        <MarketingIcon name="chevronend" />
-      </button>
-    </article>
-  );
-});

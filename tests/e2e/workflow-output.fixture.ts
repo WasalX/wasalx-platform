@@ -1,11 +1,17 @@
 import { openBot } from "./bot-navigation.fixture";
 import { createHash } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { botEditor } from "./bot-editor.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
+import { readStableLayout } from "../helpers/browser-readiness.mjs";
+import {
+  journeyCapturePath,
+  workflowNodeCaptureTitle,
+} from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
 
 const clock = new Date("2026-11-29T00:00:00.000Z");
 
@@ -21,6 +27,23 @@ async function expectFlowAudit(page: Page, action: string, id: string) {
   ).toHaveLength(1);
 }
 
+type Edges = { left: number; right: number; top: number; bottom: number };
+
+/** The painted edges of an element, or of the text inside it. */
+const edges = (target: Locator, text = false): Promise<Edges> =>
+  target.evaluate((element, ofText) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const box = (ofText ? range : element).getBoundingClientRect();
+    return {
+      left: box.left,
+      right: box.right,
+      top: box.top,
+      bottom: box.bottom,
+    };
+  }, text);
+const middle = (box: Edges) => (box.left + box.right) / 2;
+
 export function registerWorkflowOutputJourneys(
   locale: Locale,
   role: string,
@@ -29,8 +52,93 @@ export function registerWorkflowOutputJourneys(
 ) {
   if (role !== "tenant_admin") return;
   const t = createTranslator(getMessages(locale));
+  const rtl = locale === "ar";
 
-  if (locale === "ar") {
+  // #1532: a step reads from the page's start edge, and each branch name follows its output.
+  test(workflowNodeCaptureTitle, async ({ page }, testInfo) => {
+    const phone = testInfo.project.name === "mobile-390";
+    await open(page, "automation");
+    await page
+      .getByRole("button", { name: t("bot.flows.new"), exact: true })
+      .click();
+    const bot = botEditor(page);
+    const card = bot.card("welcome");
+    const title = card.locator("b");
+    const summary = card.locator("small bdi").first();
+    const icons = card.locator("svg");
+    await expect(title).toHaveText(/\S/u);
+    await expect(summary).toHaveText(/\S/u);
+
+    const [box, icon, titleText, summaryText] = await readStableLayout(
+      page,
+      () =>
+        Promise.all([
+          edges(card),
+          edges(icons.first()),
+          edges(title, true),
+          edges(summary, true),
+        ]),
+    );
+    // How far a part begins from the edge where reading starts.
+    const inset = (part: Edges) =>
+      rtl ? box.right - part.right : part.left - box.left;
+    expect(inset(icon)).toBeGreaterThan(0);
+    expect(inset(titleText)).toBeGreaterThan(inset(icon));
+    expect(inset(titleText)).toBeLessThan((box.right - box.left) / 3);
+    expect(Math.abs(inset(summaryText) - inset(titleText))).toBeLessThanOrEqual(
+      1,
+    );
+
+    const shown: Locator[] = [title, summary];
+    if (phone) {
+      // Phones list the steps, and the chevron points on from the end edge.
+      const chevron = await readStableLayout(page, () => edges(icons.last()));
+      expect(inset(chevron)).toBeGreaterThan((box.right - box.left) / 2);
+    } else {
+      const outputs = card.locator(".react-flow__handle.source");
+      const branches = [];
+      for (const [index, step] of ["handoff", "location"].entries()) {
+        const output = outputs.nth(index);
+        const name = (await output.getAttribute("title"))!;
+        const label = bot.form
+          .locator(".react-flow__edgelabel-renderer span")
+          .filter({ has: page.getByText(name, { exact: true }) });
+        shown.push(label);
+        const [from, over, to] = await readStableLayout(page, () =>
+          Promise.all([edges(output), edges(label), edges(bot.card(step))]),
+        );
+        // The name stands between its output and the step it leads to.
+        expect(over.top).toBeGreaterThanOrEqual(from.bottom);
+        expect(over.bottom).toBeLessThanOrEqual(to.top);
+        expect(Math.abs(middle(over) - middle(to))).toBeLessThanOrEqual(2);
+        branches.push({ from: middle(from), over: middle(over) });
+      }
+      // Outputs and names run in the same order, first branch on the reading side.
+      const forward = rtl ? -1 : 1;
+      const [first, second] = branches;
+      expect((second!.from - first!.from) * forward).toBeGreaterThan(0);
+      expect((second!.over - first!.over) * forward).toBeGreaterThan(0);
+    }
+
+    await expect(page.locator('[data-application-ready="true"]')).toHaveCSS(
+      "color-scheme",
+      "dark",
+    );
+    await captureViewport(page, card, shown, {
+      path: journeyCapturePath(
+        "workflow-canvas-node",
+        testInfo.project.name,
+        "dark",
+        locale,
+      ),
+      fullyVisible: [card],
+      animations: "disabled",
+      caret: "hide",
+      scale: "css",
+    });
+  });
+
+  if (rtl) {
     test(
       "Arabic desktop keep-open saves immutable policy versions and audits each write",
       { tag: "@desktop-only" },

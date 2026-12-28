@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent, ReactNode } from "react";
+import { memo, type MouseEvent, type ReactNode } from "react";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import {
@@ -11,24 +11,28 @@ import {
 } from "./places.ts";
 import type { TenantViewId } from "./quick-jump-access.ts";
 import type { NavigationTarget } from "./dashboard-data";
+import { prefetchTenantView } from "./view-prefetch";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { pluralCategory } from "../lib/i18n/translate.ts";
 import styles from "./Shell.module.css";
 
 type Places = ReturnType<typeof visiblePlaces>;
 type Navigate = (view: string, target?: NavigationTarget) => void;
+type Prefetch = (view: TenantViewId, tab?: string) => void;
 
 /** A plain link that navigates in place; a modified click opens it as usual. */
 function ViewLink({
   view,
   tab,
   navigate,
+  onPrefetch,
   children,
   ...props
 }: {
   view: TenantViewId;
   tab?: string;
   navigate: Navigate;
+  onPrefetch?: Prefetch;
   children: ReactNode;
   className?: string;
   title?: string;
@@ -36,10 +40,17 @@ function ViewLink({
   "aria-label"?: string;
 }) {
   const query = new URLSearchParams({ view, ...(tab ? { tab } : {}) });
+  const warm = () => {
+    prefetchTenantView(view, tab);
+    onPrefetch?.(view, tab);
+  };
   return (
     <a
       {...props}
       href={`/app?${query}`}
+      onMouseEnter={warm}
+      onFocus={warm}
+      onTouchStart={warm}
       onClick={(event: MouseEvent) => {
         if (
           event.button !== 0 ||
@@ -64,16 +75,18 @@ const COUNT_LABELS = {
   channels: "shell.channelsNeedAction",
 } as const;
 
-export function PlacesNavigation({
+export const PlacesNavigation = memo(function PlacesNavigation({
   places,
   current,
   counts,
   navigate,
+  onPrefetch,
 }: {
   places: Places;
   current: PlaceId | null;
   counts: Partial<Record<PlaceId, number>>;
   navigate: Navigate;
+  onPrefetch?: Prefetch;
 }) {
   const { locale, t } = useI18n();
   return (
@@ -94,6 +107,7 @@ export function PlacesNavigation({
             key={place.id}
             view={place.views[0]!}
             navigate={navigate}
+            onPrefetch={onPrefetch}
             aria-current={current === place.id ? "page" : undefined}
             aria-label={
               countLabel
@@ -121,17 +135,19 @@ export function PlacesNavigation({
       })}
     </nav>
   );
-}
+});
 
 /** The views of one place. */
-export function SectionTabs({
+export const SectionTabs = memo(function SectionTabs({
   views,
   current,
   navigate,
+  onPrefetch,
 }: {
   views: readonly TenantViewId[];
   current: string;
   navigate: Navigate;
+  onPrefetch?: Prefetch;
 }) {
   const { t } = useI18n();
   return (
@@ -141,6 +157,7 @@ export function SectionTabs({
           key={view}
           view={view}
           navigate={navigate}
+          onPrefetch={onPrefetch}
           aria-current={current === view ? "page" : undefined}
         >
           {t(`shell.view.${view as SectionViewId}`)}
@@ -148,7 +165,7 @@ export function SectionTabs({
       ))}
     </nav>
   );
-}
+});
 
 export type SectionViewId = Exclude<
   TenantViewId,
@@ -156,15 +173,17 @@ export type SectionViewId = Exclude<
 >;
 
 /** Beside the section on wide screens; on phones a list that opens the section. */
-export function SettingsNavigation({
+export const SettingsNavigation = memo(function SettingsNavigation({
   groups,
   current,
   navigate,
+  onPrefetch,
   account,
 }: {
   groups: ReturnType<typeof visibleSettingsGroups>;
   current: SettingsSectionId;
   navigate: Navigate;
+  onPrefetch?: Prefetch;
   /** The person's own row, shown above the phone list. */
   account: ReactNode;
 }) {
@@ -197,6 +216,7 @@ export function SettingsNavigation({
                   (section.id === "general" ? "general" : undefined)
                 }
                 navigate={navigate}
+                onPrefetch={onPrefetch}
                 aria-current={current === section.id ? "page" : undefined}
               >
                 <MarketingIcon name={section.icon} />
@@ -211,4 +231,4 @@ export function SettingsNavigation({
       ))}
     </nav>
   );
-}
+});

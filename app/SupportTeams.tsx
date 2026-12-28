@@ -7,6 +7,7 @@ import { boundedTextProblem } from "../packages/core/src/operator-field-rules.ts
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { createLatestRequestFence } from "../lib/operator-ui";
+import { createAbortableRequestFence } from "./table-window";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { PageActions, PageRecord } from "./PageActions";
 import { Button } from "./design-system/primitives";
@@ -44,6 +45,8 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
   const [reauthenticate, setReauthenticate] = useState(false);
   const fence = useRef(createLatestRequestFence());
   const listFence = useRef(createLatestRequestFence());
+  const listAbortFence = useRef(createAbortableRequestFence());
+  const detailAbortFence = useRef(createAbortableRequestFence());
   const inFlight = useRef(false);
   const lifecycle = useRef({ mounted: false, generation: 0 });
   const [recoveryReady, setRecoveryReady] = useState(false);
@@ -94,14 +97,18 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     const execution = listFence.current.begin();
     const page = await request<{ items: Team[]; next_cursor: string | null }>("TEAM_LIST", { limit: 50, ...(before ? { before } : {}) }, signal).catch(cause => { if (!listFence.current.isCurrent(execution)) throw new DOMException("Stale list", "AbortError"); throw cause; });
     if (!live(generation) || signal?.aborted || !listFence.current.isCurrent(execution)) return;
-    setTeams(current => before && current ? [...current, ...page.items.filter(row => !current.some(item => item.id === row.id))] : page.items);
+    setTeams(current => {
+      if (!before || !current) return page.items;
+      const existing = new Set(current.map(item => item.id));
+      return [...current, ...page.items.filter(row => !existing.has(row.id))];
+    });
     setCursor(page.next_cursor); setDenied(false); setError(null);
   }, [live, request]);
 
   useEffect(() => {
-    const state = lifecycle.current, list = listFence.current, selection = fence.current;
+    const state = lifecycle.current, list = listFence.current, selection = fence.current, listAbort = listAbortFence.current, detailAbort = detailAbortFence.current;
     state.mounted = true;
-    return () => { state.mounted = false; state.generation++; list.invalidate(); selection.invalidate(); };
+    return () => { state.mounted = false; state.generation++; list.invalidate(); selection.invalidate(); listAbort.invalidate(); detailAbort.invalidate(); };
   }, []);
   useEffect(() => {
     if (hydratedStorage.current === storageKey) return;
@@ -143,12 +150,13 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
   const reload = async (before?: string) => {
     if (inFlight.current || !recoveryReady || recoveryCorrupt) return;
     const generation = lifecycle.current.generation;
+    const listRequest = listAbortFence.current.begin();
     inFlight.current = true; setBusy(true); setLoading(true); setError(null);
-    try { await load(undefined, before); } catch (cause) { failure(cause); }
+    try { await load(listRequest.signal, before); } catch (cause) { if (listRequest.isCurrent()) failure(cause); }
     finally { if (live(generation)) { inFlight.current = false; setBusy(false); setLoading(false); } }
   };
 
-  const open = async (id: string) => {
+  const open = useCallback(async (id: string, signal?: AbortSignal) => {
     if (inFlight.current || blocked || dirty && !window.confirm(t("teamsAdmin.discard"))) return;
     const generation = lifecycle.current.generation;
     const execution = fence.current.begin();
@@ -158,22 +166,31 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     if (id === "new") { inFlight.current = false; setDraft({ name: "", note: "", active: true }); return; }
     setBusy(true);
     try {
-      const next = await request<Detail>("TEAM_SHOW", { team_id: id });
-      if (!fence.current.isCurrent(execution)) return;
+      const next = await request<Detail>("TEAM_SHOW", { team_id: id }, signal);
+      if (!fence.current.isCurrent(execution) || signal?.aborted) return;
       setDetail(next); setDraftVersion(next.version); setDraft({ name: next.name, note: next.note, active: next.active });
-    } catch (cause) { if (fence.current.isCurrent(execution)) failure(cause); }
+    } catch (cause) { if (fence.current.isCurrent(execution) && !signal?.aborted) failure(cause); }
     finally { if (live(generation)) { inFlight.current = false; setBusy(false); } }
-  };
+  }, [blocked, dirty, failure, live, request, t]);
+  const openTeam = useCallback((id: string) => {
+    const detailRequest = detailAbortFence.current.begin();
+    void open(id, detailRequest.signal);
+  }, [open]);
 
   const moreMembers = async () => {
     if (inFlight.current || !detail?.members_next_cursor || blocked) return;
     const generation = lifecycle.current.generation; inFlight.current = true;
     const execution = fence.current.begin(); const id = detail.id;
+    const detailRequest = detailAbortFence.current.begin();
     setBusy(true);
     try {
-      const page = await request<Detail>("TEAM_SHOW", { team_id: id, members_after: detail.members_next_cursor });
-      if (fence.current.isCurrent(execution)) setDetail(current => current?.id === id ? { ...current, members_next_cursor: page.members_next_cursor, members: [...current.members, ...page.members.filter(member => !current.members.some(existing => existing.id === member.id))] } : current);
-    } catch (cause) { if (fence.current.isCurrent(execution)) failure(cause); }
+      const page = await request<Detail>("TEAM_SHOW", { team_id: id, members_after: detail.members_next_cursor }, detailRequest.signal);
+      if (fence.current.isCurrent(execution) && detailRequest.isCurrent()) setDetail(current => {
+        if (current?.id !== id) return current;
+        const existing = new Set(current.members.map(member => member.id));
+        return { ...current, members_next_cursor: page.members_next_cursor, members: [...current.members, ...page.members.filter(member => !existing.has(member.id))] };
+      });
+    } catch (cause) { if (fence.current.isCurrent(execution) && detailRequest.isCurrent()) failure(cause); }
     finally { if (live(generation)) { inFlight.current = false; setBusy(false); } }
   };
 
@@ -251,7 +268,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     setShowNameError(false);
     void saveAll(draft.active);
   };
-  const updateGrant = (member: TeamMember, access: Access[]) => {
+  const updateGrant = useCallback((member: TeamMember, access: Access[]) => {
     if (sameAccess(access, member.direct_access)) {
       setGrants(current => { const remaining = { ...current }; delete remaining[member.id]; return remaining; });
       setGrantVersions(current => { const remaining = { ...current }; delete remaining[member.id]; return remaining; });
@@ -259,10 +276,10 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     }
     setGrantVersions(current => ({ ...current, [member.id]: current[member.id] ?? member.version }));
     setGrants(current => ({ ...current, [member.id]: access }));
-  };
+  }, []);
   const close = () => {
     if (inFlight.current || dirty && !window.confirm(t("teamsAdmin.discard"))) return;
-    fence.current.invalidate(); returnTo.current = selected;
+    fence.current.invalidate(); detailAbortFence.current.invalidate(); returnTo.current = selected;
     if (detail) remember(detail);
     setSelected(null); setDetail(null); setDraft({ name: "", note: "", active: true }); setGrants({}); setGrantVersions({}); setDraftVersion(null); setError(null); setNotice(null);
   };
@@ -277,7 +294,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
 
   const editing = selected === "new" || detail !== null;
   const canManage = detail?.can_manage !== false;
-  const retry = () => { if (selected !== null && selected !== "new" && !detail) void open(selected); else void reload(); };
+  const retry = () => { if (selected !== null && selected !== "new" && !detail) openTeam(selected); else void reload(); };
   return <section className={styles.page} aria-labelledby="support-teams-heading" data-unsaved={dirty || undefined}>
     <h2 id="support-teams-heading" className="sr-only">{t("teamsAdmin.title")}</h2>
     <PageActions>{selected !== null
@@ -293,7 +310,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     {pending && (!busy || checking) ? <PendingChange busy={busy} message={t("teamsAdmin.unknown")} check={t("teamsAdmin.check")} cancel={t("teamsAdmin.cancelMissing")} onCheck={() => settle(false)} onCancel={() => settle(true)} /> : null}
     {loading && teams === null || selected !== null && !editing && busy ? <Card><p role="status">{t("teamsAdmin.loading")}</p></Card> : null}
     {teams !== null && selected === null ? <>
-      {teams.length || !feedbackError ? <TeamList disabled={blocked} facts={facts} onOpen={id => void open(id)} teams={teams} /> : null}
+      {teams.length || !feedbackError ? <TeamList disabled={blocked} facts={facts} onOpen={openTeam} teams={teams} /> : null}
       {cursor ? <Button className={styles.more} disabled={blocked} onClick={() => void reload(cursor)}>{t("teamsAdmin.more")}</Button> : null}
     </> : null}
     {editing ? <>

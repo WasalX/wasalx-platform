@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { counted, librarySentence } from "./AutomationLibrary";
 import {
   DirtyCloseConfirmation,
   useDialogCloseGuard,
 } from "./dialog-close-guard";
 import { Card, Tag } from "./design-system/kit";
+import { busyButton } from "./design-system/primitives";
+import { EditorField, focusFirstInvalidField } from "./EditorForm";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import {
@@ -43,6 +46,16 @@ const hasBotActionCapability = (row: RecordRow, surface: string) => {
   const surfaces = (capabilities as RecordRow).invocation_surfaces;
   return Array.isArray(surfaces) && surfaces.includes(surface);
 };
+
+type RuleField =
+  | "name"
+  | "prefix"
+  | "digits"
+  | "pattern"
+  | "sample"
+  | "action"
+  | "success"
+  | "failure";
 
 const COMMAND_INPUTS = [{ key: "query", value: "{{message.argument}}" }];
 const GROUPS_SHOWN = 6;
@@ -88,6 +101,7 @@ export function RuleEditor({
   const { locale, t } = useI18n();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const formElement = useRef<HTMLFormElement>(null);
   const { error: setsError, load: loadSets, sets } = useActiveRuleSets();
   const drafts = useRuleDraft(mutationHeaders);
   const [initial] = useState(() => ({
@@ -139,88 +153,104 @@ export function RuleEditor({
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The button last pressed with a rejected field; its errors show until it passes.
+  const [rejectedBy, setRejectedBy] = useState<"try" | "publish" | null>(null);
 
   const candidatePattern = rulePattern(form);
-  const candidate = useMemo(
-    () =>
-      ({
-        id: "candidate-rule",
-        name: form.name.trim(),
-        teamSenderPolicy: form.teamSenderPolicy,
-        matcherType: form.matcherType,
-        pattern: candidatePattern,
-        prefix:
-          form.matcherType === "prefix_length" ? form.prefix.trim() : null,
-        digitLength: ["exact_length", "prefix_length"].includes(
-          form.matcherType,
-        )
-          ? Number(form.digitLength)
-          : null,
-        priority: rule?.priority ?? 10,
-        enabled: true,
-        matchCount: 0,
-        version: 1,
-        ...(form.groupCommand
-          ? {
-              groupCommand: {
-                actionId: form.actionId,
-                input: Object.fromEntries(
-                  commandInputs
-                    .filter((row) => row.key.trim())
-                    .map((row) => [row.key.trim(), row.value]),
-                ),
-                successReply: form.successReply,
-                failureReply: form.failureReply,
-              },
-            }
-          : {}),
-      }) satisfies TriggerRule,
-    [candidatePattern, commandInputs, form, rule?.priority],
-  );
-  const signature = useMemo(
-    () => JSON.stringify({ candidate, sample }),
-    [candidate, sample],
-  );
+  const candidate = {
+    id: "candidate-rule",
+    name: form.name.trim(),
+    teamSenderPolicy: form.teamSenderPolicy,
+    matcherType: form.matcherType,
+    pattern: candidatePattern,
+    prefix: form.matcherType === "prefix_length" ? form.prefix.trim() : null,
+    digitLength: ["exact_length", "prefix_length"].includes(form.matcherType)
+      ? Number(form.digitLength)
+      : null,
+    priority: rule?.priority ?? 10,
+    enabled: true,
+    matchCount: 0,
+    version: 1,
+    ...(form.groupCommand
+      ? {
+          groupCommand: {
+            actionId: form.actionId,
+            input: Object.fromEntries(
+              commandInputs
+                .filter((row) => row.key.trim())
+                .map((row) => [row.key.trim(), row.value]),
+            ),
+            successReply: form.successReply,
+            failureReply: form.failureReply,
+          },
+        }
+      : {}),
+  } satisfies TriggerRule;
+  const signature = JSON.stringify({ candidate, sample });
   const currentSignature = useRef(signature);
   useEffect(() => {
     currentSignature.current = signature;
   }, [signature]);
   const safeTestCurrent =
     testedSignature === signature && Boolean(testResult?.matches?.length);
-  const dirty = useMemo(
-    () =>
-      canWrite &&
-      (JSON.stringify(form) !== JSON.stringify(initial) ||
-        JSON.stringify(commandInputs) !== JSON.stringify(initialInputs)),
-    [canWrite, commandInputs, form, initial, initialInputs],
-  );
+  const dirty =
+    canWrite &&
+    (JSON.stringify(form) !== JSON.stringify(initial) ||
+      JSON.stringify(commandInputs) !== JSON.stringify(initialInputs));
   const guard = useDialogCloseGuard(close, saving, dirty, "rule");
   const source = rule ? sets && activeSetOf(sets, rule.id) : null;
   const list = rule
     ? (source?.id ?? "")
     : (chosenList ?? sets?.[0]?.id ?? "new");
-  const groupsByRuleName = useMemo(() => {
-    const grouped = new Map<string, RecordRow[]>();
-    for (const group of groups) {
-      const key = String(group.rule_name ?? "");
-      const bucket = grouped.get(key);
-      if (bucket) bucket.push(group);
-      else grouped.set(key, [group]);
-    }
-    return grouped;
-  }, [groups]);
-  const usedBy = useMemo(
-    () =>
-      rule
-        ? groupsUsingRule(rule, groups)
-        : (groupsByRuleName.get(sets?.find((set) => set.id === list)?.name ?? "") ??
-          []),
-    [groups, groupsByRuleName, list, rule, sets],
-  );
-  const example = useMemo(
-    () => ruleExample({ ...candidate, pattern: form.pattern }),
-    [candidate, form.pattern],
-  );
+  const groupsOf = (name: string) =>
+    groups.filter((group) => group.rule_name === name);
+  const usedBy = rule
+    ? groupsUsingRule(rule, groups)
+    : groupsOf(sets?.find((set) => set.id === list)?.name ?? "");
+  const example = ruleExample({ ...candidate, pattern: form.pattern });
+
+  const fieldErrors = (
+    action: "try" | "publish" | null,
+  ): Partial<Record<RuleField, string | null>> => {
+    if (!action) return {};
+    const publishing = action === "publish";
+    const entered = (value: string) =>
+      value.trim() ? null : t("automation.fields.enter");
+    const digits = ["exact_length", "prefix_length"].includes(form.matcherType);
+    const command = publishing && form.groupCommand;
+    return {
+      name: entered(form.name),
+      prefix:
+        form.matcherType === "prefix_length" ? entered(form.prefix) : null,
+      digits:
+        !digits ||
+        (Number.isInteger(form.digitLength) &&
+          form.digitLength >= 1 &&
+          form.digitLength <= 64)
+          ? null
+          : t("automation.fields.integer", {
+              min: formatNumber(1, locale),
+              max: formatNumber(64, locale),
+            }),
+      pattern: digits ? null : entered(form.pattern),
+      sample:
+        entered(sample) ??
+        (publishing && !safeTestCurrent
+          ? t("tenant.rules.errors.testBeforeSave")
+          : null),
+      action: command && !form.actionId ? t("automation.fields.choose") : null,
+      success: command ? entered(form.successReply) : null,
+      failure: command ? entered(form.failureReply) : null,
+    };
+  };
+  const errors = fieldErrors(rejectedBy);
+  const rejects = (action: "try" | "publish") => {
+    const rejected = Object.values(fieldErrors(action)).some(Boolean);
+    flushSync(() => setRejectedBy(rejected ? action : null));
+    if (rejected && formElement.current)
+      focusFirstInvalidField(formElement.current);
+    return rejected;
+  };
 
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
   const updateForm = <K extends keyof typeof form>(
@@ -274,6 +304,7 @@ export function RuleEditor({
   }, [canWrite, form.groupCommand, t]);
 
   const testCandidate = async () => {
+    if (rejects("try")) return;
     setTesting(true);
     forgetTest();
     try {
@@ -317,10 +348,7 @@ export function RuleEditor({
   };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!form.name.trim() || !safeTestCurrent || saving) {
-      setError(t("tenant.rules.errors.testBeforeSave"));
-      return;
-    }
+    if (saving || rejects("publish")) return;
     setSaving(true);
     setError(null);
     try {
@@ -389,7 +417,9 @@ export function RuleEditor({
       aria-labelledby={`${id}-title`}
       className={styles.editor}
       data-unsaved={dirty || undefined}
+      noValidate
       onSubmit={submit}
+      ref={formElement}
       role="region"
     >
       <header className={styles.editorHead}>
@@ -412,12 +442,8 @@ export function RuleEditor({
         {canWrite ? (
           <button
             className="button primary"
-            disabled={
-              !form.name.trim() ||
-              !safeTestCurrent ||
-              saving ||
-              (rule !== null && !dirty)
-            }
+            disabled={!saving && rule !== null && !dirty}
+            {...busyButton(saving)}
           >
             {t(saving ? "tenant.rules.actions.saving" : "library.rule.publish")}
           </button>
@@ -445,7 +471,7 @@ export function RuleEditor({
                   {sets.map((set) => (
                     <option key={set.id} value={set.id}>
                       {set.name} ·{" "}
-                      {counted("groups", groupsByRuleName.get(set.name)?.length ?? 0, locale, t)}
+                      {counted("groups", groupsOf(set.name).length, locale, t)}
                     </option>
                   ))}
                   <option value="new">{t("library.rule.newList")}</option>
@@ -499,8 +525,10 @@ export function RuleEditor({
               </>
             ) : (
               <>
-                <label htmlFor={`${id}-name`}>
-                  {t("tenant.rules.modal.name")}
+                <EditorField
+                  label={t("tenant.rules.modal.name")}
+                  immediateError={errors.name}
+                >
                   <input
                     id={`${id}-name`}
                     required
@@ -509,7 +537,7 @@ export function RuleEditor({
                     onChange={(event) => updateForm("name", event.target.value)}
                     placeholder={t("tenant.rules.modal.namePlaceholder")}
                   />
-                </label>
+                </EditorField>
                 <div className={styles.fields}>
                   <label htmlFor={`${id}-matcher`}>
                     {t("tenant.rules.modal.matcherType")}
@@ -541,8 +569,10 @@ export function RuleEditor({
                     </select>
                   </label>
                   {form.matcherType === "prefix_length" ? (
-                    <label htmlFor={`${id}-prefix`}>
-                      {t("tenant.rules.modal.prefix")}
+                    <EditorField
+                      label={t("tenant.rules.modal.prefix")}
+                      immediateError={errors.prefix}
+                    >
                       <input
                         id={`${id}-prefix`}
                         dir="auto"
@@ -554,12 +584,14 @@ export function RuleEditor({
                         }
                         placeholder={t("tenant.rules.modal.prefixPlaceholder")}
                       />
-                    </label>
+                    </EditorField>
                   ) : null}
                   {form.matcherType === "exact_length" ||
                   form.matcherType === "prefix_length" ? (
-                    <label htmlFor={`${id}-digits`}>
-                      {t("tenant.rules.modal.digitLength")}
+                    <EditorField
+                      label={t("tenant.rules.modal.digitLength")}
+                      immediateError={errors.digits}
+                    >
                       <input
                         id={`${id}-digits`}
                         type="number"
@@ -571,14 +603,16 @@ export function RuleEditor({
                           updateForm("digitLength", Number(event.target.value))
                         }
                       />
-                    </label>
+                    </EditorField>
                   ) : (
-                    <label htmlFor={`${id}-pattern`}>
-                      {t(
+                    <EditorField
+                      label={t(
                         form.matcherType === "advanced"
                           ? "tenant.rules.modal.safeExpression"
                           : "tenant.rules.modal.literalPattern",
                       )}
+                      immediateError={errors.pattern}
+                    >
                       <input
                         id={`${id}-pattern`}
                         className="mono"
@@ -595,7 +629,7 @@ export function RuleEditor({
                             : "tenant.rules.modal.literalPlaceholder",
                         )}
                       />
-                    </label>
+                    </EditorField>
                   )}
                 </div>
                 {example ? (
@@ -623,8 +657,11 @@ export function RuleEditor({
                     }
                   />
                 </label>
-                <label className={styles.try} htmlFor={`${id}-sample`}>
-                  {t("tenant.rules.modal.representativeMessage")}
+                <EditorField
+                  className={styles.try}
+                  label={t("tenant.rules.modal.representativeMessage")}
+                  immediateError={errors.sample}
+                >
                   <textarea
                     id={`${id}-sample`}
                     dir="auto"
@@ -637,14 +674,13 @@ export function RuleEditor({
                       forgetTest();
                     }}
                   />
-                </label>
+                </EditorField>
                 <div className={styles.tryActions}>
                   <button
                     type="button"
                     className="button secondary"
-                    disabled={
-                      testing || saving || !form.name.trim() || !sample.trim()
-                    }
+                    disabled={saving}
+                    {...busyButton(testing)}
                     onClick={() => void testCandidate()}
                   >
                     {t(
@@ -666,7 +702,7 @@ export function RuleEditor({
                       ))}
                       <b>{t("tenant.rules.modal.testPassed")}</b>
                     </div>
-                  ) : (
+                  ) : errors.sample ? null : (
                     <p className={styles.note} role="status">
                       {t("tenant.rules.modal.testRequired")}
                     </p>
@@ -733,8 +769,10 @@ export function RuleEditor({
                       <p className={styles.note}>
                         {t("tenant.rules.command.enableBody")}
                       </p>
-                      <label htmlFor={`${id}-action`}>
-                        {t("tenant.rules.command.action")}
+                      <EditorField
+                        label={t("tenant.rules.command.action")}
+                        immediateError={errors.action}
+                      >
                         <select
                           id={`${id}-action`}
                           required
@@ -755,7 +793,7 @@ export function RuleEditor({
                             </option>
                           ))}
                         </select>
-                      </label>
+                      </EditorField>
                       {commandActions.length ? null : (
                         <p className={styles.note}>
                           {t("tenant.rules.command.noActions")}
@@ -828,8 +866,10 @@ export function RuleEditor({
                       >
                         {t("tenant.rules.command.addInput")}
                       </button>
-                      <label htmlFor={`${id}-success`}>
-                        {t("tenant.rules.command.successReply")}
+                      <EditorField
+                        label={t("tenant.rules.command.successReply")}
+                        immediateError={errors.success}
+                      >
                         <textarea
                           id={`${id}-success`}
                           dir="auto"
@@ -841,9 +881,11 @@ export function RuleEditor({
                             updateForm("successReply", event.target.value)
                           }
                         />
-                      </label>
-                      <label htmlFor={`${id}-failure`}>
-                        {t("tenant.rules.command.failureReply")}
+                      </EditorField>
+                      <EditorField
+                        label={t("tenant.rules.command.failureReply")}
+                        immediateError={errors.failure}
+                      >
                         <textarea
                           id={`${id}-failure`}
                           dir="auto"
@@ -855,7 +897,7 @@ export function RuleEditor({
                             updateForm("failureReply", event.target.value)
                           }
                         />
-                      </label>
+                      </EditorField>
                       <p className={styles.note}>
                         {t("tenant.rules.command.variables")}
                       </p>

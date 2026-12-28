@@ -4,6 +4,12 @@ import { metaTemplateCopyBody, type MetaTemplateCopyRequest } from './meta-templ
 import { MetaAccountTransitionCalls } from './meta-account-transition-execute.js';
 import { createHash } from "node:crypto";
 import { recordStructuredLog, safeRequestId } from "@wasalx/observability";
+import {
+  fetchWithPool,
+  getSharedOutboundHttpPool,
+  readBoundedBytes,
+  UTF8_FATAL_DECODER,
+} from "../../core/src/http-pool.js";
 import { metaAccountFundingProof } from "../../core/src/meta-account-policy.js";
 import {readMetaTransitionInventory} from './meta-account-transition-read.js';
 import type {
@@ -92,6 +98,7 @@ export type MetaConfig = {
   wabaIdFor?: (connectionId: string) => string;
   baseUrl?: string;
   timeoutMs?: number;
+  fetchImpl?: typeof fetch;
   beforeRequest?: (purpose?: "agent-reply-signal") => Promise<void>;
   /** Exact final Messages HTTP admission, after upload/preparation. */
   beforeFinancialMutation?: (requestSha256: string) => Promise<void>;
@@ -580,7 +587,7 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
             provider: "meta",
             connectionId,
             externalMessageId,
-            receiptKey: await providerReceiptKey([
+            receiptKey: providerReceiptKey([
               "META", externalMessageId, rawStatus, timestamp, ...recipientIdentity, ...errorCodes, "PRICING_V1", observation.revisionSha256,
             ]),
             scope: "MESSAGE",
@@ -961,22 +968,27 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const response = await fetch(url, {
-        method: init.method,
-        headers: {
-          authorization: `Bearer ${this.config.accessToken}`,
-          accept: "application/json",
-          ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-          ...init.headers,
+      const response = await fetchWithPool(
+        url,
+        {
+          method: init.method,
+          headers: {
+            authorization: `Bearer ${this.config.accessToken}`,
+            accept: "application/json",
+            ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+            ...init.headers,
+          },
+          ...(init.formData
+            ? { body: init.formData }
+            : init.body === undefined
+              ? {}
+              : { body: JSON.stringify(init.body) }),
+          redirect: "error",
+          signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
         },
-        ...(init.formData
-          ? { body: init.formData }
-          : init.body === undefined
-            ? {}
-            : { body: JSON.stringify(init.body) }),
-        redirect: "error",
-        signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
-      });
+        getSharedOutboundHttpPool("meta-graph"),
+        this.config.fetchImpl,
+      );
       const retryableStatus = isRetryableStatus(response.status);
       // A concrete non-retryable 4xx proves that a mutation was rejected. A
       // retryable status, malformed 2xx, timeout, or truncated response does
@@ -1097,9 +1109,8 @@ function safeMetaReceiptErrorCode(value: unknown) {
   return code && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code.toUpperCase() : undefined;
 }
 
-async function providerReceiptKey(parts: string[]) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+function providerReceiptKey(parts: string[]) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
 function capability(
@@ -1370,43 +1381,14 @@ function validatedTimeout(value: number) {
   return value;
 }
 
-async function readBounded(response: Response, limit: number, outcomeKnown: boolean) {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > limit) {
-    await response.body?.cancel().catch(() => undefined);
-    throw invalidResponse("Meta returned an oversized response.", outcomeKnown);
-  }
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel().catch(() => undefined);
-        throw invalidResponse("Meta returned an oversized response.", outcomeKnown);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+function readBounded(response: Response, limit: number, outcomeKnown: boolean) {
+  return readBoundedBytes(response, limit, () => invalidResponse("Meta returned an oversized response.", outcomeKnown));
 }
 
 function parseJson(bytes: Uint8Array): unknown | undefined {
   if (bytes.byteLength === 0) return undefined;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+    return JSON.parse(UTF8_FATAL_DECODER.decode(bytes)) as unknown;
   } catch {
     return undefined;
   }

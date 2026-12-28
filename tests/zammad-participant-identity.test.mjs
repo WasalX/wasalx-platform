@@ -1,7 +1,5 @@
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import ts from 'typescript';
-const code=ts.transpileModule(fs.readFileSync(new URL('../packages/zammad/src/client.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022},reportDiagnostics:true});
-assert.equal(code.diagnostics.length,0);
-const {ZammadClient}=await import(`data:text/javascript;base64,${Buffer.from(code.outputText).toString('base64')}`);
+import test from 'node:test';import assert from 'node:assert/strict';
+import {ZammadClient} from '../services/connector-worker/dist/packages/zammad/src/client.js';
 test('native client refreshes owned name, preserves unrelated native preferences and operator edit',async()=>{
  const old=globalThis.fetch;let puts=[];let user={id:5,login:'bound',firstname:'Alpha',lastname:'',preferences:{unrelated:{keep:true},wasalx_identity:{login:'bound',lastAppliedName:'Alpha'}}};
  globalThis.fetch=async(url,init)=>{if(String(url).includes('/search?'))return Response.json([user]);if(init?.method==='PUT'){const body=JSON.parse(init.body);puts.push(body);return Response.json({...user,...body})}return Response.json(user)};

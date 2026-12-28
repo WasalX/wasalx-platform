@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   LIST_CURSOR_HEADER,
   type ListPage,
@@ -79,38 +79,38 @@ export function useListPaging<T extends { id: string }>(
     replace({ items: [], next_cursor: null });
   }, [replace]);
 
-  const loadMore = async (
-    start: () => void,
-    denied: (error: unknown) => void,
-  ) => {
-    if (!cursor || active.current) return;
-    const controller = new AbortController();
-    active.current = controller;
-    start();
-    setLoadingMore(true);
-    setMoreError(null);
-    try {
-      const page = await fetchPage<T>(path, controller.signal, cursor);
-      if (controller.signal.aborted) return;
-      if (page.next_cursor === cursor)
-        throw new Error("The service repeated a page cursor");
-      depth.current += 1;
-      setItems((current) => {
-        const ids = new Set(current.map((row) => row.id));
-        return [...current, ...page.items.filter((row) => !ids.has(row.id))];
-      });
-      setCursor(page.next_cursor);
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      if (listAccessDenied(error)) denied(error);
-      else setMoreError(operatorFailureMessage(error, failure));
-    } finally {
-      if (active.current === controller) {
-        active.current = null;
-        setLoadingMore(false);
+  const loadMore = useCallback(
+    async (start: () => void, denied: (error: unknown) => void) => {
+      if (!cursor || active.current) return;
+      const controller = new AbortController();
+      active.current = controller;
+      start();
+      setLoadingMore(true);
+      setMoreError(null);
+      try {
+        const page = await fetchPage<T>(path, controller.signal, cursor);
+        if (controller.signal.aborted) return;
+        if (page.next_cursor === cursor)
+          throw new Error("The service repeated a page cursor");
+        depth.current += 1;
+        setItems((current) => {
+          const ids = new Set(current.map((row) => row.id));
+          return [...current, ...page.items.filter((row) => !ids.has(row.id))];
+        });
+        setCursor(page.next_cursor);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (listAccessDenied(error)) denied(error);
+        else setMoreError(operatorFailureMessage(error, failure));
+      } finally {
+        if (active.current === controller) {
+          active.current = null;
+          setLoadingMore(false);
+        }
       }
-    }
-  };
+    },
+    [cursor, failure, path],
+  );
 
   return {
     items,
@@ -126,7 +126,7 @@ export function useListPaging<T extends { id: string }>(
   };
 }
 
-export function ListPagingControl({
+export const ListPagingControl = memo(function ListPagingControl({
   cursor,
   loadingMore,
   moreError,
@@ -163,4 +163,4 @@ export function ListPagingControl({
       ) : null}
     </>
   );
-}
+});

@@ -5,6 +5,7 @@
   align-items: center;
   gap: var(--wx-space-3);
   margin-block-end: var(--wx-space-4);
+  contain: layout style;
 }
 
 .controls > :global(.toolbar) {
@@ -120,6 +121,7 @@
   background: var(--hue-soft);
   color: var(--hue-text);
   padding: var(--wx-space-4);
+  contain: layout style;
 }
 
 .banner > svg {
@@ -184,6 +186,7 @@
   border-radius: var(--wx-radius-panel);
   background: var(--surface);
   padding: var(--wx-space-4);
+  contain: layout style;
 }
 
 .section h3,
@@ -379,6 +382,11 @@
 
   .messages td:first-child {
     min-inline-size: 0;
+  }
+
+  .messages tbody tr:not([data-table-window-spacer]),
+  .queue tbody tr:not([data-table-window-spacer]) {
+    contain: layout style;
   }
 
   .messages td:nth-child(n + 4) {

@@ -8,8 +8,11 @@ import {
   role,
 } from "./arabic-spec.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { registerConnectionDetailStateJourneys } from "./connection-detail-states.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
+import { registerConnectionFormJourneys } from "./connection-forms.fixture";
 import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
+import { registerConnectNumberStepTwoJourneys } from "./connect-number-step-2.fixture";
 import {
   registerConnectionRecoveryJourneys,
   registerConnectionTabletJourneys,
@@ -205,7 +208,10 @@ test("the actions of a tall connect page stay reachable at short height and 200%
 
 registerConnectionRecoveryJourneys("ar", role, open, expectBackendError);
 registerConnectionAccessJourneys("ar", role, expectBackendError);
+registerConnectionDetailStateJourneys("ar", role, open);
 registerConnectionTabletJourneys("ar", role, open);
 registerConnectionFieldErrorJourneys("ar", role, open, expectBackendError);
+registerConnectionFormJourneys("ar", role);
 registerDialogFocusJourneys("ar", role, open, expectBackendError);
 registerConnectionNotFoundJourneys("ar", role, expectBackendError);
+registerConnectNumberStepTwoJourneys("ar", role, open, expectBackendError);

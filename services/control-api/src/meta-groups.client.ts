@@ -2,7 +2,7 @@ import { parseMetaTemplateInventoryItem, readMetaTemplateInventory } from '@wasa
 import { Injectable } from "@nestjs/common";
 import { recordStructuredLog, safeRequestId } from "@wasalx/observability";
 import { metaThreadControlBody, type MetaRoutingRole } from "@wasalx/core/meta-routing";
-import { parseWahaTestRecipientAllowlist } from "@wasalx/core/waha-test-recipient-scope";
+import { parseWahaTestRecipientAllowlist, type WahaTestRecipientAllowlist } from "@wasalx/core/waha-test-recipient-scope";
 import { officialGroupTextProblem } from "@wasalx/core/operator-field-rules";
 import { metaTestSendAllowed } from "@wasalx/core/meta-test-recipient-scope";
 import { MetaAccountRelationError, MetaCredentialMetadataError, verifyMetaAccountRelation, verifyMetaCredentialMetadata, type MetaAccountRelation, type MetaCredentialMetadata } from "@wasalx/core/meta-account-relation";
@@ -64,6 +64,22 @@ export interface MetaGroupsClientProvider {
   create(accessToken: string, phoneNumberId: string, beforeRequest?: () => Promise<void>): MetaGroupsControlClient;
 }
 
+let cachedAllowlistInitialized = false;
+let cachedAllowlistRaw: string | undefined;
+let cachedAllowlistValue: WahaTestRecipientAllowlist;
+
+function cachedTestRecipientAllowlist(): WahaTestRecipientAllowlist {
+  const raw = process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+  if (cachedAllowlistInitialized && raw === cachedAllowlistRaw) {
+    return cachedAllowlistValue;
+  }
+  const parsed = parseWahaTestRecipientAllowlist(raw);
+  cachedAllowlistRaw = raw;
+  cachedAllowlistValue = parsed;
+  cachedAllowlistInitialized = true;
+  return parsed;
+}
+
 @Injectable()
 export class MetaGroupsClientFactory implements MetaGroupsClientProvider {
   private readonly graphVersion: string;
@@ -78,19 +94,21 @@ export class MetaGroupsClientFactory implements MetaGroupsClientProvider {
   }
 
   create(accessToken: string, phoneNumberId: string, beforeRequest?: () => Promise<void>) {
-    return new HttpMetaGroupsClient(this.baseUrl, this.graphVersion, accessToken, phoneNumberId, beforeRequest);
+    return new HttpMetaGroupsClient(this.baseUrl, this.graphVersion, accessToken, phoneNumberId, beforeRequest, cachedTestRecipientAllowlist());
   }
 }
 
 export class HttpMetaGroupsClient implements MetaGroupsControlClient {
-  private readonly testRecipients = parseWahaTestRecipientAllowlist(process.env.WASALX_TEST_RECIPIENT_ALLOWLIST);
+  private readonly testRecipients: WahaTestRecipientAllowlist;
   constructor(
     private readonly baseUrl: URL,
     private readonly graphVersion: string,
     private readonly accessToken: string,
     private readonly phoneNumberId: string,
     private readonly beforeRequest?: () => Promise<void>,
+    testRecipients: WahaTestRecipientAllowlist = cachedTestRecipientAllowlist(),
   ) {
+    this.testRecipients = testRecipients;
     validateAccessToken(accessToken);
     validatedId(phoneNumberId, "phone-number ID");
   }

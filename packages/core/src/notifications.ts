@@ -201,6 +201,43 @@ export function isNotificationKind(value: unknown): value is NotificationKind {
   return typeof value === "string" && Object.hasOwn(notificationKinds, value);
 }
 
+const MAX_NOTIFICATION_FORMATTERS = 16;
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+const numberFormatters = new Map<string, Intl.NumberFormat>();
+
+function notificationDateFormatter(
+  locale: NotificationLocale,
+): Intl.DateTimeFormat {
+  const tag = locale === "ar" ? "ar-SA-u-ca-gregory-nu-arab" : "en";
+  const cached = dateFormatters.get(tag);
+  if (cached) return cached;
+  const formatter = new Intl.DateTimeFormat(tag, {
+    dateStyle: "long",
+    timeZone: "UTC",
+  });
+  if (dateFormatters.size >= MAX_NOTIFICATION_FORMATTERS) {
+    const oldest = dateFormatters.keys().next().value;
+    if (oldest !== undefined) dateFormatters.delete(oldest);
+  }
+  dateFormatters.set(tag, formatter);
+  return formatter;
+}
+
+function notificationNumberFormatter(
+  locale: NotificationLocale,
+): Intl.NumberFormat {
+  const tag = locale === "ar" ? "ar-SA-u-nu-arab" : "en";
+  const cached = numberFormatters.get(tag);
+  if (cached) return cached;
+  const formatter = new Intl.NumberFormat(tag);
+  if (numberFormatters.size >= MAX_NOTIFICATION_FORMATTERS) {
+    const oldest = numberFormatters.keys().next().value;
+    if (oldest !== undefined) numberFormatters.delete(oldest);
+  }
+  numberFormatters.set(tag, formatter);
+  return formatter;
+}
+
 export function notificationText(
   kind: NotificationKind,
   locale: NotificationLocale,
@@ -213,14 +250,9 @@ export function notificationText(
       const value = values[name] ?? "";
       // A day such as 2027-01-08, written the way each language writes it.
       if (name === "date" && !Number.isNaN(Date.parse(String(value))))
-        return new Intl.DateTimeFormat(
-          locale === "ar" ? "ar-SA-u-ca-gregory-nu-arab" : "en",
-          { dateStyle: "long", timeZone: "UTC" },
-        ).format(new Date(value));
+        return notificationDateFormatter(locale).format(new Date(value));
       return typeof value === "number"
-        ? new Intl.NumberFormat(
-            locale === "ar" ? "ar-SA-u-nu-arab" : "en",
-          ).format(value)
+        ? notificationNumberFormatter(locale).format(value)
         : name === "ticket"
           ? `\u2068#${value}\u2069`
           : // Isolation marks keep a name in its own direction inside the sentence.

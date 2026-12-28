@@ -4,9 +4,9 @@ import {
   PayloadTooLargeException,
 } from "@nestjs/common";
 import {
-  compileRule,
   normalizeMessage,
   testRules,
+  withAdvancedMatcher,
   type MatcherType,
   type RuleMatch,
   type RuleSender,
@@ -168,8 +168,7 @@ function validateRule(candidate: unknown, index: number, identifiers: Set<string
 
 function validateAdvanced(rule: ValidRule, index: number) {
   try {
-    const matcher = compileRule(rule);
-    if (matcher.test("")) {
+    if (withAdvancedMatcher(rule, (matcher) => matcher.test(""))) {
       throw new BadRequestException(`Rule ${index + 1} advanced expression must not match an empty value`);
     }
   } catch (error) {

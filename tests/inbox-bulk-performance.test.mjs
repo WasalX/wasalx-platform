@@ -32,7 +32,13 @@ const timed = (work) => {
 
 let server;
 let load;
-let VIRTUAL_THRESHOLD, RowLayout, firstRange, moveRange, rowSlots, rowsInView;
+let VIRTUAL_THRESHOLD,
+  RowLayout,
+  RowWindow,
+  firstRange,
+  moveRange,
+  rowSlots,
+  rowsInView;
 before(async () => {
   server = await createServer({
     appType: "custom",
@@ -43,9 +49,8 @@ before(async () => {
   });
   load = (path) => server.ssrLoadModule(path);
   ({ VIRTUAL_THRESHOLD } = await load("/app/VirtualList.tsx"));
-  ({ RowLayout, firstRange, moveRange, rowSlots, rowsInView } = await load(
-    "/app/conversation/virtual-window.ts",
-  ));
+  ({ RowLayout, RowWindow, firstRange, moveRange, rowSlots, rowsInView } =
+    await load("/app/conversation/virtual-window.ts"));
 });
 after(() => server?.close());
 
@@ -155,6 +160,210 @@ test("the same rows stay when the list changes around them", () => {
   assert.deepEqual([crossed.start, crossed.end], [50, 90]);
   // Other rows altogether start over.
   assert.equal(move(range, keysOf(100, 900), "start").start, 0);
+});
+
+/**
+ * A chat in a scrolling box with a button above it, just enough of a page for RowWindow. As in a browser, the scroll
+ * position changes at once and its event comes later: only `scrolled` sends it.
+ */
+function chatPage(t, { height = 600 } = {}) {
+  const BUTTON = 60;
+  const heightOf = (key) => 40 + (Number(key.slice(4)) % 5) * 22;
+  const follow = { current: true };
+  const rows = new Map();
+  let keys, range, pending, onScroll, onResize;
+  let slots = [];
+  let drawing = false;
+  let top = 0;
+  const offset = (at) =>
+    slots
+      .slice(0, at)
+      .reduce((sum, { key, space }) => sum + (space ?? heightOf(key)), BUTTON);
+  const limit = () => Math.max(0, offset(slots.length) - box.clientHeight);
+  const box = {
+    clientHeight: height,
+    clientWidth: 390,
+    style: { setProperty() {}, removeProperty() {} },
+    addEventListener: (_, listener) => (onScroll = listener),
+    removeEventListener() {},
+    getBoundingClientRect: () => ({ top: 0, bottom: box.clientHeight }),
+    get scrollHeight() {
+      return Math.max(box.clientHeight, offset(slots.length));
+    },
+    get scrollTop() {
+      return (top = Math.min(top, limit()));
+    },
+    set scrollTop(value) {
+      top = Math.max(0, Math.min(value, limit()));
+    },
+  };
+  const element = (key) => ({
+    key,
+    isConnected: true,
+    contains: () => false,
+    querySelectorAll: () => [],
+    getBoundingClientRect() {
+      const at = slots.findIndex((slot) => slot.key === key);
+      const start = offset(at) - box.scrollTop;
+      const size = slots[at].space ?? heightOf(key);
+      return { top: start, bottom: start + size, height: size };
+    },
+  });
+  const list = {
+    parentElement: box,
+    get children() {
+      return slots.map(({ key }) => {
+        if (!rows.has(key)) rows.set(key, element(key));
+        return rows.get(key);
+      });
+    },
+    getBoundingClientRect: () => ({ top: BUTTON - box.scrollTop }),
+  };
+  const page = {
+    getComputedStyle: () => ({ overflowY: "auto" }),
+    document: { activeElement: null },
+    ResizeObserver: class {
+      constructor(callback) {
+        onResize = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  };
+  for (const [name, value] of Object.entries(page)) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() =>
+      before
+        ? Object.defineProperty(globalThis, name, before)
+        : delete globalThis[name],
+    );
+  }
+  const draw = () => {
+    drawing = true;
+    for (let turn = 0; ; turn++) {
+      assert.ok(turn < 20, "drawing comes to rest");
+      pending = null;
+      slots = rowSlots(view.layout, range);
+      view.commit({ range, slots, windowed: true, opensAt: "end", follow });
+      if (!pending) break;
+      range = pending;
+    }
+    drawing = false;
+  };
+  const view = new RowWindow((next) => {
+    pending = next;
+    if (drawing) return;
+    range = next;
+    draw();
+  });
+  const show = (next) => {
+    keys = next;
+    view.layout.use(keys, () => 60);
+    range = range
+      ? moveRange(range, view.layout, "end")
+      : firstRange(keys, "end");
+    draw();
+  };
+  return {
+    box,
+    draw,
+    follow,
+    show,
+    open(next) {
+      view.attach(list);
+      show(next);
+    },
+    resized: () => onResize([]),
+    scrolled() {
+      follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 64;
+      onScroll();
+    },
+    inPage: () => slots.filter(({ space }) => space === null).length,
+    topOf: (key) => rows.get(key).getBoundingClientRect().top,
+    onScreen: () =>
+      slots
+        .filter(({ key, space }) => {
+          const place = rows.get(key)?.getBoundingClientRect();
+          return (
+            space === null && place.bottom > 0 && place.top < box.clientHeight
+          );
+        })
+        .map(({ key }) => key),
+  };
+}
+
+test("a press on Earlier messages before the scroll event arrives keeps the reading place", (t) => {
+  const chat = chatPage(t);
+  chat.open(keysOf(50, 152));
+  assert.equal(chat.onScreen().at(-1), "row:201", "it opens at the end");
+
+  // The button is scrolled into view and pressed at once; the busy button draws the chat again.
+  chat.box.scrollTop = 0;
+  chat.draw();
+  assert.equal(chat.box.scrollTop, 0, "the chat does not jump to its end");
+  chat.draw();
+  assert.equal(chat.onScreen()[0], "row:152");
+  chat.scrolled();
+  const place = chat.topOf("row:152");
+
+  chat.show(keysOf(100, 102));
+  assert.ok(Math.abs(chat.topOf("row:152") - place) <= 1);
+  assert.ok(chat.box.scrollTop > 0, "the earlier messages stand above");
+
+  // Back at the end, new messages are followed again.
+  chat.box.scrollTop = chat.box.scrollHeight;
+  chat.scrolled();
+  chat.show(keysOf(101, 102));
+  assert.equal(chat.onScreen().at(-1), "row:202");
+});
+
+test("every one of 201 messages comes on screen, in order, page after page", (t) => {
+  const chat = chatPage(t);
+  chat.open(keysOf(50, 152));
+  for (const first of [102, 52, 2, 1]) {
+    chat.box.scrollTop = 0;
+    chat.scrolled();
+    const [reading] = chat.onScreen();
+    const place = chat.topOf(reading);
+    chat.show(keysOf(202 - first, first));
+    assert.ok(Math.abs(chat.topOf(reading) - place) <= 1, `from ${first}`);
+    assert.ok(chat.inPage() <= IN_PAGE);
+  }
+  chat.box.scrollTop = 0;
+  chat.scrolled();
+  const seen = new Set();
+  for (let step = 0; step < 200; step++) {
+    const rows = chat.onScreen();
+    assert.ok(rows.length, `an empty screen at ${chat.box.scrollTop}`);
+    rows.forEach((key) => seen.add(key));
+    assert.ok(chat.inPage() <= IN_PAGE);
+    const before = chat.box.scrollTop;
+    chat.box.scrollTop += chat.box.clientHeight * 0.8;
+    if (chat.box.scrollTop === before) break;
+    chat.scrolled();
+  }
+  assert.deepEqual([...seen], keysOf(201, 1));
+});
+
+test("a chat that had no height shows its rows and its place when it returns", (t) => {
+  const chat = chatPage(t, { height: 0 });
+  chat.open(keysOf(100, 1));
+  chat.box.clientHeight = 600;
+  chat.resized();
+  assert.equal(chat.onScreen().at(-1), "row:100", "it still opens at the end");
+
+  chat.box.scrollTop = 2_000;
+  chat.scrolled();
+  const reading = chat.onScreen();
+  // Some browsers forget the scroll position of a hidden box.
+  chat.box.clientHeight = 0;
+  chat.resized();
+  chat.box.scrollTop = 0;
+  chat.box.clientHeight = 600;
+  chat.resized();
+  assert.deepEqual(chat.onScreen(), reading);
 });
 
 test("a photo that returns to the screen is not loaded again, within a limit", async () => {

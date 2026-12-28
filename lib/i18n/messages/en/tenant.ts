@@ -1341,6 +1341,8 @@ export const englishTenantMessages = {
   "tenant.privacy.holdDialog.expiryHelp": "Leave empty to keep it until someone releases it.",
   "tenant.privacy.holdDialog.optionalExpiry": "Until (optional)",
   "tenant.privacy.holdDialog.protectedScope": "Which data",
+  "tenant.privacy.holdDialog.expiryInvalid": "Choose a full date from {date}, or leave this empty.",
+  "tenant.privacy.holdDialog.reasonInvalid": "Enter a reason of at least {min} characters.",
   "tenant.privacy.holdDialog.scopeHelp":
     "Auditors see only that a protected value exists.",
   "tenant.privacy.holdDialog.title": "Protect data from deletion",
@@ -1437,6 +1439,7 @@ export const englishTenantMessages = {
     "Every group that uses these rules changes to this version.",
   "tenant.rules.operation.restoreBody":
     "It is copied into a new version and published. The old one stays in the list.",
+  "tenant.rules.operation.confirmationLabel": "Confirmation phrase",
   "tenant.rules.operation.typeRollback": "Type",
   "tenant.rules.operation.rollbackConfirmation": "ROLLBACK",
   "tenant.rules.operation.typeRollbackSuffix": "to restore this version.",
@@ -1939,6 +1942,10 @@ export const englishTenantMessages = {
   "tenant.privacy.target.customerEmail": "Customer email",
   "tenant.privacy.target.caseHelp": "Use the number shown in the inbox.",
   "tenant.privacy.target.customerHelp": "Use the customer’s exact email.",
+  "tenant.privacy.target.caseInvalid": "Enter the case number using digits only.",
+  "tenant.privacy.target.customerInvalid": "Enter the customer’s full email address.",
+  "tenant.privacy.target.caseUnchecked": "Check this case before you continue.",
+  "tenant.privacy.target.customerUnchecked": "Check this customer before you continue.",
   "tenant.privacy.target.checkCase": "Check case",
   "tenant.privacy.target.checkCustomer": "Check customer",
   "tenant.privacy.target.loading": "Checking…",
@@ -1988,6 +1995,8 @@ export const englishTenantMessages = {
     "Passkey step by hand",
   "tenant.connection.authorization.passkey.assertionLabel":
     "Answer from WhatsApp Web",
+  "tenant.connection.authorization.passkey.assertionRequired":
+    "Paste the answer from WhatsApp Web.",
   "tenant.connection.authorization.passkey.assertionPlaceholder":
     '{"id":"…","rawId":"…","type":"public-key","response":{…}}',
   "tenant.connection.authorization.passkey.challengeCopied":
@@ -2075,6 +2084,7 @@ export const englishTenantMessages = {
   "tenant.dialog.discard.keepEditing": "Keep editing",
   "tenant.dialog.discard.confirm": "Discard changes",
   "tenant.connection.disconnect.confirm": "Disconnect WhatsApp",
+  "tenant.connection.disconnect.confirmationLabel": "Confirmation phrase",
   "tenant.connection.disconnect.open": "Disconnect",
   "tenant.connection.disconnect.phrase": "DISCONNECT",
   "tenant.connection.disconnect.typePrefix": "Type",
@@ -2193,6 +2203,8 @@ export const englishTenantMessages = {
     "Agents can start messages in groups",
   "tenant.connection.sendPolicy.reason": "Reason for this change",
   "tenant.connection.sendPolicy.reasonHelp": "Saved in the audit log.",
+  "tenant.connection.sendPolicy.reasonTooShort":
+    "Enter a reason of at least {min} characters.",
   "tenant.connection.sendPolicy.loading": "Loading…",
   "tenant.connection.sendPolicy.saved": "Saved.",
   "tenant.connection.sendPolicy.readOnly":
@@ -2216,6 +2228,9 @@ export const englishTenantMessages = {
   "tenant.connection.lifecycle.state.revoked": "disconnected",
   "tenant.connection.lifecycle.state.running": "in progress",
   "tenant.connection.lifecycle.state.working": "connected",
+  "tenant.connection.next.check": "Check status now",
+  "tenant.connection.next.authorize": "Authorize this number",
+  "tenant.connection.next.metaAccess": "Review Meta access",
   "tenant.connection.lifecycle.syncUnavailable":
     "You can refresh groups here only if the automatic refresh fails.",
   "tenant.connection.loadingLatestState": "Loading…",

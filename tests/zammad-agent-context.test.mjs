@@ -373,7 +373,7 @@ test("Zammad group workspace derives access only from a bounded signed agent ide
   assert.match(list.sql,/LEFT JOIN LATERAL[\s\S]*count\(\*\)::integer AS unread_count[\s\S]*LIMIT 100/u);
   assert.match(list.sql,/LIMIT \$9/u);
   assert.match(list.sql,/message\.history_captured_at>cursor_record\.read_at/u);
-  assert.match(list.sql,/AND NOT message\.from_me AND message\.provider_timestamp>=page\.enabled_at/u);
+  assert.match(list.sql,/AND message\.from_me IS NOT TRUE AND message\.provider_timestamp>=page\.enabled_at/u);
   assert.match(list.sql,/subject_type='USER'/);assert.match(list.sql,/subject_type='TEAM'/);
   const messages=queries.find(entry=>entry.sql.includes("routed_deliveries"));
   assert.match(messages.sql,/history_captured_at IS NOT NULL/);assert.match(messages.sql,/THEN 'Message deleted'/);assert.match(messages.sql,/quote_allowed/);assert.match(messages.sql,/external_participant_id<>''[\s\S]*AS ticket_creatable/);assert.match(messages.sql,/AS linked_to_ticket/);assert.doesNotMatch(messages.sql,/provider_metadata\s+AS/);
@@ -398,11 +398,11 @@ test("Zammad group workspace derives access only from a bounded signed agent ide
   assert.match(messages.sql,/tenant\.group_workspace_enabled AND workspace\.capture_enabled/);
   assert.match(messages.sql,/delivery\.created_at>=route_group\.enabled_at/);
   assert.match(messages.sql,/message\.provider_timestamp>=g\.enabled_at/);
-  assert.match(messages.sql,/JOIN accessible_group route_group/);
+  assert.match(messages.sql,/FROM accessible_group route_group/);
   assert.equal((messages.sql.match(/ORDER BY delivery\.created_at DESC,delivery\.id DESC LIMIT \$4/gu)??[]).length,2);
-  assert.match(messages.sql,/\(delivery\.created_at,delivery\.id\)<\(SELECT provider_timestamp,id FROM cursor\)/);
+  assert.match(messages.sql,/\(delivery\.created_at,delivery\.id\)<\(\(SELECT provider_timestamp FROM cursor\),\(SELECT id FROM cursor\)\)/);
   assert.match(messages.sql,/btrim\(delivery\.message_body\)<>'' OR EXISTS \(SELECT 1 FROM delivery_media visible_media/);
-  assert.match(messages.sql,/NOT EXISTS \(SELECT 1 FROM normalized_messages echo/);
+  assert.match(messages.sql,/NOT EXISTS \(SELECT 1 FROM \([^()]*FROM normalized_messages echo_message WHERE echo_message\.tenant_id=delivery\.tenant_id/);
   assert.match(messages.sql,/echo\.history_captured_at IS NOT NULL/);
   assert.doesNotMatch(messages.sql,/link\.zammad_ticket_id AS|link\.zammad_article_id AS/);
   const tickets=queries.find(entry=>entry.sql.includes("FROM message_links link")&&entry.sql.includes("linked_at"));
@@ -418,7 +418,7 @@ test("Zammad group workspace derives access only from a bounded signed agent ide
   assert.match(source,/AS participant_identity_key/);
   assert.doesNotMatch(source,/SELECT message\.id,message\.external_message_id,message\.external_participant_id/);
   assert.equal((source.match(/THEN 'Message deleted'/gu)??[]).length,3);
-  assert.equal((source.match(/WITH accessible_group AS/gu)??[]).length,7);
+  assert.equal((source.match(/WITH (?:RECURSIVE )?accessible_group AS/gu)??[]).length,7);
   assert.equal((source.match(/\$\{groupWorkspaceAccessSql\(/gu)??[]).length,16);
   assert.equal((source.match(/\$\{GROUP_MESSAGE_IDENTITY_KEY_SQL\}/gu)??[]).length,3);
   const claims=await serviceAuth().verify(authorization,"zammad:groups");
@@ -1000,7 +1000,12 @@ function serviceAuth({ database, resolveSigningSecret } = {}) {
     throw new Error("unavailable");
   });
   // These existing journeys exercise legacy identities with no managed binding.
-  const legacyDatabase = {rows: (tenantId, sql, values) => sql.includes("FROM native_membership_projections") ? Promise.resolve([]) : authDatabase.rows(tenantId, sql, values)};
+  const legacyDatabase = {
+    rows: (tenantId, sql, values) => sql.includes("FROM native_membership_projections") ? Promise.resolve([]) : authDatabase.rows(tenantId, sql, values),
+    withTenant: async (tenantId, operation) => {
+      return operation({query: async (sql, values = []) => ({rows: await (sql.includes("FROM native_membership_projections") ? Promise.resolve([]) : authDatabase.rows(tenantId, sql, values))})});
+    },
+  };
   return new ServiceAuthService(legacyDatabase, { resolveSigningSecret: resolver });
 }
 
@@ -1568,12 +1573,14 @@ test("Zammad JWT resolution uses a dedicated per-instance key, never the REST AP
       authorization: "Bearer read-only-sidecar-token",
       body: { reference: referenceA },
     });
+    resolver.clearSigningSecretCache();
     globalThis.fetch = async () => new Response(JSON.stringify({ token: restApiToken }), { status: 200 });
     await assert.rejects(
       () => resolver.resolveSigningSecret(referenceA, ownerA),
       (error) => error.message === "Secure Zammad service credentials could not be resolved." &&
         !error.message.includes(restApiToken) && !error.message.includes(referenceA),
     );
+    resolver.clearSigningSecretCache();
     globalThis.fetch = async () => new Response(JSON.stringify({
       token: jwtSecret,
       jwt_secret: jwtSecret,
@@ -1584,6 +1591,7 @@ test("Zammad JWT resolution uses a dedicated per-instance key, never the REST AP
       (error) => error.message === "Secure Zammad service credentials could not be resolved." &&
         !error.message.includes(jwtSecret) && !error.message.includes(referenceA),
     );
+    resolver.clearSigningSecretCache();
     globalThis.fetch = async () => new Response(JSON.stringify({
       token: restApiToken,
       jwt_secret: jwtSecret,
@@ -1593,6 +1601,7 @@ test("Zammad JWT resolution uses a dedicated per-instance key, never the REST AP
       (error) => error.message === "Secure Zammad service credentials could not be resolved." &&
         !error.message.includes(instanceA) && !error.message.includes(referenceA),
     );
+    resolver.clearSigningSecretCache();
     globalThis.fetch = async () => new Response(JSON.stringify({
       token: restApiToken,
       jwt_secret: jwtSecret,
@@ -1628,6 +1637,45 @@ test('held quoted command blocks native delivery retry before update audit or wo
   const authorization=`Bearer ${await serviceToken({scope:'zammad:retry',claims:{zammad_user_id:'77',zammad_group_ids:['4'],zammad_group_admin:false}})}`;
   await assert.rejects(()=>controller.retry(authorization,{tenant_id:tenantA,instance_id:instanceA,ticket_id:42,article_id:9,delivery_id:deliveryId,actor_id:77,idempotency_key:'retry-command-held'}),/QUOTED_COMMAND_EFFECT_HOLD/);
   assert.equal(mutations,0);assert.equal(wakes,0);assert.equal(queries.some(q=>q.sql.includes('INSERT INTO audit_events')),false);
+});
+
+test("service auth keeps membership and replay admission in one transaction", async () => {
+  const request = { method: "POST", url: "/internal/v1/zammad/test", rawBody: Buffer.from('{"ok":true}'), headers: {} };
+  request.bodySha256 = createHash("sha256").update(request.rawBody).digest("hex");
+  const transactions = [];
+  const consumed = new Set();
+  const database = {
+    rows: async (_tenant, sql) => {
+      assert.match(sql, /FROM zammad_instances/u);
+      return [{ id: instanceA, tenant_id: tenantA, service_secret_reference: referenceA }];
+    },
+    withTenant: async (tenant, operation) => {
+      assert.equal(tenant, tenantA);
+      const queries = [];
+      transactions.push(queries);
+      return operation({ query: async (sql, values = []) => {
+        queries.push(sql);
+        if (sql.includes("native_membership_projections")) return { rows: [{ allowed: true, revision: 4, role: "agent" }] };
+        if (sql.includes("zammad_service_assertion_jtis")) {
+          if (consumed.has(values[2])) return { rows: [] };
+          consumed.add(values[2]);
+          return { rows: [{ jti: values[2] }] };
+        }
+        throw new Error(`Unexpected auth query: ${sql}`);
+      } });
+    },
+  };
+  const auth = new ServiceAuthService(database, { resolveSigningSecret: async () => secretA });
+  const authorization = `Bearer ${await serviceToken({ scope: "zammad:test", claims: {
+    zammad_user_id: "17", zammad_membership_revision: 4,
+    http_method: request.method, http_target: request.url, http_body_sha256: request.bodySha256,
+  } })}`;
+  await auth.verify(authorization, "zammad:test", request);
+  assert.equal(transactions.length, 1);
+  assert.equal(transactions[0].length, 2);
+  assert.match(transactions[0][0], /native_membership_projections/u);
+  assert.match(transactions[0][1], /zammad_service_assertion_jtis/u);
+  await assert.rejects(() => auth.verify(authorization, "zammad:test", request), UnauthorizedException);
 });
 
 function groupAdmissionPrerequisite(sql){

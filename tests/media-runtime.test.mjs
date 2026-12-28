@@ -497,7 +497,7 @@ test("private object storage supports provider-managed encryption without unsupp
 });
 
 test("ClamAV protocol framing is bounded and clean/infected outcomes are parsed without leaking scanner text", () => {
-  const frames = clamAvInstreamFrames(png);
+  const frames = [...clamAvInstreamFrames(png)];
   assert.equal(Buffer.from(frames[0]).toString(), "zINSTREAM\0");
   assert.equal(Buffer.from(frames[1]).readUInt32BE(), png.length);
   assert.deepEqual(frames[2], png);

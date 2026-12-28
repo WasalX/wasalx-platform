@@ -190,7 +190,7 @@ type Drawn = {
 };
 
 /** The part that lives in the page: it measures rows, keeps the reading place, and asks for other rows. */
-class RowWindow {
+export class RowWindow {
   readonly layout = new RowLayout();
   #change: (range: RowRange) => void;
   #list: HTMLElement | null = null;
@@ -201,7 +201,13 @@ class RowWindow {
   #drawn: Drawn | null = null;
   /** Rows on screen and how far below its top edge they stand; the focused one first. */
   #places: { key: string; index: number; top: number }[] = [];
-  #placedAt = 0;
+  /** The scroll position at that moment; null while the list is hidden, because a browser may reset it then. */
+  #placedAt: number | null = null;
+  /**
+   * The person scrolled up from the end, but the browser has not sent the scroll event yet, so `follow` still says to
+   * stay there. A press on "Earlier messages" that first scrolls to the button draws the list in this moment.
+   */
+  #leftEnd = false;
   /** A row that was asked for and takes the focus next. */
   #wanted: string | null = null;
 
@@ -263,6 +269,7 @@ class RowWindow {
 
   #scrolled = () => {
     if (!this.#box?.clientHeight) return;
+    this.#leftEnd = false;
     this.#remember();
     // Nothing but empty space on screen, such as after a jump: draw it in this frame.
     this.#cover(!this.#places.length);
@@ -271,7 +278,11 @@ class RowWindow {
 
   #resized(entries: readonly ResizeObserverEntry[]) {
     // A hidden list has no heights; it is measured again when it returns.
-    if (!this.#box?.clientHeight) return;
+    if (!this.#box?.clientHeight) {
+      this.#placedAt = null;
+      this.#leftEnd = false;
+      return;
+    }
     if (this.#box.clientWidth !== this.#width) {
       this.#width = this.#box.clientWidth;
       this.layout.forget();
@@ -306,11 +317,24 @@ class RowWindow {
     const { windowed, follow } = this.#drawn;
     this.#measure();
     if (windowed) {
-      if (follow?.current) this.#box.scrollTop = this.#box.scrollHeight;
+      if (follow?.current && this.#scrolledBy() < -1 && !this.#atEnd())
+        this.#leftEnd = true;
+      if (follow?.current && !this.#leftEnd)
+        this.#box.scrollTop = this.#box.scrollHeight;
       else this.#restore();
       this.#cover(false);
     }
     this.#remember();
+  }
+
+  /** How far the box scrolled since the rows were last seen. */
+  #scrolledBy() {
+    return this.#placedAt === null ? 0 : this.#box!.scrollTop - this.#placedAt;
+  }
+
+  #atEnd() {
+    const { clientHeight, scrollHeight, scrollTop } = this.#box!;
+    return scrollTop >= scrollHeight - clientHeight - 1;
   }
 
   #remember() {
@@ -343,9 +367,8 @@ class RowWindow {
     );
     if (!place) return;
     // The person may have scrolled since; that part stays. A list that became shorter also moves up, by itself.
-    const scrolled = box.scrollTop - this.#placedAt;
-    const cut =
-      scrolled < 0 && box.scrollTop >= box.scrollHeight - box.clientHeight - 1;
+    const scrolled = this.#scrolledBy();
+    const cut = scrolled < 0 && this.#atEnd();
     const wanted = place.top - (cut ? 0 : scrolled);
     const moved =
       this.#element(place.key)!.getBoundingClientRect().top -

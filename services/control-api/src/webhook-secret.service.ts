@@ -1,16 +1,38 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { createHmac } from "node:crypto";
 import { isOwnedSecretReference, type SecretOwner } from "@wasalx/core/secret-reference";
+import {
+  SecretCache,
+  type SecretCacheKey,
+  type SecretCacheLookupResult,
+  type SecretCacheOptions,
+  type SecretCacheRefreshResult,
+} from "./secret-cache.js";
 
 const MAX_SECRET_BYTES=16_384;
 const MAX_SECRET_FIELDS=16;
 const SECRET_REFERENCE=/^secret:\/\/[A-Za-z0-9][A-Za-z0-9._~:/-]*$/u;
 const SECRET_FIELDS=new Set(["apiKey","accessToken","refreshToken","token","hmacKey","value","routeToken","jwt_secret","instance_id","privateKey","secret"]);
 
+export type WebhookVerificationSecretOwner =
+  | { kind: "waha-webhook"; tenantId: string; connectionId: string }
+  | { kind: "exact"; expectedReference: string };
+
 @Injectable()
 export class WebhookSecretService implements OnModuleDestroy{
   private readonly baseUrl:URL;private readonly bearerToken:string;private readonly controller=new AbortController();
+  private verificationCache=new SecretCache<string>();
   constructor(){this.baseUrl=sidecarUrl(required("SECRET_SIDECAR_URL"));this.bearerToken=required("SECRET_SIDECAR_TOKEN")}
+  configureVerificationCache(options:SecretCacheOptions){this.verificationCache=new SecretCache<string>(options)}
+  clearVerificationCache(){this.verificationCache.clear()}
+  async resolveVerificationHmac(reference:string,owner:WebhookVerificationSecretOwner):Promise<SecretCacheLookupResult<string>>{
+    const cacheKey=verificationCacheKey(reference,owner);
+    return this.verificationCache.getOrLoadEntry(cacheKey,()=>this.resolveHmac(reference,owner));
+  }
+  async refreshVerificationHmac(reference:string,owner:WebhookVerificationSecretOwner):Promise<SecretCacheRefreshResult<string>>{
+    const cacheKey=verificationCacheKey(reference,owner);
+    return this.verificationCache.refresh(cacheKey,()=>this.resolveHmac(reference,owner));
+  }
   async resolveHmac(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);const secret=typeof value.hmacKey==="string"?value.hmacKey:typeof value.value==="string"?value.value:"";if(Buffer.byteLength(secret,"utf8")<16)throw invalidSecret();return secret}
   async resolveRoutingCredential(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);if(typeof value.hmacKey!=="string"||Buffer.byteLength(value.hmacKey,"utf8")<16)throw invalidSecret();return{hmacKey:value.hmacKey,...(typeof value.accessToken==="string"?{accessToken:value.accessToken}:{}),...(typeof value.refreshToken==="string"?{refreshToken:value.refreshToken}:{})}}
   async resolveZatcaUnit(reference:string){const {privateKey,secret,token}=await this.resolve(reference,{kind:"exact",expectedReference:reference});if(typeof privateKey!=="string"||typeof secret!=="string"||typeof token!=="string")throw invalidSecret();return{privateKey,secret,token}}
@@ -30,7 +52,7 @@ export class WebhookSecretService implements OnModuleDestroy{
     return value;
   }
   async routingRouteToken(reference:string,tenantId:string,sourceId:string){return createHmac("sha256",await this.resolveHmac(reference,{kind:"routing",tenantId})).update(`wasalx:routing-webhook:v1:${tenantId}:${sourceId}`).digest("base64url")}
-  onModuleDestroy(){this.controller.abort()}
+  onModuleDestroy(){this.verificationCache.clear();this.controller.abort()}
 }
 
 export class WebhookSecretResolutionError extends Error{constructor(message:string,readonly retryable:boolean){super(message);this.name="WebhookSecretResolutionError"}}
@@ -46,6 +68,14 @@ export function isWebhookSecretReference(reference:unknown):reference is string 
   return typeof reference==="string"&&Buffer.byteLength(reference,"utf8")<=512&&SECRET_REFERENCE.test(reference);
 }
 function validateReference(reference:string){if(!isWebhookSecretReference(reference))throw invalidSecret()}
+function verificationCacheKey(reference:string,owner:WebhookVerificationSecretOwner):SecretCacheKey{
+  validateReference(reference);
+  if(!owner||(owner.kind!=="waha-webhook"&&owner.kind!=="exact"))throw invalidSecret();
+  if(!isOwnedSecretReference(reference,owner))throw invalidSecret();
+  return owner.kind==="waha-webhook"
+    ?{ownerKind:owner.kind,tenantId:owner.tenantId,scopeId:owner.connectionId,reference}
+    :{ownerKind:owner.kind,tenantId:"",reference};
+}
 function retryableStatus(status:number){return status===408||status===425||status===429||status>=500}
 function unavailableSecret(){return new WebhookSecretResolutionError("Webhook HMAC secret is temporarily unavailable",true)}
 function invalidSecret(){return new WebhookSecretResolutionError("Webhook HMAC secret is invalid",false)}
