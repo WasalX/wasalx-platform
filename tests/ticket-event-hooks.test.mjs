@@ -257,7 +257,7 @@ test('expanded closure reactions reuse <=11 existing batch parts, without traili
 
 
 test('one close updates each reference once and keeps one closure text across existing batches',async()=>{
- const targets=Array.from({length:13},(_,index)=>'reference-'+index),rows=[];
+ const targets=Array.from({length:13},(_,index)=>'reference-'+index),rows=[],links=[];
  const definition={...flow('ticket_closed'),start:'react',nodes:[
   {id:'react',type:'reaction',emoji:'✅',quote:'REFERENCE_MESSAGES',next:'send'},
   {id:'send',type:'send_text',text:'Closed {{case.number}}',quote:'ORIGINAL',missingVariable:'ERROR',next:'done'},
@@ -268,8 +268,13 @@ test('one close updates each reference once and keeps one closure text across ex
   if(sql.startsWith('SELECT id FROM ticket_event_executions'))return{rows:[{id:'close'}],rowCount:1};
   if(sql.includes('SELECT source_sha256 FROM ticket_event_executions')){assert.match(sql,/created_at<=\(SELECT cutoff\.created_at/);assert.ok(sql.includes('cutoff.id=$3'));return{rows:targets.map(id=>({source_sha256:ticketEventSourceHash('INBOUND','connection',id)})),rowCount:targets.length};}
   if(sql.includes('FROM case_correlations correlation'))return{rows:targets.map(id=>({external_message_id:id,eligible:true})),rowCount:targets.length};
-  if(sql.trimStart().startsWith('INSERT INTO delivery_outbox')){rows.push(args);return{rows:[{id:'effect-'+rows.length}],rowCount:1};}
-  if(sql.startsWith('INSERT INTO delivery_ticket_links'))return{rows:[],rowCount:1};
+  if(sql.trimStart().startsWith('INSERT INTO delivery_outbox')){
+   const [,,,,,bodies,types,replies,keys,batchIds,sequences]=args,first=rows.length;
+   rows.push(...keys.map((key,index)=>({id:'effect-'+(first+index),body:bodies[index],type:types[index],reply:replies[index],key,batchId:batchIds[index],sequence:sequences[index]})));
+   // RETURNING may answer in any order; links must not depend on it.
+   return{rows:rows.slice(first).map(row=>({id:row.id,idempotency_key:row.key})).reverse(),rowCount:keys.length};
+  }
+  if(sql.startsWith('INSERT INTO delivery_ticket_links')){links.push(...args[1].map(id=>[args[0],id,args[2]]));return{rows:[],rowCount:args[1].length};}
   if(sql.startsWith('UPDATE ticket_event_executions SET state='))return{rows:[],rowCount:1};
   throw new Error('Unexpected reference-close query');
  }};
@@ -277,14 +282,34 @@ test('one close updates each reference once and keeps one closure text across ex
  const input={receipt,connectionId:'connection',groupBindingId:'binding',ticketId:'42',provider:'WAHA',reactions:true,
   variables:{'event.kind':'ticket_closed','provider.kind':'WAHA','case.number':'42'},quotes:{original:{messageId:targets[0],authorized:true}}};
  assert.equal((await enqueueTicketEventFeedback(client,input)).queued,14);
- assert.equal(rows.filter(row=>row[5]==='text/plain').length,1);
- assert.deepEqual(rows.filter(row=>row[5]==='application/vnd.wasalx.whatsapp-reaction').map(row=>row[6]),targets);
- assert.equal(new Set(rows.map(row=>row[7])).size,14);
- const batches=Map.groupBy(rows,row=>row[8]);
+ assert.equal(rows.filter(row=>row.type==='text/plain').length,1);
+ assert.deepEqual(rows.filter(row=>row.type==='application/vnd.wasalx.whatsapp-reaction').map(row=>row.reply),targets);
+ assert.equal(new Set(rows.map(row=>row.key)).size,14);
+ const batches=Map.groupBy(rows,row=>row.batchId);
  assert.deepEqual([...batches.values()].map(batch=>batch.length),[11,3]);
  assert.deepEqual([...batches.keys()],[...batches.keys()].sort());
- for(const batch of batches.values())assert.deepEqual(batch.map(row=>row[9]),batch.map((_,index)=>index));
+ for(const batch of batches.values())assert.deepEqual(batch.map(row=>row.sequence),batch.map((_,index)=>index));
+ assert.deepEqual(links,rows.map(row=>[tenantId,row.id,'42']),'each delivery is linked to the ticket once');
  const queriesBeforeReplay=rows.length;
  assert.deepEqual(await enqueueTicketEventFeedback(client,input),{handled:true,queued:0,replay:true});
  assert.equal(rows.length,queriesBeforeReplay);
+});
+
+test('a close with 1,001 deliveries inserts capped groups and fails when any group returns fewer rows',async()=>{
+ const effects=Array.from({length:1001},(_,index)=>({nodeId:'node-'+index,type:'send_text',text:'Closed'}));
+ const definition={...flow('ticket_closed')};
+ const enqueue=async missing=>{
+  const groups=[],receipt={id:'close',tenantId,correlationId:'correlation',event:'ticket_closed',mode:'CUSTOM',flowVersionId:'version',state:'PENDING'};
+  const client={query:async(sql,args)=>{
+   if(sql.startsWith('SELECT definition FROM bot_flow_versions'))return{rows:[{definition}],rowCount:1};
+   if(sql.trimStart().startsWith('INSERT INTO delivery_outbox')){groups.push(args[8].length);return{rows:args[8].filter(key=>key!==missing).map(key=>({id:'id-'+key,idempotency_key:key}))};}
+   if(sql.startsWith('INSERT INTO delivery_ticket_links')){assert.equal(args[1].length,groups.at(-1));return{rows:[]};}
+   if(sql.startsWith('UPDATE ticket_event_executions SET state='))return{rows:[],rowCount:1};
+   throw new Error('Unexpected close query');
+  }};
+  const result=await enqueueTicketEventFeedback(client,{receipt,connectionId:'connection',groupBindingId:'binding',ticketId:'42',provider:'WAHA',reactions:true,variables:{},quotes:{},preparedPlan:{effects}});
+  return{groups,result};
+ };
+ assert.deepEqual(await enqueue(),{groups:[250,250,250,250,1],result:{handled:true,queued:1001,replay:false}});
+ for(const index of [0,600,1000])await assert.rejects(()=>enqueue('ticket-event:close:node-'+index),/exists without its completed execution/);
 });
