@@ -80,22 +80,22 @@ async function expectSelectTextFits(record: Locator, tab: string) {
   await record.page().evaluate(() => document.fonts.ready);
   const measured = await selects.evaluateAll((elements) =>
     elements.map((element) => {
-      const select = element as HTMLSelectElement;
-      const style = getComputedStyle(select);
+      const { selectedOptions } = element as unknown as HTMLSelectElement;
+      const style = getComputedStyle(element);
       const line = document.createElement("span");
-      line.textContent = select.selectedOptions[0]?.text ?? "";
+      line.textContent = selectedOptions[0]?.text ?? "";
       line.style.cssText = "position:fixed;visibility:hidden;white-space:pre";
       line.style.font = style.font;
       // A select always draws its text at the font's own line height.
       line.style.lineHeight = "normal";
-      select.parentElement!.append(line);
+      element.parentElement!.appendChild(line);
       const text = line.getBoundingClientRect().height;
       line.remove();
       return {
-        id: select.id,
+        id: element.id,
         text,
         room:
-          select.clientHeight -
+          element.clientHeight -
           parseFloat(style.paddingBlockStart) -
           parseFloat(style.paddingBlockEnd),
       };
