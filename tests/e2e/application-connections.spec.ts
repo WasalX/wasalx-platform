@@ -6,6 +6,7 @@ import {
   registerConnectionTabletJourneys,
 } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { registerConnectionDetailStateJourneys } from "./connection-detail-states.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
 import { registerConnectNumberStepTwoJourneys } from "./connect-number-step-2.fixture";
@@ -566,6 +567,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 
 registerConnectionRecoveryJourneys("en", role, open, expectPathFailure);
 registerConnectionAccessJourneys("en", role, expectPathFailure);
+registerConnectionDetailStateJourneys("en", role, open);
 registerConnectionTabletJourneys("en", role, open);
 registerConnectionFieldErrorJourneys("en", role, open, expectPathFailure);
 registerConnectionNotFoundJourneys("en", role, expectPathFailure);
