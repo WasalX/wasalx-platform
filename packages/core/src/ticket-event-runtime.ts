@@ -136,6 +136,9 @@ export function ticketEventFeedbackBatches(effects:readonly TicketEventEffect[])
   return batches;
 }
 
+// One close can react to 1,000 messages. Groups keep each statement far below the services' 15 s timeout.
+const feedbackInsertRows=250;
+
 export async function enqueueTicketEventFeedback(client:TicketEventTransaction,input:{
   receipt:TicketEventReceipt;connectionId:string;groupBindingId:string;ticketId:string;
   provider:"WAHA"|"META";reactions:boolean;variables:Record<string,string|boolean|number|undefined>;quotes:TicketQuoteContext;
@@ -167,29 +170,43 @@ export async function enqueueTicketEventFeedback(client:TicketEventTransaction,i
   // All parts have one transaction timestamp; sorted UUIDs retain chunk order in
   // the existing destination-order tie breaker. Multi-chunk batches never end1.
   const batchIds=batches.map(batch=>batch.length>1?randomUUID():null).filter(id=>id!==null).sort();
-  for(const batch of batches){
-  const batchId=batch.length>1?batchIds.shift()!:null;
-  for(const [index,effect] of batch.entries()){
-    if(effect.type!=="send_text"&&effect.type!=="reaction")throw new Error("Unsupported feedback effect");
-    const contentType=effect.type==="reaction"?"application/vnd.wasalx.whatsapp-reaction":"text/plain";
-    const body=effect.type==="reaction"?effect.emoji:effect.text;
-    const inserted=(await client.query<{id:string}>(
+  const parts=batches.flatMap(batch=>{
+    const batchId=batch.length>1?batchIds.shift()!:null;
+    return batch.map((effect,index)=>{
+      if(effect.type!=="send_text"&&effect.type!=="reaction")throw new Error("Unsupported feedback effect");
+      return{batchId,index,count:batch.length,replyTo:effect.replyToMessageId??null,
+        contentType:effect.type==="reaction"?"application/vnd.wasalx.whatsapp-reaction":"text/plain",
+        body:effect.type==="reaction"?effect.emoji:effect.text,
+        key:"ticket-event:"+receipt.id+":"+effect.nodeId+(effect.type==="reaction"&&effect.referenceMessages
+          ?":"+createHash("sha256").update(effect.replyToMessageId!).digest("hex"):"")};
+    });
+  });
+  for(let offset=0;offset<parts.length;offset+=feedbackInsertRows){
+    const group=parts.slice(offset,offset+feedbackInsertRows);
+    const inserted=(await client.query<{id:string;idempotency_key:string}>(
       `INSERT INTO delivery_outbox (
            tenant_id,connection_id,group_binding_id,zammad_ticket_id,zammad_article_id,
            message_body,content_type,reply_to_message_id,idempotency_key,state,available_at,safe_error,
            delivery_origin,agent_identity_placement_snapshot,batch_id,batch_sequence,batch_part_count,ticket_event_execution_id)
-         VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,'QUEUED',
-           CASE WHEN $10=0 THEN now() ELSE 'infinity'::timestamptz END,
-           CASE WHEN $10=0 THEN NULL ELSE 'Waiting for an earlier message part to complete.' END,
-           'TICKET','OFF',$9,$10,$11,$12)
-         ON CONFLICT (tenant_id,idempotency_key) DO NOTHING RETURNING id`,
-      [receipt.tenantId,input.connectionId,input.groupBindingId,input.ticketId,body,contentType,effect.replyToMessageId??null,
-       "ticket-event:"+receipt.id+":"+effect.nodeId+(effect.type==="reaction"&&effect.referenceMessages
-         ?":"+createHash("sha256").update(effect.replyToMessageId!).digest("hex"):""),batchId,index,batch.length,receipt.id],
-    )).rows[0];
-    if(!inserted)throw new Error("Ticket event effect exists without its completed execution");
-    await client.query("INSERT INTO delivery_ticket_links (tenant_id,delivery_id,zammad_ticket_id) VALUES ($1,$2,$3)",[receipt.tenantId,inserted.id,input.ticketId]);
-  }
+         SELECT $1::uuid,$2::uuid,$3::uuid,$4::text,NULL,part.body,part.content_type,part.reply_to,part.idempotency_key,'QUEUED',
+           CASE WHEN part.sequence=0 THEN now() ELSE 'infinity'::timestamptz END,
+           CASE WHEN part.sequence=0 THEN NULL ELSE 'Waiting for an earlier message part to complete.' END,
+           'TICKET','OFF',part.batch_id,part.sequence,part.part_count,$5::uuid
+         FROM unnest($6::text[],$7::text[],$8::text[],$9::text[],$10::uuid[],$11::integer[],$12::integer[]) WITH ORDINALITY
+           AS part(body,content_type,reply_to,idempotency_key,batch_id,sequence,part_count,position)
+         ORDER BY part.position
+         ON CONFLICT (tenant_id,idempotency_key) DO NOTHING RETURNING id,idempotency_key`,
+      [receipt.tenantId,input.connectionId,input.groupBindingId,input.ticketId,receipt.id,
+       group.map(part=>part.body),group.map(part=>part.contentType),group.map(part=>part.replyTo),group.map(part=>part.key),
+       group.map(part=>part.batchId),group.map(part=>part.index),group.map(part=>part.count)],
+    )).rows;
+    // RETURNING has no guaranteed order. A skipped or repeated key leaves fewer ids than parts.
+    const ids=new Map(inserted.map(row=>[row.idempotency_key,row.id]));
+    const deliveryIds=group.flatMap(part=>ids.get(part.key)??[]);
+    if(inserted.length!==group.length||deliveryIds.length!==group.length)throw new Error("Ticket event effect exists without its completed execution");
+    // A separate statement, so the redaction fence on links can read the new deliveries.
+    await client.query("INSERT INTO delivery_ticket_links (tenant_id,delivery_id,zammad_ticket_id) SELECT $1::uuid,delivery_id,$3::text FROM unnest($2::uuid[]) AS delivery(delivery_id)",
+      [receipt.tenantId,deliveryIds,input.ticketId]);
   }
   await completeTicketEventExecution(client,receipt,effects.length?"APPLIED":"SKIPPED");
   return{handled:true,queued:effects.length,replay:false};

@@ -8,6 +8,7 @@ import {
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerConnectionDetailStateJourneys } from "./connection-detail-states.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
+import { registerConnectionFormJourneys } from "./connection-forms.fixture";
 import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
 import { registerConnectNumberStepTwoJourneys } from "./connect-number-step-2.fixture";
 import {
@@ -570,5 +571,6 @@ registerConnectionAccessJourneys("en", role, expectPathFailure);
 registerConnectionDetailStateJourneys("en", role, open);
 registerConnectionTabletJourneys("en", role, open);
 registerConnectionFieldErrorJourneys("en", role, open, expectPathFailure);
+registerConnectionFormJourneys("en", role);
 registerConnectionNotFoundJourneys("en", role, expectPathFailure);
 registerConnectNumberStepTwoJourneys("en", role, open, expectPathFailure);

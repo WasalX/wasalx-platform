@@ -21,13 +21,15 @@ export const postgresScenarioGroups = [
     "metaCostStatements", "metaSignup", "metaDeletion", "accessRequests", "metaCostAgedExpiry", "metaCostMoney",
     "metaTransitionSuccessors", "metaCostSelectorSemantics", "metaCostPrivacyFences",
     "currentOperatorLocks", "billing", "billingZatca", "nativeMembership", "wahaWorkerModeIdempotency",
-    "workspaceClosure", "platformSettings", "productReleases",
+    "workspaceClosure", "platformSettings", "productReleases", "groupChatReads",
   ],
   [ // 88.2 s
     "metaCostFactAndBatchBounds", "metaNumberRelease", "metaCostSnapshotBound",
     "metaTransitionObserverRenewal", "metaCostLookupPrivacy", "metaCostCausalOrders",
+    "ticketEventFeedbackInserts",
     "operatorUuidReplay", "metaTransitionExecution", "metaCostActivationInterleaving", "metaLifecycle/consumers",
     "metaLifecycle/ingress", "deliveryClaimScale", "groupMemberRoutingBulk", "inboundClaimOrder",
+    "dueWorkDiscovery",
   ],
 ];
 
