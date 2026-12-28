@@ -3,8 +3,8 @@ import { createReplaceableRequestController } from "../lib/meta-capability-reque
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { MetaGroupsCapability } from "../lib/control-plane-data";
-import { ModalDialog, usePreserveSectionFocus } from "./ModalDialog";
-import { guardBusyButton } from "./design-system/primitives";
+import { focusResult, ModalDialog, usePreserveSectionFocus } from "./ModalDialog";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 import { RecordHead, RecordPage, RecordSheet } from "./RecordPage";
 import { useI18n } from "./I18nProvider";
 import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
@@ -1340,9 +1340,7 @@ export function ConnectionDetail({
                 ) : (
                   <button
                     type="button"
-                    aria-busy={checkingState || undefined}
-                    aria-disabled={checkingState || undefined}
-                    onClickCapture={guardBusyButton}
+                    {...busyButton(checkingState)}
                     onClick={() => void checkState()}
                   >{t("tenant.connection.retryRefresh")}</button>
                 )}
@@ -1575,9 +1573,7 @@ export function ConnectionDetail({
                           ref={pairingSubmitButton}
                           type="submit"
                           className="button"
-                          aria-busy={authorizationPending || undefined}
-                          aria-disabled={authorizationPending || undefined}
-                          onClickCapture={guardBusyButton}
+                          {...busyButton(authorizationPending)}
                         >
                           {t("tenant.connection.authorization.pairing.request")}
                         </button>
@@ -1714,9 +1710,7 @@ export function ConnectionDetail({
                         <button
                           type="button"
                           className="button"
-                          aria-busy={authorizationPending || undefined}
-                          aria-disabled={authorizationPending || undefined}
-                          onClickCapture={guardBusyButton}
+                          {...busyButton(authorizationPending)}
                           onClick={submitManualPasskeyAssertion}
                         >
                           {t("tenant.connection.authorization.passkey.submitAssertion")}
@@ -2247,14 +2241,7 @@ function WahaGroupInitiationPolicy({
   useLayoutEffect(() => {
     if (!pending && !dirty && focusAfterSave.current) {
       focusAfterSave.current = false;
-      const active = document.activeElement;
-      if (
-        !active ||
-        active === document.body ||
-        active === document.documentElement
-      ) {
-        toggleRef.current?.focus({ preventScroll: true });
-      }
+      focusResult(toggleRef.current);
     }
   }, [pending, dirty]);
   const restoreToggleFocus = () =>
@@ -2463,9 +2450,7 @@ function WahaGroupInitiationPolicy({
                   ref={saveButtonRef}
                   className="button primary"
                   type="submit"
-                  aria-busy={pending || undefined}
-                  aria-disabled={pending || undefined}
-                  onClickCapture={guardBusyButton}
+                  {...busyButton(pending)}
                 >
                   {t(
                     pending
@@ -2633,9 +2618,7 @@ function MetaCredentialRotation({
               ref={submitButton}
               className="button primary"
               type="submit"
-              aria-busy={pending || undefined}
-              aria-disabled={pending || undefined}
-              onClickCapture={guardBusyButton}
+              {...busyButton(pending)}
             >
               {t(pending
                 ? "tenant.connection.metaCredential.replacing"

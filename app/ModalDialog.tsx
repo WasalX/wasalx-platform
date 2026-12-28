@@ -379,6 +379,17 @@ export function InlineConfirmation({
 }
 
 /**
+ * Call in a layout effect when an action's result shows. If the control that ran it
+ * is gone or became unavailable, focus moves to the result; focus elsewhere stays.
+ */
+export function focusResult(result: HTMLElement | null) {
+  const active = document.activeElement;
+  if (active && active !== document.body && !active.matches(":disabled"))
+    return;
+  result?.focus();
+}
+
+/**
  * Nested panels inside a record or dialog commit independently. When a result
  * removes or disables the focused button/status without changing the enclosing
  * frame, move focus to the section's result or heading instead of letting it

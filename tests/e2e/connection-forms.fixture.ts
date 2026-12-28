@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
@@ -6,6 +6,7 @@ import { createTranslator } from "../../lib/i18n/translate.ts";
 import { expectAxeClean } from "../helpers/axe";
 import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expectFieldError } from "./field-errors";
+import { expectFocusOn, runHeldAction } from "./held-action";
 import { waitForTenantView } from "./tenant-view-ready";
 
 // Issues #1516 and #1529 on app/ConnectionDetail.tsx:
@@ -50,67 +51,6 @@ const basePolicy = {
   minimum_spacing_seconds: 5,
   version: 4,
 };
-
-async function expectFocusOn(page: Page, target: Locator) {
-  await expect(target).toBeFocused();
-  await expect(target).toBeVisible();
-  expect(
-    await page.evaluate(
-      () =>
-        document.activeElement !== null &&
-        document.activeElement !== document.body &&
-        document.activeElement !== document.documentElement,
-    ),
-  ).toBe(true);
-}
-
-async function runHeldConnectionAction(
-  page: Page,
-  button: Locator,
-  {
-    path,
-    method = "POST",
-    from = button,
-    respond,
-    settled,
-  }: {
-    path: string;
-    method?: string;
-    from?: Locator;
-    respond: (route: Route) => Promise<void>;
-    settled: () => Promise<void>;
-  },
-) {
-  let requests = 0;
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const matches = (url: URL) => url.pathname === path;
-  const hold = async (route: Route) => {
-    if (route.request().method() !== method) return route.fallback();
-    requests += 1;
-    await held;
-    return respond(route);
-  };
-  await page.route(matches, hold);
-  try {
-    await pressWhenReady(from, "Enter");
-    await expect.poll(() => requests).toBe(1);
-    await expectFocusOn(page, button);
-    await expect(button).toHaveAttribute("aria-busy", "true");
-    await expect(button).toHaveAttribute("aria-disabled", "true");
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Space");
-    await button.dispatchEvent("click");
-    await expectFocusOn(page, button);
-  } finally {
-    release();
-  }
-  await settled();
-  expect(requests).toBe(1);
-  await page.unroute(matches, hold);
-}
 
 export function registerConnectionFormJourneys(
   locale: Locale,
@@ -267,7 +207,7 @@ export function registerConnectionFormJourneys(
       await phone.fill(" +12025550131 ");
       await expect(dialog.locator("#connection-pairing-phone-error")).toHaveCount(0);
       await expect(phone).not.toHaveAttribute("aria-invalid", "true");
-      await runHeldConnectionAction(page, getCode, {
+      await runHeldAction(page, getCode, {
         path: `${connectionPath}/auth/pairing-code`,
         from: phone,
         respond: async (route) => {
@@ -350,7 +290,7 @@ export function registerConnectionFormJourneys(
         dialog.locator("#connection-passkey-assertion-error"),
       ).toHaveCount(0);
       await expect(assertion).not.toHaveAttribute("aria-invalid", "true");
-      await runHeldConnectionAction(page, submitAssertion, {
+      await runHeldAction(page, submitAssertion, {
         path: `${connectionPath}/auth/passkey`,
         respond: async (route) => {
           passkeyPayloads.push({
@@ -426,7 +366,7 @@ export function registerConnectionFormJourneys(
       await phrase.fill(t("tenant.connection.disconnect.phrase"));
       await expect(confirm).toBeEnabled();
       await expect(confirm).not.toHaveAttribute("aria-describedby");
-      await runHeldConnectionAction(page, confirm, {
+      await runHeldAction(page, confirm, {
         path: `${connectionPath}/disconnect`,
         respond: async (route) => {
           disconnectPayloads.push({
@@ -610,7 +550,7 @@ export function registerConnectionFormJourneys(
         "waha-send-policy-reason-help",
       );
 
-      await runHeldConnectionAction(page, save, {
+      await runHeldAction(page, save, {
         path: "/api/waha-outbound-safety",
         method: "PATCH",
         from: reason,
