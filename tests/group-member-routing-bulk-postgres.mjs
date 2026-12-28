@@ -38,7 +38,9 @@ export async function verifyGroupMemberRoutingBulk(
   const connB = randomUUID();
   const previousAllowlist = process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
   process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = "*";
+  let result = null;
   let primaryError = null;
+  let cleanupError = null;
 
   try {
     await admin.query(
@@ -682,6 +684,7 @@ export async function verifyGroupMemberRoutingBulk(
         { id: lockExt2, name: "Updated 2", participants: 12 },
         { id: lockExt3, name: "Updated 3", participants: 13 },
       ]);
+      syncPromise.catch(() => undefined);
       await pollFor(
         async () =>
           (
@@ -734,7 +737,7 @@ export async function verifyGroupMemberRoutingBulk(
       },
     ]);
 
-    return {
+    result = {
       duplicate_batch_sync: "passed",
       overlapping_tenant_sync: "passed",
       rule_pin_and_binding_batching: "passed",
@@ -744,80 +747,88 @@ export async function verifyGroupMemberRoutingBulk(
     };
   } catch (error) {
     primaryError = error;
-    throw error;
+  }
+
+  if (previousAllowlist === undefined)
+    delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+  else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previousAllowlist;
+
+  try {
+    await admin.query("BEGIN");
+    await admin.query("SET LOCAL session_replication_role = 'replica'");
+    await admin.query(
+      "DELETE FROM audit_events WHERE tenant_id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    await admin.query(
+      "DELETE FROM group_binding_versions WHERE tenant_id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    await admin.query(
+      "DELETE FROM automation_action_revision_pins WHERE tenant_id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    await admin.query(
+      "DELETE FROM bot_action_revisions WHERE tenant_id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    await admin.query(
+      "DELETE FROM bot_action_definitions WHERE tenant_id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    await admin.query(
+      "DELETE FROM bot_flow_versions WHERE tenant_id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    await admin.query(
+      "DELETE FROM rule_sets WHERE tenant_id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    await admin.query("SET LOCAL session_replication_role = 'origin'");
+    const deletedTenants = await admin.query(
+      "DELETE FROM tenants WHERE id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    const deletedUsers = await admin.query(
+      "DELETE FROM users WHERE id = ANY($1::uuid[])",
+      [[ownerA, ownerB]],
+    );
+    await admin.query("COMMIT");
+    assert.equal(
+      deletedTenants.rowCount,
+      2,
+      "cleanup must delete both test tenants",
+    );
+    assert.equal(
+      deletedUsers.rowCount,
+      2,
+      "cleanup must delete both test users",
+    );
+    const leftoverGroups = Number(
+      (
+        await admin.query(
+          "SELECT count(*) FROM whatsapp_groups WHERE tenant_id = ANY($1::uuid[])",
+          [[tenantA, tenantB]],
+        )
+      ).rows[0].count,
+    );
+    assert.equal(leftoverGroups, 0, "cleanup must leave zero test groups");
+  } catch (error) {
+    await admin.query("ROLLBACK").catch(() => undefined);
+    cleanupError = error;
   } finally {
-    if (previousAllowlist === undefined)
-      delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
-    else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previousAllowlist;
-    try {
-      await admin.query("BEGIN");
-      await admin.query("SET LOCAL session_replication_role = 'replica'");
-      await admin.query(
-        "DELETE FROM audit_events WHERE tenant_id = ANY($1::uuid[])",
-        [[tenantA, tenantB]],
-      );
-      await admin.query(
-        "DELETE FROM group_binding_versions WHERE tenant_id = ANY($1::uuid[])",
-        [[tenantA, tenantB]],
-      );
-      await admin.query(
-        "DELETE FROM automation_action_revision_pins WHERE tenant_id = ANY($1::uuid[])",
-        [[tenantA, tenantB]],
-      );
-      await admin.query(
-        "DELETE FROM bot_action_revisions WHERE tenant_id = ANY($1::uuid[])",
-        [[tenantA, tenantB]],
-      );
-      await admin.query(
-        "DELETE FROM bot_action_definitions WHERE tenant_id = ANY($1::uuid[])",
-        [[tenantA, tenantB]],
-      );
-      await admin.query(
-        "DELETE FROM bot_flow_versions WHERE tenant_id = ANY($1::uuid[])",
-        [[tenantA, tenantB]],
-      );
-      await admin.query(
-        "DELETE FROM rule_sets WHERE tenant_id = ANY($1::uuid[])",
-        [[tenantA, tenantB]],
-      );
-      await admin.query("SET LOCAL session_replication_role = 'origin'");
-      const deletedTenants = await admin.query(
-        "DELETE FROM tenants WHERE id = ANY($1::uuid[])",
-        [[tenantA, tenantB]],
-      );
-      const deletedUsers = await admin.query(
-        "DELETE FROM users WHERE id = ANY($1::uuid[])",
-        [[ownerA, ownerB]],
-      );
-      await admin.query("COMMIT");
-      assert.equal(
-        deletedTenants.rowCount,
-        2,
-        "cleanup must delete both test tenants",
-      );
-      assert.equal(
-        deletedUsers.rowCount,
-        2,
-        "cleanup must delete both test users",
-      );
-      const leftoverGroups = Number(
-        (
-          await admin.query(
-            "SELECT count(*) FROM whatsapp_groups WHERE tenant_id = ANY($1::uuid[])",
-            [[tenantA, tenantB]],
-          )
-        ).rows[0].count,
-      );
-      assert.equal(leftoverGroups, 0, "cleanup must leave zero test groups");
-    } catch (cleanupError) {
-      await admin.query("ROLLBACK").catch(() => undefined);
-      if (!primaryError) throw cleanupError;
+    await Promise.all([admin.end(), app.end(), worker.end()]);
+  }
+
+  if (primaryError) {
+    if (cleanupError) {
       console.error(
         "groupMemberRoutingBulk cleanup failed after primary error",
         cleanupError,
       );
-    } finally {
-      await Promise.all([admin.end(), app.end(), worker.end()]);
     }
+    throw primaryError;
   }
+  if (cleanupError) throw cleanupError;
+  return result;
 }
