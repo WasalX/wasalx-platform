@@ -36,17 +36,23 @@ BEGIN
       SELECT tenant.id AS tenant_id,due.available_at
         FROM queued_tenants JOIN tenants tenant ON tenant.id=queued_tenants.id
         CROSS JOIN LATERAL (
-          SELECT delivery.available_at FROM delivery_outbox delivery
-           WHERE delivery.tenant_id=queued_tenants.id AND delivery.state IN ('QUEUED','FAILED_RETRYABLE') AND delivery.available_at<=now()
-             -- The workspace's usable connections are read once, not once per message.
-             AND delivery.connection_id=ANY(ARRAY(
+          SELECT waiting.available_at FROM (
+            -- OFFSET 0 keeps the checks below out of the index choice, so this reads oldest first and
+            -- stops at the first usable message. The outer query keeps this order; repeating ORDER BY
+            -- there would hide LIMIT 1 from this read, which could then sort the whole queue.
+            SELECT delivery.tenant_id,delivery.connection_id,delivery.group_binding_id,delivery.bot_conversation_id,delivery.group_workspace_group_id,delivery.available_at
+              FROM delivery_outbox delivery
+             WHERE delivery.tenant_id=queued_tenants.id AND delivery.state IN ('QUEUED','FAILED_RETRYABLE') AND delivery.available_at<=now()
+             ORDER BY delivery.available_at OFFSET 0) waiting
+           -- The workspace's usable connections are read once, not once per message.
+           WHERE waiting.connection_id=ANY(ARRAY(
                SELECT connection.id FROM connections connection
                 WHERE connection.tenant_id=queued_tenants.id AND connection.state='WORKING'
                   AND EXISTS (SELECT 1 FROM provider_sessions session WHERE session.tenant_id=connection.tenant_id AND session.connection_id=connection.id AND session.ownership_state='ACTIVE' AND session.state='WORKING')))
-             AND (EXISTS (SELECT 1 FROM group_bindings binding WHERE binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id AND binding.state='ACTIVE')
-               OR EXISTS (SELECT 1 FROM bot_conversations conversation WHERE conversation.tenant_id=delivery.tenant_id AND conversation.id=delivery.bot_conversation_id)
-               OR EXISTS (SELECT 1 FROM group_workspace_settings workspace WHERE workspace.tenant_id=delivery.tenant_id AND workspace.whatsapp_group_id=delivery.group_workspace_group_id AND workspace.capture_enabled))
-           ORDER BY delivery.available_at LIMIT 1) due
+             AND (EXISTS (SELECT 1 FROM group_bindings binding WHERE binding.tenant_id=waiting.tenant_id AND binding.id=waiting.group_binding_id AND binding.state='ACTIVE')
+               OR EXISTS (SELECT 1 FROM bot_conversations conversation WHERE conversation.tenant_id=waiting.tenant_id AND conversation.id=waiting.bot_conversation_id)
+               OR EXISTS (SELECT 1 FROM group_workspace_settings workspace WHERE workspace.tenant_id=waiting.tenant_id AND workspace.whatsapp_group_id=waiting.group_workspace_group_id AND workspace.capture_enabled))
+           LIMIT 1) due
        WHERE tenant.state IN ('PROVISIONING','ACTIVE')
          AND EXISTS (SELECT 1 FROM zammad_instances zammad WHERE zammad.tenant_id=queued_tenants.id AND zammad.state='WORKING')
          AND EXISTS (SELECT 1 FROM retention_policies policy WHERE policy.tenant_id=queued_tenants.id)
