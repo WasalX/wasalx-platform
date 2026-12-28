@@ -361,7 +361,7 @@ function NumberRelease({
         {!released ? (
           <button
             type="button"
-            className="button primary"
+            className="button secondary"
             disabled={!canRelease}
             onClick={() => setConfirming(true)}
           >

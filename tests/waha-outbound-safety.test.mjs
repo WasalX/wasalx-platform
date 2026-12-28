@@ -151,7 +151,7 @@ test("tenant operators can change only the existing audited group-initiation pol
   assert.match(screen,/function WahaGroupInitiationPolicy/);
   assert.match(screen,/canReadSettings={!isPrivateDemo && canReadSettings}/);
   assert.match(screen,/canWriteSettings={canWriteSettings}/);
-  assert.match(screen,/detail\.provider === "WAHA" && canReadSettings/);
+  assert.match(screen,/detail\.provider === "WAHA" && !revoked && canReadSettings/);
   assert.match(screen,/canWrite={canWriteSettings}/);
   assert.match(screen,/headers:\{\.\.\.mutationHeaders,"idempotency-key":saveAttempt\.current\.key\}/);
   assert.match(screen,/saveAttempt\.current\?\.fingerprint!==fingerprint/);
