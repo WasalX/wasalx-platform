@@ -44,7 +44,7 @@ updates:
         versions: [">10.6.2"]
       # The browser image and accessibility checks use these exact tool pins.
       - dependency-name: "@playwright/test"
-        versions: [">1.62.1"]
+        versions: [">1.65.2"]
       - dependency-name: "@axe-core/playwright"
         versions: [">4.12.1"]
       # React Flow 13 changes node change sets, color mode and CSS layers; upgrade with a browser check.

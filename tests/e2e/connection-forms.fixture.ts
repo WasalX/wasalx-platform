@@ -311,6 +311,20 @@ export function registerConnectionFormJourneys(locale: Locale, role: string) {
             { exact: true },
           ),
         ).toBeVisible();
+        await expect(
+          dialog.getByRole("heading", {
+            name: t("tenant.connection.authorization.title"),
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(
+          dialog.getByText(
+            t("tenant.connection.authorization.unavailableForState", {
+              state: t("tenant.connection.lifecycle.state.working"),
+            }),
+            { exact: true },
+          ),
+        ).toHaveCount(0);
         expect(
           await page.evaluate(
             () =>

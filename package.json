@@ -77,7 +77,7 @@
     "@dprint/formatter": "0.6.0",
     "@eslint/js": "9.39.5",
     "@next/eslint-plugin-next": "16.5.3",
-    "@playwright/test": "1.62.1",
+    "@playwright/test": "1.65.2",
     "@storybook/addon-a11y": "10.6.2",
     "@storybook/addon-docs": "10.6.2",
     "@storybook/react-vite": "10.6.2",

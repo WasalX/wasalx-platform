@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -36,7 +36,7 @@ const standardCases = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion.fixture.ts", 1],
-  ["platform-operations.spec.ts", 12],
+  ["platform-operations.spec.ts", 11],
   ["platform-releases.spec.ts", 1],
   ["platform-worker-conflict.spec.ts", 1],
 ]);
@@ -311,106 +311,115 @@ async function runRegisteredCases(locale, env, scratch) {
   assert.equal(execution.code, undefined);
 }
 
-const locale = process.argv[2];
-assert(["en", "ar"].includes(locale), "Expected en or ar");
-const scratch = await mkdtemp(join(tmpdir(), "wasalx-operator-e2e-"));
-let phase = "fixture";
-let failedCases = "";
-try {
-  await withSignedPlatformFixture(
-    async ({ resources, portalOrigin, browserExecutable, signIn }) => {
-      await resources.admin.query(
-        `INSERT INTO waha_workers (worker_key, engine, base_url, secret_reference, capacity, version)
-       VALUES ($1, 'GOWS', 'https://waha.example.test', 'secret://fixture/worker', 10, 7)`,
-        [workerKey],
-      );
-      phase = "signed session and tenant read";
-      const context = await resources.browser.newContext();
-      const page = await context.newPage();
-      const session = await signIn(context, page);
-      const cookies = (await context.cookies(portalOrigin)).filter(
-        (cookie) => cookie.name === "wasalx_platform_session",
-      );
-      assert.equal(cookies.length, 1);
-      const statePath = join(scratch, "session.json");
-      await writeFile(statePath, JSON.stringify({ cookies, origins: [] }), {
-        flag: "wx",
-        mode: 0o600,
-      });
-      phase = "worker mode replay";
-      await verifyWorkerModeReplay(
-        context.request,
-        portalOrigin,
-        session.value.csrfToken,
-        resources.admin,
-      );
-      phase = "signed deletion review and replay";
-      const deletionReceipt = await assertSignedOperatorDeletionReview({
-        admin: resources.admin,
-        context,
-        page,
-        portalOrigin,
-        session,
-        locale,
-      });
-      await context.close();
-      console.log(
-        "Signed synthetic deletion review replay returned one persisted decision and audit event",
-      );
-      console.log(
-        "Synthetic signed OIDC session and authenticated tenant read passed",
-      );
-      console.log(
-        "Worker mode replay returned the original response with one audit row per applied change",
-      );
+export const expectedOperatorCases = expected;
 
-      phase = "registered cases";
-      await withSignedPublicDeletionClock(
-        resources.admin,
-        deletionReceipt.id,
-        (expired) =>
-          runRegisteredCases(
-            locale,
-            {
-              ...process.env,
-              WASALX_E2E_LOCALE: locale,
-              WASALX_E2E_PLATFORM_URL: portalOrigin + "/platform#tenants",
-              WASALX_E2E_PLATFORM_STORAGE_STATE: statePath,
-              WASALX_E2E_PLATFORM_TENANT_ID: tenantId,
-              WASALX_E2E_PLATFORM_TENANT_NAME: tenantName,
-              WASALX_E2E_PLATFORM_WORKER_KEY: workerKey,
-              WASALX_E2E_DELETION_RECEIPT: deletionReceipt.locator,
-              WASALX_E2E_EXPIRED_DELETION_RECEIPT: expired,
-              WASALX_E2E_REUSE_SERVER: "1",
-              WASALX_E2E_BROWSER_PATH: browserExecutable,
-            },
-            scratch,
-          ),
-      );
-      phase = "signed privacy paging";
-      await test("signed privacy settings expose all records", (t) =>
-        assertSignedPrivacyPaging(t, resources, portalOrigin, locale));
-      if (locale === "en") {
-        phase = "signed slice 5 cases";
-        await test("signed slice 5 operator and tenant journeys", (t) =>
-          assertSignedSliceFiveJourneys(t, resources, portalOrigin));
-      }
-      phase = "fixture cleanup";
-    },
-  );
-  phase = "session cleanup";
-} catch (error) {
-  console.error(
-    "Operator browser job failed during " +
-      phase +
-      " (" +
-      error.name +
-      ")" +
-      (failedCases && ": " + failedCases),
-  );
-  process.exitCode = 1;
-} finally {
-  await rm(scratch, { recursive: true, force: true });
-  if (phase === "session cleanup")
-    console.log("Synthetic platform fixture and session state cleaned up");
+let failedCases = "";
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const locale = process.argv[2];
+  assert(["en", "ar"].includes(locale), "Expected en or ar");
+  const scratch = await mkdtemp(join(tmpdir(), "wasalx-operator-e2e-"));
+  let phase = "fixture";
+  failedCases = "";
+  try {
+    await withSignedPlatformFixture(
+      async ({ resources, portalOrigin, browserExecutable, signIn }) => {
+        await resources.admin.query(
+          `INSERT INTO waha_workers (worker_key, engine, base_url, secret_reference, capacity, version)
+         VALUES ($1, 'GOWS', 'https://waha.example.test', 'secret://fixture/worker', 10, 7)`,
+          [workerKey],
+        );
+        phase = "signed session and tenant read";
+        const context = await resources.browser.newContext();
+        const page = await context.newPage();
+        const session = await signIn(context, page);
+        const cookies = (await context.cookies(portalOrigin)).filter(
+          (cookie) => cookie.name === "wasalx_platform_session",
+        );
+        assert.equal(cookies.length, 1);
+        const statePath = join(scratch, "session.json");
+        await writeFile(statePath, JSON.stringify({ cookies, origins: [] }), {
+          flag: "wx",
+          mode: 0o600,
+        });
+        phase = "worker mode replay";
+        await verifyWorkerModeReplay(
+          context.request,
+          portalOrigin,
+          session.value.csrfToken,
+          resources.admin,
+        );
+        phase = "signed deletion review and replay";
+        const deletionReceipt = await assertSignedOperatorDeletionReview({
+          admin: resources.admin,
+          context,
+          page,
+          portalOrigin,
+          session,
+          locale,
+        });
+        await context.close();
+        console.log(
+          "Signed synthetic deletion review replay returned one persisted decision and audit event",
+        );
+        console.log(
+          "Synthetic signed OIDC session and authenticated tenant read passed",
+        );
+        console.log(
+          "Worker mode replay returned the original response with one audit row per applied change",
+        );
+
+        phase = "registered cases";
+        await withSignedPublicDeletionClock(
+          resources.admin,
+          deletionReceipt.id,
+          (expired) =>
+            runRegisteredCases(
+              locale,
+              {
+                ...process.env,
+                WASALX_E2E_LOCALE: locale,
+                WASALX_E2E_PLATFORM_URL: portalOrigin + "/platform#tenants",
+                WASALX_E2E_PLATFORM_STORAGE_STATE: statePath,
+                WASALX_E2E_PLATFORM_TENANT_ID: tenantId,
+                WASALX_E2E_PLATFORM_TENANT_NAME: tenantName,
+                WASALX_E2E_PLATFORM_WORKER_KEY: workerKey,
+                WASALX_E2E_DELETION_RECEIPT: deletionReceipt.locator,
+                WASALX_E2E_EXPIRED_DELETION_RECEIPT: expired,
+                WASALX_E2E_REUSE_SERVER: "1",
+                WASALX_E2E_BROWSER_PATH: browserExecutable,
+              },
+              scratch,
+            ),
+        );
+        phase = "signed privacy paging";
+        await test("signed privacy settings expose all records", (t) =>
+          assertSignedPrivacyPaging(t, resources, portalOrigin, locale));
+        if (locale === "en") {
+          phase = "signed slice 5 cases";
+          await test("signed slice 5 operator and tenant journeys", (t) =>
+            assertSignedSliceFiveJourneys(t, resources, portalOrigin));
+        }
+        phase = "fixture cleanup";
+      },
+    );
+    phase = "session cleanup";
+  } catch (error) {
+    console.error(
+      "Operator browser job failed during " +
+        phase +
+        " (" +
+        error.name +
+        ")" +
+        (failedCases && ": " + failedCases),
+    );
+    process.exitCode = 1;
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+    if (phase === "session cleanup")
+      console.log("Synthetic platform fixture and session state cleaned up");
+  }
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { browserReportPath, browserShard } from "./browser-shards.mjs";
+import { browserCaseId, browserReportPath, browserShard } from "./browser-shards.mjs";
 
 export const E2E_CEILING_MS = 30_000;
 export const DEFAULT_TOP_N = 10;
@@ -43,7 +43,7 @@ export default class BrowserShardReporter {
     const cases = this.cases
       .filter(({ results }) => results.length > 0)
       .map(({ test, results }) => ({
-        id: `${locale}/${role}/${test.id}`,
+        id: browserCaseId({ locale, role }, test.titlePath().slice(1)),
         file: test.location.file.replaceAll("\\", "/").split("/tests/e2e/")[1] ?? test.location.file.replaceAll("\\", "/"),
         project: test.parent.project().name,
         title: test.title,
@@ -60,7 +60,7 @@ export default class BrowserShardReporter {
     const selected = browserShard(process.env.WASALX_E2E_SHARD);
     if (selected === null && process.env.WASALX_E2E_BASELINE_COUNTS !== "true") return;
     const shard = selected ?? 0;
-    const allCases = this.cases.map(({ test, results }) => ({ id: `${locale}/${role}/${test.id}`,
+    const allCases = this.cases.map(({ test, results }) => ({ id: browserCaseId({ locale, role }, test.titlePath().slice(1)),
       file: test.location.file.replaceAll("\\", "/").split("/tests/e2e/")[1],
       project: test.parent.project().name, title: test.title, expectedStatus: test.expectedStatus,
       status: results[0]?.status ?? "missing", outcome: test.outcome(), attempts: results.length,

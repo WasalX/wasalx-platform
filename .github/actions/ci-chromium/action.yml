@@ -17,14 +17,14 @@ runs:
       shell: bash
       env:
         VARIANT: ${{ inputs.variant }}
-        PLAYWRIGHT_VERSION: 1.62.1
-        CHROME_RELEASE: https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.34/linux64
-        CHROMIUM_REVISION: "1234"
-        CHROMIUM_SHA256: ae8736ac28bc69278551500f219fc749575648263c43ec5990749eff43b9fcf8
-        CHROMIUM_SHELL_SHA256: 3cfc2bd00d1bafcf8a68dc74c9c92bb7150ddc8d26ade948a776316e1cec4f14
+        PLAYWRIGHT_VERSION: 1.65.2
+        CHROME_RELEASE: https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64
+        CHROMIUM_REVISION: "1255"
+        CHROMIUM_SHA256: 370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596
+        CHROMIUM_SHELL_SHA256: 77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458
         FFMPEG_RELEASE: https://cdn.playwright.dev/builds/ffmpeg
-        FFMPEG_REVISION: "1011"
-        FFMPEG_SHA256: ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc
+        FFMPEG_REVISION: "1013"
+        FFMPEG_SHA256: ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679
       run: |
         version=$(node -p "require('@playwright/test/package.json').version")
         if [[ "$version" != "$PLAYWRIGHT_VERSION" || "$RUNNER_OS/$RUNNER_ARCH" != Linux/X64 ]]; then

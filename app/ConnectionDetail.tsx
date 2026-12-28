@@ -69,6 +69,11 @@ type AuthorizationRetry =
   | { kind: "passkey"; key: string; assertion: PasskeyAssertionPayload }
   | { kind: "confirm"; key: string };
 
+type AuthorizationNotice =
+  | { kind: "qr" }
+  | { kind: "transient"; message: string }
+  | { kind: "accepted"; message: string };
+
 type QrAuthorization = {
   imageDataUrl: string | null;
   providerState: string;
@@ -436,7 +441,7 @@ export function ConnectionDetail({
   const [confirmation, setConfirmation] = useState("");
   const [authorizationPending, setAuthorizationPending] = useState(false);
   const [authorizationError, setAuthorizationError] = useState<string | null>(null);
-  const [authorizationNotice, setAuthorizationNotice] = useState<string | { kind: "qr" } | null>(null);
+  const [authorizationNotice, setAuthorizationNotice] = useState<AuthorizationNotice | null>(null);
   const [qr, setQr] = useState<QrAuthorization | null>(null);
   const [qrExpanded, setQrExpanded] = useState(false);
   const autoLoadedQrReadyAt = useRef<string | null>(null);
@@ -739,7 +744,10 @@ export function ConnectionDetail({
       setAuthorizationRetry(null);
       setShowPairingPhoneError(false);
       setDraftDirty("authorization", false);
-      setAuthorizationNotice(t("tenant.connection.authorization.pairing.issued"));
+      setAuthorizationNotice({
+        kind: "transient",
+        message: t("tenant.connection.authorization.pairing.issued"),
+      });
     } catch (error) {
       setAuthorizationError(
         operatorFailureMessage(error, t("tenant.connection.errors.pairingRequest")),
@@ -759,11 +767,12 @@ export function ConnectionDetail({
       );
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const result = (await response.json()) as { providerWorkingAt?: string | null };
-      setAuthorizationNotice(
-        result.providerWorkingAt
+      setAuthorizationNotice({
+        kind: "accepted",
+        message: result.providerWorkingAt
           ? t("tenant.connection.authorization.scan.connected")
           : t("tenant.connection.authorization.scan.waiting"),
-      );
+      });
       await refresh();
     } catch (error) {
       setAuthorizationError(operatorFailureMessage(error, t("tenant.connection.errors.scanAcknowledge")));
@@ -811,7 +820,10 @@ export function ConnectionDetail({
       setAuthorizationRetry(null);
       setShowManualAssertionError(false);
       setDraftDirty("authorization", false);
-      setAuthorizationNotice(t("tenant.connection.authorization.passkey.accepted"));
+      setAuthorizationNotice({
+        kind: "accepted",
+        message: t("tenant.connection.authorization.passkey.accepted"),
+      });
       await refresh();
     } catch (error) {
       setAuthorizationError(
@@ -857,7 +869,10 @@ export function ConnectionDetail({
     if (!passkeyChallenge) return;
     try {
       await navigator.clipboard.writeText(JSON.stringify(passkeyChallenge, null, 2));
-      setAuthorizationNotice(t("tenant.connection.authorization.passkey.challengeCopied"));
+      setAuthorizationNotice({
+        kind: "transient",
+        message: t("tenant.connection.authorization.passkey.challengeCopied"),
+      });
       setAuthorizationError(null);
     } catch {
       setAuthorizationError(t("tenant.connection.errors.challengeCopy"));
@@ -935,7 +950,10 @@ export function ConnectionDetail({
       );
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       setAuthorizationRetry(null);
-      setAuthorizationNotice(t("tenant.connection.authorization.passkey.confirmationAccepted"));
+      setAuthorizationNotice({
+        kind: "accepted",
+        message: t("tenant.connection.authorization.passkey.confirmationAccepted"),
+      });
       await refresh();
     } catch (error) {
       setAuthorizationError(
@@ -958,6 +976,18 @@ export function ConnectionDetail({
   const providerState = String(
     detail?.provider_state ?? detail?.provider_session_state ?? "",
   ).toUpperCase();
+  const previousAuthorizationLifecycle = useRef({ state, providerState });
+  useEffect(() => {
+    const previous = previousAuthorizationLifecycle.current;
+    previousAuthorizationLifecycle.current = { state, providerState };
+    if (previous.state === state && previous.providerState === providerState) return;
+    setAuthorizationNotice((notice) => {
+      if (notice?.kind === "accepted" && ["CONNECTING", "WORKING"].includes(state)) {
+        return notice;
+      }
+      return null;
+    });
+  }, [providerState, state]);
   const transportReady = detail ? connectionTransportIsReady(detail) : false;
   const inboundReady = detail ? connectionInboundIsReady(detail) : false;
   const routingHeld = String(detail?.provider).toUpperCase()==="META" && detail?.meta_routing_configuration_ready!==true;
@@ -1067,15 +1097,13 @@ export function ConnectionDetail({
       (state === "WORKING" &&
         providerState === "WORKING" &&
         Boolean(detail.onboarding_working_at)));
+  const authorizationFeedbackVisible = Boolean(
+    authorizationNotice?.kind === "accepted" && ["CONNECTING", "WORKING"].includes(state),
+  );
   const authorizationNeeded =
     !duplicateIdentity && detail?.provider === "WAHA" &&
-    (Boolean(authorizationError || sessionExpired) || scanAcknowledgementNeeded || Boolean(detail?.onboarding_scan_acknowledged_at && authorizationNotice) ||
-      ["AWAITING_AUTH", "ACTION_REQUIRED"].includes(state) ||
-      [
-        "SCAN_QR_CODE",
-        "PASSKEY_REQUIRED",
-        "PASSKEY_CONFIRMATION_REQUIRED",
-      ].includes(providerState));
+    (Boolean(authorizationError || sessionExpired) || scanAcknowledgementNeeded || authorizationFeedbackVisible ||
+      ["AWAITING_AUTH", "ACTION_REQUIRED"].includes(state));
   const authorizationReady =
     canConfigure && state === "AWAITING_AUTH" && !operationPending;
 
@@ -1440,11 +1468,11 @@ export function ConnectionDetail({
                       </button>
                     </div>
                   </div>
-                ) : state === "WORKING" && detail.onboarding_scan_acknowledged_at && authorizationNotice ? (
+                ) : state === "WORKING" && detail.onboarding_scan_acknowledged_at && authorizationNotice?.kind === "accepted" ? (
                   <p className="connection-detail-note">
                     {t("tenant.connection.authorization.scan.recorded")}
                   </p>
-                ) : state !== "AWAITING_AUTH" ? (
+                ) : authorizationFeedbackVisible ? null : state !== "AWAITING_AUTH" ? (
                   <p className="connection-detail-note">
                     {t("tenant.connection.authorization.unavailableForState", { state: connectionStateText(state, t) })}
                   </p>
@@ -1778,7 +1806,7 @@ export function ConnectionDetail({
                 {authorizationNotice ? (
                   <div className="connection-detail-alert connection-detail-alert-success connection-detail-auth-feedback" role="status" aria-live="polite">
                     <span aria-hidden="true">✓</span>
-                    <p>{typeof authorizationNotice === "string" ? authorizationNotice : !qr || qrExpired
+                    <p>{authorizationNotice.kind !== "qr" ? authorizationNotice.message : !qr || qrExpired
                       ? t("tenant.connection.authorization.qr.notReady")
                       : t("tenant.connection.authorization.qr.refreshed", { expiresAt: exactTimeWithSeconds(qr.expiresAt, locale, t("tenant.time.invalid")) })}</p>
                   </div>
