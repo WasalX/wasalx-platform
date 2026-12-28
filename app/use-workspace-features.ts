@@ -1,29 +1,51 @@
 import { useEffect, useState } from "react";
 import type { ProductFeature } from "../packages/core/src/product-features.ts";
+import { workspaceFeaturesCache } from "./view-prefetch";
 
 /**
  * Whether the workspace has a feature that a screen's changes depend on.
  * Until the answer arrives, or if it cannot be read, the screen stays usable: the server refuses a switched-off change.
  */
-export function useWorkspaceFeature(key: ProductFeature | null) {
+export function useWorkspaceFeature(
+  key: ProductFeature | null,
+  scope = "default",
+) {
+  const cached = key ? workspaceFeaturesCache.read(scope) : null;
+  const cachedEnabled =
+    key && cached ? cached.features[key] !== false : undefined;
   const [answer, setAnswer] = useState<{
+    scope: string;
     key: ProductFeature;
     enabled: boolean;
   }>();
   useEffect(() => {
     if (!key) return;
-    const controller = new AbortController();
-    fetch("/api/features", { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) return;
+    const current = workspaceFeaturesCache.read(scope);
+    if (current?.fresh) return;
+    let active = true;
+    void workspaceFeaturesCache
+      .fetch(scope, async (signal) => {
+        const response = await fetch("/api/features", {
+          cache: "no-store",
+          signal,
+        });
+        if (!response.ok) return null;
         const { features } = (await response.json()) as {
           features?: Partial<Record<ProductFeature, boolean>>;
         };
-        if (!controller.signal.aborted)
-          setAnswer({ key, enabled: features?.[key] !== false });
+        return features ?? {};
+      })
+      .then((features) => {
+        if (active && features) {
+          setAnswer({ scope, key, enabled: features[key] !== false });
+        }
       })
       .catch(() => {});
-    return () => controller.abort();
-  }, [key]);
-  return answer?.key === key ? (answer?.enabled ?? true) : true;
+    return () => {
+      active = false;
+    };
+  }, [key, scope]);
+  if (!key) return true;
+  if (answer?.scope === scope && answer.key === key) return answer.enabled;
+  return cachedEnabled ?? true;
 }

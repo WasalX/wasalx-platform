@@ -2,12 +2,19 @@ import { renderNumberedChoices } from "../../core/src/outbound-text.js";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { recordStructuredLog, safeRequestId } from "@wasalx/observability";
+import {
+  cancelResponseBody,
+  fetchWithPool,
+  getSharedOutboundHttpPool,
+  readBoundedBytes,
+  UTF8_FATAL_DECODER,
+} from "../../core/src/http-pool.js";
 import type { AgentReplySignal, AgentReplySignalInput } from "./types.js";
 import type { DirectProviderMessage, MessagingProviderAdapter, ProviderGroup, ProviderMessage, ProviderMessageMutation, ProviderReceipt, SendMessage } from "./types.js";
 import { ProviderError } from "./types.js";
 import { parseWahaTestRecipientAllowlist, wahaMessageRecipient, wahaTestRecipientAllowed, type WahaTestRecipientAllowlist } from "../../core/src/waha-test-recipient-scope.js";
 
-type WahaConfig = { baseUrl: string; apiKey: string; sessionFor: (connectionId: string) => string };
+type WahaConfig = { baseUrl: string; apiKey: string; sessionFor: (connectionId: string) => string; fetchImpl?: typeof fetch };
 
 export type WahaSessionStatus =
   | "STOPPED"
@@ -102,14 +109,25 @@ export class WahaAdapter implements MessagingProviderAdapter {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15_000);
     try {
-      const response = await fetch(new URL(path, this.config.baseUrl), {
-        ...init,
-        headers: { "x-api-key": this.config.apiKey, "content-type": "application/json", ...init.headers },
-        redirect: "error",
-        signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
-      });
+      const response = await fetchWithPool(
+        new URL(path, this.config.baseUrl),
+        {
+          ...init,
+          headers: { "x-api-key": this.config.apiKey, "content-type": "application/json", ...init.headers },
+          redirect: "error",
+          signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
+        },
+        getSharedOutboundHttpPool("waha"),
+        this.config.fetchImpl,
+      );
       if (!response.ok) {
-        if(recognizeError){const body=await readBoundedResponse(response,true);const recognized=recognizeError(response.status,body);if(recognized)throw recognized}
+        if (recognizeError) {
+          const body = await readBoundedResponse(response, true);
+          const recognized = recognizeError(response.status, body);
+          if (recognized) throw recognized;
+        } else {
+          cancelResponseBody(response);
+        }
         const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
         throw new ProviderError(
           `WAHA request failed (${response.status})`,
@@ -119,15 +137,10 @@ export class WahaAdapter implements MessagingProviderAdapter {
           !(outcomeMayBeUnknown && retryable),
         );
       }
-      const declaredLength = Number(response.headers.get("content-length"));
-      if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
-        await response.body?.cancel().catch(() => undefined);
-        throw invalidResponse("WAHA returned an oversized response", !outcomeMayBeUnknown);
-      }
       const bytes = await readBoundedResponse(response, !outcomeMayBeUnknown);
       if (bytes.byteLength === 0) return undefined as T;
       try {
-        return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as T;
+        return JSON.parse(UTF8_FATAL_DECODER.decode(bytes)) as T;
       } catch {
         throw invalidResponse("WAHA returned a non-JSON response", !outcomeMayBeUnknown);
       }
@@ -612,7 +625,7 @@ export class WahaAdapter implements MessagingProviderAdapter {
       provider: "waha",
       connectionId,
       externalMessageId,
-      receiptKey: await providerReceiptKey(["WAHA", rawReceiptId, participant, providerStatus, timestamp]),
+      receiptKey: providerReceiptKey(["WAHA", rawReceiptId, participant, providerStatus, timestamp]),
       // WAHA explicitly documents this event as one participant acknowledging
       // a group message. It is evidence, never an aggregate delivery state.
       scope: "PARTICIPANT_OBSERVED",
@@ -739,9 +752,8 @@ function singleLineName(value: unknown, maximum: number) {
   return bounded || undefined;
 }
 
-async function providerReceiptKey(parts: string[]) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+function providerReceiptKey(parts: string[]) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
 function wahaReceiptStatus(providerStatus: string, ack: number | undefined): ProviderReceipt["status"] | undefined {
@@ -763,7 +775,9 @@ function wahaEventTimestamp(value: unknown) {
 
 function wahaMediaEndpoint(mimeType:string){const normalized=mimeType.split(";",1)[0]?.trim().toLowerCase()??"";if(normalized.startsWith("image/"))return"/api/sendImage";if(normalized==="video/mp4")return"/api/sendVideo";if(normalized.startsWith("audio/"))return"/api/sendVoice";return"/api/sendFile"}
 
-async function readBoundedResponse(response:Response,outcomeKnown:boolean){if(!response.body)return new Uint8Array();const reader=response.body.getReader();const chunks:Uint8Array[]=[];let total=0;try{while(true){const{done,value}=await reader.read();if(done)break;if(!value?.byteLength)continue;total+=value.byteLength;if(total>MAX_RESPONSE_BYTES){await reader.cancel().catch(()=>undefined);throw invalidResponse("WAHA returned an oversized response",outcomeKnown)}chunks.push(value)}}finally{reader.releaseLock()}const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}return bytes}
+function readBoundedResponse(response: Response, outcomeKnown: boolean) {
+  return readBoundedBytes(response, MAX_RESPONSE_BYTES, () => invalidResponse("WAHA returned an oversized response", outcomeKnown));
+}
 
 function sessionSnapshot(value: unknown, expectedSession: string): WahaSessionSnapshot {
   const record = objectValue(value);
@@ -789,7 +803,7 @@ function wahaEngineValue(value: unknown) {
 function alreadyExistsError(status:number,body:Uint8Array,session:string){
   if(status!==409&&status!==422)return undefined;
   let value:unknown;
-  try{value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(body))}catch{return undefined}
+  try{value=JSON.parse(UTF8_FATAL_DECODER.decode(body))}catch{return undefined}
   const message=stringValue(objectValue(value)?.message);
   if(!message)return undefined;
   const escaped=session.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
