@@ -1,4 +1,10 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Browser,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { localeMetadata, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
@@ -60,14 +66,308 @@ const labels = {
   },
 };
 
+/**
+ * Runs the compact tenant-owner managed-group invite lifecycle on its own
+ * untraced 820 px page so bearer links never enter traces, screenshots, or video.
+ * Called inside the cohesive owner tablet journey on shard 3/3 to preserve #527 headroom.
+ */
+export async function verifyOwnerGroupInvite(
+  browser: Browser,
+  locale: Locale,
+  open: (page: Page, view: string) => Promise<void>,
+) {
+  const label = labels[locale];
+  const t = createTranslator(getMessages(locale));
+  const opener = (page: Page, name: string) =>
+    tenantWorkspace(page).getByRole("button", {
+      name: t("tenant.group.configureNamed", { name }),
+      exact: true,
+    });
+  const drawer = (page: Page, name = group.name) =>
+    page.getByRole("dialog", { name, exact: true });
+  const section = (page: Page) =>
+    drawer(page).getByRole("region", { name: label.title, exact: true });
+  const openAccess = (page: Page, name = group.name) =>
+    drawer(page, name)
+      .getByRole("tab", { name: t("groupSetup.tab.access"), exact: true })
+      .click();
+  const action = (scope: Locator, name: string) =>
+    scope.getByRole("button", { name, exact: true });
+
+  const page = await browser.newPage({
+    viewport: { width: 820, height: 1_180 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const problems = { error: false, linkInConsole: false };
+  page.on("pageerror", () => {
+    problems.error = true;
+  });
+  page.on("console", (message) => {
+    problems.linkInConsole ||= links.some((link) =>
+      message.text().includes(link),
+    );
+  });
+  try {
+    await installWorkspaceReadFixture(page, "tenant_owner");
+    expect(page.viewportSize()?.width).toBe(820);
+    const requests = await observeInviteRequests(page);
+    let capability: { status: number; body: object } = {
+      status: 403,
+      body: { supported: true, eligible: true },
+    };
+    let activeLink = links[0];
+    const revokedLinks = new Set<string>();
+    let resetRequests = 0;
+    let originalKey: string | undefined;
+
+    await page.route(`**${capabilityPath}`, (route) =>
+      route.fulfill({ status: capability.status, json: capability.body }),
+    );
+    await page.route(`**${invitePath}`, (route) =>
+      route.fulfill({
+        json: { inviteLink: activeLink },
+        headers: { "cache-control": "no-store" },
+      }),
+    );
+    await page.route(`**${resetPath}`, async (route) => {
+      const request = route.request();
+      const headers = request.headers();
+      expect(request.method()).toBe("POST");
+      expect(headers.origin).toBe(new URL(request.url()).origin);
+      expect(headers["content-type"]).toMatch(/^application\/json(?:;|$)/u);
+      expect(request.postData()).toBe("{}");
+      const key = headers["idempotency-key"];
+      expect(typeof key === "string" && key.trim().length > 0).toBe(true);
+      resetRequests++;
+      if (resetRequests === 1) {
+        originalKey = key;
+        revokedLinks.add(activeLink);
+        activeLink = links[1];
+        return route.abort("failed");
+      }
+      expect(resetRequests).toBe(2);
+      expect(key).toBe(originalKey);
+      return route.fulfill({
+        json: { inviteLink: activeLink, actionId, duplicate: true },
+        headers: { "cache-control": "no-store" },
+      });
+    });
+    await page.route(
+      "https://example.invalid/fixture/group-invite/*",
+      (route) => {
+        const url = route.request().url();
+        const status =
+          url === activeLink ? 200 : revokedLinks.has(url) ? 410 : 404;
+        return route.fulfill({
+          status,
+          headers: {
+            "access-control-allow-origin": "*",
+            "cache-control": "no-store",
+          },
+          json: { status },
+        });
+      },
+    );
+    await page.addInitScript(
+      ({ first }) => {
+        const clipboard = { accepted: false, attempted: 0, matched: 0 };
+        Object.assign(window, { inviteClipboardFixture: clipboard });
+        Object.defineProperty(navigator.clipboard, "writeText", {
+          value: async (value: string) => {
+            clipboard.attempted++;
+            if (value === first) clipboard.matched++;
+            if (!clipboard.accepted) {
+              throw new DOMException(
+                "Clipboard unavailable",
+                "NotAllowedError",
+              );
+            }
+          },
+        });
+      },
+      { first: links[0] },
+    );
+
+    // 1. Capability denial (synchronized with committed client evaluation).
+    await open(page, "groups");
+    await expect(page.locator("html")).toHaveAttribute(
+      "dir",
+      localeMetadata[locale].direction,
+    );
+    const deniedCapability = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === capabilityPath,
+    );
+    await opener(page, group.name).click();
+    await openAccess(page);
+    expect((await deniedCapability).status()).toBe(403);
+    await expect(
+      drawer(page).locator('[data-group-invite-state="denied"]'),
+    ).toBeAttached();
+    await expect(section(page)).toHaveCount(0);
+    for (const name of [label.get, label.copy, label.show, label.reset]) {
+      await expect(action(drawer(page), name)).toHaveCount(0);
+    }
+    expect(requests).toEqual([]);
+    await drawer(page)
+      .getByRole("button", { name: t("shell.place.channels") })
+      .click();
+    await expect(drawer(page)).toHaveCount(0);
+
+    // 2. Obtain without disclosure while initial link is active (200).
+    capability = { status: 200, body: { supported: true, eligible: true } };
+    expect(await checkLinkStatus(page, links[0])).toBe(200);
+    await opener(page, group.name).click();
+    await openAccess(page);
+    const invite = section(page);
+    const obtain = action(invite, label.get);
+    await expect(obtain).toBeEnabled();
+    expect(requests).toEqual([]);
+    expect(await containsInviteInDrawer(drawer(page))).toBe(false);
+
+    await obtain.click();
+    const copy = action(invite, label.copy);
+    const show = action(invite, label.show);
+    const reset = action(invite, label.reset);
+    await expect(copy).toBeEnabled();
+    expect(requests).toEqual(["GET"]);
+    expect(await containsInviteInDrawer(drawer(page))).toBe(false);
+
+    // 3. Manual copy via real focus selection, then successful clipboard copy.
+    await copy.click();
+    await expect
+      .poll(() => hasInviteAnnouncement(invite, label.manual))
+      .toBe(true);
+    expect(await hasInviteAnnouncement(invite, label.copied)).toBe(false);
+    expect(await containsInviteInDrawer(drawer(page))).toBe(false);
+    expect(await invite.getByRole("textbox").count()).toBe(0);
+    expect(await show.getAttribute("aria-expanded")).toBe("false");
+    await show.click();
+    await expectManualLinkByFocus(invite, label.value, links[0]);
+
+    await page.evaluate(() => {
+      (
+        window as Window & {
+          inviteClipboardFixture?: { accepted: boolean };
+        }
+      ).inviteClipboardFixture!.accepted = true;
+    });
+    await copy.click();
+    await expect
+      .poll(() => hasInviteAnnouncement(invite, label.copied))
+      .toBe(true);
+    expect(
+      await page.evaluate(
+        () =>
+          (
+            window as Window & {
+              inviteClipboardFixture?: {
+                attempted: number;
+                matched: number;
+              };
+            }
+          ).inviteClipboardFixture,
+      ),
+    ).toMatchObject({ attempted: 2, matched: 2 });
+    await expectNoInviteLeak(page);
+
+    // 4. Reset cancel, lost-receipt reconciliation, and old-link invalidation (410).
+    const confirmation = page.getByRole("alertdialog", {
+      name: label.confirmation,
+      exact: true,
+    });
+    const keep = action(confirmation, label.keep);
+    const replace = action(confirmation, label.replace);
+    await reset.click();
+    await expect(keep).toBeFocused();
+    await keep.click();
+    await expect(confirmation).toHaveCount(0);
+    await expect(reset).toBeFocused();
+    expect(requests).toEqual(["GET"]);
+    expect(await checkLinkStatus(page, links[0])).toBe(200);
+
+    await reset.click();
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toHaveCount(0);
+    await expect(reset).toBeFocused();
+    expect(requests).toEqual(["GET"]);
+
+    await reset.click();
+    const failedReset = page.waitForEvent(
+      "requestfailed",
+      (request) => new URL(request.url()).pathname === resetPath,
+    );
+    await replace.click();
+    await failedReset;
+    await expect
+      .poll(() => hasInviteAnnouncement(invite, label.unconfirmed))
+      .toBe(true);
+    const retry = action(invite, label.retry);
+    await expect(retry).toBeEnabled();
+    expect(await reset.count()).toBe(0);
+    expect(await containsInviteInDrawer(drawer(page))).toBe(false);
+
+    const retryConfirmation = page.getByRole("alertdialog", {
+      name: label.retryConfirmation,
+      exact: true,
+    });
+    await retry.click();
+    await expect(
+      action(retryConfirmation, t("common.actions.cancel")),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(retryConfirmation).toHaveCount(0);
+    await expect(retry).toBeFocused();
+    expect(requests).toEqual(["GET", "RESET"]);
+
+    await retry.click();
+    await action(retryConfirmation, label.retry).click();
+    await expect
+      .poll(() => hasInviteAnnouncement(invite, label.replaced))
+      .toBe(true);
+    await expect(retryConfirmation).toHaveCount(0);
+    await expect(copy).toBeFocused();
+    expect(await retry.count()).toBe(0);
+    expect(requests).toEqual(["GET", "RESET", "RESET"]);
+    expect(resetRequests).toBe(2);
+    expect(await containsInviteInDrawer(drawer(page))).toBe(false);
+    await show.click();
+    await expectManualLinkByFocus(invite, label.value, links[1]);
+    expect(await checkLinkStatus(page, links[0])).toBe(410);
+    expect(await checkLinkStatus(page, links[1])).toBe(200);
+    await expectNoInviteLeak(page);
+
+    // 5. Session clearing removes the drawer and leaves no invite link anywhere.
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new CustomEvent("wasalx:session-expired", {
+          detail: { returnTo: "/app?view=groups" },
+        }),
+      ),
+    );
+    await expect(
+      page.getByRole("heading", { name: t("tenant.session.expiredTitle") }),
+    ).toBeVisible();
+    await expect(drawer(page)).toHaveCount(0);
+    expect(await containsInviteInDrawer(page.locator("body"))).toBe(false);
+    await expectNoInviteLeak(page);
+  } finally {
+    await page.close();
+  }
+  expect(problems).toEqual({ error: false, linkInConsole: false });
+}
+
 export function registerGroupInviteJourneys(
   locale: Locale,
   role: string,
   open: (page: Page, view: string) => Promise<void>,
 ) {
+  // tenant_owner runs via verifyOwnerGroupInvite inside the cohesive owner tablet case on shard 3/3 (#527).
+  if (role === "tenant_owner") return;
   const label = labels[locale];
   const t = createTranslator(getMessages(locale));
-  const writable = role === "tenant_admin" || role === "tenant_owner";
+  const writable = role === "tenant_admin";
   const opener = (page: Page, name: string) =>
     tenantWorkspace(page).getByRole("button", {
       name: t(
@@ -115,268 +415,6 @@ export function registerGroupInviteJourneys(
   });
 
   inviteTest.describe("Managed groups invite links", () => {
-    if (role === "tenant_owner") {
-      // Compact tablet-only case keeps tenant_owner shard 3/3 well under the 30 s per-locale budget (#527).
-      inviteTest(
-        "owner verifies invite denial, concealed obtain, manual and clipboard copy, reset reconciliation, invalidation, and session clearing",
-        { tag: ["@tablet", "@tablet-only"] },
-        async ({ invitePage: page }) => {
-          expect(page.viewportSize()?.width).toBe(820);
-          const requests = await observeInviteRequests(page);
-          let capability: { status: number; body: object } = {
-            status: 403,
-            body: { supported: true, eligible: true },
-          };
-          let activeLink = links[0];
-          const revokedLinks = new Set<string>();
-          let resetRequests = 0;
-          let originalKey: string | undefined;
-
-          await page.route(`**${capabilityPath}`, (route) =>
-            route.fulfill({ status: capability.status, json: capability.body }),
-          );
-          await page.route(`**${invitePath}`, (route) =>
-            route.fulfill({
-              json: { inviteLink: activeLink },
-              headers: { "cache-control": "no-store" },
-            }),
-          );
-          await page.route(`**${resetPath}`, async (route) => {
-            const request = route.request();
-            const headers = request.headers();
-            expect(request.method()).toBe("POST");
-            expect(headers.origin).toBe(new URL(request.url()).origin);
-            expect(headers["content-type"]).toMatch(
-              /^application\/json(?:;|$)/u,
-            );
-            expect(request.postData()).toBe("{}");
-            const key = headers["idempotency-key"];
-            expect(typeof key === "string" && key.trim().length > 0).toBe(true);
-            resetRequests++;
-            if (resetRequests === 1) {
-              originalKey = key;
-              revokedLinks.add(activeLink);
-              activeLink = links[1];
-              return route.abort("failed");
-            }
-            expect(resetRequests).toBe(2);
-            expect(key).toBe(originalKey);
-            return route.fulfill({
-              json: { inviteLink: activeLink, actionId, duplicate: true },
-              headers: { "cache-control": "no-store" },
-            });
-          });
-          await page.route(
-            "https://example.invalid/fixture/group-invite/*",
-            (route) => {
-              const url = route.request().url();
-              const status =
-                url === activeLink ? 200 : revokedLinks.has(url) ? 410 : 404;
-              return route.fulfill({
-                status,
-                headers: {
-                  "access-control-allow-origin": "*",
-                  "cache-control": "no-store",
-                },
-                json: { status },
-              });
-            },
-          );
-          await page.addInitScript(
-            ({ first }) => {
-              const clipboard = { accepted: false, attempted: 0, matched: 0 };
-              Object.assign(window, { inviteClipboardFixture: clipboard });
-              Object.defineProperty(navigator.clipboard, "writeText", {
-                value: async (value: string) => {
-                  clipboard.attempted++;
-                  if (value === first) clipboard.matched++;
-                  if (!clipboard.accepted) {
-                    throw new DOMException(
-                      "Clipboard unavailable",
-                      "NotAllowedError",
-                    );
-                  }
-                },
-              });
-            },
-            { first: links[0] },
-          );
-
-          // 1. Capability denial (synchronized with committed client evaluation).
-          await open(page, "groups");
-          await expect(page.locator("html")).toHaveAttribute(
-            "dir",
-            localeMetadata[locale].direction,
-          );
-          const deniedCapability = page.waitForResponse(
-            (response) => new URL(response.url()).pathname === capabilityPath,
-          );
-          await opener(page, group.name).click();
-          await openAccess(page);
-          expect((await deniedCapability).status()).toBe(403);
-          await expect(
-            drawer(page).locator('[data-group-invite-state="denied"]'),
-          ).toBeAttached();
-          await expect(section(page)).toHaveCount(0);
-          for (const name of [label.get, label.copy, label.show, label.reset]) {
-            await expect(action(drawer(page), name)).toHaveCount(0);
-          }
-          expect(requests).toEqual([]);
-          await drawer(page)
-            .getByRole("button", { name: t("shell.place.channels") })
-            .click();
-          await expect(drawer(page)).toHaveCount(0);
-
-          // 2. Obtain without disclosure while initial link is active (200).
-          capability = {
-            status: 200,
-            body: { supported: true, eligible: true },
-          };
-          expect(await checkLinkStatus(page, links[0])).toBe(200);
-          await opener(page, group.name).click();
-          await openAccess(page);
-          const invite = section(page);
-          const obtain = action(invite, label.get);
-          await expect(obtain).toBeEnabled();
-          expect(requests).toEqual([]);
-          expect(await containsInviteInDrawer(drawer(page))).toBe(false);
-
-          await obtain.click();
-          const copy = action(invite, label.copy);
-          const show = action(invite, label.show);
-          const reset = action(invite, label.reset);
-          await expect(copy).toBeEnabled();
-          expect(requests).toEqual(["GET"]);
-          expect(await containsInviteInDrawer(drawer(page))).toBe(false);
-
-          // 3. Manual copy via real focus selection, then successful clipboard copy.
-          await copy.click();
-          await expect
-            .poll(() => hasInviteAnnouncement(invite, label.manual))
-            .toBe(true);
-          expect(await hasInviteAnnouncement(invite, label.copied)).toBe(false);
-          expect(await containsInviteInDrawer(drawer(page))).toBe(false);
-          expect(await invite.getByRole("textbox").count()).toBe(0);
-          expect(await show.getAttribute("aria-expanded")).toBe("false");
-          await show.click();
-          await expectManualLinkByFocus(invite, label.value, links[0]);
-
-          await page.evaluate(() => {
-            (
-              window as Window & {
-                inviteClipboardFixture?: { accepted: boolean };
-              }
-            ).inviteClipboardFixture!.accepted = true;
-          });
-          await copy.click();
-          await expect
-            .poll(() => hasInviteAnnouncement(invite, label.copied))
-            .toBe(true);
-          expect(
-            await page.evaluate(
-              () =>
-                (
-                  window as Window & {
-                    inviteClipboardFixture?: {
-                      attempted: number;
-                      matched: number;
-                    };
-                  }
-                ).inviteClipboardFixture,
-            ),
-          ).toMatchObject({ attempted: 2, matched: 2 });
-          await expectNoInviteLeak(page);
-
-          // 4. Reset cancel, lost-receipt reconciliation, and old-link invalidation (410).
-          const confirmation = page.getByRole("alertdialog", {
-            name: label.confirmation,
-            exact: true,
-          });
-          const keep = action(confirmation, label.keep);
-          const replace = action(confirmation, label.replace);
-          await reset.click();
-          await expect(keep).toBeFocused();
-          await keep.click();
-          await expect(confirmation).toHaveCount(0);
-          await expect(reset).toBeFocused();
-          expect(requests).toEqual(["GET"]);
-          expect(await checkLinkStatus(page, links[0])).toBe(200);
-
-          await reset.click();
-          await expect(keep).toBeFocused();
-          await page.keyboard.press("Escape");
-          await expect(confirmation).toHaveCount(0);
-          await expect(reset).toBeFocused();
-          expect(requests).toEqual(["GET"]);
-
-          await reset.click();
-          const failedReset = page.waitForEvent(
-            "requestfailed",
-            (request) => new URL(request.url()).pathname === resetPath,
-          );
-          await replace.click();
-          await failedReset;
-          await expect
-            .poll(() => hasInviteAnnouncement(invite, label.unconfirmed))
-            .toBe(true);
-          const retry = action(invite, label.retry);
-          await expect(retry).toBeEnabled();
-          expect(await reset.count()).toBe(0);
-          expect(await containsInviteInDrawer(drawer(page))).toBe(false);
-
-          const retryConfirmation = page.getByRole("alertdialog", {
-            name: label.retryConfirmation,
-            exact: true,
-          });
-          await retry.click();
-          await expect(
-            action(retryConfirmation, t("common.actions.cancel")),
-          ).toBeFocused();
-          await page.keyboard.press("Escape");
-          await expect(retryConfirmation).toHaveCount(0);
-          await expect(retry).toBeFocused();
-          expect(requests).toEqual(["GET", "RESET"]);
-
-          await retry.click();
-          await action(retryConfirmation, label.retry).click();
-          await expect
-            .poll(() => hasInviteAnnouncement(invite, label.replaced))
-            .toBe(true);
-          await expect(retryConfirmation).toHaveCount(0);
-          await expect(copy).toBeFocused();
-          expect(await retry.count()).toBe(0);
-          expect(requests).toEqual(["GET", "RESET", "RESET"]);
-          expect(resetRequests).toBe(2);
-          expect(await containsInviteInDrawer(drawer(page))).toBe(false);
-          await show.click();
-          await expectManualLinkByFocus(invite, label.value, links[1]);
-          expect(await checkLinkStatus(page, links[0])).toBe(410);
-          expect(await checkLinkStatus(page, links[1])).toBe(200);
-          await expectNoInviteLeak(page);
-
-          // 5. Session clearing removes the drawer and leaves no invite link anywhere.
-          await page.evaluate(() =>
-            window.dispatchEvent(
-              new CustomEvent("wasalx:session-expired", {
-                detail: { returnTo: "/app?view=groups" },
-              }),
-            ),
-          );
-          await expect(
-            page.getByRole("heading", {
-              name: t("tenant.session.expiredTitle"),
-            }),
-          ).toBeVisible();
-          await expect(drawer(page)).toHaveCount(0);
-          expect(await containsInviteInDrawer(page.locator("body"))).toBe(
-            false,
-          );
-          await expectNoInviteLeak(page);
-        },
-      );
-      return;
-    }
-
     if (!writable) {
       inviteTest(
         "read-only roles get no invite controls even if the provider is eligible",

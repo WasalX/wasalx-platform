@@ -1,4 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { verifyOwnerGroupInvite } from "./group-invite.fixture";
 import { navigateToView } from "./shell";
 import {
   expect,
@@ -618,7 +619,7 @@ export function registerSliceThreeUiRegressions(
     test(
       "Slice 3 UI regressions stay intact on tablet",
       tabletOnly,
-      async ({ page }, testInfo) => {
+      async ({ page, browser }, testInfo) => {
         await test.step("Overview attention links open target connection, delivery, and review queue", () =>
           verifyOverviewAttention(page));
         await test.step("Inbox denied-access recovery gates Team & access CTA and describes disabled New conversation", () =>
@@ -631,6 +632,8 @@ export function registerSliceThreeUiRegressions(
           verifyGroupInboxEmptyAndErrors(page));
         await test.step("Managed Groups hides select-all controls when filtered empty and restores them", () =>
           verifyEmptyGroupsSelectAll(page));
+        await test.step("Managed-group invite lifecycle verifies denial, concealed obtain, copy, reset reconciliation, 410 invalidation, and session clearing", () =>
+          verifyOwnerGroupInvite(browser, locale, open));
       },
     );
     return;
