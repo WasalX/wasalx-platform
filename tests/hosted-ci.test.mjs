@@ -14,6 +14,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
 import { planSelection } from "../scripts/ci-selection.mjs";
+import { migrationFetchArguments } from "../.github/check-migration-numbers.mjs";
 import {
   assertSeedStep,
   branchFilter,
@@ -72,6 +73,23 @@ function runGateJqBatch(script, cases) {
   return JSON.parse(result.stdout);
 }
 
+test("migration number fetch preserves shallow CI mode and complete local repositories", () => {
+  const common = ["fetch", "--no-tags"];
+  assert.deepEqual(migrationFetchArguments(true), [
+    ...common,
+    "--depth=1",
+    "--refmap=",
+    "origin",
+    "refs/heads/main",
+  ]);
+  assert.deepEqual(migrationFetchArguments(false), [
+    ...common,
+    "--refmap=",
+    "origin",
+    "refs/heads/main",
+  ]);
+});
+
 test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter((file) =>
@@ -129,7 +147,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
           "-" +
           suffix +
           ") }}";
-        assert.deepEqual(job.concurrency, { group, queue: "max" }, name);
+        assert.deepEqual(job.concurrency, { group }, name);
         fullSuiteQueues.delete(name);
         continue;
       }
@@ -161,7 +179,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
           name,
         );
       }
-      assert.deepEqual(job.concurrency, { group, queue: "max" }, name);
+      assert.deepEqual(job.concurrency, { group }, name);
       const strategy = job.strategy;
       const parallel = strategy?.["max-parallel"] ?? 1;
       const prParallel = Number.isInteger(parallel)
@@ -384,7 +402,7 @@ test("CI dispatch uses a single entry point without a ref probe", async () => {
   assert(!Object.hasOwn(on, "workflow_call"));
 });
 
-test("A third dispatch preserves the active run and pending full qualification", async () => {
+test("A third dispatch replaces the pending full qualification", async () => {
   const { concurrency } = parse(await read(".github/workflows/ci.yml"));
   const format = concurrency.group.match(
     /workflow_dispatch' && format\('([^']+)', github\.ref\)/u,
@@ -397,10 +415,7 @@ test("A third dispatch preserves the active run and pending full qualification",
   // GitHub folds group names and replaces the pending run in a single-slot queue.
   const group = (request) =>
     format.replace("{0}", "refs/heads/" + request.ref).toLowerCase();
-  const queue = concurrency.queue ?? "single";
-  const mode =
-    queue.match(/workflow_dispatch' && '(max|single)'/u)?.[1] ?? queue;
-  const pendingSlots = mode === "max" ? 100 : 1;
+  const pendingSlots = 1;
   const retained = [];
   const expected = [];
   for (const [ref, arrivingRef, maintenance] of [
@@ -424,12 +439,12 @@ test("A third dispatch preserves the active run and pending full qualification",
       (request) => group(request) === group(active),
     );
     retained.push([active, ...waiting.slice(-pendingSlots)]);
-    expected.push([active, full, third]);
+    expected.push([active, third]);
   }
   assert.deepEqual(
     retained,
     expected,
-    "A later dispatch must not evict a pending full qualification",
+    "A later dispatch replaces the pending full qualification",
   );
 });
 
@@ -770,10 +785,8 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
             "github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) || " +
             "format('wasalx-run-ci-run-{0}', github.run_id) }}",
           "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
-          queue:
-            "${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}",
         },
-        "Dispatches must queue by ref with cancellation limited to PR runs",
+        "Dispatches must share a ref group with cancellation limited to PR runs",
       );
       continue;
     }
@@ -784,7 +797,6 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
           group:
             "${{ github.event_name == 'workflow_dispatch' && format('deploy-{0}', inputs.environment) || format('release-{0}', github.ref) }}",
           "cancel-in-progress": false,
-          queue: "max",
         },
         file,
       );

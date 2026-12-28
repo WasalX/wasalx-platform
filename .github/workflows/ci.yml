@@ -22,8 +22,6 @@ concurrency:
     ${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) ||
     github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) ||
     format('wasalx-run-ci-run-{0}', github.run_id) }}
-  # A third dispatch must not replace a pending full qualification.
-  queue: ${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -220,8 +218,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     env:
-      ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
-      ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
+      ACTIONLINT_URL: https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
       SHELLCHECK_URL: https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
       SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
       PYFLAKES_URL: https://files.pythonhosted.org/packages/c2/2f/81d580a0fb83baeb066698975cb14a618bdbed7720678566f1b046a95fe8/pyflakes-3.4.0-py2.py3-none-any.whl
@@ -263,7 +261,7 @@ jobs:
 
           shellcheck="$scratch/shellcheck-v0.11.0/shellcheck"
           pyflakes="$scratch/pyflakes-env/bin/pyflakes"
-          "$scratch/actionlint" -version | grep -E '(^| )v?1\.17\.1$'
+          "$scratch/actionlint" -version | grep -E '(^| )v?1\.7\.12$'
           "$shellcheck" --version | grep -Fx 'version: 0.11.0'
           "$pyflakes" --version | grep -E '^3\.4\.0 Python '
           lint=("$scratch/actionlint" "-shellcheck=$shellcheck" "-pyflakes=$pyflakes")
@@ -302,7 +300,6 @@ jobs:
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     concurrency:
       group: ${{ format('non-pr-storybook-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env: &ci-chromium-env
@@ -727,7 +724,6 @@ jobs:
     name: PostgreSQL ${{ matrix.shard }}/4
     concurrency:
       group: ${{ format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     permissions:
@@ -817,7 +813,6 @@ jobs:
     if: *full-suite
     concurrency:
       group: ${{ format('non-pr-portal-browser-build-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -845,7 +840,6 @@ jobs:
     env: *ci-chromium-env
     concurrency:
       group: ${{ format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     strategy:
@@ -1044,7 +1038,6 @@ jobs:
     permissions: {actions: read, contents: read, packages: read}
     concurrency:
       group: ${{ format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &platform-e2e-timeout 6
     env: *ci-chromium-env
@@ -1116,7 +1109,6 @@ jobs:
     if: *full-suite
     concurrency:
       group: ${{ format('non-pr-keycloak-identity-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     env: *ci-chromium-env
@@ -1149,7 +1141,6 @@ jobs:
       needs.integration.result != 'skipped' }}
     concurrency:
       group: ${{ format('non-pr-integration-coverage-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
@@ -1334,7 +1325,6 @@ jobs:
         part: [browser-1, browser-2, native]
     concurrency:
       group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &zammad-compatibility-timeout 31
     steps: &zammad-compatibility-steps
@@ -1447,7 +1437,6 @@ jobs:
       GIT_TERMINAL_PROMPT: '0'
     concurrency:
       group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -1480,7 +1469,6 @@ jobs:
         part: [upgrade]
     concurrency:
       group: ${{ format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: *zammad-compatibility-timeout
     steps: *zammad-compatibility-steps
@@ -1492,7 +1480,6 @@ jobs:
       (github.event_name == 'pull_request' && needs.changes.outputs.clamav == 'true')) }}
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-clamav' || format('non-pr-clamav-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
