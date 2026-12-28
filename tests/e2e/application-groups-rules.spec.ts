@@ -2,6 +2,7 @@ import { openSettingsSection } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerGroupCaptures } from "./group-captures.fixture";
 import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupFormJourneys } from "./group-forms.fixture";
@@ -489,6 +490,7 @@ registerGroupDetailsJourneys("en", role, open, (page, url) =>
 );
 registerGroupInviteJourneys("en", role, open);
 registerGroupNoteJourneys("en", role, expectPathFailure);
+registerGroupCaptures("en", role, open);
 registerQuickJumpJourneys("en", role, open);
 registerUrlStateJourneys("en", role, open);
 registerInboxUrlStateJourneys("en", role, open);
