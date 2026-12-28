@@ -304,6 +304,7 @@ export const unitFiles = [
   "tests/invitation-account.test.mjs",
   "tests/media.test.ts",
   "tests/media-runtime.test.mjs",
+  "tests/connector-media-waha-throughput.test.mjs",
   "tests/outbound-media.test.mjs",
   "tests/observability.test.ts",
   "tests/observability-runtime.test.mjs",
