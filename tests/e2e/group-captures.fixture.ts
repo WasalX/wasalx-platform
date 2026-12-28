@@ -68,6 +68,63 @@ async function seedGroup(request: APIRequestContext) {
   });
 }
 
+/**
+ * Every select on screen shows its whole text: one line of the chosen option,
+ * in the select's own font, is no taller than the select's content box (#1769).
+ * The browser centers that line, and block padding clips it without changing
+ * the control's size, so checking the control alone cannot catch it.
+ */
+async function expectSelectTextFits(record: Locator, tab: string) {
+  const selects = record.locator("select").filter({ visible: true });
+  await expect(selects.first()).toBeVisible();
+  await record.page().evaluate(() => document.fonts.ready);
+  const measured = await selects.evaluateAll((elements) =>
+    elements.map((element) => {
+      const select = element as HTMLSelectElement;
+      const style = getComputedStyle(select);
+      const line = document.createElement("span");
+      line.textContent = select.selectedOptions[0]?.text ?? "";
+      line.style.cssText = "position:fixed;visibility:hidden;white-space:pre";
+      line.style.font = style.font;
+      // A select always draws its text at the font's own line height.
+      line.style.lineHeight = "normal";
+      select.parentElement!.append(line);
+      const text = line.getBoundingClientRect().height;
+      line.remove();
+      return {
+        id: select.id,
+        text,
+        room:
+          select.clientHeight -
+          parseFloat(style.paddingBlockStart) -
+          parseFloat(style.paddingBlockEnd),
+      };
+    }),
+  );
+  for (const { id, text, room } of measured) {
+    expect(text, `${tab} ${id} has text to measure`).toBeGreaterThan(0);
+    expect(room, `${tab} ${id} text is not clipped`).toBeGreaterThanOrEqual(
+      text,
+    );
+  }
+}
+
+/** The icon of a history grant stands in the middle of its tile (#1769). */
+async function expectGrantIconCentered(grant: Locator) {
+  const offset = await grant
+    .locator("span[aria-hidden]")
+    .first()
+    .evaluate((tile) => {
+      const outer = tile.getBoundingClientRect();
+      const inner = tile.querySelector("svg")!.getBoundingClientRect();
+      return [
+        outer.left + outer.width / 2 - inner.left - inner.width / 2,
+        outer.top + outer.height / 2 - inner.top - inner.height / 2,
+      ].map(Math.abs);
+    });
+  for (const distance of offset) expect(distance).toBeLessThanOrEqual(1);
+}
+
 async function captureGroupPage(
   page: Page,
   viewport: string,
@@ -113,6 +170,7 @@ async function captureGroupPage(
   const destination = record.locator("#group-zammad");
   await expect(destination).toHaveValue(team.name);
   await expect(record.locator("#group-rule-set")).not.toHaveValue("");
+  await expectSelectTextFits(record, "cases");
   await capture("group-configuration", destination, [
     record.locator("#group-rule-set"),
     destination,
@@ -134,6 +192,7 @@ async function captureGroupPage(
   await expect(hours.getByRole("listbox")).toHaveCount(0);
   const answer = hours.locator("#group-after-hours-acknowledgement");
   await answer.fill(acknowledgement[locale]);
+  await expectSelectTextFits(record, "hours");
   await capture("group-business-hours", hours, [
     hours.locator("#group-business-hours"),
     calendarField,
@@ -146,6 +205,8 @@ async function captureGroupPage(
   const grant = readers.locator(".group-history-grants > div");
   await expect(grant).toHaveCount(1);
   await expect(grant).toContainText(team.name);
+  await expectSelectTextFits(record, "access");
+  await expectGrantIconCentered(grant);
   await capture("group-history-access", readers, [
     readers.locator("#group-history-visibility"),
     grant,

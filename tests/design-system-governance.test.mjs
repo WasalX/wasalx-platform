@@ -660,6 +660,19 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
 
+test("no later rule gives block padding back to a select whose text must stay whole", async () => {
+  const globals = (await read("app/globals.css")).replace(/\/\*[\s\S]*?\*\//gu, "");
+  // For each `.group select` selector, the padding of its last rule wins: every one has the same specificity.
+  const lastBlockPadding = new Map();
+  for (const [, selectors, body] of globals.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    for (const selector of selectors.split(",").map((part) => part.trim()).filter((part) => /^\.[\w-]+ select$/u.test(part))) {
+      for (const [, longhand, value] of body.matchAll(/(?:^|;)padding(-block)?:([^;]+)/gu)) lastBlockPadding.set(selector, longhand ? value : value.trim().split(/\s+/u)[0]);
+    }
+  }
+  assert.ok(lastBlockPadding.has(".group-config-grid select") && lastBlockPadding.size >= 8, "the shared select groups are checked");
+  assert.deepEqual([...lastBlockPadding].filter(([, value]) => value !== "0"), [], "block padding clips the text of a fixed-height select (#1769)");
+});
+
 test("record pages share one inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
   const [globals, record, english, arabic] = await Promise.all(["app/globals.css", "app/RecordPage.module.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
   assert.match(record, /\.head\.head \{[^}]*padding-inline-start: var\(--record-inset\);/u, "every record header uses the shared inset");
