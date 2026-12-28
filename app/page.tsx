@@ -40,7 +40,6 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pa
 
   return (
     <MarketingMotion initialTheme={initialTheme}>
-      {locale === "ar" && <link rel="preload" href="/fonts/NotoSansArabic-Variable.woff2" as="font" type="font/woff2" crossOrigin="anonymous"/>}
       <a className="marketing-skip" href="#main">{t("marketing.navigation.skip")}</a>
       <header className="marketing-header">
         <Link className="marketing-brand" href="/" aria-label={t("marketing.navigation.homeAria")} dir="ltr">Wasal<span>X</span></Link>
