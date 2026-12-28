@@ -54,6 +54,8 @@ Each control API replica syncs several workspaces at once, so one unreachable he
 
 Member and time zone sync each hold a database connection per workspace while the help desk answers. Keep their sum well below `DATABASE_POOL_SIZE`.
 
+The connector worker reuses a resolved secret in memory for `SECRET_CACHE_TTL_MS` (15000, from 0 to 300000). A secret rewritten under the same reference can stay in use that long. 0 reads the sidecar on every lookup.
+
 ## Case workspace health
 
 Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often
