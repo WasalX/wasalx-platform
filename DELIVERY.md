@@ -9,7 +9,7 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 - **GitHub-native tracking:** Keep roadmaps, milestones, issues, decisions, and status on GitHub — never commit `ROADMAP.md`, TODO trackers, or status logs into the repo. Use standard `gh` flags (`--milestone`, `kind:*`, and `release:blocker` for stop-the-line P0s only) and built-in GitHub Project workflows (no manual worker Project GraphQL calls or custom governance scripts).
 - **Critical reviews (Class 1–6, P0-only):** Non-critical PRs merge on green `ci-gate` with zero review ceremony. Exactly one independent full-diff review (preferring a different provider from the author) is required only when a change touches one of the 6 strict classes: (1) production config, deploys, or data; (2) secrets or credentials; (3) real/customer data loss or exposure (migrations, deletes, retention, audit, backups/restore, auth/permissions, PII boundaries) or safety-critical domain rules until E2E covers them; (4) making anything public; (5) production/real-data hosts, VMs, or external access rules; or (6) repo settings, branch protection, CI/deploy/release gates, or weakening tests. Reviews separate blocking `P0-Blocker`s from non-blocking `P1/P2` notes, keep re-checks scope-locked, cap loops at 3 `NO_GO` rounds (or 2 consecutive repeats), and post `VERDICT: GO (<short-sha>)` when `review-gate` applies.
 - **Merging and native `allow_auto_merge`:** Squash-merge Ready PRs to `main` when `ci-gate` (and any required Class 1–6 review) is green. On Ready PRs where `allow_auto_merge: true`, use native `gh pr merge <N> --auto --squash --match-head-commit <sha>` after open or critical `VERDICT: GO` (disabling auto-merge before pushing new commits outside critical review-gated paths). Never use a `GITHUB_TOKEN` auto-merge bot that suppresses downstream `push` CI/deploy.
-- **Broken `main`:** If `main` turns red, revert first via a PR, then land a forward fix with regression tests.
+- **Broken `main`:** If `main` turns red, follow the [red-main recovery runbook](docs/runbooks/red-main-recovery.md), revert first via a PR, then land a forward fix with regression tests.
 
 ## Checks
 
@@ -30,6 +30,7 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 
 - Run `pnpm run check:changed` for affected local checks, or `pnpm run lint`, `pnpm run typecheck`, and `pnpm test` directly (see [docs/development.md](docs/development.md)).
 - [Pre-commit hooks](.pre-commit-config.yaml) check JS/TS, CSS, YAML, Python, Ruby, shell, SQL, Java, FreeMarker, and Dockerfiles.
+- The required workflow-lint job scans the four checked-in workflows with the pinned actionlint fork, ShellCheck, and Pyflakes. Embedded shell and Python findings fail the job. The fork remains pinned while upstream actionlint#657 lacks `concurrency.queue` support.
 - Service migrations must be additive and consecutively numbered against `main`, with SHA-256 and destructive flags recorded in [migration-reviewed.json](scripts/release/migration-reviewed.json).
 
 ## Environments
@@ -57,6 +58,7 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 
 - Unattended DEV promotion ([scripts/dev-install/README.md](scripts/dev-install/README.md)) selects a `main` SHA with published images and a passing full `ci-gate` + `code-scanning-gate`, verifying image provenance and [migration-reviewed.json](scripts/release/migration-reviewed.json).
 - [release.yml](.github/workflows/release.yml) (`workflow_dispatch`) records commit, image digests, and deploy outcomes for `dev`, `stg`, and `prod`. Production deploys require explicit owner approval, a verified restorable backup, and post-deploy health checks.
+- Before the first owner-approved production rollout, inspect the effective Traefik v3.8 static and dynamic configuration. Check enabled providers, Gateway API CRDs and routes, CRD references, deprecated `peerCertURI`, provider-specific TLS behavior, oversized BasicAuth values, and path-parameter routes. Record the applicable result on issue [#698](https://github.com/WasalX/wasalx-platform/issues/698). No production host is currently in service, so this check remains an owner-only rollout preflight.
 - If Keycloak reaches the help desk over HTTPS at a private address, set `WASALX_KEYCLOAK_PRIVATE_HTTPS_HOSTS` on Keycloak before the upgrade, or its sign-out calls are refused. See [Keycloak prerequisites](docs/runbooks/held-oneshot-prereqs.md).
 
 ### First platform owner

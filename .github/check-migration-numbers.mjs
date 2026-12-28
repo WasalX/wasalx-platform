@@ -1,10 +1,37 @@
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 const migration = /^(services\/[^/]+\/migrations)\/(\d{4})_[a-z0-9_]+\.sql$/u;
 const numberLabel = (number) => String(number).padStart(4, "0");
 
 function gitPaths(args) {
   return execFileSync("git", args, { encoding: "utf8" }).split("\0");
+}
+
+export function migrationFetchArguments(isShallow) {
+  if (typeof isShallow !== "boolean") {
+    throw new TypeError("Expected a boolean shallow-repository state.");
+  }
+  return [
+    "fetch",
+    "--no-tags",
+    ...(isShallow ? ["--depth=1"] : []),
+    "--refmap=",
+    "origin",
+    "refs/heads/main",
+  ];
+}
+
+function repositoryIsShallow() {
+  const state = execFileSync(
+    "git",
+    ["rev-parse", "--is-shallow-repository"],
+    { encoding: "utf8" },
+  ).trim();
+  if (state === "true") return true;
+  if (state === "false") return false;
+  throw new Error(`Unexpected shallow-repository state: ${state}`);
 }
 
 function migrationsByDirectory(paths) {
@@ -60,39 +87,37 @@ function checkNumbers(candidate, main) {
   }
 }
 
-const [event, base] = process.argv.slice(2);
-if (event === "pull_request" && base) {
-  const args = [
-    "diff",
-    "--name-only",
-    "-z",
-    "--no-ext-diff",
-    "--no-renames",
-    "--diff-filter=A",
-    base,
-    "HEAD",
-    "--",
-    ":(glob)services/*/migrations/*",
-  ];
-  const added = migrationsByDirectory(gitPaths(args));
-  if (added.size > 0) {
-    // The PR checkout can predate migrations that have since landed on main.
-    const fetchArgs = [
-      "fetch",
-      "--no-tags",
-      "--depth=1",
-      "--refmap=",
-      "origin",
-      "refs/heads/main",
+export function runMigrationNumberCheck(event, base) {
+  if (event === "pull_request" && base) {
+    const args = [
+      "diff",
+      "--name-only",
+      "-z",
+      "--no-ext-diff",
+      "--no-renames",
+      "--diff-filter=A",
+      base,
+      "HEAD",
+      "--",
+      ":(glob)services/*/migrations/*",
     ];
-    execFileSync("git", fetchArgs, {
-      stdio: "inherit",
-      timeout: 15_000,
-    });
-    checkNumbers(added, migrationsInTree("FETCH_HEAD"));
+    const added = migrationsByDirectory(gitPaths(args));
+    if (added.size > 0) {
+      // The PR checkout can predate migrations that have since landed on main.
+      const fetchArgs = migrationFetchArguments(repositoryIsShallow());
+      execFileSync("git", fetchArgs, {
+        stdio: "inherit",
+        timeout: 15_000,
+      });
+      checkNumbers(added, migrationsInTree("FETCH_HEAD"));
+    }
+  } else if (event === "merge_group") {
+    checkNumbers(migrationsInTree("HEAD"), new Map());
+  } else {
+    throw new Error("Expected a pull request base or a merge group.");
   }
-} else if (event === "merge_group") {
-  checkNumbers(migrationsInTree("HEAD"), new Map());
-} else {
-  throw new Error("Expected a pull request base or a merge group.");
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  runMigrationNumberCheck(...process.argv.slice(2));
 }

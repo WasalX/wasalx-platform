@@ -14,6 +14,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
 import { planSelection } from "../scripts/ci-selection.mjs";
+import { migrationFetchArguments } from "../.github/check-migration-numbers.mjs";
 import {
   assertSeedStep,
   branchFilter,
@@ -71,6 +72,23 @@ function runGateJqBatch(script, cases) {
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
+
+test("migration number fetch preserves shallow CI mode and complete local repositories", () => {
+  const common = ["fetch", "--no-tags"];
+  assert.deepEqual(migrationFetchArguments(true), [
+    ...common,
+    "--depth=1",
+    "--refmap=",
+    "origin",
+    "refs/heads/main",
+  ]);
+  assert.deepEqual(migrationFetchArguments(false), [
+    ...common,
+    "--refmap=",
+    "origin",
+    "refs/heads/main",
+  ]);
+});
 
 test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
   const directory = ".github/workflows";
