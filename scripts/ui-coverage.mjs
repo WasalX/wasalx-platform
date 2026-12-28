@@ -1440,7 +1440,10 @@ export function repositoryUiCoverage(root = projectRoot) {
 }
 
 export function uiCoverageReport(root = projectRoot) {
-  const { screens, rows, controls } = repositoryUiCoverage(root);
+  return formatUiCoverageReport(repositoryUiCoverage(root));
+}
+
+export function formatUiCoverageReport({ screens, rows }) {
   return [
     "## UI screen coverage (static)",
     "",
@@ -1452,54 +1455,7 @@ export function uiCoverageReport(root = projectRoot) {
       ({ role, viewport, covered, uncovered }) =>
         `| ${role} | ${viewport} | ${covered.length}/${screens.length} | ${uncovered.map((route) => `\`${route}\``).join(", ") || "—"} |`,
     ),
-    "",
-    ...controlReport(screens, rows, controls),
   ].join("\n");
-}
-
-function controlReport(screens, rows, inventory) {
-  const total = [...inventory.values()].reduce(
-    (sum, controls) => sum + controls.length,
-    0,
-  );
-  return [
-    "## UI control coverage (static)",
-    "",
-    "Controls are source declarations reachable from an app page or its layouts. Repeated records from one JSX declaration count once per route. The denominator includes conditional controls across roles, viewports and page states.",
-    "",
-    "A Playwright action counts when exactly one control can match on a known route or Storybook story. An unresolved control that could match blocks credit. Actions that may navigate clear the route until a known URL is established. Story actions can credit the same app control in the visual fixture profile.",
-    "",
-    "| Role | Viewport | Covered/total | " +
-      screens.map((route) => `\`${route}\``).join(" | ") +
-      " |",
-    "| --- | --- | ---: | " + screens.map(() => "---:").join(" | ") + " |",
-    ...rows.map(({ role, viewport, coveredControls }) => {
-      const cells = screens.map((route) => {
-        const controls = inventory.get(route) ?? [];
-        const covered = controls.filter(({ source }) =>
-          coveredControls.has(route + " " + source),
-        ).length;
-        return `${covered}/${controls.length}`;
-      });
-      return `| ${role} | ${viewport} | ${coveredControls.size}/${total} | ${cells.join(" | ")} |`;
-    }),
-    "",
-    "### Control inventory by route",
-    "",
-    "| Route | Control | Source | Automated test profiles |",
-    "| --- | --- | --- | --- |",
-    ...[...inventory].flatMap(([route, controls]) =>
-      controls.map(({ role, source }) => {
-        const profiles = rows
-          .filter(({ coveredControls }) =>
-            coveredControls.has(route + " " + source),
-          )
-          .map(({ role, viewport }) => `${role}/${viewport}`);
-        return `| \`${route}\` | ${role} | \`${source}\` | ${profiles.join(", ") || "—"} |`;
-      }),
-    ),
-    "",
-  ];
 }
 
 if (

@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { uiCoverage } from "../scripts/ui-coverage.mjs";
+import {
+  formatUiCoverageReport,
+  uiCoverage,
+} from "../scripts/ui-coverage.mjs";
+
+test("UI coverage report publishes route coverage without a misleading control total", () => {
+  const report = formatUiCoverageReport({
+    screens: ["/"],
+    rows: [
+      {
+        role: "tenant_owner",
+        viewport: "desktop",
+        covered: ["/"],
+        uncovered: [],
+      },
+    ],
+  });
+  assert.match(report, /^## UI screen coverage \(static\)/u);
+  assert.doesNotMatch(report, /^## UI control coverage \(static\)/mu);
+  assert.doesNotMatch(report, /^### Control inventory by route$/mu);
+});
 
 test("UI coverage maps tracked pages and attributable visits", () => {
   const source = {

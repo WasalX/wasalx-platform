@@ -134,14 +134,14 @@ test('durable provider UNKNOWN readback is returned truthfully but original muta
 
 
 test('composed P09 and P11 closures bind all current shared files without widening either inventory', async () => {
- const names=['access-ui.mjs','journeys.mjs','meta-deletion-dev-browser.mjs','meta-deletion-dev-entry.mjs','meta-deletion-dev-fixture.mjs','meta-deletion-dev-guest.mjs','meta-deletion-journey.mjs','meta-transition-dev-browser.mjs','meta-transition-dev-contract.mjs','meta-transition-dev-dispatch.mjs','meta-transition-dev-entry.mjs','meta-transition-dev-guest.mjs','meta-transition-dev-owner.mjs'];
+ const names=['access-ui.mjs','journeys.mjs','viewport-capture.mjs','meta-deletion-dev-browser.mjs','meta-deletion-dev-entry.mjs','meta-deletion-dev-fixture.mjs','meta-deletion-dev-guest.mjs','meta-deletion-journey.mjs','meta-transition-dev-browser.mjs','meta-transition-dev-contract.mjs','meta-transition-dev-dispatch.mjs','meta-transition-dev-entry.mjs','meta-transition-dev-guest.mjs','meta-transition-dev-owner.mjs'];
  const files=await Promise.all(names.map(async path=>({path,sha256:sha(await readFile(new URL('../scripts/release/'+path,import.meta.url)))})));
  const hash=path=>files.find(f=>f.path===path).sha256;
  const manifest={guestDriverSha256:hash('meta-transition-dev-entry.mjs'),p09:{driverFiles:files,guestSha256:hash('meta-transition-dev-guest.mjs'),browserSha256:hash('meta-transition-dev-browser.mjs'),contractSha256:hash('meta-transition-dev-contract.mjs'),platformVerifierSha256:hash('meta-deletion-dev-browser.mjs')}};
  const dir=await mkdtemp(join(tmpdir(),'p09-composed-'));
  try {
   const file=join(dir,'manifest.json');const save=async value=>{const bytes=JSON.stringify(value);await writeFile(file,bytes);return sha(bytes);};
-  assert.equal((await verifyTransitionDriverClosure(file,await save(manifest))).p09.driverFiles.length,13);
+  assert.equal((await verifyTransitionDriverClosure(file,await save(manifest))).p09.driverFiles.length,14);
   for(const name of ['meta-transition-dev-contract.mjs','journeys.mjs']){
    const missing=structuredClone(manifest);missing.p09.driverFiles=files.filter(f=>f.path!==name);
    await assert.rejects(verifyTransitionDriverClosure(file,await save(missing)),/DRIVER_CLOSURE/);
@@ -150,9 +150,9 @@ test('composed P09 and P11 closures bind all current shared files without wideni
   await assert.rejects(verifyTransitionDriverClosure(file,await save(rebound)),/DRIVER_CLOSURE/);
   const {verifyDeletionDriverClosure}=await import('../scripts/release/meta-deletion-dev-entry.mjs');
   const p11Files=files.filter(f=>!f.path.startsWith('meta-transition-dev-')||f.path==='meta-transition-dev-contract.mjs');
-  assert.equal(p11Files.length,8);
+  assert.equal(p11Files.length,9);
   const p11={guestDriverSha256:hash('meta-deletion-dev-entry.mjs'),p11:{driverFiles:p11Files,guestModuleSha256:hash('meta-deletion-dev-guest.mjs')}};
-  assert.equal((await verifyDeletionDriverClosure(file,await save(p11))).p11.driverFiles.length,8);
+  assert.equal((await verifyDeletionDriverClosure(file,await save(p11))).p11.driverFiles.length,9);
   p11.p11.driverFiles=p11Files.filter(f=>f.path!=='meta-deletion-dev-fixture.mjs');
   await assert.rejects(verifyDeletionDriverClosure(file,await save(p11)),/DRIVER_CLOSURE/);
  } finally {await rm(dir,{recursive:true,force:true});}

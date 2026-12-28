@@ -779,7 +779,7 @@ jobs:
           node-version: "24.13.1"
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
-      - name: Map UI screen and control coverage
+      - name: Map UI screen coverage
         run: |
           mkdir -p "$RUNNER_TEMP/test-coverage"
           node scripts/ui-coverage.mjs | tee "$RUNNER_TEMP/test-coverage/ui-coverage.md" >> "$GITHUB_STEP_SUMMARY"
