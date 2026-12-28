@@ -147,7 +147,7 @@ const outage = data({
   health: { zammad: { state: "DEGRADED" } },
 });
 
-let server, Home, Notices, dashboard, Provider;
+let server, Home, Notices, dashboard, Provider, Panel, HelpDesk;
 before(async () => {
   server = await createServer({
     configFile: false,
@@ -157,12 +157,14 @@ before(async () => {
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, hmr: false, watch: null, ws: false },
   });
-  [Home, Notices, dashboard, Provider] = await Promise.all(
+  [Home, Notices, dashboard, Provider, Panel, HelpDesk] = await Promise.all(
     [
       "Home.tsx",
       "NotificationCenter.tsx",
       "dashboard-data.ts",
       "I18nProvider.tsx",
+      "NotificationPanel.tsx",
+      "HelpDeskCheck.tsx",
     ].map((file) => server.ssrLoadModule(`/app/${file}`)),
   );
 });
@@ -503,6 +505,92 @@ test("a late queue and a workspace without a working number are never called fin
   assert.equal(
     items("agent", notReady)[0].detail,
     getMessages("en")["tenant.connections.inboundNotVerified"],
+  );
+});
+
+// A good reading and the age at which this server calls it stale.
+const reading = (minutes, overrides = {}) => ({
+  zammad: {
+    state: "WORKING",
+    last_healthy_at: ago(minutes),
+    check_interval_seconds: 600,
+    stale_after_seconds: 1_800,
+    stale: false,
+    ...overrides,
+  },
+});
+
+test("a help desk reading turns stale at the age the server sets, while the page stays open", () => {
+  const state = (health, at = now) =>
+    dashboard.caseWorkspaceHealth(health, at).state;
+  const health = reading(0);
+  assert.equal(state(health, now + 1_800_000), "working");
+  assert.equal(state(health, now + 1_800_001), "stale");
+  const slower = reading(0, { stale_after_seconds: 10_800 });
+  assert.equal(state(slower, now + 1_800_001), "working");
+  assert.equal(state(slower, now + 10_800_001), "stale");
+  // The server's own verdict stands, also when this device's clock is behind.
+  assert.equal(state(reading(0, { stale: true }), now - 60_000), "stale");
+  const never = reading(0, { last_healthy_at: null, stale: true });
+  assert.deepEqual(dashboard.caseWorkspaceHealth(never, now), {
+    state: "stale",
+    checkedAt: null,
+  });
+  // A failure is never softened to "not checked".
+  for (const failure of ["DEGRADED", "SUSPENDED"])
+    assert.equal(
+      state(reading(9_000, { state: failure, stale: true })),
+      "attention",
+    );
+  assert.equal(state({ zammad: { state: null, stale: false } }), "none");
+  assert.equal(state(undefined), "none");
+});
+
+test("an old help desk reading is neutral with its age on every screen, and never counts", () => {
+  const old = data({ health: reading(360, { stale: true }) });
+  for (const [locale, label, nothing] of [
+    ["en", "Help desk not checked recently · 6 hours ago", "Nothing needs you"],
+    ["ar", "لم يُفحص نظام الدعم مؤخرًا · قبل ٦ ساعات", "لا شيء يحتاج إليك"],
+  ]) {
+    const panel = (health) =>
+      render(locale, Panel.NotificationPanel, {
+        health,
+        items: [],
+        onClose() {},
+        onOpen() {},
+      });
+    const shell = (health) =>
+      render(locale, HelpDesk.HelpDeskNotCheckedTag, { health });
+    for (const html of [
+      home("tenant_owner", { data: old }, locale),
+      panel(old.health),
+      shell(old.health),
+    ]) {
+      assert.ok(text(html).includes(label), html);
+      assert.ok(!text(html).includes(nothing), html);
+      assert.doesNotMatch(html, /data-hue="teal"/u);
+    }
+    assert.match(shell(old.health), /data-hue="gray"/u);
+    const fresh = reading(5);
+    assert.equal(shell(fresh), "");
+    assert.ok(text(panel(fresh)).includes(nothing));
+    assert.match(
+      home("tenant_owner", { data: data({ health: fresh }) }, locale),
+      /data-hue="teal"/u,
+    );
+    const failed = reading(360, { state: "DEGRADED", stale: true });
+    assert.equal(shell(failed), "");
+  }
+  assert.deepEqual(items("tenant_owner", old), []);
+  // Beside real problems the old reading is still said once.
+  const both = text(
+    home("tenant_owner", { data: { ...outage, health: old.health } }),
+  );
+  assert.match(both, /Needs you/u);
+  assert.equal(both.match(/not checked recently/gu).length, 1);
+  assert.doesNotMatch(
+    text(home("tenant_owner", { data: outage })),
+    /not checked/u,
   );
 });
 

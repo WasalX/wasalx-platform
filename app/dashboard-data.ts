@@ -53,6 +53,30 @@ export type DashboardData = {
   health?: RecordRow;
 };
 
+/**
+ * The help desk's health at `now`. A good reading turns stale at the age the server sets, also while the page
+ * stays open; a state other than WORKING is a real failure at any age.
+ */
+export function caseWorkspaceHealth(
+  health: DashboardData["health"],
+  now: number,
+): {
+  state: "none" | "working" | "stale" | "attention";
+  /** The last good check, or null when there was none. */
+  checkedAt: number | null;
+} {
+  const reading = (health?.zammad as RecordRow | undefined) ?? {};
+  const time = Date.parse(String(reading.last_healthy_at ?? ""));
+  const checkedAt = Number.isNaN(time) ? null : time;
+  const reported = String(reading.state ?? "").toUpperCase();
+  if (!reported) return { state: "none", checkedAt };
+  if (reported !== "WORKING") return { state: "attention", checkedAt };
+  const limit = Number(reading.stale_after_seconds ?? Number.NaN) * 1_000;
+  const stale =
+    reading.stale === true || (checkedAt !== null && now - checkedAt > limit);
+  return { state: stale ? "stale" : "working", checkedAt };
+}
+
 export const connectionNeedsAttention = (row: RecordRow) =>
   ["CONNECTING", "ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(
     connectionDisplayState(row),
@@ -146,7 +170,6 @@ export function attentionItems(
   const section = (name: string) =>
     (health[name] as RecordRow | undefined) ?? {};
   const deliveryHealth = section("deliveries");
-  const helpDesk = String(section("zammad").state ?? "").toUpperCase();
   const items: AttentionItem[] = [];
 
   const numbers = data.connections.filter(
@@ -345,7 +368,8 @@ export function attentionItems(
       });
   }
 
-  if (helpDesk && helpDesk !== "WORKING")
+  // A failure is one at any age, so the time does not matter here.
+  if (caseWorkspaceHealth(health, 0).state === "attention")
     items.push({
       id: "case-health",
       kind: "helpDesk",

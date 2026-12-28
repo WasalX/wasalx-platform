@@ -9,6 +9,7 @@
   display: flex;
   inline-size: fit-content;
   max-inline-size: min(86%, 37.5rem);
+  contain: layout style;
   gap: var(--wx-space-2);
   margin-block-start: var(--wx-space-3);
   scroll-margin-block: var(--wx-space-12);
