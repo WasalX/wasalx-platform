@@ -674,7 +674,7 @@ services:
       - clamav-db:/var/lib/clamav
       - ./infra/docker/full/clamav/run.sh:/wasalx/run-clamav.sh:ro
     healthcheck:
-      test: [CMD-SHELL, "test \"$(printf 'PING\\n' | nc -w 2 127.0.0.1 3310)\" = PONG"]
+      test: [CMD-SHELL, "test \"$$(printf 'PING\\n' | nc -w 2 127.0.0.1 3310)\" = PONG"]
       interval: 30s
       timeout: 5s
       start_period: 7m
