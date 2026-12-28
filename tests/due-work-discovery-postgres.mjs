@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { Client } from "pg";
 
 const CURRENT = "app.list_due_worker_tenants";
-// The definition that migration 0270 replaced, created only inside this test's transaction.
+// The definition that this change replaced, created only inside this test's transaction.
 const BEFORE = "app.list_due_worker_tenants_before";
 const BACKLOG = 3_000;
 const id = (kind, tenant, row = 1) =>
@@ -50,6 +50,20 @@ const WORKSPACES = [
   ["privacy job", {}, [job("privacy_jobs", 830)], { privacy: 830 }],
   ["retention sweep", { sweep: 820 }, [], { privacy: 820 }],
   ["routing", {}, [job("client_routing_sync_jobs", 810)], { routing: 810 }],
+  // Retries alone.
+  ["retried event", {}, [event(808, "FAILED_RETRYABLE")], { inbound: 808 }],
+  [
+    "retried delivery",
+    {},
+    [message(807, "FAILED_RETRYABLE")],
+    { delivery: 807 },
+  ],
+  [
+    "retried connection work",
+    {},
+    [job("connection_operations", 806, "FAILED_RETRYABLE")],
+    { connection: 806 },
+  ],
   // All together: one row for each type, at its oldest due time.
   [
     "everything",
@@ -177,7 +191,8 @@ const WORKSPACES = [
     ],
     {},
   ]),
-  // Everything a queued message needs before it can go out. Its expired sends still need settling.
+  // Everything a queued or claimed message needs before it can go out. A send that never reported
+  // back must still be settled, whatever the settings are.
   ...[
     ["paused connection", { connection: "PAUSED" }],
     ["revoked connection", { connection: "REVOKED" }],
@@ -186,13 +201,19 @@ const WORKSPACES = [
     ["help desk down", { zammad: "FAILED" }],
     ["no help desk", { zammad: null }],
     ["no retention policy", { policy: false }],
-  ].map(([name, settings], index) => [
-    name,
-    settings,
-    [message(570), message(569, "CLAIMED", lease.expired)],
-    {},
-    { settled: 560 - index },
-  ]),
+  ].flatMap(([name, settings], index) => {
+    const blocked = [message(570), message(569, "CLAIMED", lease.expired)];
+    const unsettled = message(560 - index, "SENDING", lease.expired);
+    return [
+      [name, settings, blocked, {}],
+      [
+        `${name}, unsettled send`,
+        settings,
+        [...blocked, unsettled],
+        { delivery: unsettled.minutes },
+      ],
+    ];
+  }),
   // Routes. A blocked route must not hide a newer message on a usable one.
   [
     "inactive group",
@@ -243,17 +264,13 @@ const WORKSPACES = [
   // Equal due times are ordered by workspace, then by type.
   ["tie one", {}, [event(480), message(480)], { inbound: 480, delivery: 480 }],
   ["tie two", {}, [event(480)], { inbound: 480 }],
-].map(([name, settings, work, listed, extra], index) => {
-  if (!extra) return { tenant: index + 1, name, settings, work, listed };
-  // One more message whose send never reported back, which no setting may hide.
-  return {
-    tenant: index + 1,
-    name,
-    settings,
-    work: [...work, message(extra.settled, "SENDING", lease.expired)],
-    listed: { delivery: extra.settled },
-  };
-});
+].map(([name, settings, work, listed], index) => ({
+  tenant: index + 1,
+  name,
+  settings,
+  work,
+  listed,
+}));
 
 /**
  * Which workspaces have due work decides who gets served, so this compares the function with fixed
@@ -271,7 +288,14 @@ export async function verifyDueWorkDiscovery({ adminUrl, workerConfig }) {
     await verifyFunctionSecurity(admin);
     await admin.query("BEGIN");
     try {
-      await createPreviousVersion(admin, role);
+      await createPrevious(
+        admin,
+        role,
+        "0123_zammad_direct_conversation_projection.sql",
+        CURRENT,
+        BEFORE,
+      );
+      await admin.query(`ALTER FUNCTION ${BEFORE}(integer) SET jit=off`);
       const run = async (name, limit) => {
         await admin.query(`SET LOCAL ROLE ${role}`);
         const { rows } = await admin.query(
@@ -324,11 +348,13 @@ export async function verifyDueWorkDiscovery({ adminUrl, workerConfig }) {
       await compare("one long backlog");
       const crowd = await verifyCrowd(admin, run);
       await compare("more workspaces than one page");
+      const syncs = await verifyGroupSyncs(admin, role);
       return {
         workspaces: WORKSPACES.length,
         expected: expected.length,
         reads,
         crowd,
+        syncs,
       };
     } finally {
       await admin.query("ROLLBACK");
@@ -339,53 +365,61 @@ export async function verifyDueWorkDiscovery({ adminUrl, workerConfig }) {
 }
 
 async function verifyFunctionSecurity(admin) {
-  const {
-    rows: [settings],
-  } = await admin.query(
-    `SELECT pg_get_userbyid(p.proowner) AS owner,p.prosecdef AS definer,p.provolatile AS volatility,p.proconfig AS config,
+  for (const [name, config, result] of [
+    [CURRENT, ["jit=off"], "TABLE(tenant_id uuid, work_type text)"],
+    [SYNC, [], "integer"],
+  ]) {
+    const {
+      rows: [settings],
+    } = await admin.query(
+      `SELECT pg_get_userbyid(p.proowner) AS owner,p.prosecdef AS definer,p.provolatile AS volatility,p.proconfig AS config,
             pg_get_function_arguments(p.oid) AS arguments,pg_get_function_result(p.oid) AS result,
             ARRAY(SELECT grantee.rolname::text FROM aclexplode(p.proacl) acl JOIN pg_roles grantee ON grantee.oid=acl.grantee
                    WHERE acl.privilege_type='EXECUTE' ORDER BY 1) AS callers,
             EXISTS(SELECT 1 FROM aclexplode(p.proacl) acl WHERE acl.grantee=0) AS public
-       FROM pg_proc p WHERE p.oid='${CURRENT}(integer)'::regprocedure`,
-  );
-  assert.deepEqual(settings, {
-    owner: "wasalx_scheduler_reader",
-    definer: true,
-    volatility: "v",
-    config: [
-      "search_path=pg_catalog, public, app",
-      "row_security=off",
-      "jit=off",
-    ],
-    arguments: "scan_limit integer DEFAULT 200",
-    result: "TABLE(tenant_id uuid, work_type text)",
-    callers: [
-      "wasalx_app",
-      "wasalx_connector_worker",
-      "wasalx_scheduler_reader",
-    ],
-    public: false,
-  });
+       FROM pg_proc p WHERE p.oid='${name}(integer)'::regprocedure`,
+    );
+    assert.deepEqual(
+      settings,
+      {
+        owner: "wasalx_scheduler_reader",
+        definer: true,
+        volatility: "v",
+        config: [
+          "search_path=pg_catalog, public, app",
+          "row_security=off",
+          ...config,
+        ],
+        arguments: "scan_limit integer DEFAULT 200",
+        result,
+        callers: [
+          "wasalx_app",
+          "wasalx_connector_worker",
+          "wasalx_scheduler_reader",
+        ],
+        public: false,
+      },
+      name,
+    );
+  }
 }
 
-async function createPreviousVersion(admin, role) {
+/** Creates the version of a function that `file` defined, under another name. */
+async function createPrevious(admin, role, file, name, previous) {
   const sql = await readFile(
-    new URL(
-      "../services/control-api/migrations/0123_zammad_direct_conversation_projection.sql",
-      import.meta.url,
-    ),
+    new URL(`../services/control-api/migrations/${file}`, import.meta.url),
     "utf8",
   );
-  const start = sql.indexOf(`CREATE OR REPLACE FUNCTION ${CURRENT}(`);
+  const start = sql.indexOf(`CREATE OR REPLACE FUNCTION ${name}(`);
   const end = sql.indexOf("\n$$;", start);
-  assert.ok(start >= 0 && end > start, "the previous version is in 0123");
-  await admin.query(sql.slice(start, end + 4).replace(CURRENT, BEFORE));
-  await admin.query(`ALTER FUNCTION ${BEFORE}(integer) SET jit=off`);
+  assert.ok(start >= 0 && end > start, `${file} defines ${name}`);
+  await admin.query(sql.slice(start, end + 4).replace(name, previous));
   await admin.query(
-    `ALTER FUNCTION ${BEFORE}(integer) OWNER TO wasalx_scheduler_reader`,
+    `ALTER FUNCTION ${previous}(integer) OWNER TO wasalx_scheduler_reader`,
   );
-  await admin.query(`GRANT EXECUTE ON FUNCTION ${BEFORE}(integer) TO ${role}`);
+  await admin.query(
+    `GRANT EXECUTE ON FUNCTION ${previous}(integer) TO ${role}`,
+  );
 }
 
 const analyze = (admin) =>
@@ -447,6 +481,110 @@ async function verifyCrowd(admin, run) {
     })),
   );
   return count;
+}
+
+const SYNC = "app.queue_due_group_syncs";
+const SYNC_BEFORE = "app.queue_due_group_syncs_before";
+/** Connections, their latest work and whether the scan must queue a sync. The first ones sort first. */
+const SYNCS = [
+  ["failed in this window", { failed: true }, false],
+  ["also failed in this window", { failed: true }, false],
+  ["never synced", {}, true],
+  ["degraded", { connection: "DEGRADED" }, true],
+  ["synced an hour ago", { synced: 60 }, true],
+  ["synced two hours ago", { synced: 120 }, true],
+  ["synced recently", { synced: 5 }, false],
+  ["already queued", { pending: "QUEUED" }, false],
+  ["waiting to retry", { pending: "FAILED_RETRYABLE" }, false],
+  ["paused", { connection: "PAUSED" }, false],
+  ["revoked", { connection: "REVOKED" }, false],
+  ["session not working", { session: "FAILED" }, false],
+  ["retired session", { ownership: "RETIRED" }, false],
+  ["suspended", { state: "SUSPENDED" }, false],
+  ["provisioning", { state: "PROVISIONING" }, false],
+  ["not WAHA", { provider: "META" }, false],
+];
+
+/** Connections that failed in this window may not use up the page. Otherwise the same ones are queued as before. */
+async function verifyGroupSyncs(admin, role) {
+  await createPrevious(
+    admin,
+    role,
+    "0140_gows_group_lifecycle_safety.sql",
+    SYNC,
+    SYNC_BEFORE,
+  );
+  // Leave only this list's connections eligible. The transaction is rolled back.
+  await admin.query("UPDATE connections SET state='PAUSED'");
+  const names = new Map();
+  for (const [index, [name, settings]] of SYNCS.entries()) {
+    const tenant = 2_001 + index;
+    names.set(id("00002", tenant), name);
+    await seedWorkspace(admin, { tenant, name, settings, work: [] });
+    if (settings.provider !== "META")
+      await admin.query(
+        "UPDATE connections SET provider='WAHA',engine='GOWS' WHERE id=$1",
+        [id("00002", tenant)],
+      );
+    const add = (state, key, finished) =>
+      admin.query(
+        `INSERT INTO connection_operations(tenant_id,connection_id,state,operation_type,idempotency_key,payload,requested_by_type,requested_by_id,request_id,completed_at)
+         VALUES($1,$2::uuid,$3,'SYNC_GROUPS',${key},'{}','SYSTEM','fixture','fixture',now()-$4::integer*interval '1 minute')`,
+        [tenantId(tenant), id("00002", tenant), state, finished],
+      );
+    if (settings.synced) await add("SUCCEEDED", "'synced'", settings.synced);
+    if (settings.pending) await add(settings.pending, "'pending'", null);
+    // The next window too, in case one starts while this test runs.
+    for (const window of settings.failed ? [0, 1] : [])
+      await add(
+        "FAILED_TERMINAL",
+        `'automatic-group-sync:'||$2::uuid||':'||(floor(extract(epoch FROM statement_timestamp())/900)::bigint+${window})`,
+        1,
+      );
+  }
+  // Two scans in a row, with the connections that each one queued.
+  const queue = async (name, limit) => {
+    await admin.query("SAVEPOINT queue");
+    const seen = new Set();
+    const scans = [];
+    for (let scan = 0; scan < 2; scan += 1) {
+      await admin.query(`SET LOCAL ROLE ${role}`);
+      const {
+        rows: [{ queued }],
+      } = await admin.query(`SELECT ${name}($1) AS queued`, [limit]);
+      await admin.query("RESET ROLE");
+      const added = (
+        await admin.query(
+          `SELECT connection_id FROM connection_operations
+            WHERE idempotency_key LIKE 'automatic-group-sync:%' AND state='QUEUED' ORDER BY connection_id`,
+        )
+      ).rows
+        .map((row) => names.get(row.connection_id))
+        .filter((connection) => !seen.has(connection));
+      added.forEach((connection) => seen.add(connection));
+      assert.equal(queued, added.length);
+      scans.push(added);
+    }
+    await admin.query("ROLLBACK TO SAVEPOINT queue");
+    return scans;
+  };
+  const due = SYNCS.filter(([, , expected]) => expected).map(([name]) => name);
+  assert.deepEqual(await queue(SYNC, 200), [due, []]);
+  assert.deepEqual(await queue(SYNC_BEFORE, 200), [due, []]);
+  assert.deepEqual(
+    await queue(SYNC, 2),
+    [
+      ["never synced", "degraded"],
+      ["synced an hour ago", "synced two hours ago"],
+    ],
+    "connections that were never synced go first, past the failed ones",
+  );
+  assert.deepEqual(
+    await queue(SYNC_BEFORE, 2),
+    [[], []],
+    "the previous version stopped at the failed connections",
+  );
+  return due.length;
 }
 
 const due = "now()-$1*interval '1 minute'";
