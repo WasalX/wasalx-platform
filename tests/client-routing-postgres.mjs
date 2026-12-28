@@ -203,8 +203,8 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
       for (const matcher of client.matchers) {
         await admin.query(
           `INSERT INTO client_routing_matchers
-          (tenant_id,routing_version_id,source_id,client_id,client_name,zammad_group_id,owner_id,kind,value)
-          VALUES($1,$2,'manual',$3,$4,$5,$6,$7,$8)`,
+          (tenant_id,routing_version_id,source_id,route_source_id,client_id,client_name,zammad_group_id,owner_id,kind,value)
+          VALUES($1,$2,'manual','manual',$3,$4,$5,$6,$7,$8)`,
           [
             tenant,
             id,
