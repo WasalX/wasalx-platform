@@ -69,7 +69,7 @@ export const englishCaseMessages = {
   "inbox.replyUnavailable":
     "You cannot reply to the customer here. You can still add an internal note.",
   "inbox.readOnly":
-    "You can read this conversation. You need team access to change it.",
+    "You can only read this conversation. An {owner} or {admin} can give you “{access}” in {teams}.",
   "inbox.choose": "Choose a conversation",
   "inbox.unavailable": "This conversation is not available to you.",
   "inbox.unknown":

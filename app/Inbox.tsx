@@ -1535,9 +1535,7 @@ export function Inbox({
     </>
   ) : null;
 
-  const composer = !detail ? null : !canWrite || !detail.can_update ? (
-    <p className={styles.hint}>{t("inbox.readOnly")}</p>
-  ) : detail.closed &&
+  const composer = !detail || !canUpdate ? null : detail.closed &&
     !hasContent &&
     !modes[detail.id] &&
     !outgoingHere ? null : !internal && windowClosed ? (
@@ -1719,6 +1717,17 @@ export function Inbox({
               ) : undefined
             }
           />
+        ) : null}
+        {detail && !canUpdate && !conversationLoading ? (
+          <p className={styles.readOnly}>
+            <MarketingIcon name="lock" />
+            {t("inbox.readOnly", {
+              owner: t("tenant.role.tenant_owner"),
+              admin: t("tenant.role.tenant_admin"),
+              access: t("teamsAdmin.change"),
+              teams: t("shell.settings.teams"),
+            })}
+          </p>
         ) : null}
         {error || unknown ? (
           // While the send is on its way its message says so; the check appears only when it is in doubt.
