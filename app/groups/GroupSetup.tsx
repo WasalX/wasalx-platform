@@ -5,14 +5,17 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
   type RefObject,
 } from "react";
-import { InlineConfirmation } from "../ModalDialog";
+import { flushSync } from "react-dom";
+import { focusResult, InlineConfirmation } from "../ModalDialog";
 import { RecordHead, RecordPage, RecordSheet } from "../RecordPage";
 import { GroupInvite } from "../GroupInvite";
+import { EditorField } from "../EditorForm";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import type { IconName } from "../MarketingIcon";
 import {
@@ -23,6 +26,7 @@ import {
   Segmented,
   Tag,
 } from "../design-system/kit";
+import { busyButton } from "../design-system/primitives";
 import { isAbortError } from "../../lib/bot-conversations";
 import { formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
 import {
@@ -60,6 +64,7 @@ const NativeRoutingSync = lazy(async () => ({
 }));
 const SETUP_TABS = ["cases", "hours", "access"] as const;
 type SetupTab = (typeof SETUP_TABS)[number];
+type BindingErrors = Partial<Record<keyof GroupConfigurationForm, string>>;
 
 export function GroupConfigurationDrawer({
   groupId,
@@ -104,6 +109,12 @@ export function GroupConfigurationDrawer({
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  // Errors show once Save is pressed with a rejected field, until a save starts.
+  const [rejected, setRejected] = useState(false);
+  const [accessRejected, setAccessRejected] = useState(false);
+  const saveResult = useRef<HTMLSpanElement>(null);
+  const accessResult = useRef<HTMLDivElement>(null);
+  const accessChanged = useRef(false);
   const [routingCatalog, setRoutingCatalog] =
     useState<ZammadRoutingCatalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
@@ -118,7 +129,9 @@ export function GroupConfigurationDrawer({
   const [historyNotice, setHistoryNotice] = useState<string | null>(null);
   const [grantType, setGrantType] = useState<"USER" | "TEAM">("TEAM");
   const [grantSubject, setGrantSubject] = useState("");
-  const [grantPending, setGrantPending] = useState(false);
+  // The grant being removed, or "new" for the one being added.
+  const [pendingGrant, setPendingGrant] = useState<string | null>(null);
+  const grantPending = pendingGrant !== null;
   const about = useGroupAbout(groupId, mutationHeaders);
   const receiveAbout = about.receive;
   const historySaveKey = useRef<string | null>(null);
@@ -204,10 +217,8 @@ export function GroupConfigurationDrawer({
   const loadCatalog = useCallback(
     async (signal?: AbortSignal, background = false) => {
       // Background refreshes keep the routing fields enabled so an operator's selection is not interrupted.
-      if (!background) {
-        setCatalogLoading(true);
-        setCatalogError(null);
-      }
+      // A failure stays on screen while it is retried, so Retry keeps focus.
+      if (!background) setCatalogLoading(true);
       try {
         const response = await fetch("/api/zammad/routing-catalogs", {
           cache: "no-store",
@@ -346,30 +357,34 @@ export function GroupConfigurationDrawer({
     detail?.ticket_events_managed?.reference_received === true;
   const replyManaged =
     detail?.ticket_events_managed?.before_agent_reply === true;
-  const formBlockers: string[] = [];
+  const bindingErrors: BindingErrors = {};
   if (form) {
     if (!form.displayName.trim())
-      formBlockers.push(t("tenant.group.configuration.blockers.name"));
+      bindingErrors.displayName = t("tenant.group.configuration.blockers.name");
     if (!form.zammadGroupId.trim())
-      formBlockers.push(t("tenant.group.configuration.blockers.destination"));
+      bindingErrors.zammadGroupId = t(
+        "tenant.group.configuration.blockers.destination",
+      );
     if (!form.ruleSetId)
-      formBlockers.push(t("tenant.group.configuration.blockers.ruleSet"));
+      bindingErrors.ruleSetId = t(
+        "tenant.group.configuration.blockers.ruleSet",
+      );
     if (!acknowledgementManaged && !form.acknowledgementTemplate.trim())
-      formBlockers.push(
-        t("tenant.group.configuration.blockers.acknowledgement"),
+      bindingErrors.acknowledgementTemplate = t(
+        "tenant.group.configuration.blockers.acknowledgement",
       );
     if (!replyManaged && !form.agentPrefix.trim())
-      formBlockers.push(t("tenant.group.configuration.blockers.agentPrefix"));
+      bindingErrors.agentPrefix = t(
+        "tenant.group.configuration.blockers.agentPrefix",
+      );
     if (
       !Number.isInteger(Number(form.maxIdentifiers)) ||
       Number(form.maxIdentifiers) < 1 ||
       Number(form.maxIdentifiers) > 100
     ) {
-      formBlockers.push(
-        t("tenant.group.configuration.blockers.identifierLimit", {
-          min: formatNumber(1, locale),
-          max: formatNumber(100, locale),
-        }),
+      bindingErrors.maxIdentifiers = t(
+        "tenant.group.configuration.blockers.identifierLimit",
+        { min: formatNumber(1, locale), max: formatNumber(100, locale) },
       );
     }
     if (
@@ -377,26 +392,31 @@ export function GroupConfigurationDrawer({
       Number(form.retentionDays) < 1 ||
       Number(form.retentionDays) > 3650
     ) {
-      formBlockers.push(
-        t("tenant.group.configuration.blockers.retention", {
-          min: formatNumber(1, locale),
-          max: formatNumber(3650, locale),
-        }),
+      bindingErrors.retentionDays = t(
+        "tenant.group.configuration.blockers.retention",
+        { min: formatNumber(1, locale), max: formatNumber(3650, locale) },
       );
     }
     if (
       form.assignmentMode === "fixed_owner" &&
       !/^[1-9]\d{0,9}$/.test(form.fixedOwnerId)
     ) {
-      formBlockers.push(t("tenant.group.configuration.blockers.fixedOwner"));
+      bindingErrors.fixedOwnerId = t(
+        "tenant.group.configuration.blockers.fixedOwner",
+      );
     }
     if (
       form.businessHoursMode === "ZAMMAD_CALENDAR" &&
       !form.businessHoursCalendarId.trim()
     ) {
-      formBlockers.push(t("tenant.group.configuration.blockers.calendar"));
+      bindingErrors.businessHoursCalendarId = t(
+        "tenant.group.configuration.blockers.calendar",
+      );
     }
   }
+  const formBlockers = Object.values(bindingErrors);
+  const shownErrors: BindingErrors =
+    rejected && bindingDirty ? bindingErrors : {};
   const runtimeBlockers: string[] = detail
     ? groupActivationCodes(detail)
         .filter(
@@ -542,8 +562,16 @@ export function GroupConfigurationDrawer({
           (owner) => owner.id === grant.subject_external_id,
         )?.name ?? t("tenant.group.history.access.unknownMember"));
   const readinessBlockers = [...formBlockers, ...runtimeBlockers];
+  const catalogDisabled =
+    !canConfigure || catalogLoading || Boolean(catalogError);
+  // Conditions no field can fix now; the readiness list and the footer name them.
   const saveBlocked = Boolean(
-    formBlockers.length || (form?.state === "ACTIVE" && runtimeBlockers.length),
+    (form?.state === "ACTIVE" && runtimeBlockers.length) ||
+    (!ruleSets && bindingErrors.ruleSetId) ||
+    (catalogDisabled &&
+      (bindingErrors.zammadGroupId ||
+        bindingErrors.fixedOwnerId ||
+        bindingErrors.businessHoursCalendarId)),
   );
 
   const requestClose = () => {
@@ -676,7 +704,8 @@ export function GroupConfigurationDrawer({
       (!grantId && !grantSubject)
     )
       return;
-    setGrantPending(true);
+    setAccessRejected(false);
+    setPendingGrant(grantId ?? "new");
     setHistoryError(null);
     setHistoryNotice(null);
     try {
@@ -707,6 +736,7 @@ export function GroupConfigurationDrawer({
       grantOperationKeys.current.delete(operation);
       setGrantSubject("");
       await loadHistory(true);
+      accessChanged.current = true;
       setHistoryNotice(
         t(
           grantId
@@ -719,12 +749,13 @@ export function GroupConfigurationDrawer({
         operatorFailureMessage(error, t("tenant.group.history.errors.access")),
       );
     } finally {
-      setGrantPending(false);
+      setPendingGrant(null);
     }
   };
 
   const saveBinding = async () => {
-    if (!form || saveBlocked || saving || !canConfigure) return false;
+    if (!form || formBlockers.length || saveBlocked || saving || !canConfigure)
+      return false;
     setSaving(true);
     setSaveError(null);
     setSaveSuccess(null);
@@ -801,9 +832,26 @@ export function GroupConfigurationDrawer({
 
   // One Save for the panel. The two records keep their own revisions, so a conflict in one never hides the other.
   const busySaving = saving || historySaving || about.saving;
+  const invalid =
+    (bindingDirty && formBlockers.length > 0) ||
+    (historyDirty && (historyRetentionInvalid || historyAgentPrefixInvalid));
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSave) return;
+    const setup = event.currentTarget;
+    flushSync(() => setRejected(invalid));
+    if (invalid) {
+      const field = setup.querySelector<HTMLElement>(
+        '[aria-invalid="true"]:enabled',
+      );
+      const panel = SETUP_TABS.find((item) =>
+        document.getElementById(`group-panel-${item}`)?.contains(field),
+      );
+      if (panel) flushSync(() => setTab(panel));
+      field?.closest("details")?.setAttribute("open", "");
+      field?.focus();
+      return;
+    }
     if (bindingDirty && !(await saveBinding())) return;
     if (historyDirty) await saveHistory();
     if (about.dirty && !(await about.save())) setTab("cases");
@@ -836,11 +884,27 @@ export function GroupConfigurationDrawer({
   };
 
   const canSave =
-    canConfigure &&
-    !busySaving &&
-    dirty &&
-    !(bindingDirty && saveBlocked) &&
-    !(historyDirty && (historyRetentionInvalid || historyAgentPrefixInvalid));
+    canConfigure && !busySaving && dirty && !(bindingDirty && saveBlocked);
+  // A removed grant takes its button with it.
+  useLayoutEffect(() => {
+    if (!historyNotice || !accessChanged.current) return;
+    accessChanged.current = false;
+    focusResult(accessResult.current);
+  }, [historyNotice]);
+  // A finished save leaves nothing to save, so focus moves from the button to the saved state beside it.
+  useLayoutEffect(() => {
+    if (!busySaving && (saveSuccess || historyNotice || about.done))
+      focusResult(saveResult.current);
+  }, [about.done, busySaving, historyNotice, saveSuccess]);
+  // A successful retry removes the catalogue alert; the current tab stands just before it.
+  useLayoutEffect(() => {
+    if (!catalogLoading && !catalogError)
+      focusResult(
+        document.querySelector<HTMLElement>(
+          '[role="tab"][aria-selected="true"]',
+        ),
+      );
+  }, [catalogError, catalogLoading]);
   const teamOptions = (routingCatalog?.groups ?? []).map((group) => ({
     value: group.id,
     label: group.name,
@@ -851,8 +915,6 @@ export function GroupConfigurationDrawer({
     ),
     disabled: !group.active || !group.serviceIdentityCanCreate,
   }));
-  const catalogDisabled =
-    !canConfigure || catalogLoading || Boolean(catalogError);
   const historyDisabled = !canConfigure || !history?.group_workspace_enabled;
   const isOn = form?.state === "ACTIVE";
   const connectionName = connectionNames.get(
@@ -994,6 +1056,7 @@ export function GroupConfigurationDrawer({
               <form
                 id="group-setup-form"
                 className={`group-config-fields ${styles.form}`}
+                noValidate
                 onSubmit={submit}
               >
                 {!canConfigure ? (
@@ -1046,7 +1109,7 @@ export function GroupConfigurationDrawer({
                     <button
                       type="button"
                       className="button small"
-                      disabled={catalogLoading}
+                      {...busyButton(catalogLoading)}
                       onClick={() => void loadCatalog()}
                     >
                       {t(
@@ -1073,13 +1136,16 @@ export function GroupConfigurationDrawer({
                         id="group-when"
                       >
                         <div className="group-config-grid">
-                          <label
+                          <EditorField
                             className="group-config-wide"
-                            htmlFor="group-rule-set"
+                            label={t(
+                              "tenant.group.configuration.context.ruleSet",
+                            )}
+                            immediateError={shownErrors.ruleSetId}
                           >
-                            {t("tenant.group.configuration.context.ruleSet")}
                             <select
                               id="group-rule-set"
+                              required={canConfigure}
                               dir="auto"
                               value={form.ruleSetId}
                               disabled={!canConfigure || !ruleSets}
@@ -1110,7 +1176,7 @@ export function GroupConfigurationDrawer({
                                 </option>
                               ))}
                             </select>
-                          </label>
+                          </EditorField>
                         </div>
                         {rules?.length ? (
                           <ul
@@ -1162,6 +1228,8 @@ export function GroupConfigurationDrawer({
                             value={form.zammadGroupId}
                             options={teamOptions}
                             disabled={catalogDisabled}
+                            required={canConfigure}
+                            error={shownErrors.zammadGroupId}
                             onChange={(value) => {
                               update("zammadGroupId", value);
                               if (
@@ -1231,6 +1299,8 @@ export function GroupConfigurationDrawer({
                                   disabled: !owner.active,
                                 }))}
                               disabled={catalogDisabled || !form.zammadGroupId}
+                              required={canConfigure}
+                              error={shownErrors.fixedOwnerId}
                               onChange={(value) =>
                                 update("fixedOwnerId", value)
                               }
@@ -1248,21 +1318,26 @@ export function GroupConfigurationDrawer({
                         id="group-tell"
                       >
                         <div className="group-config-grid">
-                          <label
+                          <EditorField
                             className="group-config-wide"
-                            htmlFor="group-acknowledgement"
-                          >
-                            {t(
+                            label={t(
                               "tenant.group.configuration.messages.acknowledgement",
                             )}
+                            help={t(
+                              acknowledgementManaged
+                                ? "tenant.group.configuration.messages.workflowManaged"
+                                : "tenant.group.configuration.messages.acknowledgementHelp",
+                            )}
+                            immediateError={shownErrors.acknowledgementTemplate}
+                          >
                             <textarea
                               id="group-acknowledgement"
+                              required={canConfigure && !acknowledgementManaged}
                               dir="auto"
                               rows={2}
                               value={form.acknowledgementTemplate}
                               maxLength={1000}
                               disabled={!canConfigure || acknowledgementManaged}
-                              aria-describedby="group-acknowledgement-help"
                               onChange={(event) =>
                                 update(
                                   "acknowledgementTemplate",
@@ -1270,14 +1345,7 @@ export function GroupConfigurationDrawer({
                                 )
                               }
                             />
-                            <small id="group-acknowledgement-help">
-                              {t(
-                                acknowledgementManaged
-                                  ? "tenant.group.configuration.messages.workflowManaged"
-                                  : "tenant.group.configuration.messages.acknowledgementHelp",
-                              )}
-                            </small>
-                          </label>
+                          </EditorField>
                         </div>
                       </Step>
                       {about.form ? (
@@ -1316,13 +1384,23 @@ export function GroupConfigurationDrawer({
                   <details className={styles.more}>
                     <summary>{t("groupSetup.more")}</summary>
                     <div className="group-config-grid">
-                      <label
+                      <EditorField
                         className="group-config-wide"
-                        htmlFor="group-wasalx-name"
+                        label={t("tenant.group.configuration.context.name")}
+                        help={t(
+                          "tenant.group.configuration.context.sourceName",
+                          {
+                            name: String(
+                              detail.provider_display_name ??
+                                t("tenant.connection.notReported"),
+                            ),
+                          },
+                        )}
+                        immediateError={shownErrors.displayName}
                       >
-                        {t("tenant.group.configuration.context.name")}
                         <input
                           id="group-wasalx-name"
+                          required={canConfigure}
                           dir="auto"
                           value={form.displayName}
                           maxLength={160}
@@ -1331,15 +1409,7 @@ export function GroupConfigurationDrawer({
                             update("displayName", event.target.value)
                           }
                         />
-                        <small>
-                          {t("tenant.group.configuration.context.sourceName", {
-                            name: String(
-                              detail.provider_display_name ??
-                                t("tenant.connection.notReported"),
-                            ),
-                          })}
-                        </small>
-                      </label>
+                      </EditorField>
                       <label htmlFor="group-state">
                         {t("tenant.group.configuration.context.state")}
                         <select
@@ -1365,11 +1435,14 @@ export function GroupConfigurationDrawer({
                           </option>
                         </select>
                       </label>
-                      <label htmlFor="group-max-identifiers">
-                        {t(
+                      <EditorField
+                        label={t(
                           "tenant.group.configuration.messages.maxIdentifiers",
                         )}
+                        immediateError={shownErrors.maxIdentifiers}
+                      >
                         <input
+                          required={canConfigure}
                           id="group-max-identifiers"
                           type="number"
                           min="1"
@@ -1380,10 +1453,15 @@ export function GroupConfigurationDrawer({
                             update("maxIdentifiers", event.target.value)
                           }
                         />
-                      </label>
-                      <label htmlFor="group-retention">
-                        {t("tenant.group.configuration.messages.retentionDays")}
+                      </EditorField>
+                      <EditorField
+                        label={t(
+                          "tenant.group.configuration.messages.retentionDays",
+                        )}
+                        immediateError={shownErrors.retentionDays}
+                      >
                         <input
+                          required={canConfigure}
                           id="group-retention"
                           type="number"
                           min="1"
@@ -1394,7 +1472,7 @@ export function GroupConfigurationDrawer({
                             update("retentionDays", event.target.value)
                           }
                         />
-                      </label>
+                      </EditorField>
                       <label
                         className="group-config-check group-config-wide"
                         htmlFor="group-media"
@@ -1489,6 +1567,8 @@ export function GroupConfigurationDrawer({
                               }),
                             )}
                             disabled={catalogDisabled}
+                            required={canConfigure}
+                            error={shownErrors.businessHoursCalendarId}
                             onChange={(value) =>
                               update("businessHoursCalendarId", value)
                             }
@@ -1661,17 +1741,24 @@ export function GroupConfigurationDrawer({
                             : null}
                         </small>
                       </label>
-                      <label htmlFor="group-agent-prefix">
-                        {t("tenant.group.configuration.messages.agentPrefix")}
+                      <EditorField
+                        label={t(
+                          "tenant.group.configuration.messages.agentPrefix",
+                        )}
+                        immediateError={shownErrors.agentPrefix}
+                      >
                         <input
                           id="group-agent-prefix"
+                          required={canConfigure && !replyManaged}
                           dir="auto"
                           value={form.agentPrefix}
                           maxLength={80}
                           disabled={
                             !canConfigure ||
                             replyManaged ||
-                            form.agentIdentityPlacement === "OFF"
+                            // A blank label blocks saving even when it is not shown.
+                            (form.agentIdentityPlacement === "OFF" &&
+                              !bindingErrors.agentPrefix)
                           }
                           aria-describedby="group-agent-workflow-help"
                           onChange={(event) =>
@@ -1681,7 +1768,7 @@ export function GroupConfigurationDrawer({
                             "tenant.group.configuration.defaultAgentPrefix",
                           )}
                         />
-                      </label>
+                      </EditorField>
                       {!replyManaged ? (
                         <SenderPreview
                           placement={form.agentIdentityPlacement}
@@ -1737,7 +1824,9 @@ export function GroupConfigurationDrawer({
                       {historyNotice ? (
                         <div
                           className="group-history-status success"
+                          ref={accessResult}
                           role="status"
+                          tabIndex={-1}
                         >
                           <span>{historyNotice}</span>
                         </div>
@@ -1799,7 +1888,14 @@ export function GroupConfigurationDrawer({
                                     {canConfigure ? (
                                       <IconButton
                                         icon="close"
-                                        disabled={grantPending || historyDirty}
+                                        disabled={
+                                          historyDirty ||
+                                          (grantPending &&
+                                            pendingGrant !== grant.id)
+                                        }
+                                        {...busyButton(
+                                          pendingGrant === grant.id,
+                                        )}
                                         label={`${t("common.actions.remove")}: ${grantLabel(grant)}`}
                                         onClick={() =>
                                           void mutateGrant(grant.id)
@@ -1827,6 +1923,7 @@ export function GroupConfigurationDrawer({
                                         event.target.value as "USER" | "TEAM",
                                       );
                                       setGrantSubject("");
+                                      setAccessRejected(false);
                                     }}
                                   >
                                     <option value="TEAM">
@@ -1851,6 +1948,16 @@ export function GroupConfigurationDrawer({
                                     historyDirty ||
                                     catalogDisabled
                                   }
+                                  required
+                                  error={
+                                    accessRejected && !grantSubject
+                                      ? t(
+                                          grantType === "TEAM"
+                                            ? "tenant.group.configuration.blockers.destination"
+                                            : "tenant.group.configuration.blockers.fixedOwner",
+                                        )
+                                      : null
+                                  }
                                   onChange={setGrantSubject}
                                   placeholder={t(
                                     grantType === "TEAM"
@@ -1862,11 +1969,22 @@ export function GroupConfigurationDrawer({
                                   type="button"
                                   className="button secondary"
                                   disabled={
-                                    grantPending ||
-                                    historyDirty ||
-                                    !grantSubject
+                                    pendingGrant !== "new" &&
+                                    (grantPending ||
+                                      historyDirty ||
+                                      (catalogDisabled && !grantSubject))
                                   }
-                                  onClick={() => void mutateGrant()}
+                                  {...busyButton(pendingGrant === "new")}
+                                  onClick={() => {
+                                    if (grantSubject) {
+                                      void mutateGrant();
+                                      return;
+                                    }
+                                    flushSync(() => setAccessRejected(true));
+                                    document
+                                      .getElementById("group-history-subject")
+                                      ?.focus();
+                                  }}
                                 >
                                   {t(
                                     grantPending
@@ -1915,28 +2033,11 @@ export function GroupConfigurationDrawer({
                               </small>
                             </span>
                           </label>
-                          <label htmlFor="group-history-retention">
-                            {t("tenant.group.history.retention")}
-                            <input
-                              id="group-history-retention"
-                              type="number"
-                              min="1"
-                              max="3650"
-                              value={historyForm.retentionDays}
-                              disabled={historyDisabled}
-                              aria-invalid={
-                                historyRetentionInvalid || undefined
-                              }
-                              aria-describedby="group-history-retention-help"
-                              onChange={(event) =>
-                                updateHistory(
-                                  "retentionDays",
-                                  event.target.value,
-                                )
-                              }
-                            />
-                            <small id="group-history-retention-help">
-                              {historyRetentionInvalid
+                          <EditorField
+                            label={t("tenant.group.history.retention")}
+                            help={t("tenant.group.history.retentionHelp")}
+                            immediateError={
+                              historyRetentionInvalid
                                 ? t(
                                     "tenant.group.configuration.blockers.retention",
                                     {
@@ -1944,9 +2045,25 @@ export function GroupConfigurationDrawer({
                                       max: formatNumber(3650, locale),
                                     },
                                   )
-                                : t("tenant.group.history.retentionHelp")}
-                            </small>
-                          </label>
+                                : null
+                            }
+                          >
+                            <input
+                              id="group-history-retention"
+                              required={canConfigure}
+                              type="number"
+                              min="1"
+                              max="3650"
+                              value={historyForm.retentionDays}
+                              disabled={historyDisabled}
+                              onChange={(event) =>
+                                updateHistory(
+                                  "retentionDays",
+                                  event.target.value,
+                                )
+                              }
+                            />
+                          </EditorField>
                         </div>
                         <p className={styles.note}>
                           {history.enabled_at
@@ -2007,12 +2124,21 @@ export function GroupConfigurationDrawer({
                                   : null}
                               </small>
                             </label>
-                            <label htmlFor="group-history-agent-prefix">
-                              {t(
+                            <EditorField
+                              label={t(
                                 "tenant.group.configuration.messages.agentPrefix",
                               )}
+                              immediateError={
+                                historyAgentPrefixInvalid
+                                  ? t(
+                                      "tenant.group.configuration.blockers.agentPrefix",
+                                    )
+                                  : null
+                              }
+                            >
                               <input
                                 id="group-history-agent-prefix"
+                                required={canConfigure && !replyManaged}
                                 dir="auto"
                                 value={historyForm.agentPrefix}
                                 maxLength={80}
@@ -2022,9 +2148,6 @@ export function GroupConfigurationDrawer({
                                   historyForm.agentIdentityPlacement === "OFF"
                                 }
                                 aria-describedby="group-history-agent-workflow-help"
-                                aria-invalid={
-                                  historyAgentPrefixInvalid || undefined
-                                }
                                 onChange={(event) =>
                                   updateHistory(
                                     "agentPrefix",
@@ -2032,7 +2155,7 @@ export function GroupConfigurationDrawer({
                                   )
                                 }
                               />
-                            </label>
+                            </EditorField>
                             {!replyManaged ? (
                               <SenderPreview
                                 placement={historyForm.agentIdentityPlacement}
@@ -2142,8 +2265,8 @@ export function GroupConfigurationDrawer({
             ) : null}
 
             <footer className={`group-drawer-footer ${styles.footer}`}>
-              <span aria-live="polite">
-                {bindingDirty && saveBlocked
+              <span aria-live="polite" ref={saveResult} tabIndex={-1}>
+                {bindingDirty && (saveBlocked || formBlockers.length)
                   ? readinessBlockers[0]
                   : t(
                       dirty
@@ -2166,7 +2289,8 @@ export function GroupConfigurationDrawer({
                     type="submit"
                     form="group-setup-form"
                     className="button primary"
-                    disabled={!canSave}
+                    disabled={!busySaving && !canSave}
+                    {...busyButton(busySaving)}
                   >
                     {t(
                       busySaving

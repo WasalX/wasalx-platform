@@ -11,6 +11,7 @@ import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixtur
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
+import { registerGroupFormJourneys } from "./group-forms.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
 import { registerInboxDayJourney } from "./inbox-day.fixture";
@@ -119,3 +120,4 @@ registerUrlStateJourneys("ar", role, open);
 registerInboxUrlStateJourneys("ar", role, open);
 registerSearchPageJourneys("ar", role, open);
 registerDetailNotFoundJourneys("ar", role, open, expectBackendError);
+registerGroupFormJourneys("ar", role, open, expectBackendError);

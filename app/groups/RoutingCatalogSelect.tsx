@@ -18,8 +18,10 @@ export function RoutingCatalogSelect({
   onChange,
   disabled,
   optional = false,
+  required = false,
   placeholder,
   describedBy,
+  error,
 }: {
   id: string;
   label: string;
@@ -28,8 +30,10 @@ export function RoutingCatalogSelect({
   onChange: (value: string) => void;
   disabled: boolean;
   optional?: boolean;
+  required?: boolean;
   placeholder: string;
   describedBy?: string;
+  error?: string | null;
 }) {
   const { locale, t } = useI18n();
   const selected = options.find((option) => option.value === value);
@@ -84,6 +88,11 @@ export function RoutingCatalogSelect({
               {" "}
               <small>{t("tenant.group.routing.optional")}</small>
             </>
+          ) : required ? (
+            <>
+              {" "}
+              <span aria-hidden="true">{t("common.forms.required")}</span>
+            </>
           ) : null}
         </span>
       </label>
@@ -97,7 +106,12 @@ export function RoutingCatalogSelect({
             aria-autocomplete="list"
             aria-expanded={open}
             aria-controls={listId}
-            aria-describedby={describedBy}
+            required={required}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={
+              [error && `${id}-error`, describedBy].filter(Boolean).join(" ") ||
+              undefined
+            }
             aria-activedescendant={
               open && filtered[activeIndex]
                 ? `${listId}-${filtered[activeIndex].value}`
@@ -199,6 +213,11 @@ export function RoutingCatalogSelect({
           </div>
         ) : null}
       </div>
+      {error ? (
+        <small className="field-error" id={`${id}-error`}>
+          {error}
+        </small>
+      ) : null}
     </div>
   );
 }

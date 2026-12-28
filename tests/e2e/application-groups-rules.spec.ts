@@ -3,6 +3,7 @@ import { expectAxeClean } from "../helpers/axe";
 import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
+import { registerGroupFormJourneys } from "./group-forms.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
@@ -335,7 +336,9 @@ if (role === "tenant_admin") test(
     await expect(history).toContainText(
       "Days to keep messages must be between 1 and 3,650.",
     );
-    await expect(save).toBeDisabled();
+    await save.click();
+    await expect(retention).toBeFocused();
+    await expect(history.getByText("History saved.")).toHaveCount(0);
     await retention.fill(originalRetention === "120" ? "121" : "120");
     await save.click();
     await expect(history.getByRole("status")).toContainText("History saved.");
@@ -490,3 +493,4 @@ registerInboxUrlStateJourneys("en", role, open);
 registerSearchPageJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, expectPathFailure);
 registerDetailNotFoundJourneys("en", role, open, expectPathFailure);
+registerGroupFormJourneys("en", role, open, expectPathFailure);
