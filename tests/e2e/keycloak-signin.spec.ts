@@ -328,7 +328,7 @@ for (const locale of ['en', 'ar']) {
       const binary = new DataView(mac.buffer, mac.byteOffset, mac.byteLength).getUint32(offset);
       return String((binary & 0x7fffffff) % 1_000_000).padStart(6, '0');
     };
-    const step = actor.counter;
+    const step = Math.floor(Date.now() / 30_000);
     const nearby = new Set([-2, -1, 0, 1, 2].map(offset => otpAt(step + offset)));
     const rejectedCode = locale === 'en'
       ? ['000000', '111111', '222222', '333333', '444444', '555555'].find(code => !nearby.has(code))
@@ -341,7 +341,7 @@ for (const locale of ['en', 'ar']) {
     expect(new URL(page.url()).origin).toBe(base);
 
     // Never retain the synthetic factor or an authorization code in a report.
-    await page.locator('#otp').fill(otpAt(step));
+    await page.locator('#otp').fill(otpAt(Math.floor(Date.now() / 30_000)));
     await page.locator('#kc-login').click();
     await page.waitForURL(u => isCallback(u) && u.searchParams.has('code'));
     expect(problems).toEqual([]);
