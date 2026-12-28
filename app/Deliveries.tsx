@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { InlineConfirmation } from "./ModalDialog";
 import { RecordHead, RecordPage, RecordSheet } from "./RecordPage";
 import { useI18n } from "./I18nProvider";
@@ -15,6 +15,7 @@ import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requires
 import { MessageStatus, MessageTimeline, messageStatusView } from "./MessageStatus";
 import { Segmented } from "./design-system/kit";
 import { MarketingIcon } from "./MarketingIcon";
+import { createAbortableRequestFence, spacerCellStyle, spacerRowStyle, useDebouncedValue, useTableWindow } from "./table-window";
 import styles from "./Deliveries.module.css";
 import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
@@ -154,12 +155,35 @@ export function Deliveries({
   const [loadingOlder,setLoadingOlder]=useState(false);
   const [olderError,setOlderError]=useState<string|null>(null);
   const [olderPageAvailable,setOlderPageAvailable]=useState(true);
-  const rows=[...pageRows,...olderRows.filter(row=>!pageRows.some(current=>current.id===row.id))];
+  const olderFence = useRef(createAbortableRequestFence());
+  useEffect(() => {
+    const fence = olderFence.current;
+    return () => fence.invalidate();
+  }, []);
+  const rows = useMemo(() => {
+    if (!olderRows.length) return pageRows;
+    const currentIds = new Set(pageRows.map((current) => String(current.id)));
+    return [...pageRows, ...olderRows.filter((row) => !currentIds.has(String(row.id)))];
+  }, [olderRows, pageRows]);
   const canLoadOlder=olderRows.length?olderPageAvailable:pageRows.length===DELIVERY_PAGE_SIZE;
   const loadOlder=async()=>{
-    const cursor=rows.at(-1)?.id;if(!cursor||loadingOlder)return;setLoadingOlder(true);setOlderError(null);
-    try{const response=await fetch(`/api/deliveries?limit=${DELIVERY_PAGE_SIZE}&before=${encodeURIComponent(String(cursor))}`,{cache:"no-store"});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as RecordRow[];setOlderRows(current=>[...current,...next.filter(row=>!current.some(item=>item.id===row.id))]);setOlderPageAvailable(next.length===DELIVERY_PAGE_SIZE)}
-    catch(problem){setOlderError(operatorFailureMessage(problem, t("tenant.deliveries.errors.loadOlder")))}finally{setLoadingOlder(false)}
+    const cursor=rows.at(-1)?.id;if(!cursor||loadingOlder)return;
+    const request = olderFence.current.begin();
+    setLoadingOlder(true);setOlderError(null);
+    try{
+      const response=await fetch(`/api/deliveries?limit=${DELIVERY_PAGE_SIZE}&before=${encodeURIComponent(String(cursor))}`,{cache:"no-store",signal:request.signal});
+      if(!request.isCurrent())return;
+      if(!response.ok)throw operatorLocalFailure(await apiError(response));
+      const next=await response.json() as RecordRow[];
+      if(!request.isCurrent())return;
+      setOlderRows(current=>{
+        const existing = new Set(current.map((item) => String(item.id)));
+        return [...current,...next.filter(row=>!existing.has(String(row.id)))];
+      });
+      setOlderPageAvailable(next.length===DELIVERY_PAGE_SIZE);
+    }
+    catch(problem){if(request.isCurrent()&&!isAbortError(problem))setOlderError(operatorFailureMessage(problem, t("tenant.deliveries.errors.loadOlder")))}
+    finally{if(request.isCurrent())setLoadingOlder(false)}
   };
   const reviewPages = useListPaging<RecordRow & { id: string }>("/api/reviews", t("tenant.deliveries.errors.reviewQueue"));
   const { read: readReviews, replace: replaceReviews, pending: reviewsPending, clear: clearReviews } = reviewPages;
@@ -198,13 +222,39 @@ export function Deliveries({
   }, [readReviews, replaceReviews, reviewsPending, reviewDenied, reviewsLoaded, setReviewLoading, t]);
   useEffect(()=>{if(mode!=="review"||!canReadReview||reviewLoaded)return;const fence=reviewLoadFence.current;const controller=new AbortController();const timer=window.setTimeout(()=>void loadReviews(controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer);fence.invalidate()}},[mode,canReadReview,reviewLoaded,loadReviews]);
   useVisibleRefresh((signal) => loadReviews(signal), mode === "review" && canReadReview && selectedReviewId === null);
-  const connectionName = (row: RecordRow) => {
-    const name = connections?.find((item) => item.id === row.connection_id)?.name;
-    return row.connection_id && typeof name === "string" ? name : null;
-  };
-  const needle = query.trim().replace(/^#/u, "").toLocaleLowerCase(locale);
-  const filtered = rows.filter((row) => inFilter(row, filter) && (!needle ||
-    [deliveryDestination(row, t), row.ticket_number, connectionName(row)].some((value) => String(value ?? "").toLocaleLowerCase(locale).includes(needle))));
+  const connectionNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!connections) return map;
+    for (const item of connections) {
+      if (item.id && typeof item.name === "string") map.set(String(item.id), item.name);
+    }
+    return map;
+  }, [connections]);
+  const connectionName = useCallback(
+    (row: RecordRow) => (row.connection_id ? connectionNameMap.get(String(row.connection_id)) ?? null : null),
+    [connectionNameMap],
+  );
+  const debouncedQuery = useDebouncedValue(query, 120);
+  const deferredQuery = useDeferredValue(debouncedQuery);
+  const needle = deferredQuery.trim().replace(/^#/u, "").toLocaleLowerCase(locale);
+  const filtered = useMemo(
+    () =>
+      rows.filter(
+        (row) =>
+          inFilter(row, filter) &&
+          (!needle ||
+            [deliveryDestination(row, t), row.ticket_number, connectionName(row)].some((value) =>
+              String(value ?? "").toLocaleLowerCase(locale).includes(needle),
+            )),
+      ),
+    [connectionName, filter, locale, needle, rows, t],
+  );
+  const failedCount = useMemo(() => rows.filter((row) => inFilter(row, "failed")).length, [rows]);
+  const handleRetry = useCallback(
+    (id: string, _unknown: boolean, revision: string) => retry(id, false, revision),
+    [retry],
+  );
+  const handleReviewUnknown = useCallback((id: string | null) => selectReview(id), [selectReview]);
   const count = (value: number) => value ? formatNumber(value, locale) : undefined;
   // A failed first load has no count to show; a failed refresh keeps the last confirmed one.
   const reviewCount = reviewError && !reviews?.length ? 0 : openReviewCount ?? reviews?.filter(item => item.state === "OPEN").length ?? 0;
@@ -217,7 +267,7 @@ export function Deliveries({
         value={mode === "review" ? "review" : filter}
         options={[
           { value: "all", label: t("tenant.deliveries.filters.all") },
-          { value: "failed", label: t("tenant.deliveries.filters.needsAttention"), count: count(rows.filter(row => inFilter(row, "failed")).length) },
+          { value: "failed", label: t("tenant.deliveries.filters.needsAttention"), count: count(failedCount) },
           ...(canReadReview ? [{ value: "review" as const, label: t("tenant.deliveries.operatorReview"), count: count(reviewCount) }] : []),
           { value: "queued", label: t("tenant.deliveries.filters.queued") },
           { value: "delivered", label: t("tenant.deliveries.filters.delivered") },
@@ -233,11 +283,9 @@ export function Deliveries({
         connectionName={connections ? connectionName : undefined}
         canReadContent={canReadContent}
         mutationHeaders={mutationHeaders}
-        reviewUnknown={canReadReview ? (id)=>selectReview(id) : undefined}
+        reviewUnknown={canReadReview ? handleReviewUnknown : undefined}
         retryPending={retryPending}
-        retry={canRetry
-          ? (id, _unknown, revision) => retry(id, false, revision)
-          : undefined}
+        retry={canRetry ? handleRetry : undefined}
       /> : <Empty
         title={t(rows.length ? "tenant.deliveries.empty.filteredTitle" : "tenant.deliveries.empty.title")}
         body={rows.length ? "" : t("tenant.deliveries.empty.body")}
@@ -258,14 +306,53 @@ export function Deliveries({
   </>);
 }
 
+const ReviewRow = memo(function ReviewRow({
+  item,
+  ariaRowIndex,
+  open,
+}: {
+  item: RecordRow;
+  ariaRowIndex?: number;
+  open: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const id = String(item.id);
+  return (
+    <tr aria-rowindex={ariaRowIndex}>
+      <td><b>{reviewReason(item,t)}</b><small>{reviewSummary(item,t)}</small></td>
+      <td><b><bdi>{String(item.group_name ?? item.connection_name ?? t("tenant.deliveries.review.workspace"))}</bdi></b></td>
+      <td><RelativeTime value={item.created_at} /></td>
+      <td><Status value={reviewState(item.state)} /></td>
+      <td><button className="button small secondary" onClick={() => open(id)}>{t("tenant.deliveries.review.review")}</button></td>
+    </tr>
+  );
+});
+
 function ReviewQueue({rows,loading,error,reload,open}:{rows:RecordRow[]|null;loading:boolean;error:string|null;reload:()=>Promise<void>;open:(id:string)=>void}){
   const { t } = useI18n();
+  const items = rows ?? [];
+  const {
+    bindContainer,
+    startIndex,
+    endIndex,
+    topHeight,
+    bottomHeight,
+    virtualized,
+    ariaRowCount,
+    rowIndex,
+  } = useTableWindow<HTMLTableElement>({
+    count: items.length,
+    rowHeight: 64,
+    mobileRowHeight: 140,
+    overscan: 8,
+    threshold: 50,
+  });
   if(loading&&rows===null)return <div className="review-loading" role="status" aria-live="polite"><span/><span/><span/><b>{t("tenant.deliveries.review.loading")}</b></div>;
   if(error&&rows===null)return <div className="connection-detail-error review-load-error" role="alert"><span>!</span><div><b>{t("tenant.deliveries.review.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void reload()}>{t("tenant.deliveries.actions.retry")}</button></div></div>;
-  const items=rows??[];
+  const visibleItems = virtualized ? items.slice(startIndex, endIndex) : items;
   return <>
     {error?<div className="review-inline-error" role="alert"><span>{t("tenant.data.refreshFailed")}</span><button className="text-button" onClick={()=>void reload()}>{t("tenant.deliveries.actions.retry")}</button></div>:null}
-    {items.length?<WideTable><table className={`stacked-table review-table ${styles.queue}`}><thead><tr><th>{t("tenant.deliveries.review.reason")}</th><th>{t("tenant.deliveries.review.context")}</th><th>{t("tenant.deliveries.review.created")}</th><th>{t("tenant.deliveries.table.status")}</th><th><span className="sr-only">{t("tenant.deliveries.review.action")}</span></th></tr></thead><tbody>{items.map(item=><tr key={String(item.id)}><td><b>{reviewReason(item,t)}</b><small>{reviewSummary(item,t)}</small></td><td><b><bdi>{String(item.group_name??item.connection_name??t("tenant.deliveries.review.workspace"))}</bdi></b></td><td><RelativeTime value={item.created_at}/></td><td><Status value={reviewState(item.state)}/></td><td><button className="button small secondary" onClick={()=>open(String(item.id))}>{t("tenant.deliveries.review.review")}</button></td></tr>)}</tbody></table></WideTable>:error?null:<Empty title={t("tenant.deliveries.review.emptyTitle")} body=""/>}
+    {items.length?<WideTable><table ref={bindContainer} className={`stacked-table review-table ${styles.queue}`} aria-rowcount={ariaRowCount}><thead><tr aria-rowindex={virtualized ? 1 : undefined}><th>{t("tenant.deliveries.review.reason")}</th><th>{t("tenant.deliveries.review.context")}</th><th>{t("tenant.deliveries.review.created")}</th><th>{t("tenant.deliveries.table.status")}</th><th><span className="sr-only">{t("tenant.deliveries.review.action")}</span></th></tr></thead><tbody>{topHeight > 0 ? <tr aria-hidden="true" data-table-window-spacer="top" style={spacerRowStyle(topHeight)}><td colSpan={5} style={spacerCellStyle(topHeight)} /></tr> : null}{visibleItems.map((item, offset)=><ReviewRow key={String(item.id)} item={item} ariaRowIndex={rowIndex(startIndex + offset)} open={open} />)}{bottomHeight > 0 ? <tr aria-hidden="true" data-table-window-spacer="bottom" style={spacerRowStyle(bottomHeight)}><td colSpan={5} style={spacerCellStyle(bottomHeight)} /></tr> : null}</tbody></table></WideTable>:error?null:<Empty title={t("tenant.deliveries.review.emptyTitle")} body=""/>}
   </>;
 }
 

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { PageActions } from "./PageActions";
 import { MarketingIcon } from "./MarketingIcon";
@@ -13,6 +13,7 @@ import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence } from "../lib/operator-ui.ts";
 import { isAbortError } from "../lib/bot-conversations";
+import { spacerCellStyle, spacerRowStyle, useDebouncedValue, useTableWindow } from "./table-window";
 import { type RecordRow, apiError, Empty, WideTable, Toolbar } from "./tenant-ui";
 import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
@@ -81,14 +82,25 @@ export function Groups({
   const groupFilterFence = useRef(createLatestRequestFence());
   const groupPageFence = useRef(createLatestRequestFence());
   const groupPageController = useRef<AbortController | null>(null);
-  const allRows=[...rows,...olderRows.filter(row=>!rows.some(current=>current.id===row.id))];
-  const groupRows = allRows.map((row) => {
-    const id = String(row.id);
-    return Object.hasOwn(groupStateOverrides, id)
-      ? { ...row, enabled: groupStateOverrides[id] ? 1 : 0 }
-      : row;
-  });
-  const connectionNames = new Map(connections.map((connection) => [String(connection.id), String(connection.name)]));
+  const allRows = useMemo(() => {
+    if (!olderRows.length) return rows;
+    const baseIds = new Set(rows.map((current) => String(current.id)));
+    return [...rows, ...olderRows.filter((row) => !baseIds.has(String(row.id)))];
+  }, [olderRows, rows]);
+  const groupRows = useMemo(
+    () =>
+      allRows.map((row) => {
+        const id = String(row.id);
+        return Object.hasOwn(groupStateOverrides, id)
+          ? { ...row, enabled: groupStateOverrides[id] ? 1 : 0 }
+          : row;
+      }),
+    [allRows, groupStateOverrides],
+  );
+  const connectionNames = useMemo(
+    () => new Map(connections.map((connection) => [String(connection.id), String(connection.name)])),
+    [connections],
+  );
   const connectionIds = connections.map((connection) => String(connection.id));
   const connectionIdsJson = JSON.stringify(connectionIds);
   useEffect(() => {
@@ -159,10 +171,12 @@ export function Groups({
       .catch(() => undefined);
     return () => controller.abort();
   }, [teamIdsPresent]);
-  const remoteFilter=Boolean(query.trim()||connectionFilter!=="all");
-  const filterKey=`${query.trim()}\0${connectionFilter}`;
-  const filterLoading=remoteFilter&&filteredResultKey!==filterKey;
-  useEffect(()=>{
+  const debouncedQuery = useDebouncedValue(query, 120);
+  const deferredQuery = useDeferredValue(debouncedQuery);
+  const remoteFilter = Boolean(query.trim() || connectionFilter !== "all");
+  const filterKey = `${query.trim()}\0${connectionFilter}`;
+  const filterLoading = remoteFilter && filteredResultKey !== filterKey;
+  useEffect(() => {
     const filterFence = groupFilterFence.current;
     const pageFence = groupPageFence.current;
     const pageController = groupPageController;
@@ -172,43 +186,72 @@ export function Groups({
     queueMicrotask(() => {
       if (filterFence.isCurrent(request)) { setLoadingOlder(false); setOlderError(null); }
     });
-    if(!remoteFilter)return()=>{filterFence.invalidate();pageFence.invalidate();pageController.current?.abort()};
-    const controller=new AbortController();
+    if (!remoteFilter) return () => { filterFence.invalidate(); pageFence.invalidate(); pageController.current?.abort(); };
+    const controller = new AbortController();
     const isCurrent = () => !controller.signal.aborted && filterFence.isCurrent(request);
-    const timer=window.setTimeout(()=>{
+    const timer = window.setTimeout(() => {
       setFilterError(null);
-      const params=new URLSearchParams({limit:"200"});
-      if(query.trim())params.set("q",query.trim());
-      if(connectionFilter!=="all")params.set("connection",connectionFilter);
-      void fetch(`/api/groups?${params}`,{cache:"no-store",signal:controller.signal})
-        .then(async response=>{if(!response.ok)throw operatorLocalFailure(await apiError(response));return response.json() as Promise<RecordRow[]>})
-        .then(next=>{if(!isCurrent())return;setFilteredRows(next);setFilterPageAvailable(next.length===200);setFilteredResultKey(filterKey)})
-        .catch(problem=>{if(isCurrent()&&!isAbortError(problem)){setFilteredRows([]);setFilterError(operatorFailureMessage(problem, t("common.errors.network")));setFilteredResultKey(filterKey)}});
-
-    },250);
-    return()=>{window.clearTimeout(timer);controller.abort();filterFence.invalidate();pageFence.invalidate();pageController.current?.abort()};
-  },[connectionFilter,filterKey,query,remoteFilter,rows,t]);
-  const matching = (remoteFilter&&filteredResultKey===filterKey?filteredRows:remoteFilter?[]:groupRows).map((row) => {
-    const id=String(row.id);
-    return Object.hasOwn(groupStateOverrides,id)?{...row,enabled:groupStateOverrides[id]?1:0}:row;
-  });
+      const params = new URLSearchParams({ limit: "200" });
+      if (query.trim()) params.set("q", query.trim());
+      if (connectionFilter !== "all") params.set("connection", connectionFilter);
+      void fetch(`/api/groups?${params}`, { cache: "no-store", signal: controller.signal })
+        .then(async response => { if (!response.ok) throw operatorLocalFailure(await apiError(response)); return response.json() as Promise<RecordRow[]>; })
+        .then(next => { if (!isCurrent()) return; setFilteredRows(next); setFilterPageAvailable(next.length === 200); setFilteredResultKey(filterKey); })
+        .catch(problem => { if (isCurrent() && !isAbortError(problem)) { setFilteredRows([]); setFilterError(operatorFailureMessage(problem, t("common.errors.network"))); setFilteredResultKey(filterKey); } });
+    }, 250);
+    return () => { window.clearTimeout(timer); controller.abort(); filterFence.invalidate(); pageFence.invalidate(); pageController.current?.abort(); };
+  }, [connectionFilter, filterKey, query, remoteFilter, rows, t]);
+  const matching = useMemo(() => {
+    const base = remoteFilter && filteredResultKey === filterKey ? filteredRows : remoteFilter ? [] : groupRows;
+    return base.map((row) => {
+      const id = String(row.id);
+      return Object.hasOwn(groupStateOverrides, id) ? { ...row, enabled: groupStateOverrides[id] ? 1 : 0 } : row;
+    });
+  }, [filterKey, filteredResultKey, filteredRows, groupRows, groupStateOverrides, remoteFilter]);
   // The state filter works on loaded groups; "Load more groups" stays available for the rest.
-  const filtered = matching.filter((row) => stateFilter === "all" || (stateFilter === "setup" ? groupNeedsSetup(row) : Boolean(row.enabled) === (stateFilter === "on")));
+  const filtered = useMemo(() => {
+    const needle = deferredQuery.trim().toLocaleLowerCase(locale);
+    return matching.filter((row) => {
+      if (stateFilter !== "all" && (stateFilter === "setup" ? !groupNeedsSetup(row) : Boolean(row.enabled) !== (stateFilter === "on"))) return false;
+      if (remoteFilter || !needle) return true;
+      return String(row.name ?? "").toLocaleLowerCase(locale).includes(needle);
+    });
+  }, [deferredQuery, locale, matching, remoteFilter, stateFilter]);
   const displayedRows=filtered.slice(0,visibleGroupCount);
+  const {
+    bindContainer,
+    startIndex,
+    endIndex,
+    topHeight,
+    bottomHeight,
+    virtualized,
+    ariaRowCount,
+    rowIndex,
+  } = useTableWindow<HTMLTableElement>({
+    count: displayedRows.length,
+    rowHeight: 62,
+    mobileRowHeight: 168,
+    overscan: 8,
+    threshold: 50,
+  });
   const apiPageAvailable=olderRows.length?olderPageAvailable:rows.length===200;
   const canLoadOlder=visibleGroupCount<filtered.length||(remoteFilter?filterPageAvailable:apiPageAvailable);
   const visibleIds = displayedRows.map((row) => String(row.id));
   const showSelectColumn = canToggle && visibleIds.length > 0;
+  const spacerColSpan = showSelectColumn ? 6 : 5;
   const allVisibleSelected = Boolean(visibleIds.length) && visibleIds.every((id) => selected.has(id));
   const visibleSelectionLabel = t(allVisibleSelected ? "tenant.group.selection.clearVisible" : "tenant.group.selection.selectVisible");
-  const selectedRows = matching.filter((row) => selected.has(String(row.id)));
-  const selectedActivationCodes=[...new Set(selectedRows.flatMap(groupActivationCodes))];
+  const selectedRows = useMemo(() => matching.filter((row) => selected.has(String(row.id))), [matching, selected]);
+  const selectedActivationCodes = useMemo(() => [...new Set(selectedRows.flatMap(groupActivationCodes))], [selectedRows]);
   const bulkSelectionTooLarge = selected.size > 100;
-  const toggleSelection = (id: string) => setSelected((current) => {
+  const toggleSelection = useCallback((id: string) => setSelected((current) => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
-  });
+  }), []);
+  const openGroupSetup = useCallback((groupId: string, focusTeam?: boolean) => {
+    setSetup(focusTeam ? { groupId, focusTeam: true } : { groupId });
+  }, []);
   const toggleVisible = () => setSelected((current) => {
     const next = new Set(current);
     if (allVisibleSelected) visibleIds.forEach((id) => next.delete(id));
@@ -223,7 +266,7 @@ export function Groups({
     const controller = new AbortController();
     groupPageController.current = controller;
     const isCurrent = () => !controller.signal.aborted && groupPageFence.current.isCurrent(request);
-    try{const params=new URLSearchParams({limit:"200",after:String(after)});if(remoteFilter&&query.trim())params.set("q",query.trim());if(remoteFilter&&connectionFilter!=="all")params.set("connection",connectionFilter);const response=await fetch(`/api/groups?${params}`,{cache:"no-store",signal:controller.signal});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as RecordRow[];if(!isCurrent())return;if(remoteFilter){setFilteredRows(current=>[...current,...next.filter(row=>!current.some(item=>item.id===row.id))]);setFilterPageAvailable(next.length===200)}else{setOlderRows(current=>[...current,...next.filter(row=>!current.some(item=>item.id===row.id)&&!rows.some(item=>item.id===row.id))]);setOlderPageAvailable(next.length===200)}setVisibleGroupCount(current=>current+GROUP_DISPLAY_PAGE_SIZE)}
+    try{const params=new URLSearchParams({limit:"200",after:String(after)});if(remoteFilter&&query.trim())params.set("q",query.trim());if(remoteFilter&&connectionFilter!=="all")params.set("connection",connectionFilter);const response=await fetch(`/api/groups?${params}`,{cache:"no-store",signal:controller.signal});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as RecordRow[];if(!isCurrent())return;if(remoteFilter){setFilteredRows(current=>{const existing=new Set(current.map(item=>String(item.id)));return [...current,...next.filter(row=>!existing.has(String(row.id)))]});setFilterPageAvailable(next.length===200)}else{setOlderRows(current=>{const existing=new Set([...current.map(item=>String(item.id)),...rows.map(item=>String(item.id))]);return [...current,...next.filter(row=>!existing.has(String(row.id)))]});setOlderPageAvailable(next.length===200)}setVisibleGroupCount(current=>current+GROUP_DISPLAY_PAGE_SIZE)}
     catch(problem){if(isCurrent()&&!isAbortError(problem))setOlderError(operatorFailureMessage(problem, t("common.errors.network")))}finally{if(isCurrent())setLoadingOlder(false);if(groupPageController.current===controller)groupPageController.current=null}
 
   };
@@ -310,9 +353,9 @@ export function Groups({
         {bulkFeedback ? <div className={`bulk-feedback ${styles.feedback} ${bulkFeedback.tone}`} role={bulkFeedback.tone === "error" ? "alert" : "status"}><span>{bulkFeedback.tone === "success" ? "✓" : "!"}</span><p>{bulkFeedback.message}</p><button className="text-button" aria-label={t("tenant.group.bulk.dismissLabel")} onClick={() => setBulkFeedback(null)}>{t("tenant.connection.dismiss")}</button></div> : null}
       <section className="panel table-panel">
         <WideTable>
-          <table className="stacked-table group-table">
+          <table ref={bindContainer} className="stacked-table group-table" aria-rowcount={ariaRowCount}>
             <thead>
-              <tr>
+              <tr aria-rowindex={virtualized ? 1 : undefined}>
                 {showSelectColumn ? <th className="select-column">
                   <label>
                     <input type="checkbox" checked={allVisibleSelected} aria-label={visibleSelectionLabel} onChange={toggleVisible} />
@@ -327,48 +370,28 @@ export function Groups({
               </tr>
             </thead>
             <tbody>
-              {displayedRows.map((row) => {const activationCodes=groupActivationCodes(row);return(
-                <tr key={String(row.id)}>
-                  {showSelectColumn ? <td className="select-column"><label><input type="checkbox" checked={selected.has(String(row.id))} aria-label={t("tenant.group.selection.selectNamed", { name: String(row.name) })} onChange={() => toggleSelection(String(row.id))} /></label></td> : null}
-                  <td className={styles.name}>
-                    <b><bdi dir="auto">{String(row.name)}</bdi></b>
-                    <small>
-                      <bdi dir="auto">{connectionNames.get(String(row.connection_id)) ?? ""}</bdi>
-                      {" · "}
-                      {row.members === null ? <span title={t("tenant.group.membersUnavailable")}>{t("groupSetup.peopleUnknown")}</span> : <span>{t(Number(row.members) === 1 ? "groupSetup.people.one" : "groupSetup.people", { count: formatNumber(Number(row.members ?? 0), locale) })}</span>}
-                    </small>
-                  </td>
-                  <td data-label={t("tenant.group.columns.rule")}>
-                    {groupHasRule(row) ? <Tag className={styles.whole} icon="tag">{String(row.rule_name)}</Tag> : <Tag>{t("tenant.group.destinationNotConfigured")}</Tag>}
-                  </td>
-                  <td data-label={t("tenant.group.columns.destination")}>
-                    {groupHasTeam(row) ? <Tag className={styles.whole} hue={hueFor(groupDestination(row.zammad_group, t, teamNames))}>{groupDestination(row.zammad_group, t, teamNames)}</Tag>
-                      : canConfigure ? <button type="button" className={styles.noTeam} aria-label={t("groupSetup.chooseTeamNamed", { name: String(row.name) })} onClick={() => setSetup({ groupId: String(row.id), focusTeam: true })}><MarketingIcon name="alert" />{t("groupSetup.chooseTeam")}</button>
-                      : <Tag filled hue="amber" icon="alert">{t("groupSetup.noTeam")}</Tag>}
-                  </td>
-                  <td data-label={t(row.enabled ? "tenant.group.state.active" : "tenant.group.state.paused")}>
-                    <div className="group-activation-control">
-                    <button
-                      disabled={!canToggle||!row.enabled&&activationCodes.length>0}
-                      aria-label={t("tenant.group.automationNamed", { name: String(row.name) })}
-                      aria-pressed={Boolean(row.enabled)}
-                      onClick={() => toggle(String(row.id), !row.enabled,Number(row.binding_revision))}
-                      className={`switch ${row.enabled ? "on" : ""}`}
-                    >
-                      <span />
-                    </button>
-                    {!row.enabled&&activationCodes[0]?<small>{t(GROUP_ACTIVATION_COPY[activationCodes[0]]!)}</small>:null}
-                    </div>
-                  </td>
-                  <td className="group-row-action">
-                    <IconButton
-                      icon="chevronend"
-                      label={t(canConfigure ? "tenant.group.configureNamed" : "tenant.group.viewNamed", { name: String(row.name) })}
-                      onClick={() => setSetup({ groupId: String(row.id) })}
-                    />
-                  </td>
-                </tr>
-              )})}
+              {topHeight > 0 ? <tr aria-hidden="true" data-table-window-spacer="top" style={spacerRowStyle(topHeight)}><td colSpan={spacerColSpan} style={spacerCellStyle(topHeight)} /></tr> : null}
+              {(virtualized ? displayedRows.slice(startIndex, endIndex) : displayedRows).map((row, offset) => {
+                const rowId = String(row.id);
+                return (
+                  <GroupTableRow
+                    key={rowId}
+                    row={row}
+                    rowId={rowId}
+                    ariaRowIndex={rowIndex(startIndex + offset)}
+                    showSelectColumn={showSelectColumn}
+                    isSelected={selected.has(rowId)}
+                    connectionName={connectionNames.get(String(row.connection_id)) ?? ""}
+                    teamNames={teamNames}
+                    canToggle={canToggle}
+                    canConfigure={canConfigure}
+                    toggleSelection={toggleSelection}
+                    toggle={toggle}
+                    openSetup={openGroupSetup}
+                  />
+                );
+              })}
+              {bottomHeight > 0 ? <tr aria-hidden="true" data-table-window-spacer="bottom" style={spacerRowStyle(bottomHeight)}><td colSpan={spacerColSpan} style={spacerCellStyle(bottomHeight)} /></tr> : null}
               {filterLoading ? <tr><td colSpan={showSelectColumn ? 6 : 5}><div className="empty-state" role="status">{t("common.status.loading")}</div></td></tr> : null}
               {!filterLoading&&!filtered.length&&!(remoteFilter&&filterError) ? (
                 <tr>
@@ -407,4 +430,78 @@ export function Groups({
     </>
   );
 }
+
+const GroupTableRow = memo(function GroupTableRow({
+  row,
+  rowId,
+  ariaRowIndex,
+  showSelectColumn,
+  isSelected,
+  connectionName,
+  teamNames,
+  canToggle,
+  canConfigure,
+  toggleSelection,
+  toggle,
+  openSetup,
+}: {
+  row: RecordRow;
+  rowId: string;
+  ariaRowIndex?: number;
+  showSelectColumn: boolean;
+  isSelected: boolean;
+  connectionName: string;
+  teamNames: ReadonlyMap<string, string>;
+  canToggle: boolean;
+  canConfigure: boolean;
+  toggleSelection: (id: string) => void;
+  toggle: (id: string, enabled: boolean, expectedRevision: number) => void;
+  openSetup: (groupId: string, focusTeam?: boolean) => void;
+}) {
+  const { locale, t } = useI18n();
+  const activationCodes = groupActivationCodes(row);
+  const destination = groupHasTeam(row) ? groupDestination(row.zammad_group, t, teamNames) : null;
+  return (
+    <tr aria-rowindex={ariaRowIndex}>
+      {showSelectColumn ? <td className="select-column"><label><input type="checkbox" checked={isSelected} aria-label={t("tenant.group.selection.selectNamed", { name: String(row.name) })} onChange={() => toggleSelection(rowId)} /></label></td> : null}
+      <td className={styles.name}>
+        <b><bdi dir="auto">{String(row.name)}</bdi></b>
+        <small>
+          <bdi dir="auto">{connectionName}</bdi>
+          {" · "}
+          {row.members === null ? <span title={t("tenant.group.membersUnavailable")}>{t("groupSetup.peopleUnknown")}</span> : <span>{t(Number(row.members) === 1 ? "groupSetup.people.one" : "groupSetup.people", { count: formatNumber(Number(row.members ?? 0), locale) })}</span>}
+        </small>
+      </td>
+      <td data-label={t("tenant.group.columns.rule")}>
+        {groupHasRule(row) ? <Tag className={styles.whole} icon="tag">{String(row.rule_name)}</Tag> : <Tag>{t("tenant.group.destinationNotConfigured")}</Tag>}
+      </td>
+      <td data-label={t("tenant.group.columns.destination")}>
+        {destination !== null ? <Tag className={styles.whole} hue={hueFor(destination)}>{destination}</Tag>
+          : canConfigure ? <button type="button" className={styles.noTeam} aria-label={t("groupSetup.chooseTeamNamed", { name: String(row.name) })} onClick={() => openSetup(rowId, true)}><MarketingIcon name="alert" />{t("groupSetup.chooseTeam")}</button>
+          : <Tag filled hue="amber" icon="alert">{t("groupSetup.noTeam")}</Tag>}
+      </td>
+      <td data-label={t(row.enabled ? "tenant.group.state.active" : "tenant.group.state.paused")}>
+        <div className="group-activation-control">
+          <button
+            disabled={!canToggle || (!row.enabled && activationCodes.length > 0)}
+            aria-label={t("tenant.group.automationNamed", { name: String(row.name) })}
+            aria-pressed={Boolean(row.enabled)}
+            onClick={() => toggle(rowId, !row.enabled, Number(row.binding_revision))}
+            className={`switch ${row.enabled ? "on" : ""}`}
+          >
+            <span />
+          </button>
+          {!row.enabled && activationCodes[0] ? <small>{t(GROUP_ACTIVATION_COPY[activationCodes[0]]!)}</small> : null}
+        </div>
+      </td>
+      <td className="group-row-action">
+        <IconButton
+          icon="chevronend"
+          label={t(canConfigure ? "tenant.group.configureNamed" : "tenant.group.viewNamed", { name: String(row.name) })}
+          onClick={() => openSetup(rowId)}
+        />
+      </td>
+    </tr>
+  );
+});
 
