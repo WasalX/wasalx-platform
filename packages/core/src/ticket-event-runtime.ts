@@ -68,6 +68,7 @@ export async function completeTicketEventExecution(client:TicketEventTransaction
 }
 // Resolve accepted matching triggers using their original rule observations and
 // immutable correlation receipts. Never re-test message text under today's rules.
+// Keep the scalar subquery with OFFSET 0: under RLS, uuid::text is not leakproof, so a direct comparison cannot use the target index.
 export async function resolveTicketReferenceMessages(client:TicketEventTransaction,input:{
   tenantId:string;correlationId:string;executionId:string;connectionId:string;groupId:string;ticketId:string;
 }):Promise<string[]>{
@@ -88,7 +89,7 @@ export async function resolveTicketReferenceMessages(client:TicketEventTransacti
       AND NOT COALESCE(message.provider_metadata->'mutations','[]'::jsonb) @> '[{"kind":"REVOKED"}]'::jsonb
       AND NOT EXISTS (SELECT 1 FROM privacy_job_targets privacy
         WHERE privacy.tenant_id=message.tenant_id AND privacy.target_type='NORMALIZED_MESSAGE'
-          AND privacy.target_id=message.id::text AND privacy.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE')) AS eligible
+          AND privacy.target_id=(SELECT message.id::text) AND privacy.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') OFFSET 0) AS eligible
     FROM case_correlations correlation
     JOIN group_bindings binding ON binding.tenant_id=correlation.tenant_id AND binding.id=correlation.group_binding_id
     JOIN whatsapp_groups destination ON destination.tenant_id=binding.tenant_id AND destination.id=binding.whatsapp_group_id
@@ -301,7 +302,7 @@ export async function findTicketMessage(client:TicketEventTransaction,input:{
             AND NOT COALESCE(message.provider_metadata->'mutations','[]'::jsonb) @> '[{"kind":"REVOKED"}]'::jsonb
             AND NOT EXISTS (SELECT 1 FROM privacy_job_targets privacy
               WHERE privacy.tenant_id=message.tenant_id AND privacy.target_type='NORMALIZED_MESSAGE'
-                AND privacy.target_id=message.id::text AND privacy.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE')))
+                AND privacy.target_id=(SELECT message.id::text) AND privacy.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') OFFSET 0))
           OR
           (link.direction='OUTBOUND' AND (destination.external_group_id=$4 OR ($7 AND delivery.external_chat_id=$4))
             AND delivery.state IN ('SENT','DELIVERED','READ') AND delivery.content_redacted_at IS NULL

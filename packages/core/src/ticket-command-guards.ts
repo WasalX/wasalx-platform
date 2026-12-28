@@ -39,8 +39,8 @@ export async function assertDeniedCommandSource(client:TicketEventTransaction,sn
       AND message.event_inbox_id=$8 AND NOT message.from_me AND NOT message.from_api
       AND NOT COALESCE(message.provider_metadata->'mutations','[]'::jsonb) @> '[{"kind":"REVOKED"}]'::jsonb
       AND NOT EXISTS(SELECT 1 FROM privacy_job_targets privacy WHERE privacy.tenant_id=message.tenant_id
-        AND privacy.target_type='NORMALIZED_MESSAGE' AND privacy.target_id=message.id::text
-        AND privacy.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE'))`,
+        AND privacy.target_type='NORMALIZED_MESSAGE' AND privacy.target_id=(SELECT message.id::text)
+        AND privacy.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') OFFSET 0)`,
     [snapshot.tenant_id,snapshot.connection_id,snapshot.message_id,snapshot.external_group_id,snapshot.participant_id,
       snapshot.quoted_message_id,snapshot.command_text,snapshot.original_inbox_id])).rows;
   if(source.length!==1)throw new Error('Denied command source is unavailable');

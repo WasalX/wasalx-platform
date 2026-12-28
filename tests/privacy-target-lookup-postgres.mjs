@@ -38,6 +38,13 @@ export async function verifyPrivacyTargetLookup({ adminUrl }) {
   try {
     await admin.query("BEGIN");
     const fixture = await seed(admin);
+    const nullIdEquivalent = await asRole(
+      admin,
+      fixture.tenant,
+      WORKER,
+      () => nullTargetIdEquivalent(admin, fixture),
+    );
+    assert.equal(nullIdEquivalent, true, "NULL target ids keep the same answer");
     const answers = await readAnswers(admin, fixture);
     assertAnswers(answers);
     const rows = await readRows(admin, fixture);
@@ -64,6 +71,22 @@ export async function verifyPrivacyTargetLookup({ adminUrl }) {
     await admin.query("ROLLBACK").catch(() => {});
     await admin.end();
   }
+}
+
+async function nullTargetIdEquivalent(client, { tenant }) {
+  const { rows } = await client.query(
+    `SELECT
+       NOT EXISTS (SELECT 1 FROM privacy_job_targets target
+         WHERE target.tenant_id=$1 AND target.target_type='NORMALIZED_MESSAGE'
+           AND target.target_id=NULL::text AND target.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE')) AS direct,
+       NOT EXISTS (SELECT 1 FROM privacy_job_targets target
+         WHERE target.tenant_id=$1 AND target.target_type='NORMALIZED_MESSAGE'
+           AND target.target_id=(SELECT NULL::text) AND target.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') OFFSET 0) AS rewritten`,
+    [tenant],
+  );
+  assert.equal(rows[0]?.direct, true);
+  assert.equal(rows[0]?.rewritten, true);
+  return rows[0]?.direct === rows[0]?.rewritten;
 }
 
 function assertAnswers(answers) {
@@ -96,16 +119,7 @@ function assertAnswers(answers) {
 /** The names of the cases each product lookup accepts, as the role that runs it. */
 async function readAnswers(admin, fixture) {
   const { tenant, connection, items } = fixture;
-  const repository = new InboundRepository({
-    connect: async () => ({
-      // The repository opens its own transaction. This one is already open.
-      query: async (sql, values) =>
-        /^(?:BEGIN|COMMIT|ROLLBACK)$/u.test(sql)
-          ? { rows: [], rowCount: 0 }
-          : admin.query(sql, values),
-      release() {},
-    }),
-  });
+  const repository = repositoryIn(admin);
   const accepted = async (role, check) => {
     const found = [];
     for (const name of names)
@@ -142,26 +156,12 @@ async function readAnswers(admin, fixture) {
     ticketMessage: await accepted(
       WORKER,
       async (item) =>
-        (await findTicketMessage(admin, {
-          ...group,
-          requested: item.external,
-          direct: true,
-        })) === item.external,
+        (await ticketMessage(admin, fixture, item)) === item.external,
     ),
     deniedCommand: await accepted(
       WORKER,
       succeeds(
-        (item) =>
-          assertDeniedCommandSource(admin, {
-            tenant_id: tenant,
-            connection_id: connection,
-            message_id: item.external,
-            external_group_id: GROUP,
-            participant_id: PARTICIPANT,
-            quoted_message_id: "quoted",
-            command_text: "/close",
-            original_inbox_id: item.event,
-          }),
+        (item) => deniedCommand(admin, fixture, item),
         /Denied command source is unavailable/u,
       ),
     ),
@@ -213,10 +213,12 @@ async function readAnswers(admin, fixture) {
 /** How many privacy targets one check reads for an item nobody selected, which is the usual case. */
 async function readRows(admin, fixture) {
   const item = fixture.items.untouched;
-  const count = (role, check) =>
-    asRole(admin, fixture.tenant, role, async () => {
+  const { tenant } = fixture;
+  const repository = repositoryIn(admin);
+  const count = (role, check, expected = false) =>
+    asRole(admin, tenant, role, async () => {
       const before = await targetRowsRead(admin);
-      assert.equal(await check(), false);
+      assert.equal(await check(), expected);
       return (await targetRowsRead(admin)) - before;
     });
   return {
@@ -227,7 +229,62 @@ async function readRows(admin, fixture) {
       captureBlocked(admin, fixture, item),
     ),
     authorizedDeletion: await count(WORKER, () => authorized(admin, item)),
+    ticketMessage: await count(
+      WORKER,
+      () => ticketMessage(admin, fixture, item),
+      item.external,
+    ),
+    deniedCommand: await count(
+      WORKER,
+      async () => {
+        await deniedCommand(admin, fixture, item);
+        return "accepted";
+      },
+      "accepted",
+    ),
+    mediaFind: await count(
+      WORKER,
+      async () => (await repository.findByHash(tenant, item.media.sha256))?.id,
+      item.media.id,
+    ),
   };
+}
+
+/** The repository opens its own transaction. The scenario's transaction is already open. */
+function repositoryIn(admin) {
+  return new InboundRepository({
+    connect: async () => ({
+      query: async (sql, values) =>
+        /^(?:BEGIN|COMMIT|ROLLBACK)$/u.test(sql)
+          ? { rows: [], rowCount: 0 }
+          : admin.query(sql, values),
+      release() {},
+    }),
+  });
+}
+
+function ticketMessage(client, { tenant, connection }, { external }) {
+  return findTicketMessage(client, {
+    tenantId: tenant,
+    connectionId: connection,
+    groupId: GROUP,
+    ticketId: TICKET,
+    requested: external,
+    direct: true,
+  });
+}
+
+function deniedCommand(client, { tenant, connection }, { external, event }) {
+  return assertDeniedCommandSource(client, {
+    tenant_id: tenant,
+    connection_id: connection,
+    message_id: external,
+    external_group_id: GROUP,
+    participant_id: PARTICIPANT,
+    quoted_message_id: "quoted",
+    command_text: "/close",
+    original_inbox_id: event,
+  });
 }
 
 async function targetRowsRead(client) {
@@ -370,6 +427,7 @@ async function seed(admin) {
   for (const [job, type, state] of [
     [jobs.finished, "META_COEXISTENCE_SUBJECT_CUTOFF", "COMPLETE"],
     [jobs.running, "NORMALIZED_MESSAGE", "PENDING"],
+    [jobs.finished, "MEDIA_OBJECT", "COMPLETE"],
   ])
     await admin.query(
       `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256,state)
