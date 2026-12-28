@@ -20,6 +20,8 @@ export const englishHomeMessages = {
   "home.seeAll": "See all {count}",
   "home.seeLess": "Show less",
   "home.needsNothing": "Nothing needs you",
+  "home.helpDeskNotChecked": "Help desk not checked recently",
+  "home.helpDeskNotCheckedSince": "Help desk not checked recently · {time}",
   "home.teams": "Teams now",
   "home.teamOpen": "{count} open",
   "home.teamWaiting": "{count} waiting, {time}",

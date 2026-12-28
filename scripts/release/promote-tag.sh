@@ -20,10 +20,8 @@ sha=$(jq -er '.linuxAmd64Sha256' scripts/release/cosign-pin.json)
 binary=$(command -v cosign)
 printf '%s  %s\n' "$sha" "$binary" | sha256sum --check --strict
 python3 scripts/release/images-by-digest.py verify-publication --manifest "$manifest"
-if [[ "$GITHUB_REF_NAME" == v*-rc.* ]]; then
-  attest_release_manifest "$manifest" "$commit" > "$directory/verified.json"
-  mv -- "$directory/verified.json" "$manifest"
-fi
+attest_release_manifest "$manifest" "$commit" > "$directory/verified.json"
+mv -- "$directory/verified.json" "$manifest"
 
 jq -er '.images[].pullReference' "$manifest" | while IFS= read -r ref; do
   alias="${ref%@*}:$GITHUB_REF_NAME"
@@ -37,6 +35,10 @@ jq -er '.images[].pullReference' "$manifest" | while IFS= read -r ref; do
     exit 1
   }
 done
+# The environment's deployment links to this job, so its summary records what was admitted.
+jq -er --arg tag "$GITHUB_REF_NAME" --arg commit "$commit" '
+  "### Admitted image digests for `\($tag)`\n\nSource commit `\($commit)`\n", (.images[] | "- `\(.pullReference)`")
+' "$manifest" >> "$GITHUB_STEP_SUMMARY"
 
 if release=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1); then
   gh release upload "$GITHUB_REF_NAME" "$manifest" --repo "$GITHUB_REPOSITORY" --clobber

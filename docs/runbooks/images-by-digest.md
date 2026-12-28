@@ -200,6 +200,10 @@ prove any of them. Preserve the previous verified manifest/config pair for rollb
 
 The signing workflows, release promotion and DEV pull verifier use the same
 [Cosign version and Linux amd64 SHA-256](../../scripts/release/cosign-pin.json).
+The [shared Cosign setup](../../.github/actions/cosign/action.yml) drops a
+download that receives almost nothing for 15 seconds, so one stalled request
+cannot use up the installer's 120-second retry budget. The checksum still has
+to match before anything is signed or verified.
 The installer requires this exact certificate identity for hosted admission.
 
 `https://github.com/WasalX/wasalx-platform/.github/workflows/branch-image.yml@refs/heads/main`
@@ -209,6 +213,27 @@ signature and `slsaprovenance` attestation for the selected digest, then validat
 the predicate's public commit/tree, config digest, workflow SHA and inspection
 seal against admission policy. Origin verification alone does not prove source
 honesty or release approval. Sigstore verification failure means no admission.
+
+The manifest job also creates one native GitHub build provenance attestation
+that covers every digest in `images-manifest.json`. It verifies the bundle's
+signer, source commit and exact digest set before uploading the manifest.
+RC and stable promotion, the deployment recorder and the DEV agent call
+[`attest_release_manifest`](../../scripts/release/image-manifest.sh) before they
+admit a manifest. For each exact digest it runs `gh attestation verify` against
+GitHub's native attestation and against the Cosign bundle in the registry. Both
+must name the main publication workflow, `refs/heads/main` and the manifest's
+commit. A missing or mismatched attestation exits 65 and stops the gate. A
+transport failure keeps its own exit status, so the DEV agent can try again.
+Commits published before the native attestation was added have none, so these
+gates refuse them. An existing release tag keeps the gate from its own commit.
+
+To check one digest by hand:
+
+```sh
+gh attestation verify oci://ghcr.io/wasalx/<image>@sha256:<digest> \
+  --repo WasalX/wasalx-platform --source-ref refs/heads/main --source-digest <commit> \
+  --signer-workflow WasalX/wasalx-platform/.github/workflows/branch-image.yml
+```
 
 ## Installer hosted-image admission
 
@@ -397,9 +422,10 @@ attested explicitly instead.
 Cold Wolfi builds use the [shared APK installer](../../infra/docker/full/keycloak/apk-add-with-retry.sh).
 It bounds each install attempt and retries once after a short delay on a
 temporary fetch error or timeout. Both attempts use the same package
-constraints, signature verification and cache-free install. Failure logs
-report the failure category, attempt and exit status with repository details
-redacted.
+constraints, signature verification and cache-free install. A failed signature
+or a pinned version missing from the repository fails at once, because a retry
+cannot fix it. Update the pin in that case. Failure logs report the category,
+attempt, exit status and APK's own error lines with repository URLs redacted.
 
 The Prometheus build resolves the pinned gRPC module and fetches the command's
 dependencies with Go checksum verification before compiling offline. A TLS

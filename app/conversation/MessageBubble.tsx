@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useId,
   useRef,
   useState,
@@ -51,7 +52,7 @@ export function MessageText({ text }: { text: string }) {
   );
 }
 
-export function MessageBubble({
+export const MessageBubble = memo(function MessageBubble({
   attachments,
   author,
   avatar,
@@ -264,7 +265,7 @@ export function MessageBubble({
       ) : null}
     </article>
   );
-}
+});
 
 function Quote({
   author,
