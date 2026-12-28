@@ -530,6 +530,7 @@ export const unitFiles = [
   "tests/search-page.test.mjs",
   "tests/reports-screen.test.mjs",
   "tests/conversation-list.test.mjs",
+  "tests/inbox-bulk-performance.test.mjs",
   "tests/design-1314-quick-jump.test.mjs",
   "tests/label-in-name.test.mjs",
   "tests/slow-test-reporters.test.mjs",

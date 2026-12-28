@@ -1,13 +1,14 @@
 "use client";
 
 import {
-  Fragment,
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { formatDateTime, formatInitials } from "../../lib/i18n/format";
 import { Avatar, Tag } from "../design-system/kit";
@@ -20,9 +21,16 @@ import type {
   GroupParticipant,
   GroupTicket,
 } from "./group-types";
-import { bubbleDelivery, mentionParts, threadItems } from "./group-logic";
+import { createBlobCache } from "./blob-cache";
+import {
+  bubbleDelivery,
+  mentionParts,
+  threadItems,
+  type ThreadItem,
+} from "./group-logic";
 import { MessageBubble, MessageText } from "./MessageBubble";
 import { ThreadMarker } from "./ThreadMarker";
+import { placeProps, spaceProps, useVirtualWindow } from "./virtual-window";
 
 /** The reactions that the server accepts for WhatsApp groups. */
 export const GROUP_REACTIONS = [
@@ -35,16 +43,21 @@ export const GROUP_REACTIONS = [
   ["✅", "groupChat.reactionDone"],
 ] as const;
 
-type GroupThreadProps = {
-  groupId: string;
+type GroupThreadProps = SharedProps & {
   messages: readonly GroupMessage[];
   notes: readonly GroupNote[];
   tickets: readonly GroupTicket[];
-  people: readonly GroupParticipant[];
   newFrom: string | null;
   highlighted: string | null;
+  /** While true the chat stays at its newest message. */
+  follow: RefObject<boolean>;
   /** Marks the newest customer message, which moves the read marker when it is on screen. */
   latestRef: React.Ref<HTMLLIElement>;
+};
+/** What every message needs; it stays the same while somebody writes. */
+type SharedProps = {
+  groupId: string;
+  people: readonly GroupParticipant[];
   canWrite: boolean;
   /** Sending, reactions and case links are possible right now. */
   ready: boolean;
@@ -63,10 +76,36 @@ type GroupThreadProps = {
   onShowCase: (number: string) => void;
 };
 
-export const GroupThread = memo(function GroupThread(props: GroupThreadProps) {
+type Entry =
+  | { type: "day"; key: string; day: string }
+  | { type: "new"; key: string }
+  | { type: "item"; key: string; item: ThreadItem };
+const NO_CASES: readonly GroupTicket[] = [];
+
+/** The likely height of a row that was never drawn. */
+const estimateEntry = (entry: Entry) => {
+  if (entry.type !== "item") return 32;
+  const { message, note } = entry.item;
+  const text = message ? (message.message_text ?? "") : note.text;
+  return (
+    40 +
+    20 * Math.min(20, Math.ceil(text.length / 48)) +
+    (message?.media_available ? 60 : 0)
+  );
+};
+
+export const GroupThread = memo(function GroupThread({
+  follow,
+  highlighted,
+  latestRef,
+  messages,
+  newFrom,
+  notes,
+  tickets,
+  ...shared
+}: GroupThreadProps) {
   const { t, locale } = useI18n();
   const clock = useRelativeClock();
-  const { messages, notes, tickets, newFrom } = props;
   const casesByMessage = useMemo(() => {
     const result = new Map<string, GroupTicket[]>();
     for (const ticket of tickets)
@@ -77,80 +116,150 @@ export const GroupThread = memo(function GroupThread(props: GroupThreadProps) {
         ]);
     return result;
   }, [tickets]);
-  const dayOf = (instant: string) =>
-    formatDateTime(instant, locale, {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
+  const dayOf = useCallback(
+    (instant: string) =>
+      formatDateTime(instant, locale, {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }),
+    [locale],
+  );
+  const entries = useMemo(
+    () =>
+      threadItems(messages, newFrom, dayOf, notes).flatMap((item): Entry[] => {
+        const key = item.message ? item.message.id : `note:${item.note.id}`;
+        return [
+          ...(item.day
+            ? [{ type: "day" as const, key: `day:${key}`, day: item.day }]
+            : []),
+          ...(item.isNew ? [{ type: "new" as const, key: "new" }] : []),
+          { type: "item", key, item },
+        ];
+      }),
+    [messages, newFrom, dayOf, notes],
+  );
+  const keys = useMemo(() => entries.map((entry) => entry.key), [entries]);
+  const latest = useMemo(
+    () => messages.find((item) => !item.from_me)?.id,
+    [messages],
+  );
+  // The chat scrolls to the one and marks the other as read, so both must be in the page.
+  const pinned = [highlighted, latest].filter((id) => typeof id === "string");
+  const { list, slots, windowed } = useVirtualWindow({
+    keys,
+    estimate: (index) => estimateEntry(entries[index]!),
+    opensAt: "end",
+    follow,
+    pinned,
+  });
+  const [keepMedia] = useState(createBlobCache);
   const today = dayOf(new Date(clock).toISOString());
   const yesterday = dayOf(new Date(clock - 86_400_000).toISOString());
-  const latest = messages.find((item) => !item.from_me)?.id;
   // One visible shortcut, on the newest request that has no case yet; every other message has it in its menu.
-  const suggested = messages.find(
-    (item) =>
-      !item.from_me &&
-      item.ticket_creatable &&
-      item.latest_mutation !== "REVOKED" &&
-      !casesByMessage.has(item.id),
-  )?.id;
+  const suggested = useMemo(
+    () =>
+      messages.find(
+        (item) =>
+          !item.from_me &&
+          item.ticket_creatable &&
+          item.latest_mutation !== "REVOKED" &&
+          !casesByMessage.has(item.id),
+      )?.id,
+    [messages, casesByMessage],
+  );
   return (
-    <ol className="wx-group-messages">
-      {threadItems(messages, newFrom, dayOf, notes).map(
-        ({ message, note, day, isNew, showAuthor }) => (
-          <Fragment key={message ? message.id : `note:${note.id}`}>
-            {day ? (
-              <li className="wx-group-marker">
-                <ThreadMarker kind="day">
-                  {day === today
-                    ? t("groupChat.today")
-                    : day === yesterday
-                      ? t("groupChat.yesterday")
-                      : day}
-                </ThreadMarker>
-              </li>
-            ) : null}
-            {isNew ? (
-              <li className="wx-group-marker" data-new-marker>
-                <ThreadMarker kind="new">{t("groupChat.new")}</ThreadMarker>
-              </li>
-            ) : null}
-            {message ? (
-              <GroupRow
-                {...props}
-                message={message}
-                showAuthor={showAuthor}
-                cases={casesByMessage.get(message.id) ?? []}
-                rowRef={message.id === latest ? props.latestRef : undefined}
-                suggestCase={message.id === suggested}
-              />
-            ) : (
-              <NoteRow
-                note={note}
-                showAuthor={showAuthor}
-                onCopy={props.onCopy}
-              />
-            )}
-          </Fragment>
-        ),
-      )}
+    <ol
+      className="wx-group-messages"
+      data-windowed={windowed || undefined}
+      ref={list}
+    >
+      {slots.map(({ key, index, space }) => {
+        if (space !== null) return <li key={key} {...spaceProps(space)} />;
+        const entry = entries[index]!;
+        const place = windowed ? index : undefined;
+        if (entry.type === "day")
+          return (
+            <li
+              className="wx-group-marker"
+              key={key}
+              {...placeProps(windowed, index, entries.length)}
+            >
+              <ThreadMarker kind="day">
+                {entry.day === today
+                  ? t("groupChat.today")
+                  : entry.day === yesterday
+                    ? t("groupChat.yesterday")
+                    : entry.day}
+              </ThreadMarker>
+            </li>
+          );
+        if (entry.type === "new")
+          return (
+            <li
+              className="wx-group-marker"
+              data-new-marker
+              key={key}
+              {...placeProps(windowed, index, entries.length)}
+            >
+              <ThreadMarker kind="new">{t("groupChat.new")}</ThreadMarker>
+            </li>
+          );
+        const { message, note, showAuthor } = entry.item;
+        return message ? (
+          <GroupRow
+            {...shared}
+            cases={casesByMessage.get(message.id) ?? NO_CASES}
+            count={windowed ? entries.length : undefined}
+            highlighted={message.id === highlighted}
+            keepMedia={keepMedia}
+            key={key}
+            message={message}
+            place={place}
+            rowRef={message.id === latest ? latestRef : undefined}
+            showAuthor={showAuthor}
+            suggestCase={message.id === suggested}
+          />
+        ) : (
+          <NoteRow
+            count={windowed ? entries.length : undefined}
+            key={key}
+            note={note}
+            onCopy={shared.onCopy}
+            place={place}
+            showAuthor={showAuthor}
+          />
+        );
+      })}
     </ol>
   );
 });
 
-function NoteRow({
+type Place = {
+  /** With `place`: where the row stands in a list that is only partly in the page. */
+  count?: number;
+  place?: number;
+};
+
+const NoteRow = memo(function NoteRow({
+  count = 0,
   note,
-  showAuthor,
   onCopy,
-}: {
+  place,
+  showAuthor,
+}: Place & {
   note: GroupNote;
   showAuthor: boolean;
   onCopy: (text: string) => void;
 }) {
   const { t, locale } = useI18n();
   return (
-    <li data-note-id={note.id} data-run={showAuthor ? "start" : undefined}>
+    <li
+      data-note-id={note.id}
+      data-run={showAuthor ? "start" : undefined}
+      {...placeProps(place !== undefined, place ?? 0, count)}
+    >
       <MessageBubble
         side="note"
         author={note.author}
@@ -176,22 +285,29 @@ function NoteRow({
       </MessageBubble>
     </li>
   );
-}
+});
 
-function GroupRow({
+const GroupRow = memo(function GroupRow({
   message,
   showAuthor,
   cases,
+  count = 0,
+  highlighted,
+  keepMedia,
+  place,
   rowRef,
   suggestCase,
   ...props
-}: GroupThreadProps & {
-  message: GroupMessage;
-  showAuthor: boolean;
-  cases: readonly GroupTicket[];
-  rowRef?: React.Ref<HTMLLIElement>;
-  suggestCase: boolean;
-}) {
+}: Place &
+  SharedProps & {
+    highlighted: boolean;
+    keepMedia: ReturnType<typeof createBlobCache>;
+    message: GroupMessage;
+    showAuthor: boolean;
+    cases: readonly GroupTicket[];
+    rowRef?: React.Ref<HTMLLIElement>;
+    suggestCase: boolean;
+  }) {
   const { t, locale } = useI18n();
   const [reacting, setReacting] = useState(false);
   const firstReaction = useRef<HTMLButtonElement>(null);
@@ -406,7 +522,6 @@ function GroupRow({
         </button>
       </span>,
     );
-  const highlighted = props.highlighted === message.id;
   const quoted = message.quoted_message;
   return (
     <li
@@ -417,6 +532,7 @@ function GroupRow({
       data-team={message.from_me}
       data-run={showAuthor ? "start" : undefined}
       data-source-target={highlighted || undefined}
+      {...placeProps(place !== undefined, place ?? 0, count)}
     >
       <MessageBubble
         side={message.from_me ? "team" : "customer"}
@@ -460,6 +576,7 @@ function GroupRow({
               groupId={props.groupId}
               message={message}
               headers={props.headers}
+              keep={keepMedia}
               accessDenied={props.accessDenied}
               visible={props.active}
             />
@@ -473,7 +590,7 @@ function GroupRow({
       </MessageBubble>
     </li>
   );
-}
+});
 
 const mediaIcons = {
   image: "camera",
@@ -487,12 +604,14 @@ function GroupMedia({
   groupId,
   message,
   headers,
+  keep,
   accessDenied,
   visible,
 }: {
   groupId: string;
   message: GroupMessage;
   headers: Record<string, string>;
+  keep: ReturnType<typeof createBlobCache>;
   accessDenied: (groupId?: string) => void;
   visible: boolean;
 }) {
@@ -536,20 +655,21 @@ function GroupMedia({
       !executionController.signal.aborted;
     setBusy(true);
     setFailed(false);
-    try {
+    const stale = () => new DOMException("Stale media", "AbortError");
+    const read = async () => {
       const response = await fetch("/api/inbox/group-media", {
         method: "POST",
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ group_id: groupId, message_id: message.id }),
         signal: executionController.signal,
       });
-      if (!currentLoad()) return;
+      if (!currentLoad()) throw stale();
       if (response.status === 401 || response.status === 403) {
         const failure = (await response.json().catch(() => null)) as {
           code?: string;
           group_id?: string;
         } | null;
-        if (!currentLoad()) return;
+        if (!currentLoad()) throw stale();
         accessDenied(
           response.status === 403 &&
             failure?.code === "GROUP_ACCESS_DENIED" &&
@@ -559,7 +679,10 @@ function GroupMedia({
         );
       }
       if (!response.ok) throw new Error();
-      const blob = await response.blob();
+      return response.blob();
+    };
+    try {
+      const blob = await keep(message.id, read);
       if (!currentLoad()) return;
       // Server must enforce safe response MIME and nosniff; documents always download.
       objectUrl.current = URL.createObjectURL(blob);

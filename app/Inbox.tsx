@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -39,7 +40,7 @@ import {
   SavedReplySuggestions,
   useSavedReplies,
 } from "./conversation/SavedReplyPicker";
-import { TemplateReply } from "./conversation/TemplateReply";
+import { onDemand } from "./conversation/on-demand";
 import { Thread, type PendingMessage } from "./conversation/Thread";
 import {
   joinArticles,
@@ -63,6 +64,18 @@ import {
 import { useMediaQuery } from "./use-media-query";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import styles from "./Inbox.module.css";
+
+const TemplateReply = onDemand(
+  async () => (await import("./conversation/TemplateReply")).TemplateReply,
+  function TemplateReplyFailed() {
+    const { t } = useI18n();
+    return (
+      <p className={styles.hint} role="alert">
+        {t("inbox.failed")}
+      </p>
+    );
+  },
+);
 
 type Intent = {
   operation: "REPLY" | "UPDATE";
@@ -1058,11 +1071,10 @@ export function Inbox({
         shown.current.cursor !== before
       )
         return;
+      const known = new Set(shown.current.items.map((row) => row.id));
       const items = [
         ...shown.current.items,
-        ...page.items.filter(
-          (item) => !shown.current.items.some((row) => row.id === item.id),
-        ),
+        ...page.items.filter((item) => !known.has(item.id)),
       ];
       shown.current = { items, cursor: page.next_cursor };
       setArticles(items);
@@ -1542,17 +1554,21 @@ export function Inbox({
     !modes[detail.id] &&
     !outgoingHere ? null : !internal && windowClosed ? (
     <div className={styles.template}>
-      <TemplateReply
-        canWrite={canUpdate && !locked}
-        execute={execute}
-        onSent={() => {
-          setNotice({ text: t("conversation.sent"), quiet: true });
-          notifyConversationsChanged();
-          void loadDetail(detail.id).catch(refreshFailed);
-        }}
-        recoveryScope={recoveryScope}
-        ticketId={detail.id}
-      />
+      <Suspense
+        fallback={<p className={styles.hint}>{t("conversation.loading")}</p>}
+      >
+        <TemplateReply
+          canWrite={canUpdate && !locked}
+          execute={execute}
+          onSent={() => {
+            setNotice({ text: t("conversation.sent"), quiet: true });
+            notifyConversationsChanged();
+            void loadDetail(detail.id).catch(refreshFailed);
+          }}
+          recoveryScope={recoveryScope}
+          ticketId={detail.id}
+        />
+      </Suspense>
       <Button onClick={() => changeMode("note")}>
         {t("conversation.writeNote")}
       </Button>
