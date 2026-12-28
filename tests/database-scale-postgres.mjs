@@ -76,16 +76,8 @@ function createCapturingPool(poolConfig, max = 8) {
     }
   };
 
-  const originalQuery = pool.query.bind(pool);
-  pool.query = (...args) => {
-    record(args[0], args[1]);
-    return originalQuery(...args);
-  };
-
-  const originalConnect = pool.connect.bind(pool);
-  pool.connect = async (...args) => {
-    const client = await originalConnect(...args);
-    if (!client.__scaleWrapped) {
+  const wrapClient = (client) => {
+    if (client && !client.__scaleWrapped) {
       const clientQuery = client.query.bind(client);
       client.query = (...qArgs) => {
         record(qArgs[0], qArgs[1]);
@@ -94,6 +86,17 @@ function createCapturingPool(poolConfig, max = 8) {
       client.__scaleWrapped = true;
     }
     return client;
+  };
+
+  const originalConnect = pool.connect.bind(pool);
+  pool.connect = (...args) => {
+    if (typeof args[0] === "function") {
+      const callback = args[0];
+      return originalConnect((err, client, release) =>
+        callback(err, wrapClient(client), release),
+      );
+    }
+    return originalConnect(...args).then(wrapClient);
   };
 
   return {
@@ -856,38 +859,46 @@ async function evaluateCase(ctx, testCase, tenant, { probeOnly = false } = {}) {
     p95Ms: percentile(timingsMs, 0.95),
   };
 
+  const caseFailures = [];
   if (!probeOnly) {
     const forbidden = allSeqScans.filter((s) =>
       (testCase.noSeqScanTables ?? []).includes(s.table),
     );
-    assert.deepEqual(
-      forbidden,
-      [],
-      `${testCase.name}: unexpected Seq Scan on guarded table(s): ${JSON.stringify(forbidden)}`,
-    );
+    if (forbidden.length > 0) {
+      caseFailures.push(
+        new assert.AssertionError({
+          message: `${testCase.name} (${tenantTier}): unexpected Seq Scan on guarded table(s): ${JSON.stringify(forbidden)}`,
+        }),
+      );
+    }
 
     const bufferLimit =
       tenant.tenantNum === 2 && testCase.smallTenantCap
         ? testCase.smallTenantCap.maxSharedBuffers
         : testCase.maxSharedBuffers;
-    if (bufferLimit !== undefined) {
-      assert.ok(
-        totalSharedBuffers <= bufferLimit,
-        `${testCase.name} (${tenantTier}): shared buffers ${totalSharedBuffers} > cap ${bufferLimit} (${planSummary})`,
+    if (bufferLimit !== undefined && totalSharedBuffers > bufferLimit) {
+      caseFailures.push(
+        new assert.AssertionError({
+          message: `${testCase.name} (${tenantTier}): shared buffers ${totalSharedBuffers} > cap ${bufferLimit} (${planSummary})`,
+        }),
       );
     }
     const rowLimit =
       tenant.tenantNum === 2 && testCase.smallTenantCap
         ? testCase.smallTenantCap.maxRowsExamined
         : testCase.maxRowsExamined;
-    if (rowLimit !== undefined) {
-      assert.ok(
-        totalRowsExamined <= rowLimit,
-        `${testCase.name} (${tenantTier}): rows examined ${totalRowsExamined} > cap ${rowLimit} (${planSummary})`,
+    if (rowLimit !== undefined && totalRowsExamined > rowLimit) {
+      caseFailures.push(
+        new assert.AssertionError({
+          message: `${testCase.name} (${tenantTier}): rows examined ${totalRowsExamined} > cap ${rowLimit} (${planSummary})`,
+        }),
       );
     }
   }
-  return metrics;
+  if (caseFailures.length > 0) {
+    metrics.failures = caseFailures.map((error) => error.message);
+  }
+  return { metrics, failures: caseFailures };
 }
 
 async function measureWebhookIngestionThroughput(ctx, dataset) {
@@ -1016,27 +1027,36 @@ export async function verifyDatabaseScale({
     };
 
     const results = [];
+    const failures = [];
     const runOne = async (testCase, targetTenant) => {
-      if (!probeOnly)
-        return evaluateCase(ctx, testCase, targetTenant, { probeOnly });
       try {
-        return await evaluateCase(ctx, testCase, targetTenant, { probeOnly });
+        const outcome = await evaluateCase(ctx, testCase, targetTenant, {
+          probeOnly,
+        });
+        results.push(outcome.metrics);
+        failures.push(...outcome.failures);
       } catch (error) {
-        return {
+        const message = error?.message ?? String(error);
+        results.push({
           case: testCase.name,
           area: testCase.area,
           role: testCase.role,
           tenantTier: targetTenant.tenantNum === 1 ? "large" : "small",
-          error: error?.message ?? String(error),
-        };
+          error: message,
+        });
+        if (!probeOnly) {
+          failures.push(
+            new Error(`${testCase.name}: ${message}`, { cause: error }),
+          );
+        }
       }
     };
     for (const testCase of SCALE_CASES) {
       const targetTenant =
         testCase.tenantSize === "small" ? dataset.small : dataset.large;
-      results.push(await runOne(testCase, targetTenant));
+      await runOne(testCase, targetTenant);
       if (testCase.smallTenantCap && testCase.tenantSize === "large") {
-        results.push(await runOne(testCase, dataset.small));
+        await runOne(testCase, dataset.small);
       }
     }
 
@@ -1053,9 +1073,16 @@ export async function verifyDatabaseScale({
         ),
         rowCounts: dataset.rowCounts,
         ingestion,
+        failureCount: failures.length,
         cases: results,
       }),
     );
+    if (failures.length > 0) {
+      throw new AggregateError(
+        failures,
+        `PostgreSQL scale scenario failed (${failures.length} failure(s)):\n${failures.map((error) => `  - ${error.message}`).join("\n")}`,
+      );
+    }
     return {
       profile: profile.name,
       casesVerified: results.length,
