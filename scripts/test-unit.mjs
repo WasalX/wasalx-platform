@@ -332,6 +332,7 @@ export const unitFiles = [
   "tests/live-contract-harness.test.mjs",
   "tests/connector-worker.test.mjs",
   "tests/inbound-worker-concurrency.test.mjs",
+  "tests/connector-worker-pool-options.test.mjs",
   "tests/message-mutation-pipeline.test.mjs",
   "tests/waha-lifecycle-client.test.mjs",
   "tests/connection-readiness.test.ts",

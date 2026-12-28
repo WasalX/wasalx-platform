@@ -355,6 +355,51 @@ test("burst drain loop drains 60 events across 6 chats in 1 drainTenant with str
   }
 });
 
+test("overlapping drains are serialized so an older same-tenant batch cannot overtake a newer batch", async () => {
+  const firstEvent = wahaGroupEvent({ id: "drain-old", chatId: "447700900001@g.us" });
+  const secondEvent = wahaGroupEvent({ id: "drain-new", chatId: "447700900001@g.us" });
+  let claimCount = 0;
+  const processed = [];
+  const firstStarted = Promise.withResolvers();
+  const releaseFirst = Promise.withResolvers();
+  const repository = createBaseRepository({
+    claim: async () => {
+      claimCount += 1;
+      if (claimCount === 1) return [firstEvent];
+      if (claimCount === 2) return [secondEvent];
+      return [];
+    },
+    projectCoexistence: async (event) => {
+      processed.push(event.id);
+      if (event.id === firstEvent.id) {
+        firstStarted.resolve();
+        await releaseFirst.promise;
+      }
+    },
+  });
+  // Control events use the same processing path without requiring Zammad or a
+  // provider adapter, keeping the race reproduction deterministic.
+  firstEvent.eventType = "meta.coexistence.echo";
+  secondEvent.eventType = "meta.coexistence.echo";
+  const processor = new InboundProcessor(
+    repository,
+    { resolve: async () => ({ token: "synthetic" }) },
+    undefined,
+    8,
+    undefined,
+    undefined,
+    { claimLimit: 1, maxBatches: 1 },
+  );
+  const first = processor.drainTenant("tenant-a");
+  await firstStarted.promise;
+  const second = processor.drainTenant("tenant-a");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(processed, ["drain-old"]);
+  releaseFirst.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(processed, ["drain-old", "drain-new"]);
+});
+
 test("burst drain loop respects drainBudgetMs and maxBatches using injected virtual clock", async () => {
   let virtualNow = 1_000_000;
   let claims = 0;
