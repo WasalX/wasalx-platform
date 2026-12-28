@@ -210,12 +210,9 @@ test("inbox transaction refuses a BSUID link changed after signed status project
   const changed=fixture();changed.phone_revision="2";
   const rows=value=>({rows:value,rowCount:value.length});
   const transaction={query:async(sql,values)=>{
-    if(sql.includes("lock_current_active_tenant_for_event_admission"))return rows([{active:true}]);
-    if(sql.includes("pg_advisory_xact_lock"))return rows([]);
-    if(sql.startsWith("SELECT id,event_type,payload_sha256 FROM event_inbox"))return rows([]);
-    if(sql.startsWith("SELECT provider,engine,state FROM connections"))return rows([{provider:"META",engine:"CLOUD_API",state:"WORKING"}]);
-    if(sql.startsWith("SELECT state FROM webhook_routes"))return rows([{state:"ACTIVE"}]);
-    if(sql.startsWith("SELECT id,state,opaque_session_id"))return rows([{id:uuid(4),state:"WORKING",opaque_session_id:phoneId,waba_id:wabaId}]);
+    if(sql.startsWith("SELECT * FROM app.begin_webhook_admission"))return rows([{tenant_active:true,duplicate_id:null,
+      connection_provider:"META",connection_engine:"CLOUD_API",connection_state:"WORKING",heartbeat_due:true,route_count:1,route_state:"ACTIVE",
+      session_count:1,session_id:uuid(4),session_state:"WORKING",opaque_session_id:phoneId,waba_id:wabaId}]);
     if(sql.startsWith("SELECT id FROM public.delivery_outbox"))return rows([{id:input.deliveryId}]);
     if(sql.includes("meta_test_conversation_recipient_link"))return client(changed).query(sql,values);
     if(sql.startsWith("INSERT INTO event_inbox")){inserts++;return rows([{id:uuid(99)}]);}
