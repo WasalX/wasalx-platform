@@ -373,7 +373,7 @@ test("Zammad group workspace derives access only from a bounded signed agent ide
   assert.match(list.sql,/LEFT JOIN LATERAL[\s\S]*count\(\*\)::integer AS unread_count[\s\S]*LIMIT 100/u);
   assert.match(list.sql,/LIMIT \$9/u);
   assert.match(list.sql,/message\.history_captured_at>cursor_record\.read_at/u);
-  assert.match(list.sql,/AND NOT message\.from_me AND message\.provider_timestamp>=page\.enabled_at/u);
+  assert.match(list.sql,/AND message\.from_me IS NOT TRUE AND message\.provider_timestamp>=page\.enabled_at/u);
   assert.match(list.sql,/subject_type='USER'/);assert.match(list.sql,/subject_type='TEAM'/);
   const messages=queries.find(entry=>entry.sql.includes("routed_deliveries"));
   assert.match(messages.sql,/history_captured_at IS NOT NULL/);assert.match(messages.sql,/THEN 'Message deleted'/);assert.match(messages.sql,/quote_allowed/);assert.match(messages.sql,/external_participant_id<>''[\s\S]*AS ticket_creatable/);assert.match(messages.sql,/AS linked_to_ticket/);assert.doesNotMatch(messages.sql,/provider_metadata\s+AS/);
@@ -398,11 +398,11 @@ test("Zammad group workspace derives access only from a bounded signed agent ide
   assert.match(messages.sql,/tenant\.group_workspace_enabled AND workspace\.capture_enabled/);
   assert.match(messages.sql,/delivery\.created_at>=route_group\.enabled_at/);
   assert.match(messages.sql,/message\.provider_timestamp>=g\.enabled_at/);
-  assert.match(messages.sql,/JOIN accessible_group route_group/);
+  assert.match(messages.sql,/FROM accessible_group route_group/);
   assert.equal((messages.sql.match(/ORDER BY delivery\.created_at DESC,delivery\.id DESC LIMIT \$4/gu)??[]).length,2);
-  assert.match(messages.sql,/\(delivery\.created_at,delivery\.id\)<\(SELECT provider_timestamp,id FROM cursor\)/);
+  assert.match(messages.sql,/\(delivery\.created_at,delivery\.id\)<\(\(SELECT provider_timestamp FROM cursor\),\(SELECT id FROM cursor\)\)/);
   assert.match(messages.sql,/btrim\(delivery\.message_body\)<>'' OR EXISTS \(SELECT 1 FROM delivery_media visible_media/);
-  assert.match(messages.sql,/NOT EXISTS \(SELECT 1 FROM normalized_messages echo/);
+  assert.match(messages.sql,/NOT EXISTS \(SELECT 1 FROM \([^()]*FROM normalized_messages echo_message WHERE echo_message\.tenant_id=delivery\.tenant_id/);
   assert.match(messages.sql,/echo\.history_captured_at IS NOT NULL/);
   assert.doesNotMatch(messages.sql,/link\.zammad_ticket_id AS|link\.zammad_article_id AS/);
   const tickets=queries.find(entry=>entry.sql.includes("FROM message_links link")&&entry.sql.includes("linked_at"));
@@ -418,7 +418,7 @@ test("Zammad group workspace derives access only from a bounded signed agent ide
   assert.match(source,/AS participant_identity_key/);
   assert.doesNotMatch(source,/SELECT message\.id,message\.external_message_id,message\.external_participant_id/);
   assert.equal((source.match(/THEN 'Message deleted'/gu)??[]).length,3);
-  assert.equal((source.match(/WITH accessible_group AS/gu)??[]).length,7);
+  assert.equal((source.match(/WITH (?:RECURSIVE )?accessible_group AS/gu)??[]).length,7);
   assert.equal((source.match(/\$\{groupWorkspaceAccessSql\(/gu)??[]).length,16);
   assert.equal((source.match(/\$\{GROUP_MESSAGE_IDENTITY_KEY_SQL\}/gu)??[]).length,3);
   const claims=await serviceAuth().verify(authorization,"zammad:groups");
