@@ -575,7 +575,7 @@ export async function verifyGroupMemberRoutingBulk(
     );
     assert.equal(persistedFlowPins, actionCount);
 
-    // 3. Plan-shape regression checks for 0265 sync & list indexes as wasalx_app with RLS active
+    // 3. Plan-shape regression checks for 0267 sync & list indexes as wasalx_app with RLS active
     const expectedIndexes = [
       "tenant_invitation_email_outbox_latest_idx",
       "group_bindings_tenant_rule_set_idx",
