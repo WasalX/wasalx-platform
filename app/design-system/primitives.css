@@ -167,7 +167,7 @@
   background: var(--wx-color-surface);
   padding: var(--wx-space-6);
   text-align: center;
-  contain: layout style;
+  contain: layout;
 }
 
 .wx-state-content {
@@ -248,7 +248,7 @@
   border: 1px solid var(--wx-color-border);
   border-radius: var(--wx-radius-panel);
   background: var(--wx-color-surface);
-  contain: layout style;
+  contain: layout;
 }
 
 .wx-data-panel header {

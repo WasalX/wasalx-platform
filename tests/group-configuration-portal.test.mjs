@@ -117,8 +117,8 @@ test("group history is fully configurable through tenant-authorized UI routes", 
   assert.match(app,/submit\(\s*history\.version/);
   assert.match(app,/!historyDirty\s*&&\s*!historySaving/);
   assert.match(app,/loadHistory\(true\)/);
-  assert.match(app,/aria-describedby="group-history-retention-help"/);
-  assert.match(app,/aria-describedby="group-history-default-retention-help"/);
+  // The browser journeys check that this help describes its field.
+  for(const key of ["tenant.group.history.retentionHelp","tenant.settings.groupHistory.retentionHelp"])assert.match(app,new RegExp(key.replaceAll(".","\\.")));
   assert.match(app,/tenant\.group\.history\.captureBody/);
   assert.match(app,/tenant\.settings\.sections\.groupHistory/);
   assert.match(styles,/\.group-history-grants/);
