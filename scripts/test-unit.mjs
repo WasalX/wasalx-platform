@@ -441,6 +441,7 @@ export const unitFiles = [
   "tests/group-workspace-query.test.mjs",
   "tests/group-workspace-receipts.test.mjs",
   "tests/hosted-ci.test.mjs",
+  "tests/mobile-390-layout-contract.test.mjs",
   "tests/hosted-ci-cache.test.mjs",
   "tests/hosted-ci-cache-seeding.test.mjs",
   "tests/hosted-ci-cache-regressions.test.mjs",

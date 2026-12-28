@@ -25,10 +25,18 @@ gh run view -R "$repo" --job "$job" --log
 ```
 
 Before an installer, image-alias, or CodeQL operation, record the complete input identity from the
-producer readback. Include the workflow definition SHA, executing checkout SHA, subject SHA, job,
-step, and the exact publication tuple of run, attempt, artifact ID, manifest digest, and receipt
-digest. For CodeQL include the full ref, analysis key, language categories, analysis IDs, alert ref,
-and before and after ref snapshots.
+producer readback. The checked-in `record_input_identity` helper writes one JSON record to the step
+summary and rejects missing workflow, checkout, run, or attempt identities. Include the workflow
+definition SHA, executing checkout SHA, subject SHA, job, step, and the exact publication tuple of
+run, attempt, artifact ID, manifest digest, and receipt digest. For CodeQL include the full ref,
+analysis key, language categories, analysis IDs, alert ref, and before and after ref snapshots.
+
+The CI paths call the helper immediately before installer construction, alias validation, each
+CodeQL analysis, and the CodeQL alert gate, and call it again only after a successful result.
+Reproduce the same record in a disposable rehearsal with `source scripts/release/image-manifest.sh;
+record_input_identity <operation> <artifact-tuple> <manifest> <receipt>` after exporting the workflow
+values. A failed record is an unavailable endpoint. Never substitute a later successful run for the
+failing record.
 
 Select a verified green ancestor and the failing endpoint. Check ancestry and bisect the same job,
 step, and inputs in a disposable checkout. Mark unavailable runs as skipped with their reason.
@@ -65,6 +73,7 @@ repairs the failure, qualify that descendant separately and do not revert a heal
 
    If the readback is unavailable, `ci-gate` is not required, or the merge identity can bypass the
    protection, leave the revert unmerged.
+
 3. Rehearse the stale-base rejection and a workflow-edit squash in a disposable equivalent with
    required checks in force. Grant `workflows: write` only to a workflow-edit PR. Ordinary reverts
    use the minimum `contents: write,pull_requests: write` merge grant.

@@ -473,6 +473,13 @@ test("GitHub Actions workflow display names are unique", async () => {
   }
 });
 
+test("release evidence records immutable operation inputs", async () => {
+  const helper = await read("scripts/release/image-manifest.sh");
+  assert.match(helper, /record_input_identity\s*\(\)/u);
+  assert.match(helper, /local operation=\$\{1:\?operation is required\}/u);
+  assert.match(helper, /workflowSha.*commit.*subjectSha.*ref.*job.*step.*run.*attempt/isu);
+});
+
 test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
   const ci = parse(await read(".github/workflows/ci.yml"));
   const scheduled = parse(await read(".github/workflows/scheduled.yml"));
@@ -2346,14 +2353,25 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
     contents: "read",
     "security-events": "read",
   });
-  const [checkout, scan] = job.steps;
+  const checkout = job.steps[0];
   assert.deepEqual(checkout.with, { "persist-credentials": false });
+  const identity = job.steps.find(
+    (step) => step.name === "Record CodeQL alert input identity",
+  );
+  assert.match(identity.run, /record_input_identity codeql-alerts/u);
+  const scan = job.steps.find(
+    (step) => step.name === "Require no open blocking code-scanning alerts",
+  );
   assert.equal(scan.env.GH_TOKEN, "${{ github.token }}");
   assert.deepEqual(scan.run.trim().split("\n"), [
     "source scripts/release/image-manifest.sh",
     "require_clean_code_scanning",
     "require_addon_tier3_lkgr",
   ]);
+  const result = job.steps.find(
+    (step) => step.name === "Record CodeQL alert result identity",
+  );
+  assert.match(result.run, /record_input_identity codeql-alerts:success/u);
 
   const { jobs: release } = parse(await read(".github/workflows/release.yml"));
   assert.equal(release.stg.permissions["security-events"], "read");
