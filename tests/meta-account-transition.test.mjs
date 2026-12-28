@@ -37,8 +37,7 @@ test('Bounded read carries only same-edge cursors and never follows provider URL
     if(path==='/123/message_templates')return{data:[]};
     return query.after?{data:[{id:'2'}]}:{data:[{id:'1'}],paging:{next:'https://foreign.invalid/with-private-token',cursors:{after:'next-cursor'}}};});
   assert.deepEqual(result,{sourceAccountId:'123',currency:'USD',phoneIds:['1','2'],phonesComplete:true,templatesComplete:true,templates:[]});
-  assert.deepEqual(calls.map(c=>c.path),['/123','/123/phone_numbers','/123/message_templates','/123/phone_numbers']);
-  assert.equal(calls.filter(c=>c.path==='/123/phone_numbers')[1].query.after,'next-cursor');
+  assert.deepEqual(calls.map(c=>c.path),['/123','/123/phone_numbers','/123/phone_numbers','/123/message_templates']);assert.equal(calls[2].query.after,'next-cursor');
   await assert.rejects(()=>readMetaTransitionInventory('123',async()=>({id:'foreign'})),/MISMATCH/);
   for(const page of [{data:[{id:'1'},{id:'1'}]},{data:[{id:1}]},{data:[],paging:{next:'untrusted',cursors:{after:''}}},{data:[],paging:[]}]){
     const incomplete=await readMetaTransitionInventory('123',async path=>path==='/123'?{id:'123'}:path.endsWith('/message_templates')?{data:[]}:page);assert.equal(incomplete.phonesComplete,false);
@@ -55,7 +54,7 @@ test('Production adapter inventory performs GET only through configured Meta ori
    return Response.json({id:'123',currency:'USD'});};
   const adapter=new MetaGroupsAdapter({accessToken:'synthetic-preview-token',graphVersion:'v24.0',phoneNumberIdFor:()=> '456',beforeRequest:async()=>events.push(['guard'])});
   const inventory=await adapter.transitionPreviewInventory('123');assert.equal(inventory.templatesComplete,true);assert.equal(inventory.templates.length,1);
-  assert.deepEqual(events.map(e=>e[0]),['guard','guard','guard','http','http','http','guard','http']);
+  assert.deepEqual(events.map(e=>e[0]),['guard','http','guard','http','guard','http','guard','http']);
   assert.ok(events.filter(e=>e[0]==='http').every(e=>e[1]==='https://graph.facebook.com'&&e[3]==='GET'));
   assert.ok(events.every(e=>!JSON.stringify(e).includes('synthetic-preview-token')));
 });

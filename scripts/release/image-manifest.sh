@@ -535,7 +535,12 @@ verify_published_subject() {
     --source-ref refs/heads/main --source-digest "$commit" 2>&1) || status=$?
   if [[ -n "$diagnostic" ]]; then printf '%s\n' "$diagnostic" >&2; fi
   if (( status == 0 )); then return 0; fi
-  if (( status != 1 )) || grep -Eiq \
+  # These whole lines mean GitHub CLI could not start a verifier, so it never judged the evidence.
+  if (( status != 1 )) || grep -Fxq \
+    -e 'Error: failed to choose verifier based on provided bundle issuer: public good verifier is not available (initialization may have failed)' \
+    -e 'Error: failed to choose verifier based on provided bundle issuer: GitHub verifier is not available (initialization may have failed)' \
+    -e 'error creating Sigstore verifier: no valid Sigstore verifiers could be initialized' \
+    <<< "$diagnostic" || grep -Eiq \
     '(HTTP(/[0-9.]+)?|status code)[ :]+(401|403|408|429|5[0-9]{2})|deadline exceeded|timed out|timeout|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|\bEOF\b|broken pipe|server misbehaving|GOAWAY|TLS handshake|rate.limit|authentication required|bad credentials' \
     <<< "$diagnostic"; then
     return "$status"
