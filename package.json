@@ -67,12 +67,12 @@
     "react-dom": "19.3.1",
     "react-server-dom-webpack": "19.3.1",
     "vinext": "1.0.0-beta.5",
-    "vite": "8.4.5"
+    "vite": "8.4.6"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.12.1",
     "@cloudflare/vite-plugin": "1.72.0",
-    "@cloudflare/workers-types": "^5.20261217.1",
+    "@cloudflare/workers-types": "^5.20261223.1",
     "@dprint/dockerfile": "0.11.0",
     "@dprint/formatter": "0.6.0",
     "@eslint/js": "9.39.5",
@@ -93,7 +93,7 @@
     "pg": "^8.23.1",
     "prettier": "3.10.3",
     "storybook": "10.6.2",
-    "stylelint": "18.2.0",
+    "stylelint": "18.3.0",
     "stylelint-config-standard": "41.1.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.77.0",
