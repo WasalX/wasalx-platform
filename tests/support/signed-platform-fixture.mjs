@@ -1130,7 +1130,7 @@ class IdentityServer {
         typeof existing === "string" && this.sessions.has(existing);
       const sessionId = hadSession ? existing : randomUUID();
       if (!hadSession) this.sessions.add(sessionId);
-      this.authorizations.push({ hadSession, sessionId });
+      this.authorizations.push({ hadSession, sessionId, uiLocales: url.searchParams.get("ui_locales") });
       const code = randomUUID();
       this.codes.set(code, {
         sid: sessionId,

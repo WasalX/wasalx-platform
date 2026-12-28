@@ -30,6 +30,13 @@ export function botEditor(page: Page) {
     await closePanel();
     await pressWhenReady(card(id), "Enter");
     await expect(fields).toBeVisible();
+    // The phone outline opens a sheet and moves focus on the next animation
+    // frame. Wait for that hand-off before callers type into the step.
+    if (await form.locator(`button[data-step="${id}"]`).count()) {
+      await expect(
+        fields.locator("select, input, textarea, button").first(),
+      ).toBeFocused();
+    }
     return fields;
   };
   const openSettings = async () => {

@@ -23,6 +23,7 @@ import { browserReportPath } from "../scripts/release/browser-shards.mjs";
 import {
   adminCaptureTitle,
   groupCaptureTitle,
+  paymentDiagnosticCaptureTitle,
   journeyCapturePaths,
 } from "./e2e/journey-captures.mjs";
 import {
@@ -1340,6 +1341,13 @@ test("Successful owner, administrator and platform fixture shards retain every n
       "platform-meta-routing",
       "platform-meta-deletion-before-review",
       "platform-meta-deletion-after-review",
+      "platform-meta-transition-before-review",
+      "platform-meta-transition-cancel",
+      "platform-workspace-creation",
+      "platform-worker-mode",
+      "platform-worker-reactivate",
+      "platform-support-creation-conflict",
+      "platform-support-cancellation-conflict",
     ].flatMap((screen) =>
       viewports.flatMap((viewport) =>
         ["light", "dark"].map(
@@ -1419,6 +1427,7 @@ test("Successful owner, administrator and platform fixture shards retain every n
       "tenant-group-inbox",
       "tenant-rules",
       "tenant-ticket-workflows",
+      "meta-payment-diagnostic",
     ];
     const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
     const role = "tenant_admin";
@@ -1457,6 +1466,11 @@ test("Successful owner, administrator and platform fixture shards retain every n
               title: `${adminCaptureTitle} in ${theme}`,
             });
           }
+          cases.push({
+            project,
+            file: "meta-billing-diagnostic.spec.ts",
+            title: paymentDiagnosticCaptureTitle,
+          });
         } else {
           cases.push(groupCase);
         }
@@ -1468,18 +1482,30 @@ test("Successful owner, administrator and platform fixture shards retain every n
         );
         const screens =
           project === "desktop" ? desktopAdminScreens : adminScreens;
+        const payment = screens.includes("meta-payment-diagnostic");
+        const regularScreens = screens.filter(
+          (screen) => screen !== "meta-payment-diagnostic",
+        );
         const paths = project
-          ? ["light", "dark"].flatMap((theme) => [
-              ...screens.map(
-                (screen) =>
-                  `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
-              ),
-              ...(project === "desktop"
+          ? [
+              ...["light", "dark"].flatMap((theme) => [
+                ...regularScreens.map(
+                  (screen) =>
+                    `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
+                ),
+                ...(project === "desktop"
+                  ? [
+                      `output/playwright/journey-captures/team-access-members-narrow-tablet-820-${theme}-${locale}.png`,
+                    ]
+                  : []),
+              ]),
+              ...(payment
                 ? [
-                    `output/playwright/journey-captures/team-access-members-narrow-tablet-820-${theme}-${locale}.png`,
+                    `output/playwright/journey-captures/meta-payment-diagnostic-${project}-light-${locale}.png`,
+                    `output/playwright/journey-captures/meta-payment-diagnostic-${project}-dark-${locale}.png`,
                   ]
                 : []),
-            ])
+            ]
           : groupPaths;
         if (paths.length) {
           await mkdir(join(caseDir, "output/playwright/journey-captures"), {

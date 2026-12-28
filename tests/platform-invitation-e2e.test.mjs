@@ -249,14 +249,10 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         const callbacksReady = Promise.withResolvers();
         try {
           const pages = await Promise.all(contexts.map((candidate) => candidate.newPage()));
-          const authorizationLocales = [];
+          const authorizationStart = resources.identity.authorizations.length;
           const callbackStates = new Set();
           const startResponses = [];
           for (const candidate of pages) {
-            candidate.on("request", (request) => {
-              const url = new URL(request.url());
-              if (url.origin === resources.identity.origin && url.pathname === "/authorize") authorizationLocales.push(url.searchParams.get("ui_locales"));
-            });
             candidate.on("response", (response) => {
               if (new URL(response.url()).pathname === "/api/invitations/accept/start") startResponses.push(response.status());
             });
@@ -288,7 +284,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
           await loser.waitForURL("**/invitations/result?state=expired_or_used");
           await expect(loser.getByRole("heading", { name: messages["invitation.result.expired.title"] })).toBeVisible();
           for (const candidate of pages) await expect(candidate.locator("html")).toHaveAttribute("lang", locale);
-          assert.deepEqual(authorizationLocales, [locale, locale]);
+          assert.deepEqual(resources.identity.authorizations.slice(authorizationStart).map(({ uiLocales }) => uiLocales), [locale, locale]);
           assert.deepEqual(startResponses, [503, 503, 200, 200]);
           const session = await storedSession(winner.context(), resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
           assert.equal(session.value.subject, `race-invitee-${locale}`);

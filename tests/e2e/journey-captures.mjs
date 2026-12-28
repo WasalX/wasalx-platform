@@ -49,6 +49,18 @@ export const publicReceiptCaptureTitle =
   "Concurrent public deletion receipt lookups agree on safe status";
 export const deletionReviewCaptureTitle =
   "records a decision against the listed receipt version";
+export const paymentDiagnosticCaptureTitle =
+  "Meta payment diagnostics preserve access boundaries and show only observed setup";
+export const workspaceCreationCaptureTitle =
+  "workspace creation enforces name limits and distinguishes accepted and rejected writes";
+export const workerModeCaptureTitle =
+  "worker drain and reactivate send current versions and keep a rejected write open";
+export const supportCreationConflictCaptureTitle =
+  "a support creation conflict directs the operator to review existing access";
+export const supportCancellationConflictCaptureTitle =
+  "a support cancellation conflict reloads the open request";
+export const transitionReviewCaptureTitle =
+  "operator records three explicit local reviews and independently selected managed target terms";
 
 const tenantDesign = {
   ...standardCapture,
@@ -114,6 +126,37 @@ const deletionReviewCapture = {
   ...standardCapture,
   file: "meta-deletion-operator.spec.ts",
   title: () => `Meta deletion review ${deletionReviewCaptureTitle}`,
+};
+const paymentDiagnosticCapture = {
+  ...standardCapture,
+  role: "tenant_admin",
+  file: "meta-billing-diagnostic.spec.ts",
+  title: () => paymentDiagnosticCaptureTitle,
+};
+const platformWorkspaceCapture = {
+  ...standardCapture,
+  file: "platform-operations.spec.ts",
+  title: () => workspaceCreationCaptureTitle,
+};
+const platformWorkerCapture = {
+  ...standardCapture,
+  file: "platform-operations.spec.ts",
+  title: () => workerModeCaptureTitle,
+};
+const platformSupportCreationCapture = {
+  ...standardCapture,
+  file: "platform-operations.spec.ts",
+  title: () => supportCreationConflictCaptureTitle,
+};
+const platformSupportCancellationCapture = {
+  ...standardCapture,
+  file: "platform-operations.spec.ts",
+  title: () => supportCancellationConflictCaptureTitle,
+};
+const transitionReviewCapture = {
+  ...standardCapture,
+  file: "meta-transition-operator.spec.ts",
+  title: () => transitionReviewCaptureTitle,
 };
 
 // Mailboxes need settings:write, so the owner produces them; client routing stays with the administrator.
@@ -228,6 +271,13 @@ const platformCaptures = {
   "public-deletion-receipt-valid": publicReceiptCapture,
   "public-deletion-receipt-unavailable": publicReceiptCapture,
   "public-deletion-receipt-expired": publicReceiptCapture,
+  "platform-workspace-creation": platformWorkspaceCapture,
+  "platform-worker-mode": platformWorkerCapture,
+  "platform-worker-reactivate": platformWorkerCapture,
+  "platform-support-creation-conflict": platformSupportCreationCapture,
+  "platform-support-cancellation-conflict": platformSupportCancellationCapture,
+  "platform-meta-transition-before-review": transitionReviewCapture,
+  "platform-meta-transition-cancel": transitionReviewCapture,
 };
 const adminCaptures = {
   "client-routing-email-rejected": emailMatcherCapture,
@@ -260,6 +310,7 @@ const adminCaptures = {
     file: "privacy-settings.fixture.ts",
     title: () => privacyExportCaptureTitle,
   },
+  "meta-payment-diagnostic": paymentDiagnosticCapture,
   "workflow-canvas-node": {
     ...standardCapture,
     themes: ["dark"],
@@ -313,6 +364,7 @@ export function journeyCaptureProducers(locale, shard) {
         file: entry.file ?? applicationSpec,
         project: entry.project ?? project,
         title: entry.title(theme, locale),
+        role: entry.role,
         shard: entry.shard,
       })),
     ),
@@ -321,10 +373,16 @@ export function journeyCaptureProducers(locale, shard) {
 
 const producedBy =
   (producer) =>
-  ({ project, file, title }) =>
-    project === producer.project &&
-    file === producer.file &&
-    title === producer.title;
+  (row) => {
+    const { project, file, title } = row;
+    const role = row.id?.split("/")[1];
+    return (
+      (!producer.role || !role || role === producer.role) &&
+      project === producer.project &&
+      file === producer.file &&
+      title === producer.title
+    );
+  };
 
 export function journeyCapturePaths(locale, shard, cases = []) {
   if (shard === "keycloak-identity") {

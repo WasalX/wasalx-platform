@@ -13,6 +13,9 @@ import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { englishCommonMessages } from "../../lib/i18n/messages/en/common";
 import { arabicCommonMessages } from "../../lib/i18n/messages/ar/common";
 import { formatDateTime } from "../../lib/i18n/format.ts";
+import { journeyCapturePath } from "./journey-captures.mjs";
+import { setTheme } from "./shell";
+import { captureViewport } from "./viewport-capture";
 
 test(
   "Meta payment diagnostics preserve access boundaries and show only observed setup",
@@ -355,10 +358,26 @@ test(
       )
     ).analyze();
     expect(axe.violations).toEqual([]);
-    await testInfo.attach("meta-payment-diagnostic", {
-      body: await section.screenshot(),
-      contentType: "image/png",
-    });
+    if (role === "tenant_admin") {
+      for (const theme of ["dark", "light"] as const) {
+        // The connection details dialog owns the page focus trap, so close it
+        // before opening the account controls used by setTheme. Reopen the
+        // same connection after the theme change to keep the capture subject
+        // deterministic.
+        await page.keyboard.press("Escape");
+        await expect(details).toHaveCount(0);
+        await setTheme(page, theme);
+        await page.goto(`/app?view=connections&connection=${alpha}`);
+        await waitForTenantView(page, "connections");
+        await expect(section).toBeVisible();
+        await captureViewport(page, section, [], {
+          path: journeyCapturePath("meta-payment-diagnostic", testInfo.project.name, theme, locale),
+          animations: "disabled",
+          caret: "hide",
+          scale: "css",
+        });
+      }
+    }
     expect(problems).toEqual([]);
     expect(expectedFailures).toEqual([]);
   },
