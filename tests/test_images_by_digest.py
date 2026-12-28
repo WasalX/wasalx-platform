@@ -1681,7 +1681,7 @@ exit "$FETCH_STATUS"
         # Offline CI checks against the peeled upstream tag commits recorded at update time.
         sources = (
             ("otel", "otel-collector", "open-telemetry/opentelemetry-collector", "/src/collector-builder cmd/builder",
-             {"0.167.0": "4dccf43b584079dac758d402948213a91d34bb04"}),
+             {"0.166.0": "4b5ae43f8998fedf783b52917ff0ffb7cad1ed48"}),
             ("alertmanager", "alertmanager", "prometheus/alertmanager", "/src",
              {"0.35.1": "cc2a702d3833dcdb115465827b2820cdef8a0a38"}),
         )
