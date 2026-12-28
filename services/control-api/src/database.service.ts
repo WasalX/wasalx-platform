@@ -159,62 +159,15 @@ export class DatabaseService implements OnModuleDestroy {
       "SELECT DISTINCT app.company_sign_in_required($1,$2::uuid[]) AS id", [subject, tenantIds]);
     return rows.map(({ id }) => id);
   }
-  async acceptWebhookEvent(route:WebhookRoute,input:{providerEventId:string;eventType:string;payload:unknown;payloadSha256:string;routeKey:string;providerSessionKey:string;providerEngine:string;metaRoutingEvidence?:MetaRoutingEvidence;metaTestRecipientLink?:MetaTestRecipientLink;marketingPreference?:ReturnType<typeof parseMetaMarketingPreferences>[number]&{accountId:string}},verifiedAppId?:string){return this.withTenant(route.tenant_id,async client=>{
-    const appId=verifiedAppId??process.env.META_APP_ID;
+  async acceptWebhookEvent(route:WebhookRoute,input:WebhookEventInput,verifiedAppId?:string){return this.withTenant(route.tenant_id,async client=>{
     const identitySafety=route.provider==="META"&&input.eventType==="messages"?metaDirectIdentityChangeEvidence(input.payload,input.payloadSha256):null;
     // Tenant, event, connection, route and session locks, in that order, in one round trip.
     const admission=(await client.query<WebhookAdmission>("SELECT * FROM app.begin_webhook_admission($1,$2,$3,$4,$5,$6,$7,$8)",[
       route.connection_id,route.provider,input.providerEventId,route.hmac_secret_reference,input.routeKey,input.providerSessionKey,
       verifiedAppId??null,identitySafety!==null])).rows[0];
-    if(admission?.tenant_active!==true)throw new NotFoundException("Webhook route was not found");
-    if(admission.duplicate_id){
-      if(admission.duplicate_event_type!==input.eventType||admission.duplicate_payload_sha256!==input.payloadSha256)throw new ConflictException("Webhook event ID conflicts with an earlier payload");
-      return{id:admission.duplicate_id,duplicate:true};
-    }
-    const connection={provider:admission.connection_provider,engine:admission.connection_engine,state:admission.connection_state};
-    if(!connection.state||connection.provider!==route.provider||connection.engine!==input.providerEngine||(connection.state==="REVOKED"||(connection.state==="PAUSED"&&!identitySafety)))throw new NotFoundException("Webhook route was not found");
-    if(admission.route_count!==1||admission.session_count!==1||!admission.session_id||!admission.opaque_session_id)throw new NotFoundException("Webhook route was not found");
-    const currentSession={id:admission.session_id,state:admission.session_state,opaque_session_id:admission.opaque_session_id,waba_id:admission.waba_id};
-    const preference=input.marketingPreference;
-    if((input.eventType==="user_preferences")!==Boolean(preference)
-      ||(preference&&(route.provider!=="META"||currentSession.waba_id!==preference.accountId)))
-      throw new NotFoundException("Webhook route was not found");
-    const lifecycleEvent=(route.provider==="WAHA"&&input.eventType==="session.status")
-      ||(route.provider==="META"&&(input.eventType==="message.status"||Boolean(preference)));
-    if(!lifecycleEvent&&!identitySafety&&(connection.state!=="WORKING"||currentSession.state!=="WORKING"))throw new NotFoundException("Webhook route was not found");
-    if(route.provider==="META"&&input.eventType==="message.status"&&parseWahaTestRecipientAllowlist(process.env.WASALX_TEST_RECIPIENT_ALLOWLIST)!==undefined){
-      const payload=input.payload as {entry?:Array<{changes?:Array<{value?:{statuses?:Array<Record<string,unknown>>}}>}>};
-      const status=payload.entry?.[0]?.changes?.[0]?.value?.statuses?.[0];
-      if(status&&Object.hasOwn(status,"recipient_user_id")){
-        const link=await resolveMetaTestStatusRecipientLink(client,{tenantId:route.tenant_id,connectionId:route.connection_id,
-          appId:appId??"",scope:parseWahaTestRecipientAllowlist(process.env.WASALX_TEST_RECIPIENT_ALLOWLIST),status});
-        if(!link||JSON.stringify(link)!==JSON.stringify(input.metaTestRecipientLink))throw new NotFoundException("Webhook route was not found");
-      }
-    }
-    // Bind delayed direct messages to the semantic asset that admitted the signed webhook.
-    let metaDirectAsset=route.provider==="META"&&input.eventType==="messages"
-      ? {providerSessionId:currentSession.id,phoneNumberId:currentSession.opaque_session_id,wabaId:currentSession.waba_id} : null;
-    let identityChange=metaDirectAsset ? identitySafety : null;
-    if(identitySafety){
-      const body=input.payload as {entry?:Array<{id?:unknown}>},account=body.entry?.[0]?.id;
-      // Existing WORKING/current-account safety admission retains P03's proof
-      // boundary. Only the predecessor/PAUSED exception needs sealed ancestry.
-      if(account!==currentSession.waba_id||connection.state!=="WORKING"||currentSession.state!=="WORKING"||admission.route_state==="PAUSED"){
-        const resolved=(await client.query<{resolution:{asset:{providerSessionId:string;phoneNumberId:string;wabaId:string};attributed:boolean}|null}>(
-          "SELECT app.resolve_meta_identity_source_asset($1,$2,$3,$4) AS resolution",
-          [route.connection_id,input.providerSessionKey,typeof account==="string"?account:null,appId??null])).rows[0]?.resolution;
-        if(resolved){
-          metaDirectAsset=resolved.asset;
-          if(!resolved.attributed)identityChange={schemaVersion:1,scope:"ASSET",previous:[],payloadSha256:input.payloadSha256};
-        }else if(connection.state!=="WORKING"||currentSession.state!=="WORKING"||admission.route_state==="PAUSED")throw new NotFoundException("Webhook route was not found");
-        // A missing exception leaves the original pin for the incumbent strict
-        // signed-account trigger; it never silently attributes foreign input.
-      }
-    }
-    const transition=metaDirectAsset?metaDirectTransitionEvidence(input.payload,input.payloadSha256,metaDirectAsset):null;
-    const routingEvidence=input.metaRoutingEvidence?{...input.metaRoutingEvidence,providerSessionId:currentSession.id,appId}:null;
-    if(routingEvidence&&(routingEvidence.phoneNumberId!==currentSession.opaque_session_id||routingEvidence.payloadSha256!==input.payloadSha256
-      ||(currentSession.waba_id!==null&&routingEvidence.accountId!==currentSession.waba_id)))throw new NotFoundException("Webhook route was not found");
+    const decision=await decideWebhookAdmission(client,route,input,admission,identitySafety,verifiedAppId);
+    if("duplicate" in decision)return decision;
+    const {metaDirectAsset,identityChange,transition,routingEvidence}=decision,preference=input.marketingPreference;
     const inserted=await client.query<{id:string}>("INSERT INTO event_inbox (tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status,received_at,meta_direct_asset,meta_direct_identity_change,meta_direct_identity_transition,meta_routing_evidence,meta_webhook_app_id,processed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $12::boolean THEN 'PROCESSED' ELSE 'ACCEPTED' END,clock_timestamp(),$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$13,CASE WHEN $12::boolean THEN clock_timestamp() END) ON CONFLICT (provider,connection_id,provider_event_id_sha256) DO NOTHING RETURNING id",[route.tenant_id,route.connection_id,route.provider,input.providerEventId,input.eventType,input.payload,input.payloadSha256,metaDirectAsset,identityChange,transition,routingEvidence,Boolean(preference),verifiedAppId??null]);
     if(!inserted.rows[0]){
       const raced=(await client.query<{id:string;event_type:string;payload_sha256:string}>("SELECT id,event_type,payload_sha256 FROM event_inbox WHERE tenant_id=$1 AND connection_id=$2 AND provider=$3 AND provider_event_id_sha256=app.webhook_event_id_sha256($1,$2,$3,$4)",[route.tenant_id,route.connection_id,route.provider,input.providerEventId])).rows[0];
@@ -225,9 +178,57 @@ export class DatabaseService implements OnModuleDestroy {
       "SELECT app.record_whatsapp_marketing_preference($1,$2,$3,$4,'PREFERENCE_WEBHOOK',$5,$6)",
       [preference.phone,preference.bsuid,preference.optedOut,preference.observedAt,route.connection_id,inserted.rows[0].id]);
     // "Last heard from" is shown to people; writing it at most every five seconds keeps the busy connection row small.
-    if(admission.heartbeat_due)await client.query("UPDATE connections SET last_provider_event_at=clock_timestamp(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[route.tenant_id,route.connection_id]);
+    if(admission?.heartbeat_due)await client.query("UPDATE connections SET last_provider_event_at=clock_timestamp(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[route.tenant_id,route.connection_id]);
     return{id:inserted.rows[0].id,duplicate:false};
   })}
+  /**
+   * Admits consecutive events of one connection in one transaction, with the outcome of admitting them one by one:
+   * it stops at the first event it must refuse, keeps the ones before it and returns that refusal.
+   */
+  async acceptWebhookEvents(route:WebhookRoute,inputs:WebhookEventInput[],verifiedAppId?:string):Promise<WebhookBatchOutcome>{
+    let storing=false;
+    if(inputs.length>1&&inputs.every(input=>joinsWebhookBatch(route,input)))try{
+      return await this.withTenant(route.tenant_id,async client=>{
+        const first=inputs[0]!;
+        const admissions=(await client.query<WebhookAdmission&{event_position:number|null}>("SELECT * FROM app.begin_webhook_admission_batch($1,$2,$3,$4,$5,$6,$7)",[
+          route.connection_id,route.provider,inputs.map(input=>input.providerEventId),route.hmac_secret_reference,first.routeKey,first.providerSessionKey,verifiedAppId??null])).rows;
+        const stored=new Map(admissions.map(row=>[row.event_position,row])),shared=stored.get(null);
+        const accepted:Array<{id:string;duplicate:boolean}>=[],added=new Map<string,WebhookEventInput>(),rows:unknown[]=[];
+        let error:unknown;
+        for(const [index,input] of inputs.entries())try{
+          const earlier=added.get(input.providerEventId);
+          if(earlier){
+            if(earlier.eventType!==input.eventType||earlier.payloadSha256!==input.payloadSha256)throw new ConflictException("Webhook event ID conflicts with an earlier payload");
+            accepted.push({id:"",duplicate:true});continue;
+          }
+          const decision=await decideWebhookAdmission(client,route,input,stored.get(index+1)??shared,null,verifiedAppId);
+          if("duplicate" in decision){accepted.push(decision);continue}
+          added.set(input.providerEventId,input);accepted.push({id:"",duplicate:false});
+          rows.push({position:index,provider_event_id:input.providerEventId,event_type:input.eventType,payload:input.payload,payload_sha256:input.payloadSha256,
+            meta_direct_asset:decision.metaDirectAsset,meta_direct_identity_transition:decision.transition,meta_routing_evidence:decision.routingEvidence});
+        }catch(refusal){error=refusal;break}
+        if(rows.length){
+          storing=true;
+          // One microsecond apart, so the events keep their order in the webhook.
+          const inserted=(await client.query<{id:string;provider_event_id:string}>(`WITH started AS MATERIALIZED (SELECT clock_timestamp() AS at)
+            INSERT INTO event_inbox (tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status,received_at,meta_direct_asset,meta_direct_identity_transition,meta_routing_evidence,meta_webhook_app_id)
+            SELECT $1::uuid,$2::uuid,$3::text,event.provider_event_id,event.event_type,event.payload,event.payload_sha256,'ACCEPTED',started.at+event.position*interval '1 microsecond',
+              event.meta_direct_asset,event.meta_direct_identity_transition,event.meta_routing_evidence,$5::text
+            FROM started CROSS JOIN jsonb_to_recordset($4::jsonb) AS event(position integer,provider_event_id text,event_type text,payload jsonb,payload_sha256 text,meta_direct_asset jsonb,meta_direct_identity_transition jsonb,meta_routing_evidence jsonb)
+            ORDER BY event.position RETURNING id,provider_event_id`,[route.tenant_id,route.connection_id,route.provider,JSON.stringify(rows),verifiedAppId??null])).rows;
+          const ids=new Map(inserted.map(row=>[row.provider_event_id,row.id]));
+          for(const [index,result] of accepted.entries())if(!result.id)result.id=ids.get(inputs[index]!.providerEventId)!;
+          if(shared?.heartbeat_due)await client.query("UPDATE connections SET last_provider_event_at=clock_timestamp(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[route.tenant_id,route.connection_id]);
+          storing=false;
+        }
+        return{accepted,error};
+      });
+    }catch(error){if(!storing)throw error}
+    // The group could not be stored and was rolled back: one by one, only the event at fault fails.
+    const accepted:Array<{id:string;duplicate:boolean}>=[];
+    for(const input of inputs)try{accepted.push(await this.acceptWebhookEvent(route,input,verifiedAppId))}catch(error){return{accepted,error}}
+    return{accepted,error:undefined};
+  }
   async resolveMetaRoutingRoutes(accountId:string,phoneId:string|null,appId:string,secretReference:string){
     return(await this.pool.query<MetaRoutingRoute>("SELECT * FROM app.resolve_meta_routing_routes($1,$2,$3,$4)",[accountId,phoneId,appId,secretReference])).rows;
   }
@@ -272,6 +273,67 @@ export class DatabaseService implements OnModuleDestroy {
     await client.query("UPDATE connections SET last_provider_event_at=clock_timestamp(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[route.tenant_id,route.connection_id]);
     return{id:inserted.rows[0].id,duplicate:false};
   })}  async onModuleDestroy(){await this.pool.end()}
+}
+export type WebhookEventInput={providerEventId:string;eventType:string;payload:unknown;payloadSha256:string;routeKey:string;providerSessionKey:string;providerEngine:string;metaRoutingEvidence?:MetaRoutingEvidence;metaTestRecipientLink?:MetaTestRecipientLink;marketingPreference?:ReturnType<typeof parseMetaMarketingPreferences>[number]&{accountId:string}};
+type WebhookBatchOutcome={accepted:Array<{id:string;duplicate:boolean}>;error:unknown};
+/** Only ordinary Meta messages and statuses: number changes and preferences have admission rules of their own. */
+export function joinsWebhookBatch(route:WebhookRoute,input:WebhookEventInput){
+  return route.provider==="META"&&!input.marketingPreference&&(input.eventType==="message.status"
+    ||(input.eventType==="messages"&&metaDirectIdentityChangeEvidence(input.payload,input.payloadSha256)===null));
+}
+/** Decides one event under the locks its admission holds: already stored, refused, or what to store. */
+async function decideWebhookAdmission(client:PoolClient,route:WebhookRoute,input:WebhookEventInput,admission:WebhookAdmission|undefined,identitySafety:ReturnType<typeof metaDirectIdentityChangeEvidence>,verifiedAppId?:string){
+  const appId=verifiedAppId??process.env.META_APP_ID;
+  if(admission?.tenant_active!==true)throw new NotFoundException("Webhook route was not found");
+  if(admission.duplicate_id){
+    if(admission.duplicate_event_type!==input.eventType||admission.duplicate_payload_sha256!==input.payloadSha256)throw new ConflictException("Webhook event ID conflicts with an earlier payload");
+    return{id:admission.duplicate_id,duplicate:true as const};
+  }
+  const connection={provider:admission.connection_provider,engine:admission.connection_engine,state:admission.connection_state};
+  if(!connection.state||connection.provider!==route.provider||connection.engine!==input.providerEngine||(connection.state==="REVOKED"||(connection.state==="PAUSED"&&!identitySafety)))throw new NotFoundException("Webhook route was not found");
+  if(admission.route_count!==1||admission.session_count!==1||!admission.session_id||!admission.opaque_session_id)throw new NotFoundException("Webhook route was not found");
+  const currentSession={id:admission.session_id,state:admission.session_state,opaque_session_id:admission.opaque_session_id,waba_id:admission.waba_id};
+  const preference=input.marketingPreference;
+  if((input.eventType==="user_preferences")!==Boolean(preference)
+    ||(preference&&(route.provider!=="META"||currentSession.waba_id!==preference.accountId)))
+    throw new NotFoundException("Webhook route was not found");
+  const lifecycleEvent=(route.provider==="WAHA"&&input.eventType==="session.status")
+    ||(route.provider==="META"&&(input.eventType==="message.status"||Boolean(preference)));
+  if(!lifecycleEvent&&!identitySafety&&(connection.state!=="WORKING"||currentSession.state!=="WORKING"))throw new NotFoundException("Webhook route was not found");
+  if(route.provider==="META"&&input.eventType==="message.status"&&parseWahaTestRecipientAllowlist(process.env.WASALX_TEST_RECIPIENT_ALLOWLIST)!==undefined){
+    const payload=input.payload as {entry?:Array<{changes?:Array<{value?:{statuses?:Array<Record<string,unknown>>}}>}>};
+    const status=payload.entry?.[0]?.changes?.[0]?.value?.statuses?.[0];
+    if(status&&Object.hasOwn(status,"recipient_user_id")){
+      const link=await resolveMetaTestStatusRecipientLink(client,{tenantId:route.tenant_id,connectionId:route.connection_id,
+        appId:appId??"",scope:parseWahaTestRecipientAllowlist(process.env.WASALX_TEST_RECIPIENT_ALLOWLIST),status});
+      if(!link||JSON.stringify(link)!==JSON.stringify(input.metaTestRecipientLink))throw new NotFoundException("Webhook route was not found");
+    }
+  }
+  // Bind delayed direct messages to the semantic asset that admitted the signed webhook.
+  let metaDirectAsset=route.provider==="META"&&input.eventType==="messages"
+    ? {providerSessionId:currentSession.id,phoneNumberId:currentSession.opaque_session_id,wabaId:currentSession.waba_id} : null;
+  let identityChange=metaDirectAsset ? identitySafety : null;
+  if(identitySafety){
+    const body=input.payload as {entry?:Array<{id?:unknown}>},account=body.entry?.[0]?.id;
+    // Existing WORKING/current-account safety admission retains P03's proof
+    // boundary. Only the predecessor/PAUSED exception needs sealed ancestry.
+    if(account!==currentSession.waba_id||connection.state!=="WORKING"||currentSession.state!=="WORKING"||admission.route_state==="PAUSED"){
+      const resolved=(await client.query<{resolution:{asset:{providerSessionId:string;phoneNumberId:string;wabaId:string};attributed:boolean}|null}>(
+        "SELECT app.resolve_meta_identity_source_asset($1,$2,$3,$4) AS resolution",
+        [route.connection_id,input.providerSessionKey,typeof account==="string"?account:null,appId??null])).rows[0]?.resolution;
+      if(resolved){
+        metaDirectAsset=resolved.asset;
+        if(!resolved.attributed)identityChange={schemaVersion:1,scope:"ASSET",previous:[],payloadSha256:input.payloadSha256};
+      }else if(connection.state!=="WORKING"||currentSession.state!=="WORKING"||admission.route_state==="PAUSED")throw new NotFoundException("Webhook route was not found");
+      // A missing exception leaves the original pin for the incumbent strict
+      // signed-account trigger; it never silently attributes foreign input.
+    }
+  }
+  const transition=metaDirectAsset?metaDirectTransitionEvidence(input.payload,input.payloadSha256,metaDirectAsset):null;
+  const routingEvidence=input.metaRoutingEvidence?{...input.metaRoutingEvidence,providerSessionId:currentSession.id,appId}:null;
+  if(routingEvidence&&(routingEvidence.phoneNumberId!==currentSession.opaque_session_id||routingEvidence.payloadSha256!==input.payloadSha256
+    ||(currentSession.waba_id!==null&&routingEvidence.accountId!==currentSession.waba_id)))throw new NotFoundException("Webhook route was not found");
+  return{metaDirectAsset,identityChange,transition,routingEvidence};
 }
 export type WebhookRoute={tenant_id:string;connection_id:string;provider:"WAHA"|"META";hmac_secret_reference:string};
 type WebhookAdmission={

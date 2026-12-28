@@ -402,6 +402,7 @@ export const unitFiles = [
   "tests/control-api.test.mjs",
   "tests/database-service-pool.test.mjs",
   "tests/meta-webhook-http.test.mjs",
+  "tests/webhook-admission-batch.test.mjs",
   "tests/image-size.test.mjs",
   "tests/braces-patch.test.mjs",
   "tests/braces-image-patch.test.mjs",

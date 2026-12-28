@@ -264,5 +264,6 @@
   {"file": "0263_meta_cost_usage_period_reads.sql", "sha256": "19769a5d413369c4e15bb9b78aa0962bac11cb169fe66a8e265510eb0a838e18", "destructive": false},
   {"file": "0264_delivery_claim_destination_rank.sql", "sha256": "ecae6fde4e7155da322984e83eb0dd86a41ad828534380a2d94987c162776eed", "destructive": false},
   {"file": "0265_webhook_admission_round_trips.sql", "sha256": "73fb1cb679a343de13041f9bd0961d4f4ab0f0f98da08fc506b6462ae4d70447", "destructive": false},
-  {"file": "0266_inbound_event_message_index.sql", "sha256": "948c93cd2e91086bb34ff6fa587901744f7890830a3d277a0dd77a0678340c1d", "destructive": false}
+  {"file": "0266_inbound_event_message_index.sql", "sha256": "948c93cd2e91086bb34ff6fa587901744f7890830a3d277a0dd77a0678340c1d", "destructive": false},
+  {"file": "0269_webhook_admission_batches.sql", "sha256": "64a0a356334bc67045c072470f7c307b22c2c88a24489d268decfbf0e6dd51b0", "destructive": false}
 ]

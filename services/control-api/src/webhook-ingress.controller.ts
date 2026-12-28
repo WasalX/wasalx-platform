@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { BadRequestException, Body, Controller, Get, Header, HttpCode, NotFoundException, type OnModuleInit, Param, Post, Query, Req, ServiceUnavailableException, SetMetadata, UnauthorizedException } from "@nestjs/common";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
-import { DatabaseService, type MetaLifecycleEventType, type MetaLifecycleRoute, type MetaRoutingRoute, type WebhookRoute } from "./database.service.js";
+import { DatabaseService, joinsWebhookBatch, type MetaLifecycleEventType, type MetaLifecycleRoute, type MetaRoutingRoute, type WebhookEventInput, type WebhookRoute } from "./database.service.js";
 import { admitMetaTemplateSafety } from "./meta-template-ingress.js";
 import { isMetaAppId, loadMetaWebhookApps, matchesMetaWebhookApp, type MetaWebhookApp } from "./meta-webhook-apps.js";
 import { classifyMetaLifecycleValue, metaLifecycleAccountId, metaLifecyclePayloadSha256, normalizeMetaDisplayPhoneNumber } from "@wasalx/core/meta-account-relation";
@@ -23,9 +23,11 @@ import { parseMetaMarketingPreferences } from "@wasalx/core/meta-marketing-prefe
 
 type RawWebhookRequest={rawBody?:Uint8Array;headers:Record<string,string|string[]|undefined>};
 type MetaBody={object?:string;entry?:Array<{id?:string;time?:number;changes?:Array<{field?:string;value?:Record<string,unknown>}>}>};
-type MetaPlan={route:WebhookRoute|MetaLifecycleRoute;input:Parameters<DatabaseService["acceptWebhookEvent"]>[1]|{providerEventId:string;eventType:MetaLifecycleEventType;payload:unknown;payloadSha256:string};lifecycle:boolean};
+type MetaPlan={route:WebhookRoute|MetaLifecycleRoute;input:WebhookEventInput|{providerEventId:string;eventType:MetaLifecycleEventType;payload:unknown;payloadSha256:string};lifecycle:boolean};
 const WAHA_EVENTS=new Set(["message","message.any","message.edited","message.revoked","message.reaction","poll.vote","message.ack.group","session.status"]);
 
+/** Events of one connection admitted per transaction; larger groups hold the connection row longer. */
+const META_ADMISSION_GROUP=50;
 const GENERATED_ROUTING_KEY=/^[A-Za-z0-9_-]{43}$/u;
 
 @Controller("webhooks")
@@ -338,7 +340,14 @@ export class WebhookIngressController implements OnModuleInit{
       const accepted=await this.database.acceptMetaRoutingEvent(plan.route,plan.input,verifiedAppId);
       if(accepted.duplicate)duplicateCount++;else{acceptedCount++;tenants.add(plan.route.tenant_id)}
     }
-    for(const plan of plans){const accepted=plan.lifecycle?await this.database.acceptMetaLifecycleEvent(plan.route as MetaLifecycleRoute,plan.input as never,verifiedAppId):await this.database.acceptWebhookEvent(plan.route as WebhookRoute,plan.input as never,verifiedAppId);recordWebhook("meta",accepted.duplicate?"duplicate":"accepted");if(accepted.duplicate)duplicateCount++;else{acceptedCount++;tenants.add(plan.route.tenant_id)}}
+    const record=(plan:MetaPlan,accepted:{duplicate:boolean})=>{recordWebhook("meta",accepted.duplicate?"duplicate":"accepted");if(accepted.duplicate)duplicateCount++;else{acceptedCount++;tenants.add(plan.route.tenant_id)}};
+    for(let index=0;index<plans.length;){
+      const plan=plans[index]!,group=this.admissionGroup(plans,index);index+=group.length||1;
+      if(group.length<2){record(plan,plan.lifecycle?await this.database.acceptMetaLifecycleEvent(plan.route as MetaLifecycleRoute,plan.input as never,verifiedAppId):await this.database.acceptWebhookEvent(plan.route as WebhookRoute,plan.input as never,verifiedAppId));continue}
+      const {accepted,error}=await this.database.acceptWebhookEvents(plan.route,group,verifiedAppId);
+      for(const result of accepted)record(plan,result);
+      if(error!==undefined)throw error;
+    }
     for (const plan of coexistencePlans) {
       const accepted = await this.database.acceptMetaCoexistenceEvent(plan.route, plan.input, verifiedAppId);
       if (accepted.duplicate) duplicateCount++; else { acceptedCount++; tenants.add(plan.route.tenant_id); }
@@ -347,6 +356,20 @@ export class WebhookIngressController implements OnModuleInit{
     return{accepted:true,count:acceptedCount,duplicates:duplicateCount,unrouted:unroutedCount};
   }
 
+  /** The run of ordinary messages and statuses from `start` that share a connection, or none. */
+  private admissionGroup(plans:MetaPlan[],start:number){
+    const group:WebhookEventInput[]=[],first=plans[start]!;
+    for(const plan of plans.slice(start,start+META_ADMISSION_GROUP)){
+      if(plan.lifecycle)break;
+      const input=plan.input as WebhookEventInput,lead=group[0]??input;
+      // A status in test-recipient mode checks its own recipient link.
+      if(!joinsWebhookBatch(plan.route,input)||(this.testRecipients!==undefined&&input.eventType==="message.status")
+        ||plan.route.tenant_id!==first.route.tenant_id||plan.route.connection_id!==first.route.connection_id||plan.route.hmac_secret_reference!==first.route.hmac_secret_reference
+        ||input.routeKey!==lead.routeKey||input.providerSessionKey!==lead.providerSessionKey)break;
+      group.push(input);
+    }
+    return group;
+  }
   private async metaLifecyclePlans(object:unknown,entry:{id?:string;time?:number},change:{field?:string;value?:Record<string,unknown>},appId:string|undefined,appReference?:string):Promise<MetaPlan[]>{
         if(!isRecord(change.value))throw new BadRequestException("Meta lifecycle value is invalid");
         if(object!=="whatsapp_business_account")throw new BadRequestException("Meta lifecycle object is invalid");
