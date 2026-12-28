@@ -2869,7 +2869,11 @@ test("privacy policy transaction contention keeps the safe conflict and never wa
 });
 
 test("privacy processor drains 111 mixed targets in one run with bounded concurrency and ticket-before-user phase ordering", async () => {
-  const current = job({ scopeType: "TENANT", scopeValue: tenantId, disposition: "RETENTION_DELETE" });
+  const current = job({
+    scopeType: "TENANT",
+    scopeValue: tenantId,
+    disposition: "RETENTION_DELETE",
+  });
   const allTargets = [
     ...Array.from({ length: 10 }, (_, i) => ({
       id: `target-ticket-${i + 1}`,
@@ -2897,7 +2901,9 @@ test("privacy processor drains 111 mixed targets in one run with bounded concurr
       };
     }),
   ];
-  const pending = new Map(allTargets.map((target) => [target.id, { ...target }]));
+  const pending = new Map(
+    allTargets.map((target) => [target.id, { ...target }]),
+  );
   const completedTickets = new Set();
   const deletedKeys = new Set();
   let ticketActive = 0;
@@ -2914,12 +2920,19 @@ test("privacy processor drains 111 mixed targets in one run with bounded concurr
     ensureMaintenanceJob: async () => null,
     claim: async () => [current],
     hasPendingFinanceReview: async () => false,
-    discover: async () => ({ ZAMMAD_TICKET: 10, ZAMMAD_USER: 1, MEDIA_OBJECT: 100 }),
+    discover: async () => ({
+      ZAMMAD_TICKET: 10,
+      ZAMMAD_USER: 1,
+      MEDIA_OBJECT: 100,
+    }),
     targets: async () => {
       targetBatchCalls += 1;
-      return [...pending.values()].filter((target) => target.state === "PENDING").slice(0, 25);
+      return [...pending.values()]
+        .filter((target) => target.state === "PENDING")
+        .slice(0, 25);
     },
-    hasPendingExternalTargets: async () => [...pending.values()].some((target) => target.state === "PENDING"),
+    hasPendingExternalTargets: async () =>
+      [...pending.values()].some((target) => target.state === "PENDING"),
     beginTargetExternal: async (_job, _lease, target) => {
       const row = pending.get(target.id);
       assert.ok(row, `unknown target ${target.id}`);
@@ -2959,7 +2972,8 @@ test("privacy processor drains 111 mixed targets in one run with bounded concurr
       return new Response(null, { status: 204 });
     }
     if (body.operation === "CREATE_USER_TASK") {
-      userTaskStartedAfterAllTickets = completedTickets.size === 10 && ticketActive === 0;
+      userTaskStartedAfterAllTickets =
+        completedTickets.size === 10 && ticketActive === 0;
       return Response.json({ id: 501, state: "completed" });
     }
     return Response.json({}, { status: 403 });
@@ -2972,7 +2986,11 @@ test("privacy processor drains 111 mixed targets in one run with bounded concurr
       {
         put: async () => assert.fail("must not upload"),
         delete: async (key) => {
-          assert.equal(userTaskStartedAfterAllTickets, true, "ZAMMAD_USER must complete before S3 deletions start");
+          assert.equal(
+            userTaskStartedAfterAllTickets,
+            true,
+            "ZAMMAD_USER must complete before S3 deletions start",
+          );
           s3Active += 1;
           s3Peak = Math.max(s3Peak, s3Active);
           await Promise.resolve();
@@ -2982,7 +3000,11 @@ test("privacy processor drains 111 mixed targets in one run with bounded concurr
         },
       },
       5,
-      { zammadTicketDeleteConcurrency: 4, objectDeleteConcurrency: 8, now: () => 1_700_000_000_000 },
+      {
+        zammadTicketDeleteConcurrency: 4,
+        objectDeleteConcurrency: 8,
+        now: () => 1_700_000_000_000,
+      },
     );
     const result = await processor.drainTenant(tenantId);
     assert.deepEqual(result, {
@@ -2999,14 +3021,32 @@ test("privacy processor drains 111 mixed targets in one run with bounded concurr
     globalThis.fetch = originalFetch;
   }
 
-  assert.equal(deferCalls, 0, "111 targets must drain in one run without deferring");
+  assert.equal(
+    deferCalls,
+    0,
+    "111 targets must drain in one run without deferring",
+  );
   assert.equal(finalized, true);
-  assert.equal(targetBatchCalls, 5, "111 targets with LIMIT 25 drain in 5 rounds (25+25+25+25+11)");
+  assert.equal(
+    targetBatchCalls,
+    5,
+    "111 targets with LIMIT 25 drain in 5 rounds (25+25+25+25+11)",
+  );
   assert.equal(completedTickets.size, 10);
   assert.equal(deletedKeys.size, 100);
-  assert.equal(userTaskStartedAfterAllTickets, true, "All ZAMMAD_TICKET deletions must finish before ZAMMAD_USER starts");
-  assert.ok(ticketPeak > 1 && ticketPeak <= 4, `expected ticket peak concurrency in (1..4], got ${ticketPeak}`);
-  assert.ok(s3Peak > 1 && s3Peak <= 8, `expected S3 peak concurrency in (1..8], got ${s3Peak}`);
+  assert.equal(
+    userTaskStartedAfterAllTickets,
+    true,
+    "All ZAMMAD_TICKET deletions must finish before ZAMMAD_USER starts",
+  );
+  assert.ok(
+    ticketPeak > 1 && ticketPeak <= 4,
+    `expected ticket peak concurrency in (1..4], got ${ticketPeak}`,
+  );
+  assert.ok(
+    s3Peak > 1 && s3Peak <= 8,
+    `expected S3 peak concurrency in (1..8], got ${s3Peak}`,
+  );
 });
 
 test("privacy processor defers cleanly when deletion drain exceeds lease budget or maxDeletionRounds and fails closed on partial target error", async () => {
@@ -3024,15 +3064,27 @@ test("privacy processor defers cleanly when deletion drain exceeds lease budget 
       objectKey: `${tenantId}/sha256/${hex.slice(0, 2)}/${hex}`,
     };
   });
-  const budgetPending = new Map(manyTargets.map((target) => [target.id, { ...target }]));
+  const budgetPending = new Map(
+    manyTargets.map((target) => [target.id, { ...target }]),
+  );
   const budgetRepo = {
     expireHolds: async () => 0,
     ensureMaintenanceJob: async () => null,
-    claim: async () => [job({ scopeType: "TENANT", scopeValue: tenantId, disposition: "RETENTION_DELETE" })],
+    claim: async () => [
+      job({
+        scopeType: "TENANT",
+        scopeValue: tenantId,
+        disposition: "RETENTION_DELETE",
+      }),
+    ],
     hasPendingFinanceReview: async () => false,
     discover: async () => ({ MEDIA_OBJECT: 60 }),
-    targets: async () => [...budgetPending.values()].filter((t) => t.state === "PENDING").slice(0, 25),
-    hasPendingExternalTargets: async () => [...budgetPending.values()].some((t) => t.state === "PENDING"),
+    targets: async () =>
+      [...budgetPending.values()]
+        .filter((t) => t.state === "PENDING")
+        .slice(0, 25),
+    hasPendingExternalTargets: async () =>
+      [...budgetPending.values()].some((t) => t.state === "PENDING"),
     beginTargetExternal: async () => 1,
     markTargetExternal: async (_job, _lease, target) => {
       budgetPending.get(target.id).state = "EXTERNAL_COMPLETE";
@@ -3056,17 +3108,29 @@ test("privacy processor defers cleanly when deletion drain exceeds lease budget 
   const budgetResult = await budgetProcessor.drainTenant(tenantId);
   assert.equal(budgetResult.deferred, 1);
   assert.equal(deferredUntil, new Date(virtualNow + 1_000).toISOString());
-  assert.equal([...budgetPending.values()].filter((t) => t.state === "EXTERNAL_COMPLETE").length, 25);
+  assert.equal(
+    [...budgetPending.values()].filter((t) => t.state === "EXTERNAL_COMPLETE")
+      .length,
+    25,
+  );
 
   // 2) Partial failure inside bounded S3 deletion pool: stops scheduling new targets, drains in-flight, never swallows error.
   let started = 0;
   let inFlight = 0;
   let failurePersisted;
-  const failTargets = manyTargets.slice(0, 20).map((t) => ({ ...t, state: "PENDING" }));
+  const failTargets = manyTargets
+    .slice(0, 20)
+    .map((t) => ({ ...t, state: "PENDING" }));
   const failRepo = {
     expireHolds: async () => 0,
     ensureMaintenanceJob: async () => null,
-    claim: async () => [job({ scopeType: "TENANT", scopeValue: tenantId, disposition: "RETENTION_DELETE" })],
+    claim: async () => [
+      job({
+        scopeType: "TENANT",
+        scopeValue: tenantId,
+        disposition: "RETENTION_DELETE",
+      }),
+    ],
     hasPendingFinanceReview: async () => false,
     discover: async () => ({ MEDIA_OBJECT: 20 }),
     targets: async () => failTargets,
@@ -3076,7 +3140,11 @@ test("privacy processor defers cleanly when deletion drain exceeds lease budget 
     finalize: async () => assert.fail("must not finalize after error"),
     complete: async () => assert.fail("must not complete after error"),
     fail: async (_job, _lease, value) => {
-      assert.equal(inFlight, 0, "all in-flight deletion workers must settle before persisting job failure");
+      assert.equal(
+        inFlight,
+        0,
+        "all in-flight deletion workers must settle before persisting job failure",
+      );
       failurePersisted = value;
       return true;
     },
@@ -3093,7 +3161,10 @@ test("privacy processor defers cleanly when deletion drain exceeds lease budget 
         try {
           await Promise.resolve();
           if (currentIndex === 2) {
-            throw Object.assign(new Error("Synthetic transient S3 error"), { code: "MEDIA_STORAGE_DELETE_HTTP", retryable: true });
+            throw Object.assign(new Error("Synthetic transient S3 error"), {
+              code: "MEDIA_STORAGE_DELETE_HTTP",
+              retryable: true,
+            });
           }
           await Promise.resolve();
         } finally {
@@ -3109,7 +3180,10 @@ test("privacy processor defers cleanly when deletion drain exceeds lease budget 
   assert.equal(failResult.failedRetryable, 1);
   assert.equal(failResult.succeeded, 0);
   assert.equal(failurePersisted.code, "MEDIA_STORAGE_DELETE_HTTP");
-  assert.ok(started < 20, `expected pool to abort before launching all 20 targets, started=${started}`);
+  assert.ok(
+    started < 20,
+    `expected pool to abort before launching all 20 targets, started=${started}`,
+  );
   assert.equal(inFlight, 0);
 });
 
@@ -3172,7 +3246,11 @@ test("privacy export parallel hydration matches serial output byte-for-byte acro
         persistedInput = input;
         return { id: "artifact-part-1", expiresAt: "2026-10-09T00:00:00.000Z" };
       },
-      finalize: async () => ({ zammadTickets: 26, normalizedMessages: 1, unmatchedDiagnostics: 0 }),
+      finalize: async () => ({
+        zammadTickets: 26,
+        normalizedMessages: 1,
+        unmatchedDiagnostics: 0,
+      }),
       complete: async () => true,
       fail: async () => assert.fail("must not fail"),
     };
@@ -3203,8 +3281,11 @@ test("privacy export parallel hydration matches serial output byte-for-byte acro
         return Response.json({ id: numericId, title: `Case #${numericId}` });
       }
       if (body.operation === "READ_ARTICLES") {
-        if (body.native_id === "1005") return Response.json({}, { status: 404 });
-        return Response.json([{ id: numericId * 10, body: `${numericId}:${payloadPad}` }]);
+        if (body.native_id === "1005")
+          return Response.json({}, { status: 404 });
+        return Response.json([
+          { id: numericId * 10, body: `${numericId}:${payloadPad}` },
+        ]);
       }
       return Response.json({}, { status: 403 });
     };
@@ -3239,11 +3320,23 @@ test("privacy export parallel hydration matches serial output byte-for-byte acro
   const parallel = await runExport(5);
 
   const serialDoc = JSON.parse(new TextDecoder().decode(serial.uploadedBytes));
-  const parallelDoc = JSON.parse(new TextDecoder().decode(parallel.uploadedBytes));
-  assert.equal(serialDoc.zammad.tickets.length, 27, "26 full tickets (~24.96 MB) + 1 unavailable ticket (#1005) fit before #1028 crosses 25 MB");
+  const parallelDoc = JSON.parse(
+    new TextDecoder().decode(parallel.uploadedBytes),
+  );
+  assert.equal(
+    serialDoc.zammad.tickets.length,
+    27,
+    "26 full tickets (~24.96 MB) + 1 unavailable ticket (#1005) fit before #1028 crosses 25 MB",
+  );
   assert.equal(parallelDoc.zammad.tickets.length, 27);
-  assert.deepEqual(parallelDoc.zammad.tickets[4], { id: "1005", unavailable: true });
-  assert.equal(parallel.persistedInput.nextCursors.tickets, serial.persistedInput.nextCursors.tickets);
+  assert.deepEqual(parallelDoc.zammad.tickets[4], {
+    id: "1005",
+    unavailable: true,
+  });
+  assert.equal(
+    parallel.persistedInput.nextCursors.tickets,
+    serial.persistedInput.nextCursors.tickets,
+  );
   assert.equal(parallel.persistedInput.nextCursors.tickets, "1027");
   assert.equal(parallel.persistedInput.sha256, serial.persistedInput.sha256);
   assert.equal(
@@ -3251,8 +3344,14 @@ test("privacy export parallel hydration matches serial output byte-for-byte acro
     0,
     "Parallel export JSON must be byte-identical to serial execution",
   );
-  assert.ok(parallel.peakTickets > 1 && parallel.peakTickets <= 5, `expected parallel peak tickets in (1..5], got ${parallel.peakTickets}`);
-  assert.ok(parallel.renewCalls <= 3, `expected throttled renew calls <= 3, got ${parallel.renewCalls}`);
+  assert.ok(
+    parallel.peakTickets > 1 && parallel.peakTickets <= 5,
+    `expected parallel peak tickets in (1..5], got ${parallel.peakTickets}`,
+  );
+  assert.ok(
+    parallel.renewCalls <= 3,
+    `expected throttled renew calls <= 3, got ${parallel.renewCalls}`,
+  );
 
   // Also verify clock-driven renewal fires once virtual time advances past 30_000 ms (start + mid-hydration + pre-upload = 3).
   let clock = fixedNow;
@@ -3268,11 +3367,23 @@ test("privacy export parallel hydration matches serial output byte-for-byte acro
     ensureMaintenanceJob: async () => null,
     claim: async () => [timedCurrent],
     discover: async () => ({}),
-    exportData: async () => ({ ...emptyLocal, ticketIds: Array.from({ length: 15 }, (_, i) => String(3001 + i)) }),
-    renew: async () => { periodicRenews += 1; },
+    exportData: async () => ({
+      ...emptyLocal,
+      ticketIds: Array.from({ length: 15 }, (_, i) => String(3001 + i)),
+    }),
+    renew: async () => {
+      periodicRenews += 1;
+    },
     reserveArtifactUpload: async () => {},
-    persistArtifact: async () => ({ id: "artifact-timed", expiresAt: "2026-10-09T00:00:00.000Z" }),
-    finalize: async () => ({ zammadTickets: 15, normalizedMessages: 1, unmatchedDiagnostics: 0 }),
+    persistArtifact: async () => ({
+      id: "artifact-timed",
+      expiresAt: "2026-10-09T00:00:00.000Z",
+    }),
+    finalize: async () => ({
+      zammadTickets: 15,
+      normalizedMessages: 1,
+      unmatchedDiagnostics: 0,
+    }),
     complete: async () => true,
     fail: async () => assert.fail("must not fail"),
   };
@@ -3281,7 +3392,10 @@ test("privacy export parallel hydration matches serial output byte-for-byte acro
     const body = JSON.parse(init.body);
     if (body.operation === "READ_TICKET") {
       clock += 3_500; // 5 tickets per chunk = +17.5 s per chunk -> crosses 30 s before chunk 3.
-      return Response.json({ id: Number(body.native_id), title: `Timed #${body.native_id}` });
+      return Response.json({
+        id: Number(body.native_id),
+        title: `Timed #${body.native_id}`,
+      });
     }
     return Response.json([{ id: 1, body: "short" }]);
   };
@@ -3291,19 +3405,32 @@ test("privacy export parallel hydration matches serial output byte-for-byte acro
       { resolve: async () => ({ token: "privacy-token" }) },
       { put: async () => {}, delete: async () => {} },
       5,
-      { exportHydrationConcurrency: 5, leaseRenewIntervalMs: 30_000, now: () => clock },
+      {
+        exportHydrationConcurrency: 5,
+        leaseRenewIntervalMs: 30_000,
+        now: () => clock,
+      },
     );
     assert.equal((await timedProcessor.drainTenant(tenantId)).succeeded, 1);
   } finally {
     globalThis.fetch = originalFetchTimed;
   }
-  assert.equal(periodicRenews, 3, "expected start + 1 periodic renewal after 30 s + pre-upload renewal");
+  assert.equal(
+    periodicRenews,
+    3,
+    "expected start + 1 periodic renewal after 30 s + pre-upload renewal",
+  );
 });
 
 test("PrivacyZammadClient cancels unconsumed response bodies on 4xx and 5xx errors", async () => {
   const originalFetch = globalThis.fetch;
   try {
-    const client = new PrivacyZammadClient("https://zammad.example.test", "privacy-token", 30_000, nativePrivacyContext);
+    const client = new PrivacyZammadClient(
+      "https://zammad.example.test",
+      "privacy-token",
+      30_000,
+      nativePrivacyContext,
+    );
     for (const [status, expectedCode, expectedRetryable] of [
       [403, "ZAMMAD_PRIVACY_PERMISSION_DENIED", false],
       [404, "ZAMMAD_PRIVACY_HTTP", false],
@@ -3312,25 +3439,35 @@ test("PrivacyZammadClient cancels unconsumed response bodies on 4xx and 5xx erro
       [503, "ZAMMAD_PRIVACY_HTTP", true],
     ]) {
       let cancelled = false;
-      globalThis.fetch = async () => new Response(
-        new ReadableStream({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode(JSON.stringify({ error: `status-${status}` })));
-          },
-          cancel() {
-            cancelled = true;
-          },
-        }),
-        { status, headers: { "content-type": "application/json" } },
-      );
+      globalThis.fetch = async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  JSON.stringify({ error: `status-${status}` }),
+                ),
+              );
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status, headers: { "content-type": "application/json" } },
+        );
       await assert.rejects(
         () => client.deleteTicket("42", nativePrivacyTarget),
-        (error) => error instanceof PrivacyZammadError
-          && error.code === expectedCode
-          && error.status === status
-          && error.retryable === expectedRetryable,
+        (error) =>
+          error instanceof PrivacyZammadError &&
+          error.code === expectedCode &&
+          error.status === status &&
+          error.retryable === expectedRetryable,
       );
-      assert.equal(cancelled, true, `expected unconsumed body to be cancelled on HTTP ${status}`);
+      assert.equal(
+        cancelled,
+        true,
+        `expected unconsumed body to be cancelled on HTTP ${status}`,
+      );
     }
   } finally {
     globalThis.fetch = originalFetch;
