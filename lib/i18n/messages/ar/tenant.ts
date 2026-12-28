@@ -1649,8 +1649,12 @@ export const arabicTenantMessages = {
     "أدخل مرجعًا واحدًا يطابق قاعدة واحدة. لا يُحتفظ بالرسالة الأصلية.",
   "tenant.deliveries.review.activeRule": "القاعدة",
   "tenant.deliveries.review.selectRule": "اختر قاعدة",
+  "tenant.deliveries.review.ruleRequired": "اختر قاعدة.",
   "tenant.deliveries.review.correctedReference": "المرجع الصحيح",
   "tenant.deliveries.review.referencePlaceholder": "مثال: ABC1234567",
+  "tenant.deliveries.review.referenceRequired": "أدخل المرجع الصحيح.",
+  "tenant.deliveries.review.referenceTooLong":
+    "اختصر المرجع إلى {max} حرفًا أو أقل.",
   "tenant.deliveries.review.queuing": "جارٍ المحاولة…",
   "tenant.deliveries.review.validateReprocess": "تحقق وحاول مجددًا",
   "tenant.deliveries.review.closeTitle": "إغلاق هذا العنصر",

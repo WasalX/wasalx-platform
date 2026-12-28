@@ -25,6 +25,7 @@ import {
   SectionHead,
   Tag,
 } from "../design-system/kit";
+import { guardBusyButton } from "../design-system/primitives";
 import type { CostUsage } from "../MetaCostUsage";
 import { ScrollRegion, SectionLoading } from "../tenant-ui";
 import costStyles from "../MetaCostUsage.module.css";
@@ -81,13 +82,22 @@ export function PlatformMetaCosts({
   const intent = useRef<{ path: string; body: unknown; key: string } | null>(
       null,
     ),
-    alive = useRef(true);
+    alive = useRef(true),
+    reconcileRef = useRef<HTMLButtonElement>(null),
+    noticeTextRef = useRef<HTMLParagraphElement>(null),
+    focusNotice = useRef(false);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!uncertain && !busy && focusNotice.current) {
+      focusNotice.current = false;
+      noticeTextRef.current?.focus();
+    }
+  }, [uncertain, busy]);
   // Keep one unresolved intent in the drawer, independent of account/period reads.
   const mutate: Mutation = async (path, body) => {
     if (busy) return false;
@@ -145,18 +155,28 @@ export function PlatformMetaCosts({
           data-tone={feedback === "cost.manage.saved" ? "done" : "problem"}
         >
           {feedback ? (
-            <p role={feedback === "cost.manage.saved" ? "status" : "alert"}>
+            <p
+              ref={noticeTextRef}
+              tabIndex={-1}
+              role={feedback === "cost.manage.saved" ? "status" : "alert"}
+            >
               {t(feedback)}
             </p>
           ) : null}
           {uncertain ? (
             <button
+              ref={reconcileRef}
               type="button"
               className={styles.secondary}
-              disabled={busy}
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+              onClickCapture={guardBusyButton}
               onClick={() => {
-                if (intent.current)
+                if (intent.current) {
+                  focusNotice.current =
+                    document.activeElement === reconcileRef.current;
                   void mutate(intent.current.path, intent.current.body);
+                }
               }}
             >
               {t("cost.manage.reconcile")}
@@ -290,9 +310,18 @@ function Management({
     (row) => row.id !== null && selected.includes(row.id),
   );
   const root = `meta-costs/tenants/${scope.tenantId}`;
-  const submit = async (path: string, body: unknown) => {
+  const submit = async (path: string, body: unknown, focusTariffId?: string) => {
     if ((await mutate(path, body)) && alive.current) {
       if (adding && definition) addButton.current?.focus();
+      else if (focusTariffId) {
+        window.requestAnimationFrame(() => {
+          document
+            .querySelector<HTMLElement>(
+              `button[data-record="${CSS.escape(focusTariffId)}"]`,
+            )
+            ?.focus();
+        });
+      }
       setAdding(false);
       setDefinition(null);
       setTariffFileName("");
@@ -373,7 +402,7 @@ function Management({
       ) : null}
       {adding ? (
         <fieldset
-          disabled={busy || uncertain}
+          disabled={uncertain}
           className={`${costStyles.fieldset} ${styles.detail}`}
         >
           <legend className="wx-visually-hidden">
@@ -383,6 +412,7 @@ function Management({
             label={t("cost.manage.rateFile")}
             inputRef={tariffInput}
             fileName={tariffFileName}
+            disabled={busy || uncertain}
             onSelect={(file) => void readFile(file, "tariff")}
           />
           {definition ? (
@@ -447,6 +477,7 @@ function Management({
                 {t("cost.manage.replaces")}
                 <select
                   value={supersedes}
+                  disabled={busy || uncertain}
                   onChange={(event) => setSupersedes(event.target.value)}
                 >
                   <option value="">{t("cost.manage.newPeriod")}</option>
@@ -479,6 +510,9 @@ function Management({
               <button
                 type="button"
                 className={styles.primary}
+                aria-busy={busy || undefined}
+                aria-disabled={busy || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() =>
                   void submit(`${root}/tariffs`, {
                     definition,
@@ -564,7 +598,7 @@ function Management({
                 </article>
                 {open ? (
                   <fieldset
-                    disabled={busy || uncertain}
+                    disabled={uncertain}
                     className={`${costStyles.fieldset} ${styles.detail}`}
                   >
                     <legend className="wx-visually-hidden">
@@ -621,6 +655,7 @@ function Management({
                             {t("cost.manage.acceptance")}
                             <select
                               value={chosen}
+                              disabled={busy || uncertain}
                               onChange={(event) =>
                                 setPolicy({
                                   ...policy,
@@ -655,17 +690,26 @@ function Management({
                           type="button"
                           className={styles.primary}
                           disabled={
+                            !busy &&
                             item.definition.purpose === "CUSTOMER_TARIFF" &&
                             !chosen
                           }
+                          aria-busy={busy || undefined}
+                          aria-disabled={busy || undefined}
+                          onClickCapture={guardBusyButton}
                           onClick={() =>
-                            void submit(`${root}/tariffs/${item.id}/activate`, {
-                              expectedDefinitionSha256: item.definition_sha256,
-                              policyVersionId:
-                                item.definition.purpose === "CUSTOMER_TARIFF"
-                                  ? chosen
-                                  : null,
-                            })
+                            void submit(
+                              `${root}/tariffs/${item.id}/activate`,
+                              {
+                                expectedDefinitionSha256:
+                                  item.definition_sha256,
+                                policyVersionId:
+                                  item.definition.purpose === "CUSTOMER_TARIFF"
+                                    ? chosen
+                                    : null,
+                              },
+                              item.id,
+                            )
                           }
                         >
                           {t("cost.manage.activate")}
@@ -683,7 +727,7 @@ function Management({
       )}
       <details className={styles.more}>
         <summary>{t("cost.manage.reassess")}</summary>
-        <fieldset disabled={busy || uncertain} className={costStyles.fieldset}>
+        <fieldset disabled={uncertain} className={costStyles.fieldset}>
           <legend className="wx-visually-hidden">
             {t("cost.manage.reassess")}
           </legend>
@@ -692,6 +736,7 @@ function Management({
             {t("cost.basis")}
             <select
               value={purpose}
+              disabled={busy || uncertain}
               onChange={(event) => {
                 setPurpose(event.target.value as typeof purpose);
                 setSelected([]);
@@ -709,12 +754,14 @@ function Management({
             label={t("cost.manage.selectorFile")}
             inputRef={selectorInput}
             fileName={selectorFileName}
+            disabled={busy || uncertain}
             onSelect={(file) => void readFile(file, "selector")}
           />
           <label className={styles.check}>
             <input
               type="checkbox"
               checked={clearSelector}
+              disabled={busy || uncertain}
               onChange={(event) => {
                 fileGeneration.current.selector++;
                 setClearSelector(event.currentTarget.checked);
@@ -742,6 +789,7 @@ function Management({
                 <input
                   type="checkbox"
                   checked={selected.includes(row.id!)}
+                  disabled={busy || uncertain}
                   onChange={(event) =>
                     setSelected(
                       event.target.checked
@@ -806,14 +854,18 @@ function Management({
             type="button"
             className={styles.primary}
             disabled={
-              selectorRead === "PENDING" ||
-              selectorRead === "INVALID" ||
-              !currentSelection.length ||
-              (selector !== null &&
-                currentSelection.some(
-                  (row) => row.evidenceMode !== selector.evidenceMode,
-                ))
+              !busy &&
+              (selectorRead === "PENDING" ||
+                selectorRead === "INVALID" ||
+                !currentSelection.length ||
+                (selector !== null &&
+                  currentSelection.some(
+                    (row) => row.evidenceMode !== selector.evidenceMode,
+                  )))
             }
+            aria-busy={busy || undefined}
+            aria-disabled={busy || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() =>
               void submit(`${root}/accounts/${accountId}/reassess`, {
                 purpose,

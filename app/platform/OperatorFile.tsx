@@ -10,12 +10,14 @@ export function OperatorFile({
   inputRef,
   fileName,
   accept = ".json,application/json",
+  disabled = false,
   onSelect,
 }: {
   label: string;
   inputRef?: Ref<HTMLInputElement>;
   fileName: string;
   accept?: string;
+  disabled?: boolean;
   onSelect: (file: File | undefined) => void;
 }) {
   const { t } = useI18n();
@@ -27,6 +29,7 @@ export function OperatorFile({
           ref={inputRef}
           type="file"
           accept={accept}
+          disabled={disabled}
           className="wx-visually-hidden"
           aria-describedby={statusId}
           // The same file can be chosen again after a failed attempt.

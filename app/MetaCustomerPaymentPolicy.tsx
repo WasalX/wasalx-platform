@@ -118,6 +118,20 @@ function CustomerPaymentPolicySession({
     ),
     busy = sending || pending,
     locked = busy || Boolean(pendingIntent) || !storageReady;
+  const tariffSelectRef = useRef<HTMLSelectElement>(null),
+    moreRatesRef = useRef<HTMLButtonElement>(null),
+    firstRatesRef = useRef<HTMLButtonElement>(null),
+    focusAfterPage = useRef<"more" | "first" | null>(null);
+  useEffect(() => {
+    if (reading || !focusAfterPage.current) return;
+    const kind = focusAfterPage.current;
+    focusAfterPage.current = null;
+    if (kind === "more" && !view?.tariffOffers?.nextAfter) {
+      (firstRatesRef.current ?? tariffSelectRef.current)?.focus();
+    } else if (kind === "first" && !pageAfter) {
+      (moreRatesRef.current ?? tariffSelectRef.current)?.focus();
+    }
+  }, [reading, view?.tariffOffers?.nextAfter, pageAfter]);
   const load = useCallback(async () => {
     const token = fence.current.begin();
     active.current?.abort();
@@ -411,6 +425,7 @@ function CustomerPaymentPolicySession({
                   {t("tenant.connection.paymentPolicy.rates")}
                 </label>
                 <select
+                  ref={tariffSelectRef}
                   id={`tariff-choice-${connectionId}`}
                   value={tariffId}
                   disabled={reading || locked}
@@ -439,10 +454,15 @@ function CustomerPaymentPolicySession({
                 ) : null}
                 {view?.tariffOffers?.nextAfter ? (
                   <button
+                    ref={moreRatesRef}
                     type="button"
                     className="button small secondary"
-                    disabled={reading || locked}
+                    disabled={locked && !reading}
+                    aria-busy={reading || undefined}
+                    aria-disabled={reading || undefined}
+                    onClickCapture={guardBusyButton}
                     onClick={() => {
+                      focusAfterPage.current = "more";
                       query.current = {
                         ...query.current!,
                         tariffAfter: view.tariffOffers!.nextAfter!,
@@ -456,10 +476,15 @@ function CustomerPaymentPolicySession({
                 ) : null}
                 {pageAfter ? (
                   <button
+                    ref={firstRatesRef}
                     type="button"
                     className="button small secondary"
-                    disabled={reading || locked}
+                    disabled={locked && !reading}
+                    aria-busy={reading || undefined}
+                    aria-disabled={reading || undefined}
+                    onClickCapture={guardBusyButton}
                     onClick={() => {
+                      focusAfterPage.current = "first";
                       const q = query.current!;
                       query.current =
                         q.tariffMode === "MANAGED"
@@ -650,7 +675,10 @@ function CustomerPaymentPolicySession({
             <button
               type="button"
               className="button small"
-              disabled={busy}
+              disabled={busy && !reading}
+              aria-busy={reading || undefined}
+              aria-disabled={reading || undefined}
+              onClickCapture={guardBusyButton}
               onClick={refresh}
             >
               {t("common.actions.retry")}

@@ -9,6 +9,7 @@ import { ModalDialog } from "./ModalDialog";
 import { AssignList } from "./cases/AssignList";
 import { CaseDetails } from "./cases/CaseDetails";
 import { EmptyNote, Segmented } from "./design-system/kit";
+import { guardBusyButton } from "./design-system/primitives";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { WideTable } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
@@ -88,6 +89,8 @@ export function CaseLifecycle({
   const [mutationError, setMutationError] = useState<OperatorFailure | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const loadOlderRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const previousTargetTicket = useRef(normalizedTargetTicket);
   const loadFence = useRef(createLatestRequestFence());
 
@@ -177,14 +180,21 @@ export function CaseLifecycle({
   const loadOlder = async () => {
     const cursor = rows.at(-1)?.id;
     if (!cursor || loadingOlder) return;
+    const focused = document.activeElement === loadOlderRef.current;
     setLoadingOlder(true);
     setOlderError(null);
     try {
       const response = await fetch(`/api/cases?limit=200&before=${encodeURIComponent(cursor)}`, { cache: "no-store" });
       if (!response.ok) throw await operatorResponseFailure(response, t("cases.errors.request", { status: response.status }), locale);
       const next = await response.json() as CaseRow[];
+      const hasMore = next.length === 200;
       setRows((current) => [...current, ...next.filter((row) => !current.some((item) => item.id === row.id))]);
-      setCanLoadOlder(next.length === 200);
+      setCanLoadOlder(hasMore);
+      if (focused && !hasMore) {
+        window.requestAnimationFrame(() => {
+          panelRef.current?.querySelector<HTMLElement>(".wide-table")?.focus();
+        });
+      }
     } catch (loadError) {
       setOlderError(operatorFailureMessage(loadError, t("cases.errors.load")));
     } finally {
@@ -263,7 +273,7 @@ export function CaseLifecycle({
       <Segmented className={styles.filters} label={t("cases.filter.label")} onChange={updateStateFilter} options={filters} value={state} />
       {!loading && !error && !assigning ? <span className="sr-only" role="status">{t(visible.length === 1 ? "caseList.count.one" : "caseList.count.other", { count: formatNumber(visible.length, locale) })}</span> : null}
     </div>
-    {assigning && execute && recoveryScope ? <AssignList key={recoveryScope} execute={execute} recoveryScope={recoveryScope} query={query} openTicket={openTicket} openGroup={openGroup} /> : <section className={`panel table-panel ${styles.panel}`} aria-label={t("cases.list.label")}>
+    {assigning && execute && recoveryScope ? <AssignList key={recoveryScope} execute={execute} recoveryScope={recoveryScope} query={query} openTicket={openTicket} openGroup={openGroup} /> : <section ref={panelRef} className={`panel table-panel ${styles.panel}`} aria-label={t("cases.list.label")}>
       {targetFilterActive && !loading && !error ? <div className={`bulk-feedback ${targetedCase ? "success" : "error"}`} role={targetedCase ? "status" : "alert"} aria-live="polite"><span>{targetedCase ? "✓" : "!"}</span><p>{t(targetedCase ? "cases.target.showing" : "cases.target.missing", { ticket: isolate(`#${normalizedTargetTicket}`) })}</p></div> : null}
       {error ? <div className={styles.loadError} role="alert"><span>!</span><div><b>{t("cases.unavailable")}</b><p>{error}</p></div><button className="wx-button" onClick={() => void load()}>{t("cases.tryAgain")}</button></div> : null}
       {loading ? <div className={styles.skeleton} aria-busy="true"><p className="sr-only" role="status" aria-label={t("cases.loading")}>{t("cases.loading")}</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div> : null}
@@ -280,7 +290,7 @@ export function CaseLifecycle({
         </tr>)}</tbody>
       </table></WideTable> : null}
       {!loading && !error && !visible.length ? <EmptyNote icon="cases" title={t(rows.length ? "cases.empty.filteredTitle" : "cases.empty.title")} /> : null}
-      {!loading && !error && canLoadOlder ? <div className="audit-pagination"><button className="wx-button" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "cases.loadingOlder" : "cases.loadOlder")}</button></div> : null}
+      {!loading && !error && canLoadOlder ? <div className="audit-pagination"><button ref={loadOlderRef} type="button" className="wx-button" aria-busy={loadingOlder || undefined} aria-disabled={loadingOlder || undefined} onClickCapture={guardBusyButton} onClick={() => void loadOlder()}>{t(loadingOlder ? "cases.loadingOlder" : "cases.loadOlder")}</button></div> : null}
       {olderError ? <p className="audit-load-error" role="alert">{olderError}</p> : null}
     </section>}
 
@@ -292,7 +302,7 @@ export function CaseLifecycle({
         <p id="detach-description">{t("cases.dialog.description", { reference: isolate(selected.normalized_reference), ticket: isolate(`#${selected.zammad_ticket_number}`), generation: formatNumber(Number(selected.generation) + 1, locale) })}</p>
         <div className={styles.guardrail}><b>{t("cases.dialog.guardrail")}</b><span>{t("cases.dialog.reauthHelp")}</span></div>
         {mutationError ? <div className={styles.mutationError} role="alert"><span>!</span><p>{mutationError.message}</p>{mutationError.code === "REAUTHENTICATION_REQUIRED" ? <a href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dcases">{t("cases.dialog.reauthenticate")}</a> : null}</div> : null}
-        <div className={styles.dialogActions}><button data-modal-initial-focus className="wx-button" onClick={closeDetach} disabled={pending}>{t("cases.dialog.cancel")}</button><button className={"wx-button wx-button-danger"} onClick={() => void detach()} disabled={pending}>{pending ? t("cases.dialog.starting") : t("cases.dialog.confirm", { generation: formatNumber(Number(selected.generation) + 1, locale) })}</button></div>
+        <div className={styles.dialogActions}><button type="button" data-modal-initial-focus className="wx-button" onClick={closeDetach} disabled={pending}>{t("cases.dialog.cancel")}</button><button type="button" className={"wx-button wx-button-danger"} aria-busy={pending || undefined} aria-disabled={pending || undefined} onClickCapture={guardBusyButton} onClick={() => void detach()}>{pending ? t("cases.dialog.starting") : t("cases.dialog.confirm", { generation: formatNumber(Number(selected.generation) + 1, locale) })}</button></div>
       </section>
     </ModalDialog> : null}
   </div>;

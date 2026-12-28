@@ -1720,8 +1720,12 @@ export const englishTenantMessages = {
     "Enter one reference that matches one rule. The original message is not kept.",
   "tenant.deliveries.review.activeRule": "Rule",
   "tenant.deliveries.review.selectRule": "Choose a rule",
+  "tenant.deliveries.review.ruleRequired": "Choose a rule.",
   "tenant.deliveries.review.correctedReference": "Correct reference",
   "tenant.deliveries.review.referencePlaceholder": "For example, ABC1234567",
+  "tenant.deliveries.review.referenceRequired": "Enter the correct reference.",
+  "tenant.deliveries.review.referenceTooLong":
+    "Shorten the reference to {max} characters or fewer.",
   "tenant.deliveries.review.queuing": "Trying…",
   "tenant.deliveries.review.validateReprocess": "Check and try again",
   "tenant.deliveries.review.closeTitle": "Close this item",

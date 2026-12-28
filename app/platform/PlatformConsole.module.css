@@ -40,6 +40,7 @@
 .eyebrow { margin: 0 0 var(--wx-space-1); color: var(--wx-color-text-muted); font: var(--wx-weight-medium) var(--wx-font-size-2) var(--wx-font-sans); }
 .dialogActions { display: flex; gap: var(--wx-space-2); }
 .primaryButton,.secondaryButton,.dangerButton { display: inline-flex; min-height: var(--wx-control-height); align-items: center; justify-content: center; gap: var(--wx-space-2); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); padding: 0 var(--wx-space-3); font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-medium); text-decoration: none; }
+.primaryButton[aria-disabled="true"],.secondaryButton[aria-disabled="true"],.dangerButton[aria-disabled="true"],.accountAction[aria-disabled="true"],.supportOpen[aria-disabled="true"] { cursor: not-allowed; opacity: 0.56; }
 .primaryButton { border-color: var(--wx-color-accent-solid); background: var(--wx-color-accent-solid); color: var(--wx-color-on-solid); }
 .primaryButton:hover { border-color: var(--wx-color-accent-solid-hover); background: var(--wx-color-accent-solid-hover); }
 .primaryButton svg { inline-size: 1.125rem; block-size: 1.125rem; }

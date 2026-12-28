@@ -6,6 +6,10 @@ export const englishPlatformMessages = {
   "platform.metaRouting.boundary":
     "Resolve the exact connection, then record setup you personally observed. This does not change Meta settings, assign conversation control, verify customer ownership, or activate billing. Use only an opaque evidence reference and its hash; never enter credentials.",
   "platform.metaRouting.connectionReference": "Connection reference",
+  "platform.metaRouting.connectionReferenceRequired":
+    "Enter the connection reference.",
+  "platform.metaRouting.connectionReferenceInvalid":
+    "Enter a valid connection reference.",
   "platform.metaRouting.resolve": "Load current connection",
   "platform.metaRouting.phone": "Phone asset",
   "platform.metaRouting.account": "WhatsApp account",
@@ -387,24 +391,50 @@ export const englishPlatformMessages = {
   "platform.metaTransition.reviewKind": "Approval",
   "platform.metaTransition.reviewKindRequired": "Choose an approval.",
   "platform.metaTransition.evidence": "Evidence fingerprint (SHA-256)",
+  "platform.metaTransition.evidenceRequired":
+    "Enter the evidence fingerprint (SHA-256).",
+  "platform.metaTransition.evidenceInvalid":
+    "Enter a 64-character lowercase SHA-256 fingerprint.",
   "platform.metaTransition.originalGrant":
     "The payment details were approved earlier and cannot be changed here.",
   "platform.metaTransition.sourcePayment": "Current payment method",
+  "platform.metaTransition.sourcePaymentRequired":
+    "Choose the current payment method.",
   "platform.metaTransition.payment.CARD": "Card",
   "platform.metaTransition.payment.LINE": "Credit line",
   "platform.metaTransition.arrangement": "Payment arrangement",
+  "platform.metaTransition.arrangementRequired":
+    "Choose a payment arrangement.",
   "platform.metaTransition.arrangementExpiry": "Expires",
   "platform.metaTransition.originalArrangement": "Approved earlier",
   "platform.metaTransition.receiver": "Receiving business ID",
+  "platform.metaTransition.receiverRequired":
+    "Enter the receiving business ID.",
+  "platform.metaTransition.receiverInvalid":
+    "Enter digits only for the receiving business ID.",
+  "platform.metaTransition.receiverTooLong":
+    "Shorten the receiving business ID to {max} digits or fewer.",
   "platform.metaTransition.termsVersion": "Terms version",
+  "platform.metaTransition.termsVersionRequired": "Enter the terms version.",
+  "platform.metaTransition.termsVersionInvalid":
+    "Use only letters, digits, dots, hyphens or underscores.",
+  "platform.metaTransition.termsVersionTooLong":
+    "Shorten the terms version to {max} characters or fewer.",
   "platform.metaTransition.terms": "New payment terms",
+  "platform.metaTransition.termsRequired": "Enter the new payment terms.",
+  "platform.metaTransition.termsTooLong":
+    "Shorten the new payment terms to {max} bytes or fewer.",
   "platform.metaTransition.acceptTerms":
     "I checked the receiving business and these payment terms.",
   "platform.metaTransition.acceptTermsRequired":
     "Confirm that you checked the receiving business and terms.",
   "platform.metaTransition.templates":
     "Template evidence fingerprint (SHA-256)",
+  "platform.metaTransition.templatesRequired":
+    "Enter the template evidence fingerprint (SHA-256).",
   "platform.metaTransition.flows": "Flow evidence fingerprint (SHA-256)",
+  "platform.metaTransition.flowsRequired":
+    "Enter the flow evidence fingerprint (SHA-256).",
   "platform.metaTransition.confirmEvidence":
     "I checked the evidence for this approval.",
   "platform.metaTransition.confirmEvidenceRequired":
