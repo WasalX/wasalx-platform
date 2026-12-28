@@ -65,28 +65,26 @@ export class ServiceAuthService{
     }
   }
 
-  private async verifyMembership(tenantId:string,instanceId:string,userId:string,revision:unknown,groupAdmin:boolean,client?:PoolClient){
+  private async verifyMembership(tenantId:string,instanceId:string,userId:string,revision:unknown,groupAdmin:boolean,client:PoolClient){
     const sql=`SELECT p.revision,p.role,
       (p.sync_state='READY' AND p.revision=p.applied_revision AND p.member_state='ACTIVE' AND p.role<>'auditor'
        AND m.state='ACTIVE' AND m.role=p.role AND t.state='ACTIVE') AS allowed
       FROM native_membership_projections p JOIN tenants t ON t.id=p.tenant_id
       LEFT JOIN tenant_memberships m ON m.tenant_id=p.tenant_id AND m.user_id=p.user_id
       WHERE p.tenant_id=$1 AND p.zammad_instance_id=$2 AND p.native_user_id=$3`;
-    const rows=client?(await client.query<{allowed:boolean;revision:string|number;role:string}>(sql,[tenantId,instanceId,userId])).rows
-      :await this.database.rows<{allowed:boolean;revision:string|number;role:string}>(tenantId,sql,[tenantId,instanceId,userId]);
+    const rows=(await client.query<{allowed:boolean;revision:string|number;role:string}>(sql,[tenantId,instanceId,userId])).rows;
     const row=rows[0];
     if(row&&(!row.allowed||!Number.isSafeInteger(revision)||revision!==Number(row.revision)))throw new Error("membership");
     if(row&&groupAdmin&&!["tenant_owner","tenant_admin"].includes(row.role))throw new Error("membership role");
     if(!row&&revision!==undefined)throw new Error("membership binding");
   }
 
-  private async consumeMutationJti(tenantId:string,instanceId:string,jti:string,expiresAt:number,client?:PoolClient){
+  private async consumeMutationJti(tenantId:string,instanceId:string,jti:string,expiresAt:number,client:PoolClient){
     const sql=`WITH expired AS (
       DELETE FROM zammad_service_assertion_jtis WHERE tenant_id=$1 AND expires_at<now()-interval '5 seconds'
     ) INSERT INTO zammad_service_assertion_jtis (tenant_id,zammad_instance_id,jti,expires_at)
       VALUES ($1,$2,$3,to_timestamp($4)) ON CONFLICT (tenant_id,jti) DO NOTHING RETURNING jti`;
-    const accepted=client?(await client.query<{jti:string}>(sql,[tenantId,instanceId,jti,expiresAt])).rows
-      :await this.database.rows<{jti:string}>(tenantId,sql,[tenantId,instanceId,jti,expiresAt]);
+    const accepted=(await client.query<{jti:string}>(sql,[tenantId,instanceId,jti,expiresAt])).rows;
     if(!accepted[0])throw new Error("service assertion replay");
   }
 }
