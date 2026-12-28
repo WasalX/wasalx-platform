@@ -143,16 +143,70 @@ async function verifyCoexistenceJourney(fixture, progress) {
     await assert.rejects(() => readApi.summary({ ...request, principal: { ...request.principal, userId: randomUUID() } }, connectionId));
     assert.equal((await db.rows(randomUUID(), "SELECT id FROM meta_coexistence_contexts WHERE id=$1", [context.id])).length, 0);
     const contact = (action, time, name) => ({ state_sync: [{ type: "contact", contact: { phone_number: contactPhone, ...(name ? { full_name: name } : {}) }, action, metadata: { timestamp: String(time) } }] });
+    const echoPayload = { message_echoes: [{ ...message("wamid.echo"), from: businessPhone, to: contactPhone }] };
+    await admission("smb_message_echoes", echoPayload); await drain.drainTenant(tenantId);
+    await admission("smb_message_echoes", echoPayload); await drain.drainTenant(tenantId);
+    assert.deepEqual((await admin.query(`SELECT external_message_id,source,echo_observed
+      FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND external_message_id='wamid.echo'`, [tenantId, context.id])).rows,
+      [{ external_message_id: "wamid.echo", source: "ECHO", echo_observed: true }], "duplicate echo preserves provenance and marks observation");
     await admission("smb_app_state_sync", contact("remove", now+1)); await drain.drainTenant(tenantId);
     await admission("smb_app_state_sync", contact("add", now-1, "Old add")); await drain.drainTenant(tenantId);
     assert.equal((await readApi.contacts(request, connectionId)).items.find(item => item.phone === contactPhone).removed, true);
     await admission("smb_app_state_sync", contact("add", now+1, "Conflicting tie")); await drain.drainTenant(tenantId);
     assert.equal((await readApi.contacts(request, connectionId)).items.find(item => item.phone === contactPhone).removed, true);
     assert.equal((await readApi.summary(request, connectionId)).holdReason, "REVIEW_REQUIRED");
+    await admin.query("UPDATE meta_coexistence_contexts SET hold_reason=NULL WHERE tenant_id=$1 AND id=$2", [tenantId, context.id]);
     await admission("history", history(10, [message("wamid.batch-conflict"), { ...message("wamid.batch-conflict"), text: { body: "Conflicting same batch" } }]));
     await drain.drainTenant(tenantId);
     assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE context_id=$1 AND external_message_id='wamid.batch-conflict'", [context.id])).rows[0].n, 0);
     assert.equal((await admin.query("SELECT count(*)::int n FROM event_inbox WHERE connection_id=$1 AND event_type LIKE 'meta.coexistence.%' AND meta_direct_asset IS NOT NULL", [connectionId])).rows[0].n, 0);
+    const duplicate = message("wamid.duplicate");
+    await admission("history", history(11, [duplicate, { ...duplicate }])); await drain.drainTenant(tenantId);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND external_message_id='wamid.duplicate'", [tenantId, context.id])).rows[0].n, 1,
+      "duplicate message IDs in one chunk retain one row");
+    const duplicateContactPhone = "15555550993";
+    await admission("smb_app_state_sync", { state_sync: [
+      { type: "contact", contact: { phone_number: duplicateContactPhone, full_name: "First" }, action: "add", metadata: { timestamp: String(now-10) } },
+      { type: "contact", contact: { phone_number: duplicateContactPhone, full_name: "Second" }, action: "add", metadata: { timestamp: String(now-5) } },
+    ] }); await drain.drainTenant(tenantId);
+    assert.deepEqual((await admin.query(`SELECT subject_phone,display_name,action FROM meta_coexistence_contacts
+      WHERE tenant_id=$1 AND context_id=$2 AND subject_phone=$3`, [tenantId, context.id, duplicateContactPhone])).rows,
+      [{ subject_phone: duplicateContactPhone, display_name: "Second", action: "add" }], "duplicate contacts retain the newest row");
+    const blockedPhone = "15555550992", expiredPhone = "15555550991", mixedHold = randomUUID();
+    const originalResolvedDays = (await admin.query("SELECT resolved_case_days FROM retention_policies WHERE tenant_id=$1", [tenantId])).rows[0].resolved_case_days;
+    await admin.query("UPDATE retention_policies SET resolved_case_days=1 WHERE tenant_id=$1", [tenantId]);
+    await admin.query(`INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+      VALUES($1,$2,'PARTICIPANT',$3,repeat('e',64),'Synthetic mixed projection hold',$4)`, [mixedHold, tenantId, blockedPhone, request.principal.userId]);
+    const oldTimestamp = String(now-172800);
+    await admission("history", history(12, [
+      { ...message("wamid.blocked", blockedPhone), timestamp: oldTimestamp },
+      { ...message("wamid.expired", expiredPhone), timestamp: oldTimestamp },
+    ])); await drain.drainTenant(tenantId);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND external_message_id='wamid.blocked'", [tenantId, context.id])).rows[0].n, 1,
+      "legal-held subject remains imported");
+    assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND external_message_id='wamid.expired'", [tenantId, context.id])).rows[0].n, 0,
+      "expired subject remains excluded");
+    await admin.query("UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1", [mixedHold, request.principal.userId]);
+    await admin.query("UPDATE retention_policies SET resolved_case_days=$2 WHERE tenant_id=$1", [tenantId, originalResolvedDays]);
+    await admin.query("UPDATE meta_coexistence_contexts SET hold_reason='REVIEW_REQUIRED' WHERE tenant_id=$1 AND id=$2", [tenantId, context.id]);
+    await withCoexistenceLookupClient(fixture, "app", async client => {
+      const ownRows = (await client.query(`SELECT external_message_id FROM meta_coexistence_messages
+        WHERE tenant_id=$1 AND context_id=$2 AND external_message_id IN ('wamid.history','wamid.duplicate') ORDER BY external_message_id`, [tenantId, context.id])).rows;
+      assert.deepEqual(ownRows, [{ external_message_id: "wamid.duplicate" }, { external_message_id: "wamid.history" }], "application role sees its tenant rows under RLS");
+      await client.query("SELECT set_config('app.tenant_id',$1,true)", [randomUUID()]);
+      assert.deepEqual((await client.query("SELECT external_message_id FROM meta_coexistence_messages WHERE external_message_id='wamid.history'")).rows, [], "same external IDs cannot cross tenant RLS");
+    });
+    // Fixed rows from the former per-row projector. This mixed matrix keeps the
+    // equivalence contract visible while the implementation uses set-based SQL.
+    const mixedRows = (await admin.query(`SELECT external_message_id,subject_phone,message_type,media_id,echo_observed
+      FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2
+      AND external_message_id IN ('wamid.history','wamid.other','wamid.media','wamid.batch-conflict')
+      ORDER BY external_message_id`, [tenantId, context.id])).rows;
+    assert.deepEqual(mixedRows, [
+      { external_message_id: "wamid.history", subject_phone: contactPhone, message_type: "text", media_id: null, echo_observed: false },
+      { external_message_id: "wamid.media", subject_phone: contactPhone, message_type: "image", media_id: "99999999", echo_observed: false },
+      { external_message_id: "wamid.other", subject_phone: otherPhone, message_type: "text", media_id: null, echo_observed: false },
+    ], "mixed duplicate, conflict, and media rows match the former projector");
     for (const table of ["normalized_messages", "message_links", "bot_conversations", "delivery_outbox", "participant_identities", "meta_direct_identity_aliases"]) {
       assert.equal((await admin.query(`SELECT count(*)::int n FROM ${table} WHERE tenant_id=$1 AND connection_id=$2`, [tenantId, connectionId])).rows[0].n, 0, table);
     }
