@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { captureViewport } from "../scripts/release/viewport-capture.mjs";
 
 test("release capture check scrolls and verifies the subject before screenshot", async () => {
   const steps = [];
   const page = {
+    viewportSize: () => ({ width: 1440, height: 1000 }),
     screenshot: async () => {
       steps.push("screenshot");
       return Buffer.from("frame");
@@ -13,21 +18,25 @@ test("release capture check scrolls and verifies the subject before screenshot",
   const locator = (name) => ({
     _apiName: "Locator",
     page: () => page,
-    scrollIntoViewIfNeeded: async () => steps.push(`scroll:${name}`),
-    _expect: async (expression) => {
-      steps.push([name, expression]);
-      return { matches: true };
+    isVisible: async () => {
+      steps.push(`visible:${name}`);
+      return true;
     },
+    boundingBox: async () => {
+      steps.push(`viewport:${name}`);
+      return { x: 0, y: 0, width: 100, height: 100 };
+    },
+    scrollIntoViewIfNeeded: async () => steps.push(`scroll:${name}`),
   });
   const subject = locator("subject");
   const detail = locator("detail");
   const frame = await captureViewport(page, subject, [detail]);
   assert.equal(frame.toString(), "frame");
   assert.deepEqual(steps, [
-    ["subject", "to.be.visible"],
+    "visible:subject",
     "scroll:subject",
-    ["subject", "to.be.in.viewport"],
-    ["detail", "to.be.in.viewport"],
+    "viewport:subject",
+    "viewport:detail",
     "screenshot",
   ]);
   await assert.rejects(
@@ -50,4 +59,21 @@ test("access UI routes viewport screenshots through the bound capture helper", a
   assert.match(source, /captureViewport\(page,heading\)/u);
   assert.match(source, /captureViewport\(page,action\)/u);
   assert.match(source, /names\.push\(\{name:n,sha256:createHash/u);
+});
+
+test("staged release capture helper imports without Playwright dependencies", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-viewport-capture-"));
+  const staged = join(directory, "viewport-capture.mjs");
+  try {
+    await copyFile(
+      new URL("../scripts/release/viewport-capture.mjs", import.meta.url),
+      staged,
+    );
+    const stagedModule = await import(
+      `${pathToFileURL(staged).href}?staged=${Date.now()}`,
+    );
+    assert.equal(typeof stagedModule.captureViewport, "function");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
