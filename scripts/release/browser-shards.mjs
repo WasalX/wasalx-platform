@@ -49,17 +49,24 @@ export function browserReportPath(shard, locale, role) {
   return `output/playwright/application/${locale}/${shard === 0 ? "baseline" : `shard-${shard}`}/${role}.json`;
 }
 
+// Playwright's JSON report lists a case once for all its projects, under the ID of one of them.
+// titlePath starts with the project name and the spec file.
+export function browserCaseId({ locale, role }, titlePath) {
+  return `${locale}/${role}/${titlePath.join(" › ")}`;
+}
+
 export function listedBrowserCases(report, context) {
   assert.deepEqual(report.errors, [], "Playwright discovery failed");
   const cases = [];
-  const visit = suite => {
+  const visit = (suite, parents) => {
+    const titles = [...parents, suite.title];
     for (const spec of suite.specs ?? []) for (const test of spec.tests) {
-      cases.push({ id: `${context.locale}/${context.role}/${spec.id}`, file: spec.file,
+      cases.push({ id: browserCaseId(context, [test.projectName, ...titles, spec.title]), file: spec.file,
         project: test.projectName, title: spec.title, expectedStatus: test.expectedStatus });
     }
-    for (const child of suite.suites ?? []) visit(child);
+    for (const child of suite.suites ?? []) visit(child, titles);
   };
-  for (const suite of report.suites) visit(suite);
+  for (const suite of report.suites) visit(suite, []);
   assert(cases.length > 0, "empty browser test inventory");
   return cases.sort((a, b) => a.id.localeCompare(b.id, "en"));
 }

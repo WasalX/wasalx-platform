@@ -9,6 +9,7 @@ import { isTestFile } from "../scripts/hosted-ci.mjs";
 import { isSelectionTest } from "../scripts/ci-selection.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import {
+  browserCaseId,
   browserContexts,
   browserShardArguments,
   listedBrowserCases,
@@ -77,6 +78,44 @@ async function discoverBrowserCasesBatch(requests) {
   );
   return groups.map(({ start, end }) => results.slice(start, end).flat());
 }
+
+test("a case listed once for several projects keeps one identity per project", () => {
+  const context = { locale: "ar", role: "tenant_owner" };
+  const listed = (projects) =>
+    listedBrowserCases(
+      {
+        errors: [],
+        suites: [
+          {
+            title: "example.spec.ts",
+            suites: [
+              {
+                title: "group",
+                specs: [
+                  {
+                    id: `id-of-${projects[0]}`,
+                    file: "example.fixture.ts",
+                    title: "case",
+                    tests: projects.map((projectName) => ({
+                      projectName,
+                      expectedStatus: "passed",
+                    })),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      context,
+    ).map((row) => row.id);
+  const full = listed(["desktop", "mobile-390"]);
+  assert.equal(new Set(full).size, 2);
+  assert.deepEqual(full, [...listed(["desktop"]), ...listed(["mobile-390"])]);
+  // The run reporter builds the same identity from Playwright's own title path.
+  const titlePath = ["", "desktop", "example.spec.ts", "group", "case"];
+  assert.equal(full[0], browserCaseId(context, titlePath.slice(1)));
+});
 
 test("runner ownership recognizes a bare sudo interpreter", () => {
   const file = "scripts/example.sh";
