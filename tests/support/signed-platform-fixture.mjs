@@ -1316,6 +1316,15 @@ function identityFor(profile) {
       name: "Concurrent Invitee",
     };
   }
+  const concurrentOwner = /^concurrent-owner-(a|b)-(en|ar)$/u.exec(profile);
+  if (concurrentOwner) {
+    const [, slot, lang] = concurrentOwner;
+    return {
+      subject: profile,
+      email: `concurrent-owner-${slot}-${lang}@invitation.test`,
+      name: `Concurrent Owner ${slot.toUpperCase()}`,
+    };
+  }
   return {
     subject: "wrong-invitee-subject",
     email: "wrong@invitation.test",

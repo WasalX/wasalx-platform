@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
+import { Client } from "pg";
 import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { localizedUiError } from "../../lib/ui-error.ts";
+import { pollFor } from "./poll-for.mjs";
 import {
   expiredInvitationToken,
   sha256,
@@ -18,7 +21,7 @@ const phase = (name) => process.stderr.write(`INVITATION_PHASE ${name}\n`);
 
 export async function assertSignedInvitationBrowserJourneys(
   t,
-  { admin, browser, identity, redis },
+  { admin, browser, costDatabase, identity, redis },
   origin,
 ) {
   phase("suite-start");
@@ -38,6 +41,449 @@ export async function assertSignedInvitationBrowserJourneys(
 
   for (const locale of ["en", "ar"]) {
     const copy = getMessages(locale);
+
+    await t.test(
+      `${locale}: tenant owner invites an owner and reads back the saved role and invitation state`,
+      async () => {
+        phase("owner-role-invite-case-start");
+        const context = await browser.newContext({
+          locale,
+          viewport: { width: 1440, height: 900 },
+        });
+        context.setDefaultTimeout(10_000);
+        try {
+          await context.addCookies([
+            { name: "wasalx_locale", value: locale, url: origin },
+          ]);
+          identity.profile = "inviter";
+          const page = await context.newPage();
+          await page.goto(
+            `${origin}/auth/login?tenant_id=${tenantId}&return_to=%2Fapp%3Fview%3Dteam`,
+          );
+          const { value: owner } = await storedSession(
+            context,
+            redis,
+            origin,
+            "wasalx_session",
+            sessionKey,
+            phase,
+          );
+          assert.equal(owner.role, "tenant_owner");
+          await expect(page.locator("html")).toHaveAttribute(
+            "dir",
+            locale === "ar" ? "rtl" : "ltr",
+          );
+          await expect(
+            page.getByRole("heading", {
+              name: copy["shell.settings.people"],
+              level: 1,
+            }),
+          ).toBeVisible();
+          const email = `owner-invite-${locale}@example.test`;
+          await page
+            .getByRole("button", {
+              name: copy["tenant.team.actions.invite"],
+              exact: true,
+            })
+            .click();
+          const dialog = page.getByRole("dialog", {
+            name: copy["tenant.team.invite.title"],
+          });
+          await dialog
+            .getByRole("textbox", {
+              name: copy["tenant.team.invite.email"],
+              exact: true,
+            })
+            .fill(email);
+          await dialog
+            .getByRole("combobox", { name: copy["tenant.team.invite.role"] })
+            .selectOption("tenant_owner");
+          await expect(dialog.locator("#invite-role-hint")).toHaveText(
+            copy["people.roles.everything"],
+          );
+          const sendButton = dialog.getByRole("button", {
+            name: copy["tenant.team.invite.send"],
+          });
+          await expect(sendButton).toBeEnabled();
+          const [response] = await Promise.all([
+            page.waitForResponse(
+              (candidate) =>
+                candidate.url() === origin + invites &&
+                candidate.request().method() === "POST",
+            ),
+            sendButton.click(),
+          ]);
+          assert.equal(response.status(), 202, "owner invitation rejected");
+          const createdPayload = await response.json();
+          assert.equal(createdPayload.email, email);
+          assert.equal(createdPayload.role, "tenant_owner");
+          assert.equal(createdPayload.state, "PENDING");
+          assert.equal(createdPayload.version, 1);
+          const createKey = response.request().headers()["idempotency-key"];
+          assert.ok(createKey);
+          await expect(dialog).toHaveCount(0);
+
+          await page.reload();
+          const reloaded = await waitForTenantView(page, "team");
+          const row = reloaded
+            .locator(".team-members-table tbody tr")
+            .filter({ hasText: email });
+          await expect(row.getByText(email, { exact: true })).toBeVisible();
+          await expect(
+            row.getByText(copy["tenant.role.tenant_owner"], { exact: true }),
+          ).toBeVisible();
+          await expect(
+            row.getByText(copy["people.invited"], { exact: true }),
+          ).toBeVisible();
+
+          const readBackResponse = await context.request.get(
+            `${origin}/api/team`,
+          );
+          assert.equal(readBackResponse.status(), 200);
+          const { invitations } = await readBackResponse.json();
+          const readBack = invitations.find(
+            (candidate) => candidate.id === createdPayload.id,
+          );
+          assert.ok(readBack, "owner invitation missing from Team read-back");
+          assert.equal(readBack.email, email);
+          assert.equal(readBack.role, "tenant_owner");
+          assert.equal(readBack.state, "PENDING");
+          assert.equal(readBack.version, 1);
+
+          const { rows } = await admin.query(
+            "SELECT id, email, role, state, version::int FROM tenant_invitations WHERE tenant_id=$1 AND create_idempotency_key=$2",
+            [tenantId, createKey],
+          );
+          assert.deepEqual(rows, [
+            {
+              id: createdPayload.id,
+              email,
+              role: "tenant_owner",
+              state: "PENDING",
+              version: 1,
+            },
+          ]);
+          const audit = await admin.query(
+            "SELECT actor_id, new_value->>'role' AS role, new_value->>'state' AS state FROM audit_events WHERE tenant_id=$1 AND target_type='tenant_invitation' AND target_id=$2 AND action='team.invitation_created'",
+            [tenantId, createdPayload.id],
+          );
+          assert.deepEqual(audit.rows, [
+            {
+              actor_id: owner.userId,
+              role: "tenant_owner",
+              state: "PENDING",
+            },
+          ]);
+          const outbox = await admin.query(
+            "SELECT action, state FROM tenant_invitation_email_outbox WHERE tenant_id=$1 AND invitation_id=$2 ORDER BY action",
+            [tenantId, createdPayload.id],
+          );
+          assert.deepEqual(
+            outbox.rows.map((job) => [job.action, job.state]),
+            [["INVITE", "PENDING"]],
+          );
+        } finally {
+          await context.close();
+        }
+      },
+    );
+
+    await t.test(
+      `${locale}: two active owners concurrently suspending each other retain one active owner`,
+      async () => {
+        phase("concurrent-last-owner-case-start");
+        const raceTenantId = randomUUID();
+        const ownerSpecs = ["a", "b"].map((slot) => ({
+          slot,
+          profile: `concurrent-owner-${slot}-${locale}`,
+          email: `concurrent-owner-${slot}-${locale}@invitation.test`,
+          name: `Concurrent Owner ${slot.toUpperCase()}`,
+          userId: randomUUID(),
+        }));
+        const members = [];
+        await admin.query("BEGIN");
+        try {
+          await admin.query(
+            "INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
+            [
+              raceTenantId,
+              `Concurrent Owners ${locale.toUpperCase()}`,
+              `owner-race-${locale}-${raceTenantId.slice(0, 8)}`,
+            ],
+          );
+          await admin.query("SELECT set_config('app.tenant_id',$1,true)", [
+            raceTenantId,
+          ]);
+          for (const spec of ownerSpecs) {
+            await admin.query(
+              "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,$3,$4)",
+              [spec.userId, spec.profile, spec.email, spec.name],
+            );
+            const {
+              rows: [membership],
+            } = await admin.query(
+              "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner') RETURNING id,version::int",
+              [raceTenantId, spec.userId],
+            );
+            members.push({
+              ...spec,
+              memberId: membership.id,
+              version: membership.version,
+            });
+          }
+          await admin.query("COMMIT");
+        } catch (error) {
+          await admin.query("ROLLBACK");
+          throw error;
+        }
+
+        const contexts = [];
+        const barrier = new Client({ connectionString: costDatabase.adminUrl });
+        let barrierOpen = false;
+        let barrierConnected = false;
+        try {
+          const actors = [];
+          for (const [index, self] of members.entries()) {
+            const target = members[1 - index];
+            const context = await browser.newContext({
+              locale,
+              viewport: { width: 1440, height: 900 },
+            });
+            context.setDefaultTimeout(10_000);
+            contexts.push(context);
+            await context.addCookies([
+              { name: "wasalx_locale", value: locale, url: origin },
+            ]);
+            identity.profile = self.profile;
+            const page = await context.newPage();
+            await page.goto(
+              `${origin}/auth/login?tenant_id=${raceTenantId}&return_to=%2Fapp%3Fview%3Dteam`,
+            );
+            const { value: session } = await storedSession(
+              context,
+              redis,
+              origin,
+              "wasalx_session",
+              sessionKey,
+              phase,
+            );
+            assert.equal(session.tenantId, raceTenantId);
+            assert.equal(session.role, "tenant_owner");
+            assert.equal(session.userId, self.userId);
+            await expect(page.locator("html")).toHaveAttribute(
+              "dir",
+              locale === "ar" ? "rtl" : "ltr",
+            );
+            const workspace = await waitForTenantView(page, "team");
+            const targetRow = workspace
+              .locator(".team-members-table tbody tr")
+              .filter({ hasText: target.email });
+            await expect(
+              targetRow.getByText(target.email, { exact: true }),
+            ).toBeVisible();
+            await targetRow
+              .getByRole("button", {
+                name: copy["tenant.team.actions.manage"],
+                exact: true,
+              })
+              .click();
+            const dialog = page.getByRole("dialog");
+            await dialog.locator("#member-state").click();
+            const confirmButton = dialog.getByRole("button", {
+              name: copy["people.member.suspendConfirm"],
+              exact: true,
+            });
+            await expect(confirmButton).toBeVisible();
+            actors.push({
+              self,
+              target,
+              context,
+              page,
+              workspace,
+              targetRow,
+              dialog,
+              confirmButton,
+            });
+          }
+
+          const bothIntercepted = Promise.withResolvers();
+          let interceptedCount = 0;
+          for (const actor of actors) {
+            await actor.page.route("**/api/team/members/*", async (route) => {
+              if (route.request().method() !== "PATCH") {
+                return route.continue();
+              }
+              interceptedCount += 1;
+              if (interceptedCount === 2) bothIntercepted.resolve();
+              await bothIntercepted.promise;
+              await route.continue();
+            });
+          }
+
+          await barrier.connect();
+          barrierConnected = true;
+          const {
+            rows: [{ pid: barrierPid }],
+          } = await barrier.query("SELECT pg_backend_pid()::int AS pid");
+          await barrier.query("BEGIN");
+          barrierOpen = true;
+          // Hold FOR SHARE on the tenant row so both PATCH transactions pass auth and
+          // member row locks and meet inside preserve_last_active_tenant_owner().
+          await barrier.query("SELECT 1 FROM tenants WHERE id=$1 FOR SHARE", [
+            raceTenantId,
+          ]);
+
+          const pendingResponses = actors.map((actor) =>
+            actor.page.waitForResponse(
+              (candidate) =>
+                new URL(candidate.url()).pathname ===
+                  `/api/team/members/${actor.target.memberId}` &&
+                candidate.request().method() === "PATCH",
+            ),
+          );
+          await Promise.all(actors.map((actor) => actor.confirmButton.click()));
+          await bothIntercepted.promise;
+
+          let blockedCount = 0;
+          let settledEarly = false;
+          const early = Promise.race(pendingResponses).then(() => {
+            settledEarly = true;
+          });
+          await Promise.race([
+            pollFor(
+              async () => {
+                if (settledEarly) return true;
+                const {
+                  rows: [{ blocked }],
+                } = await admin.query(
+                  "SELECT count(*)::int AS blocked FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))",
+                  [barrierPid],
+                );
+                blockedCount = blocked;
+                return blocked === 2;
+              },
+              "Both concurrent owner suspensions did not reach the last-owner database lock",
+              10_000,
+              25,
+            ),
+            early,
+          ]);
+          await barrier.query("COMMIT");
+          barrierOpen = false;
+
+          const responses = await Promise.all(pendingResponses);
+          assert.equal(
+            blockedCount,
+            2,
+            "Both concurrent owner suspensions must contend on the last-owner database lock",
+          );
+          const outcomes = actors.map((actor, index) => ({
+            ...actor,
+            response: responses[index],
+          }));
+          assert.deepEqual(
+            outcomes.map((outcome) => outcome.response.status()).sort(),
+            [200, 409],
+          );
+          const winner = outcomes.find(
+            (outcome) => outcome.response.status() === 200,
+          );
+          const loser = outcomes.find(
+            (outcome) => outcome.response.status() === 409,
+          );
+          assert.ok(winner && loser);
+          assert.match(
+            (await loser.response.json()).error,
+            /at least one active owner/u,
+          );
+
+          await expect(winner.dialog).toHaveCount(0);
+          await expect(
+            winner.targetRow.getByText(copy["tenant.status.suspended"], {
+              exact: true,
+            }),
+          ).toBeVisible();
+          await expect(
+            loser.dialog
+              .getByRole("alert")
+              .getByText(localizedUiError(locale, { status: 409 }).message, {
+                exact: true,
+              }),
+          ).toBeVisible();
+
+          const winnerTeam = await winner.context.request.get(
+            `${origin}/api/team`,
+          );
+          assert.equal(winnerTeam.status(), 200);
+          const { members: readBackMembers } = await winnerTeam.json();
+          assert.deepEqual(
+            readBackMembers
+              .map(({ id, role, state, version }) => ({
+                id,
+                role,
+                state,
+                version,
+              }))
+              .sort((left, right) => left.state.localeCompare(right.state)),
+            [
+              {
+                id: winner.self.memberId,
+                role: "tenant_owner",
+                state: "ACTIVE",
+                version: 1,
+              },
+              {
+                id: loser.self.memberId,
+                role: "tenant_owner",
+                state: "SUSPENDED",
+                version: 2,
+              },
+            ],
+          );
+          const loserTeam = await loser.context.request.get(
+            `${origin}/api/team`,
+          );
+          assert.equal(loserTeam.status(), 403);
+
+          const savedMembers = await admin.query(
+            "SELECT id, role, state, version::int FROM tenant_memberships WHERE tenant_id=$1 ORDER BY state, id",
+            [raceTenantId],
+          );
+          assert.deepEqual(savedMembers.rows, [
+            {
+              id: winner.self.memberId,
+              role: "tenant_owner",
+              state: "ACTIVE",
+              version: 1,
+            },
+            {
+              id: loser.self.memberId,
+              role: "tenant_owner",
+              state: "SUSPENDED",
+              version: 2,
+            },
+          ]);
+          const audit = await admin.query(
+            "SELECT actor_id, target_id, new_value->>'role' AS role, new_value->>'state' AS state FROM audit_events WHERE tenant_id=$1 AND target_type='tenant_membership' AND action='team.membership_updated'",
+            [raceTenantId],
+          );
+          assert.deepEqual(audit.rows, [
+            {
+              actor_id: winner.self.userId,
+              target_id: loser.self.memberId,
+              role: "tenant_owner",
+              state: "SUSPENDED",
+            },
+          ]);
+        } finally {
+          if (barrierOpen)
+            await barrier.query("ROLLBACK").catch(() => undefined);
+          if (barrierConnected) await barrier.end().catch(() => undefined);
+          await Promise.allSettled(contexts.map((context) => context.close()));
+        }
+      },
+    );
+
     for (const width of [1440, 390]) {
       const label = locale + "-" + width;
       const contextFor = async () => {

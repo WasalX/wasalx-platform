@@ -486,6 +486,26 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
     await page.getByRole("link", { name: arabic ? "كيف يشتغل" : "How it works", exact: true }).click();
     expect(await page.locator("#product").evaluate(element => element.getBoundingClientRect().top - document.querySelector(".marketing-header")!.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
   }
+  const invitationCopy = arabic ? arabicInvitationMessages : englishInvitationMessages;
+  const capturedOutcomes: Partial<Record<string, {
+    capture: "invitation-result-expired-or-used" | "invitation-result-identity-mismatch";
+    title: keyof typeof englishInvitationMessages;
+    detail: keyof typeof englishInvitationMessages;
+    action: keyof typeof englishInvitationMessages;
+  }>> = {
+    expired_or_used: {
+      capture: "invitation-result-expired-or-used",
+      title: "invitation.result.expired.title",
+      detail: "invitation.result.expired.detail",
+      action: "invitation.result.expired.action",
+    },
+    identity_mismatch: {
+      capture: "invitation-result-identity-mismatch",
+      title: "invitation.result.mismatch.title",
+      detail: "invitation.result.mismatch.detail",
+      action: "invitation.result.mismatch.action",
+    },
+  };
   for (const state of ["expired_or_used", "identity_mismatch", "identity_unverified", "membership_conflict", "authentication_failed", "constructor", "__proto__"]) {
     const response = await page.goto(`/invitations/result?state=${state}`);
     expect(response?.status()).toBe(200);
@@ -493,6 +513,36 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
     const href = state === "expired_or_used" || state === "membership_conflict" ? "/auth/login?return_to=/app" : "/";
     await expect(page.locator("main .wx-button")).toHaveAttribute("href", href);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    const outcome = capturedOutcomes[state];
+    if (outcome) {
+      const shell = page.locator(".public-access-shell");
+      const panel = page.locator("main section");
+      const heading = panel.getByRole("heading", { level: 1, name: invitationCopy[outcome.title], exact: true });
+      const detail = panel.getByText(invitationCopy[outcome.detail], { exact: true });
+      const action = panel.getByRole("link", { name: invitationCopy[outcome.action], exact: true });
+      await expect(heading).toBeVisible();
+      await expect(detail).toBeVisible();
+      await expect(action).toHaveAttribute("href", href);
+      await expect(shell).toHaveCSS("color-scheme", "light");
+      const captureOutcome = (theme: "light" | "dark-preview") => captureViewport(
+        page,
+        panel,
+        [heading, detail],
+        {
+          fullyVisible: [action],
+          path: journeyCapturePath(outcome.capture, testInfo.project.name, theme, locale),
+          animations: "disabled",
+          caret: "hide",
+          scale: "css",
+        },
+      );
+      await captureOutcome("light");
+      // The public route ships in light mode. Preview its existing dark tokens in this test only.
+      await shell.evaluate(element => element.classList.replace("theme-light", "theme-dark"));
+      await expect(shell).toHaveCSS("color-scheme", "dark");
+      await captureOutcome("dark-preview");
+      await shell.evaluate(element => element.classList.replace("theme-dark", "theme-light"));
+    }
   }
   await page.goto("/invitations/accept#token=invalid");
   await expect(page).toHaveURL(/\/invitations\/accept$/u);

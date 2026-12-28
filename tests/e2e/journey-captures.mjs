@@ -104,6 +104,18 @@ const applicationCaptures = {
     file: publicSiteSpec,
     title: publicAccessTitle,
   },
+  "invitation-result-expired-or-used": {
+    ...standardCapture,
+    themes: ["light", "dark-preview"],
+    file: publicSiteSpec,
+    title: publicAccessTitle,
+  },
+  "invitation-result-identity-mismatch": {
+    ...standardCapture,
+    themes: ["light", "dark-preview"],
+    file: publicSiteSpec,
+    title: publicAccessTitle,
+  },
   "auth-error": authErrorCapture,
   "platform-auth-error": authErrorCapture,
   "workflow-automation-list": operations("workflow-automation"),
