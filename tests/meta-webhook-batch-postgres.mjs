@@ -53,6 +53,7 @@ export async function verifyMetaWebhookBatches(adminUrl, appUrl) {
       overlappingWebhooks: verifyOverlappingWebhooks,
       pause: verifyPause,
       tenantIsolation: verifyTwoTenants,
+      lookup: verifyLookup,
       privileges: verifyPrivileges,
     };
     const failures = [];
@@ -473,6 +474,31 @@ async function verifyTwoTenants({ admin, tenants, controller, database }) {
   assert.equal(
     (await stored(admin, left)).length + (await stored(admin, right)).length,
     24,
+  );
+}
+
+async function verifyLookup({ admin, tenants, controller, database }) {
+  const line = await connect(admin, tenants);
+  await send(controller, webhook(line, names("history", 200).map(message)));
+  await admin.query("ANALYZE event_inbox");
+  const { rows } = await database.withTenant(line.tenantId, async (client) => {
+    await client.query(
+      "SELECT count(*) FROM app.begin_webhook_admission_batch($1,'META',$2,$3,$4,$4,NULL)",
+      [
+        line.connectionId,
+        names("new", GROUP),
+        line.route.hmac_secret_reference,
+        line.phoneId,
+      ],
+    );
+    return client.query(
+      "SELECT (seq_tup_read+idx_tup_fetch)::int AS events FROM pg_stat_xact_all_tables WHERE relid='public.event_inbox'::regclass",
+    );
+  });
+  assert.deepEqual(
+    rows,
+    [{ events: 0 }],
+    "Looking up new events must not read the connection's stored events",
   );
 }
 

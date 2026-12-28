@@ -26,6 +26,7 @@ SET search_path=pg_catalog,public,app,pg_temp
 AS $$
 DECLARE
   tenant_value uuid := app.current_tenant_id();
+  event_digests text[];
   event_lock bigint;
   new_event text;
 BEGIN
@@ -33,35 +34,41 @@ BEGIN
     tenant_active := false; RETURN NEXT; RETURN;
   END IF;
 
+  SELECT array_agg(app.webhook_event_id_sha256(tenant_value,connection_value,provider_value,event.value) ORDER BY event.position)
+    INTO event_digests FROM unnest(event_values) WITH ORDINALITY AS event(value,position);
   FOR event_lock IN
-    SELECT DISTINCT hashtextextended('webhook-admission:'||
-             app.webhook_event_id_sha256(tenant_value,connection_value,provider_value,event.value),0) AS lock_key
-      FROM unnest(event_values) AS event(value)
-     ORDER BY lock_key
+    SELECT DISTINCT hashtextextended('webhook-admission:'||event.digest,0) AS lock_key
+      FROM unnest(event_digests) AS event(digest) ORDER BY lock_key
   LOOP
     PERFORM pg_advisory_xact_lock(event_lock);
   END LOOP;
 
   -- A new snapshot: this sees events committed while the locks were awaited.
+  -- Comparing a computed digest, and LIMIT 1, make this one index lookup per
+  -- event. Otherwise row-level security or the planner reads every stored event
+  -- of the connection.
   RETURN QUERY
     SELECT event.position::integer,true,inbox.id,inbox.event_type,inbox.payload_sha256,
            NULL::text,NULL::text,NULL::text,NULL::boolean,NULL::integer,NULL::text,
            NULL::integer,NULL::uuid,NULL::text,NULL::text,NULL::text
-      FROM unnest(event_values) WITH ORDINALITY AS event(value,position)
-      JOIN public.event_inbox inbox
-        ON inbox.tenant_id=tenant_value AND inbox.connection_id=connection_value AND inbox.provider=provider_value
-       AND inbox.provider_event_id_sha256=
-             app.webhook_event_id_sha256(tenant_value,connection_value,provider_value,event.value);
+      FROM unnest(event_digests) WITH ORDINALITY AS event(digest,position)
+     CROSS JOIN LATERAL (
+       SELECT stored.id,stored.event_type,stored.payload_sha256 FROM public.event_inbox stored
+        WHERE stored.tenant_id=tenant_value AND stored.connection_id=connection_value
+          AND stored.provider=provider_value AND stored.provider_event_id_sha256=event.digest
+        LIMIT 1
+     ) inbox;
 
   -- Events that are all stored already are answered without the connection lock.
-  SELECT event.value INTO new_event
-    FROM unnest(event_values) WITH ORDINALITY AS event(value,position)
-   WHERE NOT EXISTS (
-     SELECT 1 FROM public.event_inbox inbox
-      WHERE inbox.tenant_id=tenant_value AND inbox.connection_id=connection_value AND inbox.provider=provider_value
-        AND inbox.provider_event_id_sha256=
-              app.webhook_event_id_sha256(tenant_value,connection_value,provider_value,event.value)
-   )
+  SELECT event_values[event.position] INTO new_event
+    FROM unnest(event_digests) WITH ORDINALITY AS event(digest,position)
+    LEFT JOIN LATERAL (
+      SELECT stored.id FROM public.event_inbox stored
+       WHERE stored.tenant_id=tenant_value AND stored.connection_id=connection_value
+         AND stored.provider=provider_value AND stored.provider_event_id_sha256=event.digest
+       LIMIT 1
+    ) inbox ON true
+   WHERE inbox.id IS NULL
    ORDER BY event.position LIMIT 1;
   IF NOT FOUND THEN RETURN; END IF;
 
