@@ -91,7 +91,13 @@ function createMockZammadUsers() {
         const login = url.searchParams.get("query").slice("login:".length);
         let user = byLogin.get(login);
         if (!user) {
-          user = { id: nextId++, login, firstname: "Customer", lastname: "", mobile: "+447700900002" };
+          user = {
+            id: nextId++,
+            login,
+            firstname: "Customer",
+            lastname: "",
+            mobile: "+447700900002",
+          };
           byLogin.set(login, user);
           byId.set(user.id, user);
         }
@@ -180,7 +186,10 @@ function createBaseRepository(overrides = {}) {
 }
 
 test("burst drain loop drains 60 events across 6 chats in 1 drainTenant with strict per-chat FIFO, bounded chat concurrency, and media semaphore", async (t) => {
-  const chats = Array.from({ length: 6 }, (_, index) => `44770090000${index + 1}@g.us`);
+  const chats = Array.from(
+    { length: 6 },
+    (_, index) => `44770090000${index + 1}@g.us`,
+  );
   // Interleave 10 events per chat (60 total) so every 25-event batch spans all 6 chats.
   const queue = [];
   for (let seq = 0; seq < 10; seq += 1) {
@@ -218,7 +227,10 @@ test("burst drain loop drains 60 events across 6 chats in 1 drainTenant with str
     const url = new URL(input);
     const userResponse = users.handle(url, init);
     if (userResponse) return userResponse;
-    if (url.pathname === "/api/v1/tickets/search" || url.pathname.startsWith("/api/v1/ticket_articles/by_ticket/")) {
+    if (
+      url.pathname === "/api/v1/tickets/search" ||
+      url.pathname.startsWith("/api/v1/ticket_articles/by_ticket/")
+    ) {
       return Response.json([]);
     }
     if (url.pathname === "/api/v1/tickets" && init?.method === "POST") {
@@ -316,17 +328,29 @@ test("burst drain loop drains 60 events across 6 chats in 1 drainTenant with str
     await nextTick();
     while (correlateGates.length > 0) correlateGates.shift().resolve();
     safetyIterations += 1;
-    assert(safetyIterations < 4_000, "Deferred gate pump exceeded safety bound");
+    assert(
+      safetyIterations < 4_000,
+      "Deferred gate pump exceeded safety bound",
+    );
   }
 
   const result = await drainPromise;
   assert.deepEqual(result, { events: 60, acknowledgements: 60 });
   assert.deepEqual(claimSizes, [25, 25, 10]);
   assert.equal(maxInFlightPerChat, 1, "Same-chat events must never overlap");
-  assert(peakActiveChats > 1 && peakActiveChats <= 4, `Expected 1 < peakActiveChats <= 4, got ${peakActiveChats}`);
-  assert(peakActiveMedia === 2, `Expected peakActiveMedia === 2 (clamped by semaphore), got ${peakActiveMedia}`);
+  assert(
+    peakActiveChats > 1 && peakActiveChats <= 4,
+    `Expected 1 < peakActiveChats <= 4, got ${peakActiveChats}`,
+  );
+  assert(
+    peakActiveMedia === 2,
+    `Expected peakActiveMedia === 2 (clamped by semaphore), got ${peakActiveMedia}`,
+  );
   for (let chatIndex = 0; chatIndex < chats.length; chatIndex += 1) {
-    const expected = Array.from({ length: 10 }, (_, seq) => `c${chatIndex}-m${seq}`);
+    const expected = Array.from(
+      { length: 10 },
+      (_, seq) => `c${chatIndex}-m${seq}`,
+    );
     assert.deepEqual(orderByChat.get(chats[chatIndex]), expected);
   }
 });
@@ -407,7 +431,13 @@ test("bounded multi-reference Zammad correlation preserves exact order while cap
         inFlight -= 1;
       }
     },
-    enqueueAcknowledgement: async (_event, _context, _message, text, ticketIds) => {
+    enqueueAcknowledgement: async (
+      _event,
+      _context,
+      _message,
+      text,
+      ticketIds,
+    ) => {
       ackText = text;
       ackTicketIds = ticketIds;
       return "delivery-1";
@@ -465,7 +495,8 @@ test("calendar full-catalog cache does not negative-cache transient failures for
 
   const stderrWrite = process.stderr.write.bind(process.stderr);
   t.mock.method(process.stderr, "write", (text, ...args) => {
-    if (String(text).includes('"event":"inbound.business_hours_unavailable"')) return true;
+    if (String(text).includes('"event":"inbound.business_hours_unavailable"'))
+      return true;
     return stderrWrite(text, ...args);
   });
 
@@ -480,7 +511,10 @@ test("calendar full-catalog cache does not negative-cache transient failures for
     }
     const userResponse = users.handle(url, init);
     if (userResponse) return userResponse;
-    if (url.pathname === "/api/v1/tickets/search" || url.pathname.startsWith("/api/v1/ticket_articles/by_ticket/")) {
+    if (
+      url.pathname === "/api/v1/tickets/search" ||
+      url.pathname.startsWith("/api/v1/ticket_articles/by_ticket/")
+    ) {
       return Response.json([]);
     }
     if (url.pathname === "/api/v1/tickets" && init?.method === "POST") {
@@ -495,7 +529,8 @@ test("calendar full-catalog cache does not negative-cache transient failures for
   const repository = createBaseRepository({
     claim: async () => [nextEvent],
     context: async () => nextContext,
-    correlate: async (_event, _context, _message, _reference, actions) => actions.create(`corr-${nextEvent.id}`),
+    correlate: async (_event, _context, _message, _reference, actions) =>
+      actions.create(`corr-${nextEvent.id}`),
   });
 
   const processor = new InboundProcessor(
@@ -512,7 +547,12 @@ test("calendar full-catalog cache does not negative-cache transient failures for
     },
   );
 
-  const send = async (tenantId, id, calendarId, secretRef = `secret://zammad-${tenantId}`) => {
+  const send = async (
+    tenantId,
+    id,
+    calendarId,
+    secretRef = `secret://zammad-${tenantId}`,
+  ) => {
     nextEvent = wahaGroupEvent({
       id,
       tenantId,
@@ -575,7 +615,10 @@ test("tenant-scoped customer cache deduplicates 10 repeat messages, isolates ten
     const url = new URL(input);
     const userResponse = users.handle(url, init);
     if (userResponse) return userResponse;
-    if (url.pathname === "/api/v1/tickets/search" || url.pathname.startsWith("/api/v1/ticket_articles/by_ticket/")) {
+    if (
+      url.pathname === "/api/v1/tickets/search" ||
+      url.pathname.startsWith("/api/v1/ticket_articles/by_ticket/")
+    ) {
       return Response.json([]);
     }
     if (url.pathname === "/api/v1/tickets" && init?.method === "POST") {
@@ -595,10 +638,20 @@ test("tenant-scoped customer cache deduplicates 10 repeat messages, isolates ten
       return Response.json({ id: 902 });
     }
     if (url.pathname === "/api/v1/tickets/901" && init?.method === "PUT") {
-      return Response.json({ id: 901, number: "901", state: "open", title: "Direct" });
+      return Response.json({
+        id: 901,
+        number: "901",
+        state: "open",
+        title: "Direct",
+      });
     }
     if (url.pathname === "/api/v1/tickets/901") {
-      return Response.json({ id: 901, number: "901", state: "open", title: "Direct" });
+      return Response.json({
+        id: 901,
+        number: "901",
+        state: "open",
+        title: "Direct",
+      });
     }
     assert.fail(`Unexpected fetch: ${url.pathname}`);
   });
@@ -609,25 +662,34 @@ test("tenant-scoped customer cache deduplicates 10 repeat messages, isolates ten
 
   const repository = createBaseRepository({
     claim: async () => [nextEvent],
-    context: async () => baseGroupContext({ zammadSecretReference: nextSecretRef }),
-    directContext: async () => (nextMode === "direct"
-      ? {
-          assignmentId: "a1",
-          zammadGroup: "2",
-          connectionName: "Main",
-          zammadBaseUrl: "https://zammad.example",
-          zammadSecretReference: nextSecretRef,
-          connectionSecretReference: "secret://waha",
-          providerSessionId: "s1",
-          mediaEnabled: false,
-          retentionDays: 30,
-        }
-      : null),
-    processDirectMessage: async (_event, _context, _direct, _customer, actions) => {
+    context: async () =>
+      baseGroupContext({ zammadSecretReference: nextSecretRef }),
+    directContext: async () =>
+      nextMode === "direct"
+        ? {
+            assignmentId: "a1",
+            zammadGroup: "2",
+            connectionName: "Main",
+            zammadBaseUrl: "https://zammad.example",
+            zammadSecretReference: nextSecretRef,
+            connectionSecretReference: "secret://waha",
+            providerSessionId: "s1",
+            mediaEnabled: false,
+            retentionDays: 30,
+          }
+        : null,
+    processDirectMessage: async (
+      _event,
+      _context,
+      _direct,
+      _customer,
+      actions,
+    ) => {
       await actions.append("901");
       return { duplicate: false, queued: false };
     },
-    correlate: async (_event, _context, _message, _reference, actions) => actions.create(`corr-${nextEvent.id}`),
+    correlate: async (_event, _context, _message, _reference, actions) =>
+      actions.create(`corr-${nextEvent.id}`),
     fail: async (event, _lease, retryable, error) => {
       failures.push({ id: event.id, retryable, error });
     },
@@ -708,17 +770,29 @@ test("tenant-scoped customer cache deduplicates 10 repeat messages, isolates ten
 
   // 5) Direct message path: cache warm, then 404 on addArticle invalidates entry immediately.
   nextMode = "direct";
-  nextEvent = wahaDirectEvent({ id: "direct-warm", tenantId: "tenant-a", chatId: "447700900002@c.us" });
+  nextEvent = wahaDirectEvent({
+    id: "direct-warm",
+    tenantId: "tenant-a",
+    chatId: "447700900002@c.us",
+  });
   await processor.drainTenant("tenant-a");
   const lookupsAfterDirectWarm = users.searchCount;
 
   nextArticleStatus = 404;
-  nextEvent = wahaDirectEvent({ id: "direct-404", tenantId: "tenant-a", chatId: "447700900002@c.us" });
+  nextEvent = wahaDirectEvent({
+    id: "direct-404",
+    tenantId: "tenant-a",
+    chatId: "447700900002@c.us",
+  });
   await processor.drainTenant("tenant-a");
   assert.equal(failures.length, 2);
   assert.equal(users.searchCount, lookupsAfterDirectWarm);
 
-  nextEvent = wahaDirectEvent({ id: "direct-after-404", tenantId: "tenant-a", chatId: "447700900002@c.us" });
+  nextEvent = wahaDirectEvent({
+    id: "direct-after-404",
+    tenantId: "tenant-a",
+    chatId: "447700900002@c.us",
+  });
   await processor.drainTenant("tenant-a");
   assert.equal(users.searchCount, lookupsAfterDirectWarm + 1);
 
@@ -726,7 +800,12 @@ test("tenant-scoped customer cache deduplicates 10 repeat messages, isolates ten
   nextMode = "group";
   virtualNow += 60_000; // expire old entries
   const sendSender = async (id, participant) => {
-    nextEvent = wahaGroupEvent({ id, tenantId: "tenant-lru", chatId: "447700900001@g.us", participant });
+    nextEvent = wahaGroupEvent({
+      id,
+      tenantId: "tenant-lru",
+      chatId: "447700900001@g.us",
+      participant,
+    });
     await processor.drainTenant("tenant-lru");
   };
   const baseLookups = users.searchCount;
@@ -744,37 +823,52 @@ test("tenant-scoped customer cache deduplicates 10 repeat messages, isolates ten
 test("stateless normalizer singletons are reused without re-parsing allowlist env per message", async (t) => {
   const previous = process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
   t.after(() => {
-    if (previous === undefined) delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+    if (previous === undefined)
+      delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
     else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previous;
   });
 
   const completed = [];
-  const makeProcessor = (event) => new InboundProcessor(
-    createBaseRepository({
-      claim: async () => [event],
-      context: async () => null,
-      complete: async (e, _lease, status) => completed.push([e.id, status]),
-    }),
-    { resolve: async () => ({ token: "synthetic" }) },
-  );
+  const makeProcessor = (event) =>
+    new InboundProcessor(
+      createBaseRepository({
+        claim: async () => [event],
+        context: async () => null,
+        complete: async (e, _lease, status) => completed.push([e.id, status]),
+      }),
+      { resolve: async () => ({ token: "synthetic" }) },
+    );
 
   // First event initializes the singleton normalizer cleanly.
   delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
-  await makeProcessor(wahaGroupEvent({ id: "norm-1", chatId: "447700900001@g.us" })).drainTenant("tenant-a");
+  await makeProcessor(
+    wahaGroupEvent({ id: "norm-1", chatId: "447700900001@g.us" }),
+  ).drainTenant("tenant-a");
 
   // If normalization instantiated new adapters per event, this invalid allowlist would throw.
   process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = "{invalid-json";
-  await makeProcessor(wahaGroupEvent({ id: "norm-2", chatId: "447700900002@g.us" })).drainTenant("tenant-b");
+  await makeProcessor(
+    wahaGroupEvent({ id: "norm-2", chatId: "447700900002@g.us" }),
+  ).drainTenant("tenant-b");
 
-  assert.deepEqual(completed, [["norm-1", "UNMATCHED"], ["norm-2", "UNMATCHED"]]);
+  assert.deepEqual(completed, [
+    ["norm-1", "UNMATCHED"],
+    ["norm-2", "UNMATCHED"],
+  ]);
 });
 
 test("inboundConversationKey groups same-chat WAHA/Meta events and safely handles control events", () => {
-  const wahaDirectC = inboundConversationKey(wahaDirectEvent({ id: "1", chatId: "12025550101@c.us" }));
-  const wahaDirectNet = inboundConversationKey(wahaDirectEvent({ id: "2", chatId: "12025550101@s.whatsapp.net" }));
+  const wahaDirectC = inboundConversationKey(
+    wahaDirectEvent({ id: "1", chatId: "12025550101@c.us" }),
+  );
+  const wahaDirectNet = inboundConversationKey(
+    wahaDirectEvent({ id: "2", chatId: "12025550101@s.whatsapp.net" }),
+  );
   assert.equal(wahaDirectC, wahaDirectNet);
 
-  const wahaGroup = inboundConversationKey(wahaGroupEvent({ id: "3", chatId: "447700900001@g.us" }));
+  const wahaGroup = inboundConversationKey(
+    wahaGroupEvent({ id: "3", chatId: "447700900001@g.us" }),
+  );
   const wahaEdit = inboundConversationKey({
     id: "4",
     tenantId: "tenant-a",
@@ -785,13 +879,20 @@ test("inboundConversationKey groups same-chat WAHA/Meta events and safely handle
     attempts: 1,
     payload: {
       event: "message.edited",
-      payload: { id: "false_447700900001@g.us_ABC123_447700900002@c.us", editedMessageId: "ABC123" },
+      payload: {
+        id: "false_447700900001@g.us_ABC123_447700900002@c.us",
+        editedMessageId: "ABC123",
+      },
     },
   });
   assert.equal(wahaGroup, wahaEdit);
 
   const otherConnGroup = inboundConversationKey(
-    wahaGroupEvent({ id: "5", connectionId: "conn-2", chatId: "447700900001@g.us" }),
+    wahaGroupEvent({
+      id: "5",
+      connectionId: "conn-2",
+      chatId: "447700900001@g.us",
+    }),
   );
   assert.notEqual(wahaGroup, otherConnGroup);
 
@@ -803,11 +904,27 @@ test("inboundConversationKey groups same-chat WAHA/Meta events and safely handle
     providerEventId: "wamid.1",
     eventType: "messages",
     attempts: 1,
-    payload: { entry: [{ changes: [{ value: { messages: [{ id: "wamid.1", group_id: "grp-1", from: "12025550101" }] } }] }] },
+    payload: {
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messages: [
+                  { id: "wamid.1", group_id: "grp-1", from: "12025550101" },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    },
   });
   assert.equal(metaGroup, JSON.stringify(["conn-meta", "chat", "grp-1"]));
 
   // Minimal control events without payload/connectionId must not throw.
-  const controlKey = inboundConversationKey({ eventType: "meta.coexistence.echo" });
+  const controlKey = inboundConversationKey({
+    eventType: "meta.coexistence.echo",
+  });
   assert.equal(controlKey, JSON.stringify(["", "control"]));
 });
