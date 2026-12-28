@@ -2,7 +2,9 @@ import { openSettingsSection } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerRuleFormJourneys } from "./rule-forms.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
+import { registerGroupFormJourneys } from "./group-forms.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
@@ -21,6 +23,7 @@ import {
 import { expect, test } from "@playwright/test";
 
 installApplicationHooks();
+registerRuleFormJourneys("en", role, open, expectPathFailure);
 
 if (role === "tenant_owner") {
   test("rule modal labels every visible field", async ({ page }, testInfo) => {
@@ -187,16 +190,25 @@ if (role === "tenant_admin") test(
     const tryIt = editor.getByRole("button", { name: "Try it", exact: true });
     const digits = editor.getByLabel("Digits", { exact: true });
     const sample = editor.getByRole("textbox", { name: "Try a message" });
+    // Publishing an untried rule asks for a try and sends nothing.
+    const expectUntried = async () => {
+      await publish.click();
+      await expect(sample).toBeFocused();
+      await expect(sample).toHaveAccessibleDescription(
+        "Try the current rule on a message before you publish.",
+      );
+      expect(drafts).toEqual([]);
+    };
     await digits.fill("5");
-    await expect(publish).toBeDisabled();
+    await expectUntried();
     await tryIt.click();
     await expect(editor.getByRole("alert")).toContainText("Nothing was found");
-    await expect(publish).toBeDisabled();
+    await expectUntried();
     await sample.fill("Please check ABC12345");
     await tryIt.click();
     await expect(publish).toBeEnabled();
     await digits.fill("6");
-    await expect(publish).toBeDisabled();
+    await expectUntried();
     await digits.fill("5");
     await tryIt.click();
     await editor.getByRole("button", { name: "Case rules" }).click();
@@ -335,7 +347,9 @@ if (role === "tenant_admin") test(
     await expect(history).toContainText(
       "Days to keep messages must be between 1 and 3,650.",
     );
-    await expect(save).toBeDisabled();
+    await save.click();
+    await expect(retention).toBeFocused();
+    await expect(history.getByText("History saved.")).toHaveCount(0);
     await retention.fill(originalRetention === "120" ? "121" : "120");
     await save.click();
     await expect(history.getByRole("status")).toContainText("History saved.");
@@ -490,3 +504,4 @@ registerInboxUrlStateJourneys("en", role, open);
 registerSearchPageJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, expectPathFailure);
 registerDetailNotFoundJourneys("en", role, open, expectPathFailure);
+registerGroupFormJourneys("en", role, open, expectPathFailure);

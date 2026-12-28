@@ -9,8 +9,10 @@ import {
 } from "./arabic-spec.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerRuleFormJourneys } from "./rule-forms.fixture";
 import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
+import { registerGroupFormJourneys } from "./group-forms.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
 import { registerInboxDayJourney } from "./inbox-day.fixture";
@@ -25,6 +27,7 @@ import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { captureViewport } from "./viewport-capture";
 
 installArabicHooks();
+registerRuleFormJourneys("ar", role, open, expectBackendError);
 
 if (role === "tenant_owner") {
   test("Arabic rule modal labels every visible field in RTL", async ({
@@ -119,3 +122,4 @@ registerUrlStateJourneys("ar", role, open);
 registerInboxUrlStateJourneys("ar", role, open);
 registerSearchPageJourneys("ar", role, open);
 registerDetailNotFoundJourneys("ar", role, open, expectBackendError);
+registerGroupFormJourneys("ar", role, open, expectBackendError);
