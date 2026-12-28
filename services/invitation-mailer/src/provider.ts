@@ -317,7 +317,8 @@ const createSmtpMailer: SmtpMailerFactory = (options) =>
     : nodemailer.createTransport(options);
 type SmtpCredentials = { username: string; password: string };
 type SmtpTransport = {
-  fingerprint: string;
+  /** What the connections were opened with. A change to any of it needs a new transport. */
+  openedWith: SmtpCredentials & { ca: string | undefined };
   mailer: SmtpMailer;
   inFlight: number;
   retired: boolean;
@@ -466,14 +467,16 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
         "The SMTP provider is shutting down.",
       );
     }
-    const fingerprint = createHash("sha256")
-      .update(`${username}\0${password}\0${ca ?? ""}`)
-      .digest("hex");
     let transport = this.transport;
-    if (transport?.fingerprint !== fingerprint) {
+    if (
+      !transport ||
+      transport.openedWith.username !== username ||
+      transport.openedWith.password !== password ||
+      transport.openedWith.ca !== ca
+    ) {
       const options = smtpOptions(this.endpoint, username, password, ca);
       transport = {
-        fingerprint,
+        openedWith: { username, password, ca },
         mailer: this.mailerFactory(
           this.pool ? { ...options, ...smtpPoolOptions(this.pool) } : options,
         ),
