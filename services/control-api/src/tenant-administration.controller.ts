@@ -345,16 +345,30 @@ export class TenantAdministrationController {
         }
         return invitationResponse(replay, true);
       }
-      await requirePrivilegedAuthentication(client, request.principal, "inviting a team member");
-
-      const expired = (await client.query<{ id: string; version: string | number }>(
-        `UPDATE tenant_invitations SET state='EXPIRED',version=version+1,updated_at=now()
+      const expiredIds = (await client.query<{ id: string }>(
+        `SELECT id FROM tenant_invitations
           WHERE tenant_id=$1 AND email=$2 AND state='PENDING' AND expires_at<=now()
-          RETURNING id,version`,
+          ORDER BY id FOR UPDATE`,
         [request.principal.tenantId, input.email],
-      )).rows;
+      )).rows.map((row) => row.id);
+      await lockTenantMembershipWrites(client, request.principal.tenantId);
+      const livePrincipal = await activeActorPrincipal(client, request.principal);
+      assertCanAssignRole(livePrincipal.role, input.role);
+      if (teams.length && !can(livePrincipal.role, "team:write")) {
+        throw new ForbiddenException("Your role cannot manage support teams");
+      }
+      await requirePrivilegedAuthentication(client, livePrincipal, "inviting a team member");
+
+      const expired = expiredIds.length
+        ? (await client.query<{ id: string; version: string | number }>(
+            `UPDATE tenant_invitations SET state='EXPIRED',version=version+1,updated_at=now()
+              WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND state='PENDING' AND expires_at<=now()
+              RETURNING id,version`,
+            [request.principal.tenantId, expiredIds],
+          )).rows
+        : [];
       for (const item of expired) {
-        await appendAudit(client, request.principal, {
+        await appendAudit(client, livePrincipal, {
           action: "team.invitation_expired",
           targetType: "tenant_invitation",
           targetId: item.id,
@@ -385,7 +399,7 @@ export class TenantAdministrationController {
          RETURNING id,email,display_name,role,state,expires_at,version,created_at,updated_at`,
         [
           request.principal.tenantId,input.email,input.displayName,input.role,
-          envelope.tokenHash,input.expiresInDays,request.principal.userId,idempotencyKey,requestHash,JSON.stringify(teams),
+          envelope.tokenHash,input.expiresInDays,livePrincipal.userId,idempotencyKey,requestHash,JSON.stringify(teams),
         ],
       )).rows[0]!;
       const delivery = (await client.query<{ state: string }>(
@@ -399,7 +413,7 @@ export class TenantAdministrationController {
           envelope.keyVersion,idempotencyKey,requestHash,
         ],
       )).rows[0]!;
-      await appendAudit(client, request.principal, {
+      await appendAudit(client, livePrincipal, {
         action: "team.invitation_created",
         targetType: "tenant_invitation",
         targetId: invitation.id,
@@ -451,14 +465,19 @@ export class TenantAdministrationController {
         }
         return invitationResponse(replay, true);
       }
-      await requirePrivilegedAuthentication(client, request.principal, "resending an invitation");
       const previous = (await client.query<InvitationRow>(
         `SELECT id,email,display_name,role,state,expires_at,version,created_at,updated_at
            FROM tenant_invitations WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
         [request.principal.tenantId, id],
       )).rows[0];
+      await lockTenantMembershipWrites(client, request.principal.tenantId);
+      const livePrincipal = await activeActorPrincipal(client, request.principal);
+      if (livePrincipal.role !== "tenant_owner" && livePrincipal.role !== "tenant_admin") {
+        throw new ForbiddenException("Your role cannot manage invitations");
+      }
       if (!previous) throw new NotFoundException("Invitation not found");
-      assertCanManageInvitation(request.principal.role, previous.role);
+      assertCanManageInvitation(livePrincipal.role, previous.role);
+      await requirePrivilegedAuthentication(client, livePrincipal, "resending an invitation");
       if (previous.state === "ACCEPTED" || previous.state === "REVOKED") {
         throw new ConflictException(`A ${previous.state.toLowerCase()} invitation cannot be resent`);
       }
@@ -507,7 +526,7 @@ export class TenantAdministrationController {
           envelope.keyVersion,idempotencyKey,requestHash,
         ],
       )).rows[0]!;
-      await appendAudit(client, request.principal, {
+      await appendAudit(client, livePrincipal, {
         action: "team.invitation_resent",
         targetType: "tenant_invitation",
         targetId: id,
@@ -534,8 +553,13 @@ export class TenantAdministrationController {
            FROM tenant_invitations WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
         [request.principal.tenantId, id],
       )).rows[0];
+      await lockTenantMembershipWrites(client, request.principal.tenantId);
+      const livePrincipal = await activeActorPrincipal(client, request.principal);
+      if (livePrincipal.role !== "tenant_owner" && livePrincipal.role !== "tenant_admin") {
+        throw new ForbiddenException("Your role cannot manage invitations");
+      }
       if (!previous) throw new NotFoundException("Invitation not found");
-      assertCanManageInvitation(request.principal.role, previous.role);
+      assertCanManageInvitation(livePrincipal.role, previous.role);
       if (Number(previous.version) !== expectedVersion) {
         throw new ConflictException("The invitation changed; reload before revoking it");
       }
@@ -550,7 +574,7 @@ export class TenantAdministrationController {
             SET state='REVOKED',revoked_by=$3,revoked_at=now(),version=version+1,updated_at=now()
           WHERE tenant_id=$1 AND id=$2
           RETURNING id,email,display_name,role,state,expires_at,version,created_at,updated_at`,
-        [request.principal.tenantId, id, request.principal.userId],
+        [request.principal.tenantId, id, livePrincipal.userId],
       )).rows[0]!;
       await client.query(
         `UPDATE tenant_invitation_email_outbox
@@ -559,7 +583,7 @@ export class TenantAdministrationController {
             AND state IN ('PENDING','FAILED_RETRYABLE')`,
         [request.principal.tenantId, id],
       );
-      await appendAudit(client, request.principal, {
+      await appendAudit(client, livePrincipal, {
         action: "team.invitation_revoked",
         targetType: "tenant_invitation",
         targetId: id,
@@ -594,36 +618,39 @@ export class TenantAdministrationController {
     }
     try {
       const result = await this.database.withTenant(request.principal.tenantId, async (client) => {
-      const previous = await memberForUpdate(client, request.principal.tenantId, id);
-      if (!previous) throw new NotFoundException("Team member not found");
-      const numberOnlySelfUpdate = previous.user_id === request.principal.userId
-        && role === previous.role && state === previous.state && body.whatsappNumbers !== undefined;
-      assertCanManageMember(request.principal, previous, role, numberOnlySelfUpdate);
-      if (role !== previous.role || state !== previous.state) {
-        await requirePrivilegedAuthentication(client, request.principal, "changing workspace access");
-      }
-      if (Number(previous.version) !== expectedVersion) {
-        throw new ConflictException("The membership changed; reload before saving");
-      }
-      const updated = (await client.query<MemberRow>(
-        `UPDATE tenant_memberships
-            SET role=$3,state=$4,version=version+1,updated_by=$5,updated_at=now(),
-                whatsapp_numbers=CASE WHEN $6::boolean THEN $7::text[] ELSE whatsapp_numbers END
-          WHERE tenant_id=$1 AND id=$2
-          RETURNING id,user_id,role,state,version,whatsapp_numbers,created_at,updated_at,
-            (SELECT email FROM users WHERE id=user_id) AS email,
-            (SELECT display_name FROM users WHERE id=user_id) AS display_name`,
-        [request.principal.tenantId, id, role, state, request.principal.userId, body.whatsappNumbers !== undefined, whatsappNumbers ?? []],
-      )).rows[0]!;
-      await appendAudit(client, request.principal, {
-        action: "team.membership_updated",
-        targetType: "tenant_membership",
-        targetId: id,
-        requestId: String(request.id),
-        previousValue: { user_id: previous.user_id, role: previous.role, state: previous.state, version: Number(previous.version), whatsapp_numbers_registered: (previous.whatsapp_numbers ?? []).length },
-        newValue: { user_id: updated.user_id, role: updated.role, state: updated.state, version: Number(updated.version), whatsapp_numbers_registered: updated.whatsapp_numbers.length, whatsapp_numbers_changed: JSON.stringify(previous.whatsapp_numbers ?? []) !== JSON.stringify(updated.whatsapp_numbers) },
-      });
-      return { ...updated, version: Number(updated.version), is_current_user: updated.user_id === request.principal.userId };
+        await lockTenantMembershipWrites(client, request.principal.tenantId);
+        const livePrincipal = await activeActorPrincipal(client, request.principal);
+        const previous = await memberForUpdate(client, request.principal.tenantId, id);
+        if (!previous) throw new NotFoundException("Team member not found");
+        const changesAccess = role !== previous.role || state !== previous.state;
+        const numberOnlySelfUpdate = previous.user_id === livePrincipal.userId
+          && !changesAccess && body.whatsappNumbers !== undefined;
+        assertCanManageMember(livePrincipal, previous, role, numberOnlySelfUpdate);
+        if (changesAccess) {
+          await requirePrivilegedAuthentication(client, livePrincipal, "changing workspace access");
+        }
+        if (Number(previous.version) !== expectedVersion) {
+          throw new ConflictException("The membership changed; reload before saving");
+        }
+        const updated = (await client.query<MemberRow>(
+          `UPDATE tenant_memberships
+              SET role=$3,state=$4,version=version+1,updated_by=$5,updated_at=now(),
+                  whatsapp_numbers=CASE WHEN $6::boolean THEN $7::text[] ELSE whatsapp_numbers END
+            WHERE tenant_id=$1 AND id=$2
+            RETURNING id,user_id,role,state,version,whatsapp_numbers,created_at,updated_at,
+              (SELECT email FROM users WHERE id=user_id) AS email,
+              (SELECT display_name FROM users WHERE id=user_id) AS display_name`,
+          [request.principal.tenantId, id, role, state, livePrincipal.userId, body.whatsappNumbers !== undefined, whatsappNumbers ?? []],
+        )).rows[0]!;
+        await appendAudit(client, livePrincipal, {
+          action: "team.membership_updated",
+          targetType: "tenant_membership",
+          targetId: id,
+          requestId: String(request.id),
+          previousValue: { user_id: previous.user_id, role: previous.role, state: previous.state, version: Number(previous.version), whatsapp_numbers_registered: (previous.whatsapp_numbers ?? []).length },
+          newValue: { user_id: updated.user_id, role: updated.role, state: updated.state, version: Number(updated.version), whatsapp_numbers_registered: updated.whatsapp_numbers.length, whatsapp_numbers_changed: JSON.stringify(previous.whatsapp_numbers ?? []) !== JSON.stringify(updated.whatsapp_numbers) },
+        });
+        return { ...updated, version: Number(updated.version), is_current_user: updated.user_id === livePrincipal.userId };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
       return result;
@@ -644,23 +671,25 @@ export class TenantAdministrationController {
     const expectedVersion = positiveInteger(body.expectedVersion, "Membership version");
     try {
       const result = await this.database.withTenant(request.principal.tenantId, async (client) => {
-      const previous = await memberForUpdate(client, request.principal.tenantId, id);
-      if (!previous) throw new NotFoundException("Team member not found");
-      assertCanManageMember(request.principal, previous);
-      await requirePrivilegedAuthentication(client, request.principal, "removing a team member");
-      if (Number(previous.version) !== expectedVersion) {
-        throw new ConflictException("The membership changed; reload before removing it");
-      }
-      await client.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND id=$2", [request.principal.tenantId, id]);
-      await appendAudit(client, request.principal, {
-        action: "team.membership_removed",
-        targetType: "tenant_membership",
-        targetId: id,
-        requestId: String(request.id),
-        previousValue: { user_id: previous.user_id, email: previous.email, role: previous.role, state: previous.state },
-        newValue: { state: "REMOVED" },
-      });
-      return { id, removed: true };
+        await lockTenantMembershipWrites(client, request.principal.tenantId);
+        const livePrincipal = await activeActorPrincipal(client, request.principal);
+        const previous = await memberForUpdate(client, request.principal.tenantId, id);
+        if (!previous) throw new NotFoundException("Team member not found");
+        assertCanManageMember(livePrincipal, previous);
+        await requirePrivilegedAuthentication(client, livePrincipal, "removing a team member");
+        if (Number(previous.version) !== expectedVersion) {
+          throw new ConflictException("The membership changed; reload before removing it");
+        }
+        await client.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND id=$2", [request.principal.tenantId, id]);
+        await appendAudit(client, livePrincipal, {
+          action: "team.membership_removed",
+          targetType: "tenant_membership",
+          targetId: id,
+          requestId: String(request.id),
+          previousValue: { user_id: previous.user_id, email: previous.email, role: previous.role, state: previous.state },
+          newValue: { state: "REMOVED" },
+        });
+        return { id, removed: true };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
       return result;
@@ -840,6 +869,27 @@ async function lockActiveInvitationDeliveries(client: PoolClient, tenantId: stri
       FOR UPDATE`,
     [tenantId, invitationId],
   )).rows;
+}
+
+async function lockTenantMembershipWrites(client: PoolClient, tenantId: string) {
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('native-membership:'||$1::text,0))",
+    [tenantId.toLowerCase()],
+  );
+}
+
+async function activeActorPrincipal(
+  client: PoolClient,
+  principal: AuthenticatedRequest["principal"],
+): Promise<AuthenticatedRequest["principal"]> {
+  const actor = (await client.query<{ role: TenantRole; state: "ACTIVE" | "SUSPENDED" }>(
+    "SELECT role,state FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+    [principal.tenantId, principal.userId],
+  )).rows[0];
+  if (!actor || actor.state !== "ACTIVE") {
+    throw new ForbiddenException("An active tenant membership is required");
+  }
+  return { ...principal, role: actor.role };
 }
 
 async function memberForUpdate(client: PoolClient, tenantId: string, id: string) {

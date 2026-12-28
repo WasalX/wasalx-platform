@@ -1,5 +1,6 @@
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
+import { verifyLastOwnerConcurrency } from "../tests/last-owner-concurrency-postgres.mjs";
 import {verifyCompanySignIn} from "../tests/company-sign-in-postgres.mjs";
 import { verifyProductReleases } from "../tests/product-releases-postgres.mjs";
 import {verifyOwnAccount} from "../tests/own-account-postgres.mjs";
@@ -6189,6 +6190,17 @@ await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 
 // Independent suites own their clients/tenants; prerequisite or cleanup failure never reaches this boundary.
+if (shouldRun("lastOwnerConcurrency")) {
+  try {
+    const result = await runRegisteredScenario("lastOwnerConcurrency", () =>
+      verifyLastOwnerConcurrency(adminUrl, appUrl),
+    );
+    console.log(JSON.stringify({ lastOwnerConcurrency: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Last-owner concurrency PostgreSQL failed", error);
+  }
+}
 if (shouldRun("caseWorkspaceHealth")) {
   try {
     const result = await runRegisteredScenario("caseWorkspaceHealth", () => verifyCaseWorkspaceHealth(adminUrl, appUrl));
