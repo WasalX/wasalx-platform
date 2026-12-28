@@ -215,8 +215,8 @@ async function verifyServiceAuthSecurity(adminUrl) {
     await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Service auth security fixture',$2,'ACTIVE')", [tenantId, `service-auth-${tenantId}`]);
     await admin.query("INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1,$2,$3,'Synthetic service auth member')", [userId, `service-auth-${userId}`, `${userId}@example.invalid`]);
     await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'agent','ACTIVE')", [tenantId, userId]);
-    await admin.query(`INSERT INTO zammad_instances(id,tenant_id,base_url,version,state,database_reference,search_namespace,storage_prefix,service_secret_reference)
-      VALUES($1,$2,'https://service-auth.invalid','6.5.0','WORKING','fixture://service-auth',$3,$3,$4)`, [instanceId, tenantId, `service-auth-${tenantId}`, `secret://tenants/${tenantId}/zammad/service`]);
+    await admin.query(`INSERT INTO zammad_instances(id,tenant_id,base_url,version,state,database_reference,search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)
+      VALUES($1,$2,'https://service-auth.invalid','6.5.0','WORKING','fixture://service-auth',$3,$3,$4,$5)`, [instanceId, tenantId, `service-auth-${tenantId}`, `secret://tenants/${tenantId}/zammad/service`, `secret://tenants/${tenantId}/zammad/privacy`]);
     await admin.query(`INSERT INTO native_membership_projections
       (tenant_id,user_id,oidc_subject,email,display_name,role,member_state,revision,zammad_instance_id,native_user_id,applied_revision,sync_state)
       VALUES($1,$2,$3,$4,'Synthetic service auth member','agent','ACTIVE',1,$5,'17',1,'READY')`,
