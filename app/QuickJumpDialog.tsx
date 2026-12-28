@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { MarketingIcon } from "./MarketingIcon";
 import { useI18n } from "./I18nProvider";
+import { prefetchTenantView } from "./view-prefetch";
 import { formatNumber } from "../lib/i18n/format.ts";
 import {
   parseConversationPage,
@@ -100,6 +101,7 @@ type QuickJumpDialogProps = {
     view: string,
     target?: { workspace?: "review"; tab?: string },
   ) => void;
+  onPrefetch?: (view: string, tab?: string) => void;
   onSwitchWorkspace: (tenantId: string) => void;
   /** Both are needed to find conversations; leave them out for a role without the inbox. */
   execute?: WorkspaceExecutor;
@@ -117,6 +119,7 @@ export function QuickJumpDialog({
   attentionDeliveryCount,
   openReviewCount,
   onNavigate,
+  onPrefetch,
   onSwitchWorkspace,
   execute: runOperation,
   onOpenConversation,
@@ -202,12 +205,30 @@ export function QuickJumpDialog({
     return entries;
   }, [filtered]);
 
+  const prefetchCommand = useCallback(
+    (command: QuickJumpItem) => {
+      if (command.group === "conversations") {
+        prefetchTenantView("inbox");
+        onPrefetch?.("inbox");
+        return;
+      }
+      if (command.action.type === "navigate") {
+        const tab = command.group === "sections" ? command.tab : undefined;
+        prefetchTenantView(command.action.view, tab);
+        onPrefetch?.(command.action.view, tab);
+      }
+    },
+    [onPrefetch],
+  );
+
   useEffect(() => {
-    if (!activeCommand || typeof document === "undefined") return;
+    if (!activeCommand) return;
+    prefetchCommand(activeCommand);
+    if (typeof document === "undefined") return;
     document
       .getElementById(quickJumpOptionId(baseId, activeCommand.id))
       ?.scrollIntoView({ block: "nearest" });
-  }, [activeCommand, baseId]);
+  }, [activeCommand, baseId, prefetchCommand]);
 
   const execute = (command: QuickJumpItem) => {
     close();
@@ -356,9 +377,13 @@ export function QuickJumpDialog({
                           aria-selected={isActive}
                           className={styles.option}
                           onMouseDown={(event) => event.preventDefault()}
+                          onMouseEnter={() => prefetchCommand(command)}
+                          onFocus={() => prefetchCommand(command)}
+                          onTouchStart={() => prefetchCommand(command)}
                           onMouseMove={(event) => {
                             // A list opening under a resting pointer keeps the first result chosen.
-                            if (event.movementX || event.movementY) setActiveIndex(index);
+                            if (event.movementX || event.movementY)
+                              setActiveIndex(index);
                           }}
                           onClick={() => execute(command)}
                         >

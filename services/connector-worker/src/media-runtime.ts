@@ -1,6 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { createConnection, type Socket } from "node:net";
+import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { ProviderMessage } from "../../../packages/connectors/src/types.js";
 import {
   MediaService,
@@ -120,8 +121,9 @@ export class WahaMediaDownloader {
     const url = this.validatedMediaUrl(media.url, expectedSessionId, baseUrl);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response: Response | undefined;
     try {
-      const response = await fetch(url, {
+      response = await fetch(url, {
         method: "GET",
         redirect: "manual",
         headers: { "x-api-key": apiKey, accept: declaredMime },
@@ -157,6 +159,7 @@ export class WahaMediaDownloader {
       if (error instanceof MediaRuntimeError) throw error;
       throw new MediaRuntimeError("WAHA media download timed out or the network was unavailable", "WAHA_MEDIA_NETWORK", true, false);
     } finally {
+      discardBody(response);
       clearTimeout(timeout);
     }
   }
@@ -279,12 +282,17 @@ export class MetaMediaDownloader {
     // connection-routed webhook, so retry the same authenticated Graph lookup
     // once without the optional check before treating the token as invalid.
     if (response.status === 401 || response.status === 403) {
+      discardBody(response);
       url.searchParams.delete("phone_number_id");
       response = await this.request(url, accessToken, "application/json", "META_MEDIA_LOOKUP_NETWORK", false, beforeRequest);
     }
-    if (!response.ok) throw metaMediaHttpError(response.status, "lookup");
+    if (!response.ok) {
+      discardBody(response);
+      throw metaMediaHttpError(response.status, "lookup");
+    }
     const responseMime = normalizeMediaMime(response.headers.get("content-type") ?? "");
     if (responseMime !== "application/json") {
+      discardBody(response);
       throw new MediaRuntimeError("Meta returned an invalid media lookup response", "META_MEDIA_METADATA", true, false);
     }
     const bytes = await boundedMetaBody(response.body, MAX_META_LOOKUP_BYTES, "META_MEDIA_METADATA", true);
@@ -302,15 +310,20 @@ export class MetaMediaDownloader {
 
   private async downloadBytes(url: URL, accessToken: string, expectedMime: string, expectedSize: number, maximum: number, beforeRequest?: () => Promise<void>) {
     const response = await this.request(url, accessToken, expectedMime, "META_MEDIA_NETWORK", true, beforeRequest);
-    if (!response.ok) throw metaMediaHttpError(response.status, "download");
+    if (!response.ok) {
+      discardBody(response);
+      throw metaMediaHttpError(response.status, "download");
+    }
     const responseMime = normalizeMediaMime(response.headers.get("content-type") ?? "");
     if (responseMime !== expectedMime) {
+      discardBody(response);
       throw new MediaRuntimeError("Meta media response type does not match its metadata", "META_MEDIA_TYPE_MISMATCH", false);
     }
     const lengthHeader = response.headers.get("content-length");
     if (lengthHeader !== null) {
       const declaredLength = Number(lengthHeader);
       if (!Number.isSafeInteger(declaredLength) || declaredLength !== expectedSize || declaredLength > maximum) {
+        discardBody(response);
         throw new MediaRuntimeError("Meta media size does not match its metadata", "META_MEDIA_SIZE", false);
       }
     }
@@ -337,6 +350,7 @@ export class MetaMediaDownloader {
         signal: controller.signal,
       });
       if (response.status >= 300 && response.status < 400) {
+        discardBody(response);
         throw new MediaRuntimeError("Meta media redirects are not accepted", "META_MEDIA_REDIRECT", false);
       }
       return response;
@@ -365,6 +379,14 @@ export class MetaMediaDownloader {
     }
     return url;
   }
+}
+
+/**
+ * Releases a response the caller will not read. Never awaited, so a stalled
+ * cancellation cannot extend the request; a no-op once the body was consumed.
+ */
+function discardBody(response: Response | undefined) {
+  void response?.body?.cancel().catch(() => undefined);
 }
 
 async function boundedBody(stream: ReadableStream<Uint8Array>, maximum: number) {
@@ -401,6 +423,7 @@ export class ClamAvMediaScanner implements MediaScanner {
     private readonly host: string,
     private readonly port: number,
     private readonly timeoutMs = 20_000,
+    private readonly connect: typeof createConnection = createConnection,
   ) {
     if (!host || host.length > 253 || /[\s/\\]/.test(host)) throw new Error("ClamAV host is invalid");
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("ClamAV port is invalid");
@@ -421,7 +444,7 @@ export class ClamAvMediaScanner implements MediaScanner {
     return new Promise<string>((resolve, reject) => {
       let settled = false;
       let response = "";
-      const socket = createConnection({ host: this.host, port: this.port });
+      const socket = this.connect({ host: this.host, port: this.port });
       const finish = (error?: Error) => {
         if (settled) return;
         settled = true;
@@ -436,26 +459,51 @@ export class ClamAvMediaScanner implements MediaScanner {
         if (response.length > 8_192) finish(new Error("ClamAV response is too large"));
       });
       socket.once("end", () => finish());
+      socket.once("close", () => finish(new Error("ClamAV connection closed")));
       socket.once("connect", () => writeClamStream(socket, bytes));
     });
   }
 }
 
-function writeClamStream(socket: Socket, bytes: Uint8Array) {
-  for (const frame of clamAvInstreamFrames(bytes)) socket.write(frame);
-  socket.end();
+/** Yields 64 KiB views over the same memory; nothing is copied. */
+function* byteChunks(bytes: Uint8Array) {
+  for (let offset = 0; offset < bytes.length; offset += 64 * 1_024) {
+    yield bytes.subarray(offset, offset + 64 * 1_024);
+  }
 }
 
-export function clamAvInstreamFrames(bytes: Uint8Array) {
-  const frames: Uint8Array[] = [Buffer.from("zINSTREAM\0")];
-  for (let offset = 0; offset < bytes.length; offset += 64 * 1_024) {
-    const chunk = bytes.subarray(offset, Math.min(offset + 64 * 1_024, bytes.length));
+/**
+ * Writes one frame at a time and pauses while the socket is full, so at most
+ * one 64 KiB chunk waits in memory however large the media is. A destroyed
+ * socket never emits "drain", which ends the stream after an error or timeout.
+ */
+function writeClamStream(socket: Socket, bytes: Uint8Array) {
+  const frames = clamAvInstreamFrames(bytes);
+  const pump = () => {
+    while (!socket.destroyed) {
+      const frame = frames.next();
+      if (frame.done) {
+        socket.end();
+        return;
+      }
+      if (!socket.write(frame.value)) {
+        socket.once("drain", pump);
+        return;
+      }
+    }
+  };
+  pump();
+}
+
+export function* clamAvInstreamFrames(bytes: Uint8Array): Generator<Uint8Array, void, undefined> {
+  yield Buffer.from("zINSTREAM\0");
+  for (const chunk of byteChunks(bytes)) {
     const size = Buffer.allocUnsafe(4);
     size.writeUInt32BE(chunk.length);
-    frames.push(size, chunk);
+    yield size;
+    yield chunk;
   }
-  frames.push(Buffer.alloc(4));
-  return frames;
+  yield Buffer.alloc(4);
 }
 
 export function parseClamAvResponse(response: string) {
@@ -548,7 +596,18 @@ export class S3MediaStorage implements MediaStorage {
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     let response: Response | undefined;
     try {
-      response = await fetch(url, { method: "PUT", headers, body: Uint8Array.from(bytes).buffer, redirect: "error", signal: controller.signal });
+      // fetch copies a whole buffer body twice while sending it. Streaming views
+      // of the caller's bytes keeps one chunk in flight instead, and the explicit
+      // length keeps the request identical (S3 rejects chunked encoding).
+      const upload: RequestInit & { duplex: "half" } = {
+        method: "PUT",
+        headers: { ...headers, "content-length": String(bytes.byteLength) },
+        body: NodeReadableStream.from(byteChunks(bytes)) as unknown as BodyInit,
+        duplex: "half",
+        redirect: "error",
+        signal: controller.signal,
+      };
+      response = await fetch(url, upload);
       if (!response.ok) {
         const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
         throw new MediaRuntimeError("Private media storage rejected the object", "MEDIA_STORAGE_HTTP", retryable, !retryable);
@@ -558,7 +617,7 @@ export class S3MediaStorage implements MediaStorage {
       throw new MediaRuntimeError("Private media storage timed out or was unavailable", "MEDIA_STORAGE_NETWORK", true, false);
     } finally {
       // Cleanup must not extend the request deadline if cancellation stalls.
-      void response?.body?.cancel().catch(() => undefined);
+      discardBody(response);
       clearTimeout(timeout);
     }
   }
@@ -592,7 +651,7 @@ export class S3MediaStorage implements MediaStorage {
       if (error instanceof MediaRuntimeError) throw error;
       throw new MediaRuntimeError("Private media storage deletion timed out or was unavailable", "MEDIA_STORAGE_DELETE_NETWORK", true, false);
     } finally {
-      void response?.body?.cancel().catch(() => undefined);
+      discardBody(response);
       clearTimeout(timeout);
     }
   }

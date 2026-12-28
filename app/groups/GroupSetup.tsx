@@ -5,6 +5,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -30,6 +31,7 @@ import {
   operatorFailureMessage,
   operatorLocalFailure,
 } from "../../lib/operator-ui.ts";
+import { createAbortableRequestFence } from "../table-window";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import {
   connectionMethod,
@@ -127,6 +129,8 @@ export function GroupConfigurationDrawer({
   );
   const grantOperationKeys = useRef(new Map<string, string>());
   const bindingLoadFence = useRef(createLatestRequestFence());
+  const catalogFence = useRef(createAbortableRequestFence());
+  const historyFence = useRef(createAbortableRequestFence());
   const load = useCallback(
     async (signal?: AbortSignal, afterSave = false) => {
       const request = bindingLoadFence.current.begin();
@@ -203,6 +207,10 @@ export function GroupConfigurationDrawer({
 
   const loadCatalog = useCallback(
     async (signal?: AbortSignal, background = false) => {
+      const request = catalogFence.current.begin();
+      const onCallerAbort = () => catalogFence.current.invalidate();
+      signal?.addEventListener("abort", onCallerAbort, { once: true });
+      const isCurrent = () => !signal?.aborted && request.isCurrent();
       // Background refreshes keep the routing fields enabled so an operator's selection is not interrupted.
       if (!background) {
         setCatalogLoading(true);
@@ -211,14 +219,16 @@ export function GroupConfigurationDrawer({
       try {
         const response = await fetch("/api/zammad/routing-catalogs", {
           cache: "no-store",
-          signal,
+          signal: request.signal,
         });
+        if (!isCurrent()) return;
         if (!response.ok) throw operatorLocalFailure(await apiError(response));
-        setRoutingCatalog((await response.json()) as ZammadRoutingCatalog);
+        const nextCatalog = (await response.json()) as ZammadRoutingCatalog;
+        if (!isCurrent()) return;
+        setRoutingCatalog(nextCatalog);
         setCatalogError(null);
       } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError")
-          return;
+        if (!isCurrent() || isAbortError(error)) return;
         setCatalogError(
           operatorFailureMessage(
             error,
@@ -226,7 +236,8 @@ export function GroupConfigurationDrawer({
           ),
         );
       } finally {
-        if (!background) setCatalogLoading(false);
+        signal?.removeEventListener("abort", onCallerAbort);
+        if (!background && isCurrent()) setCatalogLoading(false);
       }
     },
     [t],
@@ -234,15 +245,21 @@ export function GroupConfigurationDrawer({
 
   const loadHistory = useCallback(
     async (background = false, signal?: AbortSignal) => {
+      const request = historyFence.current.begin();
+      const onCallerAbort = () => historyFence.current.invalidate();
+      signal?.addEventListener("abort", onCallerAbort, { once: true });
+      const isCurrent = () => !signal?.aborted && request.isCurrent();
       if (!background) setHistoryLoading(true);
       setHistoryError(null);
       try {
         const response = await fetch(
           `/api/group-workspace/groups/${encodeURIComponent(groupId)}`,
-          { cache: "no-store", signal },
+          { cache: "no-store", signal: request.signal },
         );
+        if (!isCurrent()) return;
         if (!response.ok) throw operatorLocalFailure(await apiError(response));
         const next = (await response.json()) as Partial<GroupHistoryDetail>;
+        if (!isCurrent()) return;
         const nextForm = groupHistoryFormFromDetail(next);
         const grantsValid =
           Array.isArray(next.grants) &&
@@ -265,13 +282,13 @@ export function GroupConfigurationDrawer({
         setSavedHistoryForm(nextForm);
         receiveAbout(next.details);
       } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError")
-          return;
+        if (!isCurrent() || isAbortError(error)) return;
         setHistoryError(
           operatorFailureMessage(error, t("tenant.group.history.errors.load")),
         );
       } finally {
-        if (!background) setHistoryLoading(false);
+        signal?.removeEventListener("abort", onCallerAbort);
+        if (!background && isCurrent()) setHistoryLoading(false);
       }
     },
     [groupId, receiveAbout, t],
@@ -279,6 +296,8 @@ export function GroupConfigurationDrawer({
 
   useEffect(() => {
     const fence = bindingLoadFence.current;
+    const catFence = catalogFence.current;
+    const histFence = historyFence.current;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void load(controller.signal);
@@ -289,6 +308,8 @@ export function GroupConfigurationDrawer({
       window.clearTimeout(timer);
       controller.abort();
       fence.invalidate();
+      catFence.invalidate();
+      histFence.invalidate();
     };
   }, [load, loadCatalog, loadHistory]);
 
@@ -841,16 +862,20 @@ export function GroupConfigurationDrawer({
     dirty &&
     !(bindingDirty && saveBlocked) &&
     !(historyDirty && (historyRetentionInvalid || historyAgentPrefixInvalid));
-  const teamOptions = (routingCatalog?.groups ?? []).map((group) => ({
-    value: group.id,
-    label: group.name,
-    description: t(
-      group.serviceIdentityCanCreate
-        ? "tenant.group.configuration.routing.availableForCases"
-        : "tenant.group.configuration.routing.cannotCreateCases",
-    ),
-    disabled: !group.active || !group.serviceIdentityCanCreate,
-  }));
+  const teamOptions = useMemo(
+    () =>
+      (routingCatalog?.groups ?? []).map((group) => ({
+        value: group.id,
+        label: group.name,
+        description: t(
+          group.serviceIdentityCanCreate
+            ? "tenant.group.configuration.routing.availableForCases"
+            : "tenant.group.configuration.routing.cannotCreateCases",
+        ),
+        disabled: !group.active || !group.serviceIdentityCanCreate,
+      })),
+    [routingCatalog, t],
+  );
   const catalogDisabled =
     !canConfigure || catalogLoading || Boolean(catalogError);
   const historyDisabled = !canConfigure || !history?.group_workspace_enabled;
@@ -858,9 +883,12 @@ export function GroupConfigurationDrawer({
   const connectionName = connectionNames.get(
     String(detail?.connection_id ?? ""),
   );
-  const rules =
-    ruleVersions?.find((version) => version.id === form?.ruleSetId)?.rules ??
-    null;
+  const rules = useMemo(
+    () =>
+      ruleVersions?.find((version) => version.id === form?.ruleSetId)?.rules ??
+      null,
+    [form?.ruleSetId, ruleVersions],
+  );
 
   return (
     <RecordPage
