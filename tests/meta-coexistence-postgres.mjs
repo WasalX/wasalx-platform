@@ -736,7 +736,6 @@ async function verifyCoexistenceJourney(fixture, progress) {
     );
     await drain.drainTenant(tenantId);
     const secondFixture = await fixture.createSyncRecoveryFixture();
-    const secondPhone = fixture.nextPhone();
     const secondStart = await service.start(secondFixture.request, {
       name: "Second tenant equivalence fixture",
       payerMode: "CUSTOMER",
