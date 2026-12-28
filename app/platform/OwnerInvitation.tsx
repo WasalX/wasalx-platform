@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { useCallback, useEffect, useState } from "react";
 import { formatDateTime } from "../../lib/i18n/format.ts";
@@ -93,6 +94,7 @@ export function OwnerInvitation({
             type="button"
             className={styles.secondaryButton}
             disabled={busy}
+            {...busyButton(busy)}
             onClick={() => void resend()}
           >
             {t(busy ? "platform.actions.submitting" : "operator.owner.resend")}

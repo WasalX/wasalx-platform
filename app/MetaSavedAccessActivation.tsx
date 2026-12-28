@@ -1,5 +1,5 @@
 "use client";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MetaPanel } from "./MetaPanel";
 import { Tag } from "./design-system/kit";
@@ -251,6 +251,7 @@ function Activation({
           type="button"
           className="button secondary"
           disabled={pending}
+          {...busyButton(pending)}
           aria-busy={loading || undefined}
           aria-disabled={loading || undefined}
           onClickCapture={guardBusyButton}

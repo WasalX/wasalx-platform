@@ -7,7 +7,7 @@ import {
   operatorLocalFailure,
 } from "../../lib/operator-ui.ts";
 import { Avatar, IconTile } from "../design-system/kit";
-import { Button } from "../design-system/primitives";
+import { busyButton, Button } from "../design-system/primitives";
 import {
   DirtyCloseConfirmation,
   useDialogCloseGuard,
@@ -215,6 +215,7 @@ export function MemberPanel({
                 {openTeams ? (
                   <Button
                     disabled={saving}
+                    {...busyButton(saving)}
                     onClick={() =>
                       closeGuard.dirty ? closeGuard.requestClose() : openTeams()
                     }
@@ -226,6 +227,7 @@ export function MemberPanel({
                   <button
                     className="wx-button"
                     disabled={saving}
+                    {...busyButton(saving)}
                     onClick={addTeam}
                     type="button"
                   >
@@ -317,6 +319,7 @@ export function MemberPanel({
                 <Button
                   data-inline-confirm-initial-focus
                   disabled={saving}
+                  {...busyButton(saving)}
                   onClick={cancelConfirmation}
                 >
                   {t("tenant.team.member.keep")}

@@ -372,6 +372,7 @@ export function WahaGroupInitiationPolicy({
                   type="button"
                   className="button secondary"
                   disabled={pending}
+                  {...busyButton(pending)}
                   onClick={discard}
                 >
                   {t("tenant.settings.actions.discard")}

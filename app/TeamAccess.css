@@ -95,3 +95,29 @@
     margin-inline-start: 0;
   }
 }
+
+@media (760px < width <= 820px) {
+  .team-members-table tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "member member actions" "role access access";
+  }
+
+  .team-members-table tbody tr:not([data-table-window-spacer]) { contain: layout style; }
+  .team-members-table td:nth-child(1) { grid-area: member; }
+  .team-members-table td:nth-child(2) { grid-area: role; justify-self: start; }
+  .team-members-table td:nth-child(3) { grid-area: access; }
+  .team-members-table td:nth-child(4) { grid-area: actions; justify-self: end; }
+  .team-members-table[data-teams] tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) fit-content(50%) auto;
+    grid-template-areas: "member member member actions" "role teams access access";
+  }
+  .team-members-table[data-teams] tbody tr:has([data-native-observation] small) {
+    grid-template-areas: "member member member actions" "role teams teams teams" "access access access access";
+  }
+  .team-members-table[data-teams] tr[data-invited] {
+    grid-template-areas: "member member member actions" "role access access access";
+  }
+  .team-members-table[data-teams] td:nth-child(3) { grid-area: teams; }
+  .team-members-table[data-teams] td:nth-child(4) { grid-area: access; justify-self: auto; }
+  .team-members-table[data-teams] td:nth-child(5) { grid-area: actions; justify-self: end; }
+}

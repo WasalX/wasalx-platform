@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { useId, useState, type ReactNode } from "react";
 import { formatDateTime, formatInitials } from "../../lib/i18n/format";
@@ -363,6 +364,7 @@ function CaseCard({
           {canEdit && next ? (
             <button
               disabled={busy}
+              {...busyButton(busy)}
               onClick={() => onStateChange(next.id)}
               type="button"
             >

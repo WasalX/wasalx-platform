@@ -1,5 +1,5 @@
 "use client";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
@@ -373,6 +373,7 @@ function NumberRelease({
           type="button"
           className="button secondary"
           disabled={pending}
+          {...busyButton(pending)}
           aria-busy={loading || undefined}
           aria-disabled={loading || undefined}
           onClickCapture={guardBusyButton}
@@ -400,6 +401,7 @@ function NumberRelease({
                 icon="close"
                 label={t("common.actions.close")}
                 disabled={pending}
+                {...busyButton(pending)}
                 onClick={close}
               />
             </div>
@@ -423,6 +425,7 @@ function NumberRelease({
                 className="button secondary"
                 data-modal-cancel
                 disabled={pending}
+                {...busyButton(pending)}
                 onClick={close}
               >
                 {t(
@@ -436,6 +439,7 @@ function NumberRelease({
                   type="button"
                   className="button secondary"
                   disabled={pending}
+                  {...busyButton(pending)}
                   aria-busy={loading || undefined}
                   aria-disabled={loading || undefined}
                   onClickCapture={guardBusyButton}

@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -143,6 +144,7 @@ export function BotNumbers({
                       <button
                         className="button secondary small"
                         disabled={saving}
+                        {...busyButton(saving)}
                         onClick={() => {
                           setAttributionTarget(row);
                           setShowPrefixError(false);
@@ -165,6 +167,7 @@ export function BotNumbers({
                         aria-label={t("botList.number.answers", { name })}
                         className={`switch ${styles.switch}`}
                         disabled={saving}
+                        {...busyButton(saving)}
                         onClick={() => confirmState(row)}
                         role="switch"
                         type="button"
@@ -412,6 +415,7 @@ export function BotNumbers({
                 type="button"
                 className="button secondary"
                 disabled={saving}
+                {...busyButton(saving)}
                 onClick={() => setAttributionTarget(null)}
               >
                 {t("automation.common.cancel")}

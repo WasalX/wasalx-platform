@@ -28,7 +28,7 @@ import { isolate } from "../../lib/i18n/format";
 import { useI18n } from "../I18nProvider";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { IconButton, Segmented } from "../design-system/kit";
-import { Button } from "../design-system/primitives";
+import { busyButton, Button } from "../design-system/primitives";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import type { NewConversationProps } from "./contracts";
 import { NewCaseForm, useNewCase } from "./NewCase";
@@ -721,6 +721,7 @@ function Dialog({
         <IconButton
           className={styles.close}
           disabled={busy}
+          {...busyButton(busy)}
           icon="close"
           label={t("newConversation.close")}
           onClick={requestClose}

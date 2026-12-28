@@ -1,5 +1,5 @@
 "use client";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 
 import {
   useCallback,
@@ -509,6 +509,7 @@ function LegacySession({
           type="button"
           className="button small secondary"
           disabled={writing || authorizationBusy || Boolean(confirmation)}
+          {...busyButton(writing)}
           aria-busy={loading || undefined}
           aria-disabled={loading || undefined}
           onClickCapture={guardBusyButton}
@@ -760,6 +761,7 @@ function LegacySession({
                   className="button secondary"
                   data-inline-confirm-initial-focus
                   disabled={writing}
+                  {...busyButton(writing)}
                   onClick={() => setConfirmation(null)}
                 >
                   {t("tenant.metaLegacy.back")}

@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 import { useEffect, useState } from "react";
 import {
   ZATCA_ENVIRONMENTS,
@@ -143,6 +144,7 @@ export function PlatformZatca({
                     })}
                     className={styles.secondaryButton}
                     disabled={saving}
+                    {...busyButton(saving)}
                     onClick={() =>
                       void submit(`zatca/documents/${item.id}/resend`, {})
                     }

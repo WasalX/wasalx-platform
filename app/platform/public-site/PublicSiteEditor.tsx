@@ -30,7 +30,7 @@ import {
   type PublicSiteKind,
   type PublicSiteLocale,
 } from "../../../packages/core/src/public-site.ts";
-import { Button } from "../../design-system/primitives";
+import { busyButton, Button } from "../../design-system/primitives";
 import { useI18n } from "../../I18nProvider";
 import { ContentSections } from "../../public-pages/ContentSections";
 import { NativeDateField } from "../../tenant-ui";
@@ -737,6 +737,7 @@ function VersionHistory({
                   ) : null}
                   <Button
                     disabled={busy}
+                    {...busyButton(busy)}
                     aria-label={t("public.site.useFor", {
                       version: item.version,
                     })}
@@ -766,6 +767,7 @@ function VersionHistory({
             {history?.nextCursor ? (
               <Button
                 disabled={busy}
+                {...busyButton(busy)}
                 onClick={() => void load(history.nextCursor!)}
               >
                 {t("public.queue.more")}

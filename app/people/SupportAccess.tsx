@@ -15,7 +15,7 @@ import {
   operatorLocalFailure,
 } from "../../lib/operator-ui.ts";
 import { Avatar, Card, EmptyNote, IconTile, Tag } from "../design-system/kit";
-import { Button } from "../design-system/primitives";
+import { busyButton, Button } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
 import { ListPagingControl, useListPaging } from "../list-paging";
 import { InlineConfirmation } from "../ModalDialog";
@@ -475,12 +475,14 @@ function SupportRequestCard({
             <Button
               data-inline-confirm-initial-focus
               disabled={pending}
+              {...busyButton(pending)}
               onClick={() => setAction(null)}
             >
               {t("tenant.support.actions.cancel")}
             </Button>
             <Button
               disabled={pending}
+              {...busyButton(pending)}
               loading={pending}
               onClick={() => void decide()}
               variant={action === "approve" ? "primary" : "danger"}

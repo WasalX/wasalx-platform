@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { formatNumber } from "../../lib/i18n/format";
 import { useI18n } from "../I18nProvider";
@@ -53,6 +54,7 @@ function ConfirmDialog({
           <button
             className="button primary"
             disabled={saving}
+            {...busyButton(saving)}
             onClick={confirm}
             type="button"
           >

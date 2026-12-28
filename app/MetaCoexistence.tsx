@@ -1,5 +1,5 @@
 "use client";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 
 import {
   useEffect,
@@ -409,6 +409,7 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
           type="button"
           className="button secondary"
           disabled={stopping}
+          {...busyButton(stopping)}
           aria-busy={loading || undefined}
           aria-disabled={loading || undefined}
           onClickCapture={guardBusyButton}
@@ -434,6 +435,7 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
                     className="button secondary"
                     type="button"
                     disabled={stopping}
+                    {...busyButton(stopping)}
                     aria-busy={contentLoading || undefined}
                     aria-disabled={contentLoading || undefined}
                     onClickCapture={guardBusyButton}
@@ -456,6 +458,7 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
               type="button"
               className="button secondary"
               disabled={stopping}
+              {...busyButton(stopping)}
               aria-busy={contentLoading || undefined}
               aria-disabled={contentLoading || undefined}
               onClickCapture={guardBusyButton}
@@ -476,6 +479,7 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
             type="button"
             className="button secondary"
             disabled={stopping}
+            {...busyButton(stopping)}
             onClick={() => {
               contentFence.current.invalidate();
               reading.current = false;
@@ -525,6 +529,7 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
               type="button"
               className="button secondary"
               disabled={stopping}
+              {...busyButton(stopping)}
               aria-busy={contentLoading || undefined}
               aria-disabled={contentLoading || undefined}
               onClickCapture={guardBusyButton}

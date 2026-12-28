@@ -1,5 +1,5 @@
 "use client";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 import {
   useCallback,
   useEffect,
@@ -565,6 +565,7 @@ function Preview({
             type="button"
             className="button small secondary"
             disabled={sending}
+            {...busyButton(sending)}
             aria-busy={loading || undefined}
             aria-disabled={loading || undefined}
             onClickCapture={guardBusyButton}
@@ -591,6 +592,7 @@ function Preview({
               type="button"
               className="button small secondary"
               disabled={sending}
+              {...busyButton(sending)}
               aria-busy={loading || undefined}
               aria-disabled={loading || undefined}
               onClickCapture={guardBusyButton}
@@ -884,6 +886,7 @@ function Preview({
                   type="button"
                   className="button secondary"
                   disabled={sending}
+                  {...busyButton(sending)}
                   aria-busy={loading || undefined}
                   aria-disabled={loading || undefined}
                   onClickCapture={guardBusyButton}

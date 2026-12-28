@@ -240,11 +240,19 @@
   display: flex;
   align-items: center;
   gap: var(--wx-space-3);
-  padding-inline: 0;
+  padding-inline: var(--wx-space-3);
 }
 
 .setupPage :global(.group-history-grants) > div > span:not([aria-hidden]) {
   flex: 1;
+  min-inline-size: 0;
+  align-items: start;
+  text-align: start;
+}
+
+.setupPage :global(.group-history-grants) > div > span:not([aria-hidden]) bdi {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
 .setupPage .grantForm {
@@ -256,6 +264,10 @@
   border: 1px solid var(--border);
   border-radius: var(--wx-radius-panel);
   background: var(--surface);
+}
+
+.setupPage :global(.group-invite .group-history-status) {
+  margin-block-start: var(--wx-space-3);
 }
 
 .try {

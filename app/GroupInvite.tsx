@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { groupInviteCapability, requestGroupInvite } from "../lib/group-invite";
@@ -26,12 +27,28 @@ function InviteLinkActions({
   toggle: () => void;
   confirm: () => void;
 }) {
+  const busyState = busy
+    ? {
+        disabled: false,
+        "aria-busy": true,
+        "aria-disabled": true,
+        onClickCapture: (event: {
+          preventDefault: () => void;
+          stopPropagation: () => void;
+        }) => {
+          event.preventDefault();
+          event.stopPropagation();
+        },
+      }
+    : {};
+
   return (
     <>
       <div className="wx-card-actions group-config-wide">
         <button
           type="button"
           className="button primary"
+          {...busyState}
           aria-disabled={busy}
           onClick={link ? copy : get}
         >
@@ -42,7 +59,7 @@ function InviteLinkActions({
             <button
               type="button"
               className="button secondary"
-              disabled={busy}
+              {...busyState}
               aria-expanded={revealed}
               onClick={toggle}
             >
@@ -55,6 +72,7 @@ function InviteLinkActions({
             <button
               type="button"
               className="button group-discard-button"
+              {...busyState}
               aria-disabled={busy}
               onClick={(event) => {
                 if (!busy) {
@@ -297,7 +315,10 @@ export function GroupInvite({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={busy}
+                  disabled={false}
+                  aria-busy={busy || undefined}
+                  aria-disabled={busy || undefined}
+                  onClickCapture={busy ? guardBusyButton : undefined}
                   data-inline-confirm-initial-focus
                   onClick={() => setConfirmation(null)}
                 >
@@ -310,7 +331,10 @@ export function GroupInvite({
                 <button
                   type="button"
                   className="button group-discard-button"
-                  disabled={busy}
+                  disabled={false}
+                  aria-busy={busy || undefined}
+                  aria-disabled={busy || undefined}
+                  onClickCapture={busy ? guardBusyButton : undefined}
                   onClick={() => void obtain(confirmation)}
                 >
                   {t(

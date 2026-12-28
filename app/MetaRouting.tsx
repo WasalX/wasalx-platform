@@ -1,5 +1,5 @@
 "use client";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
@@ -322,6 +322,7 @@ function ConnectionRouting({
           className="button secondary"
           type="button"
           disabled={saving}
+          {...busyButton(saving)}
           aria-busy={loading || undefined}
           aria-disabled={loading || undefined}
           onClickCapture={guardBusyButton}
@@ -573,6 +574,7 @@ function ThreadSession({
           <button
             type="button"
             disabled={saving}
+            {...busyButton(saving)}
             aria-label={t("tenant.metaRouting.close")}
             onClick={close}
           >
@@ -703,6 +705,7 @@ function ThreadSession({
             className="button secondary"
             type="button"
             disabled={saving}
+            {...busyButton(saving)}
             aria-busy={loading || undefined}
             aria-disabled={loading || undefined}
             onClickCapture={guardBusyButton}
@@ -717,6 +720,7 @@ function ThreadSession({
             className="button secondary"
             type="button"
             disabled={saving}
+            {...busyButton(saving)}
             onClick={close}
           >
             {t("tenant.metaRouting.close")}

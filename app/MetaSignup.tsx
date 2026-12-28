@@ -1120,7 +1120,10 @@ function MetaSignupSession({
                         <button
                           type="button"
                           className="button secondary"
-                          disabled={pending}
+                          disabled={false}
+                          aria-busy={pending || undefined}
+                          aria-disabled={pending || undefined}
+                          onClickCapture={pending ? guardBusyButton : undefined}
                           onClick={() =>
                             created(choice.existingConnection!.connectionId)
                           }
@@ -1266,7 +1269,10 @@ function MetaSignupSession({
               <button
                 type="button"
                 className="button primary"
-                disabled={pending}
+                disabled={false}
+                aria-busy={pending || undefined}
+                aria-disabled={pending || undefined}
+                onClickCapture={pending ? guardBusyButton : undefined}
                 onClick={() => created(attempt.connectionId!)}
               >
                 {t(
@@ -1354,7 +1360,10 @@ function MetaSignupSession({
               <button
                 type="button"
                 className="button secondary"
-                disabled={pending}
+                disabled={false}
+                aria-busy={pending || undefined}
+                aria-disabled={pending || undefined}
+                onClickCapture={pending ? guardBusyButton : undefined}
                 onClick={back}
               >
                 {t(

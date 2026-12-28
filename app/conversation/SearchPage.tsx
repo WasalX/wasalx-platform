@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import {
   memo,
@@ -413,6 +414,7 @@ const ResultCards = memo(function ResultCards({
           <button
             className="button secondary"
             disabled={loading}
+            {...busyButton(loading)}
             onClick={onMore}
             type="button"
           >

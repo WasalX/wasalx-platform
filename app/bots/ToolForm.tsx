@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { useEffect, useRef, useState } from "react";
 import { boundedTextProblem } from "../../packages/core/src/operator-field-rules.ts";
@@ -1043,6 +1044,7 @@ export function ToolForm({
                             className="button secondary"
                             data-inline-confirm-initial-focus
                             disabled={saving}
+                            {...busyButton(saving)}
                             onClick={() => setRestoreRevision(null)}
                           >
                             {t("automation.common.cancel")}
@@ -1051,6 +1053,7 @@ export function ToolForm({
                             type="button"
                             className="button"
                             disabled={saving}
+                            {...busyButton(saving)}
                             onClick={() =>
                               void restore(
                                 originalKey,

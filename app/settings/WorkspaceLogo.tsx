@@ -9,7 +9,7 @@ import {
   WORKSPACE_LOGO_MAX_BYTES,
   WORKSPACE_LOGO_SIZE,
 } from "../../packages/core/src/workspace-logo.ts";
-import { Button } from "../design-system/primitives";
+import { busyButton, Button } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
 import { apiError } from "../tenant-ui";
 import { WorkspaceAvatar } from "../WorkspaceAvatar";
@@ -130,6 +130,7 @@ export function WorkspaceLogo({
             <Button
               type="button"
               disabled={busy}
+              {...busyButton(busy)}
               aria-describedby="workspace-logo-help"
               onClick={() => input.current?.click()}
             >
@@ -143,6 +144,7 @@ export function WorkspaceLogo({
               <Button
                 type="button"
                 disabled={busy}
+                {...busyButton(busy)}
                 onClick={() => void change(null)}
               >
                 {t("tenant.settings.general.logoRemove")}

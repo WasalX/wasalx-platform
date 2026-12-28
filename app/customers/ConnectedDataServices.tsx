@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { operatorResponseFailure } from "../../lib/operator-ui";
@@ -488,6 +489,7 @@ export function ConnectedDataServices({
               type="button"
               className="button secondary"
               disabled={savingCredential}
+              {...busyButton(savingCredential)}
               onClick={() => setCredentialForm(null)}
             >
               {t("automation.common.cancel")}
@@ -496,6 +498,7 @@ export function ConnectedDataServices({
               type="submit"
               className="button primary"
               disabled={savingCredential}
+              {...busyButton(savingCredential)}
             >
               {t(
                 savingCredential

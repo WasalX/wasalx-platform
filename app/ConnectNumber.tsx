@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import type { MetaSignupCapabilities } from "../lib/meta-signup-contract";
 import { localizedUiError } from "../lib/ui-error.ts";
 import { ModalDialog } from "./ModalDialog";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { ConnectPhone, type PhoneLinkPhase } from "./ConnectPhone";
@@ -315,6 +315,7 @@ export function ConnectionModal({
           <button
             className={styles.back}
             disabled={creating}
+            {...busyButton(creating)}
             onClick={canStepBack ? back : closeGuard.requestClose}
             type="button"
           >

@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { memo, useMemo, useState } from "react";
 import { formatNumber } from "../../lib/i18n/format";
@@ -192,6 +193,7 @@ export function BotList({
           <button
             className="button secondary"
             disabled={loadingMore}
+            {...busyButton(loadingMore)}
             onClick={loadMore}
             type="button"
           >
