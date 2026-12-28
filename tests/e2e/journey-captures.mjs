@@ -13,6 +13,10 @@ export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
 export const privacyExportCaptureTitle =
   "Tenant administrator captures the privacy export dialog";
+export const workflowNodeCaptureTitle =
+  "Tenant administrator captures one workflow step in the reading direction";
+export const groupSyncCaptureTitle =
+  "Tenant administrator captures the group Team sync card in line with its siblings";
 export const ownerAccessCaptureTitle =
   "Workspace Access retains enabled, adopted and reconciled accounts";
 export const publicReceiptCaptureTitle =
@@ -149,6 +153,18 @@ const adminCaptures = {
     ...standardCapture,
     file: "privacy-settings.fixture.ts",
     title: () => privacyExportCaptureTitle,
+  },
+  "workflow-canvas-node": {
+    ...standardCapture,
+    themes: ["dark"],
+    file: "workflow-output.fixture.ts",
+    title: () => workflowNodeCaptureTitle,
+  },
+  "group-team-sync": {
+    ...standardCapture,
+    themes: ["dark"],
+    file: "group-details.fixture.ts",
+    title: () => groupSyncCaptureTitle,
   },
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
