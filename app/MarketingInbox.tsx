@@ -19,7 +19,6 @@ import {
 import type { englishMarketingMessages } from "../lib/i18n/messages/en/marketing.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
 import { MarketingIcon } from "./MarketingIcon";
-import { ScrollRegion } from "./tenant-ui";
 import { MarketingMotionToggle, useMarketingMotion } from "./MarketingMotion";
 
 export function MarketingInbox({
@@ -1183,8 +1182,11 @@ export function MarketingInbox({
                   )}
                 </div>
               )}
-              <ScrollRegion
+              {/* The markup of tenant-ui's ScrollRegion, inline so the public page does not download the tenant UI. */}
+              <div
                 className="inbox-messages"
+                role="region"
+                tabIndex={0}
                 ref={transcript}
                 key={`${currentView}-${activeIndex}-${group}`}
                 aria-label={t(
@@ -1295,7 +1297,7 @@ export function MarketingInbox({
                     </div>
                   );
                 })}
-              </ScrollRegion>
+              </div>
               <form
                 className="inbox-composer"
                 onSubmit={(event) => {

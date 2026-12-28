@@ -12,6 +12,7 @@ import {
   auditWorkspaceJourney,
   registerAuditPagingJourney,
 } from "./audit-workspace.fixture";
+import { registerHelpDeskHealthJourney } from "./help-desk-health.fixture";
 import { registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
@@ -31,6 +32,8 @@ import {
 
 installArabicHooks();
 if (role === "tenant_admin") registerStoredAlertJourney("ar", open);
+// Owner shards have no spare time (#527); an administrator sees the same Home.
+if (role === "tenant_admin") registerHelpDeskHealthJourney("ar", open);
 registerPrivacySettingsJourneys("ar", role);
 registerAuditPagingJourney("ar", role);
 

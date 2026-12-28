@@ -2,6 +2,7 @@ import { ConflictException, Injectable, OnApplicationBootstrap, OnModuleDestroy,
 import { recordStructuredLog } from "@wasalx/observability";
 import { createHmac } from "node:crypto";
 import type { PoolClient } from "pg";
+import { clampConcurrency, runBounded } from "./bounded-concurrency.js";
 import { DatabaseService } from "./database.service.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
 import { NativeMembershipObserver,type CapturedMembershipIdentity,type MembershipObservationSnapshot } from "./native-membership-observer.js";
@@ -19,6 +20,8 @@ const TERMINAL=new Set(["ADOPTION_REQUIRED","CONFLICT","PROTECTED"]);
 export class NativeMembershipService implements OnApplicationBootstrap,OnModuleDestroy {
   private timer?:ReturnType<typeof setInterval>;
   private running=false;
+  // Each tenant holds one pooled connection while its help desk answers.
+  private readonly concurrency=clampConcurrency(process.env.NATIVE_MEMBERSHIP_SYNC_CONCURRENCY,4,8);
   private readonly observer=new NativeMembershipObserver((tenantId,userIds)=>this.database.rows<MembershipObservationSnapshot>(tenantId,`SELECT p.*,
       z.id AS current_instance_id,z.base_url,z.service_secret_reference,u.display_name AS source_display_name,
       (t.state='ACTIVE' AND z.state='WORKING' AND p.zammad_instance_id=z.id AND u.oidc_subject=p.oidc_subject AND u.email=p.email
@@ -53,11 +56,10 @@ export class NativeMembershipService implements OnApplicationBootstrap,OnModuleD
       recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase });
       return [];
     });
-    for (const tenantId of tenants) {
-      await work(tenantId).catch(() => {
-        recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase: "tenant" });
-      });
-    }
+    await runBounded(tenants, this.concurrency, work, {
+      key: (tenantId) => tenantId,
+      onError: () => recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase: "tenant" }),
+    });
   }
   /**
    * Gives people who accepted an invitation the teams it names, once their help desk account is ready.

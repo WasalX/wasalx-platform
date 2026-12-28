@@ -1,4 +1,18 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+"use client";
+
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { MarketingIcon, type IconName } from "../MarketingIcon";
 import styles from "./kit.module.css";
 
@@ -26,7 +40,7 @@ export function hueFor(value: string): Hue {
 }
 
 /** Status tags are filled; every other tag is an outline with a colored icon or dot. */
-export function Tag({
+export const Tag = /*#__PURE__*/ memo(function Tag({
   children,
   className,
   filled = false,
@@ -52,21 +66,27 @@ export function Tag({
       <bdi>{children}</bdi>
     </span>
   );
-}
+});
 
-export function Avatar({
-  badge,
-  initials,
-  name,
-  size = "medium",
-}: {
+type AvatarProps = {
   /** Small mark on the corner, such as the group icon. */
   badge?: IconName;
   initials: string;
   /** Picks the color; the visible name stands beside the avatar. */
   name: string;
   size?: "small" | "medium" | "large";
-}) {
+};
+
+export function Avatar(props: AvatarProps) {
+  return <AvatarView {...props} />;
+}
+
+const AvatarView = /*#__PURE__*/ memo(function AvatarView({
+  badge,
+  initials,
+  name,
+  size = "medium",
+}: AvatarProps) {
   return (
     <span
       aria-hidden="true"
@@ -81,17 +101,23 @@ export function Avatar({
       ) : null}
     </span>
   );
-}
+});
 
-export function IconTile({
-  filled = false,
-  hue = "gray",
-  icon,
-}: {
+type IconTileProps = {
   filled?: boolean;
   hue?: Hue;
   icon: IconName;
-}) {
+};
+
+export function IconTile(props: IconTileProps) {
+  return <IconTileView {...props} />;
+}
+
+const IconTileView = /*#__PURE__*/ memo(function IconTileView({
+  filled = false,
+  hue = "gray",
+  icon,
+}: IconTileProps) {
   return (
     <span
       aria-hidden="true"
@@ -101,10 +127,10 @@ export function IconTile({
       <MarketingIcon name={icon} />
     </span>
   );
-}
+});
 
 /** An icon-only button. The label is its accessible name and its tooltip. */
-export function IconButton({
+export const IconButton = /*#__PURE__*/ memo(function IconButton({
   className,
   icon,
   label,
@@ -125,10 +151,10 @@ export function IconButton({
       <MarketingIcon name={icon} />
     </button>
   );
-}
+});
 
 /** Section title with an optional link or button at its end. */
-export function SectionHead({
+export const SectionHead = /*#__PURE__*/ memo(function SectionHead({
   action,
   id,
   title,
@@ -143,9 +169,9 @@ export function SectionHead({
       {action}
     </div>
   );
-}
+});
 
-export function Card({
+export const Card = /*#__PURE__*/ memo(function Card({
   as: Element = "section",
   children,
   className,
@@ -169,10 +195,10 @@ export function Card({
       {children}
     </Element>
   );
-}
+});
 
 /** One row of a list card: tile or avatar, title, one line of detail, then tags or an action. */
-export function Row({
+export const Row = /*#__PURE__*/ memo(function Row({
   children,
   detail,
   end,
@@ -205,10 +231,9 @@ export function Row({
       {end ? <span className={styles.rowEnd}>{end}</span> : null}
     </div>
   );
-}
+});
 
-/** Two to five short choices in one control, such as All, Waiting and Mine. */
-export function Segmented<Value extends string>({
+function SegmentedInner<Value extends string>({
   className,
   label,
   onChange,
@@ -242,8 +267,13 @@ export function Segmented<Value extends string>({
   );
 }
 
+/** Two to five short choices in one control, such as All, Waiting and Mine. */
+export const Segmented = /*#__PURE__*/ memo(
+  SegmentedInner,
+) as typeof SegmentedInner;
+
 /** Empty lists: icon, one short line and at most one action. */
-export function EmptyNote({
+export const EmptyNote = /*#__PURE__*/ memo(function EmptyNote({
   action,
   icon,
   title,
@@ -259,4 +289,156 @@ export function EmptyNote({
       {action}
     </div>
   );
-}
+});
+
+export type InfoHintProps = {
+  /** Logical inline alignment of the popover relative to the icon trigger. */
+  align?: "start" | "end";
+  /** Concise explanation revealed on hover, keyboard focus, or tap. */
+  children: ReactNode;
+  className?: string;
+  /** Icon rendered inside the compact trigger button (defaults to "info"). */
+  icon?: IconName;
+  /** Accessible label for the icon-only disclosure trigger. */
+  label: string;
+};
+
+/**
+ * Progressive disclosure hint: icon-only trigger that opens on desktop hover/focus
+ * and toggles as a dismissible popover on touch devices, with logical LTR/RTL alignment.
+ */
+export const InfoHint = /*#__PURE__*/ memo(function InfoHint({
+  align = "end",
+  children,
+  className,
+  icon = "info",
+  label,
+}: InfoHintProps) {
+  const panelId = useId();
+  const rootRef = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = pinned || hovered || focused;
+
+  const dismiss = useCallback((restoreFocus = false) => {
+    setPinned(false);
+    setHovered(false);
+    setFocused(false);
+    if (restoreFocus) triggerRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      if (
+        rootRef.current &&
+        event.target instanceof Node &&
+        !rootRef.current.contains(event.target)
+      ) {
+        dismiss(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        dismiss(
+          Boolean(
+            rootRef.current &&
+            document.activeElement &&
+            rootRef.current.contains(document.activeElement),
+          ),
+        );
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dismiss, open]);
+
+  const handlePointerEnter = useCallback(
+    (event: PointerEvent<HTMLSpanElement>) => {
+      if (event.pointerType === "mouse") setHovered(true);
+    },
+    [],
+  );
+
+  const handlePointerLeave = useCallback(
+    (event: PointerEvent<HTMLSpanElement>) => {
+      if (event.pointerType === "mouse") setHovered(false);
+    },
+    [],
+  );
+
+  const handleFocus = useCallback(() => {
+    setFocused(true);
+  }, []);
+
+  const handleBlur = useCallback((event: FocusEvent<HTMLSpanElement>) => {
+    if (
+      !event.relatedTarget ||
+      !rootRef.current?.contains(event.relatedTarget as Node)
+    ) {
+      setFocused(false);
+    }
+  }, []);
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === "Escape" && open) {
+        event.preventDefault();
+        event.stopPropagation();
+        dismiss(true);
+      }
+    },
+    [dismiss, open],
+  );
+
+  const handleToggle = useCallback(() => {
+    setPinned((current) => !current);
+  }, []);
+
+  return (
+    <span
+      className={join(styles.infoHint, className)}
+      data-open={open ? "true" : "false"}
+      onBlur={handleBlur}
+      onFocus={handleFocus}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+      ref={rootRef}
+    >
+      <button
+        aria-controls={panelId}
+        aria-describedby={open ? panelId : undefined}
+        aria-expanded={open}
+        aria-label={label}
+        className={styles.infoTrigger}
+        onClick={handleToggle}
+        onKeyDown={handleKeyDown}
+        ref={triggerRef}
+        type="button"
+      >
+        <MarketingIcon name={icon} />
+      </button>
+      <span
+        className={join(
+          styles.infoPopover,
+          align === "start" ? styles.infoStart : styles.infoEnd,
+        )}
+        hidden={!open}
+        id={panelId}
+        role="tooltip"
+      >
+        {children}
+      </span>
+    </span>
+  );
+});
+
+/** Alias for InfoHint when referenced as a progressive disclosure popover. */
+export const InfoPopover = InfoHint;

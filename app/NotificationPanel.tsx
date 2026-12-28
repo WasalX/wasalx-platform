@@ -2,9 +2,10 @@
 
 import { useLayoutEffect, useRef } from "react";
 import type { StoredAlert, StoredAlertPage } from "../lib/notifications";
-import type { AttentionItem } from "./dashboard-data";
+import type { AttentionItem, DashboardData } from "./dashboard-data";
 import { EmptyNote, IconTile, Tag } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
+import { useHelpDeskNotChecked } from "./HelpDeskCheck";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon, type IconName } from "./MarketingIcon";
 import styles from "./NotificationCenter.module.css";
@@ -129,12 +130,14 @@ function StoredList({ stored }: { stored: StoredAlerts }) {
 
 /** The list behind the bell. The bell owns opening, closing and the way focus returns. */
 export function NotificationPanel({
+  health,
   items,
   onChoose,
   onClose,
   onOpen,
   stored,
 }: {
+  health?: DashboardData["health"];
   items: AttentionItem[];
   /** Opens the person's own choice of alerts. */
   onChoose?: () => void;
@@ -144,6 +147,7 @@ export function NotificationPanel({
   stored?: StoredAlerts;
 }) {
   const { t } = useI18n();
+  const notChecked = useHelpDeskNotChecked(health);
   const panel = useRef<HTMLElement>(null);
   const groups = (
     [
@@ -211,7 +215,10 @@ export function NotificationPanel({
           </div>
         ))
       ) : (
-        <EmptyNote icon="check" title={t("home.needsNothing")} />
+        <EmptyNote
+          icon={notChecked ? "clock" : "check"}
+          title={notChecked ?? t("home.needsNothing")}
+        />
       )}
       {stored?.page.items.length ? <StoredList stored={stored} /> : null}
     </section>

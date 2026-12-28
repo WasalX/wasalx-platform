@@ -18,9 +18,10 @@ import { MetaCostDisclosure } from "./MetaCostDisclosure";
 import { NotificationCenter } from "./NotificationCenter";
 import { PAGE_ACTIONS_ID, PAGE_RECORD_ID } from "./PageActions";
 import { DASHBOARD_VIEW_HEADER, dashboardCovers, dashboardScope } from "../lib/dashboard-scope.ts";
-import { attentionCount, issueDeliveryCount, type DashboardData, type NavigationTarget } from "./dashboard-data";
+import { attentionCount, caseWorkspaceHealth, issueDeliveryCount, type DashboardData, type NavigationTarget } from "./dashboard-data";
 import { formatInitials } from "../lib/i18n/format.ts";
 import { Avatar, Tag } from "./design-system/kit.tsx";
+import { HelpDeskNotCheckedTag } from "./HelpDeskCheck";
 import type { WaitingSummary } from "../lib/reports-contract.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
@@ -679,8 +680,9 @@ function TenantWasalXApp({
     return () => controller.abort();
   }, [loadDashboard, viewLoaded]);
   const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
-  const zammadState = String((liveData.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase();
-  const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && zammadState === "WORKING";
+  // Only a failure counts here; how old a good reading is, HelpDeskNotCheckedTag says.
+  const caseWorkspace = caseWorkspaceHealth(liveData.health, 0).state;
+  const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && caseWorkspace !== "none" && caseWorkspace !== "attention";
   // Shown beside the title only when this is not a live, healthy workspace with fresh data.
   const environment = isPrivateDemo
     ? { label: t("tenant.preview.title"), detail: t("tenant.preview.body"), hue: "gray" as const }
@@ -688,7 +690,7 @@ function TenantWasalXApp({
       ? { label: t("tenant.environment.previewReadOnly"), hue: "gray" as const }
       : dashboardFreshness === "stale"
         ? { label: t("tenant.environment.lastConfirmed"), hue: "amber" as const }
-        : coreHealthy ? null : { label: t("tenant.environment.liveAttention"), hue: zammadState && zammadState !== "WORKING" ? "coral" as const : "amber" as const };
+        : coreHealthy ? null : { label: t("tenant.environment.liveAttention"), hue: caseWorkspace === "attention" ? "coral" as const : "amber" as const };
   const visibleViewIds = visibleNavigation.map(([id]) => id).join(",");
   const applyNavigationTarget = useCallback((nextView: string, target: NavigationTarget = {}) => {
     setSelectedConnectionId(nextView === "connections" ? safeNavigationTarget(target.connection ?? null,"connection") : null);
@@ -1167,7 +1169,10 @@ function TenantWasalXApp({
                   <Tag filled hue={environment.hue}>{environment.label}</Tag>
                   {environment.detail ? <span className="wx-visually-hidden">{environment.detail}</span> : null}
                 </span>
-              ) : null}
+              ) : view === "overview" ? null : (
+                // Home says it below, in place of "Nothing needs you".
+                <HelpDeskNotCheckedTag className={styles.environment} health={liveData.health} />
+              )}
               <div id={PAGE_ACTIONS_ID} className={styles.actions} />
             </div>
             {place === "settings" && settingsPlace ? (

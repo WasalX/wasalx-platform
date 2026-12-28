@@ -11,7 +11,11 @@ import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
-import { openSettingsSection, waitForTenantView } from "./tenant-view-ready";
+import {
+  openSettingsSection,
+  tenantWorkspace,
+  waitForTenantView,
+} from "./tenant-view-ready";
 import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import {
   journeyCapturePath,
@@ -281,7 +285,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         "dir",
         locale === "ar" ? "rtl" : "ltr",
       );
-      const panel = page.locator("#settings-panel");
+      const panel = tenantWorkspace(page).locator("#settings-panel");
       await expect(
         panel.getByText(t("tenant.privacy.requests.emptyTitle"), {
           exact: true,
@@ -392,7 +396,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           await expect(
             page.locator('[data-application-ready="true"]'),
           ).toBeVisible();
-          const panel = page.locator("#settings-panel");
+          const panel = tenantWorkspace(page).locator("#settings-panel");
           await page.route(`**${readyExport}`, async (route) => {
             const response = await route.fetch();
             await route.fulfill({
@@ -551,7 +555,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         await expect(
           page.locator('[data-application-ready="true"]'),
         ).toBeVisible();
-        const panel = page.locator("#settings-panel");
+        const panel = tenantWorkspace(page).locator("#settings-panel");
         const resolved = panel.getByRole("spinbutton", {
           name: t("tenant.privacy.policy.resolvedDays"),
         });

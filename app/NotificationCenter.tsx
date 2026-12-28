@@ -125,6 +125,7 @@ export function NotificationCenter({
       {open ? (
         <Suspense fallback={null}>
           <NotificationPanel
+            health={data.health}
             items={listed}
             onClose={() => close(true)}
             onChoose={
