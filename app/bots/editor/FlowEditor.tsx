@@ -635,38 +635,38 @@ export function FlowEditor({
               </label>
             ) : null}
           </div>
-          {phone ? (
-            <Suspense fallback={<SectionLoading />}>
+          <Suspense fallback={<SectionLoading />}>
+            {phone ? (
               <FlowOutline {...shared} />
-            </Suspense>
-          ) : (
-            <Suspense
-              fallback={
-                <section className="bot-loading" aria-busy="true">
-                  <p
-                    className="sr-only"
-                    role="status"
-                    aria-label={t("bot.canvas.loading")}
-                  >
-                    {t("bot.canvas.loading")}
-                  </p>
-                  <span aria-hidden="true" />
-                  <span aria-hidden="true" />
-                  <span aria-hidden="true" />
-                </section>
-              }
-            >
-              <WorkflowCanvas
-                {...shared}
-                openNodeId={openStep?.id ?? null}
-                positions={presentation.nodePositions}
-                selectNode={selectNode}
-                setDefinition={setValue}
-                setNodePosition={setCanvasNodePosition}
-                triggerOpen={panel.kind === "settings"}
-              />
-            </Suspense>
-          )}
+            ) : (
+              <Suspense
+                fallback={
+                  <section className="bot-loading" aria-busy="true">
+                    <p
+                      className="sr-only"
+                      role="status"
+                      aria-label={t("bot.canvas.loading")}
+                    >
+                      {t("bot.canvas.loading")}
+                    </p>
+                    <span aria-hidden="true" />
+                    <span aria-hidden="true" />
+                    <span aria-hidden="true" />
+                  </section>
+                }
+              >
+                <WorkflowCanvas
+                  {...shared}
+                  openNodeId={openStep?.id ?? null}
+                  positions={presentation.nodePositions}
+                  selectNode={selectNode}
+                  setDefinition={setValue}
+                  setNodePosition={setCanvasNodePosition}
+                  triggerOpen={panel.kind === "settings"}
+                />
+              </Suspense>
+            )}
+          </Suspense>
         </div>
         {panelBody && !sheet ? (
           <aside aria-label={panelTitle} className={styles.panel}>

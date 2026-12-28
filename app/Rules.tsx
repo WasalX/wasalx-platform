@@ -75,34 +75,36 @@ export function Rules({
     null,
   );
   const testOutput = useRef<HTMLDivElement>(null);
-  const ruleGroups = useMemo(
-    () => [
-      ...new Map(
-        [...groups, ...additionalRuleGroups].map((group) => [
-          String(group.id),
-          group,
-        ]),
-      ).values(),
-    ],
-    [additionalRuleGroups, groups],
-  );
+  const ruleGroups = [
+    ...new Map(
+      [...groups, ...additionalRuleGroups].map((group) => [
+        String(group.id),
+        group,
+      ]),
+    ).values(),
+  ];
   const canLoadMoreGroups = loadedPageHasMore ?? groups.length === 200;
-  const testGroup = useMemo(
-    () =>
-      ruleGroups.find((group) => String(group.id) === testGroupId) ??
-      ruleGroups[0],
-    [ruleGroups, testGroupId],
-  );
+  const testGroup =
+    ruleGroups.find((group) => String(group.id) === testGroupId) ??
+    ruleGroups[0];
   const testGroupNameCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const group of ruleGroups) {
+    for (const group of groups) {
+      const name = String(
+        group.name ?? group.display_name ?? t("tenant.rules.tester.defaultGroup"),
+      );
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    for (const group of additionalRuleGroups) {
+      if (groups.some((existing) => String(existing.id) === String(group.id)))
+        continue;
       const name = String(
         group.name ?? group.display_name ?? t("tenant.rules.tester.defaultGroup"),
       );
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     return counts;
-  }, [ruleGroups, t]);
+  }, [additionalRuleGroups, groups, t]);
   const configuredLimit = Number(testGroup?.max_identifiers ?? 20);
   const maxIdentifiers =
     Number.isInteger(configuredLimit) &&

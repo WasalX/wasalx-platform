@@ -217,7 +217,6 @@ const StepEdgeLine = memo(function StepEdgeLine({
 
 const nodeTypes = { workflow: WorkflowNode, trigger: TriggerCard };
 const edgeTypes = { step: StepEdgeLine };
-const FIT_VIEW_OPTIONS = { maxZoom: 1, padding: 0.12 } as const;
 const PRO_OPTIONS = { hideAttribution: true } as const;
 
 export function WorkflowCanvas({
@@ -576,7 +575,7 @@ export function WorkflowCanvas({
           edgeTypes={edgeTypes}
           elementsSelectable
           fitView
-          fitViewOptions={FIT_VIEW_OPTIONS}
+          fitViewOptions={{ maxZoom: 1, padding: 0.12 }}
           maxZoom={1.5}
           minZoom={0.35}
           nodeTypes={nodeTypes}

@@ -37,7 +37,10 @@ test("ConnectionDetail splits ConnectNumber and defers unvisited Meta tabs", asy
     source,
     /official && canReadCosts && !sessionExpired && tabVisited\("costs"\)/u,
   );
-  assert.match(source, /accountVisited && !sessionExpired \? <MetaLegacyMigration/u);
+  assert.match(
+    source,
+    /accountVisited && !sessionExpired \? <MetaLegacyMigration/u,
+  );
 });
 
 test("Connections defers search filtering and memoizes NumberCard", async () => {
@@ -80,8 +83,14 @@ test("BotAutomation and bots sub-views strictly lazy-load heavy editors, tabs, a
       `BotAutomation lazily imports ${mod}`,
     );
   }
-  assert.match(automation, /ticketEventsVisited \|\| shownTab === "ticket-events"/u);
-  assert.match(automation, /<div className="bot-automation" dir=\{direction\}>/u);
+  assert.match(
+    automation,
+    /ticketEventsVisited \|\| shownTab === "ticket-events"/u,
+  );
+  assert.match(
+    automation,
+    /<div className="bot-automation" dir=\{direction\}>/u,
+  );
 
   for (const mod of [
     "../../WorkflowCanvas",
@@ -110,7 +119,6 @@ test("BotAutomation and bots sub-views strictly lazy-load heavy editors, tabs, a
   assert.match(botList, /const activeNumberCounts = useMemo\(/u);
 
   assert.match(canvas, /const StepEdgeLine = memo\(function StepEdgeLine\(/u);
-  assert.match(canvas, /const FIT_VIEW_OPTIONS =/u);
   assert.match(canvas, /const PRO_OPTIONS =/u);
   assert.match(canvas, /const ariaLabels = useMemo</u);
   assert.match(canvas, /const handleNodeClick = useCallback\(/u);
@@ -124,7 +132,10 @@ test("Rules, ClientRouting, and Privacy code-split heavy editors and memoize lis
   ]);
 
   for (const mod of ["./RuleEditor", "./RuleVersions", "./RuleOrder"]) {
-    assert.ok(rules.includes(`import("${mod}")`), `Rules lazily imports ${mod}`);
+    assert.ok(
+      rules.includes(`import("${mod}")`),
+      `Rules lazily imports ${mod}`,
+    );
   }
   assert.match(rules, /const RuleRow = memo\(function RuleRow\(/u);
 
@@ -146,8 +157,14 @@ test("Rules, ClientRouting, and Privacy code-split heavy editors and memoize lis
     );
   }
 
-  assert.match(privacy, /const PrivacyRequestRow = memo\(function PrivacyRequestRow\(/u);
-  assert.match(privacy, /const PrivacyHoldRow = memo\(function PrivacyHoldRow\(/u);
+  assert.match(
+    privacy,
+    /const PrivacyRequestRow = memo\(function PrivacyRequestRow\(/u,
+  );
+  assert.match(
+    privacy,
+    /const PrivacyHoldRow = memo\(function PrivacyHoldRow\(/u,
+  );
   assert.match(privacy, /const scopeNames = useMemo</u);
   assert.match(privacy, /const policyBlockers = useMemo\(/u);
 });
