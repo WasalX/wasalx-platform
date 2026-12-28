@@ -5,6 +5,7 @@ import type { BotConversationPageQuery } from "./bot-conversations";
 import { portalDataBackend, sitesPrivateDemoError } from "./backend";
 import { fixtureListPage, type ListQuery } from "./list-page.ts";
 import { MAX_LIST_PAGE_SIZE } from "../packages/core/src/list-page.ts";
+import { AUDIT_TARGET_ID_MAX_LENGTH } from "../packages/core/src/audit-areas.ts";
 
 const backend = portalDataBackend();
 const fixtureMode = backend === "fixture";
@@ -659,7 +660,7 @@ function auditTargetFilter(targetId: string | undefined) {
   if (targetId === undefined) {
     return { sql: "", values: [], matches: () => true };
   }
-  if (!targetId || targetId.length > 2048 || Array.from(targetId).some((character) => {
+  if (!targetId || targetId.length > AUDIT_TARGET_ID_MAX_LENGTH || Array.from(targetId).some((character) => {
     const code = character.charCodeAt(0);
     return code < 32 || code === 127;
   })) {
