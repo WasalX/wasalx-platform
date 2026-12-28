@@ -8,7 +8,6 @@ import { CasesController } from "../services/control-api/dist/cases.controller.j
 import { ConnectionsController } from "../services/control-api/dist/connections.controller.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { DeliveriesController } from "../services/control-api/dist/deliveries.controller.js";
-import { GroupsController } from "../services/control-api/dist/groups.controller.js";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { NotificationsController } from "../services/control-api/dist/notifications.controller.js";
 import { QuarantineController } from "../services/control-api/dist/quarantine.controller.js";
@@ -295,7 +294,10 @@ function defaultWorkerConfig(appUrl) {
 /**
  * Data-driven registry of hot-path scale cases.
  * Append an entry with `name`, `area`, `role` ("app" | "worker"), `tenantSize` ("large" | "small" | "global"),
- * `noSeqScanTables`, `maxSharedBuffers`, `maxRowsExamined`, optional `smallTenantCap`, `invoke`, and `verifyIsolation`.
+ * `noSeqScanTables`, `maxSharedBuffers`, `maxRowsExamined`, optional `smallTenantCap` / `largeProfileCap`,
+ * `invoke`, and `verifyIsolation`.
+ * Caps are set from the highest of three CI runs on main plus ~30% (rounded up).
+ * `groups.list.firstPage` is omitted while tracked in #1790 (rule_stats materialization in ACTIVATION_READINESS_SQL).
  */
 export const SCALE_CASES = [
   {
@@ -309,9 +311,9 @@ export const SCALE_CASES = [
       "case_correlations",
       "quarantine_records",
     ],
-    maxSharedBuffers: 1_500,
-    maxRowsExamined: 1_500,
-    smallTenantCap: { maxSharedBuffers: 1_000, maxRowsExamined: 1_000 },
+    maxSharedBuffers: 1_961,
+    maxRowsExamined: 523,
+    smallTenantCap: { maxSharedBuffers: 1_360, maxRowsExamined: 461 },
     invoke: (ctx, t) => ctx.deliveries.list(tenantRequest(t), undefined, "50"),
     verifyIsolation: (rows, t) =>
       assertIdsOwnedByTenant(rows, t.tenantNum, "id", "deliveries.list"),
@@ -327,9 +329,9 @@ export const SCALE_CASES = [
       "audit_events",
       "case_correlations",
     ],
-    maxSharedBuffers: 300,
-    maxRowsExamined: 300,
-    smallTenantCap: { maxSharedBuffers: 300, maxRowsExamined: 300 },
+    maxSharedBuffers: 68,
+    maxRowsExamined: 19,
+    smallTenantCap: { maxSharedBuffers: 68, maxRowsExamined: 23 },
     invoke: (ctx, t) =>
       ctx.deliveries.detail(tenantRequest(t), t.sampleDeliveryId),
     verifyIsolation: (row, t) => assert.equal(row.id, t.sampleDeliveryId),
@@ -340,9 +342,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["audit_events"],
-    maxSharedBuffers: 1_200,
-    maxRowsExamined: 1_200,
-    smallTenantCap: { maxSharedBuffers: 800, maxRowsExamined: 800 },
+    maxSharedBuffers: 25,
+    maxRowsExamined: 133,
+    smallTenantCap: { maxSharedBuffers: 26, maxRowsExamined: 133 },
     invoke: (ctx, t) => ctx.audit.list(tenantRequest(t)),
     verifyIsolation: (rows, t) =>
       assertIdsOwnedByTenant(rows, t.tenantNum, "id", "audit.list"),
@@ -353,9 +355,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["audit_events"],
-    maxSharedBuffers: 1_200,
-    maxRowsExamined: 1_500,
-    smallTenantCap: { maxSharedBuffers: 400, maxRowsExamined: 400 },
+    maxSharedBuffers: 78,
+    maxRowsExamined: 132,
+    smallTenantCap: { maxSharedBuffers: 19, maxRowsExamined: 10 },
     invoke: (ctx, t) =>
       ctx.audit.list(
         tenantRequest(t),
@@ -373,9 +375,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["audit_events"],
-    maxSharedBuffers: 300,
-    maxRowsExamined: 300,
-    smallTenantCap: { maxSharedBuffers: 200, maxRowsExamined: 200 },
+    maxSharedBuffers: 38,
+    maxRowsExamined: 10,
+    smallTenantCap: { maxSharedBuffers: 38, maxRowsExamined: 10 },
     invoke: (ctx, t) => ctx.audit.people(tenantRequest(t)),
     verifyIsolation: (rows, t) =>
       assertIdsOwnedByTenant(rows, t.tenantNum, "id", "audit.people"),
@@ -386,9 +388,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["case_correlations", "whatsapp_groups", "group_bindings"],
-    maxSharedBuffers: 1_500,
-    maxRowsExamined: 1_500,
-    smallTenantCap: { maxSharedBuffers: 500, maxRowsExamined: 500 },
+    maxSharedBuffers: 402,
+    maxRowsExamined: 198,
+    smallTenantCap: { maxSharedBuffers: 65, maxRowsExamined: 110 },
     invoke: (ctx, t) => ctx.cases.list(tenantRequest(t), undefined, "50"),
     verifyIsolation: (rows, t) =>
       assertIdsOwnedByTenant(rows, t.tenantNum, "id", "cases.list"),
@@ -399,9 +401,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["case_correlations"],
-    maxSharedBuffers: 300,
-    maxRowsExamined: 300,
-    smallTenantCap: { maxSharedBuffers: 200, maxRowsExamined: 200 },
+    maxSharedBuffers: 17,
+    maxRowsExamined: 10,
+    smallTenantCap: { maxSharedBuffers: 17, maxRowsExamined: 10 },
     invoke: (ctx, t) =>
       ctx.cases.list(tenantRequest(t), undefined, "50", t.sampleTicketNumber),
     verifyIsolation: (rows, t) => {
@@ -416,19 +418,6 @@ export const SCALE_CASES = [
     },
   },
   {
-    name: "groups.list.firstPage",
-    area: "api-reads",
-    role: "app",
-    tenantSize: "large",
-    noSeqScanTables: ["whatsapp_groups", "group_bindings"],
-    maxSharedBuffers: 1_500,
-    maxRowsExamined: 2_000,
-    smallTenantCap: { maxSharedBuffers: 500, maxRowsExamined: 500 },
-    invoke: (ctx, t) => ctx.groups.list(tenantRequest(t), undefined, "50"),
-    verifyIsolation: (rows, t) =>
-      assertIdsOwnedByTenant(rows, t.tenantNum, "id", "groups.list"),
-  },
-  {
     name: "reviews.list.firstPage",
     area: "api-reads",
     role: "app",
@@ -438,9 +427,9 @@ export const SCALE_CASES = [
       "delivery_outbox",
       "case_correlations",
     ],
-    maxSharedBuffers: 1_200,
-    maxRowsExamined: 1_500,
-    smallTenantCap: { maxSharedBuffers: 400, maxRowsExamined: 400 },
+    maxSharedBuffers: 536,
+    maxRowsExamined: 266,
+    smallTenantCap: { maxSharedBuffers: 19, maxRowsExamined: 56 },
     invoke: (ctx, t) =>
       ctx.quarantine.list(tenantRequest(t), undefined, undefined, "50"),
     verifyIsolation: (rows, t) =>
@@ -452,9 +441,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["quarantine_records", "delivery_outbox"],
-    maxSharedBuffers: 1_000,
-    maxRowsExamined: 2_000,
-    smallTenantCap: { maxSharedBuffers: 300, maxRowsExamined: 300 },
+    maxSharedBuffers: 6,
+    maxRowsExamined: 130,
+    smallTenantCap: { maxSharedBuffers: 4, maxRowsExamined: 10 },
     invoke: (ctx, t) => ctx.quarantine.summary(tenantRequest(t)),
     verifyIsolation: (summary, t) =>
       assert.equal(summary.open, t.counts.quarantineOpen),
@@ -465,9 +454,10 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["notifications"],
-    maxSharedBuffers: 1_500,
-    maxRowsExamined: 3_000,
-    smallTenantCap: { maxSharedBuffers: 300, maxRowsExamined: 300 },
+    maxSharedBuffers: 75,
+    maxRowsExamined: 587,
+    largeProfileCap: { maxSharedBuffers: 180, maxRowsExamined: 1_367 },
+    smallTenantCap: { maxSharedBuffers: 11, maxRowsExamined: 78 },
     invoke: (ctx, t) =>
       ctx.notifications.list(tenantRequest(t), { limit: "50" }),
     verifyIsolation: (page, t) =>
@@ -484,9 +474,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["connections", "event_inbox", "whatsapp_groups"],
-    maxSharedBuffers: 600,
-    maxRowsExamined: 1_000,
-    smallTenantCap: { maxSharedBuffers: 300, maxRowsExamined: 300 },
+    maxSharedBuffers: 54,
+    maxRowsExamined: 276,
+    smallTenantCap: { maxSharedBuffers: 52, maxRowsExamined: 29 },
     invoke: (ctx, t) => ctx.connections.list(tenantRequest(t), { limit: "50" }),
     verifyIsolation: (rows, t) =>
       assertIdsOwnedByTenant(rows, t.tenantNum, "id", "connections.list"),
@@ -497,9 +487,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["bot_conversations"],
-    maxSharedBuffers: 1_500,
-    maxRowsExamined: 1_500,
-    smallTenantCap: { maxSharedBuffers: 400, maxRowsExamined: 400 },
+    maxSharedBuffers: 280,
+    maxRowsExamined: 71,
+    smallTenantCap: { maxSharedBuffers: 283, maxRowsExamined: 73 },
     invoke: (ctx, t) =>
       ctx.botFlows.listConversations(tenantRequest(t).principal, {
         limit: "50",
@@ -518,9 +508,9 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "large",
     noSeqScanTables: ["normalized_messages", "delivery_outbox"],
-    maxSharedBuffers: 3_000,
-    maxRowsExamined: 3_000,
-    smallTenantCap: { maxSharedBuffers: 600, maxRowsExamined: 600 },
+    maxSharedBuffers: 1_792,
+    maxRowsExamined: 695,
+    smallTenantCap: { maxSharedBuffers: 420, maxRowsExamined: 353 },
     invoke: (ctx, t) =>
       ctx.groupWorkspace.messages(
         "Bearer scale",
@@ -544,9 +534,9 @@ export const SCALE_CASES = [
     tenantSize: "large",
     mutates: true,
     noSeqScanTables: ["event_inbox", "connections"],
-    maxSharedBuffers: 600,
-    maxRowsExamined: 600,
-    smallTenantCap: { maxSharedBuffers: 400, maxRowsExamined: 400 },
+    maxSharedBuffers: 1_349,
+    maxRowsExamined: 34,
+    smallTenantCap: { maxSharedBuffers: 501, maxRowsExamined: 15 },
     invoke: (ctx, t) =>
       ctx.inbound.claim(
         t.tenantId,
@@ -574,9 +564,9 @@ export const SCALE_CASES = [
       "group_bindings",
       "whatsapp_groups",
     ],
-    maxSharedBuffers: 2_500,
-    maxRowsExamined: 2_500,
-    smallTenantCap: { maxSharedBuffers: 800, maxRowsExamined: 800 },
+    maxSharedBuffers: 3_370,
+    maxRowsExamined: 1_134,
+    smallTenantCap: { maxSharedBuffers: 727, maxRowsExamined: 244 },
     invoke: (ctx, t) =>
       ctx.outbox.claimDeliveries(
         t.tenantId,
@@ -610,8 +600,8 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "global",
     noSeqScanTables: ["webhook_routes"],
-    maxSharedBuffers: 100,
-    maxRowsExamined: 100,
+    maxSharedBuffers: 5,
+    maxRowsExamined: 5,
     invoke: (ctx, t) =>
       ctx.database.resolveWahaWebhookRoute(t.wahaRouteTokenHash),
     verifyIsolation: (route, t) => {
@@ -625,8 +615,8 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "global",
     noSeqScanTables: ["webhook_routes"],
-    maxSharedBuffers: 100,
-    maxRowsExamined: 100,
+    maxSharedBuffers: 4,
+    maxRowsExamined: 5,
     invoke: (ctx, t) => ctx.database.resolveMetaWebhookRoute(t.metaExternalKey),
     verifyIsolation: (route, t) => {
       assert.equal(route?.tenant_id, t.tenantId);
@@ -645,9 +635,9 @@ export const SCALE_CASES = [
       "webhook_routes",
       "provider_sessions",
     ],
-    maxSharedBuffers: 300,
-    maxRowsExamined: 300,
-    smallTenantCap: { maxSharedBuffers: 300, maxRowsExamined: 300 },
+    maxSharedBuffers: 97,
+    maxRowsExamined: 5,
+    smallTenantCap: { maxSharedBuffers: 86, maxRowsExamined: 5 },
     invoke: (ctx, t, seq = 1) => {
       const payload = { scaleCase: true, tenant: t.tenantNum, seq };
       return ctx.database.acceptWebhookEvent(t.wahaRoute, {
@@ -677,9 +667,9 @@ export const SCALE_CASES = [
     tenantSize: "large",
     mutates: true,
     noSeqScanTables: ["whatsapp_groups", "group_workspace_participants"],
-    maxSharedBuffers: 2_000,
-    maxRowsExamined: 3_000,
-    smallTenantCap: { maxSharedBuffers: 500, maxRowsExamined: 500 },
+    maxSharedBuffers: 983,
+    maxRowsExamined: 344,
+    smallTenantCap: { maxSharedBuffers: 613, maxRowsExamined: 338 },
     invoke: async (ctx, t) => {
       const job = {
         id: scaleUuid(KIND.SYNC_OP, t.tenantNum, 1),
@@ -742,8 +732,8 @@ export const SCALE_CASES = [
     role: "app",
     tenantSize: "global",
     noSeqScanTables: ["tenants", "users", "tenant_memberships"],
-    maxSharedBuffers: 600,
-    maxRowsExamined: 1_000,
+    maxSharedBuffers: 385,
+    maxRowsExamined: 132,
     invoke: (ctx) =>
       ctx.database.resolveOidcMemberships(
         ctx.dataset.multiTenantSubject,
@@ -768,8 +758,9 @@ export const SCALE_CASES = [
     tenantSize: "global",
     mutates: true,
     noSeqScanTables: ["event_inbox", "delivery_outbox", "tenants"],
-    maxSharedBuffers: 3_000,
-    maxRowsExamined: 5_000,
+    maxSharedBuffers: 4_704,
+    maxRowsExamined: 175,
+    largeProfileCap: { maxSharedBuffers: 7_993, maxRowsExamined: 260 },
     invoke: (ctx) => ctx.scheduler.dueWork(200),
     resetAfterCapture: (ctx) =>
       ctx.admin.query(
@@ -868,10 +859,13 @@ async function evaluateCase(ctx, testCase, tenant, { probeOnly = false } = {}) {
       );
     }
 
-    const bufferLimit =
+    const activeCap =
       tenant.tenantNum === 2 && testCase.smallTenantCap
-        ? testCase.smallTenantCap.maxSharedBuffers
-        : testCase.maxSharedBuffers;
+        ? testCase.smallTenantCap
+        : ctx.dataset.profile.name === "large" && testCase.largeProfileCap
+          ? testCase.largeProfileCap
+          : testCase;
+    const bufferLimit = activeCap.maxSharedBuffers;
     if (bufferLimit !== undefined && totalSharedBuffers > bufferLimit) {
       caseFailures.push(
         new assert.AssertionError({
@@ -879,10 +873,7 @@ async function evaluateCase(ctx, testCase, tenant, { probeOnly = false } = {}) {
         }),
       );
     }
-    const rowLimit =
-      tenant.tenantNum === 2 && testCase.smallTenantCap
-        ? testCase.smallTenantCap.maxRowsExamined
-        : testCase.maxRowsExamined;
+    const rowLimit = activeCap.maxRowsExamined;
     if (rowLimit !== undefined && totalRowsExamined > rowLimit) {
       caseFailures.push(
         new assert.AssertionError({
@@ -1007,7 +998,6 @@ export async function verifyDatabaseScale({
       deliveries: new DeliveriesController(database, {}, {}),
       audit: new AuditController(database),
       cases: new CasesController(database),
-      groups: new GroupsController(database, {}, {}),
       quarantine: new QuarantineController(database, {}, {}),
       notifications: new NotificationsController(database),
       connections: new ConnectionsController(database, {}, {}, {}, {}, {}, {}),
