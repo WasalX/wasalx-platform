@@ -82,7 +82,23 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
     if (message?.startsWith("duration:") && start > 0)
       plans.push(JSON.parse(message.slice(start)));
   });
+  const tables = [
+    "tenant_memberships",
+    "native_membership_projections",
+    "tenant_invitations",
+    "meta_signup_attempts",
+    "provider_sessions",
+    "event_inbox",
+    "normalized_messages",
+  ];
   try {
+    // Before the transaction below, which locks these tables until it is rolled back.
+    for (const table of tables)
+      await assert.rejects(
+        app.query(`SELECT 1 FROM ${table} LIMIT 1`),
+        (error) => error.code === "42501",
+        `${table} must refuse a query without a workspace`,
+      );
     await admin.query("BEGIN");
     await admin.query("SET LOCAL session_replication_role=replica");
     // Rows from earlier scenarios would compete for the bounded pages; all of this is rolled back.
@@ -448,22 +464,8 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
       ],
     );
 
-    // The application role needs a workspace for every table behind these functions.
-    const tables = [
-      "tenant_memberships",
-      "native_membership_projections",
-      "tenant_invitations",
-      "meta_signup_attempts",
-      "provider_sessions",
-      "event_inbox",
-      "normalized_messages",
-    ];
+    // Inside one workspace, the application role sees no other workspace's rows.
     for (const table of tables) {
-      await assert.rejects(
-        app.query(`SELECT 1 FROM ${table} LIMIT 1`),
-        (error) => error.code === "42501",
-        `${table} must refuse a query without a workspace`,
-      );
       const seen = await call(
         "wasalx_app",
         `SELECT count(*) FILTER (WHERE tenant_id=$1)::integer AS own,count(*) FILTER (WHERE tenant_id<>$1)::integer AS foreign FROM ${table}`,
