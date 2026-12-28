@@ -43,7 +43,7 @@ async function serviceToken(scope="zammad:ticket-state"){
     .setSubject(instanceId).setIssuedAt(now).setExpirationTime(now+120).setJti(crypto.randomUUID())
     .sign(new TextEncoder().encode(secret));
 }
-function serviceAuth(){return new ServiceAuthService({rows:async(id,sql,values)=>{assert.equal(id,tenantId);assert.match(sql,/service_secret_reference/);return values[1]===instanceId?[{id:instanceId,tenant_id:tenantId,service_secret_reference:secretReference}]:[]}},{resolveSigningSecret:async(reference,owner)=>{assert.equal(reference,secretReference);assert.deepEqual(owner,{tenantId,instanceId});return secret}})}
+function serviceAuth(){const consumed=new Set();const rows=async(id,sql,values)=>{assert.equal(id,tenantId);assert.match(sql,/service_secret_reference/);return values[1]===instanceId?[{id:instanceId,tenant_id:tenantId,service_secret_reference:secretReference}]:[]};return new ServiceAuthService({rows,withTenant:async(_tenant,operation)=>operation({query:async(sql,values=[])=>({rows:sql.includes("zammad_service_assertion_jtis")?(consumed.has(values[2])?[]:(consumed.add(values[2]),[{jti:values[2]}])):await rows(tenantId,sql,values)})})},{resolveSigningSecret:async(reference,owner)=>{assert.equal(reference,secretReference);assert.deepEqual(owner,{tenantId,instanceId});return secret}})}
 
 function transitionBody(overrides={}){
   const transitionedAt=new Date(Date.now()-1_000).toISOString();
@@ -480,7 +480,7 @@ test("portal BFF and premium case UI expose complete loading, error, empty, and 
   assert.match(component,/ModalDialog/);assert.match(component,/data-modal-initial-focus/);
   assert.match(component,/role="status"[\s\S]{0,120}cases\.loading/u);
   assert.match(component,/visible\.length \? <WideTable>[\s\S]*<\/table><\/WideTable>/u);
-  assert.match(component,/className=\{`stacked-table \$\{styles\.table\}`\}/u);assert.match(style,/@media \(max-width: 760px\) \{[\s\S]*\.table tbody tr \{\s*display: flex;\s*flex-wrap: wrap;/u);
+  assert.match(component,/className=\{`stacked-table \$\{styles\.table\}`\}/u);assert.match(style,/@media \(max-width: 760px\) \{[\s\S]*\.table tbody tr \{[\s\S]*grid-template-areas:\s*"reference state"\s*"ticket time"\s*"group group"\s*"action action"/u);assert.match(style,/\.table td:nth-child\(4\) \{\s*grid-area: state;\s*justify-self: end;/u);assert.match(style,/\.table td:nth-child\(6\) \{\s*grid-area: action;/u);
   assert.match(component,/mutationError\.code === "REAUTHENTICATION_REQUIRED"/u);
   assert.match(component,/return_to=%2Fapp%3Fview%3Dcases/u);
   assert.doesNotMatch(component,/reauthenticate\|authentication\|sign in again|إعادة المصادقة\|المصادقة/u);
