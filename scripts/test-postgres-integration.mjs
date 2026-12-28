@@ -82,6 +82,7 @@ import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
+import { verifyDueWorkDiscovery } from "../tests/due-work-discovery-postgres.mjs";
 import { verifyInboundClaimOrder } from "../tests/inbound-claim-order-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
@@ -6339,6 +6340,7 @@ if (shouldRun("workspaceClosure")) {
     ["ticketEventFeedbackInserts",()=>verifyTicketEventFeedbackInserts({adminUrl})],
     ["inboundClaimOrder",()=>verifyInboundClaimOrder({adminUrl,workerConfig:connectorWorkerConfig})],
     ["tenantDiscovery", () => verifyTenantDiscovery({ adminUrl, appUrl })],
+    ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
