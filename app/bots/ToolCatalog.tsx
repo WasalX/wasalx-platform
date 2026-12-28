@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbortError } from "../../lib/bot-conversations";
 import { formatNumber } from "../../lib/i18n/format";
 import {
@@ -28,8 +28,12 @@ import {
   responseError,
   type Row,
 } from "./shared";
-import { ToolForm } from "./ToolForm";
+import { SectionLoading } from "../tenant-ui";
 import styles from "./bots.module.css";
+
+const ToolForm = lazy(async () => ({
+  default: (await import("./ToolForm")).ToolForm,
+}));
 
 export function PluginCatalog({
   canWrite,
@@ -353,6 +357,7 @@ function Actions({
   const [editing, setEditing] = useState<Row | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const groupedActions = useMemo(() => groupActions(rows), [rows]);
   const editAction = async (row: Row) => {
     setDetailLoading(true);
     setDetailError(null);
@@ -407,7 +412,7 @@ function Actions({
               <span>{t("botList.tool.kind")}</span>
               <span>{t("botList.column.status")}</span>
             </div>
-            {groupActions(rows).flatMap(({ key, actions: grouped }) =>
+            {groupedActions.flatMap(({ key, actions: grouped }) =>
               grouped.map((row) => (
                 <article className={styles.item} key={String(row.id)}>
                   <div className={styles.name}>
@@ -490,24 +495,26 @@ function Actions({
         </div>
       ) : null}
       {editing ? (
-        <ToolForm
-          row={editing}
-          integrations={integrations}
-          saving={saving}
-          mutationError={mutationError}
-          mutationHeaders={mutationHeaders}
-          cancel={() => {
-            clearMutationError();
-            setEditing(null);
-          }}
-          save={async (body, credential) => {
-            if (await saveAction(body, credential)) setEditing(null);
-          }}
-          restore={async (actionKey, revision, expectedRevision) => {
-            if (await restoreAction(actionKey, revision, expectedRevision))
+        <Suspense fallback={<SectionLoading />}>
+          <ToolForm
+            row={editing}
+            integrations={integrations}
+            saving={saving}
+            mutationError={mutationError}
+            mutationHeaders={mutationHeaders}
+            cancel={() => {
+              clearMutationError();
               setEditing(null);
-          }}
-        />
+            }}
+            save={async (body, credential) => {
+              if (await saveAction(body, credential)) setEditing(null);
+            }}
+            restore={async (actionKey, revision, expectedRevision) => {
+              if (await restoreAction(actionKey, revision, expectedRevision))
+                setEditing(null);
+            }}
+          />
+        </Suspense>
       ) : null}
     </div>
   );

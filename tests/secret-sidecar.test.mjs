@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import test from 'node:test';
 import { secretHandler, kubernetesTransport } from '../tools/production-secret-sidecar.mjs';
+import { SecretResolutionError, SidecarSecretResolver } from '../services/connector-worker/dist/services/connector-worker/src/secrets.js';
 
 test('secret contract preserves durable values and separates reader/writer authority', async t => {
   const readToken = 'r'.repeat(40), writeToken = 'w'.repeat(40);
@@ -128,4 +129,220 @@ test('production setup rejects shared credentials, invalid namespaces and insecu
   for (const origin of ['http://kubernetes/', 'https://user:password@kubernetes/', 'https://kubernetes/path', 'https://kubernetes/?token=x']) {
     assert.throws(() => kubernetesTransport({ origin }));
   }
+});
+
+const zammadOwner = tenantId => ({ kind: 'zammad', tenantId, purpose: 'service' });
+const zammadReference = tenantId => `secret://tenants/${tenantId}/zammad/service`;
+const isTerminal = error => error instanceof SecretResolutionError && !error.retryable;
+const isRetryable = error => error instanceof SecretResolutionError && error.retryable;
+
+/** A resolver on a fake clock, over a mock sidecar whose replies the test controls. */
+function cachedResolver(t, { trusted = [], ...cache } = {}) {
+  const clock = { now: 0 };
+  const calls = [];
+  const sidecar = { calls, reply: () => Response.json({ token: `token-${calls.length}` }) };
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    calls.push(JSON.parse(init.body).reference);
+    return sidecar.reply();
+  });
+  const resolver = new SidecarSecretResolver('http://secrets.internal', 'read-token', false, trusted, { ttlMs: 15_000, now: () => clock.now, ...cache });
+  return { resolver, sidecar, calls, clock };
+}
+
+test('worker secret cache shares one sidecar request between concurrent and repeated lookups', async t => {
+  const { resolver, calls } = cachedResolver(t);
+  const results = await Promise.all(Array.from({ length: 25 }, () => resolver.resolve(zammadReference('a'), zammadOwner('a'))));
+  assert.equal(calls.length, 1);
+  assert.ok(results.every(secret => secret.token === 'token-1'));
+  // Key order in the owner object is not part of its identity.
+  await resolver.resolve(zammadReference('a'), { purpose: 'service', tenantId: 'a', kind: 'zammad' });
+  assert.equal(calls.length, 1);
+  await resolver.resolve(zammadReference('b'), zammadOwner('b'));
+  assert.deepEqual(calls, [zammadReference('a'), zammadReference('b')]);
+});
+
+test('worker secret cache checks ownership and trust before any warm or in-flight value', async t => {
+  const waha = 'secret://platform/waha/admin';
+  const { resolver, sidecar, calls } = cachedResolver(t, { trusted: [waha] });
+  const reference = zammadReference('a');
+  const release = Promise.withResolvers();
+  sidecar.reply = async () => { await release.promise; return Response.json({ token: 'tenant-a-token' }); };
+  const inFlight = resolver.resolve(reference, zammadOwner('a'));
+  const wrongOwners = [
+    zammadOwner('b'),
+    { kind: 'zammad', tenantId: 'a', purpose: 'privacy' },
+    { kind: 'routing', tenantId: 'a' },
+    { kind: 'exact', expectedReference: waha },
+    // Matches the reference, but the reference is not in trusted worker configuration.
+    { kind: 'exact', expectedReference: reference },
+  ];
+  for (const owner of wrongOwners) await assert.rejects(resolver.resolve(reference, owner), isTerminal);
+  release.resolve();
+  assert.deepEqual(await inFlight, { token: 'tenant-a-token' });
+  await resolver.resolve(waha, { kind: 'exact', expectedReference: waha });
+  assert.equal(calls.length, 2);
+  for (const owner of wrongOwners) {
+    await assert.rejects(resolver.resolve(reference, owner), isTerminal);
+    await assert.rejects(resolver.resolve(reference, owner, { bypassCache: true }), isTerminal);
+  }
+  await assert.rejects(resolver.resolve(waha, zammadOwner('a')), isTerminal);
+  await assert.rejects(resolver.resolve('https://invalid', zammadOwner('a')), isTerminal);
+  assert.equal(calls.length, 2);
+});
+
+test('worker secret cache keys by owner as well as reference', async t => {
+  const { resolver, calls } = cachedResolver(t);
+  const reference = 'secret://tenants/a/bot-actions/lookup';
+  const owner = actionKind => ({ kind: 'bot-action', tenantId: 'a', actionKey: 'lookup', actionKind });
+  await resolver.resolve(reference, owner('HTTP_JSON'));
+  await resolver.resolve(reference, owner('NOTION_CREATE_PAGE'));
+  assert.equal(calls.length, 2);
+  resolver.invalidate(reference, owner('HTTP_JSON'));
+  await resolver.resolve(reference, owner('NOTION_CREATE_PAGE'));
+  assert.equal(calls.length, 2);
+  await resolver.resolve(reference, owner('HTTP_JSON'));
+  assert.equal(calls.length, 3);
+  resolver.invalidate(reference);
+  await resolver.resolve(reference, owner('HTTP_JSON'));
+  await resolver.resolve(reference, owner('NOTION_CREATE_PAGE'));
+  assert.equal(calls.length, 5);
+});
+
+test('worker secret cache never keeps a failure and releases unread error bodies', async t => {
+  const { resolver, sidecar, calls } = cachedResolver(t);
+  const resolve = () => resolver.resolve(zammadReference('a'), zammadOwner('a'));
+  let cancelled = 0;
+  const unread = (status, headers) => new Response(new ReadableStream({ cancel() { cancelled++; } }), { status, headers });
+  const failures = [
+    [() => unread(500), isRetryable, 1],
+    [() => unread(404), isTerminal, 1],
+    [() => unread(401), isTerminal, 1],
+    [() => unread(200, { 'content-type': 'text/html' }), isTerminal, 1],
+    [() => unread(200, { 'content-type': 'application/json', 'content-length': '999999' }), isTerminal, 1],
+    [() => { throw new TypeError('connection refused'); }, isRetryable, 0],
+    [() => Response.json({ unknown: 'field' }), isTerminal, 0],
+  ];
+  for (const [reply, expected, cancels] of failures) {
+    sidecar.reply = reply;
+    const before = { calls: calls.length, cancelled };
+    // Concurrent callers share the one failure; the next call asks again.
+    for (const outcome of await Promise.allSettled([resolve(), resolve()])) assert.ok(outcome.status === 'rejected' && expected(outcome.reason));
+    assert.equal(calls.length, before.calls + 1);
+    await assert.rejects(resolve(), expected);
+    assert.equal(calls.length, before.calls + 2);
+    assert.equal(cancelled, before.cancelled + 2 * cancels);
+  }
+  sidecar.reply = () => Response.json({ token: 'recovered' });
+  assert.deepEqual(await resolve(), { token: 'recovered' });
+});
+
+test('invalidating a worker secret forces a fresh read and discards an older in-flight value', async t => {
+  const { resolver, sidecar, calls } = cachedResolver(t);
+  const reference = zammadReference('a'), owner = zammadOwner('a');
+  await resolver.resolve(reference, owner);
+  resolver.invalidate(reference);
+  assert.deepEqual(await resolver.resolve(reference, owner), { token: 'token-2' });
+  resolver.invalidate(reference, owner);
+  const release = Promise.withResolvers();
+  sidecar.reply = async () => { await release.promise; return Response.json({ token: 'rejected-by-provider' }); };
+  const older = resolver.resolve(reference, owner);
+  resolver.invalidate(reference);
+  sidecar.reply = () => Response.json({ token: 'rotated' });
+  assert.deepEqual(await resolver.resolve(reference, owner), { token: 'rotated' });
+  release.resolve();
+  assert.deepEqual(await older, { token: 'rejected-by-provider' });
+  assert.deepEqual(await resolver.resolve(reference, owner), { token: 'rotated' });
+  assert.equal(calls.length, 4);
+});
+
+test('bypassing the worker secret cache always reads the sidecar live', async t => {
+  const { resolver, sidecar, calls } = cachedResolver(t);
+  const reference = zammadReference('a'), owner = zammadOwner('a');
+  await resolver.resolve(reference, owner);
+  assert.deepEqual(await resolver.resolve(reference, owner, { bypassCache: true }), { token: 'token-2' });
+  assert.deepEqual(await resolver.resolve(reference, owner, { bypassCache: true }), { token: 'token-3' });
+  resolver.invalidate(reference);
+  const release = Promise.withResolvers();
+  sidecar.reply = async () => { await release.promise; return Response.json({ token: 'older' }); };
+  const older = resolver.resolve(reference, owner);
+  sidecar.reply = () => Response.json({ token: 'live' });
+  assert.deepEqual(await resolver.resolve(reference, owner, { bypassCache: true }), { token: 'live' });
+  release.resolve();
+  assert.deepEqual(await older, { token: 'older' });
+  sidecar.reply = () => new Response(null, { status: 503 });
+  await assert.rejects(resolver.resolve(reference, owner, { bypassCache: true }), isRetryable);
+  assert.equal(calls.length, 6);
+});
+
+test('worker secret cache expires on the clock and fails closed when the sidecar is down', async t => {
+  const { resolver, sidecar, calls, clock } = cachedResolver(t);
+  const resolve = () => resolver.resolve(zammadReference('a'), zammadOwner('a'));
+  await resolve();
+  clock.now = 14_999;
+  assert.deepEqual(await resolve(), { token: 'token-1' });
+  clock.now = 15_000;
+  assert.deepEqual(await resolve(), { token: 'token-2' });
+  clock.now = 30_000;
+  sidecar.reply = () => { throw new TypeError('connection refused'); };
+  await assert.rejects(resolve(), isRetryable);
+  await assert.rejects(resolve(), isRetryable);
+  assert.equal(calls.length, 4);
+  // A reply slower than the lifetime is returned once and never kept.
+  sidecar.reply = () => { clock.now += 15_000; return Response.json({ token: 'slow' }); };
+  assert.deepEqual(await resolve(), { token: 'slow' });
+  sidecar.reply = () => Response.json({ token: 'next' });
+  assert.deepEqual(await resolve(), { token: 'next' });
+});
+
+test('changing a returned worker secret leaves the cached copy intact', async t => {
+  const { resolver, calls } = cachedResolver(t);
+  const resolve = () => resolver.resolve(zammadReference('a'), zammadOwner('a'));
+  const [first, joined] = await Promise.all([resolve(), resolve()]);
+  first.token = 'changed'; first.apiKey = 'added';
+  assert.deepEqual(joined, { token: 'token-1' });
+  const warm = await resolve();
+  assert.deepEqual(warm, { token: 'token-1' });
+  delete warm.token;
+  assert.deepEqual(await resolve(), { token: 'token-1' });
+  assert.equal(calls.length, 1);
+});
+
+test('worker secret cache evicts only the least recently used entry past its limit', async t => {
+  const { resolver, calls } = cachedResolver(t);
+  const resolve = index => resolver.resolve(zammadReference(`tenant-${index}`), zammadOwner(`tenant-${index}`));
+  for (let index = 0; index < 512; index++) await resolve(index);
+  await resolve(0); // Now tenant-1 is the oldest.
+  assert.equal(calls.length, 512);
+  await resolve(512);
+  assert.equal(calls.length, 513);
+  await resolve(0);
+  await resolve(2);
+  assert.equal(calls.length, 513);
+  await resolve(1);
+  assert.equal(calls.length, 514);
+});
+
+test('worker secret cache lifetime comes from configuration, and zero turns it off', async t => {
+  const previous = process.env.SECRET_CACHE_TTL_MS;
+  t.after(() => { if (previous === undefined) delete process.env.SECRET_CACHE_TTL_MS; else process.env.SECRET_CACHE_TTL_MS = previous; });
+  const lookups = async resolver => {
+    for (let index = 0; index < 1_000; index++) await resolver.resolve(zammadReference('a'), zammadOwner('a'));
+    await Promise.all(Array.from({ length: 50 }, () => resolver.resolve(zammadReference('a'), zammadOwner('a'))));
+  };
+  process.env.SECRET_CACHE_TTL_MS = '0';
+  const off = cachedResolver(t, { ttlMs: undefined });
+  await lookups(off.resolver);
+  assert.equal(off.calls.length, 1_050);
+  delete process.env.SECRET_CACHE_TTL_MS;
+  const on = cachedResolver(t, { ttlMs: undefined });
+  await lookups(on.resolver);
+  assert.equal(on.calls.length, 1);
+  on.clock.now = 15_000;
+  await lookups(on.resolver);
+  assert.equal(on.calls.length, 2);
+  for (const invalid of ['soon', '-1', 'Infinity', '300001']) {
+    process.env.SECRET_CACHE_TTL_MS = invalid;
+    assert.throws(() => new SidecarSecretResolver('http://secrets.internal', 'read-token', false), /SECRET_CACHE_TTL_MS/);
+  }
+  assert.throws(() => cachedResolver(t, { maxEntries: 0 }), /cache size/);
 });

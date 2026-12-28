@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useEffect,
   useEffectEvent,
   useRef,
@@ -637,31 +638,7 @@ export function ReleaseManagement({
               </thead>
               <tbody>
                 {versions.items.map((row) => (
-                  <tr key={row.tenantId}>
-                    <td>
-                      <bdi>{row.name}</bdi>
-                    </td>
-                    <td>
-                      <span className={tools.cellLabel}>
-                        {t("operator.versions.helpDesk")}{" "}
-                      </span>
-                      {row.helpDesk ? (
-                        <bdi dir="ltr">{row.helpDesk}</bdi>
-                      ) : (
-                        t("operator.versions.buildUnknown")
-                      )}
-                    </td>
-                    <td>
-                      <span className={tools.cellLabel}>
-                        {t("operator.versions.addOn")}{" "}
-                      </span>
-                      {row.addOn ? (
-                        <bdi dir="ltr">{row.addOn}</bdi>
-                      ) : (
-                        t("operator.versions.buildUnknown")
-                      )}
-                    </td>
-                  </tr>
+                  <WorkspaceVersionRow key={row.tenantId} row={row} />
                 ))}
               </tbody>
             </table>
@@ -693,6 +670,39 @@ export function ReleaseManagement({
     </>
   );
 }
+
+const WorkspaceVersionRow = memo(function WorkspaceVersionRow({
+  row,
+}: {
+  row: WorkspaceVersion;
+}) {
+  const { t } = useI18n();
+  return (
+    <tr>
+      <td>
+        <bdi>{row.name}</bdi>
+      </td>
+      <td>
+        <span className={tools.cellLabel}>
+          {t("operator.versions.helpDesk")}{" "}
+        </span>
+        {row.helpDesk ? (
+          <bdi dir="ltr">{row.helpDesk}</bdi>
+        ) : (
+          t("operator.versions.buildUnknown")
+        )}
+      </td>
+      <td>
+        <span className={tools.cellLabel}>{t("operator.versions.addOn")} </span>
+        {row.addOn ? (
+          <bdi dir="ltr">{row.addOn}</bdi>
+        ) : (
+          t("operator.versions.buildUnknown")
+        )}
+      </td>
+    </tr>
+  );
+});
 
 function Retry({
   text,

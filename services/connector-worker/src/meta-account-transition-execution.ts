@@ -70,7 +70,7 @@ export async function executeMetaAccountTransition(job: ConnectionOperationJob, 
   store: MetaTransitionExecutionStore, secrets: SecretResolver,
   dependencies: MetaTransitionExecutionDependencies = { readTransport: currentMetaTransportBinding, readRuntime: currentMetaRuntimeCandidate }): Promise<void> {
   const initial = await store.transitionExecutionContext(job, leaseId, appId);
-  const tokenSecret = await secrets.resolve(initial.secretReference, { kind: 'meta-connection', tenantId: job.tenantId, connectionId: job.connectionId });
+  const tokenSecret = await secrets.resolve(initial.secretReference, { kind: 'meta-connection', tenantId: job.tenantId, connectionId: job.connectionId }, { bypassCache: true });
   const token = tokenSecret.accessToken ?? tokenSecret.token ?? tokenSecret.value;
   if (!token || initial.appId !== appId || !assertMetaCredentialProof(initial.accountProof, { appId, accessToken: token })) throw held();
   let slot: Extract<MetaTransitionSlot, { disposition: 'NEW_ATTEMPT' }> | undefined;
