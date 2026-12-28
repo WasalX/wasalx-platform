@@ -45,6 +45,8 @@ export const englishNumberMessages = {
   "number.details": "Details",
   "number.connectedThrough": "Connected through",
   "number.official.title": "Official WhatsApp",
+  "number.official.revokedNote":
+    "This number is disconnected. Connect a number to manage live Meta settings.",
   "number.official.access": "Access",
   "number.official.routing": "Receiving messages",
   "number.official.payment": "Payment",

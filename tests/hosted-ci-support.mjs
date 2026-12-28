@@ -55,6 +55,7 @@ const gateJobs = [
   ...prOnlySelectedJobs,
   ...fullSuiteJobs,
   ...qualificationJobs,
+  "test-coverage",
   "publish",
 ];
 const applicationCapturePart =
