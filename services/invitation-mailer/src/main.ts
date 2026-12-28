@@ -10,6 +10,7 @@ import {
   SmtpTransactionalEmailProvider,
   invitationDeliverySecretsReady,
 } from "./provider.js";
+import { shutdownMailer, startPollLoop } from "./lifecycle.js";
 import { InvitationMailerProcessor } from "./processor.js";
 import { NotificationMailerProcessor } from "./notification-processor.js";
 import { PostgresInvitationMailerStore } from "./repository.js";
@@ -23,6 +24,7 @@ const store = new PostgresInvitationMailerStore(
 const secrets = new SidecarMailerSecretResolver(
   config.secretSidecarUrl,
   config.secretSidecarToken,
+  { cacheTtlMs: config.secretCacheTtlMs },
 );
 const smtp = ["smtp:", "smtps:"].includes(config.providerUrl.protocol);
 const provider = smtp
@@ -31,7 +33,13 @@ const provider = smtp
       config.providerSecretReference,
       secrets,
       config.sender,
-      { caFile: config.providerCaFile },
+      {
+        caFile: config.providerCaFile,
+        pool: {
+          maxConnections: config.smtpMaxConnections,
+          maxMessages: config.smtpMaxMessages,
+        },
+      },
     )
   : new HttpsTransactionalEmailProvider(
       config.providerUrl,
@@ -50,15 +58,15 @@ const notifications =
     ? new NotificationMailerProcessor(config, store, provider)
     : undefined;
 
-let stopping = false;
-let pollInFlight = false;
+const stopping = new AbortController();
 let lastSuccessfulPollAt = 0;
-let timer: NodeJS.Timeout | undefined;
 
 const server = createServer(async (request, response) => {
   setHeaders(response);
   if (request.method === "GET" && request.url === "/livez") {
-    response.writeHead(stopping ? 503 : 200).end(stopping ? "stopping" : "ok");
+    response
+      .writeHead(stopping.signal.aborted ? 503 : 200)
+      .end(stopping.signal.aborted ? "stopping" : "ok");
     return;
   }
   if (request.method === "GET" && request.url === "/readyz") {
@@ -80,7 +88,7 @@ const server = createServer(async (request, response) => {
       Date.now() - lastSuccessfulPollAt <=
         Math.max(30_000, config.pollIntervalMs * 5);
     const ready =
-      !stopping &&
+      !stopping.signal.aborted &&
       database &&
       secretSidecar &&
       deliverySecrets &&
@@ -125,53 +133,52 @@ server.listen(config.port, "0.0.0.0", () => {
     notification_emails: notifications !== undefined,
   });
 });
-schedule(0);
 
-function schedule(delay: number) {
-  if (stopping) return;
-  timer = setTimeout(async () => {
-    if (pollInFlight) return schedule(config.pollIntervalMs);
-    pollInFlight = true;
-    try {
-      const result = await processor.drainOnce();
-      lastSuccessfulPollAt = Date.now();
-      recordMetric("wasalx_worker_heartbeat", 1, {
-        component: "invitation_mailer",
-      });
-      if (result.claimed > 0) {
-        recordStructuredLog("info", "invitation_mailer.batch_finished", result);
-      }
-      const alerts = await notifications?.drainOnce();
-      if (alerts && alerts.claimed > 0) {
-        recordStructuredLog(
-          "info",
-          "notification_mailer.batch_finished",
-          alerts,
-        );
-      }
-    } catch (error) {
-      recordMetric("wasalx_worker_heartbeat", 0, {
-        component: "invitation_mailer",
-      });
-      recordStructuredLog("error", "invitation_mailer.poll_failed", {
-        error_code: safeErrorCode(error),
-      });
-    } finally {
-      pollInFlight = false;
-      schedule(config.pollIntervalMs);
+const loop = startPollLoop({
+  pollIntervalMs: config.pollIntervalMs,
+  drain: async () => {
+    const result = await processor.drainOnce(stopping.signal);
+    lastSuccessfulPollAt = Date.now();
+    recordMetric("wasalx_worker_heartbeat", 1, {
+      component: "invitation_mailer",
+    });
+    if (result.claimed > 0) {
+      recordStructuredLog("info", "invitation_mailer.batch_finished", result);
     }
-  }, delay);
-  timer.unref();
-}
+    if (!notifications || stopping.signal.aborted) {
+      return { backlog: result.claimed >= config.batchSize };
+    }
+    const alerts = await notifications.drainOnce(stopping.signal);
+    lastSuccessfulPollAt = Date.now();
+    if (alerts.claimed > 0) {
+      recordStructuredLog("info", "notification_mailer.batch_finished", alerts);
+    }
+    return {
+      backlog: Math.max(result.claimed, alerts.claimed) >= config.batchSize,
+    };
+  },
+  onError: (error) => {
+    recordMetric("wasalx_worker_heartbeat", 0, {
+      component: "invitation_mailer",
+    });
+    recordStructuredLog("error", "invitation_mailer.poll_failed", {
+      error_code: safeErrorCode(error),
+    });
+  },
+});
 
 async function shutdown(signal: string) {
-  if (stopping) return;
-  stopping = true;
-  if (timer) clearTimeout(timer);
+  if (stopping.signal.aborted) return;
+  stopping.abort();
   recordStructuredLog("info", "invitation_mailer.stopping", { signal });
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  while (pollInFlight) await new Promise((resolve) => setTimeout(resolve, 25));
-  await store.close();
+  await shutdownMailer({
+    loop,
+    closeServer: () =>
+      new Promise<void>((resolve) => server.close(() => resolve())),
+    provider,
+    secrets,
+    store,
+  });
 }
 
 process.once("SIGTERM", () => void shutdown("SIGTERM"));

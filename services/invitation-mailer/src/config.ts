@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { DEFAULT_CONCURRENCY } from "./bounded-concurrency.js";
 
 export type InvitationMailerConfig = {
   port: number;
@@ -9,6 +10,10 @@ export type InvitationMailerConfig = {
   pollIntervalMs: number;
   batchSize: number;
   maxAttempts: number;
+  concurrency: number;
+  smtpMaxConnections: number;
+  smtpMaxMessages: number;
+  secretCacheTtlMs: number;
   secretSidecarUrl: URL;
   secretSidecarToken: string;
   privateKeyReferences: ReadonlyMap<string, string>;
@@ -99,6 +104,34 @@ export function loadInvitationMailerConfig(
       1,
       25,
       "INVITATION_MAILER_MAX_ATTEMPTS",
+    ),
+    concurrency: integer(
+      environment.INVITATION_MAILER_CONCURRENCY,
+      DEFAULT_CONCURRENCY,
+      1,
+      20,
+      "INVITATION_MAILER_CONCURRENCY",
+    ),
+    smtpMaxConnections: integer(
+      environment.SMTP_MAX_CONNECTIONS,
+      5,
+      1,
+      20,
+      "SMTP_MAX_CONNECTIONS",
+    ),
+    smtpMaxMessages: integer(
+      environment.SMTP_MAX_MESSAGES,
+      100,
+      1,
+      1_000,
+      "SMTP_MAX_MESSAGES",
+    ),
+    secretCacheTtlMs: integer(
+      environment.INVITATION_MAILER_SECRET_CACHE_TTL_MS,
+      30_000,
+      0,
+      300_000,
+      "INVITATION_MAILER_SECRET_CACHE_TTL_MS",
     ),
     secretSidecarUrl,
     secretSidecarToken: boundedSecret(

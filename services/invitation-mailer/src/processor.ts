@@ -5,6 +5,11 @@ import {
   safeTenantLogId,
   withSpan,
 } from "@wasalx/observability";
+import {
+  DEFAULT_CONCURRENCY,
+  mapBounded,
+  startWindow,
+} from "./bounded-concurrency.js";
 import type { InvitationMailerConfig } from "./config.js";
 import {
   InvitationDeliveryError,
@@ -18,33 +23,29 @@ import type {
 } from "./repository.js";
 import { MailerSecretError, type MailerSecretResolver } from "./secrets.js";
 
+/** The job was claimed but not started, so nothing was sent. */
+export const DELIVERY_DEFERRED = "EMAIL_DELIVERY_DEFERRED";
+
+type Config = Pick<
+  InvitationMailerConfig,
+  | "workerId"
+  | "batchSize"
+  | "maxAttempts"
+  | "privateKeyReferences"
+  | "portalOrigin"
+  | "sender"
+  | "templateId"
+  | "testRecipients"
+> &
+  Partial<Pick<InvitationMailerConfig, "concurrency">>;
+
 export class InvitationMailerProcessor {
-  private readonly config: Pick<
-    InvitationMailerConfig,
-    | "workerId"
-    | "batchSize"
-    | "maxAttempts"
-    | "privateKeyReferences"
-    | "portalOrigin"
-    | "sender"
-    | "templateId"
-    | "testRecipients"
-  >;
+  private readonly config: Config;
   private readonly store: InvitationMailerStore;
   private readonly secrets: MailerSecretResolver;
   private readonly provider: TransactionalEmailProvider;
   constructor(
-    config: Pick<
-      InvitationMailerConfig,
-      | "workerId"
-      | "batchSize"
-      | "maxAttempts"
-      | "privateKeyReferences"
-      | "portalOrigin"
-      | "sender"
-      | "templateId"
-      | "testRecipients"
-    >,
+    config: Config,
     store: InvitationMailerStore,
     secrets: MailerSecretResolver,
     provider: TransactionalEmailProvider,
@@ -55,12 +56,18 @@ export class InvitationMailerProcessor {
     this.provider = provider;
   }
 
-  async drainOnce() {
+  /** Once `signal` aborts, claimed jobs that have not started go back to the queue. */
+  async drainOnce(signal?: AbortSignal) {
+    const mayStart = startWindow(signal);
     const jobs = await this.store.claim(
       this.config.workerId,
       this.config.batchSize,
     );
-    const outcomes = await Promise.all(jobs.map((job) => this.process(job)));
+    const outcomes = await mapBounded(
+      jobs,
+      this.config.concurrency ?? DEFAULT_CONCURRENCY,
+      (job) => (mayStart() ? this.process(job) : this.defer(job)),
+    );
     return {
       claimed: jobs.length,
       sent: outcomes.filter((outcome) => outcome === "sent").length,
@@ -68,6 +75,18 @@ export class InvitationMailerProcessor {
       terminal: outcomes.filter((outcome) => outcome === "terminal").length,
       stale: outcomes.filter((outcome) => outcome === "stale").length,
     };
+  }
+
+  private async defer(job: InvitationEmailJob) {
+    const saved = await this.store.fail(job, this.config.workerId, {
+      retryable: true,
+      code: DELIVERY_DEFERRED,
+      safeError: "Invitation delivery will be retried automatically.",
+      nextAttemptAt: new Date(),
+    });
+    const outcome = saved ? "retrying" : "stale";
+    recordJobMetric(outcome, DELIVERY_DEFERRED);
+    return outcome;
   }
 
   private async process(job: InvitationEmailJob) {
