@@ -8,6 +8,7 @@ import {
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
+import { registerConnectionDetailStateJourneys } from "./connection-detail-states.fixture";
 import {
   expectNetworkFailure,
   expectPathFailure,
@@ -571,3 +572,4 @@ registerConnectionAccessJourneys("en", role, expectPathFailure);
 registerConnectionTabletJourneys("en", role, open);
 registerConnectionFieldErrorJourneys("en", role, open, expectPathFailure);
 registerConnectionNotFoundJourneys("en", role, expectPathFailure);
+registerConnectionDetailStateJourneys("en", role, open);

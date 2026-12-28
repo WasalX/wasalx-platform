@@ -327,6 +327,7 @@ export function ConnectionDetail({
   canExportCosts = false,
   groups,
   openView,
+  onConnect,
   updated,
   close,
 }: {
@@ -347,6 +348,8 @@ export function ConnectionDetail({
   groups?: RecordRow[];
   /** Opens the bots or groups screen from "Used in". */
   openView?: (view: "automation" | "groups") => void;
+  /** Opens Connect number for a disconnected number; given only to roles that may connect numbers. */
+  onConnect?: () => void;
   updated: (detail: ConnectionDetailRow) => void;
   close: () => void;
 }) {
@@ -359,6 +362,7 @@ export function ConnectionDetail({
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<LifecycleAction | null>(null);
+  const [checkingState, setCheckingState] = useState(false);
   const actionPending = pendingAction !== null;
   const actionTrigger = useRef<HTMLButtonElement | null>(null);
   const actionResult = useRef<HTMLDivElement>(null);
@@ -411,10 +415,17 @@ export function ConnectionDetail({
       restoreDisconnectFocus.current = false;
       disconnectTrigger.current?.focus();
     }
-    // An accepted disconnect disables the button that opened the question, so focus goes to the result or title.
+    // An accepted disconnect disables or removes the button that opened the question,
+    // so focus goes to the next-step heading when revoked, or else the result or title.
     const active = document.activeElement;
     if (!active || active === document.body || active === document.documentElement)
-      (actionResult.current ?? shellRef.current?.querySelector<HTMLElement>(".modal-head h2"))?.focus({ preventScroll: true });
+      (
+        (shellRef.current?.dataset.connectionState === "REVOKED"
+          ? shellRef.current.querySelector<HTMLElement>("h3#connection-state-title")
+          : null)
+        ?? actionResult.current
+        ?? shellRef.current?.querySelector<HTMLElement>("h3#connection-state-title, .modal-head h2")
+      )?.focus({ preventScroll: true });
   }, [disconnecting]);
   const [confirmation, setConfirmation] = useState("");
   const [authorizationPending, setAuthorizationPending] = useState(false);
@@ -534,6 +545,16 @@ export function ConnectionDetail({
     setLoading(true);
     await refresh();
   }, [refresh]);
+
+  const checkState = useCallback(async () => {
+    if (checkingState) return;
+    setCheckingState(true);
+    try {
+      await refresh();
+    } finally {
+      setCheckingState(false);
+    }
+  }, [checkingState, refresh]);
 
   useEffect(() => {
     autoQrActive.current = true;
@@ -946,6 +967,20 @@ export function ConnectionDetail({
     (shell?.querySelector<HTMLElement>("[data-connection-body-heading]") ?? shell?.querySelector<HTMLElement>(".modal-head h2"))
       ?.focus({ preventScroll: true });
   }, [bodyState]);
+  const previousState = useRef(state);
+  useLayoutEffect(() => {
+    const previous = previousState.current;
+    previousState.current = state;
+    if (previous === state || !detail) return;
+    const active = document.activeElement;
+    const focusLost = !active || active === document.body || active === document.documentElement;
+    // When a section holding focus disappears after disconnect (or disconnect completes to REVOKED),
+    // move focus to the next-step heading, never document.body (#1520).
+    if (!focusLost && !(state === "REVOKED" && active === actionResult.current)) return;
+    const shell = shellRef.current;
+    (shell?.querySelector<HTMLElement>("h3#connection-state-title") ?? shell?.querySelector<HTMLElement>(".modal-head h2"))
+      ?.focus({ preventScroll: true });
+  }, [detail, state]);
   const canStart = ["PAUSED", "FAILED", "ACTION_REQUIRED"].includes(state);
   const canRestart = [
     "AWAITING_AUTH",
@@ -1072,9 +1107,33 @@ export function ConnectionDetail({
       ? `tenant.connection.lifecycle.action.${action}`
       : "tenant.connection.lifecycle.action.operation");
   };
-  // One action stands beside the name: the one this number waits for.
-  const nextAction: "start" | "restart" | null = !canConfigure || duplicateIdentity ? null
-    : canStart ? "start" : state === "DEGRADED" ? "restart" : null;
+  const official = detail?.provider === "META";
+  const revoked = state === "REVOKED";
+  // One primary action per screen: lifecycle actions in the header, or state-led next step in the banner (#1499).
+  const nextAction: "start" | "restart" | null =
+    !canConfigure || duplicateIdentity || sessionExpired
+      ? null
+      : canStart && !(official && state === "ACTION_REQUIRED")
+        ? "start"
+        : state === "DEGRADED"
+          ? "restart"
+          : null;
+  const bannerAction: "connect" | "check" | "authorize" | "metaAccess" | null =
+    nextAction || duplicateIdentity || sessionExpired
+      ? null
+      : revoked
+        ? canConfigure && onConnect
+          ? "connect"
+          : null
+        : ["PROVISIONING", "CONNECTING"].includes(state) ||
+            (state === "WORKING" && !transportReady) ||
+            (state === "AWAITING_AUTH" && operationPending)
+          ? "check"
+          : state === "AWAITING_AUTH" && detail?.provider === "WAHA" && canConfigure
+            ? "authorize"
+            : official && state === "ACTION_REQUIRED" && canConfigure && !metaReconnectOpen
+              ? "metaAccess"
+              : null;
   const lifecycleButton = (action: "start" | "restart" | "pause", primary = false) => (
     <button
       type="button"
@@ -1088,11 +1147,28 @@ export function ConnectionDetail({
       {t(action === "pause" ? "number.pauseSending" : `tenant.connection.lifecycle.action.${action}`)}
     </button>
   );
-  const official = detail?.provider === "META";
   const receiving = state === "WORKING" && transportReady && !routingHeld;
   const accountNeeded = ["ACTION_REQUIRED", "REVOKED"].includes(state) || state === "WORKING" && transportReady && routingHeld;
   const tab: NumberTab = !official ? "overview"
     : chosenTab && (chosenTab !== "costs" || canReadCosts) ? chosenTab : accountNeeded ? "account" : "overview";
+  const runBannerAction = () => {
+    if (bannerAction === "connect") onConnect?.();
+    else if (bannerAction === "check") void checkState();
+    else if (bannerAction === "authorize") {
+      const target = shellRef.current?.querySelector<HTMLElement>("#authorization-title");
+      target?.scrollIntoView({ block: "nearest" });
+      target?.focus({ preventScroll: true });
+    } else if (bannerAction === "metaAccess") {
+      chooseTab("account");
+      window.requestAnimationFrame(() => {
+        const target =
+          shellRef.current?.querySelector<HTMLElement>('[data-number-section="access"] > summary') ??
+          shellRef.current?.querySelector<HTMLElement>("#number-official-title");
+        target?.scrollIntoView({ block: "nearest" });
+        target?.focus({ preventScroll: true });
+      });
+    }
+  };
   const settled = guidanceState === "WORKING" && !duplicateIdentity;
   const bannerHue = ["FAILED", "ACTION_REQUIRED", "REVOKED"].includes(state) ? "coral"
     : lifecycleTransitionPending || guidanceState === "VERIFYING" ? "sky" : "amber";
@@ -1150,7 +1226,7 @@ export function ConnectionDetail({
       returnFocus={() => document.querySelector<HTMLElement>(`[data-connection-action="${CSS.escape(id)}"]`)}
       aria-label={t("tenant.connection.detailsLabel")}
     >
-      <RecordSheet ref={shellRef} className={`connection-detail-shell ${styles.numberPage}`} data-unsaved={dirtyDrafts.size > 0 || undefined}>
+      <RecordSheet ref={shellRef} className={`connection-detail-shell ${styles.numberPage}`} data-connection-state={state} data-unsaved={dirtyDrafts.size > 0 || undefined}>
         <div className={styles.top}>
           <RecordHead back={t("shell.place.channels")} onBack={closeGuard.requestClose} title={<>
               <h2 tabIndex={-1}>{detail?.name ? <bdi dir="auto">{detail.name}</bdi> : t("tenant.connection.detailsLabel")}</h2>
@@ -1220,10 +1296,33 @@ export function ConnectionDetail({
             {settled ? null : (
               <section className={`connection-detail-state ${styles.banner}`} data-hue={bannerHue} aria-labelledby="connection-state-title">
                 <MarketingIcon name={bannerHue === "sky" ? "clock" : "alert"} />
-                <div>
-                  <h3 id="connection-state-title">{t(guidance.titleKey)}</h3>
+                <div className={styles.bannerText}>
+                  <h3 id="connection-state-title" tabIndex={-1} data-connection-body-heading>{t(guidance.titleKey)}</h3>
                   <p>{t(guidance.bodyKey)}</p>
                 </div>
+                {bannerAction ? (
+                  <button
+                    type="button"
+                    className={`button primary ${styles.bannerAction}`}
+                    disabled={
+                      bannerAction === "check"
+                        ? false
+                        : bannerAction === "connect"
+                          ? operationPending || actionPending || authorizationPending || metaNumberReleasePending
+                          : actionPending || authorizationPending
+                    }
+                    aria-busy={(bannerAction === "check" && checkingState) || undefined}
+                    aria-disabled={(bannerAction === "check" && checkingState) || undefined}
+                    onClickCapture={bannerAction === "check" ? guardBusyButton : undefined}
+                    onClick={runBannerAction}
+                  >
+                    {t(
+                      bannerAction === "connect"
+                        ? "tenant.connections.connect"
+                        : `tenant.connection.next.${bannerAction}`,
+                    )}
+                  </button>
+                ) : null}
               </section>
             )}
             {detail.action_reason && detail.state !== "PAUSED" && !duplicateIdentity ? (
@@ -1246,7 +1345,7 @@ export function ConnectionDetail({
               <section className="connection-detail-section connection-detail-authorization" aria-labelledby="authorization-title">
                 <div className="connection-detail-section-head">
                   <div>
-                    <h3 id="authorization-title">{t("tenant.connection.authorization.title")}</h3>
+                    <h3 id="authorization-title" tabIndex={-1}>{t("tenant.connection.authorization.title")}</h3>
                   </div>
                   <span className={`status status-${authorizationTone(authorizationHealthState)}`}><i />{authorizationState(authorizationHealthState, t)}</span>
                 </div>
@@ -1621,7 +1720,7 @@ export function ConnectionDetail({
                 ) : null}
               </section>
             ) : null}
-                {official ? (
+                {official && !revoked ? (
                   <div hidden={tab !== "overview"}>
                     <ReadyToUse receiving={receiving} access={authorizationHealthState} accessText={authorizationState(authorizationHealthState, t)} payment={payment} openAccount={() => chooseTab("account")} />
                   </div>
@@ -1639,9 +1738,10 @@ export function ConnectionDetail({
                   <div data-number-account hidden={tab !== "account"}>
                   <Card aria-labelledby="number-official-title" className={styles.list} flush>
                     <h3 id="number-official-title">{t("number.official.title")}</h3>
+                    {revoked ? <p className={styles.revokedNote}>{t("number.official.revokedNote")}</p> : null}
                     <Suspense fallback={<SectionLoading />}>
                     <Fold id="access" title={t("number.official.access")} attention={state === "ACTION_REQUIRED"}>
-                      {canConfigure && state !== "REVOKED" ? <div className="connection-detail-section">
+                      {canConfigure && !revoked ? <div className="connection-detail-section">
                   {metaReconnectOpen && !sessionExpired ? null : <div className="connection-detail-section-head"><div>
                     <h3 id="meta-reconnect-title">{t("tenant.metaSignup.reconnect.title")}</h3>
                     <p>{t("tenant.metaSignup.reconnect.body")}</p>
@@ -1668,7 +1768,7 @@ export function ConnectionDetail({
                     {dirtyDrafts.size > 0 ? <p>{t("tenant.metaSignup.reconnect.finishChanges")}</p> : null}
                   </>}
                 </div> : null}
-                      {!metaReconnectOpen && state !== "REVOKED" ? <MetaCredentialRotation
+                      {!metaReconnectOpen && !revoked ? <MetaCredentialRotation
                   connectionId={id}
                   canConfigure={canConfigure}
                   mutationHeaders={mutationHeaders}
@@ -1679,42 +1779,47 @@ export function ConnectionDetail({
                     await refresh();
                   }}
                 /> : null}
-                      {!metaReconnectOpen ? <MetaSavedAccessActivation connectionId={id} canConfigure={canConfigure} connectionRevoked={state === "REVOKED"}
+                      {!metaReconnectOpen ? <MetaSavedAccessActivation connectionId={id} canConfigure={canConfigure} connectionRevoked={revoked}
                   mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} changed={refresh}/> : null}
                     </Fold>
-                    <Fold id="routing" title={t("number.official.routing")} attention={state === "WORKING" && transportReady && routingHeld}>
-                      {!sessionExpired ? <MetaRoutingConfiguration connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} /> : null}
-                    </Fold>
-                    <Fold id="payment" title={t("number.official.payment")}>
-                      <MetaBillingDiagnostics key={id} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} observed={setPayment} />
-                      <MetaCustomerPaymentPolicy key={`policy-${tenantId}-${actorId}-${id}`} tenantId={tenantId} actorId={actorId} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} />
-                    </Fold>
-                    <Fold id="groups" title={t("number.official.groups")}>
-                      <MetaOfficialGroups
-                  connectionId={id}
-                  connectionState={state}
-                  canConfigure={canConfigure}
-                  mutationHeaders={mutationHeaders}
-                  refreshKey={metaCredentialRevision + (detail.disclosure_version ? 1 : 0)}
-                  draftChanged={(dirty) => setDraftDirty("group", dirty)}
-                  committed={() => setDraftDirty("group", false)}
-                />
-                    </Fold>
-                    {canConfigure ? <Fold id="phone-app" title={t("number.official.phoneApp")}>
-                      {canConfigure && !sessionExpired ? <MetaCoexistence connectionId={id} mutationHeaders={mutationHeaders} /> : null}
-                    </Fold> : null}
-                    <Fold id="move" title={t("number.official.move")}>
-                      {!sessionExpired ? <MetaLegacyMigration connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
-                    </Fold>
+                    {!revoked ? (
+                      <>
+                        <Fold id="routing" title={t("number.official.routing")} attention={state === "WORKING" && transportReady && routingHeld}>
+                          {!sessionExpired ? <MetaRoutingConfiguration connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                        </Fold>
+                        <Fold id="payment" title={t("number.official.payment")}>
+                          <MetaBillingDiagnostics key={id} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} observed={setPayment} />
+                          <MetaCustomerPaymentPolicy key={`policy-${tenantId}-${actorId}-${id}`} tenantId={tenantId} actorId={actorId} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} />
+                        </Fold>
+                        <Fold id="groups" title={t("number.official.groups")}>
+                          <MetaOfficialGroups
+                            connectionId={id}
+                            connectionState={state}
+                            canConfigure={canConfigure}
+                            mutationHeaders={mutationHeaders}
+                            refreshKey={metaCredentialRevision + (detail.disclosure_version ? 1 : 0)}
+                            draftChanged={(dirty) => setDraftDirty("group", dirty)}
+                            committed={() => setDraftDirty("group", false)}
+                          />
+                        </Fold>
+                        {canConfigure ? <Fold id="phone-app" title={t("number.official.phoneApp")}>
+                          {canConfigure && !sessionExpired ? <MetaCoexistence connectionId={id} mutationHeaders={mutationHeaders} /> : null}
+                        </Fold> : null}
+                        <Fold id="move" title={t("number.official.move")}>
+                          {!sessionExpired ? <MetaLegacyMigration connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                        </Fold>
+                      </>
+                    ) : null}
                     </Suspense>
                   </Card>
                   </div>
                 ) : null}
                 {official ? (
-                  <div className={styles.templates} hidden={tab !== "templates"}>
+                  <div className={styles.templates} data-number-templates hidden={tab !== "templates"}>
+                    {revoked ? <p className={styles.quiet}>{t("number.official.revokedNote")}</p> : null}
                     <Suspense fallback={<SectionLoading />}>
-                      {!sessionExpired ? <MessageTemplates key={`${tenantId}:${id}`} connectionId={id} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
-                      {!sessionExpired ? <MetaTemplatePreparation connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                      {!sessionExpired ? <MessageTemplates key={`${tenantId}:${id}`} connectionId={id} canWrite={canConfigure && !revoked} mutationHeaders={mutationHeaders} /> : null}
+                      {!sessionExpired && !revoked ? <MetaTemplatePreparation connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
                     </Suspense>
                   </div>
                 ) : null}
@@ -1757,7 +1862,7 @@ export function ConnectionDetail({
                       <dd><RelativeTime value={detail.last_provider_event_at} pastOnly /></dd>
                     </div>
                   </dl>
-            {detail.provider === "WAHA" && canReadSettings ? (
+            {detail.provider === "WAHA" && !revoked && canReadSettings ? (
               <WahaGroupInitiationPolicy
                 connectionId={id}
                 canWrite={canWriteSettings}
@@ -1767,7 +1872,7 @@ export function ConnectionDetail({
             ) : null}
                 </Card>
                 {/* A disconnected number has nothing left to do here. */}
-                {state === "REVOKED" && canConfigure && !duplicateIdentity && !operationPending && !canStart && !canDisconnect ? null : <Card aria-labelledby="lifecycle-title" className={styles.actions}>
+                {revoked && canConfigure && !duplicateIdentity && !operationPending && !canStart && !canDisconnect ? null : <Card aria-labelledby="lifecycle-title" className={styles.actions}>
                   <h3 id="lifecycle-title">{t("number.connection")}</h3>
                   {duplicateIdentity ? (
                     <p className={styles.quiet}>{t("tenant.connection.lifecycle.duplicateDisabled")}</p>
@@ -1777,7 +1882,7 @@ export function ConnectionDetail({
                     <div className={`connection-detail-lifecycle-actions ${styles.buttons}`}>
                       {canPause ? lifecycleButton("pause") : null}
                       {canRestart && nextAction !== "restart" ? lifecycleButton("restart") : null}
-                  {detail.provider === "META" && !detail.disclosure_version ? (
+                  {detail.provider === "META" && !revoked && !detail.disclosure_version ? (
                     <label className="check">
                       <input type="checkbox" checked={metaGroupsAccepted}
                         disabled={metaReconnectOpen || operationPending || actionPending || Boolean(retryIntent)}
@@ -1785,7 +1890,7 @@ export function ConnectionDetail({
                       {t("tenant.setup.review.metaGroupsAccept")}
                     </label>
                   ) : null}
-                  {syncRecoveryNeeded ? (
+                  {syncRecoveryNeeded && !revoked ? (
                     <button
                       type="button"
                       className="button"
@@ -1861,7 +1966,13 @@ export function ConnectionDetail({
             {disconnecting ? (
               <ModalDialog
                 close={cancelDisconnect}
-                returnFocus={() => (actionResult.current?.isConnected ? actionResult.current : shellRef.current?.querySelector<HTMLElement>("[data-connection-body-heading], .modal-head h2")) ?? null}
+                returnFocus={() => (
+                  (shellRef.current?.dataset.connectionState === "REVOKED"
+                    ? shellRef.current.querySelector<HTMLElement>("h3#connection-state-title")
+                    : null)
+                  ?? (actionResult.current?.isConnected ? actionResult.current : null)
+                  ?? shellRef.current?.querySelector<HTMLElement>("[data-connection-body-heading], h3#connection-state-title, .modal-head h2")
+                ) ?? null}
                 className="modal-backdrop"
                 aria-labelledby="disconnect-title"
               >

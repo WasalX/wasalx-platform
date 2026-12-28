@@ -1502,6 +1502,7 @@ function TenantWasalXApp({
             canExportCosts={can(role, "billing:export")}
             groups={liveData.groups}
             openView={target => target === "groups" ? openGroups({ connection: selectedConnectionId }) : navigate(target)}
+            onConnect={canConfigure ? () => { navigate("connections"); setConnectionModal(true); } : undefined}
             mutationHeaders={mutationHeaders}
             updated={reconcileConnection}
             close={() => navigate("connections")}
