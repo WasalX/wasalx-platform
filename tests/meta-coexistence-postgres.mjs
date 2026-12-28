@@ -79,8 +79,8 @@ async function verifyCoexistenceJourney(fixture, progress) {
   const history = (chunk, items, progress = 50) => ({ history: [{ metadata: { phase: 0, chunk_order: chunk, progress }, threads: [
     ...new Set(items.map(item => item.from)),
   ].map(subject => ({ id: subject, messages: items.filter(item => item.from === subject) })) }] });
-  const holdCheck = { queries: 0, subjects: 0 };
-  const pool = new Pool(workerConfig);
+  const holdCheck = { queries: 0, subjects: 0, contactQueries: 0, contactSubjects: 0 };
+  const pool = new Pool({ ...workerConfig, statement_timeout: 15_000 });
   const poolConnect = pool.connect.bind(pool);
   const wrappedClients = new WeakSet();
   pool.connect = async (...args) => {
@@ -90,10 +90,16 @@ async function verifyCoexistenceJourney(fixture, progress) {
     client.query = (sql, values, ...rest) => {
       if (typeof sql === "string" && sql.includes("meta_coexistence_subject_blocked")
         && sql.includes("jsonb_to_recordset($3::jsonb) input(subject text,timestamp bigint)")) {
-        const subjects = JSON.parse(values[2]).filter(entry => entry.subject.startsWith("1555557"));
+        const kind = values[1], prefix = kind === "CONTACTS" ? "1555558" : "1555557";
+        const subjects = JSON.parse(values[2]).filter(entry => entry.subject.startsWith(prefix));
         if (subjects.length) {
-          holdCheck.queries++;
-          holdCheck.subjects += subjects.length;
+          if (kind === "CONTACTS") {
+            holdCheck.contactQueries++;
+            holdCheck.contactSubjects += subjects.length;
+          } else {
+            holdCheck.queries++;
+            holdCheck.subjects += subjects.length;
+          }
         }
       }
       return query(sql, values, ...rest);
@@ -232,14 +238,19 @@ async function verifyCoexistenceJourney(fixture, progress) {
       "two tenants retain the same external ID independently");
     assert.equal((await admin.query("SELECT status FROM event_inbox WHERE tenant_id=$1 AND id=$2", [secondFixture.tenantId, secondEvent.id])).rows[0].status, "PROCESSED");
     await admin.query("UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1", [mixedHold, request.principal.userId]);
-    const deletedBlockedPhone = ["1555555", "0990"].join(""), blockedDelete = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: deletedBlockedPhone,
+    const deletedBlockedPhone = ["1555555", "0990"].join("");
+    const [blockedEventId] = await admission("history", history(14, [message("wamid.deleted-blocked", deletedBlockedPhone)]));
+    const blockedDelete = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: deletedBlockedPhone,
       createdAt: new Date().toISOString(), stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", unmatchedDiagnosticHours: 24, exportTtlHours: 24, attempts: 1, maxAttempts: 25 };
     await insertPrivacyJob(admin, blockedDelete, randomUUID());
-    await admission("history", history(14, [message("wamid.deleted-blocked", deletedBlockedPhone)]));
     await drain.drainTenant(tenantId);
+    assert.equal((await admin.query("SELECT status FROM event_inbox WHERE tenant_id=$1 AND id=$2", [tenantId, blockedEventId.id])).rows[0].status, "PROCESSED",
+      "active deletion evaluates and completes the blocked coexistence event");
     assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND external_message_id='wamid.deleted-blocked'", [tenantId, context.id])).rows[0].n, 0,
       "an active participant deletion blocks the subject");
     await admin.query("DELETE FROM privacy_jobs WHERE id=$1", [blockedDelete.id]);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM event_inbox WHERE tenant_id=$1 AND connection_id=$2 AND status='ACCEPTED'", [tenantId, connectionId])).rows[0].n, 0,
+      "active deletion leaves no accepted coexistence events before the large-chunk test");
 
     const botFamilyId = randomUUID(), botVersionId = randomUUID(), botAssignmentId = randomUUID();
     await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantId]);
@@ -272,7 +283,15 @@ async function verifyCoexistenceJourney(fixture, progress) {
       "only the recent messages survive the retention cutoff");
     assert.equal(holdCheck.subjects, largeSubjects.length, "each distinct subject gets one batched hold decision");
     assert.equal(holdCheck.queries, Math.ceil(largeSubjects.length / 25), "hold decisions stay in bounded groups");
-    console.log(JSON.stringify({ metaCoexistenceBatchEvidence: { messages: largeSubjects.length, storedRecent: 10, holdDecisionQueries: holdCheck.queries, elapsedMs: largeElapsedMs } }));
+    const largeContactSubjects = Array.from({ length: 26 }, (_, index) => `1555558${String(index).padStart(5, "0")}`);
+    await admission("smb_app_state_sync", { state_sync: largeContactSubjects.map((subject, index) => ({
+      type: "contact", contact: { phone_number: subject, full_name: `Synthetic contact ${index}` }, action: "add", metadata: { timestamp: String(now - 60 * 86400) },
+    })) });
+    await drain.drainTenant(tenantId);
+    assert.equal(holdCheck.contactSubjects, largeContactSubjects.length, "each distinct contact gets one batched hold decision");
+    assert.equal(holdCheck.contactQueries, Math.ceil(largeContactSubjects.length / 25), "contact hold decisions stay in bounded groups");
+    console.log(JSON.stringify({ metaCoexistenceBatchEvidence: { messages: largeSubjects.length, contacts: largeContactSubjects.length, storedRecent: 10,
+      holdDecisionQueries: holdCheck.queries, contactHoldDecisionQueries: holdCheck.contactQueries, elapsedMs: largeElapsedMs } }));
     await admin.query("DELETE FROM privacy_legal_holds WHERE id=$1", [unrelatedHold]);
     await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantId]);
     try {

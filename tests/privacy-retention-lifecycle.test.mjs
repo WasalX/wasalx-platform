@@ -942,6 +942,23 @@ test('privacy ticket target discovery keeps insert statement count bounded', asy
   assert.deepEqual(inserts.map(({ values }) => values[2].length), [100, 100, 50]);
 });
 
+test('privacy ticket hold checks batch 25 IDs and stop on a later held ticket', async () => {
+  const queries = [];
+  const client = {
+    query: async (sql, values = []) => {
+      queries.push({ sql, values });
+      const held = values[1]?.includes("held-ticket");
+      return { rows: held ? [{ ticket_id: "held-ticket" }] : [], rowCount: held ? 1 : 0 };
+    },
+  };
+  const repository = new PrivacyRepository({ connect: async () => client });
+  const ticketIds = Array.from({ length: 51 }, (_, index) => `ticket-${index}`);
+  ticketIds[42] = "held-ticket";
+  await assert.rejects(() => repository.assertTicketsUnheld(client, job(), ticketIds), PrivacyLegalHoldError);
+  assert.deepEqual(queries.map(({ values }) => values[1].length), [25, 25]);
+  assert.ok(queries.every(({ sql }) => /LIMIT 1/u.test(sql) && !/ORDER BY requested\.ticket_id/u.test(sql)));
+});
+
 test('public privacy claim updates claimed request rows in one statement', async () => {
   const first = job({ requestId: "20000000-0000-4000-8000-000000000001" });
   const second = job({ id: "30000000-0000-4000-8000-000000000002", requestId: "20000000-0000-4000-8000-000000000002" });

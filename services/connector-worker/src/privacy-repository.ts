@@ -64,6 +64,8 @@ const PRIVACY_WORK_COUNTERS = [
   "metaCostRecordsRetained",
 ] as const;
 
+const PRIVACY_HOLD_BATCH_SIZE = 25;
+
 export function shouldAuditPrivacySuccess(job: Pick<PrivacyJob, "jobType">, summary: Record<string, unknown>) {
   return job.jobType !== "RETENTION_SWEEP" || PRIVACY_WORK_COUNTERS.some((counter) => Number(summary[counter] ?? 0) !== 0);
 }
@@ -1322,21 +1324,24 @@ export class PrivacyRepository {
 
   private async assertTicketsUnheld(client: PoolClient, job: PrivacyJob, ticketIds: string[]) {
     if (!ticketIds.length) return;
-    const held = await client.query<{ ticket_id: string }>(
-      `SELECT requested.ticket_id
-         FROM unnest($2::text[]) requested(ticket_id)
-        WHERE app.has_applicable_privacy_hold('ZAMMAD_TICKET',requested.ticket_id) OR EXISTS (
-          SELECT 1 FROM delivery_outbox delivery
-          LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
-          WHERE delivery.tenant_id=$1 AND (delivery.zammad_ticket_id=requested.ticket_id OR EXISTS (
-            SELECT 1 FROM delivery_ticket_links link
-             WHERE link.tenant_id=delivery.tenant_id AND link.delivery_id=delivery.id AND link.zammad_ticket_id=requested.ticket_id
-          )) AND ${APPLICABLE_DELIVERY_HOLD_SQL}
-        )
-        ORDER BY requested.ticket_id`,
-      [job.tenantId, ticketIds],
-    );
-    if (held.rowCount) throw new PrivacyLegalHoldError();
+    for (let offset = 0; offset < ticketIds.length; offset += PRIVACY_HOLD_BATCH_SIZE) {
+      const batch = ticketIds.slice(offset, offset + PRIVACY_HOLD_BATCH_SIZE);
+      const held = await client.query<{ ticket_id: string }>(
+        `SELECT requested.ticket_id
+           FROM unnest($2::text[]) requested(ticket_id)
+          WHERE app.has_applicable_privacy_hold('ZAMMAD_TICKET',requested.ticket_id) OR EXISTS (
+            SELECT 1 FROM delivery_outbox delivery
+            LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
+            WHERE delivery.tenant_id=$1 AND (delivery.zammad_ticket_id=requested.ticket_id OR EXISTS (
+              SELECT 1 FROM delivery_ticket_links link
+               WHERE link.tenant_id=delivery.tenant_id AND link.delivery_id=delivery.id AND link.zammad_ticket_id=requested.ticket_id
+            )) AND ${APPLICABLE_DELIVERY_HOLD_SQL}
+          )
+          LIMIT 1`,
+        [job.tenantId, batch],
+      );
+      if (held.rowCount) throw new PrivacyLegalHoldError();
+    }
   }
 
   private async insertTicketTargetsBatch(client: PoolClient, job: PrivacyJob, ticketIds: string[]) {
