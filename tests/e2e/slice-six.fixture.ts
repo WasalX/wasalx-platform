@@ -6,7 +6,11 @@ import {
 } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { localeMetadata } from "../../lib/i18n/locales";
-import { openSettingsSection, waitForTenantView } from "./tenant-view-ready";
+import {
+  openSettingsSection,
+  tenantWorkspace,
+  waitForTenantView,
+} from "./tenant-view-ready";
 import {
   expectFieldEndButton,
   expectValueDirection,
@@ -1061,8 +1065,12 @@ export function registerSliceSixJourneys(
           exact: true,
         })
         .click();
-      const name = page.locator("#workspace-name");
-      const slug = page.locator("#workspace-slug");
+      const panel = tenantWorkspace(page).locator("#settings-panel");
+      const name = panel.getByRole("textbox", {
+        name: t("tenant.settings.general.name"),
+        exact: true,
+      });
+      const slug = panel.locator("#workspace-slug");
       // Company sign-in has a Save of its own on the same page.
       const save = page.locator('button[form="settings-form"]', {
         hasText: t("tenant.settings.actions.save"),
@@ -1086,7 +1094,7 @@ export function registerSliceSixJourneys(
       await discard.click();
       await openSettingsSection(page, "security");
       // Only allowed lengths can be chosen, and each one is at least 15 minutes and at most a day.
-      const session = page.locator("#session-timeout");
+      const session = panel.locator("#session-timeout");
       // The lengths load with the settings, so wait for them before reading.
       await expect(session.locator('option[value="1440"]')).toBeAttached();
       const minutes = await session
@@ -1181,10 +1189,12 @@ export function registerSliceSixJourneys(
           })
           .click();
         const retention = page.locator("#group-history-default-retention");
-        const save = page.locator("#settings-panel").getByRole("button", {
-          name: t("tenant.settings.actions.save"),
-          exact: true,
-        });
+        const save = tenantWorkspace(page)
+          .locator("#settings-panel")
+          .getByRole("button", {
+            name: t("tenant.settings.actions.save"),
+            exact: true,
+          });
         for (const [index, days] of bounds.entries()) {
           await retention.fill(String(days));
           const pending = page.waitForResponse(

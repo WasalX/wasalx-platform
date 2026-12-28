@@ -44,6 +44,16 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
 
+## Background tenant sync
+
+Each control API replica syncs several workspaces at once, so one unreachable help desk does not hold up the rest. Work inside a workspace stays serial.
+
+- `NATIVE_MEMBERSHIP_SYNC_CONCURRENCY` (4, from 1 to 8) workspaces for member accounts and invited teams.
+- `NATIVE_ROUTING_SYNC_CONCURRENCY` (4, from 1 to 8) workspaces for routing.
+- `HELP_DESK_TIME_ZONE_SYNC_CONCURRENCY` (2, from 1 to 4) workspaces for the help desk time zone.
+
+Member and time zone sync each hold a database connection per workspace while the help desk answers. Keep their sum well below `DATABASE_POOL_SIZE`.
+
 ## Case workspace health
 
 Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often

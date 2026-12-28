@@ -316,6 +316,12 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 .marketing-bot-channels li { display: flex; align-items: center; gap: var(--wx-space-2); }
 .marketing-bot-channels li svg { inline-size: 1rem; block-size: 1rem; color: var(--text); }
 
+/* These below-the-fold sections skip layout and paint until they near the viewport. The sizes are their measured desktop
+   and phone heights without padding, so the scrollbar and in-page links stay put; `auto` then remembers each real size. */
+.marketing-groups, .marketing-connected, .marketing-footer { content-visibility: auto; contain-intrinsic-size: auto none auto var(--marketing-section-size); }
+.marketing-groups { --marketing-section-size: 44.7rem; }
+.marketing-connected { --marketing-section-size: 5.8rem; }
+.marketing-footer { --marketing-section-size: 2.6rem; }
 @media (max-width: 900px) {
   .marketing-header nav { display: none; }
   .marketing-header-actions { margin-inline-start: auto; }
@@ -387,6 +393,9 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
   .marketing-flow-node > .marketing-icon-arrow { inset-inline-start: calc(50% - var(--wx-space-3)); inset-block-start: 100%; transform: rotate(90deg); }
   .marketing-close { padding-block: var(--wx-space-12); }
   .marketing-footer { display: flex; flex-direction: column; text-align: center; padding: var(--wx-space-6); gap: var(--wx-space-3); }
+  .marketing-groups { --marketing-section-size: 67.5rem; }
+  .marketing-connected { --marketing-section-size: 12.1rem; }
+  .marketing-footer { --marketing-section-size: 8.1rem; }
   .marketing-type-line { min-block-size: 2.2em; }
   [dir="rtl"] .marketing-type-line { min-block-size: 1.35em; }
 }
