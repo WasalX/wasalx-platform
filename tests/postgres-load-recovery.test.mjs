@@ -162,6 +162,128 @@ test("webhook inbox stays bounded, isolated, replay safe, and recoverable across
   }
 });
 
+test("inbound ingestion keeps its fences with one admission round trip and no repeated row writes",{timeout:60_000},async t=>{
+  const adminUrl=required("DATABASE_ADMIN_URL"),appUrl=required("DATABASE_APP_URL");
+  const suffix=randomUUID(),tenantId=randomUUID(),connectionId=randomUUID(),session=`ingest-session-${suffix}`;
+  const routeKey=createHash("sha256").update(`ingest-route-${suffix}`).digest("hex");
+  const route={tenant_id:tenantId,connection_id:connectionId,provider:"WAHA",hmac_secret_reference:`secret://${tenantId}/connections/${connectionId}/webhook`};
+  const admin=new Client({connectionString:adminUrl}),rival=new Client({connectionString:adminUrl});
+  const previousDatabaseUrl=process.env.DATABASE_URL;
+  process.env.DATABASE_URL=appUrl;
+  const api=new DatabaseService(),workerPool=new Pool({connectionString:appUrl,max:2}),worker=new InboundRepository(workerPool);
+  if(previousDatabaseUrl===undefined)delete process.env.DATABASE_URL;else process.env.DATABASE_URL=previousDatabaseUrl;
+  await admin.connect();await rival.connect();
+  const input=name=>admissionInput(route,routeKey,session,`${name}-${suffix}`);
+  const accept=name=>api.acceptWebhookEvent(route,input(name));
+  const outcome=promise=>promise.then(value=>({value}),error=>({error}));
+  const waitsForRival=async()=>(await admin.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))) AS waiting",[rival.processID])).rows[0].waiting;
+  const stored=async name=>(await admin.query("SELECT count(*)::int AS count FROM event_inbox WHERE tenant_id=$1 AND provider_event_id=$2",[tenantId,`${name}-${suffix}`])).rows[0].count;
+  const lockedConnection=client=>withFixtureTenant(client,tenantId,()=>client.query("SELECT 1 FROM connections WHERE id=$1 FOR UPDATE NOWAIT",[connectionId]));
+  const heartbeat=async()=>(await admin.query("SELECT xmin::text AS version,last_provider_event_at AS at FROM connections WHERE id=$1",[connectionId])).rows[0];
+  const statements=[];
+  const record=pool=>{const connect=pool.connect.bind(pool);pool.connect=async()=>{
+    const client=await connect();
+    return new Proxy(client,{get(target,key){
+      if(key==="query")return(...args)=>{statements.push(String(args[0]?.text??args[0]).trim());return target.query(...args)};
+      const value=Reflect.get(target,key);return typeof value==="function"?value.bind(target):value;
+    }});
+  }};
+  try{
+    await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Ingestion gate',$2,'ACTIVE')",[tenantId,`ingest-${suffix}`]);
+    await admin.query("INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference) VALUES($1,$2,'Ingestion gate','WAHA','GOWS','WORKING','secret://ingest/a')",[connectionId,tenantId]);
+    await withFixtureTenant(admin,tenantId,async()=>{
+      await admin.query("INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference) VALUES($1,$2,$3,'WORKING','storage://ingest/a')",[tenantId,connectionId,session]);
+      await admin.query("INSERT INTO webhook_routes(tenant_id,connection_id,provider,route_token_sha256,hmac_secret_reference,state) VALUES($1,$2,'WAHA',$3,$4,'ACTIVE')",[tenantId,connectionId,routeKey,route.hmac_secret_reference]);
+    });
+
+    await t.test("a hot connection costs five statements per event and one row write per five seconds",async()=>{
+      record(api.pool);
+      await accept("first");
+      const first=await heartbeat();assert.ok(first.at,"The first event records when the connection was last heard from");
+      statements.length=0;
+      const replay=await accept("second");assert.equal(replay.duplicate,false);
+      assert.equal(statements.length,5,statements.join("\n"));
+      assert.equal((await heartbeat()).version,first.version,"A second event within five seconds must not rewrite the connection");
+      statements.length=0;
+      assert.deepEqual(await accept("second"),{id:replay.id,duplicate:true});
+      assert.equal(statements.length,4,statements.join("\n"));
+      await withFixtureTenant(admin,tenantId,()=>admin.query("UPDATE connections SET last_provider_event_at=now()-interval '6 seconds' WHERE id=$1",[connectionId]));
+      const stale=await heartbeat();await accept("third");
+      assert.ok((await heartbeat()).at>stale.at,"A later event refreshes when the connection was last heard from");
+    });
+
+    for(const [state,table,column] of [["PAUSED","connections","id"],["REVOKED","connections","id"],["PAUSED","webhook_routes","connection_id"],["PAUSED","provider_sessions","connection_id"]])
+      await t.test(`an event that waits for ${table} to become ${state} is refused`,async()=>{
+        const name=`raced-${table}-${state}`,before=(await admin.query(`SELECT state FROM ${table} WHERE ${column}=$1`,[connectionId])).rows[0].state;
+        await rival.query("BEGIN");
+        await rival.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
+        await rival.query(`UPDATE ${table} SET state=$1 WHERE ${column}=$2`,[state,connectionId]);
+        const raced=outcome(accept(name));
+        try{await pollFor(waitsForRival,"Admission must wait for the change in progress",5_000,25)}finally{await rival.query("COMMIT")}
+        assert.equal((await raced).error?.getStatus?.(),404);assert.equal(await stored(name),0);
+        await withFixtureTenant(admin,tenantId,()=>admin.query(`UPDATE ${table} SET state=$1 WHERE ${column}=$2`,[before,connectionId]));
+      });
+
+    await t.test("a pause waits for an event already being admitted",async()=>{
+      await rival.query("BEGIN");
+      await rival.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
+      await rival.query("SELECT 1 FROM provider_sessions WHERE connection_id=$1 FOR UPDATE",[connectionId]);
+      const admitted=outcome(accept("before-pause"));
+      try{await pollFor(async()=>lockedConnection(admin).then(()=>false,error=>error.code==="55P03"),"Admission did not hold the connection",5_000,25)}finally{await rival.query("COMMIT")}
+      assert.equal((await admitted).value?.duplicate,false);await lockedConnection(admin);
+    });
+
+    await t.test("the same event sent twice at once is stored once",async()=>{
+      const results=await Promise.all(Array.from({length:8},()=>accept("twins")));
+      assert.equal(results.filter(result=>!result.duplicate).length,1);assert.equal(new Set(results.map(result=>result.id)).size,1);assert.equal(await stored("twins"),1);
+    });
+
+    await t.test("another workspace's tenant context cannot admit an event for this connection",async()=>{
+      const foreign=randomUUID();
+      await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Foreign ingestion',$2,'ACTIVE')",[foreign,`foreign-${suffix}`]);
+      try{
+        await assert.rejects(api.acceptWebhookEvent({...route,tenant_id:foreign},input("foreign")),error=>error.getStatus?.()===404);
+        assert.equal(await stored("foreign"),0);
+      }finally{await admin.query("DELETE FROM tenants WHERE id=$1",[foreign])}
+    });
+
+    await t.test("an unchanged participant is not rewritten and finishing an event finds its message by index",async()=>{
+      const lease=randomUUID(),events=await worker.claim(tenantId,lease,25);assert.ok(events.length>=2);
+      const message=(id,participantName)=>({provider:"waha",connectionId,eventId:id,messageId:`message-${id}-${suffix}`,groupId:"120363000000000001@g.us",participantId:"12025550129@c.us",
+        participantName,participantPhone:"+12025550129",text:"Synthetic",fromApi:false,timestamp:new Date().toISOString()});
+      const participant=async()=>(await admin.query("SELECT xmin::text AS version,display_name FROM participant_identities WHERE connection_id=$1",[connectionId])).rows[0];
+      assert.equal(await worker.normalize(events[0],message("one","Synthetic Person")),"new");const saved=await participant();
+      assert.equal(await worker.normalize(events[1],message("two","Synthetic Person")),"new");
+      assert.deepEqual(await participant(),saved,"Repeating the stored name and phone must not write the row");
+      assert.equal(await worker.normalize(events[1],message("three","Renamed Person")),"new");assert.equal((await participant()).display_name,"Renamed Person");
+      await worker.complete(events[0],lease,"PROCESSED",false);
+      assert.equal((await admin.query("SELECT processing_status FROM normalized_messages WHERE event_inbox_id=$1",[events[0].id])).rows[0].processing_status,"COMPLETE");
+      const client=await workerPool.connect();
+      try{
+        await client.query("BEGIN");await client.query("SELECT set_config('app.tenant_id',$1,true),set_config('enable_seqscan','off',true)",[tenantId]);
+        const plan=(await client.query("EXPLAIN UPDATE normalized_messages SET processing_status='COMPLETE' WHERE tenant_id=$1 AND event_inbox_id=$2",[tenantId,events[0].id])).rows.map(row=>row["QUERY PLAN"]).join("\n");
+        assert.match(plan,/normalized_messages_event_inbox_idx/u,plan);
+      }finally{await client.query("ROLLBACK");client.release()}
+    });
+
+    await t.test("a claim reads the queue in order instead of sorting the whole backlog",async()=>{
+      const {rows:[{body}]}=await admin.query("SELECT prosrc AS body FROM pg_proc WHERE oid='app.claim_inbound_events(uuid,integer)'::regprocedure");
+      const client=await workerPool.connect();
+      try{
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.tenant_id',$1,true),set_config('enable_seqscan','off',true),set_config('enable_bitmapscan','off',true)",[tenantId]);
+        const plan=(await client.query("EXPLAIN "+body.replace("worker_lease","gen_random_uuid()").replace("claim_limit","25"))).rows.map(row=>row["QUERY PLAN"]).join("\n");
+        assert.match(plan,/Presorted Key: event_inbox_\d+\.available_at\s+-> {2}Index Scan using event_inbox_pending_idx/u,plan);
+      }finally{await client.query("ROLLBACK");client.release()}
+    });
+  }finally{
+    await rival.query("ROLLBACK").catch(()=>undefined);
+    await Promise.allSettled([api.onModuleDestroy(),worker.close()]);
+    await admin.query("DELETE FROM tenants WHERE id=$1",[tenantId]).catch(()=>undefined);
+    await rival.end();await admin.end();
+  }
+});
+
 function p95(values){return [...values].sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1]}
 function admissionInput(route,routeKey,providerSessionKey,providerEventId){const payload={event:providerEventId};return{providerEventId,eventType:"message",payload,payloadSha256:createHash("sha256").update(JSON.stringify(payload)).digest("hex"),routeKey,providerSessionKey,providerEngine:"GOWS"}}
 async function waitForTenantFence(admin){
@@ -169,7 +291,7 @@ async function waitForTenantFence(admin){
     const result=await admin.query(`SELECT EXISTS (
       SELECT 1 FROM pg_stat_activity
        WHERE pid<>pg_backend_pid() AND wait_event_type='Lock'
-         AND query LIKE '%lock_current_active_tenant_for_event_admission%'
+         AND query LIKE '%begin_webhook_admission%'
     ) AS blocked`);
     return result.rows[0].blocked;
   }, "Webhook admission did not wait for the tenant lifecycle fence", 5_000, 50);

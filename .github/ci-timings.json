@@ -6166,5 +6166,19 @@
       [48070764203, 147492811450, "zammad", 125],
       [48070764203, 147492811495, "zammad-memcached", 25]
     ]
+  },
+  "release_record": {
+    "measured_at": "2026-12-28",
+    "workflow": ".github/workflows/release.yml",
+    "basis": "Neither recorder job has run yet, so the estimate uses the three successful release candidate promotions that ran attest_release_manifest on ubuntu-24.04. gate_seconds covers one registry check for each of 21 images, read from the job log. setup_seconds covers the runner, checkout and manifest download, plus tag and Tier 3 checks that the recorders do not run. The estimate is the slowest setup plus the slowest gate scaled to the image catalog and checks_per_image: 20.5 + 2 * 110.1 = 240.7 seconds. Hosted native bundle checks took 5 seconds for the images in run 52190158966 and 2 to 4 seconds for the Compose model in the 12 latest main publications, within the 5.2 seconds per registry check used here.",
+    "rule": "timeout-minutes is max(3, ceil(estimate * 1.5)). Replace the estimate with a measured p95 once five recorder runs exist.",
+    "images": 21,
+    "checks_per_image": 2,
+    "sample_columns": ["run", "job", "setup_seconds", "gate_seconds"],
+    "samples": [
+      [47705763836, 146259833853, 9.8, 105.5],
+      [48023667440, 147330799263, 20.5, 104.1],
+      [48056234224, 147442342140, 15.1, 110.1]
+    ]
   }
 }

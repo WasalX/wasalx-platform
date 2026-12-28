@@ -13,6 +13,14 @@ export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
 export const privacyExportCaptureTitle =
   "Tenant administrator captures the privacy export dialog";
+export const groupCaptureTitle =
+  "Tenant administrator captures the group page";
+export const workflowNodeCaptureTitle =
+  "Tenant administrator captures one workflow step in the reading direction";
+export const groupSyncCaptureTitle =
+  "Tenant administrator captures the group Team sync card in line with its siblings";
+export const connectionStateCaptureTitle = (theme) =>
+  `Administrator captures connection states with their next step in ${theme}`;
 export const ownerAccessCaptureTitle =
   "Workspace Access retains enabled, adopted and reconciled accounts";
 export const publicReceiptCaptureTitle =
@@ -46,10 +54,24 @@ const adminCapture = {
 };
 // One 820 px frame of a table the desktop journey captures (#1493).
 const tablet = (entry) => ({ ...entry, viewports: { desktop: "tablet-820" } });
+// The tablet case on the last administrator shard opens its own desktop and phone pages. That shard's report must
+// hold the case, passed once, or its archive is refused.
+const groupCapture = {
+  ...standardCapture,
+  project: "tablet-820",
+  shard: 3,
+  file: "group-captures.fixture.ts",
+  title: () => groupCaptureTitle,
+};
 const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
+};
+const connectionStateCapture = {
+  ...standardCapture,
+  file: "connection-detail-states.fixture.ts",
+  title: connectionStateCaptureTitle,
 };
 
 // The tablet owner case on shard 3 opens its own desktop and phone pages, so shard 2 gains no work (#527).
@@ -87,6 +109,7 @@ const applicationCaptures = {
   "tenant-cases": tenantDesign,
   "tenant-cases-narrow": tablet(tenantDesign),
   "tenant-settings": tenantDesign,
+  "tenant-settings-mailboxes": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
   "tenant-settings-privacy-holds": tenantDesign,
   "tenant-settings-privacy-requests": tenantDesign,
@@ -142,13 +165,34 @@ const adminCaptures = {
   "tenant-ticket-workflows": adminCapture,
   "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
   "team-access-members-narrow": tablet(adminCapture),
+  "group-configuration": groupCapture,
+  "group-business-hours": groupCapture,
+  "group-history-access": groupCapture,
+  "group-invite": groupCapture,
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "connection-state-revoked": connectionStateCapture,
+  "connection-state-paused": connectionStateCapture,
+  "connection-state-connecting": connectionStateCapture,
+  "connection-state-awaiting-auth": connectionStateCapture,
+  "connection-state-failed": connectionStateCapture,
   "privacy-export-dialog": {
     ...standardCapture,
     file: "privacy-settings.fixture.ts",
     title: () => privacyExportCaptureTitle,
+  },
+  "workflow-canvas-node": {
+    ...standardCapture,
+    themes: ["dark"],
+    file: "workflow-output.fixture.ts",
+    title: () => workflowNodeCaptureTitle,
+  },
+  "group-team-sync": {
+    ...standardCapture,
+    themes: ["dark"],
+    file: "group-details.fixture.ts",
+    title: () => groupSyncCaptureTitle,
   },
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
@@ -181,28 +225,24 @@ export function journeyCaptureProducers(locale, shard) {
         file: entry.file ?? applicationSpec,
         project: entry.project ?? project,
         title: entry.title(theme),
+        shard: entry.shard,
       })),
     ),
   );
 }
 
+const producedBy = (producer) => ({ project, file, title }) =>
+  project === producer.project &&
+  file === producer.file &&
+  title === producer.title;
+
 export function journeyCapturePaths(locale, shard, cases = []) {
   if (shard === "tenant-admin") {
-    return cases.flatMap(({ title, project }) =>
-      Object.entries(adminCaptures).flatMap(([capture, entry]) =>
-        Object.hasOwn(entry.viewports, project)
-          ? entry.themes
-              .filter((theme) => title === entry.title(theme))
-              .map((theme) =>
-                journeyCapturePath(
-                  capture,
-                  entry.viewports[project],
-                  theme,
-                  locale,
-                ),
-              )
-          : [],
-      ),
+    const producers = journeyCaptureProducers(locale, shard);
+    return cases.flatMap((row) =>
+      producers
+        .filter((producer) => producedBy(producer)(row))
+        .map(({ path }) => path),
     );
   }
   const platform = shard === "platform";
@@ -258,6 +298,14 @@ if (
       throw new Error(
         `Invalid application browser report for ${locale} / ${shard}`,
       );
+    }
+    for (const producer of journeyCaptureProducers(locale, kind)) {
+      if (producer.shard !== shard) continue;
+      const runs = report.cases.filter(producedBy(producer));
+      if (runs.length !== 1 || runs[0].status !== "passed")
+        throw new Error(
+          `${producer.path} needs one passed run of "${producer.title}" on ${locale} / ${kind}-${shard}`,
+        );
     }
     paths = journeyCapturePaths(locale, kind, report.cases);
   } else {
