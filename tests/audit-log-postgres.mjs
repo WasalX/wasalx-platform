@@ -150,8 +150,6 @@ export async function verifyAuditFilters(f, database) {
     "people come only from this organization's log",
   );
 
-  await verifyPeopleReads(f, people);
-
   // 150 events inside one millisecond: a cursor without microseconds would lose the rest.
   await withFixtureTenant(f.admin, f.tenantId, () =>
     f.admin.query(
@@ -392,7 +390,9 @@ export async function verifyPlatformAuditLog(f) {
 }
 
 /** The people list steps from person to person, so automated entries may not add to what it reads. */
-async function verifyPeopleReads(f, people) {
+export async function verifyPeopleReads(f, database) {
+  const people = await new AuditController(database).people(f.request);
+  assert.ok(people.length);
   const {
     rows: [{ role }],
   } = await f.app.query("SELECT current_user AS role");
@@ -432,5 +432,7 @@ async function verifyPeopleReads(f, people) {
     assert.ok(read < 500, `the people list read ${read} audit events`);
   } finally {
     await client.query("ROLLBACK");
+    // A rollback keeps the dead rows, larger indexes and table size, which later plans would see.
+    await client.query("VACUUM (FULL) audit_events");
   }
 }
