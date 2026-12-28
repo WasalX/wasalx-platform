@@ -1,5 +1,6 @@
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
+import { verifyLastOwnerConcurrency } from "../tests/last-owner-concurrency-postgres.mjs";
 import {verifyCompanySignIn} from "../tests/company-sign-in-postgres.mjs";
 import { verifyProductReleases } from "../tests/product-releases-postgres.mjs";
 import {verifyOwnAccount} from "../tests/own-account-postgres.mjs";
@@ -52,6 +53,7 @@ import { executeMigrationSql,migrate } from "../services/control-api/dist/migrat
 import { PostgresProviderStore } from "../services/workspace-provider/dist/repository.js";
 import { verifyGroupQuoteProjection, verifyTicketEventTargets } from "../tests/group-quote-postgres.mjs";
 import { verifyGroupParticipantDedup } from "../tests/group-participant-dedup-postgres.mjs";
+import { verifyGroupMemberRoutingBulk } from "../tests/group-member-routing-bulk-postgres.mjs";
 import { verifyDirectKeepOpenConstraints } from "../tests/direct-keep-open-postgres.mjs";
 import { verifyTenantRoleConstraints } from "../tests/tenant-roles-postgres.mjs";
 import { verifyTeamNumberValidation } from "../tests/team-numbers-postgres.mjs";
@@ -90,6 +92,7 @@ import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
+import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
@@ -6189,6 +6192,17 @@ await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 
 // Independent suites own their clients/tenants; prerequisite or cleanup failure never reaches this boundary.
+if (shouldRun("lastOwnerConcurrency")) {
+  try {
+    const result = await runRegisteredScenario("lastOwnerConcurrency", () =>
+      verifyLastOwnerConcurrency(adminUrl, appUrl),
+    );
+    console.log(JSON.stringify({ lastOwnerConcurrency: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Last-owner concurrency PostgreSQL failed", error);
+  }
+}
 if (shouldRun("caseWorkspaceHealth")) {
   try {
     const result = await runRegisteredScenario("caseWorkspaceHealth", () => verifyCaseWorkspaceHealth(adminUrl, appUrl));
@@ -6200,7 +6214,9 @@ if (shouldRun("caseWorkspaceHealth")) {
 }
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
 if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeMembership",()=>verifyNativeMembership(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native membership PostgreSQL failed",error)}
+if(shouldRun("clientRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("clientRouting",()=>verifyClientRoutingPostgres(adminUrl,appUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Client routing PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
+if(shouldRun("groupMemberRoutingBulk"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("groupMemberRoutingBulk",()=>verifyGroupMemberRoutingBulk(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Group member routing bulk PostgreSQL failed",error)}
 if (shouldRun("platformSettings")) {
   try {
     const result = await runRegisteredScenario("platformSettings", () =>
