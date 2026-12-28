@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
+import {
+  browserReportPath,
+  browserShard,
+} from "../../scripts/release/browser-shards.mjs";
 import {
   identityCapturePath,
   identityCapturePaths,
@@ -29,6 +32,7 @@ export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
 export const privacyExportCaptureTitle =
   "Tenant administrator captures the privacy export dialog";
+export const groupCaptureTitle = "Tenant administrator captures the group page";
 export const workflowNodeCaptureTitle =
   "Tenant administrator captures one workflow step in the reading direction";
 export const groupSyncCaptureTitle =
@@ -59,7 +63,8 @@ const operations = (area) => ({
 const platformCapture = {
   ...standardCapture,
   file: "platform-operations.spec.ts",
-  title: (theme) => `a stale tenant suspension in ${theme} shows a conflict, reloads and retries under a new key`,
+  title: (theme) =>
+    `a stale tenant suspension in ${theme} shows a conflict, reloads and retries under a new key`,
 };
 const adminCapture = {
   ...standardCapture,
@@ -68,6 +73,15 @@ const adminCapture = {
 };
 // One 820 px frame of a table the desktop journey captures (#1493).
 const tablet = (entry) => ({ ...entry, viewports: { desktop: "tablet-820" } });
+// The tablet case on the last administrator shard opens its own desktop and phone pages. That shard's report must
+// hold the case, passed once, or its archive is refused.
+const groupCapture = {
+  ...standardCapture,
+  project: "tablet-820",
+  shard: 3,
+  file: "group-captures.fixture.ts",
+  title: () => groupCaptureTitle,
+};
 const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
@@ -99,32 +113,51 @@ const deletionReviewCapture = {
 };
 
 const publicSiteSpec = "public-site.spec.ts";
-const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
-const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
+const publicAccessTitle = () =>
+  "public access pages keep safe invitation fallbacks and keyboard navigation";
+const authErrorCapture = {
+  ...standardCapture,
+  file: publicSiteSpec,
+  title: publicAccessTitle,
+};
 
 const applicationCaptures = {
   "workspace-access-ready": {
     ...standardCapture,
-    title: () => "workspace membership linking preserves explicit review and access boundaries",
+    title: () =>
+      "workspace membership linking preserves explicit review and access boundaries",
   },
   "tenant-shell": tenantDesign,
-  "tenant-shell-menu-open": { ...tenantDesign, viewports: { desktop: "mobile-390" } },
-  "tenant-shell-collapsed-rail": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
+  "tenant-shell-menu-open": {
+    ...tenantDesign,
+    viewports: { desktop: "mobile-390" },
+  },
+  "tenant-shell-collapsed-rail": {
+    ...tenantDesign,
+    viewports: { desktop: "tablet-820" },
+  },
   "tenant-inbox": tenantDesign,
   "tenant-cases": tenantDesign,
   "tenant-cases-narrow": tablet(tenantDesign),
   "tenant-settings": tenantDesign,
+  "tenant-settings-mailboxes": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
   "tenant-settings-privacy-holds": tenantDesign,
   "tenant-settings-privacy-requests": tenantDesign,
-  "tenant-settings-privacy-requests-narrow": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
+  "tenant-settings-privacy-requests-narrow": {
+    ...tenantDesign,
+    viewports: { desktop: "tablet-820" },
+  },
   "tenant-privacy-hold-expiry": tenantDesign,
   "privacy-deletion-dialog": ownerPrivacyCapture,
   "privacy-legal-hold-dialog": ownerPrivacyCapture,
   "tenant-audit-export": tenantDesign,
   "tenant-groups": tenantDesign,
   "tenant-groups-narrow": tablet(tenantDesign),
-  "tenant-groups-paused": { ...tenantDesign, viewports: { "mobile-390": "mobile-390" } },
+  "tenant-groups-paused": {
+    ...tenantDesign,
+    viewports: { "mobile-390": "mobile-390" },
+  },
   "invitation-incomplete": {
     ...standardCapture,
     themes: ["light", "dark-preview"],
@@ -169,6 +202,10 @@ const adminCaptures = {
   "tenant-ticket-workflows": adminCapture,
   "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
   "team-access-members-narrow": tablet(adminCapture),
+  "group-configuration": groupCapture,
+  "group-business-hours": groupCapture,
+  "group-history-access": groupCapture,
+  "group-invite": groupCapture,
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
@@ -195,7 +232,12 @@ const adminCaptures = {
     title: () => groupSyncCaptureTitle,
   },
 };
-const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures, ...identityCaptures };
+const captures = {
+  ...applicationCaptures,
+  ...platformCaptures,
+  ...adminCaptures,
+  ...identityCaptures,
+};
 const captureSets = {
   "tenant-owner": applicationCaptures,
   "tenant-admin": adminCaptures,
@@ -204,7 +246,9 @@ const captureSets = {
 };
 
 export function journeyCapturePath(capture, viewport, theme, locale) {
-  const entry = Object.hasOwn(captures, capture) ? captures[capture] : undefined;
+  const entry = Object.hasOwn(captures, capture)
+    ? captures[capture]
+    : undefined;
   if (
     !entry?.themes.includes(theme) ||
     !Object.values(entry.viewports).includes(viewport) ||
@@ -219,7 +263,8 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
 
 export function journeyCaptureProducers(locale, shard) {
   if (shard === "keycloak-identity") return identityCaptureProducers(locale);
-  const applicationSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
+  const applicationSpec =
+    locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
   return Object.entries(captureSets[shard]).flatMap(([capture, entry]) =>
     Object.entries(entry.viewports).flatMap(([project, viewport]) =>
       entry.themes.map((theme) => ({
@@ -227,37 +272,38 @@ export function journeyCaptureProducers(locale, shard) {
         file: entry.file ?? applicationSpec,
         project: entry.project ?? project,
         title: entry.title(theme, locale),
+        shard: entry.shard,
       })),
     ),
   );
 }
+
+const producedBy =
+  (producer) =>
+  ({ project, file, title }) =>
+    project === producer.project &&
+    file === producer.file &&
+    title === producer.title;
 
 export function journeyCapturePaths(locale, shard, cases = []) {
   if (shard === "keycloak-identity") {
     return identityCapturePaths(locale);
   }
   if (shard === "tenant-admin") {
-    return cases.flatMap(({ title, project }) =>
-      Object.entries(adminCaptures).flatMap(([capture, entry]) =>
-        Object.hasOwn(entry.viewports, project)
-          ? entry.themes
-              .filter((theme) => title === entry.title(theme))
-              .map((theme) =>
-                journeyCapturePath(
-                  capture,
-                  entry.viewports[project],
-                  theme,
-                  locale,
-                ),
-              )
-          : [],
-      ),
+    const producers = journeyCaptureProducers(locale, shard);
+    return cases.flatMap((row) =>
+      producers
+        .filter((producer) => producedBy(producer)(row))
+        .map(({ path }) => path),
     );
   }
   const platform = shard === "platform";
   const ownerShard = shard === "tenant-owner";
   const ownerViewport = platform || ownerShard ? undefined : shard;
-  if (ownerViewport !== undefined && !Object.hasOwn(standardViewports, ownerViewport)) {
+  if (
+    ownerViewport !== undefined &&
+    !Object.hasOwn(standardViewports, ownerViewport)
+  ) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
@@ -309,6 +355,14 @@ if (
       throw new Error(
         `Invalid application browser report for ${locale} / ${shard}`,
       );
+    }
+    for (const producer of journeyCaptureProducers(locale, kind)) {
+      if (producer.shard !== shard) continue;
+      const runs = report.cases.filter(producedBy(producer));
+      if (runs.length !== 1 || runs[0].status !== "passed")
+        throw new Error(
+          `${producer.path} needs one passed run of "${producer.title}" on ${locale} / ${kind}-${shard}`,
+        );
     }
     paths = journeyCapturePaths(locale, kind, report.cases);
   } else {

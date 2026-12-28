@@ -7,7 +7,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { listedBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { boundedCommand } from "./support/bounded-command.mjs";
-import { identityCapturePaths, identityCaptureProducers } from "./e2e/identity-captures.mjs";
+import {
+  identityCapturePaths,
+  identityCaptureProducers,
+} from "./e2e/identity-captures.mjs";
 import { verifyIdentityCaptures } from "./identity-capture-archive.mjs";
 
 const identitySpec = fileURLToPath(
@@ -171,9 +174,15 @@ test("identity fixture setup fails during execution while Playwright can list ca
   for (const locale of ["en", "ar"]) {
     const producers = identityCaptureProducers(locale);
     assert.deepEqual(
-      producers.filter((producer) => !cases.some((test) =>
-        test.file === producer.file && test.project === producer.project && test.title === producer.title,
-      )),
+      producers.filter(
+        (producer) =>
+          !cases.some(
+            (test) =>
+              test.file === producer.file &&
+              test.project === producer.project &&
+              test.title === producer.title,
+          ),
+      ),
       [],
       `Captures without active Playwright producers for ${locale} / keycloak-identity`,
     );
@@ -250,8 +259,11 @@ test("identity capture manifest stages all 32 real relative files", async (t) =>
   const cwd = await mkdtemp(join(tmpdir(), "identity-capture-archive-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const paths = ["en", "ar"].flatMap(identityCapturePaths);
-  await mkdir(join(cwd, "output/playwright/journey-captures"), { recursive: true });
-  for (const path of paths) await writeFile(join(cwd, path), "synthetic capture");
+  await mkdir(join(cwd, "output/playwright/journey-captures"), {
+    recursive: true,
+  });
+  for (const path of paths)
+    await writeFile(join(cwd, path), "synthetic capture");
   const result = await verifyIdentityCaptures(cwd, { workspace: cwd });
   assert.equal(result.captures, 32);
   assert.match(result.archive, /keycloak-identity-captures\.zip$/u);
