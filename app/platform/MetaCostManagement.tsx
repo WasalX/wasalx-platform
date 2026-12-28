@@ -4,6 +4,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -93,7 +94,7 @@ export function PlatformMetaCosts({
       alive.current = false;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!uncertain && !busy && focusNotice.current) {
       focusNotice.current = false;
       focusResult(noticeTextRef.current);
@@ -252,6 +253,8 @@ function Management({
   const [adding, setAdding] = useState(false),
     [opened, setOpened] = useState("");
   const addButton = useRef<HTMLButtonElement>(null);
+  const focusAddAfterSave = useRef(false);
+  const focusTariffAfterActivate = useRef<string | null>(null);
   const [paging, setPaging] = useState({ scope: "", index: 0 });
   const alive = useRef(true),
     fileGeneration = useRef({ tariff: 0, selector: 0 });
@@ -268,7 +271,10 @@ function Management({
       alive.current = false;
     };
   }, []);
-  const tariffs = (snapshot.tariffs ?? []) as unknown as Tariff[];
+  const tariffs = useMemo(
+    () => (snapshot.tariffs ?? []) as unknown as Tariff[],
+    [snapshot.tariffs],
+  );
   const active = tariffs.filter(
     (item) =>
       item.state === "ACTIVE" &&
@@ -308,19 +314,28 @@ function Management({
   const currentSelection = pageRows.filter(
     (row) => row.id !== null && selected.includes(row.id),
   );
+  useLayoutEffect(() => {
+    if (adding || !focusAddAfterSave.current) return;
+    focusAddAfterSave.current = false;
+    focusResult(addButton.current);
+  }, [adding]);
+  useLayoutEffect(() => {
+    const id = focusTariffAfterActivate.current;
+    if (!id) return;
+    const item = tariffs.find((tariff) => tariff.id === id);
+    if (item && item.state === "DRAFT") return;
+    focusTariffAfterActivate.current = null;
+    focusResult(
+      document.querySelector<HTMLElement>(
+        `button[data-record="${CSS.escape(id)}"]`,
+      ),
+    );
+  }, [tariffs]);
   const root = `meta-costs/tenants/${scope.tenantId}`;
   const submit = async (path: string, body: unknown, focusTariffId?: string) => {
     if ((await mutate(path, body)) && alive.current) {
-      if (adding && definition) addButton.current?.focus();
-      else if (focusTariffId) {
-        window.requestAnimationFrame(() => {
-          document
-            .querySelector<HTMLElement>(
-              `button[data-record="${CSS.escape(focusTariffId)}"]`,
-            )
-            ?.focus();
-        });
-      }
+      if (adding && definition) focusAddAfterSave.current = true;
+      else if (focusTariffId) focusTariffAfterActivate.current = focusTariffId;
       setAdding(false);
       setDefinition(null);
       setTariffFileName("");

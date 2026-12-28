@@ -1,5 +1,5 @@
 "use client";
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { REVIEW_REFERENCE_MAX_LENGTH, reviewReferenceProblem } from "../packages/core/src/operator-field-rules.ts";
 import { focusFirstInvalidField } from "./EditorForm";
@@ -160,6 +160,7 @@ export function Deliveries({
   const [olderError,setOlderError]=useState<string|null>(null);
   const [olderPageAvailable,setOlderPageAvailable]=useState(true);
   const loadOlderRef=useRef<HTMLButtonElement>(null);
+  const focusAfterLoadOlder=useRef<string|null|undefined>(undefined);
   const deliveriesPanelRef=useRef<HTMLElement>(null);
   const olderFence = useRef(createAbortableRequestFence());
   useEffect(() => {
@@ -172,9 +173,15 @@ export function Deliveries({
     return [...pageRows, ...olderRows.filter((row) => !currentIds.has(String(row.id)))];
   }, [olderRows, pageRows]);
   const canLoadOlder=olderRows.length?olderPageAvailable:pageRows.length===DELIVERY_PAGE_SIZE;
+  useLayoutEffect(()=>{
+    if(canLoadOlder||focusAfterLoadOlder.current===undefined)return;
+    const firstId=focusAfterLoadOlder.current;
+    focusAfterLoadOlder.current=undefined;
+    const rowAction=firstId?deliveriesPanelRef.current?.querySelector<HTMLElement>(`[data-delivery-action="${CSS.escape(firstId)}"]`):null;
+    focusResult(rowAction??deliveriesPanelRef.current?.querySelector<HTMLElement>(".table-scroll")??null);
+  },[canLoadOlder]);
   const loadOlder=async()=>{
     const cursor=rows.at(-1)?.id;if(!cursor||loadingOlder)return;
-    const focused=document.activeElement===loadOlderRef.current;
     const request = olderFence.current.begin();
     setLoadingOlder(true);setOlderError(null);
     try{
@@ -184,12 +191,12 @@ export function Deliveries({
       const next=await response.json() as RecordRow[];
       if(!request.isCurrent())return;
       const hasMore=next.length===DELIVERY_PAGE_SIZE;
+      if(!hasMore&&document.activeElement===loadOlderRef.current){focusAfterLoadOlder.current=next[0]?.id?String(next[0].id):null}
       setOlderRows(current=>{
         const existing = new Set(current.map((item) => String(item.id)));
         return [...current,...next.filter(row=>!existing.has(String(row.id)))];
       });
       setOlderPageAvailable(hasMore);
-      if(focused&&!hasMore){window.requestAnimationFrame(()=>{const firstId=next[0]?.id;const rowAction=firstId?deliveriesPanelRef.current?.querySelector<HTMLElement>(`[data-delivery-action="${CSS.escape(String(firstId))}"]`):null;focusResult(rowAction??deliveriesPanelRef.current?.querySelector<HTMLElement>(".table-scroll")??null)})}
     }
     catch(problem){if(request.isCurrent()&&!isAbortError(problem))setOlderError(operatorFailureMessage(problem, t("tenant.deliveries.errors.loadOlder")))}
     finally{if(request.isCurrent())setLoadingOlder(false)}
@@ -372,7 +379,7 @@ function DeliveryStopRetry({detail,mutationHeaders,changed,busy}:{detail:RecordR
   const confirmStopRef=useRef<HTMLButtonElement>(null);
   const stoppedRef=useRef<HTMLParagraphElement>(null);
   const focusStopped=useRef(false);
-  useEffect(()=>{if(detail.retry_stopped&&focusStopped.current){focusStopped.current=false;focusResult(stoppedRef.current)}},[detail.retry_stopped]);
+  useLayoutEffect(()=>{if(detail.retry_stopped&&focusStopped.current){focusStopped.current=false;focusResult(stoppedRef.current)}},[detail.retry_stopped]);
   const stop=async()=>{
     if(!confirmation||inFlight.current)return;
     focusStopped.current=document.activeElement===confirmStopRef.current;

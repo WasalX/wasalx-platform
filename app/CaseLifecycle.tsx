@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatNumber, formatPastRelativeTime, isolate } from "../lib/i18n/format";
 import { operatorFailure, operatorFailureMessage, createLatestRequestFence, operatorResponseFailure, type OperatorFailure } from "../lib/operator-ui";
 import { isAbortError } from "../lib/bot-conversations";
@@ -92,6 +92,7 @@ export function CaseLifecycle({
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const loadOlderRef = useRef<HTMLButtonElement>(null);
+  const focusTableAfterLoadOlder = useRef(false);
   const panelRef = useRef<HTMLElement>(null);
   const previousTargetTicket = useRef(normalizedTargetTicket);
   const loadFence = useRef(createLatestRequestFence());
@@ -184,10 +185,17 @@ export function CaseLifecycle({
   }, [load]);
   useVisibleRefresh((signal) => load(true, signal), !pending);
 
+  useLayoutEffect(() => {
+    if (canLoadOlder || !focusTableAfterLoadOlder.current) return;
+    focusTableAfterLoadOlder.current = false;
+    focusResult(
+      panelRef.current?.querySelector<HTMLElement>(".table-scroll") ?? null,
+    );
+  }, [canLoadOlder]);
+
   const loadOlder = async () => {
     const cursor = rows.at(-1)?.id;
     if (!cursor || loadingOlder) return;
-    const focused = document.activeElement === loadOlderRef.current;
     const request = olderFence.current.begin();
     setLoadingOlder(true);
     setOlderError(null);
@@ -198,19 +206,13 @@ export function CaseLifecycle({
       const next = await response.json() as CaseRow[];
       if (!request.isCurrent()) return;
       const hasMore = next.length === 200;
+      focusTableAfterLoadOlder.current =
+        !hasMore && document.activeElement === loadOlderRef.current;
       setRows((current) => {
         const existingIds = new Set(current.map((item) => item.id));
         return [...current, ...next.filter((row) => !existingIds.has(row.id))];
       });
       setCanLoadOlder(hasMore);
-      if (focused && !hasMore) {
-        window.requestAnimationFrame(() => {
-          focusResult(
-            panelRef.current?.querySelector<HTMLElement>(".table-scroll") ??
-              null,
-          );
-        });
-      }
     } catch (loadError) {
       if (request.isCurrent() && !isAbortError(loadError)) setOlderError(operatorFailureMessage(loadError, t("cases.errors.load")));
     } finally {

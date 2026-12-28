@@ -32,8 +32,14 @@ export function MetaTransitionOperator(props: Props) {
   const loadFence = useRef(createLatestRequestFence()), alive = useRef(false);
   const pending = useRef<"list" | "write" | null>(null);
   const refreshListRef = useRef<HTMLButtonElement>(null), loadMoreRef = useRef<HTMLButtonElement>(null);
+  const focusRefreshAfterLoadMore = useRef(false);
   // A completed list is admissible only after its selected-plan render commits.
   useLayoutEffect(() => { if (!loading && pending.current === "list") pending.current = null; }, [loading]);
+  useLayoutEffect(() => {
+    if (cursor || !focusRefreshAfterLoadMore.current) return;
+    focusRefreshAfterLoadMore.current = false;
+    focusResult(refreshListRef.current);
+  }, [cursor]);
   function beginWrite() {
     if (!alive.current || pending.current !== null) return false;
     pending.current = "write"; setBusy(true); return true;
@@ -76,7 +82,6 @@ export function MetaTransitionOperator(props: Props) {
   }
   async function readMore() {
     if (!alive.current || !cursor || pending.current !== null) return;
-    const focused = document.activeElement === loadMoreRef.current;
     pending.current = "list"; setLoading(true);
     const version = loadFence.current.begin();
     const isCurrent = () => loadFence.current.isCurrent(version);
@@ -84,9 +89,9 @@ export function MetaTransitionOperator(props: Props) {
       const next = await page(cursor);
       if (isCurrent()) {
         depth.current += 1;
+        focusRefreshAfterLoadMore.current = !next.next && document.activeElement === loadMoreRef.current;
         setPlans(current => { const ids = new Set(current.map(plan => plan.id)); return [...current, ...next.plans.filter(plan => !ids.has(plan.id))]; });
         setCursor(next.next); setFailed(false);
-        if (focused && !next.next) window.requestAnimationFrame(() => refreshListRef.current?.focus());
       }
     } catch { if (isCurrent()) setFailed(true); }
     finally { if (isCurrent()) setLoading(false); }

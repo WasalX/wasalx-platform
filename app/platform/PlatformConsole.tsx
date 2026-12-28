@@ -211,23 +211,25 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   }, [operator, query, stateFilter]);
 
   const loadMoreTenantsRef = useRef<HTMLButtonElement>(null);
+  const focusTenantsAfterLoadMore = useRef(false);
+  useLayoutEffect(() => {
+    if (tenants.next_cursor || !focusTenantsAfterLoadMore.current) return;
+    focusTenantsAfterLoadMore.current = false;
+    focusResult(document.querySelector<HTMLElement>("#tenants [tabindex='0']"));
+  }, [tenants.next_cursor]);
 
   async function loadMoreTenants() {
     if (!tenants.next_cursor || loadingTenants) return;
-    const focused = document.activeElement === loadMoreTenantsRef.current;
     setLoadingTenants(true);
     setTenantFailure(false);
     try {
       const next = await platformRequest<TenantOperationsPage>(operator, tenantListPath(query, stateFilter, tenants.next_cursor));
+      focusTenantsAfterLoadMore.current =
+        !next.next_cursor && document.activeElement === loadMoreTenantsRef.current;
       setTenants((current) => ({
         ...next,
         items: [...current.items, ...next.items.filter((item) => !current.items.some((currentItem) => currentItem.tenant_id === item.tenant_id))],
       }));
-      if (focused && !next.next_cursor) {
-        window.requestAnimationFrame(() => {
-          focusResult(document.querySelector<HTMLElement>("#tenants [tabindex='0']"));
-        });
-      }
     } catch {
       setTenantFailure(true);
     } finally {

@@ -1,7 +1,7 @@
 "use client";
 import { busyButton, guardBusyButton } from "./design-system/primitives";
 import { focusResult } from "./ModalDialog";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { ScrollRegion } from "./tenant-ui";
 import { Card } from "./design-system/kit";
@@ -123,7 +123,7 @@ function CustomerPaymentPolicySession({
     moreRatesRef = useRef<HTMLButtonElement>(null),
     firstRatesRef = useRef<HTMLButtonElement>(null),
     focusAfterPage = useRef<"more" | "first" | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (reading || !focusAfterPage.current) return;
     const kind = focusAfterPage.current;
     focusAfterPage.current = null;
