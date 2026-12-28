@@ -201,8 +201,10 @@ export function registerSliceOneAdminAndAccessJourneys(
     expect(after.filter((row) => known.has(row.id))).toEqual(before);
     await page.reload();
     await page.locator(`#routing-version-${drafts[0]!.id}`).click();
-    const raw = page.locator("details.routing-raw");
-    await raw.locator("summary").click();
+    // Each connected source has its own details below; this one holds the whole draft as text.
+    const rawTitle = page.getByText(t("routing.detail.raw"), { exact: true });
+    const raw = page.locator("details").filter({ has: rawTitle });
+    await rawTitle.click();
     await expect(raw.locator("pre")).toContainText(rejectedRow);
     const saved = JSON.parse(await raw.locator("pre").innerText()) as {
       clients: { id: string; matchers: { kind: string; value: string }[] }[];
