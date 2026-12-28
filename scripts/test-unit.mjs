@@ -377,6 +377,7 @@ export const unitFiles = [
   "tests/tenant-provisioner-infra.test.mjs",
   "tests/tenant-workspace-controller.test.mjs",
   "tests/invitation-mailer-runtime.test.mjs",
+  "tests/invitation-mailer-throughput.test.mjs",
   "tests/provision-invitee.test.mjs",
   "tests/nodemailer-security.test.mjs",
   "tests/identity-policy-activator.test.mjs",
