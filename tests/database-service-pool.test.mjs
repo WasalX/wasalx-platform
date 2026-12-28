@@ -7,7 +7,9 @@ const tenantId = "10000000-0000-4000-8000-000000000001";
 function service(query) {
   const released = [];
   const database = Object.create(DatabaseService.prototype);
-  database.pool = { connect: async () => ({ query, release: (error) => released.push(error) }) };
+  database.pool = {
+    connect: async () => ({ query, release: (error) => released.push(error) }),
+  };
   return { database, released };
 }
 
@@ -30,14 +32,27 @@ test("a connection that cannot roll back is discarded and the first error is rep
     return { rows: [], rowCount: 0 };
   });
   const first = new Error("statement failed");
-  await assert.rejects(database.withTenant(tenantId, async () => { throw first; }), (error) => error === first);
+  await assert.rejects(
+    database.withTenant(tenantId, async () => {
+      throw first;
+    }),
+    (error) => error === first,
+  );
   assert.deepEqual(released, [lost]);
 });
 
 test("a connection that rolled back returns to the pool", async () => {
   const statements = [];
-  const { database, released } = service(async (sql) => { statements.push(sql); return { rows: [], rowCount: 0 }; });
-  await assert.rejects(database.withTenant(tenantId, async () => { throw new Error("statement failed"); }), /statement failed/u);
+  const { database, released } = service(async (sql) => {
+    statements.push(sql);
+    return { rows: [], rowCount: 0 };
+  });
+  await assert.rejects(
+    database.withTenant(tenantId, async () => {
+      throw new Error("statement failed");
+    }),
+    /statement failed/u,
+  );
   assert.equal(statements.at(-1), "ROLLBACK");
   assert.deepEqual(released, [undefined]);
 });
