@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "./design-system/primitives";
 
 import { PageRecordHead } from "./PageActions";
 import {
@@ -1069,6 +1070,7 @@ export function BotAutomation({
           <button
             className="button small"
             disabled={loading}
+            {...busyButton(loading)}
             onClick={() => void load()}
           >
             {t("automation.common.reload")}

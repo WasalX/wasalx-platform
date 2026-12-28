@@ -320,7 +320,7 @@ export function CaseLifecycle({
       {error ? <div className={styles.loadError} role="alert"><span>!</span><div><b>{t("cases.unavailable")}</b><p>{error}</p></div><button className="wx-button" onClick={() => void load()}>{t("cases.tryAgain")}</button></div> : null}
       {loading ? <div className={styles.skeleton} aria-busy="true"><p className="sr-only" role="status" aria-label={t("cases.loading")}>{t("cases.loading")}</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div> : null}
       {!loading && !error && visible.length ? <WideTable>
-        <table ref={bindContainer} className={`stacked-table ${styles.table}`} aria-rowcount={ariaRowCount}>
+        <table ref={bindContainer} className={`stacked-table cases-table ${styles.table}`} aria-rowcount={ariaRowCount}>
         <thead><tr aria-rowindex={virtualized ? 1 : undefined}><th>{t("cases.table.reference")}</th><th>{t("cases.table.ticket")}</th><th>{t("cases.table.group")}</th><th>{t("cases.table.state")}</th><th>{t("cases.table.updated")}</th><th><span className="sr-only">{t("cases.table.actions")}</span></th></tr></thead>
         <tbody>
           {topHeight > 0 ? <tr aria-hidden="true" data-table-window-spacer="top" style={spacerRowStyle(topHeight)}><td colSpan={6} style={spacerCellStyle(topHeight)} /></tr> : null}

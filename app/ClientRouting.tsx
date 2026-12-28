@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "./design-system/primitives";
 
 import {
   draftSupportQueues,
@@ -1101,6 +1102,7 @@ export function ClientRouting({
               <button
                 className="button primary"
                 disabled={busy}
+                {...busyButton(busy)}
                 onClick={() => void activate()}
               >
                 {t(

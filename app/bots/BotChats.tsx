@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import {
   lazy,
@@ -404,6 +405,7 @@ export function BotChats({
             type="button"
             className="button secondary"
             disabled={loadingMore}
+            {...busyButton(loadingMore)}
             onClick={() => void loadMore()}
           >
             {t(
@@ -501,6 +503,7 @@ export function BotChats({
                           <button
                             className="button secondary small"
                             disabled={saving}
+                            {...busyButton(saving)}
                             onClick={() =>
                               confirm({
                                 row: currentExecutionTarget,
@@ -514,6 +517,7 @@ export function BotChats({
                           <button
                             className="button primary small"
                             disabled={saving}
+                            {...busyButton(saving)}
                             onClick={() =>
                               confirm({
                                 row: currentExecutionTarget,
@@ -530,6 +534,7 @@ export function BotChats({
                         <button
                           className="button primary small"
                           disabled={saving}
+                          {...busyButton(saving)}
                           onClick={() => retry(currentExecutionTarget)}
                           type="button"
                         >
@@ -644,6 +649,7 @@ export function BotChats({
                   <button
                     className="button primary small"
                     disabled={saving}
+                    {...busyButton(saving)}
                     onClick={() =>
                       confirm({
                         row: currentExecutionTarget,
@@ -659,6 +665,7 @@ export function BotChats({
                   <button
                     className="button secondary small"
                     disabled={saving}
+                    {...busyButton(saving)}
                     onClick={() =>
                       confirm({ row: currentExecutionTarget, action: "CLOSE" })
                     }
@@ -731,6 +738,7 @@ const BotChatRow = memo(function BotChatRow({
           <button
             className="button secondary small"
             disabled={saving}
+            {...busyButton(saving)}
             onClick={() => retry(row)}
             type="button"
           >

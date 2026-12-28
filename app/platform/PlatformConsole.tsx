@@ -428,7 +428,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   className={styles.tableScroll}
                   aria-label={t("platform.tenants.tableLabel")}
                 >
-                  <table className={`stacked-table ${styles.tenantsTable}`} data-has-numbers={showsNumbers || undefined}>
+                  <table className={`stacked-table tenants-table ${styles.tenantsTable}`} data-has-numbers={showsNumbers || undefined}>
                     <thead><tr><th scope="col">{t("platform.tenants.columns.workspace")}</th>{showsNumbers ? <th scope="col">{t("operator.columns.plan")}</th> : null}<th scope="col">{t("operator.columns.status")}</th>{showsNumbers ? <th scope="col">{t("operator.columns.connectedNumbers")}</th> : null}<th scope="col" className={styles.wideOnly}>{t("platform.tenants.columns.progress")}</th><th scope="col" className={styles.wideOnly}>{t("platform.tenants.columns.updated")}</th></tr></thead>
                     <tbody>{visibleTenants.slice(0, tenantsShown).map((tenant) => (
                       <TenantRow key={tenant.tenant_id} tenant={tenant} showsNumbers={showsNumbers} disabled={loadingTenants} renderedAt={renderedAt} open={openTenant} />

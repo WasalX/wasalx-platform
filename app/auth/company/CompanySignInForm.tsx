@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../../design-system/primitives";
 
 import { useRef, useState, type FormEvent } from "react";
 import {
@@ -110,6 +111,7 @@ export function CompanySignInForm({ copy }: { copy: Copy }) {
           type="submit"
           aria-busy={busy || undefined}
           disabled={busy}
+          {...busyButton(busy)}
         >
           {busy ? copy.submitting : copy.submit}
         </button>

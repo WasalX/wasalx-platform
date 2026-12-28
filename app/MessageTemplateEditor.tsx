@@ -29,7 +29,7 @@ import {
   templatePreview,
 } from "../lib/message-templates.ts";
 import { IconButton, Segmented } from "./design-system/kit";
-import { Button } from "./design-system/primitives";
+import { busyButton, Button } from "./design-system/primitives";
 import {
   DirtyCloseConfirmation,
   useDialogCloseGuard,
@@ -501,6 +501,7 @@ export function MessageTemplateEditor({
           <Button
             data-modal-cancel
             disabled={busy}
+            {...busyButton(busy)}
             onClick={guard.requestClose}
           >
             {t("common.actions.cancel")}

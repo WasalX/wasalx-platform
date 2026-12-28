@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { useEffect, useRef, useState } from "react";
 import { formatInitials, formatNumber } from "../../lib/i18n/format";
@@ -174,6 +175,7 @@ function DetailsBody({
                       type="button"
                       className={styles.caseTitle}
                       disabled={busy}
+                      {...busyButton(busy)}
                       title={t("groupChat.showMessage")}
                       onClick={() => onOpenMessage(item.links[0]!.message_id)}
                     >
@@ -224,6 +226,7 @@ function DetailsBody({
             type="button"
             className={styles.link}
             disabled={busy}
+            {...busyButton(busy)}
             onClick={onLoadCases}
           >
             {t("groups.moreTickets")}

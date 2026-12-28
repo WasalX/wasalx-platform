@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatDateTime } from "../../../lib/i18n/format.ts";
 import { platformRequest } from "../../../lib/platform-client";
 import type { AccessRequestState } from "../../../packages/core/src/access-request.ts";
-import { Button, StatusBadge } from "../../design-system/primitives";
+import { busyButton, Button, StatusBadge } from "../../design-system/primitives";
 import { useI18n } from "../../I18nProvider";
 import { InlineConfirmation } from "../../ModalDialog";
 import styles from "./access-requests.module.css";
@@ -153,6 +153,7 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
       <Button
         key={state}
         disabled={busy}
+        {...busyButton(busy)}
         aria-label={t("public.queue.actionFor", {
           action,
           organization: request.organization,
@@ -181,6 +182,7 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
             key={option}
             aria-pressed={view === option}
             disabled={busy}
+            {...busyButton(busy)}
             onClick={() => show(option)}
           >
             {t(`public.queue.${option}`)}
@@ -253,6 +255,7 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
                   <Button
                     data-inline-confirm-initial-focus
                     disabled={busy}
+                    {...busyButton(busy)}
                     onClick={() => setDeleting(undefined)}
                   >
                     {t("public.queue.deleteCancel")}
@@ -260,6 +263,7 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
                   <Button
                     variant="danger"
                     disabled={busy}
+                    {...busyButton(busy)}
                     onClick={() => void change(request, "delete")}
                   >
                     {t("public.queue.action.delete")}
@@ -279,6 +283,7 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
                   <Button
                     variant="danger"
                     disabled={busy}
+                    {...busyButton(busy)}
                     aria-label={t("public.queue.actionFor", {
                       action: t("public.queue.action.delete"),
                       organization: request.organization,
@@ -296,6 +301,7 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
       {page?.next_cursor ? (
         <Button
           disabled={busy}
+          {...busyButton(busy)}
           onClick={() => void loadMore(page.next_cursor!)}
         >
           {t("public.queue.more")}

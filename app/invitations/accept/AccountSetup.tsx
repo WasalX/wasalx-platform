@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../../design-system/primitives";
 
 import { useRef, useState, type FormEvent } from "react";
 import {
@@ -209,6 +210,7 @@ export function AccountSetup({
           className="wx-button wx-button-primary"
           type="submit"
           disabled={busy}
+          {...busyButton(busy)}
         >
           {busy ? copy.submitting : copy.submit}
         </button>

@@ -11,7 +11,7 @@ import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import { ModalDialog } from "../ModalDialog";
 import { Avatar, IconButton, IconTile, Row } from "../design-system/kit";
-import { Button } from "../design-system/primitives";
+import { busyButton, Button } from "../design-system/primitives";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import styles from "./cases.module.css";
 
@@ -122,6 +122,7 @@ export function AssignDialog({
             name: `\u2068${row.name}\u2069`,
           })}
           disabled={busy}
+          {...busyButton(busy)}
           onClick={() => void choose(target)}
         >
           {t("caseList.assign.action")}

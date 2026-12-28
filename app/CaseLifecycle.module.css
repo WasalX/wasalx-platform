@@ -299,6 +299,40 @@
     flex: 1;
   }
 }
+
+/* The app shell leaves a narrow content column while the tablet navigation is open. */
+@media (760px < width <= 820px) {
+  .toolbar {
+    align-items: stretch;
+    flex-direction: column;
+    gap: var(--wx-space-2);
+  }
+
+  .table tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "reference state"
+      "ticket time"
+      "group group"
+      "action action";
+    padding-inline: 0;
+  }
+
+  .table td:nth-child(1) { grid-area: reference; }
+  .table td:nth-child(2) { grid-area: ticket; }
+  .table td:nth-child(3) { grid-area: group; }
+  .table td:nth-child(4) { grid-area: state; justify-self: end; }
+  .table td:nth-child(5) { grid-area: time; justify-self: end; }
+  .table td:nth-child(6) { grid-area: action; }
+  .table tbody tr:not([data-table-window-spacer]) { contain: layout style; }
+  .table td { padding: 0; }
+  .table .reference button { overflow-wrap: anywhere; white-space: normal; }
+  .table .action { text-align: start; }
+  .table .action:empty { display: none; }
+  .reference button,
+  .ticketLink { display: inline-flex; align-items: center; min-inline-size: var(--wx-control-height-touch); min-block-size: var(--wx-control-height-touch); }
+  .action button { min-block-size: var(--wx-control-height-touch); }
+}
 @media (forced-colors: active) {
   .table tr[aria-current="true"] {
     outline: 2px solid Highlight;

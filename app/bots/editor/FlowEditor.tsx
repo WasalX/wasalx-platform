@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../../design-system/primitives";
 
 import {
   lazy,
@@ -541,6 +542,7 @@ export function FlowEditor({
           <button
             className={`button ${publish && !dirty ? "secondary" : "primary"}`}
             disabled={saving}
+            {...busyButton(saving)}
           >
             {t(saving ? "bot.command.saving" : "bot.editor.save")}
           </button>

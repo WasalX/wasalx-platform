@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 import { useState, type FormEvent, type ReactNode } from "react";
 import type { ZatcaMessage } from "../../packages/core/src/billing.ts";
 import billingStyles from "../billing/Billing.module.css";
@@ -133,6 +134,7 @@ export function FormDialog({
           <button
             className={styles.secondaryButton}
             disabled={busy}
+            {...busyButton(busy)}
             onClick={guard.requestClose}
             type="button"
           >
@@ -141,6 +143,7 @@ export function FormDialog({
           <button
             className={danger ? styles.dangerButton : styles.primaryButton}
             disabled={busy}
+            {...busyButton(busy)}
           >
             {action}
           </button>

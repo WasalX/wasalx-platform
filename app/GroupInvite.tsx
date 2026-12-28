@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "./design-system/primitives";
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { groupInviteCapability, requestGroupInvite } from "../lib/group-invite";
@@ -43,6 +44,7 @@ function InviteLinkActions({
               type="button"
               className="button secondary"
               disabled={busy}
+              {...busyButton(busy)}
               aria-expanded={revealed}
               onClick={toggle}
             >
@@ -298,6 +300,7 @@ export function GroupInvite({
                   type="button"
                   className="button secondary"
                   disabled={busy}
+                  {...busyButton(busy)}
                   data-inline-confirm-initial-focus
                   onClick={() => setConfirmation(null)}
                 >
@@ -311,6 +314,7 @@ export function GroupInvite({
                   type="button"
                   className="button group-discard-button"
                   disabled={busy}
+                  {...busyButton(busy)}
                   onClick={() => void obtain(confirmation)}
                 >
                   {t(

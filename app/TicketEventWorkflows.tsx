@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "./design-system/primitives";
 
 import {
   Fragment,
@@ -789,12 +790,14 @@ export function TicketEventWorkflows({
               <Button
                 data-inline-confirm-initial-focus
                 disabled={saving}
+                {...busyButton(saving)}
                 onClick={() => setPublish(false)}
               >
                 {t("automation.common.cancel")}
               </Button>
               <Button
                 disabled={saving}
+                {...busyButton(saving)}
                 onClick={() => void publishDraft()}
                 variant="primary"
               >
@@ -882,6 +885,7 @@ export function TicketEventWorkflows({
           <Choices
             align="end"
             disabled={saving}
+            {...busyButton(saving)}
             id={`${id}-new-rule`}
             label={t("eventRules.new")}
             onChoose={(value) =>

@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import {
   memo,
@@ -727,6 +728,7 @@ function GroupMedia({
           type="button"
           className="wx-group-media-load"
           disabled={busy}
+          {...busyButton(busy)}
           onClick={() => {
             pressed.current = true;
             void load();

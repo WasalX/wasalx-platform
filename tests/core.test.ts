@@ -158,5 +158,6 @@ test("Deliveries reprocess, Meta routing reference, and Meta transition fields s
     ["app/platform/PlatformConsole.tsx", /connectionReferenceProblem[\s\S]*focusFirstInvalidField[\s\S]*busyButton/u],
     ["app/platform/MetaTransitionOperator.tsx", /sha256HexProblem[\s\S]*metaTransitionReceiverIdProblem[\s\S]*metaTransitionTermsVersionProblem[\s\S]*metaTransitionTermsTextProblem[\s\S]*focusFirstInvalidField[\s\S]*busyButton/u],
     ["app/platform/MetaCostManagement.tsx", /busyButton/u],
+    ["app/design-system/primitives.tsx", /disabled: false as const[\s\S]*aria-disabled/u],
   ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);
 });

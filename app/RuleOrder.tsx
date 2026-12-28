@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "./design-system/primitives";
 
 import { useState } from "react";
 import { inOrder } from "../lib/rule-editing";
@@ -81,6 +82,7 @@ export function RuleOrder({
           <button
             aria-label={t("common.actions.close")}
             disabled={saving}
+            {...busyButton(saving)}
             onClick={close}
             type="button"
           >
@@ -157,6 +159,7 @@ export function RuleOrder({
           <button
             className="button secondary"
             disabled={saving}
+            {...busyButton(saving)}
             onClick={close}
             type="button"
           >

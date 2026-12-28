@@ -290,6 +290,27 @@
   .deletionActions { flex-direction: column; align-items: stretch; }
 }
 
+@media (760px < width <= 820px) {
+  .tableScroll table,
+  .tableScroll tbody { display: block; }
+  .tableScroll thead { position: absolute; overflow: hidden; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+  .tableScroll tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wx-space-2) var(--wx-space-3); padding: var(--wx-space-3) var(--wx-space-1); }
+  .tableScroll tbody tr:not(:last-child) { border-block-end: 1px solid var(--wx-color-border); }
+  .tableScroll { padding-block: 0; }
+  .tableScroll td { height: auto; border: 0; padding: 0; }
+  .tableScroll td:first-child { flex: 0 0 100%; }
+  .tableScroll td:empty { display: none; }
+  .tenantsTable tbody tr { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name status" "progress updated"; gap: var(--wx-space-2) var(--wx-space-3); padding: var(--wx-space-3) var(--wx-space-1); }
+  .tenantsTable[data-has-numbers="true"] tbody tr { grid-template-areas: "name status" "plan numbers" "progress updated"; }
+  .tenantsTable tbody td { display: block; min-inline-size: 0; }
+  .tenantsTable .tenantName { grid-area: name; }
+  .tenantsTable .tenantPlan { grid-area: plan; }
+  .tenantsTable .tenantStatus { grid-area: status; justify-self: end; }
+  .tenantsTable .tenantNumbers { grid-area: numbers; justify-self: end; }
+  .tenantsTable .tenantProgress { grid-area: progress; }
+  .tenantsTable .tenantUpdated { grid-area: updated; justify-self: end; }
+}
+
 .routingFields { display: grid; grid-column: 1/-1; gap: var(--wx-space-3); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .routingFields fieldset { display: grid; gap: var(--wx-space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .routingFields legend { padding: 0 0 var(--wx-space-2); font-weight: var(--wx-weight-semibold); }

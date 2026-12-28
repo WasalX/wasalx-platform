@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "./design-system/primitives";
 
 /* Additive ticket controls; all authorization and durable mutation handling stay in Inbox. */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -345,6 +346,7 @@ export function FullTicketArticle({
             type="button"
             className="wx-button wx-button-secondary"
             disabled={pending}
+            {...busyButton(pending)}
             onClick={() => void more()}
           >
             {t(pending ? "ticketExtras.loading" : "ticketExtras.readMore")}

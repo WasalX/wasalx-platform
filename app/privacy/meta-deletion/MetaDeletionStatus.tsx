@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../../design-system/primitives";
 import {
   useCallback,
   useEffect,
@@ -152,6 +153,7 @@ export function MetaDeletionStatus({ helpUrl }: { helpUrl?: string }) {
           <button
             className="wx-button wx-button-primary"
             disabled={busy}
+            {...busyButton(busy)}
             type="submit"
           >
             {t(busy ? "platform.deletion.loading" : "platform.deletion.check")}

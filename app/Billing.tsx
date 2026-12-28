@@ -34,7 +34,7 @@ import {
 } from "./billing/presentation";
 import styles from "./billing/Billing.module.css";
 import { Card, EmptyNote, SectionHead } from "./design-system/kit";
-import { Button } from "./design-system/primitives";
+import { busyButton, Button } from "./design-system/primitives";
 import {
   DirtyCloseConfirmation,
   useDialogCloseGuard,
@@ -605,6 +605,7 @@ function PlansDialog({
           <button
             className="button secondary"
             disabled={saving}
+            {...busyButton(saving)}
             onClick={close}
             type="button"
           >
@@ -660,6 +661,7 @@ function CancelDialog({
             className="button secondary"
             data-modal-initial-focus
             disabled={saving}
+            {...busyButton(saving)}
             onClick={close}
             type="button"
           >
@@ -668,6 +670,7 @@ function CancelDialog({
           <button
             className="button danger"
             disabled={saving}
+            {...busyButton(saving)}
             onClick={() =>
               void submit("cancellation", {
                 expectedRevision: subscription.revision,

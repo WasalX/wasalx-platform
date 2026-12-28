@@ -1,5 +1,5 @@
 "use client";
-import { guardBusyButton } from "./design-system/primitives";
+import { busyButton, guardBusyButton } from "./design-system/primitives";
 
 import {
   useEffect,
@@ -1121,6 +1121,7 @@ function MetaSignupSession({
                           type="button"
                           className="button secondary"
                           disabled={pending}
+                          {...busyButton(pending)}
                           onClick={() =>
                             created(choice.existingConnection!.connectionId)
                           }
@@ -1267,6 +1268,7 @@ function MetaSignupSession({
                 type="button"
                 className="button primary"
                 disabled={pending}
+                {...busyButton(pending)}
                 onClick={() => created(attempt.connectionId!)}
               >
                 {t(
@@ -1355,6 +1357,7 @@ function MetaSignupSession({
                 type="button"
                 className="button secondary"
                 disabled={pending}
+                {...busyButton(pending)}
                 onClick={back}
               >
                 {t(

@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import {
   lazy,
@@ -492,6 +493,7 @@ function Actions({
             type="button"
             className="button secondary"
             disabled={loadingMore}
+            {...busyButton(loadingMore)}
             onClick={loadMore}
           >
             {t(

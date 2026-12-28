@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { useState, type FormEvent } from "react";
 import { IconButton, Tag } from "../design-system/kit";
@@ -131,6 +132,7 @@ function LinkCase({
           type="button"
           className="wx-button"
           disabled={busy}
+          {...busyButton(busy)}
           onClick={onLoadCases}
         >
           {t("groups.moreTickets")}
@@ -200,6 +202,7 @@ function CreateCase({
           type="button"
           className="wx-button wx-button-secondary"
           disabled={busy}
+          {...busyButton(busy)}
           onClick={onClose}
         >
           {t("groups.cancel")}

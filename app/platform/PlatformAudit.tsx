@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatDateTime, formatNumber } from "../../lib/i18n/format.ts";
 import { platformDownload, platformRequest } from "../../lib/platform-client";
@@ -411,6 +412,7 @@ export function PlatformAudit({
               type="button"
               className={styles.secondaryButton}
               disabled={busy}
+              {...busyButton(busy)}
               onClick={() => void load(filters, page.next_cursor!)}
             >
               {t(busy ? "operatorAudit.loading" : "operatorAudit.more")}

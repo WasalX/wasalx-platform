@@ -18,7 +18,7 @@ import { formatDuration, isolate } from "../../lib/i18n/format";
 import { createLatestRequestFence } from "../../lib/operator-ui";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { Card, EmptyNote, IconTile, Row } from "../design-system/kit";
-import { Button } from "../design-system/primitives";
+import { busyButton, Button } from "../design-system/primitives";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import { AssignDialog } from "./AssignDialog";
@@ -263,6 +263,7 @@ export function AssignList({
           </Button>
           <Button
             disabled={busy}
+            {...busyButton(busy)}
             onClick={() => void check("CANCEL_IF_UNADMITTED")}
           >
             {t("caseList.assign.stop")}

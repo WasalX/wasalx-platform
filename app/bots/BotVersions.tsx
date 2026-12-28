@@ -1,4 +1,5 @@
 "use client";
+import { busyButton } from "../design-system/primitives";
 
 import { useEffect, useMemo, useState } from "react";
 import { isAbortError } from "../../lib/bot-conversations";
@@ -128,6 +129,7 @@ export function BotVersions({
             <button
               className="button secondary small"
               disabled={loadingMore}
+              {...busyButton(loadingMore)}
               onClick={loadMore}
               type="button"
             >
