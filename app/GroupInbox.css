@@ -81,6 +81,18 @@
   align-self: center;
 }
 
+/* A list that is only partly in the page: every row holds its own space, so it measures the same beside any row. */
+.wx-group-messages[data-windowed] {
+  display: flex;
+  flex-direction: column;
+}
+
+.wx-group-messages[data-windowed]
+  > li:not([data-run], .wx-group-marker)
+  > article {
+  margin-block-start: var(--wx-space-1);
+}
+
 .wx-group-messages > [data-message-id]:focus {
   outline: none;
 }
@@ -90,6 +102,17 @@
   border-radius: var(--wx-radius-control);
   background: var(--wx-color-surface-selected);
   box-shadow: 0 0 0 var(--wx-space-1) var(--wx-color-surface-selected);
+}
+
+/* There the space above belongs to the row, so the mark stays off the message before it. */
+.wx-group-messages[data-windowed] > li[data-source-target="true"] {
+  background-clip: content-box;
+  box-shadow: none;
+  padding-block-start: var(--wx-space-3);
+}
+
+.wx-group-messages[data-windowed] > li[data-source-target="true"] > article {
+  margin-block-start: 0;
 }
 
 .wx-group-mention {

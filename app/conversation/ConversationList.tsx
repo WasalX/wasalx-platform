@@ -1,12 +1,16 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type Ref,
 } from "react";
 import {
   CONVERSATION_QUERY_LENGTH,
@@ -55,6 +59,7 @@ import { ConversationFilterPanel } from "./ConversationFilterPanel";
 import { ConversationRow, rowTime, waitTime } from "./ConversationRow";
 import type { ConversationListProps } from "./contracts";
 import { useConversationsChanged } from "./conversations-changed";
+import { spaceProps, useVirtualWindow } from "./virtual-window";
 import styles from "./ConversationList.module.css";
 
 const PAGE = 50;
@@ -101,7 +106,7 @@ export function ConversationList({
   const [loadingMore, setLoadingMore] = useState(false);
   const [basic, setBasic] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<RowsHandle>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const fence = useRef(createLatestRequestFence());
   // The kind of request that runs now: a background refresh never replaces one the person asked for.
@@ -368,11 +373,10 @@ export function ConversationList({
     const from = moreFrom.current;
     if (from === null || loadingMore) return;
     moreFrom.current = null;
-    if (document.activeElement === document.body)
-      list.current
-        ?.querySelectorAll<HTMLElement>("[data-conversation]")
-        .item(from)
-        ?.focus();
+    const frame = window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body) list.current?.focus(from);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [loadingMore]);
 
   // Back on a phone: the conversation is gone, so focus returns to the row it came from.
@@ -381,9 +385,10 @@ export function ConversationList({
     const { group, ticket } = lastSelected.current;
     lastSelected.current = selected;
     if (selected.group || selected.ticket || (!group && !ticket)) return;
-    const from = latest.current.loaded?.items.find((item) =>
-      group ? item.id === group : item.ticket_number === ticket,
-    );
+    const from =
+      latest.current.loaded?.items.findIndex((item) =>
+        group ? item.id === group : item.ticket_number === ticket,
+      ) ?? -1;
     const frame = window.requestAnimationFrame(() => {
       const focused = document.activeElement as HTMLElement | null;
       if (
@@ -392,38 +397,20 @@ export function ConversationList({
         focused.getClientRects().length
       )
         return;
-      const row = from
-        ? list.current?.querySelector<HTMLElement>(
-            `[data-conversation="${conversationKey(from)}"]`,
-          )
-        : null;
-      (row ?? heading.current)?.focus();
+      if (!list.current?.focus(from)) heading.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [selected]);
 
-  const moveFocus = (event: KeyboardEvent<HTMLUListElement>) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const buttons = [
-      ...event.currentTarget.querySelectorAll<HTMLElement>(
-        "[data-conversation]",
-      ),
-    ];
-    const at = buttons.indexOf(document.activeElement as HTMLElement);
-    const to =
-      event.key === "ArrowDown" || event.key === "j"
-        ? at + 1
-        : event.key === "ArrowUp" || event.key === "k"
-          ? at - 1
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? buttons.length - 1
-              : null;
-    if (at < 0 || to === null) return;
-    event.preventDefault();
-    buttons[Math.min(buttons.length - 1, Math.max(0, to))]?.focus();
-  };
+  // The rows keep one handler, so opening a conversation does not draw all of them again.
+  const newestOpen = useRef(onOpen);
+  useLayoutEffect(() => {
+    newestOpen.current = onOpen;
+  }, [onOpen]);
+  const openRow = useCallback(
+    (item: Conversation) => newestOpen.current(item),
+    [],
+  );
 
   const count = (value: number | undefined) =>
     value === undefined || show.closed
@@ -567,38 +554,13 @@ export function ConversationList({
           </div>
         ) : rows.items.length ? (
           <>
-            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Arrow keys move between the buttons inside; the list itself is not a control. */}
-            <ul
-              aria-label={t("inboxList.list")}
-              className={styles.rows}
-              onKeyDown={moveFocus}
+            <ConversationRows
+              items={rows.items}
+              now={rows.now}
+              onOpen={openRow}
               ref={list}
-            >
-              {rows.items.map((item) => (
-                <ConversationRow
-                  item={item}
-                  key={conversationKey(item)}
-                  long={
-                    item.waiting_since !== null &&
-                    waitFor(item.waiting_since, rows.now).long
-                  }
-                  onOpen={onOpen}
-                  selected={
-                    item.kind === "group"
-                      ? item.id === selected.group
-                      : !selected.group &&
-                        item.ticket_number !== null &&
-                        item.ticket_number === selected.ticket
-                  }
-                  time={rowTime(item.last_at, rows.now, locale)}
-                  wait={
-                    item.waiting_since && !item.closed
-                      ? waitTime(item.waiting_since, rows.now, locale)
-                      : null
-                  }
-                />
-              ))}
-            </ul>
+              selected={selected}
+            />
             {rows.cursor ? (
               <button
                 aria-disabled={loadingMore || undefined}
@@ -660,3 +622,105 @@ export function ConversationList({
     </aside>
   );
 }
+
+type RowsHandle = {
+  /** Moves the focus to a row, also when it is out of sight. */
+  focus: (index: number) => boolean;
+};
+// The usual height of a row with its tags.
+const estimateRow = () => 92;
+
+export const ConversationRows = memo(function ConversationRows({
+  items,
+  now,
+  onOpen,
+  ref,
+  selected,
+}: {
+  items: readonly Conversation[];
+  now: number;
+  onOpen: (item: Conversation) => void;
+  ref: Ref<RowsHandle>;
+  selected: ConversationListProps["selected"];
+}) {
+  const { t, locale } = useI18n();
+  const keys = useMemo(() => items.map(conversationKey), [items]);
+  const { list, reveal, slots, windowed } = useVirtualWindow({
+    keys,
+    estimate: estimateRow,
+  });
+  const focus = useCallback(
+    (index: number) => {
+      const key = keys[index];
+      const row =
+        key === undefined ? null : reveal(key)?.querySelector("button");
+      row?.focus();
+      return Boolean(row);
+    },
+    [keys, reveal],
+  );
+  useImperativeHandle(ref, () => ({ focus }), [focus]);
+
+  const moveFocus = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const at = keys.indexOf(
+      (document.activeElement as HTMLElement | null)?.dataset.conversation ??
+        "",
+    );
+    const to =
+      event.key === "ArrowDown" || event.key === "j"
+        ? at + 1
+        : event.key === "ArrowUp" || event.key === "k"
+          ? at - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? keys.length - 1
+              : null;
+    if (at < 0 || to === null) return;
+    event.preventDefault();
+    focus(Math.min(keys.length - 1, Math.max(0, to)));
+  };
+
+  return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Arrow keys move between the buttons inside; the list itself is not a control.
+    <ul
+      aria-label={t("inboxList.list")}
+      className={styles.rows}
+      data-windowed={windowed || undefined}
+      onKeyDown={moveFocus}
+      ref={list}
+    >
+      {slots.map(({ key, index, space }) => {
+        if (space !== null) return <li key={key} {...spaceProps(space)} />;
+        const item = items[index]!;
+        return (
+          <ConversationRow
+            count={windowed ? items.length : undefined}
+            item={item}
+            key={key}
+            long={
+              item.waiting_since !== null &&
+              waitFor(item.waiting_since, now).long
+            }
+            onOpen={onOpen}
+            place={windowed ? index : undefined}
+            selected={
+              item.kind === "group"
+                ? item.id === selected.group
+                : !selected.group &&
+                  item.ticket_number !== null &&
+                  item.ticket_number === selected.ticket
+            }
+            time={rowTime(item.last_at, now, locale)}
+            wait={
+              item.waiting_since && !item.closed
+                ? waitTime(item.waiting_since, now, locale)
+                : null
+            }
+          />
+        );
+      })}
+    </ul>
+  );
+});
