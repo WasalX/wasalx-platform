@@ -6345,7 +6345,7 @@ if (shouldRun("workspaceClosure")) {
     ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
     // After the scenarios above: it empties the shared work queues first.
     ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl })],
-    // Last in shard 4, after other scenarios, and rebuilds its tables on cleanup.
+    // Last in shard 4, running in its own temporary database so plans stay isolated.
     ["databaseScale",()=>verifyDatabaseScale({adminUrl,appUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],

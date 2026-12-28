@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
 import { Client, Pool } from "pg";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 import { BotFlowsService } from "../services/control-api/dist/bot-flows.service.js";
@@ -9,6 +10,7 @@ import { ConnectionsController } from "../services/control-api/dist/connections.
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { DeliveriesController } from "../services/control-api/dist/deliveries.controller.js";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
+import { migrate } from "../services/control-api/dist/migrate.js";
 import { NotificationsController } from "../services/control-api/dist/notifications.controller.js";
 import { QuarantineController } from "../services/control-api/dist/quarantine.controller.js";
 import { synchronizeGroups } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
@@ -933,12 +935,109 @@ async function measureWebhookIngestionThroughput(ctx, dataset) {
   };
 }
 
+const CONTROL_MIGRATIONS_DIR = fileURLToPath(
+  new URL("../services/control-api/migrations", import.meta.url),
+);
+
+function withDatabaseName(connectionString, databaseName) {
+  const url = new URL(connectionString);
+  url.pathname = `/${databaseName}`;
+  return url.toString();
+}
+
+async function withIsolatedScaleDatabase(
+  { adminUrl, appUrl, workerConfig },
+  fn,
+) {
+  const databaseName = `wasalx_scale_${process.pid}_${Date.now()}`;
+  const maintenance = new Client({
+    connectionString: withDatabaseName(adminUrl, "postgres"),
+    application_name: "wasalx-scale-maintenance",
+  });
+  const scaleAdminUrl = withDatabaseName(adminUrl, databaseName);
+  const scaleAppUrl = withDatabaseName(appUrl, databaseName);
+  const scaleWorkerConfig = workerConfig.connectionString
+    ? {
+        ...workerConfig,
+        connectionString: withDatabaseName(
+          workerConfig.connectionString,
+          databaseName,
+        ),
+      }
+    : { ...workerConfig, database: databaseName };
+  let created = false;
+  await maintenance.connect();
+  try {
+    await maintenance.query("CHECKPOINT").catch(() => undefined);
+    await maintenance.query(`CREATE DATABASE "${databaseName}"`);
+    created = true;
+    const prevAdminUrl = process.env.DATABASE_ADMIN_URL;
+    process.env.DATABASE_ADMIN_URL = scaleAdminUrl;
+    try {
+      await migrate(CONTROL_MIGRATIONS_DIR);
+    } finally {
+      if (prevAdminUrl === undefined) delete process.env.DATABASE_ADMIN_URL;
+      else process.env.DATABASE_ADMIN_URL = prevAdminUrl;
+    }
+    return await fn({
+      adminUrl: scaleAdminUrl,
+      appUrl: scaleAppUrl,
+      workerConfig: scaleWorkerConfig,
+    });
+  } finally {
+    if (created) {
+      await maintenance
+        .query(
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
+          [databaseName],
+        )
+        .catch(() => undefined);
+      await maintenance
+        .query(`DROP DATABASE IF EXISTS "${databaseName}"`)
+        .catch(() => undefined);
+      await maintenance.query("CHECKPOINT").catch(() => undefined);
+    }
+    await maintenance.end().catch(() => undefined);
+  }
+}
+
 export async function verifyDatabaseScale({
   adminUrl,
   appUrl,
   workerConfig = defaultWorkerConfig(appUrl),
   profileName = process.env.WASALX_PG_SCALE_SIZE ?? "ci",
   probeOnly = process.env.WASALX_PG_SCALE_PROBE === "1",
+  isolatedDatabase = process.env.WASALX_PG_SCALE_ISOLATE_DB !== "0",
+}) {
+  if (isolatedDatabase) {
+    return withIsolatedScaleDatabase(
+      { adminUrl, appUrl, workerConfig },
+      (isolated) =>
+        runDatabaseScale({
+          ...isolated,
+          profileName,
+          probeOnly,
+          cleanupOnExit: false,
+        }),
+    );
+  }
+  return runDatabaseScale({
+    adminUrl,
+    appUrl,
+    workerConfig,
+    profileName,
+    probeOnly,
+    cleanupOnExit: true,
+  });
+}
+
+async function runDatabaseScale({
+  adminUrl,
+  appUrl,
+  workerConfig,
+  profileName,
+  probeOnly,
+  cleanupOnExit,
 }) {
   const scenarioStartedAt = performance.now();
   const profile = resolveScaleProfile(profileName);
@@ -1082,7 +1181,7 @@ export async function verifyDatabaseScale({
     if (prevAllowlist === undefined)
       delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
     else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = prevAllowlist;
-    if (dataset) await cleanupScaleDataset(admin, dataset);
+    if (cleanupOnExit && dataset) await cleanupScaleDataset(admin, dataset);
     await Promise.allSettled([
       admin.end(),
       appExplain.end(),
