@@ -2,6 +2,8 @@ import { openSettingsSection } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerRuleFormJourneys } from "./rule-forms.fixture";
+import { registerGroupCaptures } from "./group-captures.fixture";
 import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupFormJourneys } from "./group-forms.fixture";
@@ -23,6 +25,7 @@ import {
 import { expect, test } from "@playwright/test";
 
 installApplicationHooks();
+registerRuleFormJourneys("en", role, open, expectPathFailure);
 
 if (role === "tenant_owner") {
   test("rule modal labels every visible field", async ({ page }, testInfo) => {
@@ -189,16 +192,25 @@ if (role === "tenant_admin") test(
     const tryIt = editor.getByRole("button", { name: "Try it", exact: true });
     const digits = editor.getByLabel("Digits", { exact: true });
     const sample = editor.getByRole("textbox", { name: "Try a message" });
+    // Publishing an untried rule asks for a try and sends nothing.
+    const expectUntried = async () => {
+      await publish.click();
+      await expect(sample).toBeFocused();
+      await expect(sample).toHaveAccessibleDescription(
+        "Try the current rule on a message before you publish.",
+      );
+      expect(drafts).toEqual([]);
+    };
     await digits.fill("5");
-    await expect(publish).toBeDisabled();
+    await expectUntried();
     await tryIt.click();
     await expect(editor.getByRole("alert")).toContainText("Nothing was found");
-    await expect(publish).toBeDisabled();
+    await expectUntried();
     await sample.fill("Please check ABC12345");
     await tryIt.click();
     await expect(publish).toBeEnabled();
     await digits.fill("6");
-    await expect(publish).toBeDisabled();
+    await expectUntried();
     await digits.fill("5");
     await tryIt.click();
     await editor.getByRole("button", { name: "Case rules" }).click();
@@ -489,6 +501,7 @@ registerGroupDetailsJourneys("en", role, open, (page, url) =>
 );
 registerGroupInviteJourneys("en", role, open);
 registerGroupNoteJourneys("en", role, expectPathFailure);
+registerGroupCaptures("en", role, open);
 registerQuickJumpJourneys("en", role, open);
 registerUrlStateJourneys("en", role, open);
 registerInboxUrlStateJourneys("en", role, open);

@@ -235,11 +235,33 @@
     gap: var(--wx-space-2);
   }
   .table tbody tr {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--wx-space-2) var(--wx-space-3);
-    padding: var(--wx-space-4);
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "reference state"
+      "ticket time"
+      "group group"
+      "action action";
+    padding-inline: 0;
+  }
+  .table td:nth-child(1) {
+    grid-area: reference;
+  }
+  .table td:nth-child(2) {
+    grid-area: ticket;
+  }
+  .table td:nth-child(3) {
+    grid-area: group;
+  }
+  .table td:nth-child(4) {
+    grid-area: state;
+    justify-self: end;
+  }
+  .table td:nth-child(5) {
+    grid-area: time;
+    justify-self: end;
+  }
+  .table td:nth-child(6) {
+    grid-area: action;
   }
   .table tbody tr:not([data-table-window-spacer]) {
     contain: layout style;
@@ -251,9 +273,7 @@
     overflow-wrap: anywhere;
     white-space: normal;
   }
-  .table .reference,
   .table .action {
-    flex: 1 0 100%;
     text-align: start;
   }
   .table .action:empty {
@@ -261,9 +281,10 @@
   }
   .reference button,
   .ticketLink {
+    display: inline-flex;
+    align-items: center;
     min-inline-size: var(--wx-control-height-touch);
     min-block-size: var(--wx-control-height-touch);
-    margin-block: calc(-1 * var(--wx-space-2));
   }
   .action button {
     min-block-size: var(--wx-control-height-touch);

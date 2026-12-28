@@ -116,7 +116,7 @@ test("a cloned group rule preserves inherited action pins and resolves only newl
     if(sql.includes("INSERT INTO automation_action_revision_pins")&&sql.includes("SELECT pin.tenant_id,$1")){copied=true;assert.deepEqual(values,[cloneId,tenantId,sourceId,[inheritedAction.action_key,addedAction.action_key]]);return{rows:[],rowCount:1};}
     if(sql.includes("FROM automation_action_revision_pins pin"))return{rows:added?[inheritedAction,addedAction]:copied?[inheritedAction]:[]};
     if(sql.includes("FROM bot_action_definitions")&&sql.includes("state='ACTIVE'")){activeCatalogReads+=1;assert.deepEqual(values,[tenantId,[addedAction.action_key]]);return{rows:[addedAction]};}
-    if(sql.includes("INSERT INTO automation_action_revision_pins")){assert.deepEqual(values,[tenantId,cloneId,addedAction.id,addedAction.active_revision_id]);added=true;return{rows:[],rowCount:1};}
+    if(sql.includes("INSERT INTO automation_action_revision_pins")){assert.deepEqual(values,[tenantId,cloneId,[addedAction.id],[addedAction.active_revision_id]]);added=true;return{rows:[],rowCount:1};}
     if(sql.includes("FROM rule_sets")&&sql.includes("state='ACTIVE'"))return{rows:[]};
     if(sql.includes("UPDATE group_bindings"))return{rows:[],rowCount:0};
     if(sql.includes("UPDATE rule_sets")&&sql.includes("SET state='ACTIVE'"))return{rows:[{...set,state:"ACTIVE",revision:2}],rowCount:1};
@@ -321,4 +321,96 @@ test("review sender classification follows its durable source rather than synthe
   assert.deepEqual(queries.find(query=>query.sql.includes("SELECT message.external_message_id")).values,
     [tenantId,"review-a","reprocess-a","connection-a","group-a"]);
   assert.equal(queries.find(query=>query.sql.includes("app.group_rule_sender")).values[3],"12025550120@c.us");
+});
+
+test("rule-set activation batches action pin inserts and migrated binding version captures", async () => {
+  const activeSetId = "14000000-0000-4000-8000-000000000031";
+  const draftSetId = "14000000-0000-4000-8000-000000000032";
+  const actions = Array.from({ length: 50 }, (_, index) => ({
+    id: `45000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    action_key: `orders.cmd_${index + 1}`,
+    active_revision_id: `45100000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    response_mapping: { "action.status": "/status" },
+    kind: "HTTP_JSON",
+    endpoint_url: `https://orders.example/v1/${index + 1}`,
+    http_method: "GET",
+    auth_scheme: "NONE",
+    secret_reference: null,
+  }));
+  const rules = actions.map((action, index) => ({
+    id: `14200000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    name: `Command ${index + 1}`,
+    matcher_type: "starts_with",
+    pattern: `/cmd${index + 1}`,
+    matcher_options: {
+      groupCommand: {
+        actionId: action.action_key,
+        input: {},
+        successReply: "{{action.status}}",
+        failureReply: "{{action.error}}",
+      },
+    },
+    priority: index + 1,
+    enabled: true,
+    saved_examples: [],
+  }));
+  const migratedBindings = Array.from({ length: 50 }, (_, index) => ({
+    id: `15000000-0000-4000-8000-${String(50 - index).padStart(12, "0")}`,
+    revision: 2,
+  }));
+  const draftSet = {
+    id: draftSetId, tenant_id: tenantId, family_id: familyId, name: "Bulk Operations",
+    version: 2, state: "DRAFT", revision: 1, snapshot_sha256: "f".repeat(64),
+    supersedes_rule_set_id: null, rollback_source_rule_set_id: null,
+    created_at: "2026-08-24T00:00:00.000Z", activated_at: null, retired_at: null,
+  };
+  const activeSet = { ...draftSet, id: activeSetId, version: 1, state: "ACTIVE", revision: 2 };
+  let pinned = false;
+  const pinInserts = [];
+  const versionRecords = [];
+  const client = {
+    query: async (sql, values = []) => {
+      if (sql.includes("FROM rule_set_operations")) return { rows: [] };
+      if (sql.includes("pg_advisory_xact_lock") || sql.includes("INSERT INTO audit_events") || sql.includes("INSERT INTO rule_set_operations")) return { rows: [], rowCount: 1 };
+      if (sql.includes("FROM rule_sets s") && sql.includes("JOIN rule_families")) return { rows: [draftSet] };
+      if (sql.includes("FROM trigger_rules") && !sql.includes("JOIN rule_sets")) return { rows: rules };
+      if (sql.includes("FROM automation_action_revision_pins pin")) return { rows: pinned ? actions : [] };
+      if (sql.includes("FROM bot_action_definitions") && sql.includes("state='ACTIVE'")) {
+        assert.match(sql, /ORDER BY id FOR SHARE/u);
+        return { rows: actions };
+      }
+      if (sql.includes("INSERT INTO automation_action_revision_pins")) {
+        pinInserts.push({ sql, values });
+        pinned = true;
+        return { rows: [], rowCount: actions.length };
+      }
+      if (sql.includes("FROM rule_sets") && sql.includes("state='ACTIVE'")) return { rows: [activeSet] };
+      if (sql.includes("UPDATE rule_sets") && sql.includes("SET state='RETIRED'")) return { rows: [{ ...activeSet, state: "RETIRED", revision: 3 }], rowCount: 1 };
+      if (sql.includes("FROM whatsapp_groups group_record") && sql.includes("FOR UPDATE OF group_record")) return { rows: [], rowCount: migratedBindings.length };
+      if (sql.includes("UPDATE group_bindings")) return { rows: migratedBindings, rowCount: migratedBindings.length };
+      if (sql.includes("app.record_group_binding_version")) {
+        versionRecords.push({ sql, values });
+        return { rows: [], rowCount: migratedBindings.length };
+      }
+      if (sql.includes("UPDATE rule_sets") && sql.includes("SET state='ACTIVE'")) return { rows: [{ ...draftSet, state: "ACTIVE", revision: 2 }], rowCount: 1 };
+      throw new Error(`Unexpected bulk activation query: ${sql}`);
+    },
+  };
+  const service = new RuleGovernanceService({ withTenant: async (_tenant, callback) => callback(client) }, new RuleTestService());
+  const result = await service.activate(principal, draftSetId, "activate-bulk-rule-set", "request-bulk", {
+    expectedRevision: 1,
+    expectedActiveRuleSetId: activeSetId,
+    expectedActiveRevision: 2,
+  });
+  assert.equal(result.bindingsMigrated, 50);
+  assert.equal(pinInserts.length, 1, "all 50 action pins must insert in a single set-based statement");
+  assert.match(pinInserts[0].sql, /unnest\(\$3::uuid\[\],\$4::uuid\[\]\)/u);
+  assert.deepEqual(pinInserts[0].values[2], actions.map((action) => action.id));
+  assert.equal(versionRecords.length, 1, "all 50 migrated binding versions must record in a single set-based statement");
+  assert.match(versionRecords[0].sql, /unnest\(\$1::uuid\[\], \$2::bigint\[\]\)/u);
+  assert.deepEqual(
+    versionRecords[0].values[0],
+    [...migratedBindings].map((binding) => binding.id).sort(),
+    "binding version captures must be deterministically ordered",
+  );
 });

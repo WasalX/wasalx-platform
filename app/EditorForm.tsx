@@ -22,7 +22,7 @@ import { useI18n } from "./I18nProvider";
 const SubmitAttempt = createContext(0);
 
 export function focusFirstInvalidField(
-  root: HTMLFormElement,
+  root: HTMLElement,
   onRevealInvalid?: (field: HTMLElement) => void,
 ) {
   const first = root.querySelector<HTMLElement>(
