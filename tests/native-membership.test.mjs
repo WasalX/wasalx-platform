@@ -164,7 +164,8 @@ test("signed stale group/admin claims are denied before any action for a managed
     if(sql.includes("FROM native_membership_projections")){assert.deepEqual(values,[tenantId,instanceId,"12"]);assert.match(sql,/m.role=p.role AND t.state='ACTIVE'/);return projection?[projection]:[];}
     return[{id:instanceId,tenant_id:tenantId,service_secret_reference:"synthetic"}];
   }};
-  db.withTenant=async(_tenant,operation)=>operation({query:async(sql,values=[])=>({rows:sql.includes("zammad_service_assertion_jtis")?[{jti:values[2]}]:await db.rows(tenantId,sql,values)})});
+  const consumed=new Set();
+  db.withTenant=async(_tenant,operation)=>operation({query:async(sql,values=[])=>({rows:sql.includes("zammad_service_assertion_jtis")?(consumed.has(values[2])?[]:(consumed.add(values[2]),[{jti:values[2]}])):await db.rows(tenantId,sql,values)})});
   const auth=new ServiceAuthService(db,{resolveSigningSecret:async()=>secret});
   const sign=async(revision)=>new SignJWT({tenant_id:tenantId,instance_id:instanceId,scope:"zammad:group-workspace",zammad_user_id:"12",zammad_group_ids:["7"],zammad_group_admin:true,...(revision===undefined?{}:{zammad_membership_revision:revision})}).setProtectedHeader({alg:"HS256",typ:"JWT"}).setIssuer("wasalx-zammad").setAudience("wasalx-control").setSubject(instanceId).setIssuedAt().setExpirationTime("2m").setJti(crypto.randomUUID()).sign(new TextEncoder().encode(secret));
   for(const revision of [undefined,3,"4"]){await assert.rejects(()=>sign(revision).then(token=>auth.verify(`Bearer ${token}`,"zammad:group-workspace")),/Invalid service token/);}
