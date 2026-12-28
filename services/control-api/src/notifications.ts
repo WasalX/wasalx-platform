@@ -20,6 +20,10 @@ import { can, type TenantRole } from "./rbac.js";
 
 export const NOTIFICATION_RETENTION_DAYS = 90;
 const EVENT_BATCH = 100;
+// Waits of 10, 20, 40, 80, 160 and then 300 seconds. New alerts of a failing workspace wait too,
+// so the limit stays at the few minutes an alert may be late.
+const FIRST_RETRY_SECONDS = 10;
+const LAST_RETRY_SECONDS = 300;
 
 /**
  * Queues an alert inside the caller's tenant transaction, so it exists only if
@@ -121,6 +125,7 @@ export class NotificationDispatchService
             tenant_id: safeTenantLogId(tenantId),
             error_code: safeErrorCode(error),
           });
+          await this.backOff(tenantId);
         }
       }
     } catch (error) {
@@ -132,6 +137,28 @@ export class NotificationDispatchService
     }
   }
 
+  /** Lets a failed workspace wait longer each time, so the others get their turn. */
+  private async backOff(tenantId: string) {
+    try {
+      await this.database.withTenant(tenantId, (client) =>
+        // When two replicas fail on the same workspace, only the first one adds to the wait.
+        client.query(
+          `INSERT INTO notification_dispatch_retries AS retry (tenant_id,attempts,next_attempt_at)
+           VALUES ($1,1,now()+make_interval(secs=>$2::int))
+           ON CONFLICT (tenant_id) DO UPDATE SET attempts=retry.attempts+1,
+             next_attempt_at=now()+make_interval(secs=>least($3::int,$2::int*2^least(retry.attempts,10)))
+           WHERE retry.next_attempt_at<=now()`,
+          [tenantId, FIRST_RETRY_SECONDS, LAST_RETRY_SECONDS],
+        ),
+      );
+    } catch (error) {
+      recordStructuredLog("error", "notifications.backoff_failed", {
+        tenant_id: safeTenantLogId(tenantId),
+        error_code: safeErrorCode(error),
+      });
+    }
+  }
+
   async dispatchTenant(tenantId: string) {
     await this.database.withTenant(tenantId, async (client) => {
       // One replica at a time per tenant keeps a raise ahead of its resolve.
@@ -140,8 +167,10 @@ export class NotificationDispatchService
         [tenantId],
       );
       if (!lock.rows[0]?.locked) return;
+      // Success ends the back-off; a failure below rolls this back with the rest.
       await client.query(
-        "DELETE FROM notifications WHERE tenant_id=$1 AND raised_at < now()-make_interval(days=>$2)",
+        `WITH recovered AS (DELETE FROM notification_dispatch_retries WHERE tenant_id=$1)
+         DELETE FROM notifications WHERE tenant_id=$1 AND raised_at < now()-make_interval(days=>$2)`,
         [tenantId, NOTIFICATION_RETENTION_DAYS],
       );
       const events = (

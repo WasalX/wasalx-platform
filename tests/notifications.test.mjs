@@ -6,6 +6,7 @@ import {
 } from "../packages/core/dist/notifications.js";
 import { can, tenantRoles } from "../packages/core/dist/tenant-permissions.js";
 import { NotificationsController } from "../services/control-api/dist/notifications.controller.js";
+import { NotificationDispatchService } from "../services/control-api/dist/notifications.js";
 import {
   NotificationMailerProcessor,
   notificationEmail,
@@ -42,6 +43,19 @@ test("a closing alert writes its day in each language", () => {
       .title;
   assert.equal(title("en"), "This workspace closes on January 8, 2027");
   assert.equal(title("ar"), "تُغلق مساحة العمل هذه في ٨ يناير ٢٠٢٧");
+});
+
+test("a workspace whose failure cannot even be recorded does not stop the others", async () => {
+  const reached = [];
+  const service = new NotificationDispatchService({
+    pendingNotificationTenants: async () => ["unreachable", "healthy"],
+    withTenant: async (tenantId) => {
+      reached.push(tenantId);
+      if (tenantId === "unreachable") throw new Error("synthetic");
+    },
+  });
+  await service.drain();
+  assert.deepEqual(reached, ["unreachable", "unreachable", "healthy"]);
 });
 
 test("every alert has text in both languages that uses only declared values", () => {
