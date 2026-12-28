@@ -613,6 +613,13 @@ attest_release_manifest "$manifest" "$FIXTURE_COMMIT"
 `;
   const invalid = JSON.parse(data);
   invalid.images.portal.pullReference += "\ninvalid";
+  // Messages from cli/cli v2.106.0 pkg/cmd/attestation/verification/sigstore.go, as verify.go prints them.
+  const chooseVerifier = "Error: failed to choose verifier based on provided bundle issuer: ";
+  const unavailable = [
+    chooseVerifier + "public good verifier is not available (initialization may have failed)",
+    chooseVerifier + "GitHub verifier is not available (initialization may have failed)",
+    "error creating Sigstore verifier: no valid Sigstore verifiers could be initialized",
+  ];
   const cases = [
     { manifest: data, diagnostic: "", status: 0, expected: 0 },
     { manifest: data, diagnostic: "no attestations matched the source digest", status: 1, expected: 65 },
@@ -620,6 +627,16 @@ attest_release_manifest "$manifest" "$FIXTURE_COMMIT"
     { kind: "native", manifest: data, diagnostic: `Error: HTTP 404: Not Found (https://api.github.com/repos/WasalX/wasalx-platform/attestations/${digests[1]}?per_page=30)`, status: 1, expected: 65 },
     // Mismatched: the attestation belongs to another source commit.
     { kind: "native", manifest: data, diagnostic: `Error: expected SourceRepositoryDigest to be ${commit}, got ${"d".repeat(40)}`, status: 1, expected: 65 },
+    // GitHub CLI reports a bad signature or another signer workflow only by issuer.
+    { kind: "native", manifest: data, diagnostic: 'Error: verifying with issuer "sigstore.dev"', status: 1, expected: 65 },
+    { kind: "native", manifest: data, diagnostic: "Error: expected SourceRepositoryURI to be https://github.com/WasalX/wasalx-platform, got https://github.com/WasalX/other", status: 1, expected: 65 },
+    { manifest: data, diagnostic: "Error: no attestations found in the OCI registry. Retry the command without the --bundle-from-oci flag to check GitHub for the attestation", status: 1, expected: 65 },
+    // The same wrapper also reports evidence that no configured verifier may trust.
+    { manifest: data, diagnostic: chooseVerifier + "leaf certificate issuer is not recognized", status: 1, expected: 65 },
+    // Only a whole line counts, so text quoted inside a rejection cannot make it retryable.
+    { manifest: data, diagnostic: `Error: expected SourceRepositoryRef to be refs/heads/main, got refs/heads/${unavailable[0]}`, status: 1, expected: 65 },
+    ...unavailable.flatMap(diagnostic => ["native", "cosign"].map(kind =>
+      ({ kind, manifest: data, diagnostic: "\n" + diagnostic, status: 1, expected: 1 }))),
     { kind: "native", manifest: data, diagnostic: "Error: HTTP 503: Service Unavailable", status: 1, expected: 1 },
     { manifest: data, diagnostic: "error from registry: unexpected status code 502", status: 1, expected: 1 },
     { manifest: data, diagnostic: "GET: dial tcp: i/o timeout", status: 1, expected: 1 },
