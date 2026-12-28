@@ -20,6 +20,10 @@ import { can, type TenantRole } from "./rbac.js";
 
 export const NOTIFICATION_RETENTION_DAYS = 90;
 const EVENT_BATCH = 100;
+// Waits of 10, 20, 40, 80, 160 and then 300 seconds. New alerts of a failing workspace wait too,
+// so the limit stays at the few minutes an alert may be late.
+const FIRST_RETRY_SECONDS = 10;
+const LAST_RETRY_SECONDS = 300;
 
 /**
  * Queues an alert inside the caller's tenant transaction, so it exists only if
@@ -121,6 +125,7 @@ export class NotificationDispatchService
             tenant_id: safeTenantLogId(tenantId),
             error_code: safeErrorCode(error),
           });
+          await this.backOff(tenantId);
         }
       }
     } catch (error) {
@@ -132,6 +137,28 @@ export class NotificationDispatchService
     }
   }
 
+  /** Lets a failed workspace wait longer each time, so the others get their turn. */
+  private async backOff(tenantId: string) {
+    try {
+      await this.database.withTenant(tenantId, (client) =>
+        // When two replicas fail on the same workspace, only the first one adds to the wait.
+        client.query(
+          `INSERT INTO notification_dispatch_retries AS retry (tenant_id,attempts,next_attempt_at)
+           VALUES ($1,1,now()+make_interval(secs=>$2::int))
+           ON CONFLICT (tenant_id) DO UPDATE SET attempts=retry.attempts+1,
+             next_attempt_at=now()+make_interval(secs=>least($3::int,$2::int*2^least(retry.attempts,10)))
+           WHERE retry.next_attempt_at<=now()`,
+          [tenantId, FIRST_RETRY_SECONDS, LAST_RETRY_SECONDS],
+        ),
+      );
+    } catch (error) {
+      recordStructuredLog("error", "notifications.backoff_failed", {
+        tenant_id: safeTenantLogId(tenantId),
+        error_code: safeErrorCode(error),
+      });
+    }
+  }
+
   async dispatchTenant(tenantId: string) {
     await this.database.withTenant(tenantId, async (client) => {
       // One replica at a time per tenant keeps a raise ahead of its resolve.
@@ -140,8 +167,10 @@ export class NotificationDispatchService
         [tenantId],
       );
       if (!lock.rows[0]?.locked) return;
+      // Success ends the back-off; a failure below rolls this back with the rest.
       await client.query(
-        "DELETE FROM notifications WHERE tenant_id=$1 AND raised_at < now()-make_interval(days=>$2)",
+        `WITH recovered AS (DELETE FROM notification_dispatch_retries WHERE tenant_id=$1)
+         DELETE FROM notifications WHERE tenant_id=$1 AND raised_at < now()-make_interval(days=>$2)`,
         [tenantId, NOTIFICATION_RETENTION_DAYS],
       );
       const events = (
@@ -225,50 +254,43 @@ export class NotificationDispatchService
     recipients: Recipient[],
   ) {
     if (recipients.length === 0) return;
-    const alerts = (
-      await client.query<{ id: string; user_id: string }>(
-        `INSERT INTO notifications (tenant_id,user_id,kind,dedupe_key,params,in_app)
-         SELECT $1,person.user_id,$2,$3,$4::jsonb,person.in_app
-           FROM unnest($5::uuid[],$6::boolean[]) AS person(user_id,in_app)
-         ON CONFLICT (tenant_id,user_id,kind,dedupe_key) WHERE resolved_at IS NULL
-         DO UPDATE SET params=EXCLUDED.params,in_app=EXCLUDED.in_app,raised_at=now(),read_at=NULL,
-           occurrences=CASE WHEN notifications.read_at IS NULL THEN notifications.occurrences+1 ELSE 1 END
-         RETURNING id,user_id`,
-        [
-          tenantId,
-          event.kind,
-          event.dedupe_key,
-          JSON.stringify(event.params),
-          recipients.map((recipient) => recipient.userId),
-          recipients.map((recipient) => recipient.inApp),
-        ],
-      )
-    ).rows;
-    const wantsEmail = new Set(
-      recipients
-        .filter((recipient) => recipient.email)
-        .map(({ userId }) => userId),
-    );
+    const emailRecipients = recipients
+      .filter((recipient) => recipient.email)
+      .map(({ userId }) => userId);
     // Two minutes let a short outage end without an email. A problem that keeps
     // coming back sends one email an hour at most, however often it is resolved.
-    await client.query(
-      `INSERT INTO notification_emails (tenant_id,notification_id,available_at)
-       SELECT alert.tenant_id,alert.id,greatest(now()+interval '2 minutes',(
-                SELECT max(email.created_at)+interval '1 hour'
-                  FROM notification_emails email
-                  JOIN notifications earlier
-                    ON earlier.tenant_id=email.tenant_id AND earlier.id=email.notification_id
-                 WHERE earlier.tenant_id=alert.tenant_id AND earlier.user_id=alert.user_id
-                   AND earlier.kind=alert.kind AND earlier.dedupe_key=alert.dedupe_key
-                   AND email.state<>'CANCELLED'))
-         FROM notifications alert
-        WHERE alert.tenant_id=$1 AND alert.id=ANY($2::uuid[])
-       ON CONFLICT DO NOTHING`,
+    await client.query<{ id: string; user_id: string }>(
+      `WITH alerts AS (
+           INSERT INTO notifications (tenant_id,user_id,kind,dedupe_key,params,in_app)
+           SELECT $1,person.user_id,$2,$3,$4::jsonb,person.in_app
+             FROM unnest($5::uuid[],$6::boolean[]) AS person(user_id,in_app)
+           ON CONFLICT (tenant_id,user_id,kind,dedupe_key) WHERE resolved_at IS NULL
+           DO UPDATE SET params=EXCLUDED.params,in_app=EXCLUDED.in_app,raised_at=now(),read_at=NULL,
+             occurrences=CASE WHEN notifications.read_at IS NULL THEN notifications.occurrences+1 ELSE 1 END
+           RETURNING id,tenant_id,user_id
+         ), email_jobs AS (
+           INSERT INTO notification_emails (tenant_id,notification_id,available_at)
+           SELECT alert.tenant_id,alert.id,greatest(now()+interval '2 minutes',(
+                    SELECT max(email.created_at)+interval '1 hour'
+                      FROM notification_emails email
+                      JOIN notifications earlier
+                        ON earlier.tenant_id=email.tenant_id AND earlier.id=email.notification_id
+                     WHERE earlier.tenant_id=alert.tenant_id AND earlier.user_id=alert.user_id
+                       AND earlier.kind=$2 AND earlier.dedupe_key=$3
+                       AND email.state<>'CANCELLED'))
+             FROM alerts alert
+            WHERE alert.user_id=ANY($7::uuid[])
+           ON CONFLICT DO NOTHING
+         )
+         SELECT id,user_id FROM alerts`,
       [
         tenantId,
-        alerts
-          .filter((alert) => wantsEmail.has(alert.user_id))
-          .map((alert) => alert.id),
+        event.kind,
+        event.dedupe_key,
+        JSON.stringify(event.params),
+        recipients.map((recipient) => recipient.userId),
+        recipients.map((recipient) => recipient.inApp),
+        emailRecipients,
       ],
     );
   }

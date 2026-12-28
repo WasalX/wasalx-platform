@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 const steps = new Set([
   "Navigate to platform tenants",
   "Find tenant row",
+  "Open the workspace",
   "Open transition dialog",
   "Select transition plan",
   "Read transition review",
@@ -29,6 +30,8 @@ const steps = new Set([
   "Check controls after pending plan removal",
 ]);
 
+const statuses = new Set(["failed", "timedOut", "interrupted", "skipped"]);
+
 const counts = new Set([
   "transitionReads",
   "transitionWrites",
@@ -49,6 +52,34 @@ export function operatorAssertionMessage(message = "") {
       stripVTControlCharacters(message),
     )?.[1];
   return matcher && `${matcher}() failed`;
+}
+
+/**
+ * A timed-out case without Playwright's failure screenshot had a page that no longer answered (#1758).
+ * That separates a frozen browser from a slow response or a missing element.
+ */
+export function operatorPageUnresponsive(result) {
+  return (
+    result?.status === "timedOut" &&
+    !result.attachments?.some(({ name }) => name === "screenshot")
+  );
+}
+
+/** One line naming each registered case that did not pass, safe for a public log. */
+export function operatorFailureSummary(cases, registered) {
+  return cases
+    .filter(({ status }) => status !== "passed")
+    .map((outcome) => {
+      const { key, line, status, lastCompletedStep, terminalStep } = outcome;
+      const name = registered.has(key) ? key : "unregistered case";
+      const step = terminalStep
+        ? ` in "${terminalStep}"`
+        : lastCompletedStep
+          ? ` after "${lastCompletedStep}"`
+          : "";
+      return `${name}:${Number.isSafeInteger(line) ? line : "?"} ${statuses.has(status) ? status : "unreported"}${step}${outcome.pageUnresponsive ? " (page unresponsive)" : ""}`;
+    })
+    .join("; ");
 }
 
 export function operatorCaseProgress(test, result) {

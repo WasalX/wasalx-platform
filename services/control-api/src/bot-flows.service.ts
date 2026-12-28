@@ -1208,10 +1208,26 @@ export class BotFlowsService {
               AND action.action_key=ANY($3::text[]) AND revision.state='ACTIVE'`,[principal.tenantId,flowVersionId,actionIds])).rows;
           if(!configured.length){
             configured=(await client.query<ConfiguredAction>(`SELECT id,action_key,active_revision_id,response_mapping,kind,endpoint_url,http_method,auth_scheme,secret_reference
-              FROM bot_action_definitions WHERE tenant_id=$1 AND action_key=ANY($2::text[]) AND state='ACTIVE' FOR SHARE`,[principal.tenantId,actionIds])).rows;
-            for(const action of configured)await client.query(`INSERT INTO automation_action_revision_pins
-              (tenant_id,bot_flow_version_id,action_definition_id,action_revision_id)
-              VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[principal.tenantId,flowVersionId,action.id,action.active_revision_id]);
+              FROM bot_action_definitions WHERE tenant_id=$1 AND action_key=ANY($2::text[]) AND state='ACTIVE' ORDER BY id FOR SHARE`,[principal.tenantId,actionIds])).rows;
+            if(configured.length){
+              const uniqueActions=[...new Map(configured.map(action=>[action.id,action])).values()].sort((left,right)=>
+                left.id<right.id?-1:left.id>right.id?1:0,
+              );
+              const pinBatchSize=500;
+              for(let offset=0;offset<uniqueActions.length;offset+=pinBatchSize){
+                const batch=uniqueActions.slice(offset,offset+pinBatchSize);
+                await client.query(`INSERT INTO automation_action_revision_pins
+                  (tenant_id,bot_flow_version_id,action_definition_id,action_revision_id)
+                  SELECT $1,$2,pin.action_definition_id,pin.action_revision_id
+                    FROM unnest($3::uuid[],$4::uuid[]) AS pin(action_definition_id,action_revision_id)
+                  ON CONFLICT DO NOTHING`,[
+                  principal.tenantId,
+                  flowVersionId,
+                  batch.map(action=>action.id),
+                  batch.map(action=>action.active_revision_id),
+                ]);
+              }
+            }
           }
           const missing=actionIds.find(action=>!configured.some(row=>row.action_key===action));
           if(missing)throw new BadRequestException(`Bot action ${missing} is not active`);

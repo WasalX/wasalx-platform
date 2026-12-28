@@ -58,6 +58,15 @@ for (const { surface, script, observedSeconds } of journeys) {
   });
 }
 
+for (const locale of ["en", "ar"]) {
+  test(`synthetic privacy hold and deletion forms (${locale})`, async ({ baseURL }, testInfo) => {
+    await runJourney("tests/privacy-form-browser.mjs", [locale], `privacy-forms/${locale}`, baseURL, testInfo.timeout - teardownMs);
+  });
+  test(`synthetic connection send-policy form (${locale})`, async ({ baseURL }, testInfo) => {
+    await runJourney("tests/connection-send-policy-browser.mjs", [locale], `connection-send-policy/${locale}`, baseURL, testInfo.timeout - teardownMs);
+  });
+}
+
 for (const phase of ["verification-time", "teams-list-recovery", "teams", "support-decisions", "mailbox-settings", "mailbox-administration"]) {
   for (const locale of ["en", "ar"]) {
     test(`synthetic administration ${phase} (${locale})`, async ({ baseURL }, testInfo) => {

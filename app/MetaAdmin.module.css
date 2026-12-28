@@ -348,6 +348,59 @@
   .actions > :global(.button) {
     flex: 1 1 auto;
   }
+
+  .rateTable caption {
+    display: block;
+  }
+
+  .rateTable tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "category price"
+      "pricing billable"
+      "schedule market"
+      "tier tier";
+    padding: var(--wx-space-3);
+  }
+
+  .rateTable tbody td {
+    border: 0;
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .rateTable td:nth-child(1) {
+    grid-area: category;
+    color: var(--text);
+    font-weight: var(--wx-weight-semibold);
+  }
+
+  .rateTable td:nth-child(2) {
+    grid-area: pricing;
+  }
+
+  .rateTable td:nth-child(3) {
+    grid-area: billable;
+  }
+
+  .rateTable td:nth-child(4) {
+    grid-area: schedule;
+  }
+
+  .rateTable td:nth-child(5) {
+    grid-area: market;
+  }
+
+  .rateTable td:nth-child(6) {
+    grid-area: tier;
+  }
+
+  .rateTable td:nth-child(7) {
+    grid-area: price;
+    color: var(--text);
+    font-weight: var(--wx-weight-semibold);
+  }
 }
 
 @media (forced-colors: active) {

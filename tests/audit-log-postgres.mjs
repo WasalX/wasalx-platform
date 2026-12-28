@@ -388,3 +388,51 @@ export async function verifyPlatformAuditLog(f) {
     "the application role cannot read across organizations",
   );
 }
+
+/** The people list steps from person to person, so automated entries may not add to what it reads. */
+export async function verifyPeopleReads(f, database) {
+  const people = await new AuditController(database).people(f.request);
+  assert.ok(people.length);
+  const {
+    rows: [{ role }],
+  } = await f.app.query("SELECT current_user AS role");
+  const client = f.admin;
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [
+      f.tenantId,
+    ]);
+    // Half the events are automated, so the planner expects a person at once, but those actors sort
+    // before every person, as "connector-worker" does before many of them.
+    await client.query(
+      `INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id)
+       SELECT $1,CASE WHEN n%2=0 THEN 'USER' ELSE 'SYSTEM' END,CASE WHEN n%2=0 THEN $2 ELSE '00000000-worker' END,
+              'fixture.bulk','fixture',n::text,n::text FROM generate_series(1,10000) n`,
+      [f.tenantId, f.actorId],
+    );
+    await client.query("ANALYZE audit_events");
+    const rowsRead = async () =>
+      Number(
+        (
+          await client.query(
+            `SELECT seq_tup_read+COALESCE(idx_tup_fetch,0) AS rows FROM pg_stat_xact_user_tables
+              WHERE relid='public.audit_events'::regclass`,
+          )
+        ).rows[0].rows,
+      );
+    const audit = new AuditController({
+      rows: async (_tenantId, sql, values) =>
+        (await client.query(sql, values)).rows,
+    });
+    const before = await rowsRead();
+    await client.query(`SET LOCAL ROLE ${client.escapeIdentifier(role)}`);
+    assert.deepEqual(await audit.people(f.request), people);
+    await client.query("RESET ROLE");
+    const read = (await rowsRead()) - before;
+    assert.ok(read < 500, `the people list read ${read} audit events`);
+  } finally {
+    await client.query("ROLLBACK");
+    // A rollback keeps the dead rows, larger indexes and table size, which later plans would see.
+    await client.query("VACUUM (FULL) audit_events");
+  }
+}

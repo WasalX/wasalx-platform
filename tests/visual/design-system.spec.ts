@@ -1,4 +1,4 @@
-import { axeOnReady } from "../helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash } from "node:crypto";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
@@ -218,6 +218,21 @@ for (const [locale, width] of [["en", 1440], ["ar", 1440], ["en", 820], ["ar", 8
     await expect(row("Palm Studio")).toContainText(locale === "ar" ? "رقم واحد" : "1 number");
     // A workspace without a plan shows nothing in its place.
     await expect(row("Palm Studio").locator("td").nth(1)).toBeEmpty();
+    if (width === 390) {
+      const card = await row("Northstar Group").evaluate((tr) => {
+        const style = getComputedStyle(tr);
+        const box = tr.getBoundingClientRect();
+        const status = tr.querySelectorAll("td")[2]!.getBoundingClientRect();
+        const gap =
+          style.direction === "rtl"
+            ? status.left - box.left - parseFloat(style.paddingLeft)
+            : box.right - parseFloat(style.paddingRight) - status.right;
+        return { display: style.display, gap };
+      });
+      expect(card.display).toBe("grid");
+      expect(Math.abs(card.gap)).toBeLessThanOrEqual(1);
+      await expect(row("Northstar Group").locator("td").nth(2)).toBeInViewport({ ratio: 1 });
+    }
     const overflow = await list.evaluate((section) => [section, ...section.querySelectorAll("*")]
       .filter((element) => element.scrollWidth > element.clientWidth + 1 && getComputedStyle(element).overflowX !== "visible" && element.clientWidth > 1)
       .map((element) => element.className));
@@ -227,6 +242,148 @@ for (const [locale, width] of [["en", 1440], ["ar", 1440], ["en", 820], ["ar", 8
     expect(accessibility.violations).toEqual([]);
     const body = await page.screenshot({ path: testInfo.outputPath(`workspaces-${locale}-${width}.png`) });
     await testInfo.attach(`operator-workspaces-${locale}-${width}`, { body, contentType: "image/png" });
+  });
+}
+
+for (const theme of ["light", "dark"] as const) for (const locale of ["en", "ar"] as const) {
+  test(`DataPanel stacks rows into cards at 390px (${theme}, ${locale})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/iframe.html?id=design-system-operational-states--dense&viewMode=story&globals=a11y.manual:!true;theme:${theme};auditLocale:${locale}`, { waitUntil: "networkidle" });
+    const table = page.locator("table.stacked-table.wx-data-panel-table");
+    await expect(table).toBeVisible();
+    const firstRow = table.locator("tbody tr").first();
+    const card = await firstRow.evaluate((tr) => {
+      const style = getComputedStyle(tr);
+      const box = tr.getBoundingClientRect();
+      const badge = tr.querySelector(".wx-status")!.getBoundingClientRect();
+      const gap =
+        style.direction === "rtl"
+          ? badge.left - box.left - parseFloat(style.paddingLeft)
+          : box.right - parseFloat(style.paddingRight) - badge.right;
+      return { display: style.display, gap };
+    });
+    expect(card.display).toBe("grid");
+    expect(Math.abs(card.gap)).toBeLessThanOrEqual(1);
+    await expect(firstRow.locator(".wx-status")).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    const accessibility = await (await axeOnReady(page, "#storybook-root")).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(accessibility.violations).toEqual([]);
+    await testInfo.attach(`data-panel-390-${theme}-${locale}`, { body: await page.screenshot(), contentType: "image/png" });
+  });
+}
+
+for (const locale of ["en", "ar"] as const) {
+  test(`operator tariff preview stacks at 390px and wide usage scrolls by keyboard at 820px (${locale})`, async ({ page }) => {
+    const t = createTranslator(getMessages(locale));
+    const tenantId = "10000000-0000-4000-8000-000000000001";
+    const accountId = "31000000-0000-4000-8000-000000000001";
+    const from = "2026-10-01T00:00:00.000Z";
+    const to = "2026-11-01T00:00:00.000Z";
+    const tariffDefinition = {
+      tenantId,
+      accountId,
+      purpose: "CUSTOMER_TARIFF",
+      evidenceMode: "SIMULATED",
+      sourceSha256: "a".repeat(64),
+      currency: "USD",
+      minorUnits: 2,
+      timezone: "UTC",
+      effectiveFrom: from,
+      effectiveTo: to,
+      rounding: "LINE",
+      product: "CLOUD_API",
+      unit: "DELIVERED_MESSAGE",
+      pricingModel: "PMP",
+      policyFamily: "ORDINARY_BUSINESS_MESSAGING",
+      commercialTermsVersionId: "31000000-0000-4000-8000-000000000007",
+      rates: [{ category: "utility", pricingType: "regular", billable: true, schedule: "ORDINARY", market: "SA", tier: "ALL", unitPrice: "0.123456789012" }],
+    };
+    const usageRow = {
+      id: "31000000-0000-4000-8000-000000001000",
+      deliveryId: "31000000-0000-4000-8000-000000002000",
+      accountId,
+      purpose: "UPSTREAM_REFERENCE",
+      evidenceMode: "SIMULATED",
+      state: "ESTIMATED",
+      reason: "PROVISIONAL_RATE",
+      delivered: true,
+      reportedFree: false,
+      deliveredAt: "2026-10-08T09:00:00.000Z",
+      observedAt: "2026-10-08T09:00:00.000Z",
+      tariffVersionId: null,
+      currency: "USD",
+      minorUnits: 2,
+      rounding: "LINE",
+      unroundedAmount: "0.123456789012",
+      amount: "0.12",
+      evidenceRedacted: false,
+      inputSha256: "c".repeat(64),
+      receiptSetSha256: "d".repeat(64),
+      admissionSha256: "e".repeat(64),
+      admissionDigestFormat: "pg-jsonb-text-v1",
+      paymentMode: "CUSTOMER",
+      payerState: "UNVERIFIED",
+      timeBasis: "PROVIDER_DELIVERED_TIMESTAMP",
+    };
+    await page.route(`**/api/platform-console/meta-costs/tenants/${tenantId}**`, (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/statements")) return route.fulfill({ json: { statements: [] } });
+      const selected = url.searchParams.get("accountId");
+      return route.fulfill({
+        json: {
+          complete: true,
+          selectedCount: selected === accountId ? 1 : 0,
+          selectedSha256: "1".repeat(64),
+          accountId: selected === "unattributed" ? null : selected,
+          from: url.searchParams.get("from"),
+          to: url.searchParams.get("to"),
+          rows: selected === accountId ? [usageRow] : [],
+          totals: [],
+          coverage: [],
+          tariffs: [],
+          accounts: [{ id: accountId, names: ["Cost account"] }],
+        },
+      });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/iframe.html?id=product-platform-operations--${locale === "ar" ? "arabic" : "light"}&viewMode=story&globals=a11y.manual:!true#costs/${tenantId}`, { waitUntil: "networkidle" });
+    const costs = page.locator("#costs");
+    await costs.getByRole("combobox", { name: t("cost.account"), exact: true }).selectOption(accountId);
+    const management = costs.getByRole("region", { name: t("cost.manage.title"), exact: true });
+    await expect(management).toBeVisible();
+    await pressWhenReady(management.getByRole("button", { name: t("operatorTools.prices.add"), exact: true }), "Enter");
+    await management.getByLabel(t("cost.manage.rateFile"), { exact: true }).setInputFiles({
+      name: "rates.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(tariffDefinition)),
+    });
+    const preview = management.getByRole("region", { name: t("cost.manage.preview"), exact: true });
+    await expect(preview).toContainText("USD 0.123456789012");
+    const previewScroll = await preview.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(previewScroll).toBeLessThanOrEqual(1);
+    expect(await preview.locator("tbody tr").first().evaluate((tr) => getComputedStyle(tr).display)).toBe("grid");
+    const price = preview.getByText("USD 0.123456789012", { exact: true });
+    await price.scrollIntoViewIfNeeded();
+    await expect(price).toBeInViewport({ ratio: 1 });
+    const [regionBox, priceBox] = await Promise.all([readyBoundingBox(preview), readyBoundingBox(price)]);
+    expect(priceBox!.x).toBeGreaterThanOrEqual(regionBox!.x - 1);
+    expect(priceBox!.x + priceBox!.width).toBeLessThanOrEqual(regionBox!.x + regionBox!.width + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
+    // At tablet 820 px the usage table stays wide and unstacked, guarding keyboard sideways scroll.
+    await page.setViewportSize({ width: 820, height: 1180 });
+    const wideUsage = costs.getByRole("region", { name: t("cost.tableCaption"), exact: true });
+    await expect(wideUsage).toBeVisible();
+    await wideUsage.focus();
+    const wide = await wideUsage.evaluate((el) => ({
+      left: el.scrollLeft,
+      max: el.scrollWidth - el.clientWidth,
+      rtl: getComputedStyle(el).direction === "rtl",
+    }));
+    expect(wide.max, "wide usage table overflows at 820 px").toBeGreaterThan(1);
+    await page.keyboard.press(wide.rtl ? "ArrowLeft" : "ArrowRight");
+    await expect.poll(() => wideUsage.evaluate((el) => el.scrollLeft)).not.toBe(wide.left);
   });
 }
 

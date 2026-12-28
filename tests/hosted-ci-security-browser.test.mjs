@@ -22,11 +22,14 @@ import { parse } from "yaml";
 import { browserReportPath } from "../scripts/release/browser-shards.mjs";
 import {
   adminCaptureTitle,
+  groupCaptureTitle,
   journeyCapturePaths,
 } from "./e2e/journey-captures.mjs";
 import {
   operatorAssertionMessage,
   operatorCaseProgress,
+  operatorFailureSummary,
+  operatorPageUnresponsive,
 } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
@@ -611,6 +614,62 @@ test("Hosted operator diagnostics retain only allowed step labels and bounded ob
       },
     ).terminalStep,
     inFlight.title,
+  );
+});
+
+test("Hosted operator failure line names each registered case, its status and its step", async () => {
+  const registered = new Map([["meta-cost-operator.spec.ts/mobile-390", 5]]);
+  const key = "meta-cost-operator.spec.ts/mobile-390";
+  const progress = operatorCaseProgress(
+    {},
+    {
+      steps: [
+        { title: "Navigate to platform tenants", duration: 9 },
+        { title: "Open the workspace", duration: -1 },
+      ],
+    },
+  );
+  assert.equal(
+    operatorFailureSummary(
+      [
+        { key, line: 101, status: "passed" },
+        {
+          key,
+          line: 223,
+          status: "timedOut",
+          ...progress,
+          pageUnresponsive: true,
+        },
+        {
+          key,
+          line: 316,
+          status: "failed",
+          lastCompletedStep: "Open the workspace",
+        },
+        { key: "PRIVATE_FILE", line: "PRIVATE_LINE", status: "PRIVATE_STATUS" },
+      ],
+      registered,
+    ),
+    'meta-cost-operator.spec.ts/mobile-390:223 timedOut in "Open the workspace" (page unresponsive); ' +
+      'meta-cost-operator.spec.ts/mobile-390:316 failed after "Open the workspace"; ' +
+      "unregistered case:? unreported",
+  );
+  assert.equal(
+    operatorFailureSummary([{ key, line: 101, status: "passed" }], registered),
+    "",
+  );
+  const screenshot = { name: "screenshot", contentType: "image/png" };
+  for (const [result, expected] of [
+    [{ status: "timedOut", attachments: [{ name: "trace" }] }, true],
+    [{ status: "timedOut", attachments: [screenshot] }, false],
+    [{ status: "failed", attachments: [] }, false],
+    [undefined, false],
+  ])
+    assert.equal(operatorPageUnresponsive(result), expected);
+  // The runner adds the line to its final error, which is the last thing the job log shows.
+  assert.match(
+    await read("tests/hosted-platform-operator.mjs"),
+    /failedCases = operatorFailureSummary\(outcomes, expected\);[\s\S]*console\.error\([^;]*failedCases/u,
   );
 });
 
@@ -1363,6 +1422,25 @@ test("Successful owner, administrator and platform fixture shards retain every n
     ];
     const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
     const role = "tenant_admin";
+    const groupCase = {
+      project: "tablet-820",
+      file: "group-captures.fixture.ts",
+      title: groupCaptureTitle,
+      status: "passed",
+    };
+    const groupPaths = [
+      "group-configuration",
+      "group-business-hours",
+      "group-history-access",
+      "group-invite",
+    ].flatMap((screen) =>
+      viewports.flatMap((viewport) =>
+        ["light", "dark"].map(
+          (theme) =>
+            `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
+        ),
+      ),
+    );
     for (const [index, project] of [...viewports, null].entries()) {
       tasks.push(async () => {
         const shard = index + 1;
@@ -1373,8 +1451,14 @@ test("Successful owner, administrator and platform fixture shards retain every n
         const cases = [{ project: "desktop", title: "Other journey" }];
         if (project) {
           for (const theme of ["light", "dark"]) {
-            cases.push({ project, title: `${adminCaptureTitle} in ${theme}` });
+            cases.push({
+              project,
+              file: "team-actions.fixture.ts",
+              title: `${adminCaptureTitle} in ${theme}`,
+            });
           }
+        } else {
+          cases.push(groupCase);
         }
         const report = browserReportPath(shard, locale, role);
         await mkdir(join(caseDir, posix.dirname(report)), { recursive: true });
@@ -1396,7 +1480,7 @@ test("Successful owner, administrator and platform fixture shards retain every n
                   ]
                 : []),
             ])
-          : [];
+          : groupPaths;
         if (paths.length) {
           await mkdir(join(caseDir, "output/playwright/journey-captures"), {
             recursive: true,
@@ -1421,6 +1505,33 @@ test("Successful owner, administrator and platform fixture shards retain every n
           );
           assert.equal(partial.status, 1, partial.stderr);
           assert(partial.stderr.includes(paths[0]), partial.stderr);
+        }
+        if (!project) {
+          // A passed report that lacks, skips, repeats or misplaces the group case must not pass with no archive.
+          for (const rows of [
+            [],
+            [{ ...groupCase, status: "skipped" }],
+            [groupCase, groupCase],
+            [{ ...groupCase, file: "group-details.fixture.ts" }],
+          ]) {
+            await writeFile(
+              join(caseDir, report),
+              JSON.stringify({
+                shard,
+                locale,
+                role,
+                status: "passed",
+                cases: [cases[0], ...rows],
+              }),
+            );
+            const refused = await runWorkflowScriptAsync(
+              verify.run,
+              env,
+              caseDir,
+            );
+            assert.notEqual(refused.status, 0, refused.stdout);
+            assert(refused.stderr.includes(groupCaptureTitle), refused.stderr);
+          }
         }
         await assert.rejects(readFile(output), { code: "ENOENT" });
       });

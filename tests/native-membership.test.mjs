@@ -21,7 +21,8 @@ function worker(row,reply,{instance=instanceId,failResultCommit=false,tenantActi
     if(sql.includes("FOR UPDATE SKIP LOCKED"))return{rows:row.sync_state==="PENDING"?[{...row}]:[]};
     if(sql.includes("FOR UPDATE"))return{rows:[{...row}]};
     if(sql.includes("FROM zammad_instances"))return{rows:instance?[{id:instance,base_url:"https://native.example.test",service_secret_reference:"synthetic"}]:[]};
-    if(sql.includes("zammad_instance_id=$3"))row.zammad_instance_id=values[2];
+    if(sql.includes("zammad_instance_id=COALESCE(zammad_instance_id,$3)")&&values[2]&&!row.zammad_instance_id)row.zammad_instance_id=values[2];
+    else if(sql.includes("zammad_instance_id=$3"))row.zammad_instance_id=values[2];
     if(sql.includes("sync_state='UNAVAILABLE'"))row.sync_state="UNAVAILABLE";
     if(sql.includes("applied_revision=revision")){row.native_user_id=values[2]??null;row.applied_revision=row.revision;row.sync_state="READY";}
     if(sql.includes("SET sync_state=$3"))row.sync_state=values[2];
@@ -164,6 +165,8 @@ test("signed stale group/admin claims are denied before any action for a managed
     if(sql.includes("FROM native_membership_projections")){assert.deepEqual(values,[tenantId,instanceId,"12"]);assert.match(sql,/m.role=p.role AND t.state='ACTIVE'/);return projection?[projection]:[];}
     return[{id:instanceId,tenant_id:tenantId,service_secret_reference:"synthetic"}];
   }};
+  const consumed=new Set();
+  db.withTenant=async(_tenant,operation)=>operation({query:async(sql,values=[])=>({rows:sql.includes("zammad_service_assertion_jtis")?(consumed.has(values[2])?[]:(consumed.add(values[2]),[{jti:values[2]}])):await db.rows(tenantId,sql,values)})});
   const auth=new ServiceAuthService(db,{resolveSigningSecret:async()=>secret});
   const sign=async(revision)=>new SignJWT({tenant_id:tenantId,instance_id:instanceId,scope:"zammad:group-workspace",zammad_user_id:"12",zammad_group_ids:["7"],zammad_group_admin:true,...(revision===undefined?{}:{zammad_membership_revision:revision})}).setProtectedHeader({alg:"HS256",typ:"JWT"}).setIssuer("wasalx-zammad").setAudience("wasalx-control").setSubject(instanceId).setIssuedAt().setExpirationTime("2m").setJti(crypto.randomUUID()).sign(new TextEncoder().encode(secret));
   for(const revision of [undefined,3,"4"]){await assert.rejects(()=>sign(revision).then(token=>auth.verify(`Bearer ${token}`,"zammad:group-workspace")),/Invalid service token/);}
@@ -317,4 +320,18 @@ test("portal delegation receives its configured issuer and audience without reus
   const { controller } = policyController(policyRow());
   const response = await controller.check("signed", admissionBody, internalRequest);
   assert.deepEqual(response.portal_source, { issuer: process.env.OIDC_ISSUER, audience: "portal-api" });
+});
+
+test("native membership fence combines unavailable state and instance binding into one update", async (t) => {
+  const row = snapshot();
+  const w = worker(row, { state: "READY", native_user_id: "12", revision: 4 });
+  t.mock.method(globalThis, "fetch", w.fetch);
+  await w.service.syncTenant(tenantId);
+  const fenceUpdates = w.queries.filter((query) =>
+    query.sql.startsWith("UPDATE native_membership_projections") && query.sql.includes("sync_state='UNAVAILABLE'"),
+  );
+  assert.equal(fenceUpdates.length, 1, "fence transaction must emit a single UPDATE statement");
+  assert.match(fenceUpdates[0].sql, /zammad_instance_id=COALESCE\(zammad_instance_id,\$3\)/u);
+  assert.deepEqual(fenceUpdates[0].values, [tenantId, userId, instanceId]);
+  assert.equal(row.sync_state, "READY");
 });

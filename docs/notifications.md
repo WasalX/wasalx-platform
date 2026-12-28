@@ -20,4 +20,6 @@ Add one entry to [packages/core/src/notifications.ts](../packages/core/src/notif
 
 The control API turns queued rows into one alert for each active member with the right permission, or only the named members among them, using that person's choices. Emails wait two minutes and are dropped if the problem ends or the person reads the alert first. One problem sends a person at most one email an hour.
 
+If a workspace's alerts cannot be processed, that workspace waits 10 seconds before the next try, then twice as long each time, up to 5 minutes. Other workspaces are not held up, no queued alert is lost, and the first success ends the wait. `notification_dispatch_retries` holds the number of failures and the next time for each failing workspace. It holds no personal data, and the row is deleted on success or with the workspace.
+
 The invitation mailer sends the emails with its own provider and sender settings. An SMTP provider needs nothing else. An HTTPS provider also needs `NOTIFICATION_EMAIL_TEMPLATE_ID`, the ID of a template that prints the `subject`, `text`, `html` and `action_url` values. Without it, alerts stay in the portal only.

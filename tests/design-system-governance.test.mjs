@@ -660,6 +660,19 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
 
+test("no later rule gives block padding back to a select whose text must stay whole", async () => {
+  const globals = (await read("app/globals.css")).replace(/\/\*[\s\S]*?\*\//gu, "");
+  // For each `.group select` selector, the padding of its last rule wins: every one has the same specificity.
+  const lastBlockPadding = new Map();
+  for (const [, selectors, body] of globals.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    for (const selector of selectors.split(",").map((part) => part.trim()).filter((part) => /^\.[\w-]+ select$/u.test(part))) {
+      for (const [, longhand, value] of body.matchAll(/(?:^|;)padding(-block)?:([^;]+)/gu)) lastBlockPadding.set(selector, longhand ? value : value.trim().split(/\s+/u)[0]);
+    }
+  }
+  assert.ok(lastBlockPadding.has(".group-config-grid select") && lastBlockPadding.size >= 8, "the shared select groups are checked");
+  assert.deepEqual([...lastBlockPadding].filter(([, value]) => value !== "0"), [], "block padding clips the text of a fixed-height select (#1769)");
+});
+
 test("record pages share one inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
   const [globals, record, english, arabic] = await Promise.all(["app/globals.css", "app/RecordPage.module.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
   assert.match(record, /\.head\.head \{[^}]*padding-inline-start: var\(--record-inset\);/u, "every record header uses the shared inset");
@@ -1329,6 +1342,11 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],
     ["app/Deliveries.tsx", "review-table", "app/globals.css"],
+    ["app/CaseLifecycle.tsx", "table", "app/CaseLifecycle.module.css"],
+    ["app/platform/PlatformConsole.tsx", "tenantsTable", "app/platform/PlatformConsole.module.css"],
+    ["app/MetaCustomerPaymentPolicy.tsx", "rateTable", "app/MetaAdmin.module.css"],
+    ["app/platform/MetaCostManagement.tsx", "tariffPreviewTable", "app/platform/OperatorTools.module.css"],
+    ["app/design-system/primitives.tsx", "wx-data-panel-table", "app/design-system/primitives.css"],
   ]) {
     const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
     const tables = [...(await read(file)).matchAll(/<table\b[^>]*>/gu)].map(([tag]) => tag).filter((tag) => tag.includes(className));
@@ -1361,18 +1379,18 @@ test("every native date or time field in app/ shows its value once in the page l
   const shared = await read("app/tenant-ui.tsx");
   const component = shared.slice(shared.indexOf("export function NativeDateField("), shared.indexOf("export function WideTable("));
   assert.match(component, /formatNativeDateValue\(value \?\? own, props\.type, locale\)/u, "NativeDateField formats the field's current value");
-  // #1480: the field's help text sits outside the label too, so the name is the label alone; the description reads the
-  // help first, then the value line.
-  assert.match(component, /const described = \[help \? `\$\{id\}-help` : "", shown \? `\$\{id\}-value` : ""\]\.filter\(Boolean\)\.join\(" "\);/u,
-    "the description lists the help, then the value line");
-  assert.match(component, /<label>\{label\}<input \{\.\.\.props\}.*? aria-describedby=\{described \|\| undefined\}.*?\/><\/label>\s*\{help \? <small id=\{`\$\{id\}-help`\} className="native-date-help">\{help\}<\/small> : null\}\s*\{shown \? <small id=\{`\$\{id\}-value`\} className="native-date-value">\{shown\}<\/small> : null\}/u,
-    "the help and value line follow the label, outside it, and are the input's description");
+  // #1480: the field's help text sits outside the label too, so the name is the label alone; the description reads
+  // the error (#1516), the help, then the value line.
+  assert.match(component, /const described = \[error \? `\$\{id\}-error` : "", help \? `\$\{id\}-help` : "", shown \? `\$\{id\}-value` : ""\]\.filter\(Boolean\)\.join\(" "\);/u,
+    "the description lists the error, the help, then the value line");
+  assert.match(component, /<label>\{label\}<input \{\.\.\.props\}.*? aria-describedby=\{described \|\| undefined\}.*?\/><\/label>\s*\{error \? <small id=\{`\$\{id\}-error`\} className="field-error">\{error\}<\/small> : null\}\s*\{help \? <small id=\{`\$\{id\}-help`\} className="native-date-help">\{help\}<\/small> : null\}\s*\{shown \? <small id=\{`\$\{id\}-value`\} className="native-date-value">\{shown\}<\/small> : null\}/u,
+    "the error, help and value line follow the label, outside it, and are the input's description");
   assert.doesNotMatch(component, /\{children\}/u, "the label holds nothing but the label text and the input");
   const globals = await read("app/globals.css");
   assert.match(globals, /^\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}$/mu, "the wrapper stacks the label and its value line");
   assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-2\);/mu, "the value line is muted 13 px help text");
   assert.match(globals, /^\.native-date-help\{color:var\(--wx-color-text-subtle\);font-size:var\(--wx-font-size-2\);/mu, "the help text is subtle 13 px text");
-  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it.*`help`.*its error, then its help text, then the value line.*help text first, then the line/u, "DESIGN.md Inputs states the rule");
+  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it.*`help`.*its error, then its help text, then the value line/u, "DESIGN.md Inputs states the rule");
 
   // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
   const nativeTypes = new Set(["date", "datetime-local", "time"]);
