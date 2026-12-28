@@ -290,7 +290,7 @@
   },
   "dependencies": {
     "re2-wasm": "1.0.2",
-    "undici": "7.30.2"
+    "undici": "8.14.1"
   },
   "devDependencies": {
     "typescript": "5.9.3"
