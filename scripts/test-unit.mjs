@@ -328,6 +328,7 @@ export const unitFiles = [
   "tests/zammad-rails-load.test.mjs",
   "tests/zammad-agent-context.test.mjs",
   "tests/infra-contract.test.ts",
+  "tests/compose-interpolation.test.mjs",
   "tests/native-compat-cleanup.test.mjs",
   "tests/disaster-recovery.test.mjs",
   "tests/live-contract-harness.test.mjs",
