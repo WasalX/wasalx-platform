@@ -715,11 +715,11 @@ export class ZammadGroupWorkspaceController{
         AND (delivery.group_workspace_group_id=cursor_group.id OR binding.whatsapp_group_id=cursor_group.id)
       WHERE delivery.tenant_id=$1 AND delivery.id=$3 AND delivery.created_at>=cursor_group.enabled_at
     ), page_messages AS (
-      SELECT page_message.* FROM accessible_group page_group CROSS JOIN LATERAL (
+      SELECT page_message.* FROM accessible_group g CROSS JOIN LATERAL (
         SELECT message.* FROM normalized_messages message
-        WHERE message.tenant_id=page_group.tenant_id AND message.connection_id=page_group.connection_id
-          AND message.external_group_id=page_group.external_group_id
-          AND message.history_captured_at IS NOT NULL AND message.provider_timestamp>=page_group.enabled_at
+        WHERE message.tenant_id=g.tenant_id AND message.connection_id=g.connection_id
+          AND message.external_group_id=g.external_group_id
+          AND message.history_captured_at IS NOT NULL AND message.provider_timestamp>=g.enabled_at
           AND ${GROUP_MESSAGE_NOT_REDACTED_ECHO_SQL}
           AND ($3::uuid IS NULL OR (message.provider_timestamp,message.id)<((SELECT provider_timestamp FROM cursor),(SELECT id FROM cursor)))
         ORDER BY message.provider_timestamp DESC,message.id DESC LIMIT $4) page_message
@@ -1100,11 +1100,12 @@ export class ZammadGroupWorkspaceController{
       UNION ALL
       SELECT g.id,delivery.id,CASE WHEN delivery.zammad_ticket_id=$2 THEN delivery.zammad_article_id END,delivery.agent_display_name,connection.phone_e164,true,
         delivery.created_at,delivery.id
-      FROM (SELECT own.id FROM delivery_outbox own WHERE own.tenant_id=$1 AND own.zammad_ticket_id=$2
+      FROM delivery_outbox delivery
+      JOIN (SELECT own.id FROM delivery_outbox own WHERE own.tenant_id=$1 AND own.zammad_ticket_id=$2
           AND ($6::text[] IS NULL OR own.zammad_article_id=ANY($6::text[]))
         UNION SELECT ticket_link.delivery_id FROM delivery_ticket_links ticket_link
           WHERE ticket_link.tenant_id=$1 AND ticket_link.zammad_ticket_id=$2 AND $6::text[] IS NULL) ticket_delivery
-      JOIN delivery_outbox delivery ON delivery.tenant_id=$1 AND delivery.id=ticket_delivery.id
+        ON ticket_delivery.id=delivery.id
       LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
       JOIN connections connection ON connection.tenant_id=delivery.tenant_id AND connection.id=delivery.connection_id
       JOIN whatsapp_groups g ON g.tenant_id=delivery.tenant_id AND g.connection_id=delivery.connection_id
@@ -1113,6 +1114,7 @@ export class ZammadGroupWorkspaceController{
       JOIN group_workspace_settings workspace ON workspace.tenant_id=g.tenant_id AND workspace.whatsapp_group_id=g.id
       WHERE delivery.tenant_id=$1 AND tenant.group_workspace_enabled AND workspace.capture_enabled
         AND delivery.content_redacted_at IS NULL
+        AND ($6::text[] IS NULL OR (delivery.zammad_ticket_id=$2 AND delivery.zammad_article_id=ANY($6::text[])))
         AND delivery.created_at>=workspace.enabled_at
         AND ${deliveryNotEchoedSql("workspace.enabled_at")}
         AND ${groupWorkspaceAccessSql("g","workspace","$3","$4","$5")}
