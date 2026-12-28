@@ -174,6 +174,24 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
 
         const capture = async (state: string, ready: Locator) => {
           await expect(ready).toBeVisible();
+          if (screen.area === "client-routing" && state === "list") {
+            // Connector card actions come from /api/client-routing/sources alongside the
+            // routing detail, and NativeRoutingSync loads in its own Suspense boundary.
+            await expect(
+              page
+                .locator(".routing-source-list li")
+                .getByRole("button", {
+                  name: messages["routing.sources.copy"],
+                  exact: true,
+                })
+                .first(),
+            ).toBeVisible();
+            await expect(
+              page.getByText(messages["tenant.loading.section"], {
+                exact: true,
+              }),
+            ).toHaveCount(0);
+          }
           await expect(application).toHaveCSS("color-scheme", theme);
           // The root canvas follows the theme, so a full-page capture never ends in a white band.
           const background = (target: Locator) =>

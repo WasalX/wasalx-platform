@@ -44,7 +44,9 @@ import {
   type Row,
 } from "./customers/shared";
 import { CustomerList, RoutingQueueWarnings } from "./customers/CustomerList";
+import { RoutingSimulator } from "./customers/CustomerTest";
 import { changeLabel, PublishBar } from "./customers/PublishBar";
+import { SourceList } from "./customers/SourceList";
 import styles from "./customers/customers.module.css";
 import { Card, EmptyNote } from "./design-system/kit";
 import { ModalDialog, useEditorReturnFocus } from "./ModalDialog";
@@ -57,12 +59,6 @@ import { WhenShown } from "./WhenShown";
 
 const RoutingDraftEditor = lazy(async () => ({
   default: (await import("./customers/CustomerEditor")).RoutingDraftEditor,
-}));
-const RoutingSimulator = lazy(async () => ({
-  default: (await import("./customers/CustomerTest")).RoutingSimulator,
-}));
-const SourceList = lazy(async () => ({
-  default: (await import("./customers/SourceList")).SourceList,
 }));
 const NativeRoutingSync = lazy(async () => ({
   default: (await import("./NativeRoutingSync")).NativeRoutingSync,
@@ -276,18 +272,19 @@ export function ClientRouting({
         if (!isCurrent()) return;
         applyRows(page);
         setHasLoaded(true);
-        const capabilities = await routingCapabilitiesData(
-          requestError,
-          signal,
-        );
-        const [sources, nextCatalog, nextIntegrations] =
+        const [capabilitiesResult, sources, nextCatalog, nextIntegrations] =
           await Promise.allSettled([
+            routingCapabilitiesData(requestError, signal),
             routingSourceData(requestError, signal),
             routingCatalogData(requestError, signal),
             routingIntegrationData(requestError, signal),
           ]);
         if (!isCurrent()) return;
-        setExternalConnectorsEnabled(capabilities.externalConnectorsEnabled);
+        if (capabilitiesResult.status === "rejected")
+          throw capabilitiesResult.reason;
+        setExternalConnectorsEnabled(
+          capabilitiesResult.value.externalConnectorsEnabled,
+        );
         if (sources.status === "fulfilled") {
           setSourceStates(sources.value);
           setSourceError(null);
@@ -902,33 +899,29 @@ export function ClientRouting({
                 }
               />
             </Card>
-            <Suspense fallback={<SectionLoading />}>
-              <SourceList
-                canWrite={canWrite}
-                clients={definition.clients}
-                sources={definition.sources}
-                states={selected.state === "ACTIVE" ? sourceStates : []}
-                error={selected.state === "ACTIVE" ? sourceError : null}
-                reload={loadSources}
-                syncingSource={syncingSource}
-                syncSource={syncSource}
-                versionState={String(selected.state)}
-                qualifications={visibleQualificationStates}
-                integrations={integrations}
-                qualifyingSource={qualifyingSource}
-                qualifySource={qualifySource}
-              />
-            </Suspense>
-            <Suspense fallback={<SectionLoading />}>
-              <RoutingSimulator
-                key={`${String(selected.id)}:${String(selected.revision)}:${String(selected.snapshot_sha256)}`}
-                versionId={String(selected.id)}
-                connections={connections}
-                clients={definition.clients}
-                catalog={catalog}
-                mutationHeaders={mutationHeaders}
-              />
-            </Suspense>
+            <SourceList
+              canWrite={canWrite}
+              clients={definition.clients}
+              sources={definition.sources}
+              states={selected.state === "ACTIVE" ? sourceStates : []}
+              error={selected.state === "ACTIVE" ? sourceError : null}
+              reload={loadSources}
+              syncingSource={syncingSource}
+              syncSource={syncSource}
+              versionState={String(selected.state)}
+              qualifications={visibleQualificationStates}
+              integrations={integrations}
+              qualifyingSource={qualifyingSource}
+              qualifySource={qualifySource}
+            />
+            <RoutingSimulator
+              key={`${String(selected.id)}:${String(selected.revision)}:${String(selected.snapshot_sha256)}`}
+              versionId={String(selected.id)}
+              connections={connections}
+              clients={definition.clients}
+              catalog={catalog}
+              mutationHeaders={mutationHeaders}
+            />
             {canWrite ? (
               <details className="routing-raw">
                 <summary>{t("routing.detail.raw")}</summary>
