@@ -644,7 +644,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /expectedActiveRuleSetId/u);
   assert.match(app, /onClick=\{\(\) => openEditor\(rule\)\}\s*>\s*<bdi>\{rule\.name\}<\/bdi>/u, "every rule opens by its own name");
   assert.match(rulesRoute, /import type \{ TriggerRule \}/u);
-  assert.doesNotMatch(rulesRoute, /compileRule|re2-wasm/u);
+  assert.doesNotMatch(rulesRoute, /withAdvancedMatcher|re2-wasm/u);
   assert.match(rulesRoute, /request\.headers\.get\("idempotency-key"\)/u);
   assert.match(rulesRoute, /Advanced expression creation requires the managed service/u);
 

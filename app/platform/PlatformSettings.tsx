@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  memo,
   useCallback,
   useEffect,
   useRef,
@@ -398,12 +397,42 @@ function FeatureWorkspaces({
       {list.items?.length ? (
         <ul className={settings.workspaces}>
           {list.items.map((workspace) => (
-            <FeatureWorkspaceRow
-              key={workspace.tenantId}
-              workspace={workspace}
-              busy={busy}
-              change={change}
-            />
+            <li key={workspace.tenantId}>
+              <span>
+                <bdi>{workspace.name}</bdi>
+              </span>
+              <select
+                aria-label={t("platformSettings.workspaces.setting", {
+                  name: workspace.name,
+                })}
+                disabled={busy}
+                value={
+                  workspace.override === null
+                    ? "follow"
+                    : workspace.override
+                      ? "on"
+                      : "off"
+                }
+                onChange={(event) =>
+                  void change(
+                    workspace.tenantId,
+                    event.target.value === "follow"
+                      ? null
+                      : event.target.value === "on",
+                  )
+                }
+              >
+                <option value="follow">
+                  {t("platformSettings.workspaces.follow")}
+                </option>
+                <option value="on">
+                  {t("platformSettings.workspaces.on")}
+                </option>
+                <option value="off">
+                  {t("platformSettings.workspaces.off")}
+                </option>
+              </select>
+            </li>
           ))}
         </ul>
       ) : list.items ? (
@@ -428,52 +457,6 @@ function FeatureWorkspaces({
     </section>
   );
 }
-
-const FeatureWorkspaceRow = memo(function FeatureWorkspaceRow({
-  workspace,
-  busy,
-  change,
-}: {
-  workspace: Workspace;
-  busy: boolean;
-  change: (tenantId: string, enabled: boolean | null) => Promise<void>;
-}) {
-  const { t } = useI18n();
-  return (
-    <li>
-      <span>
-        <bdi>{workspace.name}</bdi>
-      </span>
-      <select
-        aria-label={t("platformSettings.workspaces.setting", {
-          name: workspace.name,
-        })}
-        disabled={busy}
-        value={
-          workspace.override === null
-            ? "follow"
-            : workspace.override
-              ? "on"
-              : "off"
-        }
-        onChange={(event) =>
-          void change(
-            workspace.tenantId,
-            event.target.value === "follow"
-              ? null
-              : event.target.value === "on",
-          )
-        }
-      >
-        <option value="follow">
-          {t("platformSettings.workspaces.follow")}
-        </option>
-        <option value="on">{t("platformSettings.workspaces.on")}</option>
-        <option value="off">{t("platformSettings.workspaces.off")}</option>
-      </select>
-    </li>
-  );
-});
 
 function FeatureHistory({
   operator,
