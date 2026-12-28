@@ -64,7 +64,7 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
     await database.withTenant(first, (client) => requireFeature(client, key));
     await assert.rejects(
       database.withTenant(second, (client) => requireFeature(client, key)),
-      { response: { code: "FEATURE_DISABLED", feature: key } },
+      error => error?.response?.code === "FEATURE_DISABLED" && error.response.feature === key,
     );
     await setTenant(first, false);
     assert.equal(await enabled(first, true), false);
