@@ -2,6 +2,10 @@
   margin-block-start: 0;
 }
 
+.team-panel {
+  contain: layout style;
+}
+
 .team-search-meta {
   display: inline-flex;
   align-items: center;
@@ -25,6 +29,10 @@
   .team-members-table tbody tr {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas: "member member actions" "role access access";
+  }
+
+  .team-members-table tbody tr:not([data-table-window-spacer]) {
+    contain: layout style;
   }
 
   .team-members-table td:nth-child(1) {
