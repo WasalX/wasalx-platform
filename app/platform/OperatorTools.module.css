@@ -291,6 +291,39 @@
   .detail summary {
     padding-block: var(--wx-space-3);
   }
+
+  .tariffPreviewTable caption {
+    display: block;
+  }
+
+  .tariffPreviewTable tbody td {
+    min-width: 0;
+    min-inline-size: 0;
+    border: 0;
+    padding: 0;
+  }
+
+  .tariffPreviewTable tbody tr {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "category"
+      "price"
+      "market";
+  }
+
+  .tariffPreviewTable td:nth-child(1) {
+    grid-area: category;
+  }
+
+  .tariffPreviewTable td:nth-child(2) {
+    grid-area: market;
+  }
+
+  .tariffPreviewTable td:nth-child(3) {
+    grid-area: price;
+    color: var(--wx-color-text);
+    font-weight: var(--wx-weight-semibold);
+  }
 }
 
 @media (any-pointer: coarse) {

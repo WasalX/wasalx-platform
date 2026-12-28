@@ -409,7 +409,7 @@ function Management({
                 className={costStyles.tableWrap}
                 aria-label={t("cost.manage.preview")}
               >
-                <table>
+                <table className={`stacked-table ${styles.tariffPreviewTable}`}>
                   <caption>{t("cost.manage.preview")}</caption>
                   <thead>
                     <tr>
@@ -428,12 +428,12 @@ function Management({
                             {t(`cost.pricingType.${rate.pricingType}`)}
                           </small>
                         </td>
-                        <td>
+                        <td data-label={t("cost.manage.marketTier")}>
                           <bdi>
                             {rate.market} / {rate.tier}
                           </bdi>
                         </td>
-                        <td>
+                        <td data-label={t("cost.manage.price")}>
                           <bdi dir="ltr">
                             {definition.currency} {rate.unitPrice}
                           </bdi>

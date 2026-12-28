@@ -13,7 +13,7 @@ import type {
 import { formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
-import { expectInterfaceFont } from "./design-evidence.fixture";
+import { expectInterfaceFont, expectTableKeyCellsOnScreen } from "./design-evidence.fixture";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
@@ -1020,6 +1020,30 @@ async function verifyStaleSuspension(
     avatar: page.locator('[aria-controls="platform-account"] > span'),
   });
   await page.keyboard.press("Escape");
+  const tenantsRegion = main
+    .locator("#tenants")
+    .getByRole("region", { name: t("platform.tenants.tableLabel"), exact: true });
+  const seededTenantRow = tenantsRegion.getByRole("row").filter({
+    has: page.getByRole("cell", { name: tenantName!, exact: true }),
+  });
+  await expectTableKeyCellsOnScreen(page, "platform-console", tenantsRegion, [
+    seededTenantRow.getByRole("button", { name: tenantName!, exact: true }),
+    seededTenantRow.locator('td[data-column="status"]'),
+  ]);
+  if (testInfo.project.name === "mobile-390") {
+    const cardCheck = await seededTenantRow.evaluate((row) => {
+      const style = getComputedStyle(row);
+      const box = row.getBoundingClientRect();
+      const statusCell = row.querySelector('td[data-column="status"]')!.getBoundingClientRect();
+      const gap =
+        style.direction === "rtl"
+          ? statusCell.left - box.left - parseFloat(style.paddingLeft)
+          : box.right - parseFloat(style.paddingRight) - statusCell.right;
+      return { display: style.display, gap };
+    });
+    expect(cardCheck.display).toBe("grid");
+    expect(Math.abs(cardCheck.gap)).toBeLessThanOrEqual(1);
+  }
   await capture(
     "platform-console",
     page.getByRole("heading", {

@@ -260,6 +260,15 @@
   .tableScroll td { height: auto; border: 0; padding: 0; }
   .tableScroll td:first-child { flex: 0 0 100%; }
   .tableScroll td:empty { display: none; }
+  .tenantsTable tbody tr { display: grid; align-items: start; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "name status" "progress updated"; gap: var(--wx-space-2) var(--wx-space-3); padding: var(--wx-space-3) var(--wx-space-1); }
+  .tenantsTable[data-has-numbers="true"] tbody tr { grid-template-areas: "name status" "plan numbers" "progress updated"; }
+  .tenantsTable tbody td { display: block; min-inline-size: 0; }
+  .tenantsTable .tenantName { grid-area: name; }
+  .tenantsTable .tenantPlan { grid-area: plan; }
+  .tenantsTable .tenantStatus { grid-area: status; justify-self: end; }
+  .tenantsTable .tenantNumbers { grid-area: numbers; justify-self: end; }
+  .tenantsTable .tenantProgress { grid-area: progress; }
+  .tenantsTable .tenantUpdated { grid-area: updated; justify-self: end; }
   .alert { flex-wrap: wrap; }
   .alert>button { flex-basis: 100%; }
   .closeWorkspace,.closing .panelHeader { align-items: stretch; flex-direction: column; }

@@ -135,7 +135,7 @@ export function DataPanel({
         <h3>{title}</h3>
         <StatusBadge>{rows.length} records</StatusBadge>
       </header>
-      <table>
+      <table className="stacked-table wx-data-panel-table">
         <caption className="wx-visually-hidden">{title}</caption>
         <thead>
           <tr>
@@ -150,7 +150,7 @@ export function DataPanel({
               <td>
                 <code>{row.reference}</code>
               </td>
-              <td>{row.destination}</td>
+              <td data-label="Destination">{row.destination}</td>
               <td>
                 <StatusBadge tone={statusToneForRow(row.state)}>
                   {row.state}

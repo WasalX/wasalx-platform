@@ -556,6 +556,33 @@ export async function captureTenantDesign(
         const references = await usesMono(ready.cases.locator(".mono"));
         expect(references.length).toBeGreaterThan(0);
         expect(references).not.toContain(false);
+        const casesRegion = page
+          .locator(".table-scroll")
+          .filter({ has: ready.cases });
+        const caseState = ready.cases.locator("td").nth(3).locator("span");
+        const caseAction = ready.cases.getByRole("button", {
+          name: messages["cases.action.start"],
+        });
+        await expectTableKeyCellsOnScreen(page, "tenant-cases", casesRegion, [
+          caseState,
+          caseAction,
+        ]);
+        if (testInfo.project.name === "mobile-390") {
+          const cardCheck = await ready.cases.evaluate((row) => {
+            const style = getComputedStyle(row);
+            const box = row.getBoundingClientRect();
+            const badge = row
+              .querySelector("td:nth-child(4) span")!
+              .getBoundingClientRect();
+            const gap =
+              style.direction === "rtl"
+                ? badge.left - box.left - parseFloat(style.paddingLeft)
+                : box.right - parseFloat(style.paddingRight) - badge.right;
+            return { display: style.display, gap };
+          });
+          expect(cardCheck.display).toBe("grid");
+          expect(Math.abs(cardCheck.gap)).toBeLessThanOrEqual(1);
+        }
       }
       if (view === "cases" || view === "groups") {
         // A visible table header band spans its whole scroll wrapper between its insets, with no empty scrollbar gutter at the inline end.

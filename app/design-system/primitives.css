@@ -324,6 +324,65 @@ td time {
   .wx-card-actions > * {
     inline-size: 100%;
   }
+
+  .wx-data-panel-table,
+  .wx-data-panel-table tbody {
+    display: block;
+  }
+
+  .wx-data-panel-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .wx-data-panel-table tbody tr {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "reference state"
+      "destination destination";
+    gap: var(--wx-space-2) var(--wx-space-3);
+    border-bottom: 1px solid var(--wx-color-border);
+    padding: var(--wx-space-3) var(--wx-space-4);
+  }
+
+  .wx-data-panel-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .wx-data-panel-table td {
+    display: block;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+  }
+
+  .wx-data-panel-table td[data-label]::before {
+    display: block;
+    margin-block-end: var(--wx-space-1);
+    color: var(--wx-color-text-muted);
+    font-size: var(--wx-font-size-2);
+    font-weight: var(--wx-weight-medium);
+    content: attr(data-label) / "";
+  }
+
+  .wx-data-panel-table td:nth-child(1) {
+    grid-area: reference;
+  }
+
+  .wx-data-panel-table td:nth-child(2) {
+    grid-area: destination;
+  }
+
+  .wx-data-panel-table td:nth-child(3) {
+    grid-area: state;
+    justify-self: end;
+  }
 }
 
 @keyframes wx-spin {
