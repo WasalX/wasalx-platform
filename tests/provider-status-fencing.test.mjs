@@ -92,9 +92,9 @@ test("ingress fences ordinary messages while admitting lifecycle and verified id
   assert.match(source, /route\.provider==="WAHA"&&input\.eventType==="session\.status"/u);
   assert.match(source, /route\.provider==="META"&&input\.eventType==="message\.status"/u);
   assert.match(source, /const identitySafety=route\.provider==="META"&&input\.eventType==="messages"\?metaDirectIdentityChangeEvidence\(input\.payload,input\.payloadSha256\):null/u);
-  assert.match(source, /!lifecycleEvent&&!identitySafety&&\(connection\.state!=="WORKING"\|\|session\.rows\[0\]\?\.state!=="WORKING"\)/u);
+  assert.match(source, /!lifecycleEvent&&!identitySafety&&\(connection\.state!=="WORKING"\|\|currentSession\.state!=="WORKING"\)\)throw new NotFoundException/u);
   assert.match(source, /SELECT app\.resolve_meta_identity_source_asset\(\$1,\$2,\$3,\$4\) AS resolution/u);
-  assert.match(source, /else if\(connection\.state!=="WORKING"\|\|currentSession\.state!=="WORKING"\|\|activeRoute\.rows\[0\]\?\.state==="PAUSED"\)throw new NotFoundException/u);
+  assert.match(source, /else if\(connection\.state!=="WORKING"\|\|currentSession\.state!=="WORKING"\|\|admission\.route_state==="PAUSED"\)throw new NotFoundException/u);
 });
 
 test("lifecycle function execution is never inherited from PostgreSQL PUBLIC", async () => {
