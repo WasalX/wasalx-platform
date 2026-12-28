@@ -1003,8 +1003,7 @@ function serviceAuth({ database, resolveSigningSecret } = {}) {
   const legacyDatabase = {
     rows: (tenantId, sql, values) => sql.includes("FROM native_membership_projections") ? Promise.resolve([]) : authDatabase.rows(tenantId, sql, values),
     withTenant: async (tenantId, operation) => {
-      if (typeof authDatabase.withTenant === "function") return authDatabase.withTenant(tenantId, operation);
-      return operation({query: async (sql, values = []) => ({rows: sql.includes("native_membership_projections") ? [] : sql.includes("zammad_service_assertion_jtis") ? (consumedJtis.has(`${tenantId}:${values[2]}`) ? [] : (consumedJtis.add(`${tenantId}:${values[2]}`), [{jti: values[2]}])) : await authDatabase.rows(tenantId, sql, values)})});
+      return operation({query: async (sql, values = []) => ({rows: await (sql.includes("FROM native_membership_projections") ? Promise.resolve([]) : authDatabase.rows(tenantId, sql, values))})});
     },
   };
   return new ServiceAuthService(legacyDatabase, { resolveSigningSecret: resolver });
