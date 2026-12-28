@@ -138,7 +138,7 @@ export async function projectCoexistence(client: PoolClient, event: InboundEvent
     `SELECT subject_digest,provider_timestamp,content_sha256 FROM meta_coexistence_contacts
       WHERE tenant_id=$1 AND context_id=$2 AND subject_digest=ANY($3::text[])
       ORDER BY subject_digest FOR UPDATE`, [event.tenantId, context.id, contactDigests])).rows.map((row) => [row.subject_digest, row]));
-  const contactWrites: ContactWrite[] = [];
+  const contactWritesByDigest = new Map<string, ContactWrite>();
   for (const decision of eligibleContacts) {
     const contact = decision.contact, digest = coexistenceSubjectDigest(event.tenantId, context.app_id, context.phone_id, contact.subject), hash = coexistenceHash(contact), old = oldContacts.get(digest);
     if (old && old.provider_timestamp.getTime() >= contact.timestamp * 1000) {
@@ -147,8 +147,10 @@ export async function projectCoexistence(client: PoolClient, event: InboundEvent
     }
     const write: ContactWrite = { subjectDigest: digest, subjectPhone: decision.expired ? null : contact.subject, displayName: decision.expired ? null : contact.name,
       action: contact.action, timestamp: contact.timestamp, contentSha256: hash, redacted: decision.expired };
-    contactWrites.push(write); oldContacts.set(digest, { provider_timestamp: new Date(contact.timestamp * 1000), content_sha256: hash });
+    contactWritesByDigest.set(digest, write);
+    oldContacts.set(digest, { provider_timestamp: new Date(contact.timestamp * 1000), content_sha256: hash });
   }
+  const contactWrites = [...contactWritesByDigest.values()].sort((left, right) => left.subjectDigest.localeCompare(right.subjectDigest));
   if (contactWrites.length) await writeContactUpserts(client, event, context.id, contactWrites);
   if (pending || conflict) {
     await client.query("ROLLBACK TO SAVEPOINT coexistence_projection");
@@ -211,12 +213,27 @@ async function loadContactDecisions(client: PoolClient, contextId: string, conta
 async function writeMessageInserts(client: PoolClient, event: InboundEvent, context: { id: string }, sourceSha256: string, writes: MessageInsert[]) {
   for (let offset = 0; offset < writes.length; offset += COEXISTENCE_BATCH_SIZE) {
     const batch = writes.slice(offset, offset + COEXISTENCE_BATCH_SIZE);
+    const payload = batch.map(write => ({
+      external_message_id: write.externalMessageId,
+      subject_digest: write.subjectDigest,
+      subject_phone: write.subjectPhone,
+      direction: write.direction,
+      source: write.source,
+      timestamp: write.timestamp,
+      message_type: write.messageType,
+      message_text: write.messageText,
+      media_id: write.mediaId,
+      quoted_id: write.quotedId,
+      content_sha256: write.contentSha256,
+      phase: write.phase,
+      chunk_order: write.chunkOrder,
+    }));
     await client.query(`INSERT INTO meta_coexistence_messages(tenant_id,context_id,connection_id,external_message_id,subject_digest,subject_phone,
       direction,source,provider_timestamp,message_type,message_text,media_id,quoted_id,content_sha256,source_event_id,source_sha256,phase,chunk_order)
       SELECT $1,$2,$3,input.external_message_id,input.subject_digest,input.subject_phone,input.direction,input.source,to_timestamp(input.timestamp),input.message_type,
         input.message_text,input.media_id,input.quoted_id,input.content_sha256,$4,$5,input.phase,input.chunk_order
       FROM jsonb_to_recordset($6::jsonb) input(external_message_id text,subject_digest text,subject_phone text,direction text,source text,timestamp bigint,message_type text,message_text text,media_id text,quoted_id text,content_sha256 text,phase integer,chunk_order integer)`,
-      [event.tenantId, context.id, event.connectionId, event.id, sourceSha256, JSON.stringify(batch)]);
+      [event.tenantId, context.id, event.connectionId, event.id, sourceSha256, JSON.stringify(payload)]);
   }
 }
 
@@ -232,12 +249,21 @@ async function writeMediaUpdates(client: PoolClient, tenantId: string, updates: 
 async function writeContactUpserts(client: PoolClient, event: InboundEvent, contextId: string, writes: ContactWrite[]) {
   for (let offset = 0; offset < writes.length; offset += COEXISTENCE_BATCH_SIZE) {
     const batch = writes.slice(offset, offset + COEXISTENCE_BATCH_SIZE);
+    const payload = batch.map(write => ({
+      subject_digest: write.subjectDigest,
+      subject_phone: write.subjectPhone,
+      display_name: write.displayName,
+      action: write.action,
+      timestamp: write.timestamp,
+      content_sha256: write.contentSha256,
+      redacted: write.redacted,
+    }));
     await client.query(`INSERT INTO meta_coexistence_contacts(tenant_id,context_id,subject_digest,subject_phone,display_name,action,provider_timestamp,content_sha256,source_event_id,redacted_at)
       SELECT $1,$2,input.subject_digest,input.subject_phone,input.display_name,input.action,to_timestamp(input.timestamp),input.content_sha256,$3,CASE WHEN input.redacted THEN clock_timestamp() END
       FROM jsonb_to_recordset($4::jsonb) input(subject_digest text,subject_phone text,display_name text,action text,timestamp bigint,content_sha256 text,redacted boolean)
       ON CONFLICT(tenant_id,context_id,subject_digest) DO UPDATE SET subject_phone=EXCLUDED.subject_phone,display_name=EXCLUDED.display_name,
         action=EXCLUDED.action,provider_timestamp=EXCLUDED.provider_timestamp,content_sha256=EXCLUDED.content_sha256,source_event_id=EXCLUDED.source_event_id,redacted_at=EXCLUDED.redacted_at`,
-      [event.tenantId, contextId, event.id, JSON.stringify(batch)]);
+      [event.tenantId, contextId, event.id, JSON.stringify(payload)]);
   }
 }
 async function finish(client: PoolClient, event: InboundEvent, leaseId: string, status: string, reason: string | null) {
