@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -9,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { listedBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { boundedCommand } from "./support/bounded-command.mjs";
 import { identityCapturePaths, identityCaptureProducers } from "./e2e/identity-captures.mjs";
+import { verifyIdentityCaptures } from "./identity-capture-archive.mjs";
 
 const identitySpec = fileURLToPath(
   new URL("./e2e/keycloak-signin.spec.ts", import.meta.url),
@@ -252,19 +252,13 @@ test("identity capture manifest stages all 32 real relative files", async (t) =>
   const paths = ["en", "ar"].flatMap(identityCapturePaths);
   await mkdir(join(cwd, "output/playwright/journey-captures"), { recursive: true });
   for (const path of paths) await writeFile(join(cwd, path), "synthetic capture");
-  await writeFile(join(cwd, "identity-captures.txt"), paths.join("\n") + "\n");
-  const output = join(cwd, "github-output");
-  const script = fileURLToPath(new URL("../scripts/ci-browser-evidence.py", import.meta.url));
-  const stdout = execFileSync(process.platform === "win32" ? "python" : "python3",
-    ["-I", "-B", script, "stage", "identity-captures.txt", "--require"], {
-      cwd,
-      env: { ...process.env, CAPTURE_NAME: "keycloak-identity-captures", GITHUB_OUTPUT: output, RUNNER_TEMP: cwd },
-      encoding: "utf8", windowsHide: true,
-    });
-  assert.match(stdout, /Verified and staged 32 browser captures\./u);
-  const archive = (await readFile(output, "utf8")).trim().replace(/^archive=/u, "");
-  assert.match(archive, /keycloak-identity-captures\.zip$/u);
-  execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c",
-    "import json, sys\nfrom zipfile import ZipFile\nwith ZipFile(sys.argv[1]) as bundle: assert sorted(bundle.namelist()) == sorted(json.loads(sys.argv[2]))",
-    archive, JSON.stringify(paths.map(path => path.split("/").at(-1)))], { windowsHide: true });
+  const result = await verifyIdentityCaptures(cwd, { workspace: cwd });
+  assert.equal(result.captures, 32);
+  assert.match(result.archive, /keycloak-identity-captures\.zip$/u);
+  const missing = join(cwd, paths.at(-1));
+  await rm(missing);
+  await assert.rejects(
+    () => verifyIdentityCaptures(join(cwd, "negative"), { workspace: cwd }),
+    /Missing identity capture/u,
+  );
 });

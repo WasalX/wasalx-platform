@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
 import { createSmtpBoundary } from "../scripts/contracts/smtp-simulation-server.mjs";
-import { identityCapturePaths, identityCaptureTitle } from "./e2e/identity-captures.mjs";
+import { identityCaptureTitle } from "./e2e/identity-captures.mjs";
+import { verifyIdentityCaptures } from "./identity-capture-archive.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 
@@ -71,32 +72,6 @@ function assertOriginalCases(cases) {
   assert.equal(passed, 4);
 }
 
-async function verifyIdentityCaptures() {
-  evidenceCheck = "identity capture path count";
-  const paths = ["en", "ar"].flatMap(identityCapturePaths);
-  assert.equal(paths.length, 32);
-  evidenceCheck = "identity capture path uniqueness";
-  assert.equal(new Set(paths).size, paths.length);
-  for (const path of paths) {
-    evidenceCheck = "identity capture file " + path;
-    const capture = await stat(path);
-    assert(capture.isFile() && capture.size > 0, `Missing identity capture: ${path}`);
-  }
-  const manifest = join(scratch, "identity-captures.txt");
-  const output = join(scratch, "identity-captures-output");
-  evidenceCheck = "identity capture manifest";
-  await writeFile(manifest, paths.join("\n") + "\n", { flag: "wx" });
-  evidenceCheck = "identity capture archive staging";
-  const staged = await execute("python3", ["-I", "-B", "scripts/ci-browser-evidence.py", "stage", manifest, "--require"], {
-    env: { ...process.env, CAPTURE_NAME: "keycloak-identity-captures", GITHUB_OUTPUT: output, RUNNER_TEMP: scratch },
-  });
-  evidenceCheck = "identity capture archive count";
-  assert.match(staged.stdout, /Verified and staged 32 browser captures\./u);
-  evidenceCheck = "identity capture archive output";
-  assert.match(await readFile(output, "utf8"), /^archive=.*keycloak-identity-captures\.zip$/u);
-  console.log(JSON.stringify({ captureArchive: "keycloak-identity-captures.zip", captures: paths.length }));
-}
-
 async function runCases(env, actors) {
   const execution = await execute(process.execPath, [
     "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.identity.config.ts",
@@ -147,14 +122,13 @@ async function runCases(env, actors) {
   const deliveries = journal.trim().split("\n").map(JSON.parse).filter(row => row.type === "accepted");
   assert.deepEqual(deliveries.flatMap(row => row.recipients).sort(), [...recoveryCases.keys()].map(recoveryRecipient).sort());
 
-  const readAuditEvents = async () => {
-    const output = await execute("docker", ["logs", container]);
-    return (output.stdout + output.stderr).split("\n").flatMap(line => {
-      const match = /\btype="?([A-Z_]+)"?,.+?\brealmName="?signin-review"?,.+?\buserId="?([0-9a-f-]{36})"?(?:,|$)/u.exec(line);
-      const session = /\bsessionId="?([A-Za-z0-9_-]+)"?(?:,|$)/u.exec(line)?.[1];
-      return match ? [{ type: match[1], userId: match[2], session }] : [];
-    });
-  };
+  evidenceCheck = "Keycloak audit read";
+  const output = await execute("docker", ["logs", container]);
+  const events = (output.stdout + output.stderr).split("\n").flatMap(line => {
+    const match = /\btype="?([A-Z_]+)"?,.+?\brealmName="?signin-review"?,.+?\buserId="?([0-9a-f-]{36})"?(?:,|$)/u.exec(line);
+    const session = /\bsessionId="?([A-Za-z0-9_-]+)"?(?:,|$)/u.exec(line)?.[1];
+    return match ? [{ type: match[1], userId: match[2], session }] : [];
+  });
   const assertLogin = (fixture, state) => {
     evidenceCheck = fixture + " login session audit";
     const session = callbackSessions.get(state);
@@ -162,20 +136,6 @@ async function runCases(env, actors) {
     assert.equal(events.filter(event => event.userId === actors[fixture].id && event.type === "LOGIN" && event.session === session).length, 1,
       fixture + " identity-session audit event");
   };
-  evidenceCheck = "Keycloak audit events";
-  const events = await pollFor(async () => {
-    const current = await readAuditEvents();
-    const hasEvent = (fixture, type) => current.filter(event => event.userId === actors[fixture].id
-      && event.type === type).length >= 1;
-    const hasLogin = (fixture, state) => {
-      const session = callbackSessions.get(state);
-      return typeof session === "string" && current.filter(event => event.userId === actors[fixture].id
-        && event.type === "LOGIN" && event.session === session).length >= 1;
-    };
-    return otpCases.every(([fixture]) => hasLogin(fixture, fixture))
-      && [...recoveryCases.keys()].every(fixture => hasEvent(fixture, "SEND_RESET_PASSWORD")
-        && hasEvent(fixture, "UPDATE_CREDENTIAL") && hasLogin(fixture, fixture + "-completed-signin"));
-  }, "Keycloak audit events did not become ready", 10_000, 250);
   for (const [fixture] of otpCases) assertLogin(fixture, fixture);
   for (const fixture of recoveryCases.keys()) {
     const userEvents = events.filter(event => event.userId === actors[fixture].id).map(event => event.type);
@@ -284,7 +244,10 @@ try {
     WASALX_AUTH_TEST_FIXTURES: fixturesPath, WASALX_AUTH_TEST_BROWSER_PATH: chromium.executablePath(),
     WASALX_AUTH_TEST_RECOVERY_MAIL: journal }, actors);
   phase = "identity capture archive";
-  await verifyIdentityCaptures();
+  const archive = await verifyIdentityCaptures(scratch, {
+    setEvidenceCheck: (label) => { evidenceCheck = label; },
+  });
+  console.log(JSON.stringify({ captureArchive: "keycloak-identity-captures.zip", captures: archive.captures }));
 } catch (error) {
   console.error("Identity browser job failed during " + phase + " (" + error.name + ")" +
     (evidenceCheck ? ", check: " + evidenceCheck : ""));
