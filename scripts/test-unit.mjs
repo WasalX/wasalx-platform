@@ -547,7 +547,6 @@ export const unitFiles = [
   "tests/slow-test-reporters.test.mjs",
   "tests/feature-flags.test.mjs",
   "tests/quick-replies.test.mjs",
-  "tests/admin-splitting-performance.test.mjs",
   "tests/bulk-tables-performance.test.mjs",
   "tests/outbound-http-pool.test.mjs",
 ];

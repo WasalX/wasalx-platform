@@ -1,7 +1,9 @@
 "use client";
 
 import { PageRecordHead } from "./PageActions";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FlowEditor } from "./bots/editor/FlowEditor";
+import { FlowSimulator } from "./bots/editor/FlowSimulator";
 import {
   responseError,
   type BotMediaAsset,
@@ -18,8 +20,16 @@ import {
   supportTeamData,
 } from "./bots/bot-data";
 import { flowDefinition } from "./bots/bot-text";
-import type { BotCommand } from "./bots/BotChats";
+import { BotChats, type BotCommand } from "./bots/BotChats";
+import {
+  CommandDialog,
+  NumberStateDialog,
+  PublishDialog,
+} from "./bots/BotDialogs";
 import { BotList, BotStateTags, groupBotFamilies } from "./bots/BotList";
+import { BotNumbers } from "./bots/BotNumbers";
+import { BotRules, BotSteps } from "./bots/BotSteps";
+import { BotVersions } from "./bots/BotVersions";
 import styles from "./bots/bots.module.css";
 import { Card, EmptyNote, IconButton, IconTile } from "./design-system/kit";
 import {
@@ -52,8 +62,12 @@ import {
 import { automationDraftKey } from "../lib/automation-drafts";
 import { useI18n } from "./I18nProvider";
 import { useEditorReturnFocus } from "./ModalDialog";
-import { SectionLoading } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import {
+  TicketEventWorkflows,
+  isTicketEventFlowRow,
+} from "./TicketEventWorkflows";
+import { NativeRoutingSync } from "./NativeRoutingSync";
 import {
   isCurrentUrlView,
   readUrlEnumParam,
@@ -61,58 +75,7 @@ import {
   syncUrlViewParams,
 } from "./url-view-state";
 
-const FlowEditor = lazy(async () => ({
-  default: (await import("./bots/editor/FlowEditor")).FlowEditor,
-}));
-const FlowSimulator = lazy(async () => ({
-  default: (await import("./bots/editor/FlowSimulator")).FlowSimulator,
-}));
-const BotChats = lazy(async () => ({
-  default: (await import("./bots/BotChats")).BotChats,
-}));
-const PublishDialog = lazy(async () => ({
-  default: (await import("./bots/BotDialogs")).PublishDialog,
-}));
-const CommandDialog = lazy(async () => ({
-  default: (await import("./bots/BotDialogs")).CommandDialog,
-}));
-const NumberStateDialog = lazy(async () => ({
-  default: (await import("./bots/BotDialogs")).NumberStateDialog,
-}));
-const BotNumbers = lazy(async () => ({
-  default: (await import("./bots/BotNumbers")).BotNumbers,
-}));
-const BotSteps = lazy(async () => ({
-  default: (await import("./bots/BotSteps")).BotSteps,
-}));
-const BotRules = lazy(async () => ({
-  default: (await import("./bots/BotSteps")).BotRules,
-}));
-const BotVersions = lazy(async () => ({
-  default: (await import("./bots/BotVersions")).BotVersions,
-}));
-const TicketEventWorkflows = lazy(async () => ({
-  default: (await import("./TicketEventWorkflows")).TicketEventWorkflows,
-}));
-const NativeRoutingSync = lazy(async () => ({
-  default: (await import("./NativeRoutingSync")).NativeRoutingSync,
-}));
-
-export const PluginCatalog = lazy(async () => ({
-  default: (await import("./bots/ToolCatalog")).PluginCatalog,
-}));
-
-function isTicketEventFlowRow(row: Row) {
-  return (
-    row.kind === "TICKET_EVENT" ||
-    Boolean(
-      row.definition &&
-      typeof row.definition === "object" &&
-      "kind" in row.definition &&
-      row.definition.kind === "TICKET_EVENT",
-    )
-  );
-}
+export { PluginCatalog } from "./bots/ToolCatalog";
 
 type Props = {
   canWrite: boolean;
@@ -256,7 +219,6 @@ export function BotAutomation({
     [t],
   );
   const [tab, setTab] = useState<Tab>("flows");
-  const [ticketEventsVisited, setTicketEventsVisited] = useState(false);
   const [botId, setBotId] = useState<string | null>(null);
   const [chosenId, setSelectedId] = useState<string | null>(null);
   const [editor, setEditor] = useState<{
@@ -277,7 +239,6 @@ export function BotAutomation({
       if (!isCurrentUrlView(search, "automation")) return;
       const next = readUrlEnumParam(search, "tab", BOT_TABS, "flows");
       setTab(next);
-      if (next === "ticket-events") setTicketEventsVisited(true);
       // Ticket workflows belong to no single bot.
       setBotId(
         next === "ticket-events"
@@ -311,7 +272,6 @@ export function BotAutomation({
   }, []);
   const selectTab = useCallback((next: Tab) => {
     setTab(next);
-    if (next === "ticket-events") setTicketEventsVisited(true);
     syncUrlViewParams({ tab: next === "flows" ? null : next }, "automation");
   }, []);
   const [flows, setFlows] = useState<Row[]>([]);
@@ -409,7 +369,8 @@ export function BotAutomation({
         setError(null);
       }
       try {
-        const supportPromise = supportTeamData(requestError, signal)
+        applyData(await botData(requestError, signal));
+        void supportTeamData(requestError, signal)
           .then((catalog) => {
             setSupportTeams(catalog.teams);
             setSupportOwners(catalog.owners);
@@ -420,8 +381,6 @@ export function BotAutomation({
               setSupportOwners([]);
             }
           });
-        applyData(await botData(requestError, signal));
-        void supportPromise;
       } catch (problem) {
         if (isAbortError(problem)) return;
         setError(
@@ -486,15 +445,9 @@ export function BotAutomation({
       .getElementById(`bot-tab-${tab}`)
       ?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [tab]);
-  const directFlows = useMemo(
-    () => flows.filter((flow) => !isTicketEventFlowRow(flow)),
-    [flows],
-  );
-  const families = useMemo(() => groupBotFamilies(directFlows), [directFlows]);
-  const family = useMemo(
-    () => families.find((item) => item.id === botId) ?? null,
-    [botId, families],
-  );
+  const directFlows = flows.filter((flow) => !isTicketEventFlowRow(flow));
+  const families = groupBotFamilies(directFlows);
+  const family = families.find((item) => item.id === botId) ?? null;
   // The newest version is the one being worked on, so a bot opens on it.
   const selected = family
     ? (family.versions.find(
@@ -992,45 +945,24 @@ export function BotAutomation({
       setRestoring(false);
     }
   };
-  const familyByFlowVersion = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const flow of directFlows) {
-      map.set(String(flow.flow_version_id), String(flow.family_id ?? ""));
-    }
-    return map;
-  }, [directFlows]);
-  const familyOf = useCallback(
-    (row: Row) =>
-      String(
-        row.flow_family_id ??
-          familyByFlowVersion.get(String(row.flow_version_id)) ??
-          "",
-      ),
-    [familyByFlowVersion],
-  );
-  const talkingToCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const row of conversations) {
-      if (row.state === "RESOLVED" || row.resolved_at) continue;
-      const id = familyOf(row);
-      counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-    return counts;
-  }, [conversations, familyOf]);
-  const talkingTo = useCallback(
-    (familyId: string) => {
-      const count = talkingToCounts.get(familyId) ?? 0;
-      return `${formatNumber(count, locale)}${conversationCursor ? "+" : ""}`;
-    },
-    [conversationCursor, locale, talkingToCounts],
-  );
-  const visibleConversations = useMemo(
-    () =>
-      botId
-        ? conversations.filter((row) => familyOf(row) === botId)
-        : conversations,
-    [botId, conversations, familyOf],
-  );
+  const familyOf = (row: Row) =>
+    String(
+      row.flow_family_id ??
+        directFlows.find(
+          (flow) =>
+            String(flow.flow_version_id) === String(row.flow_version_id),
+        )?.family_id ??
+        "",
+    );
+  const talkingTo = (familyId: string) => {
+    const count = conversations.filter(
+      (row) =>
+        familyOf(row) === familyId &&
+        row.state !== "RESOLVED" &&
+        !row.resolved_at,
+    ).length;
+    return `${formatNumber(count, locale)}${conversationCursor ? "+" : ""}`;
+  };
   const moveTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     const tabs = [
@@ -1287,25 +1219,21 @@ export function BotAutomation({
             ) : (
               (detail ??
               (selected ? (
-                <Suspense fallback={<SectionLoading />}>
-                  <BotSteps
-                    canWrite={canWrite}
-                    onOpenStep={
-                      canWrite && canEditSelected ? editSelected : undefined
-                    }
-                    row={selected}
-                    supportTeams={supportTeams}
-                    preview={(definition) => (
-                      <Suspense fallback={<SectionLoading />}>
-                        <FlowSimulator
-                          key={String(selected.flow_version_id)}
-                          definition={definition}
-                          supportTeams={supportTeams}
-                        />
-                      </Suspense>
-                    )}
-                  />
-                </Suspense>
+                <BotSteps
+                  canWrite={canWrite}
+                  onOpenStep={
+                    canWrite && canEditSelected ? editSelected : undefined
+                  }
+                  row={selected}
+                  supportTeams={supportTeams}
+                  preview={(definition) => (
+                    <FlowSimulator
+                      key={String(selected.flow_version_id)}
+                      definition={definition}
+                      supportTeams={supportTeams}
+                    />
+                  )}
+                />
               ) : null))
             )}
           </div>
@@ -1318,75 +1246,71 @@ export function BotAutomation({
           >
             {detail ??
               (selected && family ? (
-                <Suspense fallback={<SectionLoading />}>
-                  <BotVersions
-                    canWrite={canWrite}
-                    loadMore={() => void loadMoreFlows()}
-                    loadingMore={loadingMoreFlows}
-                    nextCursor={flowCursor}
-                    restore={(row) => void restoreVersion(row)}
-                    restoring={restoring}
-                    row={selected}
-                    select={setSelectedId}
-                    supportTeams={supportTeams}
-                    versions={family.versions}
-                  />
-                </Suspense>
+                <BotVersions
+                  canWrite={canWrite}
+                  loadMore={() => void loadMoreFlows()}
+                  loadingMore={loadingMoreFlows}
+                  nextCursor={flowCursor}
+                  restore={(row) => void restoreVersion(row)}
+                  restoring={restoring}
+                  row={selected}
+                  select={setSelectedId}
+                  supportTeams={supportTeams}
+                  versions={family.versions}
+                />
               ) : null)}
           </div>
         ) : null}
-        {ticketEventsVisited || shownTab === "ticket-events" ? (
-          <div
-            id="bot-panel-ticket-events"
-            role="tabpanel"
-            aria-labelledby="bot-tab-ticket-events"
-            hidden={shownTab !== "ticket-events"}
-          >
-            <Suspense fallback={<SectionLoading />}>
-              <TicketEventWorkflows
-                key={workspaceId}
-                active={shownTab === "ticket-events"}
-                flows={flows}
-                canWrite={canWrite}
-                recoveryScope={recoveryScope}
-                mutationHeaders={mutationHeaders}
-                onFlow={rememberEventFlow}
-                nextCursor={flowCursor}
-                loadingMore={loadingMoreFlows}
-                paginationError={flowPaginationError}
-                loadMore={loadMoreFlows}
-              />
-            </Suspense>
-          </div>
-        ) : null}
+        <div
+          id="bot-panel-ticket-events"
+          role="tabpanel"
+          aria-labelledby="bot-tab-ticket-events"
+          hidden={shownTab !== "ticket-events"}
+        >
+          <TicketEventWorkflows
+            key={workspaceId}
+            active={shownTab === "ticket-events"}
+            flows={flows}
+            canWrite={canWrite}
+            recoveryScope={recoveryScope}
+            mutationHeaders={mutationHeaders}
+            onFlow={rememberEventFlow}
+            nextCursor={flowCursor}
+            loadingMore={loadingMoreFlows}
+            paginationError={flowPaginationError}
+            loadMore={loadMoreFlows}
+          />
+        </div>
         {shownTab === "conversations" ? (
           <div
             id="bot-panel-conversations"
             role="tabpanel"
             aria-labelledby="bot-tab-conversations"
           >
-            <Suspense fallback={<SectionLoading />}>
-              <BotChats
-                openTicket={openTicket}
-                workspaceId={workspaceId}
-                mutationHeaders={mutationHeaders}
-                rows={visibleConversations}
-                flows={directFlows}
-                now={loadedAt}
-                nextCursor={conversationCursor}
-                loadingMore={loadingMoreConversations}
-                paginationError={conversationPaginationError}
-                paginationNotice={conversationPaginationNotice}
-                loadMore={loadMoreConversations}
-                canOperate={canOperate}
-                saving={saving}
-                mutate={mutate}
-                confirm={(target: NonNullable<typeof commandTarget>) => {
-                  setError(null);
-                  setCommandTarget(target);
-                }}
-              />
-            </Suspense>
+            <BotChats
+              openTicket={openTicket}
+              workspaceId={workspaceId}
+              mutationHeaders={mutationHeaders}
+              rows={
+                botId
+                  ? conversations.filter((row) => familyOf(row) === botId)
+                  : conversations
+              }
+              flows={directFlows}
+              now={loadedAt}
+              nextCursor={conversationCursor}
+              loadingMore={loadingMoreConversations}
+              paginationError={conversationPaginationError}
+              paginationNotice={conversationPaginationNotice}
+              loadMore={loadMoreConversations}
+              canOperate={canOperate}
+              saving={saving}
+              mutate={mutate}
+              confirm={(target: NonNullable<typeof commandTarget>) => {
+                setError(null);
+                setCommandTarget(target);
+              }}
+            />
           </div>
         ) : null}
         {shownTab === "assignments" ? (
@@ -1396,155 +1320,143 @@ export function BotAutomation({
             aria-labelledby="bot-tab-assignments"
             className={`${styles.stack} ${styles.narrow}`}
           >
-            <Suspense fallback={<SectionLoading />}>
-              <BotNumbers
-                key={botId ?? "all"}
-                family={botId ?? undefined}
-                rows={assignments}
-                flows={directFlows}
-                connections={connections}
-                canWrite={canWrite}
-                saving={saving}
-                mutate={mutate}
-                supportTeams={supportTeams}
-                confirmState={(row: Row) => {
-                  setError(null);
-                  setAssignmentTarget(row);
-                }}
-                error={error}
-              />
-              {botId
-                ? (detail ??
-                  (selected ? (
-                    <BotRules
-                      action={
-                        canWrite && canEditSelected ? (
-                          <button
-                            className="button secondary small"
-                            onClick={() => editSelected()}
-                            type="button"
-                          >
-                            {t("botList.handover.change")}
-                          </button>
-                        ) : null
-                      }
-                      assignments={assignments}
-                      connections={connections}
-                      row={selected}
-                    />
-                  ) : null))
-                : null}
-            </Suspense>
+            <BotNumbers
+              key={botId ?? "all"}
+              family={botId ?? undefined}
+              rows={assignments}
+              flows={directFlows}
+              connections={connections}
+              canWrite={canWrite}
+              saving={saving}
+              mutate={mutate}
+              supportTeams={supportTeams}
+              confirmState={(row: Row) => {
+                setError(null);
+                setAssignmentTarget(row);
+              }}
+              error={error}
+            />
+            {botId
+              ? (detail ??
+                (selected ? (
+                  <BotRules
+                    action={
+                      canWrite && canEditSelected ? (
+                        <button
+                          className="button secondary small"
+                          onClick={() => editSelected()}
+                          type="button"
+                        >
+                          {t("botList.handover.change")}
+                        </button>
+                      ) : null
+                    }
+                    assignments={assignments}
+                    connections={connections}
+                    row={selected}
+                  />
+                ) : null))
+              : null}
           </div>
         ) : null}
         {!botId && (shownTab === "flows" || shownTab === "assignments") ? (
-          <Suspense fallback={<SectionLoading />}>
-            <NativeRoutingSync
-              canWrite={canWrite}
-              mutationHeaders={mutationHeaders}
-              refreshKey={JSON.stringify([
-                directFlows.map((row) => [
-                  row.flow_version_id,
-                  row.revision,
-                  row.state,
-                ]),
-                assignments.map((row) => [row.id, row.revision, row.state]),
-              ])}
-            />
-          </Suspense>
+          <NativeRoutingSync
+            canWrite={canWrite}
+            mutationHeaders={mutationHeaders}
+            refreshKey={JSON.stringify([
+              directFlows.map((row) => [
+                row.flow_version_id,
+                row.revision,
+                row.state,
+              ]),
+              assignments.map((row) => [row.id, row.revision, row.state]),
+            ])}
+          />
         ) : null}
       </div>
       {editor ? (
-        <Suspense fallback={<SectionLoading />}>
-          <FlowEditor
-            value={editor.definition}
-            setValue={(update) =>
-              setEditor((current) =>
-                current
-                  ? {
-                      ...current,
-                      definition:
-                        typeof update === "function"
-                          ? update(current.definition)
-                          : update,
-                    }
-                  : null,
-              )
-            }
-            presentation={editor.presentation}
-            setPresentation={(update) =>
-              setEditor((current) =>
-                current
-                  ? {
-                      ...current,
-                      presentation:
-                        typeof update === "function"
-                          ? update(current.presentation)
-                          : update,
-                    }
-                  : null,
-              )
-            }
-            executionOverlays={editorOverlays}
-            executionRows={editorExecutions}
-            executionId={effectiveEditorExecutionId}
-            setExecutionId={setEditorExecutionId}
-            executionLoading={editorOverlayLoading}
-            executionError={editorOverlayError}
-            actions={actions}
-            mediaAssets={mediaAssets}
-            uploadMediaAsset={uploadMediaAsset}
-            supportTeams={supportTeams}
-            supportOwners={supportOwners}
-            cancel={closeEditor}
-            save={() => void saveFlow()}
-            publish={
-              editorSource?.state === "DRAFT"
-                ? () => {
-                    setError(null);
-                    setActivationTarget(editorSource);
+        <FlowEditor
+          value={editor.definition}
+          setValue={(update) =>
+            setEditor((current) =>
+              current
+                ? {
+                    ...current,
+                    definition:
+                      typeof update === "function"
+                        ? update(current.definition)
+                        : update,
                   }
-                : undefined
-            }
-            saving={saving}
-            storageKey={editor.storageKey}
-            initialSnapshot={editor.initialSnapshot}
-            initialStep={editor.step}
-          />
-        </Suspense>
+                : null,
+            )
+          }
+          presentation={editor.presentation}
+          setPresentation={(update) =>
+            setEditor((current) =>
+              current
+                ? {
+                    ...current,
+                    presentation:
+                      typeof update === "function"
+                        ? update(current.presentation)
+                        : update,
+                  }
+                : null,
+            )
+          }
+          executionOverlays={editorOverlays}
+          executionRows={editorExecutions}
+          executionId={effectiveEditorExecutionId}
+          setExecutionId={setEditorExecutionId}
+          executionLoading={editorOverlayLoading}
+          executionError={editorOverlayError}
+          actions={actions}
+          mediaAssets={mediaAssets}
+          uploadMediaAsset={uploadMediaAsset}
+          supportTeams={supportTeams}
+          supportOwners={supportOwners}
+          cancel={closeEditor}
+          save={() => void saveFlow()}
+          publish={
+            editorSource?.state === "DRAFT"
+              ? () => {
+                  setError(null);
+                  setActivationTarget(editorSource);
+                }
+              : undefined
+          }
+          saving={saving}
+          storageKey={editor.storageKey}
+          initialSnapshot={editor.initialSnapshot}
+          initialStep={editor.step}
+        />
       ) : null}
       {activationTarget ? (
-        <Suspense fallback={<SectionLoading />}>
-          <PublishDialog
-            activate={() => void activate()}
-            close={() => setActivationTarget(null)}
-            error={error}
-            row={activationTarget}
-            saving={saving}
-          />
-        </Suspense>
+        <PublishDialog
+          activate={() => void activate()}
+          close={() => setActivationTarget(null)}
+          error={error}
+          row={activationTarget}
+          saving={saving}
+        />
       ) : null}
       {commandTarget ? (
-        <Suspense fallback={<SectionLoading />}>
-          <CommandDialog
-            action={commandTarget.action}
-            close={() => setCommandTarget(null)}
-            confirm={() => void confirmCommand()}
-            error={error}
-            saving={saving}
-          />
-        </Suspense>
+        <CommandDialog
+          action={commandTarget.action}
+          close={() => setCommandTarget(null)}
+          confirm={() => void confirmCommand()}
+          error={error}
+          saving={saving}
+        />
       ) : null}
       {assignmentTarget ? (
-        <Suspense fallback={<SectionLoading />}>
-          <NumberStateDialog
-            close={() => setAssignmentTarget(null)}
-            confirmAssignmentState={() => void confirmAssignmentState()}
-            error={error}
-            row={assignmentTarget}
-            saving={saving}
-          />
-        </Suspense>
+        <NumberStateDialog
+          close={() => setAssignmentTarget(null)}
+          confirmAssignmentState={() => void confirmAssignmentState()}
+          error={error}
+          row={assignmentTarget}
+          saving={saving}
+        />
       ) : null}
     </div>
   );
