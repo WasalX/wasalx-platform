@@ -216,7 +216,7 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   // The support Review button is the one exception: a button is not a live
   // region, and it keeps its visible label while busy (WCAG 2.5.3, #1508).
   const busyReviewButton =
-    /<button type="button" dir="auto" className=\{styles\.supportOpen\} disabled=\{loadingSupport === request\.id\} aria-busy=\{loadingSupport === request\.id \|\| undefined\}/u;
+    /<button type="button" dir="auto" className=\{styles\.supportOpen\} \{\.\.\.busyButton\(loadingSupport === request\.id\)\}/u;
   assert.match(platformConsole, busyReviewButton);
   for (const [name, source] of [
     ["PlatformConsole.tsx", platformConsole.replace(busyReviewButton, "")],

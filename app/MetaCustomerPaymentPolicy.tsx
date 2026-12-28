@@ -128,9 +128,13 @@ function CustomerPaymentPolicySession({
     const kind = focusAfterPage.current;
     focusAfterPage.current = null;
     if (kind === "more" && !view?.tariffOffers?.nextAfter) {
-      focusResult(firstRatesRef.current ?? tariffSelectRef.current);
+      focusResult(
+        (firstRatesRef.current ?? tariffSelectRef.current) as HTMLElement | null,
+      );
     } else if (kind === "first" && !pageAfter) {
-      focusResult(moreRatesRef.current ?? tariffSelectRef.current);
+      focusResult(
+        (moreRatesRef.current ?? tariffSelectRef.current) as HTMLElement | null,
+      );
     }
   }, [reading, view?.tariffOffers?.nextAfter, pageAfter]);
   const load = useCallback(async () => {

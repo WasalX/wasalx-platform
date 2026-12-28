@@ -106,8 +106,8 @@ export function MetaTransitionOperator(props: Props) {
       <label className={styles.transitionSelect}>{t(`${prefix}plan`)}<select value={selected} disabled={busy || loading} onChange={e => setSelected(e.target.value)}><option value="">{t(`${prefix}choose`)}</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
       {!loading && !failed && !plans.length ? <p>{t(`${prefix}empty`)}</p> : null}
       <div className={styles.transitionActions}>
-        <button ref={refreshListRef} className={styles.secondaryButton} type="button" disabled={busy && !loading} {...busyButton(loading)} onClick={() => void read()}>{t(`${prefix}refreshList`)}</button>
-        {cursor ? <button ref={loadMoreRef} className={styles.secondaryButton} type="button" disabled={busy && !loading} {...busyButton(loading)} onClick={() => void readMore()}>{t(`${prefix}more`)}</button> : null}
+        <button className={styles.secondaryButton} ref={refreshListRef} type="button" disabled={busy && !loading} {...busyButton(loading)} onClick={() => void read()}>{t(`${prefix}refreshList`)}</button>
+        {cursor ? <button className={styles.secondaryButton} ref={loadMoreRef} type="button" disabled={busy && !loading} {...busyButton(loading)} onClick={() => void readMore()}>{t(`${prefix}more`)}</button> : null}
       </div>
     </section>
     {selected && plans.some(plan => plan.id === selected) ? <ReviewSession key={`${props.recoveryScope}:${props.tenantId}:${selected}`} {...props} planId={selected} base={`${base}/${selected}/review`} parentLoading={loading} beginWrite={beginWrite} endWrite={endWrite} authorityLost={loseAuthority} /> : null}
