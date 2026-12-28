@@ -521,7 +521,7 @@ function CustomerPaymentPolicySession({
                   className={styles.rateScroll}
                   aria-label={t("tenant.connection.paymentPolicy.rateTable")}
                 >
-                  <table>
+                  <table className={`stacked-table ${styles.rateTable}`}>
                     <caption>
                       {t("tenant.connection.paymentPolicy.rateTable")}
                     </caption>
@@ -550,26 +550,54 @@ function CustomerPaymentPolicySession({
                               `tenant.connection.paymentPolicy.value.${rate.category}`,
                             )}
                           </td>
-                          <td>
+                          <td
+                            data-label={t(
+                              "tenant.connection.paymentPolicy.rate.pricingType",
+                            )}
+                          >
                             {t(
                               `tenant.connection.paymentPolicy.value.${rate.pricingType}`,
                             )}
                           </td>
-                          <td>
+                          <td
+                            data-label={t(
+                              "tenant.connection.paymentPolicy.rate.billable",
+                            )}
+                          >
                             {t(
                               rate.billable
                                 ? "tenant.connection.paymentPolicy.yes"
                                 : "tenant.connection.paymentPolicy.no",
                             )}
                           </td>
-                          <td>
+                          <td
+                            data-label={t(
+                              "tenant.connection.paymentPolicy.rate.schedule",
+                            )}
+                          >
                             {t(
                               `tenant.connection.paymentPolicy.value.${rate.schedule}`,
                             )}
                           </td>
-                          <td>{rate.market}</td>
-                          <td>{rate.tier}</td>
-                          <td>
+                          <td
+                            data-label={t(
+                              "tenant.connection.paymentPolicy.rate.market",
+                            )}
+                          >
+                            {rate.market}
+                          </td>
+                          <td
+                            data-label={t(
+                              "tenant.connection.paymentPolicy.rate.tier",
+                            )}
+                          >
+                            {rate.tier}
+                          </td>
+                          <td
+                            data-label={t(
+                              "tenant.connection.paymentPolicy.rate.unitPrice",
+                            )}
+                          >
                             <bdi>
                               {rate.unitPrice} {tariff.currency}
                             </bdi>
