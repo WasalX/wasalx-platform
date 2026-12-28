@@ -8,7 +8,7 @@ import {
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
-import { waitForTenantView } from "./tenant-view-ready";
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 import { conversationPage, emptyConversationExtras } from "./conversation-page";
 
 const deliveryId = "16000000-0000-4000-8000-000000000003";
@@ -252,16 +252,16 @@ export function registerSliceFourRegressionJourneys(
       page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
     const viewportWidth = page.viewportSize()!.width;
     await open(page, "groups");
-    const checkbox = page
-      .locator("#main-content .select-column input[type=checkbox]")
+    const checkbox = tenantWorkspace(page)
+      .locator(".select-column input[type=checkbox]")
       .first();
     const box = (await readyBoundingBox(checkbox))!;
     const minimum = (await coarse()) ? 44 : 24;
     expect(box.width).toBeGreaterThanOrEqual(minimum);
     expect(box.height).toBeGreaterThanOrEqual(minimum);
 
-    const filter = page
-      .locator("#main-content .toolbar .filter-select")
+    const filter = tenantWorkspace(page)
+      .locator(".toolbar .filter-select")
       .first();
     await expect(filter.locator("select")).toBeVisible();
     const sides = await readStableLayout(page, () =>

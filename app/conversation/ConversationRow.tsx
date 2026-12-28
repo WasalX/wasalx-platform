@@ -11,6 +11,7 @@ import {
 import type { Locale } from "../../lib/i18n/locales";
 import { Avatar, Tag, hueFor } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
+import { placeProps } from "./virtual-window";
 import styles from "./ConversationList.module.css";
 
 const ALL_TAGS = 3;
@@ -37,16 +38,21 @@ export function rowTime(at: string, now: number, locale: Locale) {
 
 /** `wait` and `time` are text, so a row draws again only when they read differently. */
 export const ConversationRow = memo(function ConversationRow({
+  count = 0,
   item,
   long,
   onOpen,
+  place,
   selected,
   time,
   wait,
 }: {
+  /** With `place`: where the row stands in a list that is only partly in the page. */
+  count?: number;
   item: Conversation;
   long: boolean;
   onOpen: (item: Conversation) => void;
+  place?: number;
   selected: boolean;
   time: string;
   wait: string | null;
@@ -115,7 +121,7 @@ export const ConversationRow = memo(function ConversationRow({
         ? t("inboxList.fromBot", { text: item.preview })
         : item.preview || item.title;
   return (
-    <li>
+    <li {...placeProps(place !== undefined, place ?? 0, count)}>
       <button
         aria-current={selected ? "true" : undefined}
         className={styles.row}
