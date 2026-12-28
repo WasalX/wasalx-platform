@@ -290,7 +290,7 @@ for (const locale of ['en', 'ar']) {
             const [subject, ...details] = identityCaptureSubjects[state].map(selector => page.locator(selector));
             const target = identityCapturePath(state, viewport, theme, locale);
             await mkdir(dirname(target), { recursive: true });
-            await captureViewport(page, subject, details, { path: target });
+            await captureViewport(page, subject, [], { fullyVisible: details, path: target });
           } else {
             await page.screenshot({ path, fullPage: true });
           }
