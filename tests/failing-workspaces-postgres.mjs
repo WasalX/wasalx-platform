@@ -25,7 +25,7 @@ export async function verifyFailingWorkspaces({ adminUrl, appUrl }) {
   else process.env.DATABASE_URL = previousUrl;
   try {
     const memberships = await verifyMemberships(admin, databases[0]);
-    const alerts = await verifyAlerts(admin, databases);
+    const alerts = await verifyAlerts(admin, adminUrl, databases);
     return { memberships, alerts };
   } finally {
     await Promise.allSettled(
@@ -67,7 +67,7 @@ async function verifyMemberships(admin, database) {
       response.end(
         JSON.stringify({
           state: "READY",
-          native_user_id: "41",
+          native_user_id: String(40 + applied.length),
           revision: change.revision,
         }),
       );
@@ -75,12 +75,14 @@ async function verifyMemberships(admin, database) {
   });
   await new Promise((resolve) => helpDesk.listen(0, "127.0.0.1", resolve));
   const address = `http://127.0.0.1:${helpDesk.address().port}`;
-  const broken = new Set();
+  // Every other workspace has a help desk that always fails.
+  const reachable = new Set();
   const attempted = [];
   const service = new NativeMembershipService(database, {
     resolveCredentials: async (_reference, { tenantId }) => {
       attempted.push(tenantId);
-      if (broken.has(tenantId)) throw new Error("synthetic help desk failure");
+      if (!reachable.has(tenantId))
+        throw new Error("synthetic help desk failure");
       return { jwtSecret: "synthetic", apiToken: "synthetic" };
     },
   });
@@ -106,7 +108,7 @@ async function verifyMemberships(admin, database) {
     );
     const failing = await createWorkspaces(admin, MEMBERSHIP_PAGE);
     const [healthy] = await createWorkspaces(admin, 1);
-    for (const id of failing) broken.add(id);
+    reachable.add(healthy);
     await admin.query(
       `INSERT INTO zammad_instances(id,tenant_id,base_url,version,state,database_reference,search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)
        SELECT gen_random_uuid(),id,$2,'6.5.0','WORKING','fixture://queue','queue-'||id,'queue-'||id,
@@ -120,7 +122,7 @@ async function verifyMemberships(admin, database) {
 
     await service.drain();
     // The change is marked before the help desk is asked, so a failure leaves the queue.
-    assert.deepEqual(new Set(attempted), broken);
+    assert.ok(failing.every((id) => attempted.includes(id)));
     assert.deepEqual(await states(failing), ["UNAVAILABLE"]);
     assert.deepEqual(await pending(), [healthy]);
     await service.drain();
@@ -146,7 +148,7 @@ async function verifyMemberships(admin, database) {
       "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$1",
       [left],
     );
-    broken.delete(left);
+    reachable.add(left);
     applied.length = 0;
     assert.deepEqual(await pending(), [left]);
     await service.drain();
@@ -163,7 +165,7 @@ async function verifyMemberships(admin, database) {
   }
 }
 
-async function verifyAlerts(admin, databases) {
+async function verifyAlerts(admin, adminUrl, databases) {
   const [database] = databases;
   const [first, second] = databases.map(
     (instance) => new NotificationDispatchService(instance),
@@ -306,27 +308,32 @@ async function verifyAlerts(admin, databases) {
 
     // Two instances that fail on the same workspace together count as one failure.
     await advance(300);
-    await admin.query("BEGIN");
-    await admin.query(
+    const locker = new Client({ connectionString: adminUrl });
+    await locker.connect();
+    await locker.query("BEGIN");
+    await locker.query(
       "SELECT 1 FROM notification_dispatch_retries WHERE tenant_id=$1 FOR UPDATE",
       [failed],
     );
     // TypeScript private is an ordinary emitted method: this runs its real SQL.
     const both = [first.backOff(failed), second.backOff(failed)];
-    await pollFor(
-      async () =>
-        (
-          await admin.query(
-            `SELECT count(*)::int AS count FROM pg_stat_activity
+    try {
+      await pollFor(
+        async () =>
+          (
+            await admin.query(
+              `SELECT count(*)::int AS count FROM pg_stat_activity
               WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%notification_dispatch_retries%'`,
-          )
-        ).rows[0].count === 2,
-      "Both instances must wait for the same row",
-      10_000,
-      10,
-    );
-    await admin.query("COMMIT");
-    await Promise.all(both);
+            )
+          ).rows[0].count === 2,
+        "Both instances must wait for the same row",
+        10_000,
+        10,
+      );
+    } finally {
+      await locker.end();
+      await Promise.all(both);
+    }
     assert.equal(await attempts(failed), 2);
     // Two instances on a recovered workspace deliver its alert once and leave no back-off.
     await repair([failed]);
@@ -405,7 +412,6 @@ async function verifyAlerts(admin, databases) {
     assert.deepEqual(await pending(), []);
     return { failing: failing.length, crowd: crowd.length, healthy: "served" };
   } finally {
-    await admin.query("ROLLBACK");
     await admin.query(`DROP TRIGGER IF EXISTS synthetic_alert_failure ON notifications;
       DROP FUNCTION IF EXISTS public.synthetic_alert_failure();
       DROP TABLE IF EXISTS synthetic_alert_failures;`);
