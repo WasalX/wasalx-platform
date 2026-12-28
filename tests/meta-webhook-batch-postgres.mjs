@@ -97,6 +97,8 @@ async function verifyTransactions({ statements, controller, admin, tenants }) {
     ...ids.slice(0, 100).map(message),
     ...ids.slice(100).map(status),
   ]);
+  // "Last heard from" is written again after five seconds; hold it so a slow machine cannot add a statement.
+  await heardFrom(admin, line, "now()+interval '1 hour'");
   statements.length = 0;
   assert.deepEqual(await send(controller, body), {
     accepted: true,
@@ -109,8 +111,8 @@ async function verifyTransactions({ statements, controller, admin, tenants }) {
     3,
     "120 events for one connection take three transactions",
   );
-  // One route lookup, then five statements per transaction and one "last heard from" update.
-  assert.equal(statements.length, 17, statements.join("\n"));
+  // One route lookup, then five statements per transaction.
+  assert.equal(statements.length, 16, statements.join("\n"));
 
   const rows = await stored(admin, line);
   assert.equal(rows.length, ids.length);
@@ -150,7 +152,16 @@ async function verifyTransactions({ statements, controller, admin, tenants }) {
   assert.equal(
     statements.length,
     6,
-    "One event keeps its route lookup and five statements",
+    `One event keeps its route lookup and five statements: ${statements.join("; ")}`,
+  );
+
+  await heardFrom(admin, line, "NULL");
+  statements.length = 0;
+  await send(controller, webhook(line, names("heard", 2).map(message)));
+  assert.equal(
+    statements.filter((sql) => sql.startsWith("UPDATE connections")).length,
+    1,
+    "A group records once when the connection was last heard from",
   );
 }
 
@@ -669,6 +680,15 @@ function setState(admin, line, state) {
       state,
       line.connectionId,
     ]),
+  );
+}
+
+function heardFrom(admin, line, at) {
+  return withFixtureTenant(admin, line.tenantId, () =>
+    admin.query(
+      `UPDATE connections SET last_provider_event_at=${at} WHERE id=$1`,
+      [line.connectionId],
+    ),
   );
 }
 
