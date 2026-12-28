@@ -348,8 +348,6 @@ const boundaries = {
   ],
   "app/ClientRouting.tsx": [
     "./customers/CustomerEditor",
-    "./customers/CustomerTest",
-    "./customers/SourceList",
     "./NativeRoutingSync",
   ],
   "app/Rules.tsx": ["./RuleEditor", "./RuleVersions", "./RuleOrder"],
@@ -391,6 +389,20 @@ test("the heavy admin parts stay behind lazy boundaries", () => {
   for (const file of using(/^@xyflow\/react/u))
     assert.match(file, /^app\/WorkflowCanvas\.tsx$/u);
   assert.deepEqual(using(/\/WorkflowCanvas(?:\.tsx)?$/u), []);
+  // Initial-view sections in ClientRouting render immediately with the routing detail
+  // and must stay static so they do not waterfall or flash Suspense fallbacks on load.
+  const routing = app.files.get("app/ClientRouting.tsx");
+  const routingLazy = new Set(routing.loads.map(({ from }) => from));
+  for (const eager of ["./customers/SourceList", "./customers/CustomerTest"]) {
+    assert.ok(
+      routing.staticImports.has(eager),
+      `app/ClientRouting.tsx imports initial-view ${eager} statically`,
+    );
+    assert.ok(
+      !routingLazy.has(eager),
+      `app/ClientRouting.tsx must not defer initial-view ${eager} behind lazy()`,
+    );
+  }
 });
 
 test("screens loaded through another module are real components", async () => {
