@@ -84,7 +84,10 @@ function fixture({ stage = 'REGISTER', outcome = null, mode = 'SIMULATED', fault
   };
   const job = { id: id(20), tenantId: id(1), connectionId: id(2), fencingToken: 1,
     payload: { metaLegacyMigration: { id: id(3), stage } } };
-  const secrets = { resolve: async reference => ({ accessToken: reference.endsWith('/source') ? sourceToken : targetToken, registrationPin: '246810' }) };
+  const secrets = { resolve: async (reference, _owner, options) => {
+    assert.deepEqual(options, { bypassCache: true });
+    return { accessToken: reference.endsWith('/source') ? sourceToken : targetToken, registrationPin: '246810' };
+  } };
   const dependencies = { readTransport: async () => ({ transportBindingSha256: '1'.repeat(64) }),
     readRuntime: async () => ({ receiptId: id(8), descriptor: {}, descriptorSha256: 'f'.repeat(64) }) };
   return { context, state, store, execution, async run() { const previous = globalThis.fetch; globalThis.fetch = fetcher;
