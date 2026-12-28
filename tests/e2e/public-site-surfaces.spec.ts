@@ -6,6 +6,8 @@ import { arabicMarketingMessages } from "../../lib/i18n/messages/ar/marketing.ts
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { arabic, locale, openChooser } from "./public-site.fixture";
 
+test.describe.configure({ mode: "parallel" });
+
 test("example links group threads and tickets, keeps chatter separate, and filters real sample data", async ({
   page,
 }) => {

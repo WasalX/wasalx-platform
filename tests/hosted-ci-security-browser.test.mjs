@@ -468,6 +468,10 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   );
   const { locale, suite } = application.strategy.matrix;
   assert.deepEqual(locale, ["en", "ar"]);
+  assert.deepEqual(application.strategy.matrix.include, [
+    { locale: "en", owner_shard_weights: "42:44:14" },
+    { locale: "ar", owner_shard_weights: "42:42:16" },
+  ]);
   const [{ shard_weights: ownerWeights, timeout_minutes: ownerTimeout }] =
     suite;
   assert.match(ownerWeights, /^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$/u);
@@ -503,7 +507,8 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     WASALX_E2E_SKIP_BUILD: "1",
     WASALX_E2E_LOCALES: "${{ matrix.locale }}",
     WASALX_E2E_ROLES: "${{ matrix.suite.roles }}",
-    PWTEST_SHARD_WEIGHTS: "${{ matrix.suite.shard_weights }}",
+    PWTEST_SHARD_WEIGHTS:
+      "${{ matrix.suite.roles == 'tenant_owner' && matrix.owner_shard_weights || matrix.suite.shard_weights }}",
     CI_BROWSER_SHARD: "${{ matrix.suite.shard }}",
   });
   assert.match(run.run, /export WASALX_E2E_SHARD="\$CI_BROWSER_SHARD\/3"/u);

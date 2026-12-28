@@ -260,6 +260,11 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const ownerSuites = applicationMatrix.suite.filter(
     (suite) => suite.roles === "tenant_owner",
   );
+  const ownerShardWeightsByLocale = new Map(
+    (applicationMatrix.include ?? [])
+      .filter((entry) => entry.locale && entry.owner_shard_weights)
+      .map((entry) => [entry.locale, entry.owner_shard_weights]),
+  );
   // The unsharded agent and auditor job also owns the role-independent public pages.
   const agentSuite = applicationMatrix.suite.find(
     (suite) => suite.roles === "agent,auditor",
@@ -277,12 +282,19 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     };
     const baseline = discoveryRequests.length;
     discoveryRequests.push({ command: { argv, env } });
+    const ownerShardWeights =
+      ownerShardWeightsByLocale.get(locale) ?? ownerSuites[0].shard_weights;
+    assert.match(
+      ownerShardWeights,
+      /^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$/u,
+      `Missing owner shard weights for ${locale}`,
+    );
     const shards = ownerSuites.map((suite) => {
       const index = discoveryRequests.length;
       discoveryRequests.push({
         command: {
           argv,
-          env: { ...env, PWTEST_SHARD_WEIGHTS: suite.shard_weights },
+          env: { ...env, PWTEST_SHARD_WEIGHTS: ownerShardWeights },
         },
         shard: suite.shard,
       });
