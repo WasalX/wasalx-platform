@@ -38,13 +38,14 @@ export async function verifyPrivacyTargetLookup({ adminUrl }) {
   try {
     await admin.query("BEGIN");
     const fixture = await seed(admin);
-    const nullIdEquivalent = await asRole(
-      admin,
-      fixture.tenant,
-      WORKER,
-      () => nullTargetIdEquivalent(admin, fixture),
+    const nullIdEquivalent = await asRole(admin, fixture.tenant, WORKER, () =>
+      nullTargetIdEquivalent(admin, fixture),
     );
-    assert.equal(nullIdEquivalent, true, "NULL target ids keep the same answer");
+    assert.equal(
+      nullIdEquivalent,
+      true,
+      "NULL target ids keep the same answer",
+    );
     const answers = await readAnswers(admin, fixture);
     assertAnswers(answers);
     const rows = await readRows(admin, fixture);
