@@ -178,6 +178,11 @@ test("every rule editor control has an accessible name from a translated label o
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(file);
       if (["input", "select", "textarea"].includes(tag)) controls.push(node);
+      // EditorField renders its label for the control inside it.
+      if (tag === "EditorField") {
+        const control = node.parent.children.find(child => ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child));
+        labels.set(attribute(ts.isJsxElement(control) ? control.openingElement : control, "id"), attribute(node, "label"));
+      }
       if (tag === "label" && attribute(node, "htmlFor")) labels.set(attribute(node, "htmlFor"), node.parent.getText(file));
     }
     ts.forEachChild(node, visit);

@@ -9,6 +9,7 @@ import {
 } from "./arabic-spec.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerRuleFormJourneys } from "./rule-forms.fixture";
 import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
 import { registerGroupCaptures } from "./group-captures.fixture";
 import { registerGroupBulkJourneys } from "./group-bulk.fixture";
@@ -28,6 +29,7 @@ import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { captureViewport } from "./viewport-capture";
 
 installArabicHooks();
+registerRuleFormJourneys("ar", role, open, expectBackendError);
 
 if (role === "tenant_owner") {
   test("Arabic rule modal labels every visible field in RTL", async ({
