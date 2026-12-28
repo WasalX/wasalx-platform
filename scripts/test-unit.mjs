@@ -438,6 +438,7 @@ export const unitFiles = [
   "tests/fixture-data-reset.test.mjs",
   "tests/group-designation-cleanup.test.mjs",
   "tests/group-designation-evidence.test.mjs",
+  "tests/group-workspace-query.test.mjs",
   "tests/group-workspace-receipts.test.mjs",
   "tests/hosted-ci.test.mjs",
   "tests/hosted-ci-cache.test.mjs",

@@ -11,9 +11,26 @@ test("group message delivery pages filter invisible rows before applying the pag
   const source = await readFile(sourceUrl, "utf8");
   const routedStart = source.indexOf("routed_deliveries AS (");
   const routedEnd = source.indexOf("    ), items AS (", routedStart);
-  assert(routedStart >= 0 && routedEnd > routedStart, "routed delivery query is present");
+  assert(
+    routedStart >= 0 && routedEnd > routedStart,
+    "routed delivery query is present",
+  );
   const routed = source.slice(routedStart, routedEnd);
-  assert.equal((routed.match(/content_type<>'\$\{GROUP_REACTION_CONTENT_TYPE\}'/g) ?? []).length, 2);
-  assert.equal((routed.match(/btrim\(delivery\.message_body\)/g) ?? []).length, 2);
-  assert.equal((routed.match(/deliveryNotEchoedSql\("route_group\.enabled_at","route_group"\)/g) ?? []).length, 2);
+  assert.equal(
+    (routed.match(/content_type<>'\$\{GROUP_REACTION_CONTENT_TYPE\}'/g) ?? [])
+      .length,
+    2,
+  );
+  assert.equal(
+    (routed.match(/btrim\(delivery\.message_body\)/g) ?? []).length,
+    2,
+  );
+  assert.equal(
+    (
+      routed.match(
+        /deliveryNotEchoedSql\("route_group\.enabled_at","route_group"\)/g,
+      ) ?? []
+    ).length,
+    2,
+  );
 });
