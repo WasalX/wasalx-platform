@@ -334,7 +334,7 @@ test("storage retries refused reads within a bound, never writes or TLS/HTTP fai
   assert.equal((await advanceTimersUntilSettled(recovering.protectionEvidence(), mock.timers, 1_000)).versioningState, "Enabled");
   assert.deepEqual([...attempts.values()], [2, 2]);
   let refusedReads = 0;
-  const unavailable = new S3BackupStore(config, 5000, async () => { refusedReads += 1; throw refusal(); });
+  const unavailable = new S3BackupStore(config, 30_000, async () => { refusedReads += 1; throw refusal(); });
   await assert.rejects(advanceTimersUntilSettled(unavailable.protectionEvidence(), mock.timers, 1_000), { code: "STORAGE_UNAVAILABLE" });
   assert.ok(refusedReads >= 7 && refusedReads <= 8); // Two concurrent reads, at most four attempts each.
   for (const failure of [refusal, () => new TypeError("TLS", { cause: { code: "CERT_HAS_EXPIRED" } })]) {
@@ -560,6 +560,286 @@ test("control-plane backup reuses verified storage with the reserved workload pr
 test("failure output contains only a bounded safe code", () => {
   const error = Object.assign(new Error(`database ${credential}`), { code: "STORAGE_UNAVAILABLE", password: credential });
   assert.deepEqual(safeError(error), { status: "FAILED", code: "STORAGE_UNAVAILABLE" });
+});
+
+test("S3 store bounds XML protection and manifest requests with requestTimeoutMs and transfers with backupTimeoutMs without 4x overflow", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "wasalx-s3-timeouts-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const dumpPath = path.join(directory, "fixture.dump");
+  const dumpBytes = Buffer.from("custom-format-dump-payload");
+  await writeFile(dumpPath, dumpBytes);
+  const dumpSha = createHash("sha256").update(dumpBytes).digest("hex");
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+
+  const storageConfig = {
+    endpoint: new URL("https://s3.example/"), region: "sa-riyadh-1", bucket: "wasalx-backups",
+    accessKeyId: credential, secretAccessKey: credential, kmsKeyReference: "arn:aws:kms:test:key/1",
+    lifecycleRuleId: "backup-retention", provider: "aws-s3", prefix: "control-plane",
+  };
+
+  async function assertAbortsAtExactDeadline(startOperation, expectedDeadlineMs, intermediateCheckMs = []) {
+    const signals = [];
+    let settled = false;
+    let firstRequestStarted;
+    const entered = new Promise((resolve) => { firstRequestStarted = resolve; });
+    const operation = startOperation({
+      onRequest(signal) {
+        signals.push(signal);
+        firstRequestStarted();
+      },
+    }).finally(() => { settled = true; });
+    operation.catch(() => {});
+
+    await entered;
+    await new Promise((resolve) => setImmediate(resolve));
+
+    let elapsed = 0;
+    for (const checkpoint of intermediateCheckMs) {
+      mock.timers.tick(checkpoint - elapsed);
+      elapsed = checkpoint;
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(settled, false, `expected operation to stay pending at ${elapsed}ms`);
+      assert.equal(signals.some((signal) => signal.aborted), false, `expected no abort at ${elapsed}ms`);
+    }
+
+    mock.timers.tick(expectedDeadlineMs - 1 - elapsed);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false, `expected operation to stay pending at ${expectedDeadlineMs - 1}ms`);
+    assert.equal(signals.some((signal) => signal.aborted), false, `expected no abort at ${expectedDeadlineMs - 1}ms`);
+
+    mock.timers.tick(1);
+    await assert.rejects(operation, { code: "STORAGE_UNAVAILABLE" });
+    assert.equal(signals.some((signal) => signal.aborted), true);
+  }
+
+  const requestTimeoutMs = 30_000;
+  const backupTimeoutMs = 3_000_000;
+
+  // 1. S3 XML protection checks use requestTimeoutMs (30s), not backupTimeoutMs * 4 (3.33h).
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    const store = new S3BackupStore(storageConfig, { requestTimeoutMs, backupTimeoutMs }, async (_url, init) => {
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    return store.protectionEvidence();
+  }, requestTimeoutMs);
+
+  // 2. Manifest PUT uses requestTimeoutMs (30s).
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    const store = new S3BackupStore(storageConfig, { requestTimeoutMs, backupTimeoutMs }, async (_url, init) => {
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    const manifestBytes = Buffer.from('{"ok":true}\n');
+    return store.putBytesAndVerify("control-plane/backups/manifest.json", manifestBytes, createHash("sha256").update(manifestBytes).digest("hex"));
+  }, requestTimeoutMs);
+
+  // 3. Manifest GET readback uses requestTimeoutMs (30s).
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    const store = new S3BackupStore(storageConfig, { requestTimeoutMs, backupTimeoutMs }, async (_url, init) => {
+      if (init.method === "PUT") {
+        return new Response(null, { status: 200, headers: { "x-amz-version-id": "manifest-v1", "x-amz-request-id": "request-0001" } });
+      }
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    const manifestBytes = Buffer.from('{"ok":true}\n');
+    return store.putBytesAndVerify("control-plane/backups/manifest.json", manifestBytes, createHash("sha256").update(manifestBytes).digest("hex"));
+  }, requestTimeoutMs);
+
+  // 4. Dump file upload uses backupTimeoutMs (50m) without x4 overflow (not 30s, not 3.33h).
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    const store = new S3BackupStore(storageConfig, { requestTimeoutMs, backupTimeoutMs }, async (_url, init) => {
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    return store.putFileAndVerify("control-plane/backups/artifact.dump", dumpPath, dumpSha, dumpBytes.length);
+  }, backupTimeoutMs, [requestTimeoutMs]);
+
+  // 5. Dump streaming readback uses backupTimeoutMs (50m) without x4 overflow.
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    const store = new S3BackupStore(storageConfig, { requestTimeoutMs, backupTimeoutMs }, async (_url, init) => {
+      if (init.method === "PUT") {
+        let drained = 0;
+        if (init.body && Symbol.asyncIterator in Object(init.body)) {
+          for await (const chunk of init.body) drained += Buffer.byteLength(chunk);
+        }
+        assert.equal(drained, dumpBytes.length);
+        return new Response(null, { status: 200, headers: { "x-amz-version-id": "artifact-v1", "x-amz-request-id": "request-0002" } });
+      }
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    return store.putFileAndVerify("control-plane/backups/artifact.dump", dumpPath, dumpSha, dumpBytes.length);
+  }, backupTimeoutMs, [requestTimeoutMs]);
+
+  // 6. Constructor defaults and backwards compatibility: omitted requestTimeoutMs defaults to 30s; legacy numeric timeout caps metadata at 30s without x4.
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    const store = new S3BackupStore(storageConfig, { backupTimeoutMs }, async (_url, init) => {
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    return store.protectionEvidence();
+  }, 30_000);
+
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    const store = new S3BackupStore(storageConfig, { transferTimeoutMs: 120_000 }, async (_url, init) => {
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    return store.putFileAndVerify("control-plane/backups/artifact.dump", dumpPath, dumpSha, dumpBytes.length);
+  }, 120_000, [30_000]);
+
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    const store = new S3BackupStore(storageConfig, backupTimeoutMs, async (_url, init) => {
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    return store.protectionEvidence();
+  }, 30_000);
+
+  // 7. End-to-end backup runtime wires config.requestTimeoutMs (not config.backupTimeoutMs) to default S3BackupStore.
+  await assertAbortsAtExactDeadline(({ onRequest }) => {
+    t.mock.method(globalThis, "fetch", async (_url, init) => {
+      onRequest(init.signal);
+      return stalledResponse(init.signal);
+    });
+    return createVerifiedBackup({
+      action: "control-backup",
+      requestTimeoutMs: 12_000,
+      backupTimeoutMs,
+      outputDirectory: directory,
+      database: { url: new URL(`postgresql://backup:${credential}@postgres.internal:5432/wasalx?sslmode=require`), name: "wasalx" },
+      region: "sa-riyadh-1",
+      storage: storageConfig,
+    }, {
+      run: async (_command, args) => {
+        assert.equal(args[0], "--version");
+        return { stdout: "pg_dump (PostgreSQL) 18.6\n" };
+      },
+    });
+  }, 12_000);
+});
+
+test("backup overlaps pre-dump protection check with pg_dump --version and preserves post-upload protection verification", { timeout: 2_000 }, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "wasalx-predump-overlap-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const events = [];
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  let protectionCalls = 0;
+
+  let notifyPreProtectionEntered;
+  let notifyPgDumpVersionEntered;
+  let releasePreProtection;
+  let releasePgDumpVersion;
+  const preProtectionEntered = new Promise((resolve) => { notifyPreProtectionEntered = resolve; });
+  const pgDumpVersionEntered = new Promise((resolve) => { notifyPgDumpVersionEntered = resolve; });
+  const preProtectionGate = new Promise((resolve) => { releasePreProtection = resolve; });
+  const pgDumpVersionGate = new Promise((resolve) => { releasePgDumpVersion = resolve; });
+
+  const config = {
+    action: "control-backup",
+    requestTimeoutMs: 30_000,
+    backupTimeoutMs: 3_000_000,
+    outputDirectory: directory,
+    database: { url: new URL(`postgresql://backup:${credential}@postgres.internal:5432/wasalx?sslmode=require`), name: "wasalx" },
+    region: "sa-riyadh-1",
+    storage: {
+      endpoint: new URL("https://s3.internal/"), region: "sa-riyadh-1", bucket: "wasalx-control-backups",
+      accessKeyId: credential, secretAccessKey: credential, kmsKeyReference: "arn:aws:kms:test:key/control",
+      lifecycleRuleId: "control-backup-retention", provider: "aws-s3", prefix: "control-plane",
+    },
+  };
+
+  const store = {
+    protectionEvidence: async () => {
+      protectionCalls += 1;
+      if (protectionCalls === 1) {
+        events.push("protection:pre:start");
+        inFlight += 1;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        notifyPreProtectionEntered();
+        await preProtectionGate;
+        inFlight -= 1;
+        events.push("protection:pre:end");
+        return {
+          versioningState: "Enabled", lifecycleRuleId: "control-backup-retention",
+          encryption: { mode: "SSE_KMS", algorithm: "aws:kms", keyReference: "arn:aws:kms:test:key/control" },
+          requestId: "request-live-pre-dump",
+        };
+      }
+      events.push("protection:post:start");
+      events.push("protection:post:end");
+      return {
+        versioningState: "Enabled", lifecycleRuleId: "control-backup-retention",
+        encryption: { mode: "SSE_KMS", algorithm: "aws:kms", keyReference: "arn:aws:kms:test:key/control" },
+        requestId: "request-live-post-upload",
+      };
+    },
+    putFileAndVerify: async (_objectKey, filePath, sha256, sizeBytes) => {
+      events.push("upload:artifact");
+      const bytes = await readFile(filePath);
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256);
+      assert.equal(bytes.length, sizeBytes);
+      return { objectVersionId: "artifact-version-1", requestId: "request-live-upload-1" };
+    },
+    putBytesAndVerify: async (_objectKey, bytes, sha256) => {
+      events.push("upload:manifest");
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256);
+      return { objectVersionId: "manifest-version-1", requestId: "request-live-manifest-1" };
+    },
+  };
+
+  const run = async (_command, args) => {
+    if (args[0] === "--version") {
+      events.push("pg_dump_version:start");
+      inFlight += 1;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      notifyPgDumpVersionEntered();
+      await pgDumpVersionGate;
+      inFlight -= 1;
+      events.push("pg_dump_version:end");
+      return { stdout: "pg_dump (PostgreSQL) 18.6\n" };
+    }
+    assert.equal(inFlight, 0);
+    events.push("pg_dump:run");
+    const output = args.find((value) => value.startsWith("--file=")).slice("--file=".length);
+    await writeFile(output, "control-plane-custom-format-dump", { flag: "wx" });
+    return { stdout: "" };
+  };
+
+  const backupPromise = createVerifiedBackup(config, {
+    store,
+    run,
+    now: () => new Date("2026-08-13T18:00:00.000Z"),
+    uuid: () => "40000000-0000-4000-8000-000000000003",
+  });
+
+  // Both pre-dump operations must enter concurrently before either finishes.
+  await Promise.all([preProtectionEntered, pgDumpVersionEntered]);
+  assert.equal(inFlight, 2);
+  assert.ok(maxConcurrent >= 2);
+
+  releasePgDumpVersion();
+  releasePreProtection();
+
+  const result = await backupPromise;
+  assert.equal(result.readback_verified, true);
+  assert.equal(protectionCalls, 2);
+  assert.ok(events.indexOf("protection:pre:start") < events.indexOf("pg_dump_version:end"));
+  assert.ok(events.indexOf("pg_dump_version:start") < events.indexOf("protection:pre:end"));
+  assert.ok(events.indexOf("protection:pre:end") < events.indexOf("pg_dump:run"));
+  assert.ok(events.indexOf("pg_dump_version:end") < events.indexOf("pg_dump:run"));
+  assert.ok(events.indexOf("upload:artifact") < events.indexOf("protection:post:start"));
+  assert.ok(events.indexOf("protection:post:end") < events.indexOf("upload:manifest"));
+
+  const manifest = JSON.parse(await readFile(result.manifest.local_path, "utf8"));
+  assert.equal(manifest.storage.observationSource.requestId, "request-live-post-upload");
+  assert.equal(validateBackupManifest(manifest, new Date("2026-08-13T18:00:01.000Z")).manifestSha256, manifest.manifestSha256);
 });
 
 function xml(body) {

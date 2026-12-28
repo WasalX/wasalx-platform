@@ -18,7 +18,7 @@ import {
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
 import { conversationPage, emptyConversationExtras } from "./conversation-page";
-import { gotoWithClientChunksHeld } from "./tenant-view-ready";
+import { gotoWithClientChunksHeld, tenantWorkspace } from "./tenant-view-ready";
 
 const inbox = "/api/inbox";
 const openedAt = "2026-11-25T09:00:00.000Z";
@@ -747,13 +747,17 @@ export function registerSliceOneInboxJourneys(
         await open(page, "inbox");
         await expect(ticket(page)).toBeVisible();
         await expect(ticket(page, older.title)).toHaveCount(0);
-        const more = page.getByRole("button", {
-          name: t("inboxList.more"),
-          exact: true,
-        });
+        const more = tenantWorkspace(page)
+          .getByRole("complementary", {
+            name: t("inboxList.list"),
+            exact: true,
+          })
+          .getByRole("button", { name: t("inboxList.more"), exact: true });
         await more.click();
         await expect(ticket(page, older.title)).toBeVisible();
-        await expect(more).toHaveCount(0);
+        await expect(
+          page.getByRole("button", { name: t("inboxList.more"), exact: true }),
+        ).toHaveCount(0);
         expect(fixture.pages).toEqual(["synthetic-next"]);
 
         await page.locator('[aria-controls~="inbox-filters"]').click();

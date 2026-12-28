@@ -50,7 +50,7 @@ jobs:
     environment: stg
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions: {actions: read, contents: write, packages: write, security-events: read}
+    permissions: {actions: read, attestations: read, contents: write, packages: write, security-events: read}
     steps:
       - name: Require a release candidate tag
         run: '[[ "$GITHUB_REF_NAME" == v*-rc.* ]]'
@@ -121,7 +121,7 @@ jobs:
     environment: prod
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions: {actions: read, contents: write, packages: write}
+    permissions: {actions: read, attestations: read, contents: write, packages: write}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,7 +147,7 @@ jobs:
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: &manifest-permissions {actions: read, contents: read}
+    permissions: &manifest-permissions {actions: read, attestations: read, contents: read}
     steps: &manifest-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,12 +183,14 @@ jobs:
             *) echo '::error::Unknown deployment environment'; exit 1 ;;
           esac
 
+          # Record only digests whose provenance verifies for this commit.
+          attest_release_manifest "$directory/images-manifest.json" "$commit" > "$directory/verified.json"
           digests=$(jq -er --arg commit "$commit" '
             select(.commit == $commit) | .images | to_entries[] |
             if (.key | test("\\A[a-z]+(?:-[a-z]+)*\\z")) and (.value.digest | test("\\Asha256:[0-9a-f]{64}\\z"))
             then "- `\(.key)` `\(.value.digest)`"
             else error("Invalid image digest row") end
-          ' "$directory/images-manifest.json")
+          ' "$directory/verified.json")
           printf "### Image digests for \`%s\` (%s)\n\nSource commit \`%s\`\n\n%s\n" \
             "$DEPLOY_REF" "$DEPLOY_ENVIRONMENT" "$commit" "$digests" >> "$GITHUB_STEP_SUMMARY"
 

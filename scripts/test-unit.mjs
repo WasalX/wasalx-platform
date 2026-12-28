@@ -51,6 +51,7 @@ export function unitConcurrency(env = process.env) {
 // Keep test inventory out of package.json so new tests preserve Docker dependency caches.
 export const unitFiles = [
   "tests/frontend-perf-core.test.mjs",
+  "tests/mobile-rtl-perf-governance.test.mjs",
   "tests/billing-api.test.mjs",
   "tests/developer-access.test.mjs",
   "tests/developer-portal.test.mjs",
@@ -77,6 +78,7 @@ export const unitFiles = [
   "tests/handoff-articles.test.mjs",
   "tests/meta-cost-dev-driver.test.mjs",
   "tests/meta-deletion-journey.test.mjs",
+  "tests/bundle-budget.test.mjs",
   "tests/public-pages.test.ts",
   "tests/meta-open-window.test.mjs",
   "tests/meta-terminal.test.mjs",
@@ -179,6 +181,7 @@ export const unitFiles = [
   "tests/workspace-read-fixture.test.mjs",
   "tests/native-routing-contract.test.ts",
   "tests/native-routing-sync.test.mjs",
+  "tests/control-api-tenant-sync-concurrency.test.mjs",
   "tests/native-membership-observation.test.mjs",
   "tests/bulk-toggle-errors.test.mjs",
   "tests/simulation-direct-returning-native.test.mjs",
@@ -530,6 +533,7 @@ export const unitFiles = [
   "tests/search-page.test.mjs",
   "tests/reports-screen.test.mjs",
   "tests/conversation-list.test.mjs",
+  "tests/inbox-bulk-performance.test.mjs",
   "tests/design-1314-quick-jump.test.mjs",
   "tests/label-in-name.test.mjs",
   "tests/slow-test-reporters.test.mjs",

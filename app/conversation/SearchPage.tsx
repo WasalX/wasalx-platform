@@ -1,6 +1,15 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { CONVERSATION_QUERY_LENGTH } from "../../lib/conversation-list";
 import { formatInitials, formatNumber } from "../../lib/i18n/format";
 import type { WaitingSummary } from "../../lib/reports-contract";
@@ -32,6 +41,7 @@ import { MarketingIcon } from "../MarketingIcon";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import { readUrlQueryParam, readWindowSearch } from "../url-view-state";
 import { rowTime } from "./ConversationRow";
+import { WindowedList } from "./WindowedList";
 import styles from "./SearchPage.module.css";
 
 const OVERVIEW = 5;
@@ -53,6 +63,7 @@ const START: Query = {
   days: DEFAULT_DAYS,
 };
 type Option = { id: string; name: string };
+type SearchTarget = { group?: string; message?: string; ticket?: string };
 
 function readQuery(): Query {
   const params = new URLSearchParams(readWindowSearch());
@@ -106,11 +117,7 @@ export function SearchPage({
 }: {
   execute: WorkspaceExecutor;
   onBack: () => void;
-  onOpen: (target: {
-    group?: string;
-    message?: string;
-    ticket?: string;
-  }) => void;
+  onOpen: (target: SearchTarget) => void;
 }) {
   const { t, locale } = useI18n();
   const field = useRef<HTMLInputElement>(null);
@@ -218,57 +225,20 @@ export function SearchPage({
       </select>
     </label>
   );
-  const openTarget = (row: {
-    id: string;
-    ticket_number: string | null;
-    message_id: string | null;
-  }) =>
-    onOpen(
-      row.ticket_number
-        ? { ticket: row.ticket_number }
-        : { group: row.id, message: row.message_id ?? undefined },
-    );
-  const time = (at: string) => rowTime(at, answer?.now ?? 0, locale);
-  const chevron = <MarketingIcon name="chevronend" />;
+  // Marking the words in every row waits until the typing pauses.
+  const marked = useDeferredValue(words);
+  const latest = useRef({ change, onOpen });
+  useLayoutEffect(() => {
+    latest.current = { change, onOpen };
+  });
+  const [on] = useState(() => ({
+    all: (type: SearchType) => latest.current.change({ type }),
+    more: () => setLimit((value) => value + PAGE),
+    open: (target: SearchTarget) => latest.current.onOpen(target),
+  }));
   const total = results
     ? SEARCH_TYPES.reduce((sum, type) => sum + results[type].length, 0)
     : 0;
-  const more = (type: SearchType) => {
-    if (!results?.more[type]) return null;
-    if (shown.type === "all")
-      return (
-        <button
-          className="text-button"
-          onClick={() => change({ type })}
-          type="button"
-        >
-          {t("search.showAll")}
-        </button>
-      );
-    return null;
-  };
-  const section = (type: SearchType, rows: ReactNode[]) =>
-    rows.length ? (
-      <Card aria-labelledby={`${titleId}-${type}`} key={type}>
-        <SectionHead
-          action={more(type)}
-          id={`${titleId}-${type}`}
-          title={t(`search.${type}`)}
-        />
-        <ul className={styles.rows}>{rows}</ul>
-        {shown.type === type && results?.more[type] && limit < SEARCH_LIMIT ? (
-          <button
-            className="button secondary"
-            disabled={!current}
-            onClick={() => setLimit((value) => value + PAGE)}
-            type="button"
-          >
-            {t("search.more")}
-          </button>
-        ) : null}
-      </Card>
-    ) : null;
-
   return (
     <section aria-labelledby={titleId} className={styles.page}>
       <header className={styles.header}>
@@ -361,105 +331,207 @@ export function SearchPage({
           className={styles.results}
           data-loading={!current || undefined}
         >
-          {section(
-            "conversations",
-            results.conversations.map((row) => (
-              <li key={`${row.kind}:${row.id}`}>
-                <Row
-                  detail={
-                    row.text ? (
-                      <span dir="auto">
-                        <Marked query={words} value={row.text} />
-                      </span>
-                    ) : undefined
-                  }
-                  end={
-                    <>
-                      <time dateTime={row.at}>{time(row.at)}</time>
-                      {chevron}
-                    </>
-                  }
-                  lead={
-                    <Avatar
-                      badge={row.kind === "group" ? "groups" : undefined}
-                      initials={formatInitials(row.name, locale)}
-                      name={row.name}
-                    />
-                  }
-                  onOpen={() => openTarget(row)}
-                  title={
-                    <span dir="auto">
-                      <Marked query={words} value={row.name} />
-                    </span>
-                  }
-                />
-              </li>
-            )),
-          )}
-          {section(
-            "cases",
-            results.cases.map((row) => (
-              <li key={row.ticket_number}>
-                <Row
-                  detail={
-                    // The subject shows only when it is what matched.
-                    row.title.toLowerCase().includes(words.toLowerCase()) ? (
-                      <span dir="auto">
-                        <Marked query={words} value={row.title} />
-                      </span>
-                    ) : (
-                      <bdi>{row.team}</bdi>
-                    )
-                  }
-                  end={
-                    <>
-                      <Tag
-                        filled
-                        hue={row.closed ? "gray" : "sky"}
-                        icon={row.closed ? "check" : undefined}
-                      >
-                        {t(row.closed ? "search.closed" : "search.open")}
-                      </Tag>
-                      {chevron}
-                    </>
-                  }
-                  lead={<IconTile icon="cases" />}
-                  onOpen={() => onOpen({ ticket: row.ticket_number })}
-                  title={
-                    <bdi>
-                      <Marked query={words} value={`#${row.ticket_number}`} />
-                    </bdi>
-                  }
-                />
-              </li>
-            )),
-          )}
-          {section(
-            "files",
-            results.files.map((row, index) => (
-              <li key={`${row.id}:${row.at}:${index}`}>
-                <Row
-                  detail={
-                    <>
-                      <bdi>{row.name}</bdi>
-                      {t("search.separator")}
-                      <time dateTime={row.at}>{time(row.at)}</time>
-                    </>
-                  }
-                  end={chevron}
-                  lead={<IconTile icon="file" />}
-                  onOpen={() => openTarget(row)}
-                  title={
-                    <bdi>
-                      <Marked query={words} value={row.filename} />
-                    </bdi>
-                  }
-                />
-              </li>
-            )),
-          )}
+          <ResultCards
+            loading={!current}
+            now={answer?.now ?? 0}
+            onAll={on.all}
+            onMore={on.more}
+            onOpen={on.open}
+            results={results}
+            room={limit < SEARCH_LIMIT}
+            titleId={titleId}
+            type={shown.type}
+            words={marked}
+          />
         </div>
       )}
     </section>
   );
 }
+
+type Conversation = SearchResults["conversations"][number];
+type Case = SearchResults["cases"][number];
+type File = SearchResults["files"][number];
+const conversationKey = (row: Conversation) => `${row.kind}:${row.id}`;
+const caseKey = (row: Case) => row.ticket_number;
+const fileKey = (row: File, index: number) => `${row.id}:${row.at}:${index}`;
+
+/** What was found. It stays as it is while the next words are typed. */
+const ResultCards = memo(function ResultCards({
+  loading,
+  now,
+  onAll,
+  onMore,
+  onOpen,
+  results,
+  room,
+  titleId,
+  type: shown,
+  words,
+}: {
+  loading: boolean;
+  now: number;
+  onAll: (type: SearchType) => void;
+  onMore: () => void;
+  onOpen: (target: SearchTarget) => void;
+  results: SearchResults;
+  /** The server can still return a longer list. */
+  room: boolean;
+  titleId: string;
+  type: Shown;
+  words: string;
+}) {
+  const { t, locale } = useI18n();
+  const openTarget = (row: Conversation | File) =>
+    onOpen(
+      row.ticket_number
+        ? { ticket: row.ticket_number }
+        : { group: row.id, message: row.message_id ?? undefined },
+    );
+  const time = (at: string) => rowTime(at, now, locale);
+  const chevron = <MarketingIcon name="chevronend" />;
+  const section = (type: SearchType, list: ReactNode) =>
+    results[type].length ? (
+      <Card aria-labelledby={`${titleId}-${type}`} key={type}>
+        <SectionHead
+          action={
+            results.more[type] && shown === "all" ? (
+              <button
+                className="text-button"
+                onClick={() => onAll(type)}
+                type="button"
+              >
+                {t("search.showAll")}
+              </button>
+            ) : null
+          }
+          id={`${titleId}-${type}`}
+          title={t(`search.${type}`)}
+        />
+        {list}
+        {shown === type && results.more[type] && room ? (
+          <button
+            className="button secondary"
+            disabled={loading}
+            onClick={onMore}
+            type="button"
+          >
+            {t("search.more")}
+          </button>
+        ) : null}
+      </Card>
+    ) : null;
+  return (
+    <>
+      {section(
+        "conversations",
+        <WindowedList
+          className={styles.rows}
+          items={results.conversations}
+          keyOf={conversationKey}
+          row={(row) => (
+            <Row
+              detail={
+                row.text ? (
+                  <span dir="auto">
+                    <Marked query={words} value={row.text} />
+                  </span>
+                ) : undefined
+              }
+              end={
+                <>
+                  <time dateTime={row.at}>{time(row.at)}</time>
+                  {chevron}
+                </>
+              }
+              lead={
+                <Avatar
+                  badge={row.kind === "group" ? "groups" : undefined}
+                  initials={formatInitials(row.name, locale)}
+                  name={row.name}
+                />
+              }
+              onOpen={() => openTarget(row)}
+              title={
+                <span dir="auto">
+                  <Marked query={words} value={row.name} />
+                </span>
+              }
+            />
+          )}
+          rowHeight={64}
+        />,
+      )}
+      {section(
+        "cases",
+        <WindowedList
+          className={styles.rows}
+          items={results.cases}
+          keyOf={caseKey}
+          row={(row) => (
+            <Row
+              detail={
+                // The subject shows only when it is what matched.
+                row.title.toLowerCase().includes(words.toLowerCase()) ? (
+                  <span dir="auto">
+                    <Marked query={words} value={row.title} />
+                  </span>
+                ) : (
+                  <bdi>{row.team}</bdi>
+                )
+              }
+              end={
+                <>
+                  <Tag
+                    filled
+                    hue={row.closed ? "gray" : "sky"}
+                    icon={row.closed ? "check" : undefined}
+                  >
+                    {t(row.closed ? "search.closed" : "search.open")}
+                  </Tag>
+                  {chevron}
+                </>
+              }
+              lead={<IconTile icon="cases" />}
+              onOpen={() => onOpen({ ticket: row.ticket_number })}
+              title={
+                <bdi>
+                  <Marked query={words} value={`#${row.ticket_number}`} />
+                </bdi>
+              }
+            />
+          )}
+          rowHeight={64}
+        />,
+      )}
+      {section(
+        "files",
+        <WindowedList
+          className={styles.rows}
+          items={results.files}
+          keyOf={fileKey}
+          row={(row) => (
+            <Row
+              detail={
+                <>
+                  <bdi>{row.name}</bdi>
+                  {t("search.separator")}
+                  <time dateTime={row.at}>{time(row.at)}</time>
+                </>
+              }
+              end={chevron}
+              lead={<IconTile icon="file" />}
+              onOpen={() => openTarget(row)}
+              title={
+                <bdi>
+                  <Marked query={words} value={row.filename} />
+                </bdi>
+              }
+            />
+          )}
+          rowHeight={64}
+        />,
+      )}
+    </>
+  );
+});

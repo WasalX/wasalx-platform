@@ -87,15 +87,21 @@ jobs:
           }
           recent_nightly() {
             [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || return 1
-            local now cutoff created_after runs run_id event run_succeeded jobs winner
-            local results=()
+            local now cutoff created_after batch runs run_id event run_succeeded jobs winner
+            local event_batches=() results=()
             now=$(date -u +%s) || return 2
             cutoff=$((now - NIGHTLY_WINDOW_HOURS * 3600))
             # Include runs created up to GitHub's 30-day re-run limit before the installer window.
             created_after=$(date -u -d "@$((cutoff - 30 * 86400))" +%Y-%m-%dT%H:%M:%SZ) || return 2
-            runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/scheduled.yml/runs?branch=main&created=%3E%3D$created_after&per_page=100" workflow_runs |
-              jq -r --arg current "$GITHUB_RUN_ID" --argjson cutoff "$cutoff" '
-                .[]
+            # Query schedule and workflow_dispatch separately so push and workflow_run
+            # volume on main cannot push a single query past GitHub's 1,000-result cap.
+            for event in schedule workflow_dispatch; do
+              batch=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/scheduled.yml/runs?branch=main&event=$event&created=%3E%3D$created_after&per_page=100" workflow_runs) || return 2
+              event_batches+=("$batch")
+            done
+            runs=$(printf '%s\n' "${event_batches[@]}" |
+              jq -sr --arg current "$GITHUB_RUN_ID" --argjson cutoff "$cutoff" '
+                add | unique_by(.id) | .[]
                 | select((.id | tostring) != $current)
                 | select(.event == "schedule" or .event == "workflow_dispatch")
                 # A finished run last updated before the window cannot have an installer result in it.

@@ -9,9 +9,10 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join, posix } from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
 import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
@@ -184,9 +185,10 @@ test("the latest ended installer decides whether to skip the nightly", async () 
   const running = { ...installer(null, null, 304), status: "in_progress" };
   const rerun = { ...inProgress, run_attempt: 2 };
   const api = "repos/example/repo/actions/";
-  const runsPath =
-    api + "workflows/scheduled.yml/runs?branch=main&per_page=100";
-  const boundedRunsPath =
+  const boundedRunsPath = (event) =>
+    api +
+    `workflows/scheduled.yml/runs?branch=main&event=${event}&created=%3E%3D2025-12-03T04:00:00Z&per_page=100`;
+  const unfilteredBoundedRunsPath =
     api +
     "workflows/scheduled.yml/runs?branch=main&created=%3E%3D2025-12-03T04:00:00Z&per_page=100";
   const pages = (field, entries) =>
@@ -196,6 +198,21 @@ test("the latest ended installer decides whether to skip the nightly", async () 
           [field]: [entry],
         }))
       : [{ total_count: 0, [field]: [] }];
+  const cappedAllEventPages = Array.from({ length: 10 }, (_, page) => ({
+    total_count: 1050,
+    workflow_runs: Array.from({ length: 100 }, (_, offset) => {
+      const index = page * 100 + offset;
+      return index === 0
+        ? schedule
+        : {
+            id: 1000 + index,
+            event: index % 2 === 0 ? "push" : "workflow_run",
+            status: "completed",
+            conclusion: "success",
+            updated_at: "2026-01-02T22:00:00Z",
+          };
+    }),
+  }));
   const fixture = String.raw`
 date() {
   if [[ "$*" == '-u +%s' ]]; then printf '%s\n' "$NOW"; else command date "$@"; fi
@@ -203,9 +220,12 @@ date() {
 timeout() {
   [[ "$1 $2 $3 $4 $5 $6" == '--kill-after=1s 5s gh api --paginate --slurp' ]] || return 2
   printf '%s\n' "$7" >> "$CALLS"
-  local response
-  response=$(jq -c --arg path "$7" '.[$path]' <<< "$RESPONSES") || return
-  [[ "$response" != null ]] && printf '%s\n' "$response"
+  local response status
+  response=$(jq -c --arg path "$7" '.[$path]' "$RESPONSES_FILE") || return
+  status=$(jq -r --arg path "$7" '.[$path] // 0' "$FAIL_STATUS_FILE") || return
+  [[ "$response" != null ]] || return 1
+  printf '%s\n' "$response"
+  return "$status"
 }
 `;
   try {
@@ -222,30 +242,45 @@ timeout() {
         ],
         {},
         null,
-        1,
+        2,
       ],
+      ["no runs for either event requires the full suite", [], {}, null, 2],
       [
         "ended installer from a run started before the window",
         [{ ...schedule, run_started_at: "2026-01-02T03:59:59Z" }],
         { 1: [older] },
         1,
-        2,
+        3,
       ],
       [
         "expired installer with a recently finished sibling",
         [schedule],
         { 1: [installer("success", "2026-01-02T03:59:59Z")] },
         null,
-        2,
+        3,
       ],
       [
         "history request covers the installer window and 30-day rerun limit",
         [schedule],
         { 1: [older] },
         1,
-        2,
+        3,
         false,
         { bounded: true },
+      ],
+      [
+        "all-event history over 1,000 runs still skips when per-event history is small",
+        [schedule],
+        { 1: [older] },
+        1,
+        3,
+        false,
+        {
+          bounded: true,
+          extraResponses: {
+            [unfilteredBoundedRunsPath]: cappedAllEventPages,
+          },
+        },
       ],
       [
         "a scheduled rerun always runs the full suite",
@@ -264,22 +299,22 @@ timeout() {
         [dispatch],
         { 3: [admitted, installer("success")] },
         3,
-        2,
+        3,
       ],
-      ["no ended installer", [inProgress], { 3: [running] }, null, 2],
+      ["no ended installer", [inProgress], { 3: [running] }, null, 3],
       [
         "in-progress run with a failed installer supersedes an older success",
         [inProgress, schedule],
         { 1: [older], 3: [admitted, installer("failure")] },
         null,
-        3,
+        4,
       ],
       [
         "in-progress installer is considered and leaves an older success eligible",
         [inProgress, schedule],
         { 1: [older], 3: [admitted, running] },
         1,
-        3,
+        4,
       ],
       [
         "earlier attempt failure is visible while a re-run is in progress",
@@ -289,7 +324,7 @@ timeout() {
           3: [{ ...running, run_attempt: 2 }, admitted, installer("failure")],
         },
         null,
-        3,
+        4,
       ],
       [
         "newer successful installer supersedes a failed earlier attempt",
@@ -306,98 +341,98 @@ timeout() {
           ],
         },
         3,
-        3,
+        4,
       ],
       [
         "a successful installer in an in-progress full nightly still requires the suite",
         [inProgress, schedule],
         { 1: [older], 3: [admitted, installer("success")] },
         null,
-        3,
+        4,
       ],
       [
         "failed full dispatch supersedes a success",
         [failed, schedule],
         { 1: [older], 3: [admitted, installer("failure")] },
         null,
-        3,
+        4,
       ],
       [
         "failed ordinary dispatch supersedes a success",
         [failed, schedule],
         { 1: [older], 3: [installer("failure")] },
         null,
-        3,
+        4,
       ],
       [
         "cancelled workflow with a failed installer supersedes a success",
         [cancelled, schedule],
         { 1: [older], 3: [admitted, installer("failure")] },
         null,
-        3,
+        4,
       ],
       [
         "cancelled installer at its time limit supersedes a success",
         [cancelled, schedule],
         { 1: [older], 3: [admitted, installer("cancelled")] },
         null,
-        3,
+        4,
       ],
       [
         "timed-out installer supersedes a success",
         [cancelled, schedule],
         { 1: [older], 3: [installer("timed_out")] },
         null,
-        3,
+        4,
       ],
       [
         "other completed installer conclusion forces a run",
         [{ ...dispatch, conclusion: "neutral" }, schedule],
         { 1: [older], 3: [installer("neutral")] },
         null,
-        3,
+        4,
       ],
       [
         "a failed full nightly sibling job prevents a deferral",
         [failed],
         { 3: [admitted, installer("success")] },
         null,
-        2,
+        3,
       ],
       [
         "a cancelled full nightly sibling job prevents a deferral",
         [cancelled],
         { 3: [admitted, installer("success")] },
         null,
-        2,
+        3,
       ],
       [
         "an ordinary success still requires the full suite",
         [dispatch, schedule],
         { 1: [older], 3: [installer("success")] },
         null,
-        3,
+        4,
       ],
       [
         "a skipped installer as the newest result forces the suite",
         [cancelled, schedule],
         { 1: [older], 3: [installer("skipped")] },
         null,
-        3,
+        4,
       ],
       [
         "an absent installer leaves an older success eligible",
         [cancelled, schedule],
         { 1: [older], 3: [admitted] },
         1,
-        3,
+        4,
       ],
       [
         "absence of any installer result requires a run",
         [cancelled],
         { 3: [] },
         null,
-        2,
+        3,
       ],
       [
         "completion order overrides run start order",
@@ -407,7 +442,7 @@ timeout() {
           3: [admitted, installer("success")],
         },
         null,
-        3,
+        4,
       ],
       [
         "a failure tied for latest completion forces the suite",
@@ -417,14 +452,14 @@ timeout() {
           3: [installer("failure")],
         },
         null,
-        3,
+        4,
       ],
       [
         "a completed failure ahead of the runner clock supersedes an older success",
         [schedule, { ...failed, updated_at: "2026-01-02T23:00:02Z" }],
         { 1: [older], 3: [installer("failure", "2026-01-02T23:00:01Z")] },
         null,
-        3,
+        4,
       ],
       [
         "bounded history with fewer runs than reported requires the suite",
@@ -435,7 +470,23 @@ timeout() {
         true,
         {
           bounded: true,
-          runPages: [{ total_count: 2, workflow_runs: [schedule] }],
+          eventPages: {
+            schedule: [{ total_count: 2, workflow_runs: [schedule] }],
+          },
+        },
+      ],
+      [
+        "incomplete workflow_dispatch history after a qualifying schedule run requires the suite",
+        [schedule],
+        { 1: [older] },
+        null,
+        2,
+        true,
+        {
+          bounded: true,
+          eventPages: {
+            workflow_dispatch: [{ total_count: 2, workflow_runs: [dispatch] }],
+          },
         },
       ],
       [
@@ -446,10 +497,12 @@ timeout() {
         1,
         true,
         {
-          runPages: [
-            { total_count: 2, workflow_runs: [schedule] },
-            { total_count: 3, workflow_runs: [{ ...schedule, id: 2 }] },
-          ],
+          eventPages: {
+            schedule: [
+              { total_count: 2, workflow_runs: [schedule] },
+              { total_count: 3, workflow_runs: [{ ...schedule, id: 2 }] },
+            ],
+          },
         },
       ],
       [
@@ -457,23 +510,51 @@ timeout() {
         [schedule],
         { 1: [older] },
         1,
-        2,
+        3,
         false,
         {
           bounded: true,
-          runPages: [
-            { total_count: 1, workflow_runs: [schedule] },
-            { total_count: 1, workflow_runs: [schedule] },
-          ],
+          eventPages: {
+            schedule: [
+              { total_count: 1, workflow_runs: [schedule] },
+              { total_count: 1, workflow_runs: [schedule] },
+            ],
+          },
         },
       ],
-      ["run list API error", null, {}, null, 1, true],
+      [
+        "run list API error",
+        [dispatch],
+        { 3: [admitted, installer("success")] },
+        null,
+        1,
+        true,
+        { eventPages: { schedule: null } },
+      ],
+      [
+        "workflow_dispatch list API error after a qualifying schedule run",
+        [schedule],
+        { 1: [older] },
+        null,
+        2,
+        true,
+        { eventPages: { workflow_dispatch: null } },
+      ],
+      [
+        "workflow_dispatch command failure with valid JSON still aborts via pipefail",
+        [schedule],
+        { 1: [older] },
+        null,
+        2,
+        true,
+        { failStatus: { [boundedRunsPath("workflow_dispatch")]: 124 } },
+      ],
       [
         "job list API error after a qualifying result",
         [schedule, dispatch],
         { 1: [older], 3: null },
         null,
-        3,
+        4,
         true,
       ],
     ];
@@ -496,18 +577,39 @@ timeout() {
           "\\",
           "/",
         );
-        await Promise.all([
-          writeFile(caseOutput, ""),
-          writeFile(caseCalls, ""),
-          writeFile(caseSummary, ""),
-        ]);
-        const runPages =
-          options.runPages ?? (runs && pages("workflow_runs", runs));
-        const responses = { [runsPath]: runPages, [boundedRunsPath]: runPages };
+        const caseResponses = join(
+          directory,
+          `responses-${index}.json`,
+        ).replaceAll("\\", "/");
+        const caseFailStatus = join(
+          directory,
+          `fail-status-${index}.json`,
+        ).replaceAll("\\", "/");
+        const eventPages = options.eventPages ?? {};
+        const pagesFor = (event) =>
+          Object.hasOwn(eventPages, event)
+            ? eventPages[event]
+            : runs &&
+              pages(
+                "workflow_runs",
+                runs.filter((run) => run.event === event),
+              );
+        const responses = {
+          [boundedRunsPath("schedule")]: pagesFor("schedule"),
+          [boundedRunsPath("workflow_dispatch")]: pagesFor("workflow_dispatch"),
+          ...options.extraResponses,
+        };
         for (const [id, results] of Object.entries(runJobs)) {
           responses[api + "runs/" + id + "/jobs?filter=all&per_page=100"] =
             results && pages("jobs", results);
         }
+        await Promise.all([
+          writeFile(caseOutput, ""),
+          writeFile(caseCalls, ""),
+          writeFile(caseSummary, ""),
+          writeFile(caseResponses, JSON.stringify(responses)),
+          writeFile(caseFailStatus, JSON.stringify(options.failStatus ?? {})),
+        ]);
         const result = await runWorkflowScriptAsync(
           fixture + script,
           {
@@ -520,7 +622,8 @@ timeout() {
             NIGHTLY_WINDOW_HOURS,
             GITHUB_STEP_SUMMARY: caseSummary,
             GITHUB_SERVER_URL: "https://github.com",
-            RESPONSES: JSON.stringify(responses),
+            RESPONSES_FILE: caseResponses,
+            FAIL_STATUS_FILE: caseFailStatus,
           },
           directory,
         );
@@ -551,7 +654,17 @@ timeout() {
         const requestLog = (await readFile(caseCalls, "utf8")).trim();
         const requested = requestLog ? requestLog.split("\n") : [];
         assert.equal(requested.length, requests, name);
-        if (options.bounded) assert.equal(requested[0], boundedRunsPath, name);
+        if (options.bounded) {
+          const expectedRunPaths = [
+            boundedRunsPath("schedule"),
+            boundedRunsPath("workflow_dispatch"),
+          ].slice(0, Math.min(2, requests));
+          assert.deepEqual(
+            requested.slice(0, expectedRunPaths.length),
+            expectedRunPaths,
+            name,
+          );
+        }
       },
     );
   } finally {
@@ -2237,6 +2350,66 @@ test("signing, promotion and nightly workflows use the same Cosign pin", async (
   );
 });
 
+test("a stalled Cosign download leaves time for the installer to retry", async (t) => {
+  // Run 49920052450: one release request hung for 120 s and returned 504. That
+  // spent the installer's --retry-max-time, so none of its six retries ran.
+  const scale = 15;
+  const budget = 120 / scale;
+  const { runs } = parse(await read(`${cosignAction}/action.yml`));
+  const install = runs.steps.find((step) =>
+    step.uses?.startsWith("sigstore/cosign-installer@"),
+  );
+  const home = await mkdtemp(join(tmpdir(), "ci-cosign-curl-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  if (install.env?.CURL_HOME) {
+    assert.equal(install.env.CURL_HOME, "${{ github.action_path }}");
+    const config = await read(`${cosignAction}/.curlrc`);
+    await writeFile(
+      join(home, ".curlrc"),
+      config.replace(
+        /^((?:speed-time|connect-timeout) = )(\d+)$/gmu,
+        (_, option, seconds) => option + Math.ceil(Number(seconds) / scale),
+      ),
+    );
+  }
+  let requests = 0;
+  const server = createServer((_request, response) => {
+    requests += 1;
+    if (requests > 2) return response.end("cosign");
+    const stall = setTimeout(
+      () => response.writeHead(504).end(),
+      budget * 1_000,
+    );
+    response.on("close", () => clearTimeout(stall));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const output = join(home, "cosign");
+  // The pinned installer's own options, with its times scaled down.
+  const { error, stderr } = await new Promise((resolve) => {
+    execFile(
+      "curl",
+      [
+        ...["--retry", "6", "--retry-delay", "1", "--retry-all-errors"],
+        ...["--retry-max-time", String(budget), "-fsSL"],
+        `http://127.0.0.1:${server.address().port}/cosign-linux-amd64`,
+        ...["-o", output],
+      ],
+      {
+        env: { ...process.env, CURL_HOME: home, no_proxy: "127.0.0.1" },
+        timeout: 30_000,
+      },
+      (error, _stdout, stderr) => resolve({ error, stderr }),
+    );
+  });
+  assert.ifError(error);
+  assert.equal(requests, 3, stderr);
+  assert.equal(await readFile(output, "utf8"), "cosign");
+});
+
 test("the full image matrix and main publication share pinned build tools", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const branch = parse(await read(".github/workflows/branch-image.yml")).jobs;
@@ -3064,6 +3237,34 @@ test("main alias updates report independently and use the exact successful CI at
   const proof = manifest.steps.find(
     (step) => step.with?.name === "dev-compose-attestation",
   );
+  const attestImages = manifest.steps.find(
+    (step) => step.id === "attest-images",
+  );
+  const verifyImages = manifest.steps.find(
+    (step) => step.name === "Verify the image provenance before publication",
+  );
+  const subjects =
+    manifest.steps[manifest.steps.indexOf(attestImages) - 1].run;
+  assert.equal(attestImages.uses, attest.uses);
+  assert.deepEqual(attestImages.with, {
+    "subject-checksums": "image-subjects.txt",
+  });
+  assert.equal(
+    verifyImages.env.ATTESTATION_BUNDLE,
+    "${{ steps.attest-images.outputs.bundle-path }}",
+  );
+  assert.match(
+    verifyImages.run,
+    /^verify_image_provenance_bundle images-manifest\.json "\$GITHUB_SHA" "\$ATTESTATION_BUNDLE"$/mu,
+  );
+  assert(
+    manifest.steps.indexOf(attestImages) < manifest.steps.indexOf(verifyImages),
+  );
+  assert(manifest.steps.indexOf(verifyImages) < manifest.steps.indexOf(upload));
+  for (const step of [attestImages, verifyImages]) {
+    assert.equal(step.if, undefined);
+    assert.equal(step["continue-on-error"], undefined);
+  }
   assert.deepEqual(attest.with, { "subject-path": "dev-compose.json" });
   assert.equal(
     verify.env.ATTESTATION_BUNDLE,
@@ -3089,6 +3290,24 @@ test("main alias updates report independently and use the exact successful CI at
   );
   t.after(() => rm(directory, { recursive: true, force: true }));
   const commit = "a".repeat(40);
+  const digest = "b".repeat(64);
+  await writeFile(
+    join(directory, "images-manifest.json"),
+    JSON.stringify({
+      images: {
+        portal: {
+          digest: `sha256:${digest}`,
+          pullReference: `ghcr.io/wasalx/portal@sha256:${digest}`,
+        },
+      },
+    }),
+  );
+  const listed = runWorkflowScript(subjects, {}, directory);
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(
+    await readFile(join(directory, "image-subjects.txt"), "utf8"),
+    `${digest}  ghcr.io/wasalx/portal\n`,
+  );
   for (const publicationComplete of [true, false]) {
     const summary = join(directory, String(publicationComplete));
     const output = summary + ".output";

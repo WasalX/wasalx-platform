@@ -32,6 +32,7 @@ import {
   type NavigationTarget,
 } from "./dashboard-data";
 import { AvailabilityRow } from "./AvailabilityRow";
+import { useHelpDeskNotChecked } from "./HelpDeskCheck";
 import { useHomeNumbers, type HomeNumbers } from "./home-numbers";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { isOpaqueIdentifier, RelativeTime, type RecordRow } from "./tenant-ui";
@@ -197,14 +198,14 @@ export function HomeScreen({
         />
       ) : null}
       {unassigned}
-      {settling ? null : items.length > 0 ? (
+      {settling || items.length === 0 ? null : (
         <Needs items={items} navigate={navigate} />
-      ) : agent || setup || noNumbers ? null : (
-        <p className={styles.clear}>
-          <Tag filled hue="teal" icon="check">
-            {t("home.needsNothing")}
-          </Tag>
-        </p>
+      )}
+      {settling ? null : (
+        <Clear
+          health={data.health}
+          nothing={items.length === 0 && !agent && !setup && !noNumbers}
+        />
       )}
       {supervisor && !quiet && waiting?.people?.length ? (
         <People
@@ -223,6 +224,30 @@ export function HomeScreen({
         <AuditPreview navigate={navigate} rows={data.audit.slice(0, 4)} />
       ) : null}
     </div>
+  );
+}
+
+/** All is well only while the help desk was checked recently. */
+function Clear({
+  health,
+  nothing,
+}: {
+  health: DashboardData["health"];
+  nothing: boolean;
+}) {
+  const { t } = useI18n();
+  const notChecked = useHelpDeskNotChecked(health);
+  if (!notChecked && !nothing) return null;
+  return (
+    <p className={styles.clear}>
+      <Tag
+        filled
+        hue={notChecked ? "gray" : "teal"}
+        icon={notChecked ? "clock" : "check"}
+      >
+        {notChecked ?? t("home.needsNothing")}
+      </Tag>
+    </p>
   );
 }
 
