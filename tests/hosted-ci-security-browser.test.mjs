@@ -22,6 +22,7 @@ import { parse } from "yaml";
 import { browserReportPath } from "../scripts/release/browser-shards.mjs";
 import {
   adminCaptureTitle,
+  groupCaptureTitle,
   journeyCapturePaths,
 } from "./e2e/journey-captures.mjs";
 import {
@@ -1363,6 +1364,25 @@ test("Successful owner, administrator and platform fixture shards retain every n
     ];
     const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
     const role = "tenant_admin";
+    const groupCase = {
+      project: "tablet-820",
+      file: "group-captures.fixture.ts",
+      title: groupCaptureTitle,
+      status: "passed",
+    };
+    const groupPaths = [
+      "group-configuration",
+      "group-business-hours",
+      "group-history-access",
+      "group-invite",
+    ].flatMap((screen) =>
+      viewports.flatMap((viewport) =>
+        ["light", "dark"].map(
+          (theme) =>
+            `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
+        ),
+      ),
+    );
     for (const [index, project] of [...viewports, null].entries()) {
       tasks.push(async () => {
         const shard = index + 1;
@@ -1373,8 +1393,14 @@ test("Successful owner, administrator and platform fixture shards retain every n
         const cases = [{ project: "desktop", title: "Other journey" }];
         if (project) {
           for (const theme of ["light", "dark"]) {
-            cases.push({ project, title: `${adminCaptureTitle} in ${theme}` });
+            cases.push({
+              project,
+              file: "team-actions.fixture.ts",
+              title: `${adminCaptureTitle} in ${theme}`,
+            });
           }
+        } else {
+          cases.push(groupCase);
         }
         const report = browserReportPath(shard, locale, role);
         await mkdir(join(caseDir, posix.dirname(report)), { recursive: true });
@@ -1396,7 +1422,7 @@ test("Successful owner, administrator and platform fixture shards retain every n
                   ]
                 : []),
             ])
-          : [];
+          : groupPaths;
         if (paths.length) {
           await mkdir(join(caseDir, "output/playwright/journey-captures"), {
             recursive: true,
@@ -1421,6 +1447,33 @@ test("Successful owner, administrator and platform fixture shards retain every n
           );
           assert.equal(partial.status, 1, partial.stderr);
           assert(partial.stderr.includes(paths[0]), partial.stderr);
+        }
+        if (!project) {
+          // A passed report that lacks, skips, repeats or misplaces the group case must not pass with no archive.
+          for (const rows of [
+            [],
+            [{ ...groupCase, status: "skipped" }],
+            [groupCase, groupCase],
+            [{ ...groupCase, file: "group-details.fixture.ts" }],
+          ]) {
+            await writeFile(
+              join(caseDir, report),
+              JSON.stringify({
+                shard,
+                locale,
+                role,
+                status: "passed",
+                cases: [cases[0], ...rows],
+              }),
+            );
+            const refused = await runWorkflowScriptAsync(
+              verify.run,
+              env,
+              caseDir,
+            );
+            assert.notEqual(refused.status, 0, refused.stdout);
+            assert(refused.stderr.includes(groupCaptureTitle), refused.stderr);
+          }
         }
         await assert.rejects(readFile(output), { code: "ENOENT" });
       });
