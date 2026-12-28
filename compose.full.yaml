@@ -182,7 +182,7 @@ services:
 
   public-webhook-preflight:
     profiles: [full]
-    image: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+    image: node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
     mem_limit: 1g
     cpus: 0.5
     command:
@@ -561,7 +561,7 @@ services:
 
   keycloak-bootstrap:
     profiles: [full]
-    image: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+    image: node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
     mem_limit: 1g
     cpus: 0.5
     entrypoint: [node, /bootstrap/bootstrap-user.mjs]
@@ -1128,7 +1128,7 @@ services:
 
   grafana:
     profiles: [full]
-    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     mem_limit: 1g
     cpus: 0.5
     healthcheck:
