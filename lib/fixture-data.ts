@@ -248,6 +248,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Riyadh Operations",
     rule_name: "Ten-digit reference",
     enabled: 1,
+    binding_revision: 1,
     members: 38,
     last_message_at: ago(4),
     activation_ready: true,
@@ -262,6 +263,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Escalations",
     rule_name: "ABC reference",
     enabled: 1,
+    binding_revision: 1,
     members: 22,
     last_message_at: ago(11),
     activation_ready: true,
@@ -276,6 +278,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Visits",
     rule_name: "Ten-digit reference",
     enabled: 1,
+    binding_revision: 1,
     members: 17,
     last_message_at: ago(26),
     activation_ready: true,
@@ -290,6 +293,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Priority Support",
     rule_name: "VIP prefix",
     enabled: 0,
+    binding_revision: 1,
     members: 12,
     last_message_at: ago(50),
     activation_ready: false,
@@ -304,6 +308,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Returns",
     rule_name: "ABC reference",
     enabled: 1,
+    binding_revision: 1,
     members: 29,
     last_message_at: ago(121),
     activation_ready: false,
@@ -3940,18 +3945,113 @@ function zammadGroupId(name: string) {
     ["Returns", "6"],
   ]).get(name);
 }
-export async function toggleGroup(id: string, enabled: boolean, actor: string) {
-  const item = groups.find((row) => row.id === id);
-  if (item) {
-    item.enabled = enabled ? 1 : 0;
-    markNativeRoutingSyncPending();
+const groupToggleOperations = new Map<
+  string,
+  { id: string; enabled: boolean; expectedRevision: number; revision: number }
+>();
+
+export function seedExtraFixtureGroups(count: number): void {
+  const safeCount = Math.max(0, Math.min(150, Math.trunc(count)));
+  for (let index = 1; index <= safeCount; index++) {
+    const padded = String(index).padStart(3, "0");
+    groups.push({
+      id: `grp_bulk_${padded}`,
+      tenant_id: tenant.id,
+      connection_id: "12000000-0000-4000-8000-000000000001",
+      name: `Synthetic branch ${padded}`,
+      external_group_id: `1203639${padded}@g.us`,
+      zammad_group: "Riyadh Operations",
+      rule_name: "Ten-digit reference",
+      enabled: 1,
+      binding_revision: 1,
+      members: 10,
+      last_message_at: ago(150 + index),
+      activation_ready: true,
+      activation_blocker_codes: [],
+    });
   }
+}
+
+export async function toggleGroup(
+  id: string,
+  enabled: boolean,
+  actor: string,
+  expectedRevision = 0,
+  idempotencyKey = "",
+) {
+  if (idempotencyKey) {
+    const existing = groupToggleOperations.get(idempotencyKey);
+    if (existing) {
+      if (
+        existing.id !== id ||
+        existing.enabled !== enabled ||
+        (expectedRevision > 0 && existing.expectedRevision !== expectedRevision)
+      ) {
+        throw Object.assign(
+          new Error(
+            "Idempotency key was already used for another group state change",
+          ),
+          { status: 409, code: "IDEMPOTENCY_CONFLICT" },
+        );
+      }
+      return {
+        id,
+        state: enabled ? "ACTIVE" : "PAUSED",
+        revision: existing.revision,
+        duplicate: true,
+      };
+    }
+  }
+  const item = groups.find((row) => row.id === id);
+  if (!item) {
+    throw Object.assign(new Error("Configured group binding not found"), {
+      status: 400,
+      code: "CONFIGURATION_REQUIRED",
+    });
+  }
+  const currentRevision = Number(item.binding_revision ?? 1);
+  if (expectedRevision > 0 && expectedRevision !== currentRevision) {
+    throw Object.assign(new Error("Configured group binding not found"), {
+      status: 409,
+      code: "CONFLICT",
+    });
+  }
+  if (enabled) {
+    const blockers = Array.isArray(item.activation_blocker_codes)
+      ? (item.activation_blocker_codes as string[])
+      : [];
+    if (item.activation_ready === false || blockers.length > 0) {
+      throw Object.assign(new Error("Group cannot be activated"), {
+        status: 409,
+        code: blockers[0] ?? "CONFIGURATION_REQUIRED",
+      });
+    }
+  }
+  const nextRevision = currentRevision + 1;
+  item.enabled = enabled ? 1 : 0;
+  item.binding_state = enabled ? "ACTIVE" : "PAUSED";
+  item.binding_revision = nextRevision;
+  markNativeRoutingSyncPending();
   record(
     actor,
     enabled ? "group.activated" : "group.paused",
     id,
     enabled ? "Activated group automation" : "Paused group automation",
   );
+  if (idempotencyKey) {
+    groupToggleOperations.set(idempotencyKey, {
+      id,
+      enabled,
+      expectedRevision:
+        expectedRevision > 0 ? expectedRevision : currentRevision,
+      revision: nextRevision,
+    });
+  }
+  return {
+    id,
+    state: enabled ? "ACTIVE" : "PAUSED",
+    revision: nextRevision,
+  };
 }
 export async function retryDelivery(id: string, actor: string) {
   const item = deliveries.find((row) => row.id === id);
@@ -4864,6 +4964,7 @@ export function resetFixtureData(): void {
   groupWorkspaceGroups.clear();
   groupWorkspaceGrants.clear();
   groupDetails.clear();
+  groupToggleOperations.clear();
   nativeRoutingCommands.clear();
   privacyRequestKeys.clear();
   providerEvents.clear();

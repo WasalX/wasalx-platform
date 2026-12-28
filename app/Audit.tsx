@@ -404,7 +404,6 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
     rowHeight: 72,
     mobileRowHeight: 96,
     overscan: 8,
-    threshold: 50,
     headerRows: 0,
   });
   const hasActiveFilters = Boolean(query.trim() || view.area !== "all" || view.actor !== "all" || view.period !== "any");

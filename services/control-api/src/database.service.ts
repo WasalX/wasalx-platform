@@ -17,11 +17,28 @@ function planLimitError(error:unknown){
   return new ConflictException({statusCode:409,error:"Conflict",code:"PLAN_LIMIT_REACHED",message:"The plan limit is reached. Change the plan or remove something first.",limit:"detail" in error?error.detail:undefined});
 }
 
+/** Same limit as one statement, so a waiting request and a running one fail alike. */
+const POOL_WAIT_MS=15_000;
+
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
   private readonly pool:Pool;
-  constructor(){const connectionString=process.env.DATABASE_URL;if(!connectionString)throw new Error("DATABASE_URL is required");this.pool=new Pool({connectionString,/* Compiling plans costs more than these short reads take. */options:"-c jit=off",max:Number(process.env.DATABASE_POOL_SIZE??20),statement_timeout:15_000,application_name:"wasalx-control-api"})}
-  async withTenant<T>(tenantId:string,operation:(client:PoolClient)=>Promise<T>){const client=await this.pool.connect();try{await client.query("BEGIN");await setMetaTestPhoneTransaction(client,tenantId);const result=await operation(client);await client.query("COMMIT");return result}catch(error){await client.query("ROLLBACK");throw planLimitError(error)??error}finally{client.release()}}
+  constructor(){const connectionString=process.env.DATABASE_URL;if(!connectionString)throw new Error("DATABASE_URL is required");this.pool=new Pool({connectionString,/* Compiling plans costs more than these short reads take. */options:"-c jit=off",max:Number(process.env.DATABASE_POOL_SIZE??20),/* Fail a request the busy pool cannot serve, instead of queueing it forever. */connectionTimeoutMillis:POOL_WAIT_MS,statement_timeout:15_000,application_name:"wasalx-control-api"})}
+  async withTenant<T>(tenantId:string,operation:(client:PoolClient)=>Promise<T>){
+    const client=await this.pool.connect();
+    let broken:Error|undefined;
+    try{
+      await client.query("BEGIN");
+      await setMetaTestPhoneTransaction(client,tenantId);
+      const result=await operation(client);
+      await client.query("COMMIT");
+      return result;
+    }catch(error){
+      // A connection that cannot roll back may still hold this tenant's transaction: never reuse it, and report the first error.
+      await client.query("ROLLBACK").catch((failure:Error)=>{broken=failure});
+      throw planLimitError(error)??error;
+    }finally{client.release(broken)}
+  }
   async ready(){const result=await this.pool.query<{ok:number}>("SELECT 1 AS ok");return result.rows[0]?.ok===1}
   async pendingNativeMembershipTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_membership_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
   async pendingInvitationTeamTenants() {
@@ -86,6 +103,7 @@ export class DatabaseService implements OnModuleDestroy {
   /** Audits and locks the invitation while `create` runs; a failure leaves neither. */
   async withInvitationAccount<T>(tokenHash:string,create:(email:string)=>Promise<T>){
     const client=await this.pool.connect();
+    let broken:Error|undefined;
     try{
       await client.query("BEGIN");
       const {rows}=await client.query<{invited_email:string}>("SELECT * FROM app.begin_invitation_account($1)",[tokenHash]);
@@ -93,10 +111,10 @@ export class DatabaseService implements OnModuleDestroy {
       await client.query("COMMIT");
       return result;
     }catch(error){
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch((failure:Error)=>{broken=failure});
       throw error;
     }finally{
-      client.release();
+      client.release(broken);
     }
   }
   async resolveWahaWebhookRoute(routeHash:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_waha_webhook_route($1)",[routeHash]);return result.rows[0]??null}
@@ -143,31 +161,27 @@ export class DatabaseService implements OnModuleDestroy {
   }
   async acceptWebhookEvent(route:WebhookRoute,input:{providerEventId:string;eventType:string;payload:unknown;payloadSha256:string;routeKey:string;providerSessionKey:string;providerEngine:string;metaRoutingEvidence?:MetaRoutingEvidence;metaTestRecipientLink?:MetaTestRecipientLink;marketingPreference?:ReturnType<typeof parseMetaMarketingPreferences>[number]&{accountId:string}},verifiedAppId?:string){return this.withTenant(route.tenant_id,async client=>{
     const appId=verifiedAppId??process.env.META_APP_ID;
-    const tenant=(await client.query<{active:boolean}>("SELECT app.lock_current_active_tenant_for_event_admission() AS active")).rows[0];
-    if(tenant?.active!==true)throw new NotFoundException("Webhook route was not found");
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('webhook-admission:' || app.webhook_event_id_sha256($1,$2,$3,$4),0))",[route.tenant_id,route.connection_id,route.provider,input.providerEventId]);
-    const duplicate=await client.query<{id:string;event_type:string;payload_sha256:string}>("SELECT id,event_type,payload_sha256 FROM event_inbox WHERE tenant_id=$1 AND connection_id=$2 AND provider=$3 AND provider_event_id_sha256=app.webhook_event_id_sha256($1,$2,$3,$4)",[route.tenant_id,route.connection_id,route.provider,input.providerEventId]);
-    if(duplicate.rows[0]){if(duplicate.rows[0].event_type!==input.eventType||duplicate.rows[0].payload_sha256!==input.payloadSha256)throw new ConflictException("Webhook event ID conflicts with an earlier payload");return{id:duplicate.rows[0].id,duplicate:true}}
     const identitySafety=route.provider==="META"&&input.eventType==="messages"?metaDirectIdentityChangeEvidence(input.payload,input.payloadSha256):null;
-    const connection=(await client.query<{provider:string;engine:string;state:string}>("SELECT provider,engine,state FROM connections WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[route.tenant_id,route.connection_id])).rows[0];
-    if(!connection||connection.provider!==route.provider||connection.engine!==input.providerEngine||(connection.state==="REVOKED"||(connection.state==="PAUSED"&&!identitySafety)))throw new NotFoundException("Webhook route was not found");
-    const activeRoute=await client.query(`SELECT state FROM webhook_routes WHERE tenant_id=$1 AND connection_id=$2 AND provider=$3 AND hmac_secret_reference=$4 AND reservation_release_id IS NULL AND (state='ACTIVE' OR (state='PAUSED' AND $6::boolean)) AND (($3='WAHA' AND route_token_sha256=$5) OR ($3='META' AND external_key=$5)) FOR SHARE`,[route.tenant_id,route.connection_id,route.provider,route.hmac_secret_reference,input.routeKey,identitySafety!==null]);
-    if(activeRoute.rowCount!==1)throw new NotFoundException("Webhook route was not found");
-    const session=await client.query<{id:string;state:string;opaque_session_id:string;waba_id:string|null}>(
-      `SELECT id,state,opaque_session_id,provider_state_data->>'wabaId' AS waba_id FROM provider_sessions
-       WHERE tenant_id=$1 AND connection_id=$2 AND opaque_session_id=$3 AND ownership_state='ACTIVE'
-         AND ($4::text IS NULL OR provider_state_data#>'{metaAccountProof,credentialMetadata}' IS NULL
-           OR provider_state_data#>>'{metaAccountProof,credentialMetadata,appId}'=$4) FOR SHARE`,
-      [route.tenant_id,route.connection_id,input.providerSessionKey,verifiedAppId??null]);
-    if(session.rowCount!==1)throw new NotFoundException("Webhook route was not found");
+    // Tenant, event, connection, route and session locks, in that order, in one round trip.
+    const admission=(await client.query<WebhookAdmission>("SELECT * FROM app.begin_webhook_admission($1,$2,$3,$4,$5,$6,$7,$8)",[
+      route.connection_id,route.provider,input.providerEventId,route.hmac_secret_reference,input.routeKey,input.providerSessionKey,
+      verifiedAppId??null,identitySafety!==null])).rows[0];
+    if(admission?.tenant_active!==true)throw new NotFoundException("Webhook route was not found");
+    if(admission.duplicate_id){
+      if(admission.duplicate_event_type!==input.eventType||admission.duplicate_payload_sha256!==input.payloadSha256)throw new ConflictException("Webhook event ID conflicts with an earlier payload");
+      return{id:admission.duplicate_id,duplicate:true};
+    }
+    const connection={provider:admission.connection_provider,engine:admission.connection_engine,state:admission.connection_state};
+    if(!connection.state||connection.provider!==route.provider||connection.engine!==input.providerEngine||(connection.state==="REVOKED"||(connection.state==="PAUSED"&&!identitySafety)))throw new NotFoundException("Webhook route was not found");
+    if(admission.route_count!==1||admission.session_count!==1||!admission.session_id||!admission.opaque_session_id)throw new NotFoundException("Webhook route was not found");
+    const currentSession={id:admission.session_id,state:admission.session_state,opaque_session_id:admission.opaque_session_id,waba_id:admission.waba_id};
     const preference=input.marketingPreference;
     if((input.eventType==="user_preferences")!==Boolean(preference)
-      ||(preference&&(route.provider!=="META"||session.rows[0]?.waba_id!==preference.accountId)))
+      ||(preference&&(route.provider!=="META"||currentSession.waba_id!==preference.accountId)))
       throw new NotFoundException("Webhook route was not found");
     const lifecycleEvent=(route.provider==="WAHA"&&input.eventType==="session.status")
       ||(route.provider==="META"&&(input.eventType==="message.status"||Boolean(preference)));
-    if(!lifecycleEvent&&!identitySafety&&(connection.state!=="WORKING"||session.rows[0]?.state!=="WORKING"))throw new NotFoundException("Webhook route was not found");
-    const currentSession=session.rows[0]!;
+    if(!lifecycleEvent&&!identitySafety&&(connection.state!=="WORKING"||currentSession.state!=="WORKING"))throw new NotFoundException("Webhook route was not found");
     if(route.provider==="META"&&input.eventType==="message.status"&&parseWahaTestRecipientAllowlist(process.env.WASALX_TEST_RECIPIENT_ALLOWLIST)!==undefined){
       const payload=input.payload as {entry?:Array<{changes?:Array<{value?:{statuses?:Array<Record<string,unknown>>}}>}>};
       const status=payload.entry?.[0]?.changes?.[0]?.value?.statuses?.[0];
@@ -185,14 +199,14 @@ export class DatabaseService implements OnModuleDestroy {
       const body=input.payload as {entry?:Array<{id?:unknown}>},account=body.entry?.[0]?.id;
       // Existing WORKING/current-account safety admission retains P03's proof
       // boundary. Only the predecessor/PAUSED exception needs sealed ancestry.
-      if(account!==currentSession.waba_id||connection.state!=="WORKING"||currentSession.state!=="WORKING"||activeRoute.rows[0]?.state==="PAUSED"){
+      if(account!==currentSession.waba_id||connection.state!=="WORKING"||currentSession.state!=="WORKING"||admission.route_state==="PAUSED"){
         const resolved=(await client.query<{resolution:{asset:{providerSessionId:string;phoneNumberId:string;wabaId:string};attributed:boolean}|null}>(
           "SELECT app.resolve_meta_identity_source_asset($1,$2,$3,$4) AS resolution",
           [route.connection_id,input.providerSessionKey,typeof account==="string"?account:null,appId??null])).rows[0]?.resolution;
         if(resolved){
           metaDirectAsset=resolved.asset;
           if(!resolved.attributed)identityChange={schemaVersion:1,scope:"ASSET",previous:[],payloadSha256:input.payloadSha256};
-        }else if(connection.state!=="WORKING"||currentSession.state!=="WORKING"||activeRoute.rows[0]?.state==="PAUSED")throw new NotFoundException("Webhook route was not found");
+        }else if(connection.state!=="WORKING"||currentSession.state!=="WORKING"||admission.route_state==="PAUSED")throw new NotFoundException("Webhook route was not found");
         // A missing exception leaves the original pin for the incumbent strict
         // signed-account trigger; it never silently attributes foreign input.
       }
@@ -210,7 +224,8 @@ export class DatabaseService implements OnModuleDestroy {
     if(preference)await client.query(
       "SELECT app.record_whatsapp_marketing_preference($1,$2,$3,$4,'PREFERENCE_WEBHOOK',$5,$6)",
       [preference.phone,preference.bsuid,preference.optedOut,preference.observedAt,route.connection_id,inserted.rows[0].id]);
-    await client.query("UPDATE connections SET last_provider_event_at=clock_timestamp(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[route.tenant_id,route.connection_id]);
+    // "Last heard from" is shown to people; writing it at most every five seconds keeps the busy connection row small.
+    if(admission.heartbeat_due)await client.query("UPDATE connections SET last_provider_event_at=clock_timestamp(),updated_at=now() WHERE tenant_id=$1 AND id=$2",[route.tenant_id,route.connection_id]);
     return{id:inserted.rows[0].id,duplicate:false};
   })}
   async resolveMetaRoutingRoutes(accountId:string,phoneId:string|null,appId:string,secretReference:string){
@@ -259,6 +274,12 @@ export class DatabaseService implements OnModuleDestroy {
   })}  async onModuleDestroy(){await this.pool.end()}
 }
 export type WebhookRoute={tenant_id:string;connection_id:string;provider:"WAHA"|"META";hmac_secret_reference:string};
+type WebhookAdmission={
+  tenant_active:boolean;duplicate_id:string|null;duplicate_event_type:string|null;duplicate_payload_sha256:string|null;
+  connection_provider:string|null;connection_engine:string|null;connection_state:string|null;heartbeat_due:boolean|null;
+  route_count:number|null;route_state:string|null;
+  session_count:number|null;session_id:string|null;session_state:string|null;opaque_session_id:string|null;waba_id:string|null;
+};
 export type MetaRoutingRoute=WebhookRoute&{provider_session_id:string;phone_number_id:string;account_id:string|null};
 export type ClientRoutingWebhookRoute={tenant_id:string;source_state_id:string;source_id:string;kind:"NOTION"|"ZOHO"|"HTTP_JSON";secret_reference:string};
 type OidcAccount = {

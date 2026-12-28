@@ -68,6 +68,7 @@ type MetaSignupProps = {
   manual?: () => void;
   onNameRejected?: () => void;
   isTargetConnectionRevoked?: () => boolean;
+  initialCapability?: MetaSignupCapabilities;
 } & (
   | {
       target: {
@@ -104,6 +105,7 @@ function MetaSignupSession({
   onNameRejected,
   target,
   isTargetConnectionRevoked,
+  initialCapability,
   purpose = "NEW_NUMBER",
 }: MetaSignupProps) {
   const { t, locale } = useI18n();
@@ -329,21 +331,37 @@ function MetaSignupSession({
       AbortSignal.timeout(20_000),
     ]);
     try {
-      const [capResponse, resumeResponse] = await Promise.all([
-        fetch(`${base}/capabilities`, {
+      let cap: MetaSignupCapabilities;
+      let resumed: { attempt: MetaSignupAttemptView | null };
+      if (initialCapability) {
+        const resumeResponse = await fetch(`${base}/${latestPath}`, {
           cache: "no-store",
           signal: loadSignal,
-        }),
-        fetch(`${base}/${latestPath}`, {
-          cache: "no-store",
-          signal: loadSignal,
-        }),
-      ]);
-      if (controller.signal.aborted) return;
-      const [cap, resumed] = await Promise.all([
-        readResponse<MetaSignupCapabilities>(capResponse),
-        readResponse<{ attempt: MetaSignupAttemptView | null }>(resumeResponse),
-      ]);
+        });
+        if (controller.signal.aborted) return;
+        cap = initialCapability;
+        resumed = await readResponse<{ attempt: MetaSignupAttemptView | null }>(
+          resumeResponse,
+        );
+      } else {
+        const [capResponse, resumeResponse] = await Promise.all([
+          fetch(`${base}/capabilities`, {
+            cache: "no-store",
+            signal: loadSignal,
+          }),
+          fetch(`${base}/${latestPath}`, {
+            cache: "no-store",
+            signal: loadSignal,
+          }),
+        ]);
+        if (controller.signal.aborted) return;
+        [cap, resumed] = await Promise.all([
+          readResponse<MetaSignupCapabilities>(capResponse),
+          readResponse<{ attempt: MetaSignupAttemptView | null }>(
+            resumeResponse,
+          ),
+        ]);
+      }
       if (controller.signal.aborted) return;
       setCapability(cap);
       accept(resumed.attempt);
@@ -1202,9 +1220,7 @@ function MetaSignupSession({
                   waitingForMeta ? "button secondary" : "button primary"
                 }
                 disabled={
-                  !sdkReady ||
-                  uncertain ||
-                  target?.canContinue === false
+                  !sdkReady || uncertain || target?.canContinue === false
                 }
                 aria-busy={pending || waitingForMeta || undefined}
                 aria-disabled={pending || waitingForMeta || undefined}
@@ -1219,9 +1235,7 @@ function MetaSignupSession({
                 type="button"
                 className="button primary"
                 disabled={
-                  uncertain ||
-                  !pinValid ||
-                  target?.canContinue === false
+                  uncertain || !pinValid || target?.canContinue === false
                 }
                 aria-busy={pending || undefined}
                 aria-disabled={pending || undefined}
