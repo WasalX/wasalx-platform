@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RuleMatch, TriggerRule } from "../lib/domain";
 import { groupsUsingRule, ruleSentence } from "../lib/automation-library";
 import { useI18n } from "./I18nProvider";
@@ -9,13 +9,10 @@ import {
   operatorFailureMessage,
   operatorLocalFailure,
 } from "../lib/operator-ui.ts";
-import { type RecordRow, apiError } from "./tenant-ui";
+import { type RecordRow, SectionLoading, apiError } from "./tenant-ui";
 import { counted, librarySentence } from "./AutomationLibrary";
 import { Card, EmptyNote, SectionHead, Tag } from "./design-system/kit";
 import { PageActions } from "./PageActions";
-import { RuleEditor } from "./RuleEditor";
-import { RuleGovernanceDialog } from "./RuleVersions";
-import { RuleOrder } from "./RuleOrder";
 import {
   isCurrentUrlView,
   readWindowSearch,
@@ -23,6 +20,16 @@ import {
 } from "./url-view-state";
 import { idempotentHeaders } from "./rule-sets-client";
 import styles from "./Rules.module.css";
+
+const RuleEditor = lazy(async () => ({
+  default: (await import("./RuleEditor")).RuleEditor,
+}));
+const RuleGovernanceDialog = lazy(async () => ({
+  default: (await import("./RuleVersions")).RuleGovernanceDialog,
+}));
+const RuleOrder = lazy(async () => ({
+  default: (await import("./RuleOrder")).RuleOrder,
+}));
 
 export function Rules({
   rows,
@@ -68,25 +75,34 @@ export function Rules({
     null,
   );
   const testOutput = useRef<HTMLDivElement>(null);
-  const ruleGroups = [
-    ...new Map(
-      [...groups, ...additionalRuleGroups].map((group) => [
-        String(group.id),
-        group,
-      ]),
-    ).values(),
-  ];
+  const ruleGroups = useMemo(
+    () => [
+      ...new Map(
+        [...groups, ...additionalRuleGroups].map((group) => [
+          String(group.id),
+          group,
+        ]),
+      ).values(),
+    ],
+    [additionalRuleGroups, groups],
+  );
   const canLoadMoreGroups = loadedPageHasMore ?? groups.length === 200;
-  const testGroup =
-    ruleGroups.find((group) => String(group.id) === testGroupId) ??
-    ruleGroups[0];
-  const testGroupNameCounts = new Map<string, number>();
-  for (const group of ruleGroups) {
-    const name = String(
-      group.name ?? group.display_name ?? t("tenant.rules.tester.defaultGroup"),
-    );
-    testGroupNameCounts.set(name, (testGroupNameCounts.get(name) ?? 0) + 1);
-  }
+  const testGroup = useMemo(
+    () =>
+      ruleGroups.find((group) => String(group.id) === testGroupId) ??
+      ruleGroups[0],
+    [ruleGroups, testGroupId],
+  );
+  const testGroupNameCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const group of ruleGroups) {
+      const name = String(
+        group.name ?? group.display_name ?? t("tenant.rules.tester.defaultGroup"),
+      );
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  }, [ruleGroups, t]);
   const configuredLimit = Number(testGroup?.max_identifiers ?? 20);
   const maxIdentifiers =
     Number.isInteger(configuredLimit) &&
@@ -202,11 +218,11 @@ export function Rules({
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
-  const openEditor = (rule: TriggerRule | null) => {
+  const openEditor = useCallback((rule: TriggerRule | null) => {
     setEditing({ rule });
     syncUrlViewParams({ tab: rule?.id ?? "new" }, "rules", "push");
-  };
-  const closeEditor = () => {
+  }, []);
+  const closeEditor = useCallback(() => {
     const opened = editing?.rule?.id;
     setEditing(null);
     syncUrlViewParams({ tab: null }, "rules");
@@ -215,28 +231,45 @@ export function Rules({
         .getElementById(opened ? `rule-open-${opened}` : "rule-new")
         ?.focus(),
     );
-  };
-  const draftSaved = (id: string) => {
-    if (editing) closeEditor();
-    setOrdering(false);
-    setVersions({ start: { kind: "activate", id } });
-    onSaved();
-  };
-  const lists = [...new Set(rows.map((rule) => rule.ruleSetName ?? ""))];
+  }, [editing?.rule?.id]);
+  const draftSaved = useCallback(
+    (id: string) => {
+      if (editing) closeEditor();
+      setOrdering(false);
+      setVersions({ start: { kind: "activate", id } });
+      onSaved();
+    },
+    [closeEditor, editing, onSaved],
+  );
+  const groupedRules = useMemo(() => {
+    const byList = new Map<string, TriggerRule[]>();
+    for (const rule of rows) {
+      const list = rule.ruleSetName ?? "";
+      const bucket = byList.get(list);
+      if (bucket) bucket.push(rule);
+      else byList.set(list, [rule]);
+    }
+    return [...byList.entries()].map(([list, items]) => ({
+      list,
+      items: items.toSorted((left, right) => left.priority - right.priority),
+    }));
+  }, [rows]);
   return (
     <div className={`rules-layout ${styles.layout}`}>
       {editing ? (
-        <RuleEditor
-          key={editing.rule?.id ?? "new"}
-          canWrite={canCreate}
-          close={closeEditor}
-          groups={ruleGroups}
-          mutationHeaders={mutationHeaders}
-          openVersions={() => setVersions({})}
-          rows={rows}
-          rule={editing.rule}
-          saved={draftSaved}
-        />
+        <Suspense fallback={<SectionLoading />}>
+          <RuleEditor
+            key={editing.rule?.id ?? "new"}
+            canWrite={canCreate}
+            close={closeEditor}
+            groups={ruleGroups}
+            mutationHeaders={mutationHeaders}
+            openVersions={() => setVersions({})}
+            rows={rows}
+            rule={editing.rule}
+            saved={draftSaved}
+          />
+        </Suspense>
       ) : (
         <>
           <PageActions>
@@ -280,56 +313,23 @@ export function Rules({
               }
             />
             {rows.length ? (
-              lists.map((list) => (
+              groupedRules.map(({ list, items }) => (
                 <div key={list}>
-                  {lists.length > 1 ? (
+                  {groupedRules.length > 1 ? (
                     <h3 className={styles.listName}>
                       <bdi>{list}</bdi>
                     </h3>
                   ) : null}
                   <ol className={styles.rules}>
-                    {rows
-                      .filter((rule) => (rule.ruleSetName ?? "") === list)
-                      .toSorted((left, right) => left.priority - right.priority)
-                      .map((rule, index) => (
-                        <li key={rule.id}>
-                          <span className={styles.position}>
-                            {formatNumber(index + 1, locale)}
-                          </span>
-                          <span className={styles.ruleText}>
-                            <button
-                              id={`rule-open-${rule.id}`}
-                              type="button"
-                              onClick={() => openEditor(rule)}
-                            >
-                              <bdi>{rule.name}</bdi>
-                            </button>
-                            <small>
-                              {librarySentence(
-                                { sentence: ruleSentence(rule) },
-                                locale,
-                                t,
-                              )}
-                            </small>
-                          </span>
-                          <span className={styles.used}>
-                            {counted(
-                              "groups",
-                              groupsUsingRule(rule, ruleGroups).length,
-                              locale,
-                              t,
-                            )}
-                          </span>
-                          {rule.enabled ? (
-                            <span className={styles.on}>
-                              <MarketingIcon name="check" />
-                              {t("library.state.on")}
-                            </span>
-                          ) : (
-                            <Tag>{t("library.state.off")}</Tag>
-                          )}
-                        </li>
-                      ))}
+                    {items.map((rule, index) => (
+                      <RuleRow
+                        key={rule.id}
+                        rule={rule}
+                        position={index + 1}
+                        usedCount={groupsUsingRule(rule, ruleGroups).length}
+                        openEditor={openEditor}
+                      />
+                    ))}
                   </ol>
                 </div>
               ))
@@ -573,29 +573,75 @@ export function Rules({
             </Card>
           ) : null}
           {ordering ? (
-            <RuleOrder
-              close={() => setOrdering(false)}
-              mutationHeaders={mutationHeaders}
-              saved={draftSaved}
-            />
+            <Suspense fallback={<SectionLoading />}>
+              <RuleOrder
+                close={() => setOrdering(false)}
+                mutationHeaders={mutationHeaders}
+                saved={draftSaved}
+              />
+            </Suspense>
           ) : null}
         </>
       )}
       {versions ? (
-        <RuleGovernanceDialog
-          canManage={canCreate}
-          start={versions.start}
-          mutationHeaders={mutationHeaders}
-          close={() => setVersions(null)}
-          changed={() => {
-            if (editing && !unsaved()) closeEditor();
-            onSaved();
-          }}
-        />
+        <Suspense fallback={<SectionLoading />}>
+          <RuleGovernanceDialog
+            canManage={canCreate}
+            start={versions.start}
+            mutationHeaders={mutationHeaders}
+            close={() => setVersions(null)}
+            changed={() => {
+              if (editing && !unsaved()) closeEditor();
+              onSaved();
+            }}
+          />
+        </Suspense>
       ) : null}
     </div>
   );
 }
+
+const RuleRow = memo(function RuleRow({
+  rule,
+  position,
+  usedCount,
+  openEditor,
+}: {
+  rule: TriggerRule;
+  position: number;
+  usedCount: number;
+  openEditor: (rule: TriggerRule) => void;
+}) {
+  const { locale, t } = useI18n();
+  return (
+    <li>
+      <span className={styles.position}>{formatNumber(position, locale)}</span>
+      <span className={styles.ruleText}>
+        <button
+          id={`rule-open-${rule.id}`}
+          type="button"
+          onClick={() => openEditor(rule)}
+        >
+          <bdi>{rule.name}</bdi>
+        </button>
+        <small>
+          {librarySentence({ sentence: ruleSentence(rule) }, locale, t)}
+        </small>
+      </span>
+      <span className={styles.used}>
+        {counted("groups", usedCount, locale, t)}
+      </span>
+      {rule.enabled ? (
+        <span className={styles.on}>
+          <MarketingIcon name="check" />
+          {t("library.state.on")}
+        </span>
+      ) : (
+        <Tag>{t("library.state.off")}</Tag>
+      )}
+    </li>
+  );
+});
 
 const unsaved = () =>
   Boolean(document.querySelector('.rules-layout [data-unsaved="true"]'));

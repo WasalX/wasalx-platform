@@ -53,16 +53,38 @@ import {
   nodeForType,
   workflowStepLabel,
 } from "./flow-model";
-import { FlowOutline } from "./FlowOutline";
+import { SectionLoading } from "../../tenant-ui";
 import { stepProblems } from "./flow-problems";
-import { BotFlowSettings, type EditingDirection } from "./FlowSettings";
-import { FlowSimulator } from "./FlowSimulator";
-import { BotNodeEditor } from "./StepForm";
-import { StepPicker } from "./StepPicker";
+import type { EditingDirection } from "./FlowSettings";
 
 const WorkflowCanvas = lazy(() =>
   import("../../WorkflowCanvas").then((module) => ({
     default: module.WorkflowCanvas,
+  })),
+);
+const FlowOutline = lazy(() =>
+  import("./FlowOutline").then((module) => ({
+    default: module.FlowOutline,
+  })),
+);
+const BotFlowSettings = lazy(() =>
+  import("./FlowSettings").then((module) => ({
+    default: module.BotFlowSettings,
+  })),
+);
+const FlowSimulator = lazy(() =>
+  import("./FlowSimulator").then((module) => ({
+    default: module.FlowSimulator,
+  })),
+);
+const BotNodeEditor = lazy(() =>
+  import("./StepForm").then((module) => ({
+    default: module.BotNodeEditor,
+  })),
+);
+const StepPicker = lazy(() =>
+  import("./StepPicker").then((module) => ({
+    default: module.StepPicker,
   })),
 );
 
@@ -361,7 +383,7 @@ export function FlowEditor({
     ? stepLabel(openStep.id)
     : t("bot.editor.settings");
   const panelBody = openStep ? (
-    <>
+    <Suspense fallback={<SectionLoading />}>
       {stepErrors[openStep.id] ? (
         <p className={styles.stepProblem} role="status">
           {stepErrors[openStep.id]}
@@ -397,9 +419,9 @@ export function FlowEditor({
         first={openIndex === 0}
         last={openIndex === value.nodes.length - 1}
       />
-    </>
+    </Suspense>
   ) : panel.kind === "settings" ? (
-    <>
+    <Suspense fallback={<SectionLoading />}>
       {sheet && error && errorPanel.kind === "settings" ? (
         // The sheet covers the list of problems.
         <p className={styles.stepProblem} role="status">
@@ -414,15 +436,17 @@ export function FlowEditor({
         direction={direction}
         setDirection={setDirection}
       />
-    </>
+    </Suspense>
   ) : null;
   const tryOut = parsed ? (
     // A changed draft starts the conversation again, so the preview never shows an older bot.
-    <FlowSimulator
-      key={JSON.stringify(parsed)}
-      definition={parsed}
-      supportTeams={supportTeams}
-    />
+    <Suspense fallback={<SectionLoading />}>
+      <FlowSimulator
+        key={JSON.stringify(parsed)}
+        definition={parsed}
+        supportTeams={supportTeams}
+      />
+    </Suspense>
   ) : (
     <section
       aria-labelledby="bot-simulator-title"
@@ -434,16 +458,28 @@ export function FlowEditor({
       <p className={styles.tryBlocked}>{t("bots.try.blocked")}</p>
     </section>
   );
-  const shared = {
-    addBetween,
-    definition: value,
-    describeNode,
-    executionOverlays,
-    focusNode,
-    openTrigger: openSettings,
-    problems: stepErrors,
-    stepLabel,
-  };
+  const shared = useMemo(
+    () => ({
+      addBetween,
+      definition: value,
+      describeNode,
+      executionOverlays,
+      focusNode,
+      openTrigger: openSettings,
+      problems: stepErrors,
+      stepLabel,
+    }),
+    [
+      addBetween,
+      describeNode,
+      executionOverlays,
+      focusNode,
+      openSettings,
+      stepErrors,
+      stepLabel,
+      value,
+    ],
+  );
   return (
     <EditorForm
       ref={formRef}
@@ -600,7 +636,9 @@ export function FlowEditor({
             ) : null}
           </div>
           {phone ? (
-            <FlowOutline {...shared} />
+            <Suspense fallback={<SectionLoading />}>
+              <FlowOutline {...shared} />
+            </Suspense>
           ) : (
             <Suspense
               fallback={
@@ -674,7 +712,11 @@ export function FlowEditor({
           <div className={styles.sheetBody}>{panelBody}</div>
         </ModalDialog>
       ) : null}
-      {addAt ? <StepPicker close={() => setAddAt(null)} pick={add} /> : null}
+      {addAt ? (
+        <Suspense fallback={<SectionLoading />}>
+          <StepPicker close={() => setAddAt(null)} pick={add} />
+        </Suspense>
+      ) : null}
       {confirmDiscard ? (
         <ModalDialog
           close={() => setConfirmDiscard(false)}

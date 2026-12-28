@@ -159,7 +159,7 @@ const TriggerCard = memo(function TriggerCard({
   );
 });
 
-function StepEdgeLine({
+const StepEdgeLine = memo(function StepEdgeLine({
   data,
   markerEnd,
   sourceX,
@@ -213,10 +213,12 @@ function StepEdgeLine({
       </EdgeLabelRenderer>
     </>
   );
-}
+});
 
 const nodeTypes = { workflow: WorkflowNode, trigger: TriggerCard };
 const edgeTypes = { step: StepEdgeLine };
+const FIT_VIEW_OPTIONS = { maxZoom: 1, padding: 0.12 } as const;
+const PRO_OPTIONS = { hideAttribution: true } as const;
 
 export function WorkflowCanvas({
   addBetween,
@@ -502,41 +504,60 @@ export function WorkflowCanvas({
   );
 
   // Enter chooses a step; Enter on a chosen step goes on into its fields.
-  const enterChosenNode = (event: KeyboardEvent) => {
-    // The panel may take focus while the key is down; the key must not also press what it lands on.
-    if (
-      ["Enter", " "].includes(event.key) &&
-      (event.target as Element).matches(".react-flow__node")
-    )
-      event.preventDefault();
-    if (event.key !== "Enter" || event.ctrlKey || event.metaKey) return;
-    const node = (event.target as Element).closest(
-      ".react-flow__node.selected",
-    );
-    if (node !== event.target) return;
-    const nodeId = node.getAttribute("data-id");
-    if (!nodeId || nodeId === TRIGGER_ID) return;
-    event.stopPropagation();
-    focusNode(nodeId);
-  };
+  const enterChosenNode = useCallback(
+    (event: KeyboardEvent) => {
+      // The panel may take focus while the key is down; the key must not also press what it lands on.
+      if (
+        ["Enter", " "].includes(event.key) &&
+        (event.target as Element).matches(".react-flow__node")
+      )
+        event.preventDefault();
+      if (event.key !== "Enter" || event.ctrlKey || event.metaKey) return;
+      const node = (event.target as Element).closest(
+        ".react-flow__node.selected",
+      );
+      if (node !== event.target) return;
+      const nodeId = node.getAttribute("data-id");
+      if (!nodeId || nodeId === TRIGGER_ID) return;
+      event.stopPropagation();
+      focusNode(nodeId);
+    },
+    [focusNode],
+  );
 
-  const ariaLabels: Partial<AriaLabelConfig> = {
-    "node.a11yDescription.default": t("bot.canvas.nodeKeyboardHelp"),
-    "node.a11yDescription.keyboardDisabled": t("bot.canvas.nodeKeyboardHelp"),
-    "node.a11yDescription.ariaLiveMessage": ({ x, y }) =>
-      t("bot.canvas.nodeMoved", {
-        x: formatNumber(x, locale),
-        y: formatNumber(y, locale),
-      }),
-    "edge.a11yDescription.default": t("bot.canvas.edgeKeyboardHelp"),
-    "controls.ariaLabel": t("bot.canvas.controls"),
-    "controls.zoomIn.ariaLabel": t("bot.canvas.zoomIn"),
-    "controls.zoomOut.ariaLabel": t("bot.canvas.zoomOut"),
-    "controls.fitView.ariaLabel": t("bot.canvas.fit"),
-    "controls.interactive.ariaLabel": t("bot.canvas.interactive"),
-    "minimap.ariaLabel": t("bot.canvas.minimap"),
-    "handle.ariaLabel": t("bot.canvas.handle"),
-  };
+  const ariaLabels = useMemo<Partial<AriaLabelConfig>>(
+    () => ({
+      "node.a11yDescription.default": t("bot.canvas.nodeKeyboardHelp"),
+      "node.a11yDescription.keyboardDisabled": t("bot.canvas.nodeKeyboardHelp"),
+      "node.a11yDescription.ariaLiveMessage": ({ x, y }) =>
+        t("bot.canvas.nodeMoved", {
+          x: formatNumber(x, locale),
+          y: formatNumber(y, locale),
+        }),
+      "edge.a11yDescription.default": t("bot.canvas.edgeKeyboardHelp"),
+      "controls.ariaLabel": t("bot.canvas.controls"),
+      "controls.zoomIn.ariaLabel": t("bot.canvas.zoomIn"),
+      "controls.zoomOut.ariaLabel": t("bot.canvas.zoomOut"),
+      "controls.fitView.ariaLabel": t("bot.canvas.fit"),
+      "controls.interactive.ariaLabel": t("bot.canvas.interactive"),
+      "minimap.ariaLabel": t("bot.canvas.minimap"),
+      "handle.ariaLabel": t("bot.canvas.handle"),
+    }),
+    [locale, t],
+  );
+
+  const handleInit = useCallback(
+    (flow: ReactFlowInstance<CanvasNode, StepEdge>) => {
+      instance.current = flow;
+    },
+    [],
+  );
+
+  const handleNodeClick = useCallback(
+    (_: unknown, node: CanvasNode) =>
+      node.id === TRIGGER_ID ? openTrigger() : focusNode(node.id),
+    [focusNode, openTrigger],
+  );
 
   return (
     <div
@@ -555,7 +576,7 @@ export function WorkflowCanvas({
           edgeTypes={edgeTypes}
           elementsSelectable
           fitView
-          fitViewOptions={{ maxZoom: 1, padding: 0.12 }}
+          fitViewOptions={FIT_VIEW_OPTIONS}
           maxZoom={1.5}
           minZoom={0.35}
           nodeTypes={nodeTypes}
@@ -564,15 +585,11 @@ export function WorkflowCanvas({
           nodesDraggable
           nodesFocusable
           onConnect={connect}
-          onInit={(flow) => {
-            instance.current = flow;
-          }}
-          onNodeClick={(_, node) =>
-            node.id === TRIGGER_ID ? openTrigger() : focusNode(node.id)
-          }
+          onInit={handleInit}
+          onNodeClick={handleNodeClick}
           onNodeDragStop={finishNodeDrag}
           onNodesChange={changeNodes}
-          proOptions={{ hideAttribution: true }}
+          proOptions={PRO_OPTIONS}
         >
           <Background gap={24} size={1} />
           {/* A map only helps once the flow no longer fits. */}
