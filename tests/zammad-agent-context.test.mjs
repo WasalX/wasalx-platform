@@ -1544,12 +1544,14 @@ test("Zammad JWT resolution uses a dedicated per-instance key, never the REST AP
       authorization: "Bearer read-only-sidecar-token",
       body: { reference: referenceA },
     });
+    resolver.clearSigningSecretCache();
     globalThis.fetch = async () => new Response(JSON.stringify({ token: restApiToken }), { status: 200 });
     await assert.rejects(
       () => resolver.resolveSigningSecret(referenceA, ownerA),
       (error) => error.message === "Secure Zammad service credentials could not be resolved." &&
         !error.message.includes(restApiToken) && !error.message.includes(referenceA),
     );
+    resolver.clearSigningSecretCache();
     globalThis.fetch = async () => new Response(JSON.stringify({
       token: jwtSecret,
       jwt_secret: jwtSecret,
@@ -1560,6 +1562,7 @@ test("Zammad JWT resolution uses a dedicated per-instance key, never the REST AP
       (error) => error.message === "Secure Zammad service credentials could not be resolved." &&
         !error.message.includes(jwtSecret) && !error.message.includes(referenceA),
     );
+    resolver.clearSigningSecretCache();
     globalThis.fetch = async () => new Response(JSON.stringify({
       token: restApiToken,
       jwt_secret: jwtSecret,
@@ -1569,6 +1572,7 @@ test("Zammad JWT resolution uses a dedicated per-instance key, never the REST AP
       (error) => error.message === "Secure Zammad service credentials could not be resolved." &&
         !error.message.includes(instanceA) && !error.message.includes(referenceA),
     );
+    resolver.clearSigningSecretCache();
     globalThis.fetch = async () => new Response(JSON.stringify({
       token: restApiToken,
       jwt_secret: jwtSecret,
