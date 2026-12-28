@@ -54,15 +54,29 @@ import {
   workflowStepLabel,
 } from "./flow-model";
 import { FlowOutline } from "./FlowOutline";
+import { SectionLoading } from "../../tenant-ui";
 import { stepProblems } from "./flow-problems";
-import { BotFlowSettings, type EditingDirection } from "./FlowSettings";
-import { FlowSimulator } from "./FlowSimulator";
-import { BotNodeEditor } from "./StepForm";
+import type { EditingDirection } from "./FlowSettings";
 import { StepPicker } from "./StepPicker";
 
 const WorkflowCanvas = lazy(() =>
   import("../../WorkflowCanvas").then((module) => ({
     default: module.WorkflowCanvas,
+  })),
+);
+const BotFlowSettings = lazy(() =>
+  import("./FlowSettings").then((module) => ({
+    default: module.BotFlowSettings,
+  })),
+);
+const FlowSimulator = lazy(() =>
+  import("./FlowSimulator").then((module) => ({
+    default: module.FlowSimulator,
+  })),
+);
+const BotNodeEditor = lazy(() =>
+  import("./StepForm").then((module) => ({
+    default: module.BotNodeEditor,
   })),
 );
 
@@ -81,6 +95,12 @@ function useNarrow(query: string) {
     () => window.matchMedia(query).matches,
     () => false,
   );
+}
+
+/** Runs once the code of its Suspense boundary has arrived: effects wait while a boundary shows its fallback. */
+function WhenShown({ run }: { run: () => void }) {
+  useEffect(run, [run]);
+  return null;
 }
 
 export function FlowEditor({
@@ -260,18 +280,24 @@ export function FlowEditor({
     [],
   );
   const openSettings = useCallback(() => setPanel({ kind: "settings" }), []);
+  // The first step waits for its form to download, so its focus waits with it.
+  const focusTarget = useRef<string | null>(null);
+  const focusStep = useCallback(() => {
+    const target = document.getElementById(`bot-node-${focusTarget.current}`);
+    if (!target) return;
+    focusTarget.current = null;
+    target.scrollIntoView({ behavior: "auto", block: "nearest" });
+    target
+      .querySelector<HTMLElement>("select, input, textarea, button")
+      ?.focus({ preventScroll: true });
+  }, []);
   const focusNode = useCallback(
     (nodeId: string) => {
+      focusTarget.current = nodeId;
       selectNode(nodeId);
-      window.requestAnimationFrame(() => {
-        const target = document.getElementById(`bot-node-${nodeId}`);
-        target?.scrollIntoView({ behavior: "auto", block: "nearest" });
-        target
-          ?.querySelector<HTMLElement>("select, input, textarea, button")
-          ?.focus({ preventScroll: true });
-      });
+      window.requestAnimationFrame(focusStep);
     },
-    [selectNode],
+    [focusStep, selectNode],
   );
   const addBetween = useCallback(
     (source: string | null, handle: string) => setAddAt({ source, handle }),
@@ -348,7 +374,10 @@ export function FlowEditor({
   ];
   const showProblem = (target: Panel) =>
     target.kind === "step" ? focusNode(target.id) : setPanel(target);
-  const closePanel = () => setPanel({ kind: "try" });
+  const closePanel = () => {
+    focusTarget.current = null;
+    setPanel({ kind: "try" });
+  };
   const openStep =
     panel.kind === "step"
       ? value.nodes.find((node) => node.id === panel.id)
@@ -361,7 +390,7 @@ export function FlowEditor({
     ? stepLabel(openStep.id)
     : t("bot.editor.settings");
   const panelBody = openStep ? (
-    <>
+    <Suspense fallback={<SectionLoading />}>
       {stepErrors[openStep.id] ? (
         <p className={styles.stepProblem} role="status">
           {stepErrors[openStep.id]}
@@ -397,9 +426,10 @@ export function FlowEditor({
         first={openIndex === 0}
         last={openIndex === value.nodes.length - 1}
       />
-    </>
+      <WhenShown run={focusStep} />
+    </Suspense>
   ) : panel.kind === "settings" ? (
-    <>
+    <Suspense fallback={<SectionLoading />}>
       {sheet && error && errorPanel.kind === "settings" ? (
         // The sheet covers the list of problems.
         <p className={styles.stepProblem} role="status">
@@ -414,15 +444,17 @@ export function FlowEditor({
         direction={direction}
         setDirection={setDirection}
       />
-    </>
+    </Suspense>
   ) : null;
   const tryOut = parsed ? (
     // A changed draft starts the conversation again, so the preview never shows an older bot.
-    <FlowSimulator
-      key={JSON.stringify(parsed)}
-      definition={parsed}
-      supportTeams={supportTeams}
-    />
+    <Suspense fallback={<SectionLoading />}>
+      <FlowSimulator
+        key={JSON.stringify(parsed)}
+        definition={parsed}
+        supportTeams={supportTeams}
+      />
+    </Suspense>
   ) : (
     <section
       aria-labelledby="bot-simulator-title"

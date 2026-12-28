@@ -4,7 +4,15 @@ import {
   draftSupportQueues,
   type SupportQueueOrigin,
 } from "../lib/client-routing-draft";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { customerChanges } from "../lib/customers";
 import { formatNumber } from "../lib/i18n/format";
 import {
@@ -35,22 +43,29 @@ import {
   type RoutingIntegration,
   type Row,
 } from "./customers/shared";
-import {
-  RoutingDraftEditor,
-  withNewCustomer,
-} from "./customers/CustomerEditor";
 import { CustomerList, RoutingQueueWarnings } from "./customers/CustomerList";
-import { RoutingSimulator } from "./customers/CustomerTest";
 import { changeLabel, PublishBar } from "./customers/PublishBar";
-import { SourceList } from "./customers/SourceList";
 import styles from "./customers/customers.module.css";
 import { Card, EmptyNote } from "./design-system/kit";
 import { ModalDialog, useEditorReturnFocus } from "./ModalDialog";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { NativeRoutingSync } from "./NativeRoutingSync";
 import { PageActions } from "./PageActions";
+import { SectionLoading } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
+
+const RoutingDraftEditor = lazy(async () => ({
+  default: (await import("./customers/CustomerEditor")).RoutingDraftEditor,
+}));
+const RoutingSimulator = lazy(async () => ({
+  default: (await import("./customers/CustomerTest")).RoutingSimulator,
+}));
+const SourceList = lazy(async () => ({
+  default: (await import("./customers/SourceList")).SourceList,
+}));
+const NativeRoutingSync = lazy(async () => ({
+  default: (await import("./NativeRoutingSync")).NativeRoutingSync,
+}));
 
 export { ConnectedDataServices } from "./customers/ConnectedDataServices";
 
@@ -527,6 +542,8 @@ export function ClientRouting({
           .map((group) => group.id),
       });
       const initial = { ...base, supportGroupIds: queues.ids };
+      // Loaded before the editor opens, so a failed download is reported here and not as a broken page.
+      const { withNewCustomer } = await import("./customers/CustomerEditor");
       if (customer === "new") {
         const next = withNewCustomer(initial, t("routing.editor.newClient"));
         openEditor(next, queues.origin, {
@@ -884,29 +901,33 @@ export function ClientRouting({
                 }
               />
             </Card>
-            <SourceList
-              canWrite={canWrite}
-              clients={definition.clients}
-              sources={definition.sources}
-              states={selected.state === "ACTIVE" ? sourceStates : []}
-              error={selected.state === "ACTIVE" ? sourceError : null}
-              reload={loadSources}
-              syncingSource={syncingSource}
-              syncSource={syncSource}
-              versionState={String(selected.state)}
-              qualifications={visibleQualificationStates}
-              integrations={integrations}
-              qualifyingSource={qualifyingSource}
-              qualifySource={qualifySource}
-            />
-            <RoutingSimulator
-              key={`${String(selected.id)}:${String(selected.revision)}:${String(selected.snapshot_sha256)}`}
-              versionId={String(selected.id)}
-              connections={connections}
-              clients={definition.clients}
-              catalog={catalog}
-              mutationHeaders={mutationHeaders}
-            />
+            <Suspense fallback={<SectionLoading />}>
+              <SourceList
+                canWrite={canWrite}
+                clients={definition.clients}
+                sources={definition.sources}
+                states={selected.state === "ACTIVE" ? sourceStates : []}
+                error={selected.state === "ACTIVE" ? sourceError : null}
+                reload={loadSources}
+                syncingSource={syncingSource}
+                syncSource={syncSource}
+                versionState={String(selected.state)}
+                qualifications={visibleQualificationStates}
+                integrations={integrations}
+                qualifyingSource={qualifyingSource}
+                qualifySource={qualifySource}
+              />
+            </Suspense>
+            <Suspense fallback={<SectionLoading />}>
+              <RoutingSimulator
+                key={`${String(selected.id)}:${String(selected.revision)}:${String(selected.snapshot_sha256)}`}
+                versionId={String(selected.id)}
+                connections={connections}
+                clients={definition.clients}
+                catalog={catalog}
+                mutationHeaders={mutationHeaders}
+              />
+            </Suspense>
             {canWrite ? (
               <details className="routing-raw">
                 <summary>{t("routing.detail.raw")}</summary>
@@ -1000,38 +1021,42 @@ export function ClientRouting({
               ) : null}
             </div>
           </section>
-          <NativeRoutingSync
-            canWrite={canWrite}
-            mutationHeaders={mutationHeaders}
-            catalog={catalog}
-            refreshKey={JSON.stringify(
-              versions.map((row) => [row.id, row.revision, row.state]),
-            )}
-          />
+          <Suspense fallback={<SectionLoading />}>
+            <NativeRoutingSync
+              canWrite={canWrite}
+              mutationHeaders={mutationHeaders}
+              catalog={catalog}
+              refreshKey={JSON.stringify(
+                versions.map((row) => [row.id, row.revision, row.state]),
+              )}
+            />
+          </Suspense>
         </div>
       </div>
       {editor !== null ? (
-        <RoutingDraftEditor
-          value={editor}
-          initial={editorStart?.initial ?? editor}
-          openCustomer={editorStart?.openCustomer ?? null}
-          separateDraft={
-            waiting && selected?.state !== "DRAFT"
-              ? Number(waiting.version)
-              : null
-          }
-          error={error}
-          supportOrigin={supportOrigin}
-          connections={connections}
-          busy={busy}
-          externalConnectorsEnabled={externalConnectorsEnabled}
-          setValue={setEditor}
-          cancel={closeEditor}
-          save={create}
-          catalog={catalog}
-          catalogAvailable={catalogAvailable}
-          integrations={integrations}
-        />
+        <Suspense fallback={<SectionLoading />}>
+          <RoutingDraftEditor
+            value={editor}
+            initial={editorStart?.initial ?? editor}
+            openCustomer={editorStart?.openCustomer ?? null}
+            separateDraft={
+              waiting && selected?.state !== "DRAFT"
+                ? Number(waiting.version)
+                : null
+            }
+            error={error}
+            supportOrigin={supportOrigin}
+            connections={connections}
+            busy={busy}
+            externalConnectorsEnabled={externalConnectorsEnabled}
+            setValue={setEditor}
+            cancel={closeEditor}
+            save={create}
+            catalog={catalog}
+            catalogAvailable={catalogAvailable}
+            integrations={integrations}
+          />
+        </Suspense>
       ) : null}
       {activationTarget ? (
         <ModalDialog

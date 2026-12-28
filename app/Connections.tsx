@@ -1,5 +1,14 @@
 "use client";
-import { lazy, type ReactNode, Suspense, useState } from "react";
+import {
+  lazy,
+  memo,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useMemo,
+  useState,
+} from "react";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { PageActions } from "./PageActions";
@@ -32,13 +41,15 @@ import {
 import styles from "./Connections.module.css";
 
 const ConnectedDataServices = lazy(async () => ({
-  default: (await import("./ClientRouting")).ConnectedDataServices,
+  default: (await import("./customers/ConnectedDataServices"))
+    .ConnectedDataServices,
 }));
 
 /** Search and the state filter appear only when the numbers no longer fit at a glance. */
 const FILTERS_FROM = 6;
 /** A number with more groups than this shows the rest on the groups screen. */
 const GROUPS_SHOWN = 6;
+const EMPTY_GROUPS: RecordRow[] = [];
 const HUES: Record<ChannelTone, Hue> = {
   success: "teal",
   warning: "amber",
@@ -58,7 +69,7 @@ export function Connections({
   onConnect,
   canConfigure,
   mutationHeaders,
-  groups = [],
+  groups = EMPTY_GROUPS,
   canReadBots = false,
   openBots,
   openGroups,
@@ -85,19 +96,47 @@ export function Connections({
       Boolean(bots?.length),
   );
   const [state, setState] = useState("ALL");
+  const deferredQuery = useDeferredValue(query);
   const filterable = rows.length >= FILTERS_FROM;
-  const states = [...new Set(rows.map((row) => stateOf(row).id))].sort();
+  const states = useMemo(
+    () => [...new Set(rows.map((row) => stateOf(row).id))].sort(),
+    [rows],
+  );
   // A filter whose option disappeared after a state change falls back to "All" instead of hiding every row.
   const activeState = filterable && states.includes(state) ? state : "ALL";
-  const search = filterable ? query.trim().toLowerCase() : "";
-  const kind = (row: RecordRow) =>
-    t(isOfficial(row) ? "channels.kind.official" : "channels.kind.phone");
-  const filtered = rows.filter(
-    (row) =>
-      (activeState === "ALL" || stateOf(row).id === activeState) &&
-      `${row.name} ${row.phone ?? ""} ${phoneNumberText(row.phone)} ${kind(row)}`
-        .toLowerCase()
-        .includes(search),
+  const search = filterable ? deferredQuery.trim().toLowerCase() : "";
+  const kind = useCallback(
+    (row: RecordRow) =>
+      t(isOfficial(row) ? "channels.kind.official" : "channels.kind.phone"),
+    [t],
+  );
+  const groupsByConnection = useMemo(() => {
+    const grouped = new Map<string, RecordRow[]>();
+    for (const group of groups) {
+      const key = String(group.connection_id ?? "");
+      const existing = grouped.get(key);
+      if (existing) existing.push(group);
+      else grouped.set(key, [group]);
+    }
+    return grouped;
+  }, [groups]);
+  const botsByConnection = useMemo(
+    () =>
+      new Map(
+        rows.map((row) => [String(row.id), activeBots(bots, String(row.id))]),
+      ),
+    [bots, rows],
+  );
+  const filtered = useMemo(
+    () =>
+      rows.filter(
+        (row) =>
+          (activeState === "ALL" || stateOf(row).id === activeState) &&
+          `${row.name} ${row.phone ?? ""} ${phoneNumberText(row.phone)} ${kind(row)}`
+            .toLowerCase()
+            .includes(search),
+      ),
+    [activeState, kind, rows, search],
   );
   return (
     <div className={styles.page}>
@@ -153,22 +192,23 @@ export function Connections({
               <span>{t("channels.columns.team")}</span>
             </div>
             <ul className={styles.list}>
-              {filtered.map((row) => (
-                <NumberCard
-                  key={String(row.id)}
-                  row={row}
-                  kind={kind(row)}
-                  canConfigure={canConfigure}
-                  open={() => open(String(row.id))}
-                  groups={groups.filter(
-                    (group) => group.connection_id === row.id,
-                  )}
-                  bots={activeBots(bots, String(row.id))}
-                  teamNames={teamNames}
-                  openBots={openBots}
-                  openGroups={openGroups}
-                />
-              ))}
+              {filtered.map((row) => {
+                const rowId = String(row.id);
+                return (
+                  <NumberCard
+                    key={rowId}
+                    row={row}
+                    kind={kind(row)}
+                    canConfigure={canConfigure}
+                    open={open}
+                    groups={groupsByConnection.get(rowId) ?? EMPTY_GROUPS}
+                    bots={botsByConnection.get(rowId) ?? null}
+                    teamNames={teamNames}
+                    openBots={openBots}
+                    openGroups={openGroups}
+                  />
+                );
+              })}
             </ul>
           </>
         ) : (
@@ -190,7 +230,7 @@ export function Connections({
   );
 }
 
-function NumberCard({
+const NumberCard = memo(function NumberCard({
   row,
   kind,
   canConfigure,
@@ -204,7 +244,7 @@ function NumberCard({
   row: RecordRow;
   kind: string;
   canConfigure: boolean;
-  open: () => void;
+  open: (id: string) => void;
   groups: RecordRow[];
   bots: RecordRow[] | null;
   teamNames: ReadonlyMap<string, string>;
@@ -213,6 +253,7 @@ function NumberCard({
 }) {
   const { t, locale } = useI18n();
   const id = String(row.id);
+  const openSelf = useCallback(() => open(id), [id, open]);
   const name = String(row.name);
   const state = stateOf(row);
   const action = canConfigure ? state.action : null;
@@ -240,7 +281,7 @@ function NumberCard({
             type="button"
             data-connection-action={id}
             aria-label={t("tenant.connections.viewNamed", { name })}
-            onClick={open}
+            onClick={openSelf}
           >
             <bdi>{name}</bdi>
           </button>
@@ -278,7 +319,7 @@ function NumberCard({
               className="button primary"
               type="button"
               aria-label={t(`channels.action.${action}Named`, { name })}
-              onClick={open}
+              onClick={openSelf}
             >
               {t(`channels.action.${action}`)}
             </button>
@@ -302,7 +343,7 @@ function NumberCard({
         icon="user"
         label={t("number.privateChats")}
         name={t("channels.privateChatsNamed", { name })}
-        open={openBots ?? open}
+        open={openBots ?? openSelf}
         handledBy={
           bot ? (
             <Tag hue="violet" icon="bot">
@@ -361,7 +402,7 @@ function NumberCard({
       ) : null}
     </Card>
   );
-}
+});
 
 /** One kind of conversation on a number: what it is, what handles it, and the team it goes to. */
 function Route({
