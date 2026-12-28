@@ -72,7 +72,7 @@ function auditPageSql(where: string, limit: string, namedRoots?: string) {
 }
 
 const AUDIT_TARGET_FILTER = `AND app.audit_target_hash(a.target_id) = app.audit_target_hash($5)
-  AND app.audit_target_key(a.target_id) COLLATE "C" = app.audit_target_key($5)`;
+  AND app.audit_target_lookup_key(a.target_id) COLLATE "C" = app.audit_target_lookup_key($5)`;
 
 // The cursor's own row keeps the microseconds that its JSON timestamp loses. Without them, the
 // next page would skip events recorded in the same millisecond. Row-level security keeps COALESCE out
