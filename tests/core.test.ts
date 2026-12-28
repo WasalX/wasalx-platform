@@ -125,3 +125,38 @@ test("Connect number and the invite display name use the server's own rules", as
     ["app/people/InviteDialog.tsx", /invitationDisplayNameProblem\(displayName\)/u],
   ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);
 });
+
+test("Deliveries reprocess, Meta routing reference, and Meta transition fields share server field rules and busy helpers (#1516, #1529)", async () => {
+  const rules = await import("../packages/core/src/operator-field-rules.ts");
+  for (const [value, expected] of [
+    ["", "required"], ["   ", "required"], [null, "required"],
+    ["CASE-401", null], [" " + "x".repeat(256) + " ", null],
+    ["x".repeat(257), "long"], ["CASE\u0007-1", "control"], ["CASE\t1", "control"],
+  ] as const) assert.equal(rules.reviewReferenceProblem(value), expected, JSON.stringify(value));
+  for (const [value, expected] of [
+    ["", "required"], ["   ", "required"], ["not-a-uuid", "format"],
+    ["10000000-0000-4000-8000-000000000001", null],
+    ["  10000000-0000-4000-8000-000000000001  ", null],
+  ] as const) assert.equal(rules.connectionReferenceProblem(value), expected, JSON.stringify(value));
+  for (const [value, expected] of [
+    ["", "required"], ["a".repeat(63), "format"], ["A".repeat(64), "format"], ["a".repeat(64), null],
+  ] as const) assert.equal(rules.sha256HexProblem(value), expected, JSON.stringify(value));
+  for (const [value, expected] of [
+    ["", "required"], ["9", null], ["9".repeat(32), null], ["9".repeat(33), "long"], ["9a", "format"],
+  ] as const) assert.equal(rules.metaTransitionReceiverIdProblem(value), expected, JSON.stringify(value));
+  for (const [value, expected] of [
+    ["", "required"], ["2026.10_v1-a", null], ["a".repeat(128), null], ["a".repeat(129), "long"], ["bad version!", "format"],
+  ] as const) assert.equal(rules.metaTransitionTermsVersionProblem(value), expected, JSON.stringify(value));
+  for (const [value, expected] of [
+    ["", "required"], ["Approved terms", null], ["a".repeat(32_768), null], ["a".repeat(32_769), "long"],
+    ["ش".repeat(16_384), null], ["ش".repeat(16_385), "long"],
+  ] as const) assert.equal(rules.metaTransitionTermsTextProblem(value), expected, JSON.stringify(value));
+  for (const [path, rule] of [
+    ["app/Deliveries.tsx", /reviewReferenceProblem[\s\S]*focusFirstInvalidField[\s\S]*busyButton/u],
+    ["app/CaseLifecycle.tsx", /busyButton/u],
+    ["app/MetaCustomerPaymentPolicy.tsx", /busyButton/u],
+    ["app/platform/PlatformConsole.tsx", /connectionReferenceProblem[\s\S]*focusFirstInvalidField[\s\S]*busyButton/u],
+    ["app/platform/MetaTransitionOperator.tsx", /sha256HexProblem[\s\S]*metaTransitionReceiverIdProblem[\s\S]*metaTransitionTermsVersionProblem[\s\S]*metaTransitionTermsTextProblem[\s\S]*focusFirstInvalidField[\s\S]*busyButton/u],
+    ["app/platform/MetaCostManagement.tsx", /busyButton/u],
+  ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);
+});

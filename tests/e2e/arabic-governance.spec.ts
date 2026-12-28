@@ -15,6 +15,7 @@ import {
 import { registerHelpDeskHealthJourney } from "./help-desk-health.fixture";
 import { registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
+import { registerDeliveryCaseFormJourneys } from "./deliveries-cases-forms.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import {
   registerSliceThreeAccessJourneys,
@@ -118,3 +119,4 @@ registerSliceThreeAccessJourneys("ar", role, open, expectBackendError);
 registerSliceThreeTabletJourneys("ar", role, open);
 registerSliceThreeUiRegressions("ar", role, open, expectBackendError);
 registerSettingsControlJourneys("ar", role);
+registerDeliveryCaseFormJourneys("ar", role, open);

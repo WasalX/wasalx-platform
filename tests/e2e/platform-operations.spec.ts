@@ -26,6 +26,7 @@ import {
 } from "../support/platform-console.mjs";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 import { expectAxeClean } from "../helpers/axe";
+import { expectFieldError } from "./field-errors";
 import { expectNameStartsWithLabel } from "./label-in-name";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
@@ -1201,18 +1202,39 @@ async function verifyStaleSuspension(
     .getByRole("button", { name: t("platform.metaRouting.open"), exact: true })
     .click();
   const routing = page.getByRole("dialog");
-  await routing
-    .getByRole("textbox", {
-      name: t("platform.metaRouting.connectionReference"),
-      exact: true,
-    })
-    .fill(connectionId);
-  await routing
-    .getByRole("button", {
-      name: t("platform.metaRouting.resolve"),
-      exact: true,
-    })
-    .click();
+  const connectionInput = routing.getByRole("textbox", {
+    name: t("platform.metaRouting.connectionReference"),
+    exact: true,
+  });
+  const resolveButton = routing.getByRole("button", {
+    name: t("platform.metaRouting.resolve"),
+    exact: true,
+  });
+  await expect(resolveButton).toBeEnabled();
+  await resolveButton.click();
+  await expectFieldError(
+    locale,
+    routing,
+    connectionInput,
+    "meta-routing-connection-error",
+    t("platform.metaRouting.connectionReferenceRequired"),
+  );
+  await expect(connectionInput).toBeFocused();
+  const overlongInvalid = "not-a-uuid-at-all-12345678901234567890123";
+  await connectionInput.fill(overlongInvalid);
+  await expect(connectionInput).toHaveValue(overlongInvalid);
+  await resolveButton.click();
+  await expectFieldError(
+    locale,
+    routing,
+    connectionInput,
+    "meta-routing-connection-error",
+    t("platform.metaRouting.connectionReferenceInvalid"),
+  );
+  await expect(connectionInput).toBeFocused();
+  await connectionInput.fill(connectionId);
+  await expect(connectionInput).not.toHaveAttribute("aria-invalid");
+  await resolveButton.click();
   const observedAt = routing.getByLabel(t("platform.metaRouting.observedAt"), {
     exact: true,
   });
