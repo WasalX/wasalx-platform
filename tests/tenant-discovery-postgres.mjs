@@ -106,8 +106,11 @@ export async function verifyTenantDiscovery({ adminUrl, appUrl }) {
       "provider_sessions",
       "event_inbox",
       "normalized_messages",
-    ])
+    ]) {
+      // Rolled back like the rest, so rows left by earlier runs cannot make an index look costly.
+      await admin.query(`REINDEX TABLE ${table}`);
       await admin.query(`ANALYZE ${table}`);
+    }
     const id = async (kind, number) =>
       (await admin.query(`SELECT ${fixture(kind, "$1::text")} AS id`, [number]))
         .rows[0].id;
