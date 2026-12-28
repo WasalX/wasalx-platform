@@ -20,6 +20,7 @@ import {
   transitionOperatorSpec,
 } from "./helpers/tenant-lanes.mjs";
 import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
+import { expectedOperatorCases } from "./hosted-platform-operator.mjs";
 import {
   commands,
   hostedApplicationOwns,
@@ -466,6 +467,16 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         assert.deepEqual(
           costTablet.map((row) => [row.file, row.project]),
           [["meta-cost-operator.spec.ts", "tablet-820"]],
+        );
+        const discoveredCounts = new Map();
+        for (const row of cases) {
+          const key = `${row.file}/${row.project}`;
+          discoveredCounts.set(key, (discoveredCounts.get(key) ?? 0) + 1);
+        }
+        assert.deepEqual(
+          discoveredCounts,
+          expectedOperatorCases,
+          `Operator runner expected case counts must match discovered ${locale} cases`,
         );
       }
     },

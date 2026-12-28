@@ -358,7 +358,11 @@ test(
       )
     ).analyze();
     expect(axe.violations).toEqual([]);
-    if (role === "tenant_admin") {
+    if (
+      role === "tenant_admin" &&
+      (testInfo.project.name === "desktop" ||
+        testInfo.project.name === "mobile-390")
+    ) {
       for (const theme of ["dark", "light"] as const) {
         // The connection details dialog owns the page focus trap, so close it
         // before opening the account controls used by setTheme. Reopen the

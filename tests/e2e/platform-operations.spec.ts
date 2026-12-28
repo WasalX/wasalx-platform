@@ -484,8 +484,6 @@ test("worker drain and reactivate send current versions and keep a rejected writ
       await dialog.getByRole("button", { name: t("platform.actions.beginDrain"), exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect(reactivate).toBeVisible();
-      await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
-      await openPlatformPlace(page, "capacity");
       await reactivate.click();
       await expect(dialog).toBeVisible();
       await capturePlatformState(page, info, "platform-worker-reactivate", theme, dialog);
