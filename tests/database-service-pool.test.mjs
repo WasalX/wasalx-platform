@@ -56,3 +56,19 @@ test("a connection that rolled back returns to the pool", async () => {
   assert.equal(statements.at(-1), "ROLLBACK");
   assert.deepEqual(released, [undefined]);
 });
+
+test("an invitation whose connection cannot roll back discards it and reports the first error", async () => {
+  const lost = new Error("connection lost");
+  const { database, released } = service(async (sql) => {
+    if (sql === "ROLLBACK") throw lost;
+    return { rows: [{ invited_email: "invited@example.test" }], rowCount: 1 };
+  });
+  const first = new Error("account creation failed");
+  await assert.rejects(
+    database.withInvitationAccount("synthetic-token-hash", async () => {
+      throw first;
+    }),
+    (error) => error === first,
+  );
+  assert.deepEqual(released, [lost]);
+});
