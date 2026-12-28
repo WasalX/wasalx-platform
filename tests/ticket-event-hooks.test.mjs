@@ -54,7 +54,13 @@ function database({mode='CUSTOM',kind='reference_received',initial='OPEN',reacti
   if(sql.startsWith('SELECT 1 FROM group_bindings'))return result([{}]);
   if(sql.includes('SELECT 1 FROM group_disclosure_deliveries'))return result(disclosures.includes(values[2])?[{}]:[]);
   if(sql.includes('INSERT INTO group_disclosure_deliveries')){disclosures.push(values[2]);return result([{}]);}
-  if(sql.trimStart().startsWith('INSERT INTO delivery_outbox')){const custom=sql.includes('ticket_event_execution_id');const item={id:'delivery-'+deliveries.length,body:values[custom?4:5],key:values[custom?7:7],reply:values[custom?6:6],type:custom?values[5]:'text/plain',custom};deliveries.push(item);return result([{id:item.id}]);}
+  if(sql.trimStart().startsWith('INSERT INTO delivery_outbox')){
+   const custom=sql.includes('ticket_event_execution_id'),first=deliveries.length;
+   // Ticket event feedback arrives as one array per column; an acknowledgement is a single row.
+   deliveries.push(...(custom?values[8].map((key,index)=>({body:values[5][index],type:values[6][index],reply:values[7][index],key})):[{body:values[5],type:'text/plain',reply:values[6],key:values[7]}])
+    .map((row,index)=>({id:'delivery-'+(first+index),...row,custom})));
+   return result(deliveries.slice(first).map(row=>({id:row.id,idempotency_key:row.key})));
+  }
   if(sql.startsWith('INSERT INTO delivery_ticket_links'))return result([{}]);
   throw new Error('Unexpected query '+sql);
  }};
