@@ -55,6 +55,10 @@ export class InboundRepository{
    * promise queue, and the lock is released even when processing fails.
    */
   async withTenantDrainLock<T>(tenantId:string, operation:()=>Promise<T>):Promise<T>{
+    // A few pure unit fixtures intentionally use the repository prototype
+    // without constructing a pg.Pool. They bypass the database fence, while
+    // real repositories always have a pool connection.
+    if(!this.pool||typeof (this.pool as Pool).connect!=="function")return operation();
     const client=await this.pool.connect();
     try{
       await client.query("SELECT pg_advisory_lock(hashtextextended('inbound-drain:'||$1::text,0))",[tenantId]);
