@@ -415,3 +415,43 @@ test("manual setup console expectations consume only exact fixture failures once
   assert.equal(consume(page, message(503)), false);
   assert.equal(failures.length, 0);
 });
+
+test("connection detail field validation, disconnect description, and busy focus contracts (#1516, #1529)", async () => {
+  const [detail, teamActions, enTenant, arTenant] = await Promise.all([
+    read("app/ConnectionDetail.tsx"),
+    read("tests/e2e/team-actions.fixture.ts"),
+    read("lib/i18n/messages/en/tenant.ts"),
+    read("lib/i18n/messages/ar/tenant.ts"),
+  ]);
+  // Pairing phone, manual passkey assertion, and send-policy reason stay enabled and name field errors.
+  assert.doesNotMatch(detail, /disabled=\{!pairingPhone\.trim\(\)\}/u);
+  assert.doesNotMatch(detail, /disabled=\{!manualAssertion\.trim\(\)\}/u);
+  assert.doesNotMatch(detail, /disabled=\{reason\.trim\(\)\.length\s*<\s*3\}/u);
+  for (const id of [
+    "connection-pairing-phone-error",
+    "connection-passkey-assertion-error",
+    "waha-send-policy-reason-error",
+  ]) {
+    assert.match(detail, new RegExp(`id="${id}"`, "u"));
+  }
+  assert.match(detail, /id="connection-pairing-phone"[\s\S]*?aria-invalid=\{Boolean\(shownPairingPhoneError\) \|\| undefined\}/u);
+  assert.match(detail, /id="connection-passkey-assertion"[\s\S]*?aria-invalid=\{Boolean\(shownManualAssertionError\) \|\| undefined\}/u);
+  assert.match(detail, /id="waha-send-policy-reason"[\s\S]*?aria-invalid=\{Boolean\(shownReasonError\) \|\| undefined\}/u);
+  // DISCONNECT keeps its exact typed gate and links its phrase instruction via aria-describedby.
+  assert.match(detail, /id="connection-disconnect-instruction"/u);
+  assert.match(detail, /id="connection-disconnect-phrase"[\s\S]*?aria-describedby="connection-disconnect-instruction"/u);
+  assert.match(detail, /confirmation !== "DISCONNECT"/u);
+  assert.match(detail, /body: action === "disconnect" \? \{ confirmation: "DISCONNECT" \}/u);
+  // Team actions fixture uses the shared field-errors helper instead of a local copy.
+  assert.match(teamActions, /from "\.\/field-errors"/u);
+  assert.doesNotMatch(teamActions, /const expectFieldError = async \(field: Locator, error: Locator/u);
+  // New catalogue keys exist in both English and Arabic.
+  for (const key of [
+    "tenant.connection.authorization.passkey.assertionRequired",
+    "tenant.connection.disconnect.confirmationLabel",
+    "tenant.connection.sendPolicy.reasonTooShort",
+  ]) {
+    assert.match(enTenant, new RegExp(`"${key.replaceAll(".", "\\.")}"`, "u"));
+    assert.match(arTenant, new RegExp(`"${key.replaceAll(".", "\\.")}"`, "u"));
+  }
+});
