@@ -17,6 +17,8 @@ export const workflowNodeCaptureTitle =
   "Tenant administrator captures one workflow step in the reading direction";
 export const groupSyncCaptureTitle =
   "Tenant administrator captures the group Team sync card in line with its siblings";
+export const connectionStateCaptureTitle = (theme) =>
+  `Administrator captures connection states with their next step in ${theme}`;
 export const ownerAccessCaptureTitle =
   "Workspace Access retains enabled, adopted and reconciled accounts";
 export const publicReceiptCaptureTitle =
@@ -54,6 +56,11 @@ const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
+};
+const connectionStateCapture = {
+  ...standardCapture,
+  file: "connection-detail-states.fixture.ts",
+  title: connectionStateCaptureTitle,
 };
 
 // The tablet owner case on shard 3 opens its own desktop and phone pages, so shard 2 gains no work (#527).
@@ -149,6 +156,11 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "connection-state-revoked": connectionStateCapture,
+  "connection-state-paused": connectionStateCapture,
+  "connection-state-connecting": connectionStateCapture,
+  "connection-state-awaiting-auth": connectionStateCapture,
+  "connection-state-failed": connectionStateCapture,
   "privacy-export-dialog": {
     ...standardCapture,
     file: "privacy-settings.fixture.ts",

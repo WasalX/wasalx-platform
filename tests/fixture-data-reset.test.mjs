@@ -128,7 +128,141 @@ test("POST /api/fixture/reset fails closed outside fixture backend and resets in
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(await response.json(), { reset: true });
     assert.equal((await fixtureData.getDashboardData()).connections.length, 2);
+
+    const seeded = await resetRoute(
+      new Request("https://portal.invalid/api/fixture/reset", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ extraGroups: 96 }),
+      }),
+    );
+    assert.equal(seeded.status, 200);
+    assert.equal((await fixtureData.getDashboardData()).groups.length, 101);
+
+    const restored = await resetRoute();
+    assert.equal(restored.status, 200);
+    assert.equal((await fixtureData.getDashboardData()).groups.length, 5);
   } finally {
+    if (originalBackend === undefined) delete process.env.PORTAL_DATA_BACKEND;
+    else process.env.PORTAL_DATA_BACKEND = originalBackend;
+    if (originalRole === undefined) delete process.env.PORTAL_FIXTURE_ROLE;
+    else process.env.PORTAL_FIXTURE_ROLE = originalRole;
+  }
+});
+
+test("fixture toggleGroup tracks binding revisions, replays idempotency keys, and resets cleanly", async () => {
+  const originalBackend = process.env.PORTAL_DATA_BACKEND;
+  const originalRole = process.env.PORTAL_FIXTURE_ROLE;
+  process.env.PORTAL_DATA_BACKEND = "fixture";
+  process.env.PORTAL_FIXTURE_ROLE = "tenant_admin";
+  try {
+    fixtureData.resetFixtureData();
+    const initial = (await fixtureData.getDashboardData()).groups.find(
+      (row) => row.id === "grp_riyadh",
+    );
+    assert.equal(initial.enabled, 1);
+    assert.equal(initial.binding_revision, 1);
+
+    const paused = await fixtureData.toggleGroup(
+      "grp_riyadh",
+      false,
+      "Omar Haddad",
+      1,
+      "bulk-key:grp_riyadh",
+    );
+    assert.deepEqual(paused, {
+      id: "grp_riyadh",
+      state: "PAUSED",
+      revision: 2,
+    });
+
+    // Replaying the same key returns the committed revision without bumping again.
+    const replay = await fixtureData.toggleGroup(
+      "grp_riyadh",
+      false,
+      "Omar Haddad",
+      1,
+      "bulk-key:grp_riyadh",
+    );
+    assert.deepEqual(replay, {
+      id: "grp_riyadh",
+      state: "PAUSED",
+      revision: 2,
+      duplicate: true,
+    });
+    assert.equal(
+      (await fixtureData.getDashboardData()).groups.find(
+        (row) => row.id === "grp_riyadh",
+      ).binding_revision,
+      2,
+    );
+
+    // Reusing the same key with a different state or revision fails closed.
+    await assert.rejects(
+      () =>
+        fixtureData.toggleGroup(
+          "grp_riyadh",
+          true,
+          "Omar Haddad",
+          2,
+          "bulk-key:grp_riyadh",
+        ),
+      (error) => error.code === "IDEMPOTENCY_CONFLICT",
+    );
+
+    // Stale expectedRevision fails closed.
+    await assert.rejects(
+      () =>
+        fixtureData.toggleGroup(
+          "grp_riyadh",
+          true,
+          "Omar Haddad",
+          1,
+          "bulk-key-stale:grp_riyadh",
+        ),
+      (error) => error.code === "CONFLICT",
+    );
+
+    // Activation-blocked groups reject activation.
+    await assert.rejects(
+      () =>
+        fixtureData.toggleGroup(
+          "grp_vip",
+          true,
+          "Omar Haddad",
+          1,
+          "bulk-key-blocked:grp_vip",
+        ),
+      (error) => error.code === "NO_ENABLED_RULES",
+    );
+
+    // Resetting clears replay keys so reusing the same key mutates the restored row again.
+    fixtureData.resetFixtureData();
+    const afterReset = (await fixtureData.getDashboardData()).groups.find(
+      (row) => row.id === "grp_riyadh",
+    );
+    assert.equal(afterReset.enabled, 1);
+    assert.equal(afterReset.binding_revision, 1);
+    const repaused = await fixtureData.toggleGroup(
+      "grp_riyadh",
+      false,
+      "Omar Haddad",
+      1,
+      "bulk-key:grp_riyadh",
+    );
+    assert.deepEqual(repaused, {
+      id: "grp_riyadh",
+      state: "PAUSED",
+      revision: 2,
+    });
+    assert.equal(
+      (await fixtureData.getDashboardData()).groups.find(
+        (row) => row.id === "grp_riyadh",
+      ).enabled,
+      0,
+    );
+  } finally {
+    fixtureData.resetFixtureData();
     if (originalBackend === undefined) delete process.env.PORTAL_DATA_BACKEND;
     else process.env.PORTAL_DATA_BACKEND = originalBackend;
     if (originalRole === undefined) delete process.env.PORTAL_FIXTURE_ROLE;
