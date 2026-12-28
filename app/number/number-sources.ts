@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ZammadRoutingCatalog } from "../groups/model";
 import type { RecordRow } from "../tenant-ui";
 
@@ -50,7 +50,10 @@ export function useTeamNames(enabled: boolean): ReadonlyMap<string, string> {
     "/api/zammad/routing-catalogs",
     enabled,
   );
-  return new Map(catalog?.groups?.map((team) => [team.id, team.name]) ?? []);
+  return useMemo(
+    () => new Map(catalog?.groups?.map((team) => [team.id, team.name]) ?? []),
+    [catalog],
+  );
 }
 
 /** `+1 202 555 0100` for a full North American number; any other number keeps its digits after the plus. */
