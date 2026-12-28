@@ -186,6 +186,26 @@ async function verifyCoexistenceJourney(fixture, progress) {
       "legal-held subject remains imported");
     assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND context_id=$2 AND external_message_id='wamid.expired'", [tenantId, context.id])).rows[0].n, 0,
       "expired subject remains excluded");
+    await admission("history", history(13, [message("wamid.shared", contactPhone)])); await drain.drainTenant(tenantId);
+    const secondFixture = await fixture.createSyncRecoveryFixture();
+    const secondPhone = fixture.nextPhone();
+    const secondStart = await service.start(secondFixture.request, { name: "Second tenant equivalence fixture", payerMode: "CUSTOMER",
+      idempotencyKey: randomUUID(), variant: "BUSINESS_APP", coexistenceConsent: { version: "2026-10-07", contacts: true, history: true, echoes: true } });
+    const secondChoices = await service.exchange(secondFixture.request, secondStart.attemptId, { challenge: secondStart.challenge, code: randomUUID(), expectedRevision: secondStart.revision });
+    const secondSelected = await controller.signupSelect(secondFixture.request, secondStart.attemptId, { expectedRevision: secondChoices.revision,
+      selectionRevision: secondChoices.selectionRevision, choiceId: secondChoices.choices[0].choiceId });
+    assert.equal((await processor.drainTenant(secondFixture.tenantId)).succeeded, 1);
+    const secondContext = (await admin.query("SELECT * FROM meta_coexistence_contexts WHERE tenant_id=$1 AND connection_id=$2", [secondFixture.tenantId, secondSelected.connectionId])).rows[0];
+    const secondRoute = (await admin.query("SELECT tenant_id,connection_id,provider,hmac_secret_reference FROM webhook_routes WHERE tenant_id=$1 AND connection_id=$2 AND state='ACTIVE'", [secondFixture.tenantId, secondSelected.connectionId])).rows[0];
+    const secondValue = { messaging_product: "whatsapp", metadata: { phone_number_id: secondContext.phone_id, display_phone_number: secondContext.business_phone },
+      history: [{ metadata: { phase: 0, chunk_order: 1, progress: 50 }, threads: [{ id: contactPhone, messages: [message("wamid.shared", contactPhone)] }] }] };
+    const [secondUnit] = metaCoexistenceUnits(account, "history", secondValue);
+    const secondEvent = await db.acceptMetaCoexistenceEvent(secondRoute, { unit: secondUnit, appId, sourceSha256: secondUnit.sourceSha256 });
+    await drain.drainTenant(secondFixture.tenantId);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND external_message_id='wamid.shared'", [tenantId])).rows[0].n, 1);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM meta_coexistence_messages WHERE tenant_id=$1 AND external_message_id='wamid.shared'", [secondFixture.tenantId])).rows[0].n, 1,
+      "two tenants retain the same external ID independently");
+    assert.equal((await admin.query("SELECT status FROM event_inbox WHERE tenant_id=$1 AND id=$2", [secondFixture.tenantId, secondEvent.id])).rows[0].status, "PROCESSED");
     await admin.query("UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1", [mixedHold, request.principal.userId]);
     await admin.query("UPDATE retention_policies SET resolved_case_days=$2 WHERE tenant_id=$1", [tenantId, originalResolvedDays]);
     await admin.query("UPDATE meta_coexistence_contexts SET hold_reason='REVIEW_REQUIRED' WHERE tenant_id=$1 AND id=$2", [tenantId, context.id]);
