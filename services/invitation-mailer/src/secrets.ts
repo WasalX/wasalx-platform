@@ -15,10 +15,7 @@ export interface MailerSecretResolver {
 export class MailerSecretError extends Error {
   readonly code: string;
   readonly retryable: boolean;
-  constructor(
-    code: string,
-    retryable: boolean,
-  ) {
+  constructor(code: string, retryable: boolean) {
     super("A required mailer secret is unavailable");
     this.name = "MailerSecretError";
     this.code = code;
@@ -29,10 +26,7 @@ export class MailerSecretError extends Error {
 export class SidecarMailerSecretResolver implements MailerSecretResolver {
   private readonly baseUrl: URL;
   private readonly bearerToken: string;
-  constructor(
-    baseUrl: URL,
-    bearerToken: string,
-  ) {
+  constructor(baseUrl: URL, bearerToken: string) {
     this.baseUrl = baseUrl;
     this.bearerToken = bearerToken;
   }
@@ -55,11 +49,15 @@ export class SidecarMailerSecretResolver implements MailerSecretResolver {
       });
       if (!response.ok) {
         throw new MailerSecretError(
-          response.status === 404 ? "SECRET_NOT_FOUND" : "SECRET_RESOLVER_REJECTED",
-          response.status === 408 || response.status === 429 || response.status >= 500,
+          response.status === 404
+            ? "SECRET_NOT_FOUND"
+            : "SECRET_RESOLVER_REJECTED",
+          response.status === 408 ||
+            response.status === 429 ||
+            response.status >= 500,
         );
       }
-      const value = await response.json() as MailerSecret;
+      const value = (await response.json()) as MailerSecret;
       if (!value || typeof value !== "object" || Array.isArray(value)) {
         throw new MailerSecretError("SECRET_VALUE_INVALID", false);
       }

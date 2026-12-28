@@ -13,17 +13,14 @@ import { canonicalEmail } from "./config.js";
 import { MailerSecretError, type MailerSecretResolver } from "./secrets.js";
 
 const INVITATION_TOKEN = /^[A-Za-z0-9_-]{43}$/u;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export class InvitationDeliveryError extends Error {
   readonly code: string;
   readonly retryable: boolean;
   readonly safeMessage: string;
-  constructor(
-    code: string,
-    retryable: boolean,
-    safeMessage: string,
-  ) {
+  constructor(code: string, retryable: boolean, safeMessage: string) {
     super(safeMessage);
     this.name = "InvitationDeliveryError";
     this.code = code;
@@ -49,7 +46,9 @@ export type NotificationEmailInput = Pick<
 
 export interface TransactionalEmailProvider {
   send(input: TransactionalEmailInput): Promise<{ messageId: string }>;
-  sendNotification(input: NotificationEmailInput): Promise<{ messageId: string }>;
+  sendNotification(
+    input: NotificationEmailInput,
+  ): Promise<{ messageId: string }>;
 }
 
 export async function invitationDeliverySecretsReady(input: {
@@ -60,12 +59,18 @@ export async function invitationDeliverySecretsReady(input: {
   try {
     const provider = await input.secrets.resolve(input.providerSecretReference);
     const credential = provider.apiKey ?? provider.token ?? provider.value;
-    if (!credential || credential.length < 8 || credential.length > 4_096 || hasControlCharacter(credential)) {
+    if (
+      !credential ||
+      credential.length < 8 ||
+      credential.length > 4_096 ||
+      hasControlCharacter(credential)
+    ) {
       return false;
     }
     for (const [version, reference] of input.privateKeyReferences) {
       const secret = await input.secrets.resolve(reference);
-      if (secret.keyVersion !== undefined && secret.keyVersion !== version) return false;
+      if (secret.keyVersion !== undefined && secret.keyVersion !== version)
+        return false;
       const pem = secret.privateKeyPem ?? secret.value;
       if (!pem || pem.length > 16_384) return false;
       createPrivateKey(pem);
@@ -121,11 +126,19 @@ export class HttpsTransactionalEmailProvider implements TransactionalEmailProvid
     });
   }
 
-  private async deliver(input: EmailEnvelope & { templateId: string; idempotencyKey: string }, personalization: Record<string, string>) {
+  private async deliver(
+    input: EmailEnvelope & { templateId: string; idempotencyKey: string },
+    personalization: Record<string, string>,
+  ) {
     validateTransactionalEmailInput(input);
     const secret = await this.secrets.resolve(this.secretReference);
     const apiKey = secret.apiKey ?? secret.token ?? secret.value;
-    if (!apiKey || apiKey.length < 8 || apiKey.length > 4_096 || hasControlCharacter(apiKey)) {
+    if (
+      !apiKey ||
+      apiKey.length < 8 ||
+      apiKey.length > 4_096 ||
+      hasControlCharacter(apiKey)
+    ) {
       throw new InvitationDeliveryError(
         "EMAIL_PROVIDER_CREDENTIAL_INVALID",
         false,
@@ -161,8 +174,12 @@ export class HttpsTransactionalEmailProvider implements TransactionalEmailProvid
     }
 
     if (!response.ok) {
-      const retryable = response.status === 408 || response.status === 409 ||
-        response.status === 425 || response.status === 429 || response.status >= 500;
+      const retryable =
+        response.status === 408 ||
+        response.status === 409 ||
+        response.status === 425 ||
+        response.status === 429 ||
+        response.status >= 500;
       throw new InvitationDeliveryError(
         `EMAIL_PROVIDER_${response.status}`,
         retryable,
@@ -174,9 +191,14 @@ export class HttpsTransactionalEmailProvider implements TransactionalEmailProvid
 
     const receipt = await boundedJson(response);
     const candidate = isRecord(receipt)
-      ? receipt.id ?? receipt.message_id ?? receipt.messageId
+      ? (receipt.id ?? receipt.message_id ?? receipt.messageId)
       : undefined;
-    if (typeof candidate !== "string" || !candidate.trim() || candidate.length > 512 || hasControlCharacter(candidate)) {
+    if (
+      typeof candidate !== "string" ||
+      !candidate.trim() ||
+      candidate.length > 512 ||
+      hasControlCharacter(candidate)
+    ) {
       throw new InvitationDeliveryError(
         "EMAIL_PROVIDER_RECEIPT_INVALID",
         true,
@@ -203,8 +225,11 @@ type SmtpMailer = {
   sendMail(message: SmtpMessage): Promise<SmtpDeliveryResult>;
   close(): void;
 };
-type SmtpMailerFactory = (options: Awaited<ReturnType<typeof smtpTransportOptions>>) => SmtpMailer;
-const createSmtpMailer: SmtpMailerFactory = options => nodemailer.createTransport(options);
+type SmtpMailerFactory = (
+  options: Awaited<ReturnType<typeof smtpTransportOptions>>,
+) => SmtpMailer;
+const createSmtpMailer: SmtpMailerFactory = (options) =>
+  nodemailer.createTransport(options);
 const SMTP_READY_CACHE_MS = 60_000;
 const SMTP_CA_UNAVAILABLE = "EMAIL_PROVIDER_SMTP_CA_UNAVAILABLE";
 
@@ -216,14 +241,19 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
   private readonly caFile: string | undefined;
   private readonly mailerFactory: SmtpMailerFactory;
   private readonly now: () => number;
-  private verificationCache: { expiresAt: number; result: ProviderReadiness } | undefined;
+  private verificationCache:
+    { expiresAt: number; result: ProviderReadiness } | undefined;
   private verificationInFlight: Promise<ProviderReadiness> | undefined;
   constructor(
     endpoint: URL,
     secretReference: string,
     secrets: MailerSecretResolver,
     sender: string,
-    { caFile, mailerFactory = createSmtpMailer, now = Date.now }: {
+    {
+      caFile,
+      mailerFactory = createSmtpMailer,
+      now = Date.now,
+    }: {
       caFile?: string;
       mailerFactory?: SmtpMailerFactory;
       now?: () => number;
@@ -246,27 +276,55 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
     return this.deliver(input, smtpNotificationMessage);
   }
 
-  private async deliver<T extends EmailEnvelope>(input: T, message: (input: T) => SmtpMessage) {
+  private async deliver<T extends EmailEnvelope>(
+    input: T,
+    message: (input: T) => SmtpMessage,
+  ) {
     validateTransactionalEmailInput(input);
     if (input.sender !== this.sender) {
-      throw new InvitationDeliveryError("EMAIL_PROVIDER_SENDER_INVALID", false, "The SMTP sender is invalid.");
+      throw new InvitationDeliveryError(
+        "EMAIL_PROVIDER_SENDER_INVALID",
+        false,
+        "The SMTP sender is invalid.",
+      );
     }
     const { username, password } = await this.credentials();
-    const transporter = this.mailerFactory(await smtpTransportOptions(this.endpoint, username, password, this.caFile));
+    const transporter = this.mailerFactory(
+      await smtpTransportOptions(
+        this.endpoint,
+        username,
+        password,
+        this.caFile,
+      ),
+    );
     try {
       const result = await transporter.sendMail(message(input));
       const accepted = (result.accepted ?? []).map(String);
       const rejected = result.rejected ?? [];
       const pending = result.pending ?? [];
-      if (accepted.length !== 1 || accepted[0].toLowerCase() !== input.recipient.toLowerCase() || rejected.length || pending.length) {
+      if (
+        accepted.length !== 1 ||
+        accepted[0].toLowerCase() !== input.recipient.toLowerCase() ||
+        rejected.length ||
+        pending.length
+      ) {
         throw new InvitationDeliveryError(
-          pending.length ? "EMAIL_PROVIDER_SMTP_OUTCOME_UNKNOWN" : "EMAIL_PROVIDER_SMTP_REJECTED",
+          pending.length
+            ? "EMAIL_PROVIDER_SMTP_OUTCOME_UNKNOWN"
+            : "EMAIL_PROVIDER_SMTP_REJECTED",
           false,
-          pending.length ? "SMTP delivery requires operator verification." : "The SMTP provider rejected the invitation.",
+          pending.length
+            ? "SMTP delivery requires operator verification."
+            : "The SMTP provider rejected the invitation.",
         );
       }
-      const messageId = typeof result.messageId === "string" ? result.messageId.trim() : "";
-      if (!messageId || messageId.length > 512 || hasControlCharacter(messageId)) {
+      const messageId =
+        typeof result.messageId === "string" ? result.messageId.trim() : "";
+      if (
+        !messageId ||
+        messageId.length > 512 ||
+        hasControlCharacter(messageId)
+      ) {
         throw new InvitationDeliveryError(
           "EMAIL_PROVIDER_RECEIPT_INVALID",
           false,
@@ -298,7 +356,8 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
     try {
       return await verification;
     } finally {
-      if (this.verificationInFlight === verification) this.verificationInFlight = undefined;
+      if (this.verificationInFlight === verification)
+        this.verificationInFlight = undefined;
     }
   }
 
@@ -307,7 +366,14 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
     let result: ProviderReadiness;
     try {
       const { username, password } = await this.credentials();
-      transporter = this.mailerFactory(await smtpTransportOptions(this.endpoint, username, password, this.caFile));
+      transporter = this.mailerFactory(
+        await smtpTransportOptions(
+          this.endpoint,
+          username,
+          password,
+          this.caFile,
+        ),
+      );
       await transporter.verify();
       result = { ready: true };
     } catch (error) {
@@ -315,14 +381,22 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
     } finally {
       transporter?.close();
     }
-    this.verificationCache = { expiresAt: this.now() + SMTP_READY_CACHE_MS, result };
+    this.verificationCache = {
+      expiresAt: this.now() + SMTP_READY_CACHE_MS,
+      result,
+    };
     return result;
   }
 
   private async credentials() {
     const secret = await this.secrets.resolve(this.secretReference);
     const password = secret.apiKey ?? secret.token ?? secret.value;
-    if (typeof password !== "string" || password.length < 8 || password.length > 4_096 || hasControlCharacter(password)) {
+    if (
+      typeof password !== "string" ||
+      password.length < 8 ||
+      password.length > 4_096 ||
+      hasControlCharacter(password)
+    ) {
       throw new InvitationDeliveryError(
         "EMAIL_PROVIDER_CREDENTIAL_INVALID",
         false,
@@ -335,7 +409,9 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
         username = canonicalEmail(secret.smtpUsername, "SMTP login");
       } catch {
         throw new InvitationDeliveryError(
-          "EMAIL_PROVIDER_CREDENTIAL_INVALID", false, "The transactional email credential is invalid.",
+          "EMAIL_PROVIDER_CREDENTIAL_INVALID",
+          false,
+          "The transactional email credential is invalid.",
         );
       }
     }
@@ -343,25 +419,50 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
   }
 }
 
-type EmailEnvelope = Pick<TransactionalEmailInput, "recipient" | "sender" | "deliveryId">;
+type EmailEnvelope = Pick<
+  TransactionalEmailInput,
+  "recipient" | "sender" | "deliveryId"
+>;
 
 function validateTransactionalEmailInput(input: EmailEnvelope) {
   try {
-    if (canonicalEmail(input.recipient, "Invitation recipient") !== input.recipient) throw new Error();
+    if (
+      canonicalEmail(input.recipient, "Invitation recipient") !==
+      input.recipient
+    )
+      throw new Error();
   } catch {
-    throw new InvitationDeliveryError("EMAIL_PROVIDER_RECIPIENT_INVALID", false, "The invitation recipient is invalid.");
+    throw new InvitationDeliveryError(
+      "EMAIL_PROVIDER_RECIPIENT_INVALID",
+      false,
+      "The invitation recipient is invalid.",
+    );
   }
   try {
-    if (canonicalEmail(input.sender, "Invitation sender") !== input.sender) throw new Error();
+    if (canonicalEmail(input.sender, "Invitation sender") !== input.sender)
+      throw new Error();
   } catch {
-    throw new InvitationDeliveryError("EMAIL_PROVIDER_SENDER_INVALID", false, "The invitation sender is invalid.");
+    throw new InvitationDeliveryError(
+      "EMAIL_PROVIDER_SENDER_INVALID",
+      false,
+      "The invitation sender is invalid.",
+    );
   }
   if (!UUID.test(input.deliveryId)) {
-    throw new InvitationDeliveryError("EMAIL_PROVIDER_DELIVERY_ID_INVALID", false, "The invitation delivery identity is invalid.");
+    throw new InvitationDeliveryError(
+      "EMAIL_PROVIDER_DELIVERY_ID_INVALID",
+      false,
+      "The invitation delivery identity is invalid.",
+    );
   }
 }
 
-export async function smtpTransportOptions(endpoint: URL, username: string, password: string, caFile?: string) {
+export async function smtpTransportOptions(
+  endpoint: URL,
+  username: string,
+  password: string,
+  caFile?: string,
+) {
   const ca = caFile === undefined ? undefined : await readSmtpCa(caFile);
   return {
     host: endpoint.hostname,
@@ -388,23 +489,37 @@ const MAX_SMTP_CA_BYTES = 65_536;
 async function readSmtpCa(caFile: string) {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    handle = await open(caFile, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+    handle = await open(
+      caFile,
+      fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0),
+    );
     const stats = await handle.stat();
     if (stats.isFile() && stats.size > 0 && stats.size <= MAX_SMTP_CA_BYTES) {
       const buffer = Buffer.allocUnsafe(MAX_SMTP_CA_BYTES + 1);
       let total = 0;
       while (total < buffer.byteLength) {
-        const { bytesRead } = await handle.read(buffer, total, buffer.byteLength - total, null);
+        const { bytesRead } = await handle.read(
+          buffer,
+          total,
+          buffer.byteLength - total,
+          null,
+        );
         if (bytesRead === 0) break;
         total += bytesRead;
       }
       if (total > 0 && total <= MAX_SMTP_CA_BYTES) {
-        const pem = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, total));
-        const certificatePattern = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----/gu;
+        const pem = new TextDecoder("utf-8", { fatal: true }).decode(
+          buffer.subarray(0, total),
+        );
+        const certificatePattern =
+          /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----/gu;
         const certificates = pem.match(certificatePattern);
         if (
-          certificates && !pem.replace(certificatePattern, "").trim() &&
-          certificates.every((certificate) => new X509Certificate(certificate).ca)
+          certificates &&
+          !pem.replace(certificatePattern, "").trim() &&
+          certificates.every(
+            (certificate) => new X509Certificate(certificate).ca,
+          )
         ) {
           return pem;
         }
@@ -415,16 +530,31 @@ async function readSmtpCa(caFile: string) {
   } finally {
     await handle?.close().catch(() => {});
   }
-  throw new InvitationDeliveryError(SMTP_CA_UNAVAILABLE, true, "The SMTP CA file is unavailable or invalid.");
+  throw new InvitationDeliveryError(
+    SMTP_CA_UNAVAILABLE,
+    true,
+    "The SMTP CA file is unavailable or invalid.",
+  );
 }
 
-function stableMessageId(input: EmailEnvelope, purpose: string, prefix: string) {
-  const senderDomain = input.sender.slice(input.sender.lastIndexOf("@") + 1).toLowerCase();
-  const receiptKey = createHash("sha256").update(`${purpose}\0`).update(input.deliveryId).digest("hex");
+function stableMessageId(
+  input: EmailEnvelope,
+  purpose: string,
+  prefix: string,
+) {
+  const senderDomain = input.sender
+    .slice(input.sender.lastIndexOf("@") + 1)
+    .toLowerCase();
+  const receiptKey = createHash("sha256")
+    .update(`${purpose}\0`)
+    .update(input.deliveryId)
+    .digest("hex");
   return `<${prefix}-${receiptKey}@${senderDomain}>`;
 }
 
-export function smtpNotificationMessage(input: NotificationEmailInput): SmtpMessage {
+export function smtpNotificationMessage(
+  input: NotificationEmailInput,
+): SmtpMessage {
   return {
     from: input.sender,
     to: input.recipient,
@@ -437,7 +567,9 @@ export function smtpNotificationMessage(input: NotificationEmailInput): SmtpMess
 }
 
 export function smtpInvitationMessage(input: TransactionalEmailInput) {
-  const expiry = input.expiresAt ? `\n\nThis invitation expires at ${input.expiresAt}.` : "";
+  const expiry = input.expiresAt
+    ? `\n\nThis invitation expires at ${input.expiresAt}.`
+    : "";
   return {
     from: input.sender,
     to: input.recipient,
@@ -450,52 +582,102 @@ export function smtpInvitationMessage(input: TransactionalEmailInput) {
 }
 
 function classifySmtpReadinessError(error: unknown): SmtpReadinessErrorClass {
-  if (error instanceof MailerSecretError ||
-    (error instanceof InvitationDeliveryError && error.code === "EMAIL_PROVIDER_CREDENTIAL_INVALID")) {
+  if (
+    error instanceof MailerSecretError ||
+    (error instanceof InvitationDeliveryError &&
+      error.code === "EMAIL_PROVIDER_CREDENTIAL_INVALID")
+  ) {
     return "secret_unavailable";
   }
-  if (error instanceof InvitationDeliveryError && error.code === SMTP_CA_UNAVAILABLE) {
+  if (
+    error instanceof InvitationDeliveryError &&
+    error.code === SMTP_CA_UNAVAILABLE
+  ) {
     return "tls_ca_unavailable";
   }
   if (!isRecord(error)) return "unknown";
 
   const cause = isRecord(error.cause) ? error.cause : {};
   // Nodemailer replaces socket error codes and retains the original code separately.
-  const codes = [error.code, error.originalCode, error.errno, cause.code, cause.originalCode, cause.errno].map(
-    (code) => typeof code === "number" ? getSystemErrorMap().get(code)?.[0] : code,
+  const codes = [
+    error.code,
+    error.originalCode,
+    error.errno,
+    cause.code,
+    cause.originalCode,
+    cause.errno,
+  ].map((code) =>
+    typeof code === "number" ? getSystemErrorMap().get(code)?.[0] : code,
   );
-  if (codes.includes("ETIMEDOUT") || codes.includes("ESOCKETTIMEDOUT")) return "timeout";
-  if (codes.includes("EDNS") || codes.includes("ENOTFOUND") || codes.includes("EAI_AGAIN")) return "dns";
+  if (codes.includes("ETIMEDOUT") || codes.includes("ESOCKETTIMEDOUT"))
+    return "timeout";
+  if (
+    codes.includes("EDNS") ||
+    codes.includes("ENOTFOUND") ||
+    codes.includes("EAI_AGAIN")
+  )
+    return "dns";
   if (codes.includes("ECONNREFUSED")) return "connection_refused";
-  if (codes.includes("ETLS") || codes.some((code) =>
-    typeof code === "string" &&
-    /^(?:ERR_(?:TLS|SSL|OSSL)_|CERT_|UNABLE_TO_(?:VERIFY|GET)_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$)/u.test(code)
-  )) return "tls";
-  if (codes.includes("EAUTH") || codes.includes("ENOAUTH")) return "auth_refused";
-  if (codes.includes("EPROTOCOL") || (error.code === "ECONNECTION" && error.command === "EHLO")) {
+  if (
+    codes.includes("ETLS") ||
+    codes.some(
+      (code) =>
+        typeof code === "string" &&
+        /^(?:ERR_(?:TLS|SSL|OSSL)_|CERT_|UNABLE_TO_(?:VERIFY|GET)_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$)/u.test(
+          code,
+        ),
+    )
+  )
+    return "tls";
+  if (codes.includes("EAUTH") || codes.includes("ENOAUTH"))
+    return "auth_refused";
+  if (
+    codes.includes("EPROTOCOL") ||
+    (error.code === "ECONNECTION" && error.command === "EHLO")
+  ) {
     return "protocol";
   }
-  if (error.responseCode === 534 || error.responseCode === 535) return "auth_refused";
+  if (error.responseCode === 534 || error.responseCode === 535)
+    return "auth_refused";
   return "unknown";
 }
 
 export function classifySmtpFailure(error: unknown) {
-  const candidate = error && typeof error === "object" ? error as Record<string, unknown> : {};
-  const command = typeof candidate.command === "string" ? candidate.command.toUpperCase() : "";
-  const responseCode = typeof candidate.responseCode === "number" ? candidate.responseCode : 0;
-  const preConnect = candidate.code === "EDNS" || candidate.errno === "ECONNREFUSED";
-  const preData = /^(?:EHLO|HELO|AUTH(?:\s+\S+)?|MAIL FROM|RCPT TO)$/u.test(command);
+  const candidate =
+    error && typeof error === "object"
+      ? (error as Record<string, unknown>)
+      : {};
+  const command =
+    typeof candidate.command === "string"
+      ? candidate.command.toUpperCase()
+      : "";
+  const responseCode =
+    typeof candidate.responseCode === "number" ? candidate.responseCode : 0;
+  const preConnect =
+    candidate.code === "EDNS" || candidate.errno === "ECONNREFUSED";
+  const preData = /^(?:EHLO|HELO|AUTH(?:\s+\S+)?|MAIL FROM|RCPT TO)$/u.test(
+    command,
+  );
   const transient = [421, 450, 451, 452, 454].includes(responseCode);
-  if (preConnect || preData) return preConnect || transient
-    ? { code: "EMAIL_PROVIDER_SMTP_UNAVAILABLE", retryable: true }
-    : { code: "EMAIL_PROVIDER_SMTP_REJECTED", retryable: false };
+  if (preConnect || preData)
+    return preConnect || transient
+      ? { code: "EMAIL_PROVIDER_SMTP_UNAVAILABLE", retryable: true }
+      : { code: "EMAIL_PROVIDER_SMTP_REJECTED", retryable: false };
   return { code: "EMAIL_PROVIDER_SMTP_OUTCOME_UNKNOWN", retryable: false };
 }
 
 export function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/gu, character => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  })[character] ?? character);
+  return value.replace(
+    /[&<>"']/gu,
+    (character) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[character] ?? character,
+  );
 }
 
 export async function decryptInvitationToken(input: {
@@ -513,7 +695,10 @@ export async function decryptInvitationToken(input: {
     );
   }
   const secret = await input.secrets.resolve(reference);
-  if (secret.keyVersion !== undefined && secret.keyVersion !== input.keyVersion) {
+  if (
+    secret.keyVersion !== undefined &&
+    secret.keyVersion !== input.keyVersion
+  ) {
     throw new InvitationDeliveryError(
       "INVITATION_KEY_VERSION_MISMATCH",
       false,
@@ -538,10 +723,14 @@ export async function decryptInvitationToken(input: {
       input.ciphertext,
     );
     if (plaintext.byteLength > 256) throw new Error("plaintext_too_large");
-    const payload = JSON.parse(Buffer.from(plaintext).toString("utf8")) as unknown;
+    const payload = JSON.parse(
+      Buffer.from(plaintext).toString("utf8"),
+    ) as unknown;
     if (
-      !isRecord(payload) || Object.keys(payload).length !== 1 ||
-      typeof payload.token !== "string" || !INVITATION_TOKEN.test(payload.token)
+      !isRecord(payload) ||
+      Object.keys(payload).length !== 1 ||
+      typeof payload.token !== "string" ||
+      !INVITATION_TOKEN.test(payload.token)
     ) {
       throw new Error("invalid_envelope");
     }
@@ -555,7 +744,10 @@ export async function decryptInvitationToken(input: {
   }
 }
 
-export function buildInvitationAcceptanceUrl(portalOrigin: string, token: string) {
+export function buildInvitationAcceptanceUrl(
+  portalOrigin: string,
+  token: string,
+) {
   if (!INVITATION_TOKEN.test(token)) {
     throw new InvitationDeliveryError(
       "INVITATION_TOKEN_INVALID",
@@ -598,7 +790,9 @@ async function boundedJson(response: Response) {
     chunks.push(value);
   }
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+    );
   } catch {
     throw new InvitationDeliveryError(
       "EMAIL_PROVIDER_RECEIPT_INVALID",
