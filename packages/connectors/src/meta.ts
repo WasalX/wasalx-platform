@@ -4,6 +4,12 @@ import { metaTemplateCopyBody, type MetaTemplateCopyRequest } from './meta-templ
 import { MetaAccountTransitionCalls } from './meta-account-transition-execute.js';
 import { createHash } from "node:crypto";
 import { recordStructuredLog, safeRequestId } from "@wasalx/observability";
+import {
+  fetchWithPool,
+  getSharedOutboundHttpPool,
+  readBoundedBytes,
+  UTF8_FATAL_DECODER,
+} from "../../core/src/http-pool.js";
 import { metaAccountFundingProof } from "../../core/src/meta-account-policy.js";
 import {readMetaTransitionInventory} from './meta-account-transition-read.js';
 import type {
@@ -92,6 +98,7 @@ export type MetaConfig = {
   wabaIdFor?: (connectionId: string) => string;
   baseUrl?: string;
   timeoutMs?: number;
+  fetchImpl?: typeof fetch;
   beforeRequest?: (purpose?: "agent-reply-signal") => Promise<void>;
   /** Exact final Messages HTTP admission, after upload/preparation. */
   beforeFinancialMutation?: (requestSha256: string) => Promise<void>;
@@ -351,10 +358,14 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
       );
     } catch (error) {
       if (!(error instanceof ProviderError) || error.code !== "META_PERMISSION_REQUIRED") throw error;
-      const app = objectValue(await this.request<unknown>("/app", { method: "GET", query: { fields: "id" } }, "read"));
-      const apps = objectValue(await this.request<unknown>(
-        `/${encodeURIComponent(wabaId)}/subscribed_apps`, { method: "GET" }, "read",
-      ));
+      const [appRaw, appsRaw] = await Promise.all([
+        this.request<unknown>("/app", { method: "GET", query: { fields: "id" } }, "read"),
+        this.request<unknown>(
+          `/${encodeURIComponent(wabaId)}/subscribed_apps`, { method: "GET" }, "read",
+        ),
+      ]);
+      const app = objectValue(appRaw);
+      const apps = objectValue(appsRaw);
       const appId = boundedString(app?.id, 64);
       if (!appId || !Array.isArray(apps?.data) || !apps.data.some(
         (item) => objectValue(objectValue(item)?.whatsapp_business_api_data)?.id === appId,
@@ -373,18 +384,25 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
   async verifySignupOwner(connectionId: string, businessId: string) {
     if (!metaId(businessId)) throw invalidResponse("The Meta account-owning portfolio could not be verified.", true);
     const wabaId = this.wabaId(connectionId);
-    const account = objectValue(await this.request<unknown>(`/${wabaId}`, { method: "GET", query: { fields: "id,owner_business{id}" } }, "read"));
+    const [accountRaw, owned] = await Promise.all([
+      this.request<unknown>(`/${wabaId}`, { method: "GET", query: { fields: "id,owner_business{id}" } }, "read"),
+      this.signupList(`/${businessId}/owned_whatsapp_business_accounts`, "id"),
+    ]);
+    const account = objectValue(accountRaw);
     if (account?.id !== wabaId || objectValue(account.owner_business)?.id !== businessId
-      || !(await this.signupList(`/${businessId}/owned_whatsapp_business_accounts`, "id")).some(row => row.id === wabaId)) {
+      || !owned.some(row => row.id === wabaId)) {
       throw invalidResponse("The Meta account-owning portfolio could not be verified.", true);
     }
   }
 
   async signupPhone(connectionId: string) {
     const id = this.phoneNumberId(connectionId);
-    const rows = await this.signupList(`/${this.wabaId(connectionId)}/phone_numbers`, "id,status,code_verification_status,account_mode,host_platform");
+    const [rows, variantRaw] = await Promise.all([
+      this.signupList(`/${this.wabaId(connectionId)}/phone_numbers`, "id,status,code_verification_status,account_mode,host_platform"),
+      this.request<unknown>(`/${id}`, { method: "GET", query: { fields: "id,is_on_biz_app,platform_type" } }, "read"),
+    ]);
     const row = rows.find(item => item.id === id);
-    const variant = objectValue(await this.request<unknown>(`/${id}`, { method: "GET", query: { fields: "id,is_on_biz_app,platform_type" } }, "read"));
+    const variant = objectValue(variantRaw);
     return metaSignupPhone(row && variant?.id === id ? { ...row, is_on_biz_app: variant.is_on_biz_app, platform_type: variant.platform_type } : undefined, id);
   }
 
@@ -416,10 +434,13 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
 
   async signupReadiness(connectionId: string, appId: string) {
     const wabaId = this.wabaId(connectionId);
-    const apps = await this.signupList(`/${wabaId}/subscribed_apps`, "id,whatsapp_business_api_data");
+    const phoneId = this.phoneNumberId(connectionId);
+    const [apps, health] = await Promise.all([
+      this.signupList(`/${wabaId}/subscribed_apps`, "id,whatsapp_business_api_data"),
+      this.request<unknown>(`/${phoneId}`, { method: "GET", query: { fields: "health_status" } }, "read"),
+    ]);
     const subscribed = apps.some(item => objectValue(item.whatsapp_business_api_data)?.id === appId);
-    const health = await this.request<unknown>(`/${this.phoneNumberId(connectionId)}`, { method: "GET", query: { fields: "health_status" } }, "read");
-    return { subscribed, messaging: metaSignupHealth(health, { phoneId: this.phoneNumberId(connectionId), wabaId, appId }) };
+    return { subscribed, messaging: metaSignupHealth(health, { phoneId, wabaId, appId }) };
   }
 
   private async signupList(path: string, fields: string) {
@@ -580,7 +601,7 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
             provider: "meta",
             connectionId,
             externalMessageId,
-            receiptKey: await providerReceiptKey([
+            receiptKey: providerReceiptKey([
               "META", externalMessageId, rawStatus, timestamp, ...recipientIdentity, ...errorCodes, "PRICING_V1", observation.revisionSha256,
             ]),
             scope: "MESSAGE",
@@ -639,17 +660,23 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
   /** Private same-token evidence; never expose funding identifiers in the portal. */
   async billingAccountProof(accountId: string) {
     if (!/^[0-9]{1,32}$/u.test(accountId)) throw new ProviderError("Meta account context is unavailable.", false, "META_ACCOUNT_CONTEXT_INVALID");
-    let owner: unknown;
-    try { owner = await this.request(`/${encodeURIComponent(accountId)}`, { method: "GET", query: { fields: "id,owner_business{id}" } }, "read"); }
-    catch (error) { if (!(error instanceof ProviderError)) throw error; }
-    const funding = await this.request(`/${encodeURIComponent(accountId)}`, { method: "GET", query: { fields: "primary_funding_id" } }, "read");
-    let currency:unknown;
+    const encodedAccountId = encodeURIComponent(accountId);
+    const [owner, funding] = await Promise.all([
+      this.request(`/${encodedAccountId}`, { method: "GET", query: { fields: "id,owner_business{id}" } }, "read")
+        .catch((error: unknown) => { if (!(error instanceof ProviderError)) throw error; return undefined; }),
+      this.request(`/${encodedAccountId}`, { method: "GET", query: { fields: "primary_funding_id" } }, "read"),
+    ]);
+    let currency: unknown;
     // Optional evidence cannot turn a supported funding observation into a
     // failed send admission. No requested-currency fallback is permitted.
-    if(this.config.graphVersion==="v24.0")try{
-      currency=await this.request(`/${encodeURIComponent(accountId)}`,{method:"GET",query:{fields:"id,currency"}},"read");
-    }catch(error){if(!(error instanceof ProviderError))throw error;}
-    return metaAccountFundingProof(accountId, owner, funding,new Date(),{value:currency,graphVersion:this.config.graphVersion});
+    if (this.config.graphVersion === "v24.0") {
+      try {
+        currency = await this.request(`/${encodedAccountId}`, { method: "GET", query: { fields: "id,currency" } }, "read");
+      } catch (error) {
+        if (!(error instanceof ProviderError)) throw error;
+      }
+    }
+    return metaAccountFundingProof(accountId, owner, funding, new Date(), { value: currency, graphVersion: this.config.graphVersion });
   }
 
   agentReplySignals(input: AgentReplySignalInput): AgentReplySignal[] {
@@ -742,8 +769,11 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
   /** The unfinished clone may not expose final phones or send readiness yet. */
   async transitionCloneAccess(accountId:string,appId:string,currency:string){
     const account=financialGraphId(accountId),app=financialGraphId(appId);
-    const value=objectValue(await this.request<unknown>(`/${account}`,{method:'GET',query:{fields:'id,currency'}},'read'));
-    const apps=await this.signupList(`/${account}/subscribed_apps`,'id,whatsapp_business_api_data');
+    const [valueRaw,apps]=await Promise.all([
+      this.request<unknown>(`/${account}`,{method:'GET',query:{fields:'id,currency'}},'read'),
+      this.signupList(`/${account}/subscribed_apps`,'id,whatsapp_business_api_data'),
+    ]);
+    const value=objectValue(valueRaw);
     if(value?.id!==account||value.currency!==currency||apps.filter(item=>objectValue(item.whatsapp_business_api_data)?.id===app).length!==1)
       throw invalidResponse('The migration clone account access is unavailable.',true);
     return {claim:'CLONE_ACCOUNT_ACCESS_VERIFIED' as const,accountId:account,appId:app,currency,verifiedAt:new Date().toISOString(),
@@ -752,9 +782,13 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
 
   async verifyTemplateAccountAccess(accountId: string, businessId: string) {
     const account = financialGraphId(accountId), business = financialGraphId(businessId);
-    const value = objectValue(await this.request<unknown>(`/${account}`, {method: 'GET', query: {fields: 'id,owner_business{id}'}}, 'read'));
+    const [valueRaw, owned] = await Promise.all([
+      this.request<unknown>(`/${account}`, {method: 'GET', query: {fields: 'id,owner_business{id}'}}, 'read'),
+      this.signupList(`/${business}/owned_whatsapp_business_accounts`, 'id'),
+    ]);
+    const value = objectValue(valueRaw);
     if (value?.id !== account || objectValue(value.owner_business)?.id !== business
-      || !(await this.signupList(`/${business}/owned_whatsapp_business_accounts`, 'id')).some(item => item.id === account))
+      || !owned.some(item => item.id === account))
       throw invalidResponse('The account access and owning Meta portfolio are unverified.', true);
   }
 
@@ -788,13 +822,17 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
     const solution=financialGraphId(solutionId),app=financialGraphId(appId);
     // Both projections are documented on the retained MPS page. Do not infer
     // ACTIVE from readable details or from one historical onboarding receipt.
-    const state=objectValue(await this.request<unknown>(`/${solution}`,{method:"GET",query:{fields:"name,status,partners"}},"read"));
+    const [stateRaw,detailsRaw]=await Promise.all([
+      this.request<unknown>(`/${solution}`,{method:"GET",query:{fields:"name,status,partners"}},"read"),
+      this.request<unknown>(`/${solution}`,{method:"GET",query:{fields:"name,owner_permissions,partners{partner_permissions,partner_app}"}},"read"),
+    ]);
+    const state=objectValue(stateRaw);
     const accepted=objectValue(state?.partners);
     if(!state||state.status!=="ACTIVE"||(state.id!==undefined&&state.id!==solution)||!Array.isArray(accepted?.data)
       ||accepted.data.length>100||objectValue(accepted.paging)?.next!==undefined)throw invalidResponse("Approved solution is unavailable.",true);
     const selected=accepted.data.map(objectValue).filter(v=>objectValue(v?.partner_app)?.id===app);
     if(selected.length!==1||selected[0]?.status!=="ACCEPTED")throw invalidResponse("Approved solution app is unavailable.",true);
-    const details=objectValue(await this.request<unknown>(`/${solution}`,{method:"GET",query:{fields:"name,owner_permissions,partners{partner_permissions,partner_app}"}},"read"));
+    const details=objectValue(detailsRaw);
     const partners=objectValue(details?.partners);
     if(!details||(details.id!==undefined&&details.id!==solution)||!Array.isArray(partners?.data)||partners.data.length>100
       ||objectValue(partners.paging)?.next!==undefined)throw invalidResponse("Approved solution permissions are unavailable.",true);
@@ -961,22 +999,27 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const response = await fetch(url, {
-        method: init.method,
-        headers: {
-          authorization: `Bearer ${this.config.accessToken}`,
-          accept: "application/json",
-          ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-          ...init.headers,
+      const response = await fetchWithPool(
+        url,
+        {
+          method: init.method,
+          headers: {
+            authorization: `Bearer ${this.config.accessToken}`,
+            accept: "application/json",
+            ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+            ...init.headers,
+          },
+          ...(init.formData
+            ? { body: init.formData }
+            : init.body === undefined
+              ? {}
+              : { body: JSON.stringify(init.body) }),
+          redirect: "error",
+          signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
         },
-        ...(init.formData
-          ? { body: init.formData }
-          : init.body === undefined
-            ? {}
-            : { body: JSON.stringify(init.body) }),
-        redirect: "error",
-        signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal,
-      });
+        getSharedOutboundHttpPool("meta-graph"),
+        this.config.fetchImpl,
+      );
       const retryableStatus = isRetryableStatus(response.status);
       // A concrete non-retryable 4xx proves that a mutation was rejected. A
       // retryable status, malformed 2xx, timeout, or truncated response does
@@ -1097,9 +1140,8 @@ function safeMetaReceiptErrorCode(value: unknown) {
   return code && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code.toUpperCase() : undefined;
 }
 
-async function providerReceiptKey(parts: string[]) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+function providerReceiptKey(parts: string[]) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
 function capability(
@@ -1370,43 +1412,14 @@ function validatedTimeout(value: number) {
   return value;
 }
 
-async function readBounded(response: Response, limit: number, outcomeKnown: boolean) {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > limit) {
-    await response.body?.cancel().catch(() => undefined);
-    throw invalidResponse("Meta returned an oversized response.", outcomeKnown);
-  }
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > limit) {
-        await reader.cancel().catch(() => undefined);
-        throw invalidResponse("Meta returned an oversized response.", outcomeKnown);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+function readBounded(response: Response, limit: number, outcomeKnown: boolean) {
+  return readBoundedBytes(response, limit, () => invalidResponse("Meta returned an oversized response.", outcomeKnown));
 }
 
 function parseJson(bytes: Uint8Array): unknown | undefined {
   if (bytes.byteLength === 0) return undefined;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+    return JSON.parse(UTF8_FATAL_DECODER.decode(bytes)) as unknown;
   } catch {
     return undefined;
   }
