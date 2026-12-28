@@ -170,7 +170,7 @@ test("scoped metadata synchronization preserves excluded groups and all particip
     const queries=[];const client={query:async(sql,params)=>{queries.push({sql,params});return {rows:[],rowCount:0};}};
     await synchronizeGroups(client,job,[{id:group,name:"Selected test group",participants:0}]);
     const stale=queries.find(q=>/UPDATE whatsapp_groups/u.test(q.sql));
-    assert.match(stale.sql,/external_group_id\s*=\s*ANY\(\$3::text\[\]\)/u);assert.deepEqual(stale.params[2],[group]);
+    assert.match(stale.sql,/external_group_id\s*=\s*ANY\(\$4::text\[\]\)/u);assert.deepEqual(stale.params[2],[group]);assert.deepEqual(stale.params[3],[group]);
     assert.ok(queries.every(q=>!q.sql.includes("group_workspace_participants")));
   });
   await t.test("foreign group cannot reach persistence",async()=>{
