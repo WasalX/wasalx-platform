@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { ForbiddenException } from "../services/control-api/node_modules/@nestjs/common/index.js";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from "../services/control-api/node_modules/@nestjs/common/index.js";
 import { Client } from "pg";
 import { TenantAdministrationController } from "../services/control-api/dist/tenant-administration.controller.js";
 import { pollFor } from "./support/poll-for.mjs";
@@ -17,10 +21,14 @@ const BLOCKED_CHAIN_SQL = `WITH RECURSIVE blocked(pid) AS (
 SELECT count(*)::int AS blocked FROM blocked`;
 
 /**
- * Verifies concurrent owner suspension, demotion, and removal races through
- * TenantAdministrationController and the PostgreSQL last-owner trigger.
+ * Verifies concurrent owner suspension, demotion, removal, number-only edits,
+ * invitation administration, and the PostgreSQL last-owner trigger guard.
  */
-export async function verifyLastOwnerConcurrency(adminUrl, appUrl) {
+export async function verifyLastOwnerConcurrency(
+  adminUrl,
+  appUrl,
+  { Controller = TenantAdministrationController } = {},
+) {
   const admin = new Client({
     connectionString: adminUrl,
     statement_timeout: 15_000,
@@ -59,8 +67,16 @@ export async function verifyLastOwnerConcurrency(adminUrl, appUrl) {
     }
   };
 
+  const tokens = {
+    issue: () => ({
+      tokenHash: randomBytes(32).toString("hex"),
+      ciphertext: Buffer.alloc(256, 1),
+      keyVersion: "v1",
+    }),
+  };
+
   const controllerFor = (client) =>
-    new TenantAdministrationController(
+    new Controller(
       {
         withTenant: (tenantId, work) => withTenant(client, tenantId, work),
         rows: (tenantId, sql, values) =>
@@ -70,7 +86,7 @@ export async function verifyLastOwnerConcurrency(adminUrl, appUrl) {
             async (tx) => (await tx.query(sql, values)).rows,
           ),
       },
-      null,
+      tokens,
       null,
       { wake: () => {} },
     );
@@ -152,6 +168,8 @@ export async function verifyLastOwnerConcurrency(adminUrl, appUrl) {
     label,
     tenantId,
     barrierPid,
+    barrierSql = "SELECT 1 FROM tenants WHERE id=$1 FOR SHARE",
+    barrierValues = [tenantId],
     ordered,
     first,
     second,
@@ -159,9 +177,7 @@ export async function verifyLastOwnerConcurrency(adminUrl, appUrl) {
     await barrier.query("BEGIN");
     let barrierOpen = true;
     try {
-      await barrier.query("SELECT 1 FROM tenants WHERE id=$1 FOR SHARE", [
-        tenantId,
-      ]);
+      await barrier.query(barrierSql, barrierValues);
       const p1 = first().then(
         (value) => ({ ok: true, value }),
         (error) => ({ ok: false, error }),
@@ -183,7 +199,7 @@ export async function verifyLastOwnerConcurrency(adminUrl, appUrl) {
               blockedCount = await blockedBehind(barrierPid);
               return blockedCount >= 1;
             },
-            `${label}: first transaction did not reach the tenant barrier`,
+            `${label}: first transaction did not reach the lock barrier`,
             10_000,
             25,
           ),
@@ -235,7 +251,49 @@ export async function verifyLastOwnerConcurrency(adminUrl, appUrl) {
     const teamA = controllerFor(writerA);
     const teamB = controllerFor(writerB);
 
-    // 1. Symmetric suspend-vs-suspend: 1 accepted, 1 rejected with 403, 1 active owner.
+    // 1. Direct database last-owner trigger guard (updated_by = NULL):
+    //    proves app.preserve_last_active_tenant_owner() leaves 1 active owner and raises
+    //    WASALX_LAST_ACTIVE_OWNER (disabling the trigger leaves 0 active owners).
+    {
+      const {
+        tenantId,
+        owners: [a, b],
+      } = await fixture(2);
+      const directSuspend = (client, memberId) =>
+        withTenant(client, tenantId, (tx) =>
+          tx.query(
+            "UPDATE tenant_memberships SET state='SUSPENDED',version=version+1,updated_by=NULL,updated_at=now() WHERE tenant_id=$1 AND id=$2",
+            [tenantId, memberId],
+          ),
+        );
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "db-trigger-last-owner-guard",
+          tenantId,
+          barrierPid,
+          ordered: false,
+          first: () => directSuspend(writerA, b.memberId),
+          second: () => directSuspend(writerB, a.memberId),
+        });
+      await assertActiveOwners(tenantId, 1, "db-trigger-last-owner-guard");
+      const outcomes = [firstOutcome, secondOutcome];
+      const accepted = outcomes.filter((item) => item.ok);
+      const rejected = outcomes.filter((item) => !item.ok);
+      assert.equal(accepted.length, 1);
+      assert.equal(rejected.length, 1);
+      assert.equal(rejected[0].error?.code, "P0001");
+      assert.match(
+        String(rejected[0].error?.message),
+        /WASALX_LAST_ACTIVE_OWNER/u,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "db-trigger-last-owner-guard must overlap on lock",
+      );
+    }
+
+    // 2. Symmetric suspend-vs-suspend: 1 accepted, 1 rejected with 403, 1 active owner.
     {
       const {
         tenantId,
@@ -531,72 +589,549 @@ export async function verifyLastOwnerConcurrency(adminUrl, appUrl) {
       );
     }
 
-    // 5. WhatsApp-number-only updates do not wait on the tenant-wide membership advisory lock.
+    // 5a. Number-only edit vs suspend of the same member (suspend wins):
+    //     serialized on the advisory lock -> 409 version conflict, never 40P01/500.
     {
       const {
         tenantId,
-        owners: [a, b],
-      } = await fixture(2);
-      await barrier.query("BEGIN");
-      let barrierOpen = true;
-      try {
-        await barrier.query(
-          "SELECT pg_advisory_xact_lock(hashtextextended('native-membership:'||$1::text,0))",
-          [tenantId.toLowerCase()],
-        );
-        const updated = await teamA.updateMember(a.request, b.memberId, {
-          role: "tenant_owner",
-          state: "ACTIVE",
-          expectedVersion: b.version,
-          whatsappNumbers: ["+12025550132"],
-        });
-        assert.deepEqual(updated.whatsapp_numbers, ["+12025550132"]);
-        await barrier.query("ROLLBACK");
-        barrierOpen = false;
-      } finally {
-        if (barrierOpen) await barrier.query("ROLLBACK").catch(() => undefined);
-      }
-    }
-
-    // 6. Direct database last-owner trigger guard (updated_by = NULL):
-    //    proves app.preserve_last_active_tenant_owner() leaves 1 active owner and raises
-    //    WASALX_LAST_ACTIVE_OWNER (disabling the trigger leaves 0 active owners).
-    {
-      const {
-        tenantId,
-        owners: [a, b],
-      } = await fixture(2);
-      const directSuspend = (client, memberId) =>
-        withTenant(client, tenantId, (tx) =>
-          tx.query(
-            "UPDATE tenant_memberships SET state='SUSPENDED',version=version+1,updated_by=NULL,updated_at=now() WHERE tenant_id=$1 AND id=$2",
-            [tenantId, memberId],
-          ),
-        );
+        owners: [a, b, c],
+      } = await fixture(3);
       const { firstOutcome, secondOutcome, blockedCount } =
         await runOverlappingRace({
-          label: "db-trigger-last-owner-guard",
+          label: "number-edit-vs-suspend-same-member",
           tenantId,
           barrierPid,
-          ordered: false,
-          first: () => directSuspend(writerA, b.memberId),
-          second: () => directSuspend(writerB, a.memberId),
+          ordered: true,
+          first: () =>
+            teamA.updateMember(c.request, b.memberId, {
+              role: "tenant_owner",
+              state: "SUSPENDED",
+              expectedVersion: b.version,
+            }),
+          second: () =>
+            teamB.updateMember(a.request, b.memberId, {
+              role: "tenant_owner",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+              whatsappNumbers: ["+12025550132"],
+            }),
         });
-      await assertActiveOwners(tenantId, 1, "db-trigger-last-owner-guard");
-      const outcomes = [firstOutcome, secondOutcome];
-      const accepted = outcomes.filter((item) => item.ok);
-      const rejected = outcomes.filter((item) => !item.ok);
-      assert.equal(accepted.length, 1);
-      assert.equal(rejected.length, 1);
-      assert.equal(rejected[0].error?.code, "P0001");
-      assert.match(
-        String(rejected[0].error?.message),
-        /WASALX_LAST_ACTIVE_OWNER/u,
+      await assertActiveOwners(
+        tenantId,
+        2,
+        "number-edit-vs-suspend-same-member",
+      );
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `suspend should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ConflictException,
+        `number-edit-vs-suspend-same-member: expected ConflictException, got ${secondOutcome.error}`,
       );
       assert.equal(
         blockedCount,
         2,
-        "db-trigger-last-owner-guard must overlap on lock",
+        "number-edit-vs-suspend-same-member must overlap on lock",
+      );
+    }
+
+    // 5b. Number-only edit wins vs suspend of the same member:
+    //     barrier holds FOR SHARE on target member row so number edit holds advisory lock
+    //     while waiting on row lock, and suspend waits on advisory lock -> 409, never 40P01/500.
+    {
+      const {
+        tenantId,
+        owners: [a, b, c],
+      } = await fixture(3);
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "number-edit-wins-vs-suspend-same-member",
+          tenantId,
+          barrierPid,
+          barrierSql:
+            "SELECT 1 FROM tenant_memberships WHERE tenant_id=$1 AND id=$2 FOR SHARE",
+          barrierValues: [tenantId, b.memberId],
+          ordered: true,
+          first: () =>
+            teamA.updateMember(a.request, b.memberId, {
+              role: "tenant_owner",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+              whatsappNumbers: ["+12025550132"],
+            }),
+          second: () =>
+            teamB.updateMember(c.request, b.memberId, {
+              role: "tenant_owner",
+              state: "SUSPENDED",
+              expectedVersion: b.version,
+            }),
+        });
+      await assertActiveOwners(
+        tenantId,
+        3,
+        "number-edit-wins-vs-suspend-same-member",
+      );
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `number edit should succeed: ${firstOutcome.error}`,
+      );
+      assert.deepEqual(firstOutcome.value.whatsapp_numbers, ["+12025550132"]);
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ConflictException,
+        `number-edit-wins-vs-suspend-same-member: expected ConflictException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "number-edit-wins-vs-suspend-same-member must overlap on lock",
+      );
+    }
+
+    // 5c. Number-only edit vs demote of the same member: 409 version conflict, never 40P01/500.
+    {
+      const {
+        tenantId,
+        owners: [a, b, c],
+      } = await fixture(3);
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "number-edit-vs-demote-same-member",
+          tenantId,
+          barrierPid,
+          ordered: true,
+          first: () =>
+            teamA.updateMember(c.request, b.memberId, {
+              role: "tenant_admin",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+            }),
+          second: () =>
+            teamB.updateMember(a.request, b.memberId, {
+              role: "tenant_owner",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+              whatsappNumbers: ["+12025550132"],
+            }),
+        });
+      await assertActiveOwners(
+        tenantId,
+        2,
+        "number-edit-vs-demote-same-member",
+      );
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `demote should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ConflictException,
+        `number-edit-vs-demote-same-member: expected ConflictException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "number-edit-vs-demote-same-member must overlap on lock",
+      );
+    }
+
+    // 5d. Number-only edit vs remove of the same member: 404 NotFoundException, never 40P01/500.
+    {
+      const {
+        tenantId,
+        owners: [a, b, c],
+      } = await fixture(3);
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "number-edit-vs-remove-same-member",
+          tenantId,
+          barrierPid,
+          ordered: true,
+          first: () =>
+            teamA.removeMember(c.request, b.memberId, {
+              expectedVersion: b.version,
+            }),
+          second: () =>
+            teamB.updateMember(a.request, b.memberId, {
+              role: "tenant_owner",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+              whatsappNumbers: ["+12025550132"],
+            }),
+        });
+      await assertActiveOwners(
+        tenantId,
+        2,
+        "number-edit-vs-remove-same-member",
+      );
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `remove should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof NotFoundException,
+        `number-edit-vs-remove-same-member: expected NotFoundException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "number-edit-vs-remove-same-member must overlap on lock",
+      );
+    }
+
+    // 5e. Number-only edit vs suspension of the acting owner: 403 ForbiddenException, never 23503/500.
+    {
+      const {
+        tenantId,
+        owners: [a, b, c],
+      } = await fixture(3);
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "number-edit-vs-suspend-acting-owner",
+          tenantId,
+          barrierPid,
+          ordered: true,
+          first: () =>
+            teamA.updateMember(c.request, a.memberId, {
+              role: "tenant_owner",
+              state: "SUSPENDED",
+              expectedVersion: a.version,
+            }),
+          second: () =>
+            teamB.updateMember(a.request, b.memberId, {
+              role: "tenant_owner",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+              whatsappNumbers: ["+12025550132"],
+            }),
+        });
+      await assertActiveOwners(
+        tenantId,
+        2,
+        "number-edit-vs-suspend-acting-owner",
+      );
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `suspend should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ForbiddenException &&
+          /active tenant membership is required/u.test(
+            secondOutcome.error.message,
+          ),
+        `number-edit-vs-suspend-acting-owner: expected ForbiddenException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "number-edit-vs-suspend-acting-owner must overlap on lock",
+      );
+    }
+
+    // 6a. Invite (tenant_owner) vs demote of acting owner: demoted owner gets 403, 0 invitations created.
+    {
+      const {
+        tenantId,
+        owners: [a, b],
+      } = await fixture(2);
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "invite-owner-vs-demote-actor",
+          tenantId,
+          barrierPid,
+          ordered: true,
+          first: () =>
+            teamA.updateMember(a.request, b.memberId, {
+              role: "tenant_admin",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+            }),
+          second: () =>
+            teamB.invite(b.request, `invite-demote-${randomUUID()}`, {
+              email: `invited-owner-${randomUUID()}@example.invalid`,
+              role: "tenant_owner",
+              expiresInDays: 7,
+            }),
+        });
+      await assertActiveOwners(tenantId, 1, "invite-owner-vs-demote-actor");
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `demote should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ForbiddenException &&
+          /cannot invite owners/u.test(secondOutcome.error.message),
+        `invite-owner-vs-demote-actor: expected ForbiddenException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "invite-owner-vs-demote-actor must overlap on lock",
+      );
+      assert.equal(
+        (
+          await admin.query(
+            "SELECT count(*)::int AS count FROM tenant_invitations WHERE tenant_id=$1",
+            [tenantId],
+          )
+        ).rows[0].count,
+        0,
+      );
+    }
+
+    // 6b. Invite vs suspend of acting owner: suspended owner gets 403 (never 23503/500).
+    {
+      const {
+        tenantId,
+        owners: [a, b],
+      } = await fixture(2);
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "invite-vs-suspend-actor",
+          tenantId,
+          barrierPid,
+          ordered: true,
+          first: () =>
+            teamA.updateMember(a.request, b.memberId, {
+              role: "tenant_owner",
+              state: "SUSPENDED",
+              expectedVersion: b.version,
+            }),
+          second: () =>
+            teamB.invite(b.request, `invite-suspend-${randomUUID()}`, {
+              email: `invited-agent-${randomUUID()}@example.invalid`,
+              role: "agent",
+              expiresInDays: 7,
+            }),
+        });
+      await assertActiveOwners(tenantId, 1, "invite-vs-suspend-actor");
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `suspend should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ForbiddenException &&
+          /active tenant membership is required/u.test(
+            secondOutcome.error.message,
+          ),
+        `invite-vs-suspend-actor: expected ForbiddenException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "invite-vs-suspend-actor must overlap on lock",
+      );
+      assert.equal(
+        (
+          await admin.query(
+            "SELECT count(*)::int AS count FROM tenant_invitations WHERE tenant_id=$1",
+            [tenantId],
+          )
+        ).rows[0].count,
+        0,
+      );
+    }
+
+    // 6c. Resend of pending owner invitation vs demote of acting owner: gets 403, invitation untouched.
+    {
+      const {
+        tenantId,
+        owners: [a, b],
+      } = await fixture(2);
+      const created = await teamA.invite(
+        a.request,
+        `seed-resend-${randomUUID()}`,
+        {
+          email: `resend-owner-${randomUUID()}@example.invalid`,
+          role: "tenant_owner",
+          expiresInDays: 7,
+        },
+      );
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "resend-owner-invite-vs-demote-actor",
+          tenantId,
+          barrierPid,
+          ordered: true,
+          first: () =>
+            teamA.updateMember(a.request, b.memberId, {
+              role: "tenant_admin",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+            }),
+          second: () =>
+            teamB.resend(b.request, created.id, `resend-${randomUUID()}`, {
+              expiresInDays: 7,
+            }),
+        });
+      await assertActiveOwners(
+        tenantId,
+        1,
+        "resend-owner-invite-vs-demote-actor",
+      );
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `demote should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ForbiddenException &&
+          /cannot manage owner invitations/u.test(secondOutcome.error.message),
+        `resend-owner-invite-vs-demote-actor: expected ForbiddenException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "resend-owner-invite-vs-demote-actor must overlap on lock",
+      );
+      assert.equal(
+        (
+          await admin.query(
+            "SELECT version::int AS version FROM tenant_invitations WHERE tenant_id=$1 AND id=$2",
+            [tenantId, created.id],
+          )
+        ).rows[0].version,
+        1,
+      );
+    }
+
+    // 6d. Revoke of pending owner invitation vs demote of acting owner: gets 403, invitation stays PENDING.
+    {
+      const {
+        tenantId,
+        owners: [a, b],
+      } = await fixture(2);
+      const created = await teamA.invite(
+        a.request,
+        `seed-revoke-${randomUUID()}`,
+        {
+          email: `revoke-owner-${randomUUID()}@example.invalid`,
+          role: "tenant_owner",
+          expiresInDays: 7,
+        },
+      );
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "revoke-owner-invite-vs-demote-actor",
+          tenantId,
+          barrierPid,
+          ordered: true,
+          first: () =>
+            teamA.updateMember(a.request, b.memberId, {
+              role: "tenant_admin",
+              state: "ACTIVE",
+              expectedVersion: b.version,
+            }),
+          second: () =>
+            teamB.revoke(b.request, created.id, {
+              expectedVersion: created.version,
+            }),
+        });
+      await assertActiveOwners(
+        tenantId,
+        1,
+        "revoke-owner-invite-vs-demote-actor",
+      );
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `demote should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ForbiddenException &&
+          /cannot manage owner invitations/u.test(secondOutcome.error.message),
+        `revoke-owner-invite-vs-demote-actor: expected ForbiddenException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "revoke-owner-invite-vs-demote-actor must overlap on lock",
+      );
+      assert.equal(
+        (
+          await admin.query(
+            "SELECT state FROM tenant_invitations WHERE tenant_id=$1 AND id=$2",
+            [tenantId, created.id],
+          )
+        ).rows[0].state,
+        "PENDING",
+      );
+    }
+
+    // 6e. Revoke vs suspend of acting owner: gets 403 (never 23503/500), invitation stays PENDING.
+    {
+      const {
+        tenantId,
+        owners: [a, b],
+      } = await fixture(2);
+      const created = await teamA.invite(
+        a.request,
+        `seed-revoke-suspend-${randomUUID()}`,
+        {
+          email: `revoke-agent-${randomUUID()}@example.invalid`,
+          role: "agent",
+          expiresInDays: 7,
+        },
+      );
+      const { firstOutcome, secondOutcome, blockedCount } =
+        await runOverlappingRace({
+          label: "revoke-vs-suspend-actor",
+          tenantId,
+          barrierPid,
+          ordered: true,
+          first: () =>
+            teamA.updateMember(a.request, b.memberId, {
+              role: "tenant_owner",
+              state: "SUSPENDED",
+              expectedVersion: b.version,
+            }),
+          second: () =>
+            teamB.revoke(b.request, created.id, {
+              expectedVersion: created.version,
+            }),
+        });
+      await assertActiveOwners(tenantId, 1, "revoke-vs-suspend-actor");
+      assert.equal(
+        firstOutcome.ok,
+        true,
+        `suspend should succeed: ${firstOutcome.error}`,
+      );
+      assert.equal(secondOutcome.ok, false);
+      assert.ok(
+        secondOutcome.error instanceof ForbiddenException &&
+          /active tenant membership is required/u.test(
+            secondOutcome.error.message,
+          ),
+        `revoke-vs-suspend-actor: expected ForbiddenException, got ${secondOutcome.error}`,
+      );
+      assert.equal(
+        blockedCount,
+        2,
+        "revoke-vs-suspend-actor must overlap on lock",
+      );
+      assert.equal(
+        (
+          await admin.query(
+            "SELECT state FROM tenant_invitations WHERE tenant_id=$1 AND id=$2",
+            [tenantId, created.id],
+          )
+        ).rows[0].state,
+        "PENDING",
       );
     }
   } finally {

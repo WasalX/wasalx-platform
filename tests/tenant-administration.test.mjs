@@ -215,7 +215,8 @@ test("giving, changing and removing workspace access needs a fresh sign-in", asy
   const controller = new TenantAdministrationController({ withTenant: async (_tenantId, operation) => operation({ query: async (sql) => {
     if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
     if (sql.includes("pg_advisory_xact_lock") || sql.includes("idempotency_key=$2")) return { rows: [] };
-    if (sql.includes("WHERE tenant_id=$1 AND id=$2") && sql.startsWith("SELECT role,state")) return { rows: [{ role: member.role, state: member.state }] };
+    if (sql.includes("FROM tenant_invitations") && sql.includes("expires_at<=now()")) return { rows: [] };
+    if (sql.includes("FROM tenant_invitations WHERE tenant_id=$1 AND id=$2 FOR UPDATE")) return { rows: [{ id: member.id, role: "agent", state: "PENDING", version: 1 }] };
     if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: ownerRequest.principal.role, state: "ACTIVE" }] };
     if (sql.includes("FOR UPDATE OF m")) return { rows: [member] };
     if (sql.startsWith("UPDATE tenant_memberships")) { writes += 1; return { rows: [{ ...member, version: 2 }] }; }
@@ -316,8 +317,10 @@ test("the Team invite form checks the control API's own invitation rule", async 
 test("an invitation takes support teams only for roles that use them and people who manage teams", async () => {
   const invitation = { id: "30000000-0000-4000-8000-000000000007", email: "next@example.test", state: "PENDING", version: 1 };
   const saved = [];
+  let activeRole = "tenant_owner";
   const database = { withTenant: async (_tenantId, operation) => operation({ query: async (sql, values) => {
     if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
+    if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: activeRole, state: "ACTIVE" }] };
     if (sql.includes("INSERT INTO tenant_invitations")) { saved.push({ teams: JSON.parse(values[9]), hash: values[8] }); return { rows: [invitation] }; }
     if (sql.includes("INSERT INTO tenant_invitation_email_outbox")) return { rows: [{ state: "PENDING" }] };
     if (sql.includes("INSERT INTO audit_events")) { saved.at(-1).audit = values[6].teams; return { rows: [] }; }
@@ -329,9 +332,11 @@ test("an invitation takes support teams only for roles that use them and people 
   const teams = [{ team_id: "3", access: ["change", "read", "create", "overview"] }, { team_id: "4", access: ["full"] }];
   const stored = [{ team_id: "3", access: ["read", "create", "change", "overview"] }, { team_id: "4", access: ["full"] }];
   for (const [actor, role] of [["tenant_owner", "agent"], ["tenant_admin", "supervisor"]]) {
+    activeRole = actor;
     await controller.invite({ ...ownerRequest, principal: { ...ownerRequest.principal, role: actor } }, `teams-${actor}`, { ...body, role, teams });
     assert.deepEqual([saved.at(-1).teams, saved.at(-1).audit], [stored, stored]);
   }
+  activeRole = "tenant_owner";
   // An older portal sends no teams; its request keeps the fingerprint earlier versions stored.
   await controller.invite(ownerRequest, "teams-none", body);
   assert.deepEqual([saved.at(-1).teams, saved.at(-1).audit], [[], undefined]);
@@ -361,6 +366,7 @@ test("resend and revoke never mutate an invitation while any delivery is sending
     if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
     if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
     if (sql.includes("idempotency_key=$2")) return { rows: [] };
+    if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
     if (sql.includes("FROM tenant_invitations WHERE")) return { rows: [invitation] };
     if (sql.includes("state IN ('PENDING','SENDING','FAILED_RETRYABLE')")) return { rows: [{ state: "SENDING" }] };
     assert.fail(`Unexpected SQL ${sql}`);
@@ -388,6 +394,7 @@ test("unknown invitation delivery requires explicit verification before resend",
     const database = { withTenant: async (_tenantId, operation) => operation({ query: async (sql) => {
       if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
       if (sql.includes("pg_advisory_xact_lock") || sql.includes("idempotency_key=$2")) return { rows: [] };
+      if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
       if (sql.includes("FROM tenant_invitations WHERE")) return { rows: [invitation] };
       if (sql.includes("state IN ('PENDING','SENDING','FAILED_RETRYABLE')")) return { rows: [] };
       if (sql.includes("SELECT state,error_code")) return { rows: [{ state: "FAILED_TERMINAL", error_code: code }] };
@@ -415,6 +422,7 @@ test("verified unknown resend records the decision and queues exactly one replac
     if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
     if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
     if (sql.includes("idempotency_key=$2")) return { rows: receipt ? [receipt] : [] };
+    if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
     if (sql.includes("FROM tenant_invitations WHERE")) return { rows: [invitation] };
     if (sql.includes("state IN ('PENDING','SENDING','FAILED_RETRYABLE')") && sql.includes("SELECT state")) return { rows: [] };
     if (sql.includes("SELECT state,error_code")) return { rows: [{ state: "FAILED_TERMINAL", error_code: "EMAIL_PROVIDER_SMTP_OUTCOME_UNKNOWN" }] };
@@ -533,7 +541,7 @@ test("owner and admin can register their own team numbers without changing acces
     const member = { id: "30000000-0000-4000-8000-000000000003", user_id: request.principal.userId,
       role, state: "ACTIVE", version: 1, whatsapp_numbers: [] };
     const database = { withTenant: async (_tenant, run) => run({ query: async (sql, values) => {
-      if (sql.includes("WHERE tenant_id=$1 AND id=$2") && sql.startsWith("SELECT role,state")) return { rows: [{ role: member.role, state: member.state }] };
+      if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
       if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role, state: "ACTIVE" }] };
       if (sql.includes("FOR UPDATE OF m")) return { rows: [member] };
       if (sql.includes("UPDATE tenant_memberships")) {
@@ -556,7 +564,7 @@ test("member number updates distinguish omission from clearing and reject stale 
     role: "agent", state: "ACTIVE", version: 2, whatsapp_numbers: ["+12025550132", "+12025550141"] };
   let writes = 0;
   const database = { withTenant: async (_tenant, run) => run({ query: async (sql, values) => {
-    if (sql.includes("WHERE tenant_id=$1 AND id=$2") && sql.startsWith("SELECT role,state")) return { rows: [{ role: member.role, state: member.state }] };
+    if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
     if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
     if (sql.includes("FOR UPDATE OF m")) return { rows: [member] };
     if (sql.includes("UPDATE tenant_memberships")) {
@@ -578,7 +586,6 @@ test("member number updates distinguish omission from clearing and reject stale 
 test("member mutations prevent self-lockout and removal of the last active owner", async () => {
   const selfDatabase = { withTenant: async (_tenantId, operation) => operation({ query: async (sql) => {
     if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
-    if (sql.includes("WHERE tenant_id=$1 AND id=$2") && sql.startsWith("SELECT role,state")) return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
     if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
     if (sql.includes("FOR UPDATE OF m")) return { rows: [{ id: "30000000-0000-4000-8000-000000000003", user_id: ownerRequest.principal.userId, email: ownerRequest.principal.email, display_name: "Owner", role: "tenant_owner", state: "ACTIVE", version: 1 }] };
     assert.fail(`Unexpected SQL ${sql}`);
@@ -602,7 +609,7 @@ test("member mutations prevent self-lockout and removal of the last active owner
   );
 });
 
-test("access-changing member writes serialize before locking the target and re-check live actor access", async () => {
+test("member and invitation writes serialize on the tenant membership lock and re-check live actor access", async () => {
   const target = {
     id: "30000000-0000-4000-8000-000000000006",
     user_id: "40000000-0000-4000-8000-000000000006",
@@ -613,39 +620,50 @@ test("access-changing member writes serialize before locking the target and re-c
     version: 1,
     whatsapp_numbers: [],
   };
-  for (const [label, actorRow, expectedMessage, action] of [
-    ["suspended actor on update", { role: "tenant_owner", state: "SUSPENDED" }, /active tenant membership is required/, (c) => c.updateMember(ownerRequest, target.id, { role: "tenant_owner", state: "SUSPENDED", expectedVersion: 1 })],
-    ["removed actor on update", null, /active tenant membership is required/, (c) => c.updateMember(ownerRequest, target.id, { role: "tenant_owner", state: "SUSPENDED", expectedVersion: 1 })],
-    ["demoted actor on update", { role: "tenant_admin", state: "ACTIVE" }, /cannot change owner access/, (c) => c.updateMember(ownerRequest, target.id, { role: "tenant_owner", state: "SUSPENDED", expectedVersion: 1 })],
-    ["suspended actor on remove", { role: "tenant_owner", state: "SUSPENDED" }, /active tenant membership is required/, (c) => c.removeMember(ownerRequest, target.id, { expectedVersion: 1 })],
-    ["demoted actor on remove", { role: "tenant_admin", state: "ACTIVE" }, /cannot change owner access/, (c) => c.removeMember(ownerRequest, target.id, { expectedVersion: 1 })],
+  const ownerInvitation = {
+    id: "30000000-0000-4000-8000-000000000009",
+    email: "invited-owner@example.test",
+    display_name: "Invited Owner",
+    role: "tenant_owner",
+    state: "PENDING",
+    expires_at: "2026-09-12T00:00:00.000Z",
+    version: 1,
+    created_at: "2026-09-04T00:00:00.000Z",
+    updated_at: "2026-09-04T00:00:00.000Z",
+  };
+  for (const [label, actorRow, expectedMessage, action, expectsTargetLock] of [
+    ["suspended actor on access update", { role: "tenant_owner", state: "SUSPENDED" }, /active tenant membership is required/, (c) => c.updateMember(ownerRequest, target.id, { role: "tenant_owner", state: "SUSPENDED", expectedVersion: 1 }), false],
+    ["removed actor on access update", null, /active tenant membership is required/, (c) => c.updateMember(ownerRequest, target.id, { role: "tenant_owner", state: "SUSPENDED", expectedVersion: 1 }), false],
+    ["suspended actor on number-only update", { role: "tenant_owner", state: "SUSPENDED" }, /active tenant membership is required/, (c) => c.updateMember(ownerRequest, target.id, { role: "tenant_owner", state: "ACTIVE", expectedVersion: 1, whatsappNumbers: ["+12025550132"] }), false],
+    ["demoted actor on update", { role: "tenant_admin", state: "ACTIVE" }, /cannot change owner access/, (c) => c.updateMember(ownerRequest, target.id, { role: "tenant_owner", state: "SUSPENDED", expectedVersion: 1 }), true],
+    ["suspended actor on remove", { role: "tenant_owner", state: "SUSPENDED" }, /active tenant membership is required/, (c) => c.removeMember(ownerRequest, target.id, { expectedVersion: 1 }), false],
+    ["demoted actor on remove", { role: "tenant_admin", state: "ACTIVE" }, /cannot change owner access/, (c) => c.removeMember(ownerRequest, target.id, { expectedVersion: 1 }), true],
   ]) {
     const order = [];
     const controller = new TenantAdministrationController({
       withTenant: async (_tenantId, operation) => operation({
         query: async (sql) => {
-          if (sql.includes("pg_advisory_xact_lock")) { order.push("advisory"); return { rows: [] }; }
-          if (sql.includes("WHERE tenant_id=$1 AND id=$2") && sql.startsWith("SELECT role,state")) { order.push("snapshot"); return { rows: [{ role: target.role, state: target.state }] }; }
-          if (sql.includes("FOR UPDATE OF m")) { order.push("for_update"); return { rows: [target] }; }
+          if (sql.includes("native-membership:")) { order.push("advisory"); return { rows: [] }; }
           if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) { order.push("actor"); return { rows: actorRow ? [actorRow] : [] }; }
+          if (sql.includes("FOR UPDATE OF m")) { order.push("for_update"); return { rows: [target] }; }
           assert.fail(`Unexpected SQL during ${label}: ${sql}`);
         },
       }),
     }, {}, {});
     await assert.rejects(() => action(controller), (error) => error instanceof ForbiddenException && expectedMessage.test(error.message), label);
-    assert.ok(order.indexOf("advisory") !== -1 && order.indexOf("advisory") < order.indexOf("for_update"), `${label}: advisory lock must precede FOR UPDATE (${order.join(" -> ")})`);
-    assert.ok(order.indexOf("for_update") < order.indexOf("actor"), `${label}: actor check runs inside serialized transaction (${order.join(" -> ")})`);
+    assert.equal(order[0], "advisory", `${label}: tenant membership advisory lock must run first (${order.join(" -> ")})`);
+    assert.equal(order[1], "actor", `${label}: live actor check must run immediately under lock (${order.join(" -> ")})`);
+    if (expectsTargetLock) assert.equal(order[2], "for_update", `${label}: target lock must follow advisory lock (${order.join(" -> ")})`);
   }
 
-  // Ordinary WhatsApp number updates do not take the tenant-wide membership advisory lock.
+  // Number-only updates take the tenant membership advisory lock BEFORE FOR UPDATE OF m, matching the trigger's lock order.
   const numberOnlyOrder = [];
   const numberController = new TenantAdministrationController({
     withTenant: async (_tenantId, operation) => operation({
       query: async (sql) => {
-        if (sql.includes("pg_advisory_xact_lock")) assert.fail("WhatsApp-number-only edits must not take the tenant advisory lock");
-        if (sql.includes("WHERE tenant_id=$1 AND id=$2") && sql.startsWith("SELECT role,state")) { numberOnlyOrder.push("snapshot"); return { rows: [{ role: target.role, state: target.state }] }; }
-        if (sql.includes("FOR UPDATE OF m")) { numberOnlyOrder.push("for_update"); return { rows: [target] }; }
+        if (sql.includes("native-membership:")) { numberOnlyOrder.push("advisory"); return { rows: [] }; }
         if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) { numberOnlyOrder.push("actor"); return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] }; }
+        if (sql.includes("FOR UPDATE OF m")) { numberOnlyOrder.push("for_update"); return { rows: [target] }; }
         if (sql.includes("UPDATE tenant_memberships")) { numberOnlyOrder.push("update"); return { rows: [{ ...target, version: 2, whatsapp_numbers: ["+12025550132"] }] }; }
         if (sql.includes("INSERT INTO audit_events")) { numberOnlyOrder.push("audit"); return { rows: [] }; }
         assert.fail(`Unexpected SQL: ${sql}`);
@@ -653,7 +671,36 @@ test("access-changing member writes serialize before locking the target and re-c
     }),
   }, {}, {});
   await numberController.updateMember(ownerRequest, target.id, { role: "tenant_owner", state: "ACTIVE", expectedVersion: 1, whatsappNumbers: ["+12025550132"] });
-  assert.deepEqual(numberOnlyOrder, ["snapshot", "for_update", "actor", "update", "audit"]);
+  assert.deepEqual(numberOnlyOrder, ["advisory", "actor", "for_update", "update", "audit"]);
+
+  // invite, resend, and revoke lock tenant_invitations before the membership advisory lock and re-check live actor access.
+  for (const [label, actorRow, expectedMessage, action, expectedOrder] of [
+    ["demoted actor on owner invite", { role: "tenant_admin", state: "ACTIVE" }, /cannot invite owners/, (c) => c.invite(ownerRequest, "invite-demoted", { email: "new-owner@example.test", role: "tenant_owner", expiresInDays: 7 }), ["idempotency", "invitation_lock", "advisory", "actor"]],
+    ["suspended actor on invite", { role: "tenant_owner", state: "SUSPENDED" }, /active tenant membership is required/, (c) => c.invite(ownerRequest, "invite-suspended", { email: "new-agent@example.test", role: "agent", expiresInDays: 7 }), ["idempotency", "invitation_lock", "advisory", "actor"]],
+    ["demoted actor on owner resend", { role: "tenant_admin", state: "ACTIVE" }, /cannot manage owner invitations/, (c) => c.resend(ownerRequest, ownerInvitation.id, "resend-demoted", { expiresInDays: 7 }), ["idempotency", "invitation_lock", "advisory", "actor"]],
+    ["suspended actor on resend", { role: "tenant_owner", state: "SUSPENDED" }, /active tenant membership is required/, (c) => c.resend(ownerRequest, ownerInvitation.id, "resend-suspended", { expiresInDays: 7 }), ["idempotency", "invitation_lock", "advisory", "actor"]],
+    ["demoted actor on owner revoke", { role: "tenant_admin", state: "ACTIVE" }, /cannot manage owner invitations/, (c) => c.revoke(ownerRequest, ownerInvitation.id, { expectedVersion: 1 }), ["invitation_lock", "advisory", "actor"]],
+    ["suspended actor on revoke", { role: "tenant_owner", state: "SUSPENDED" }, /active tenant membership is required/, (c) => c.revoke(ownerRequest, ownerInvitation.id, { expectedVersion: 1 }), ["invitation_lock", "advisory", "actor"]],
+  ]) {
+    const order = [];
+    const controller = new TenantAdministrationController({
+      withTenant: async (_tenantId, operation) => operation({
+        query: async (sql) => {
+          if (sql.includes("native-membership:")) { order.push("advisory"); return { rows: [] }; }
+          if (sql.includes("pg_advisory_xact_lock")) { order.push("idempotency"); return { rows: [] }; }
+          if (sql.includes("idempotency_key=$2")) return { rows: [] };
+          if (sql.includes("FROM tenant_invitations") && sql.includes("FOR UPDATE")) {
+            order.push("invitation_lock");
+            return { rows: sql.includes("expires_at<=now()") ? [] : [ownerInvitation] };
+          }
+          if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) { order.push("actor"); return { rows: actorRow ? [actorRow] : [] }; }
+          assert.fail(`Unexpected SQL during ${label}: ${sql}`);
+        },
+      }),
+    }, { issue: () => assert.fail("token must not be issued for rejected actor") }, {});
+    await assert.rejects(() => action(controller), (error) => error instanceof ForbiddenException && expectedMessage.test(error.message), label);
+    assert.deepEqual(order, expectedOrder, `${label}: unexpected lock/check order`);
+  }
 });
 
 test("portal tenant administration has full states, recovery, accessibility, and no-store BFFs", async () => {
