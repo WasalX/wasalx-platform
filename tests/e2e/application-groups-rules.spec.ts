@@ -3,6 +3,7 @@ import { expectAxeClean } from "../helpers/axe";
 import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerRuleFormJourneys } from "./rule-forms.fixture";
+import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerGroupNoteJourneys } from "./group-notes.fixture";
@@ -490,6 +491,7 @@ if (role === "tenant_admin") test(
   },
 );
 
+registerGroupBulkJourneys("en", role, open, expectPathFailure);
 registerGroupDetailsJourneys("en", role, open, (page, url) =>
   expectPathFailure(page, new URL(url).pathname),
 );

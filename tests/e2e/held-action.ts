@@ -50,6 +50,9 @@ export async function runHeldAction(
     await held;
     return respond(route);
   };
+  // An earlier load of the same path must be answered first, or it is the one held.
+  await expect(button).toBeVisible();
+  await expect(button).toBeEnabled();
   await page.route(matches, hold);
   try {
     await pressWhenReady(from, "Enter");

@@ -621,6 +621,50 @@ class MainDeploymentTests(unittest.TestCase):
         install.assert_not_called()
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "GATE_FAILED")
 
+    def test_verifier_startup_failure_retries_and_real_rejection_is_final(self):
+        # Run the real shell gate and replace only the GitHub CLI.
+        scope = self.subject.tick.__globals__
+        choose = "Error: failed to choose verifier based on provided bundle issuer: "
+        with tempfile.TemporaryDirectory() as directory:
+            gh = Path(directory) / "gh"
+            gh.write_text(
+                '#!/bin/sh\ncat "$(dirname "$0")/diagnostic" >&2\nexit 1\n',
+                encoding="utf-8",
+            )
+            gh.chmod(0o755)
+
+            def tick(diagnostic):
+                (gh.parent / "diagnostic").write_text(
+                    f"\n{diagnostic}\n", encoding="utf-8"
+                )
+                with (
+                    patch.dict(
+                        scope,
+                        {
+                            "fetch_manifest": Mock(return_value=RAW),
+                            "NODE_BIN": directory,
+                        },
+                    ),
+                    patch.object(self.subject, "invoke") as install,
+                    redirect_stdout(io.StringIO()),
+                ):
+                    try:
+                        self.subject.tick()
+                    finally:
+                        install.assert_not_called()
+
+            for reason in ("public good", "GitHub"):
+                with self.assertRaises(subprocess.CalledProcessError) as failure:
+                    tick(
+                        f"{choose}{reason} verifier is not available "
+                        "(initialization may have failed)"
+                    )
+                self.assertEqual(failure.exception.returncode, 1)
+                self.assertFalse(self.receipt.exists())
+                self.assertFalse(self.subject.active.exists())
+            tick('Error: verifying with issuer "sigstore.dev"')
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "GATE_FAILED")
+
     def test_local_verified_manifest_mismatch_is_a_gate_failure(self):
         verify = self.module["verify_manifest"]
         with patch.dict(

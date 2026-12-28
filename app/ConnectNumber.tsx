@@ -1,6 +1,8 @@
 "use client";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import type { MetaSignupCapabilities } from "../lib/meta-signup-contract";
+import { localizedUiError } from "../lib/ui-error.ts";
 import { ModalDialog } from "./ModalDialog";
 import { guardBusyButton } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
@@ -57,6 +59,12 @@ export function metaAccessTokenError(
           : null;
 }
 
+type MetaCapabilityState =
+  | { status: "idle" }
+  | { status: "available"; capability: MetaSignupCapabilities }
+  | { status: "unavailable" }
+  | { status: "error"; message: string };
+
 export function ConnectionModal({
   close,
   mutationHeaders,
@@ -80,6 +88,9 @@ export function ConnectionModal({
   const modal = useRef<HTMLDivElement>(null);
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
+  const [metaCapability, setMetaCapability] = useState<MetaCapabilityState>({
+    status: "idle",
+  });
   // Field errors are catalogue text linked to their field (WCAG 3.3.1); every action stays enabled and moves focus to the first one.
   const [nameRejected, setNameRejected] = useState(false);
   const sentName = name.trim();
@@ -156,6 +167,9 @@ export function ConnectionModal({
       setProvider(value);
       setAccepted(false);
     }
+    if (value === "meta" && metaCapability.status === "error") {
+      setMetaCapability({ status: "idle" });
+    }
     setError(null);
     setShowStepErrors(false);
     setStep(2);
@@ -171,9 +185,67 @@ export function ConnectionModal({
     setError(null);
     setStep(1);
   };
-  // Signing in with Meta has its own way back, which knows what Meta is doing.
+  // Signing in with Meta has its own way back once guided setup is confirmed available.
   const metaSignIn = step === 2 && provider === "meta" && !metaManual;
-  const canStepBack = step === 2 && !metaSignIn;
+  const metaGuidedReady = metaSignIn && metaCapability.status === "available";
+  const canStepBack = step === 2 && !metaGuidedReady;
+  useEffect(() => {
+    if (!metaSignIn || metaCapability.status !== "idle") return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(20_000),
+    ]);
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void (async () => {
+        try {
+          const response = await fetch(
+            "/api/connections/meta/signup/capabilities",
+            { cache: "no-store", signal },
+          );
+          if (controller.signal.aborted) return;
+          if (response.status === 503) {
+            setMetaCapability({ status: "unavailable" });
+            return;
+          }
+          if (!response.ok) {
+            const body: unknown = await response.json().catch(() => null);
+            const code =
+              body &&
+              typeof body === "object" &&
+              "code" in body &&
+              typeof body.code === "string" &&
+              /^[A-Z_]{1,80}$/u.test(body.code)
+                ? body.code
+                : undefined;
+            setMetaCapability({
+              status: "error",
+              message: localizedUiError(locale, {
+                status: response.status,
+                code,
+              }).message,
+            });
+            return;
+          }
+          const capability = (await response.json()) as MetaSignupCapabilities;
+          if (controller.signal.aborted) return;
+          setMetaCapability(
+            capability?.enabled === true
+              ? { status: "available", capability }
+              : { status: "unavailable" },
+          );
+        } catch (failure) {
+          if (controller.signal.aborted) return;
+          setMetaCapability({
+            status: "error",
+            message: localizedUiError(locale, failure).message,
+          });
+        }
+      })();
+    });
+    return () => controller.abort();
+  }, [locale, metaCapability.status, metaSignIn]);
   const create = async () => {
     if (
       (provider === "waha" && !accepted) ||
@@ -391,41 +463,86 @@ export function ConnectionModal({
               </label>
             </>
           ) : metaSignIn ? (
-            <>
-              <fieldset className="provider-options" disabled={creating}>
-                <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
-                {(["NEW_NUMBER", "ADD_ACCESS"] as const).map((value) => (
-                  <label key={value} className="check">
-                    <input
-                      type="radio"
-                      name="meta-connection-purpose"
-                      value={value}
-                      checked={metaPurpose === value}
-                      onChange={() => setMetaPurpose(value)}
-                    />
-                    <span>
-                      {t(`tenant.metaSignup.addAccess.purpose.${value}`)}
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
-              <Suspense fallback={<SectionLoading />}>
-                <MetaSignup
-                  name={sentName}
-                  onNameRejected={rejectName}
-                  purpose={metaPurpose}
-                  mutationHeaders={mutationHeaders}
-                  busyChanged={setCreating}
-                  created={(id) => {
-                    closeGuard.resetDirty();
-                    void dashboardChanged();
-                    created(id);
-                  }}
-                  back={() => setStep(1)}
-                  manual={() => setMetaManual(true)}
-                />
-              </Suspense>
-            </>
+            metaCapability.status === "idle" ? (
+              <div className="review-loading compact" role="status">
+                <span aria-hidden="true" />
+                <b>{t("tenant.metaSignup.loading")}</b>
+              </div>
+            ) : metaCapability.status === "unavailable" ? (
+              <>
+                <div className="disclosure" role="status">
+                  <span className="warning-box" aria-hidden="true">
+                    !
+                  </span>
+                  <div>
+                    <p>{t("tenant.metaSignup.unavailable")}</p>
+                  </div>
+                </div>
+                <div className={styles.next}>
+                  <button
+                    type="button"
+                    className="button primary"
+                    onClick={() => setMetaManual(true)}
+                  >
+                    {t("tenant.metaSignup.manual")}
+                  </button>
+                </div>
+              </>
+            ) : metaCapability.status === "error" ? (
+              <>
+                <div className={styles.problem}>
+                  <p role="alert">{metaCapability.message}</p>
+                </div>
+                <div className={styles.next}>
+                  <button
+                    type="button"
+                    className="button primary"
+                    onClick={() => setMetaManual(true)}
+                  >
+                    {t("tenant.metaSignup.manual")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <fieldset className="provider-options" disabled={creating}>
+                  <legend>
+                    {t("tenant.metaSignup.addAccess.purposeLabel")}
+                  </legend>
+                  {(["NEW_NUMBER", "ADD_ACCESS"] as const).map((value) => (
+                    <label key={value} className="check">
+                      <input
+                        type="radio"
+                        name="meta-connection-purpose"
+                        value={value}
+                        checked={metaPurpose === value}
+                        onChange={() => setMetaPurpose(value)}
+                      />
+                      <span>
+                        {t(`tenant.metaSignup.addAccess.purpose.${value}`)}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+                <Suspense fallback={<SectionLoading />}>
+                  <MetaSignup
+                    name={sentName}
+                    onNameRejected={rejectName}
+                    purpose={metaPurpose}
+                    initialCapability={metaCapability.capability}
+                    mutationHeaders={mutationHeaders}
+                    busyChanged={setCreating}
+                    created={(id) => {
+                      closeGuard.resetDirty();
+                      void dashboardChanged();
+                      created(id);
+                    }}
+                    back={() => setStep(1)}
+                    manual={() => setMetaManual(true)}
+                  />
+                </Suspense>
+              </>
+            )
           ) : step === 2 ? (
             <div className="meta-setup-step">
               <div className="disclosure">

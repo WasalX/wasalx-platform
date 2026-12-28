@@ -56,11 +56,11 @@ import {
 
 function runGateJqBatch(script, cases) {
   const match = script.match(
-    /jq -er --arg event "\$EVENT" --arg tier3 "\$TIER3" '([\s\S]+?)' <<< "\$REQUIRED_JOBS"/u,
+    /jq -er --arg event "\$EVENT" --arg tier3 "\$TIER3" --arg maintenance "\$MAINTENANCE" '([\s\S]+?)' <<< "\$REQUIRED_JOBS"/u,
   );
   assert(match, "ci-gate must embed its jq verification program");
   const program = match[1];
-  const batchProgram = `map(. as $c | $c.event as $event | $c.tier3 as $tier3 | try ($c.needs | (${program}) | {ok: true, value: .}) catch {ok: false, error: .})`;
+  const batchProgram = `map(. as $c | $c.event as $event | $c.tier3 as $tier3 | ($c.maintenance // "false") as $maintenance | try ($c.needs | (${program}) | {ok: true, value: .}) catch {ok: false, error: .})`;
   const result = spawnSync("jq", ["-c", batchProgram], {
     input: JSON.stringify(cases),
     encoding: "utf8",
@@ -1388,6 +1388,29 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   );
 });
 
+test("deployment recorder limits cover every provenance check in the image catalog", async () => {
+  const { release_record: record } = JSON.parse(
+    await read(".github/ci-timings.json"),
+  );
+  const catalog = JSON.parse(await read("scripts/release/product-images.json"));
+  assert(record.samples.length >= 3);
+  const slowest = (column) =>
+    Math.max(
+      ...record.samples.map(
+        (sample) => sample[record.sample_columns.indexOf(column)],
+      ),
+    );
+  const seconds =
+    slowest("setup_seconds") +
+    (slowest("gate_seconds") / record.images) *
+      record.checks_per_image *
+      catalog.length;
+  const limit = Math.max(3, Math.ceil((seconds / 60) * 1.5));
+  const { jobs } = parse(await read(record.workflow));
+  for (const id of ["record", "record-dev-manifest"])
+    assert.equal(jobs[id]["timeout-minutes"], limit, id);
+});
+
 test("Storybook runs the static and visual browser coverage in the full suite", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.equal(jobs.storybook.needs, "changes");
@@ -1513,10 +1536,7 @@ test("the queue, both schedules and full dispatch select the full image matrix",
 
 test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(
-    Object.keys(jobs).sort(),
-    [...gateJobs, "test-coverage", "ci-gate"].sort(),
-  );
+  assert.deepEqual(Object.keys(jobs).sort(), [...gateJobs, "ci-gate"].sort());
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
     if (id === "images") {
@@ -1965,10 +1985,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
   const [step] = gate.steps;
   assert.equal(on.schedule.length, 1);
   assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
-  assert.equal(
-    gate.if,
-    "always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)",
-  );
+  assert.equal(gate.if, "always()");
   assert.deepEqual(planSelection("schedule", ""), {
     full: true,
     checks: true,
@@ -2037,7 +2054,12 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
     "zammad-database-upgrade",
     ...qualificationJobs,
   ];
-  const inapplicable = ["dependency-review", "portal-http", "publish"];
+  const inapplicable = [
+    "dependency-review",
+    "portal-http",
+    "test-coverage",
+    "publish",
+  ];
   assert.deepEqual(
     [...gate.needs].sort(),
     [...required, ...inapplicable].sort(),
@@ -2142,6 +2164,155 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
         );
       }),
     ]),
+  );
+});
+
+test("ci-gate requires unit coverage on maintenance-only dispatches and leaves other events unchanged", async (t) => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const gate = jobs["ci-gate"];
+  const [step] = gate.steps;
+  assert.equal(gate.if, "always()");
+  assert.equal(
+    step.env.MAINTENANCE,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.maintenance_only }}",
+  );
+  const directory = await mkdtemp(join(tmpdir(), "maintenance-gate-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const results = (required) =>
+    Object.fromEntries(
+      gate.needs.map((id) => [
+        id,
+        { result: required.includes(id) ? "success" : "skipped" },
+      ]),
+    );
+  const coverage = results(["test-coverage"]);
+  const missing = { ...coverage };
+  delete missing["test-coverage"];
+  const maintenance = {
+    EVENT: "workflow_dispatch",
+    TIER3: "false",
+    MAINTENANCE: "true",
+  };
+  const full = results([
+    "changes",
+    "checks",
+    ...selectedPrJobs,
+    ...fullSuiteJobs,
+    ...qualificationJobs,
+  ]);
+  const pr = results(requiredPrJobs);
+  pr.changes.outputs = {
+    full: "false",
+    checks: "false",
+    "workflow-lint": "false",
+    "portal-http": "false",
+    infra: "false",
+    "dev-install": "false",
+    clamav: "false",
+    "pr-images": "false",
+    reason: "fixture",
+  };
+  const failures = ["failure", "skipped", "cancelled"].map((result) => ({
+    name: "maintenance coverage " + result,
+    env: maintenance,
+    needs: { ...coverage, "test-coverage": { result } },
+    status: 5,
+    output: "test-coverage: expected success, got " + result,
+  }));
+  const cases = [
+    {
+      name: "maintenance coverage success",
+      env: maintenance,
+      needs: coverage,
+      status: 0,
+      output: "Maintenance unit coverage passed.\n",
+    },
+    ...failures,
+    {
+      name: "maintenance coverage missing",
+      env: maintenance,
+      needs: missing,
+      status: 5,
+      output: "test-coverage: expected success, got missing",
+    },
+    {
+      name: "maintenance with another job that ran",
+      env: maintenance,
+      needs: { ...coverage, checks: { result: "failure" } },
+      status: 5,
+      output: "checks: expected skipped, got failure",
+    },
+    {
+      name: "pull request",
+      env: { EVENT: "pull_request", TIER3: "false", MAINTENANCE: "false" },
+      needs: pr,
+      status: 0,
+      output: "Tier 1 checks passed (PR selection: fixture).\n",
+    },
+    {
+      name: "full dispatch",
+      env: {
+        EVENT: "workflow_dispatch",
+        TIER3: "true",
+        MAINTENANCE: "false",
+      },
+      needs: full,
+      status: 0,
+      output: "Manual Tier 3 checks passed.\n",
+    },
+    {
+      name: "full dispatch with only unit coverage",
+      env: {
+        EVENT: "workflow_dispatch",
+        TIER3: "true",
+        MAINTENANCE: "false",
+      },
+      needs: coverage,
+      status: 5,
+      output: "checks: expected success, got skipped",
+    },
+    {
+      name: "push publication success",
+      env: { EVENT: "push", TIER3: "false", MAINTENANCE: "false" },
+      needs: results(["publish"]),
+      publication: "success",
+      status: 0,
+      output: "",
+    },
+    {
+      name: "push publication failure",
+      env: { EVENT: "push", TIER3: "false", MAINTENANCE: "false" },
+      needs: results([]),
+      publication: "failure",
+      status: 1,
+      output: "Main image publication result: expected=true result=failure",
+    },
+  ];
+  await mapWithConcurrency(
+    cases.entries().toArray(),
+    4,
+    async ([index, item]) => {
+      const summary = join(directory, index + ".md");
+      await writeFile(summary, "");
+      const outcome = await runWorkflowScriptAsync(step.run, {
+        ...item.env,
+        PUBLICATION_EXPECTED: "true",
+        PUBLICATION: item.publication ?? "skipped",
+        REQUIRED_JOBS: JSON.stringify(item.needs),
+        GITHUB_STEP_SUMMARY: summary,
+      });
+      assert.ifError(outcome.error);
+      assert.equal(outcome.status, item.status, item.name + outcome.stderr);
+      if (item.status === 0)
+        assert.equal(await readFile(summary, "utf8"), item.output, item.name);
+      else {
+        assert(
+          (outcome.stdout + outcome.stderr).includes(item.output),
+          item.name,
+        );
+        assert.equal(await readFile(summary, "utf8"), "", item.name);
+      }
+    },
   );
 });
 
@@ -2287,7 +2458,7 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
     ),
     ["test-coverage"],
   );
-  assert.equal(jobs["ci-gate"].if, "always() && !" + maintenanceDispatch);
+  assert.equal(jobs["ci-gate"].if, "always()");
   const uiCoverage = scheduledJobs["ui-coverage"];
   assert.equal(uiCoverage.if, mainPush);
   assert.match(uiCoverage.steps[3].run, /node scripts\/ui-coverage\.mjs/u);
@@ -2297,7 +2468,7 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
       .map((step) => step.with.name),
     ["ui-coverage"],
   );
-  assert(!jobs["ci-gate"].needs.includes("test-coverage"));
+  assert(jobs["ci-gate"].needs.includes("test-coverage"));
   assert(!jobs.publish.needs?.includes("test-coverage"));
   assert.deepEqual(
     coverage.steps

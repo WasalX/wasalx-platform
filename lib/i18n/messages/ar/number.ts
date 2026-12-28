@@ -49,6 +49,8 @@ export const arabicNumberMessages: DictionaryFor<typeof englishNumberMessages> =
     "number.details": "التفاصيل",
     "number.connectedThrough": "متصل عبر",
     "number.official.title": "واتساب الرسمي",
+    "number.official.revokedNote":
+      "هذا الرقم غير متصل. اربط رقمًا لإدارة إعدادات Meta المباشرة.",
     "number.official.access": "الوصول",
     "number.official.routing": "استقبال الرسائل",
     "number.official.payment": "الدفع",

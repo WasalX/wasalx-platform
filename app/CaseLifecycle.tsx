@@ -231,7 +231,6 @@ export function CaseLifecycle({
     rowHeight: 60,
     mobileRowHeight: 148,
     overscan: 8,
-    threshold: 50,
   });
 
   const openDetails = useCallback((id: string) => setDetailId(id), []);
