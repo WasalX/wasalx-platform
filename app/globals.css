@@ -362,6 +362,7 @@ td small.warning-text{color:var(--warning);margin-top:var(--wx-space-1)}
 .routing-catalog-status>div{display:flex;min-width:0;flex-direction:column;gap:var(--wx-space-1)}
 .routing-catalog-status small,.bulk-action-bar small,.bulk-confirm-list small,.rule-version-list article small,.rule-comparison-summary small{font-size:var(--wx-font-size-2);color:var(--muted)}
 .routing-catalog-status.has-error{border-color:color-mix(in srgb,var(--danger) 42%,var(--border));background:color-mix(in srgb,var(--danger) 7%,var(--surface))}
+/* The field and its clear button share one direction: the one the browser resolves for a non-empty field's dir="auto" value, or the page's for an empty field (Groups.tsx sets it on .routing-combobox-control), so the reserved end padding is always on the button's side. On a coarse pointer the field reserves the full 44 px target and the button fills the 44 px field height. */
 @media(any-pointer:coarse){.routing-combobox-control>input{padding-inline-end:var(--wx-space-12)}.routing-combobox-clear{inset-block-start:0}}
 .group-config-grid .group-config-check{min-height:58px;flex-direction:row;align-items:center;padding:var(--wx-space-3);border:1px solid var(--border);border-radius:var(--wx-radius-panel);background:var(--surface-2);cursor:pointer}
 .group-config-check>input{width:16px;min-height:16px;flex:0 0 auto;padding:0;accent-color:var(--accent)}

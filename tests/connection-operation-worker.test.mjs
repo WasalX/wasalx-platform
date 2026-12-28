@@ -384,7 +384,7 @@ test("PROVISION resolves both secrets and configures a signed opaque webhook wit
   assert.equal(completion.providerState, "SCAN_QR_CODE");
   assert.equal(completion.actionReason, "Scan the current QR code to connect WhatsApp.");
   assert.equal(completion.webhookState, "ACTIVE");
-  assert.equal(repository.calls.claim.limit, 1);
+  assert.equal(repository.calls.claim.limit, 5);
   assert.equal(JSON.stringify(completion).includes("waha-administrative-key"), false);
   assert.equal(JSON.stringify(completion).includes("webhook-signing-key"), false);
   assert.equal(JSON.stringify(completion).includes(routeToken), false);
@@ -1191,4 +1191,102 @@ test("saved-access stale admission is checked before private token resolution",a
  const repository=repositoryFor([job]),secrets=metaResolver();repository.renewLeases=async()=>{throw new ProviderError("Synthetic stale admission",false,"META_BINDING_SUPERSEDED");};
  const result=await withFetch(async()=>assert.fail("No stale activation provider request"),()=>processor(repository,secrets).drainTenant(tenantId));
  assert.equal(result.failedTerminal,1);assert.equal(secrets.references.length,0);assert.equal(repository.calls.complete.length,0);assert.equal(repository.calls.fail[0].failure.connectionState,"PAUSED");
+});
+
+const connectionIdFor = (index) => `12000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+const eventLoopTurns = async (turns) => { for (let turn = 0; turn < turns; turn++) await new Promise((resolve) => setImmediate(resolve)); };
+
+// A local Meta PAUSE needs no secret or provider call, so completion is the only work observed.
+function pauseOperations(connectionNumbers) {
+  return connectionNumbers.map((connection, index) => metaOperation("PAUSE", {
+    id: `51000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    connectionId: connectionIdFor(connection),
+    connectionState: "WORKING",
+  }));
+}
+
+function concurrencyRepository(batches) {
+  const repository = repositoryFor([]);
+  const observed = { limits: [], leases: [], inFlight: 0, peakInFlight: 0, maxInFlightPerConnection: 0, completed: [] };
+  const perConnection = new Map();
+  repository.claim = async (_tenantId, leaseId, limit) => {
+    assert.equal(observed.inFlight, 0, "a batch is claimed only after the previous one settled");
+    observed.limits.push(limit);
+    observed.leases.push(leaseId);
+    return batches.shift() ?? [];
+  };
+  repository.complete = async (job, leaseId) => {
+    assert.equal(leaseId, observed.leases.at(-1), "each batch completes under its own lease");
+    const active = (perConnection.get(job.connectionId) ?? 0) + 1;
+    perConnection.set(job.connectionId, active);
+    observed.inFlight++;
+    observed.peakInFlight = Math.max(observed.peakInFlight, observed.inFlight);
+    observed.maxInFlightPerConnection = Math.max(observed.maxInFlightPerConnection, active);
+    await eventLoopTurns(5);
+    observed.inFlight--;
+    perConnection.set(job.connectionId, active - 1);
+    observed.completed.push(job.id);
+  };
+  return { repository, observed };
+}
+const noSecrets = { resolve: async () => assert.fail("a local pause must not resolve credentials") };
+
+test("operations for distinct connections run together", async () => {
+  const { repository, observed } = concurrencyRepository([pauseOperations([1, 2, 3, 4, 5])]);
+  const result = await processor(repository, noSecrets).drainTenant(tenantId);
+  assert.deepEqual(result, { claimed: 5, succeeded: 5, failedRetryable: 0, failedTerminal: 0, leaseLost: 0 });
+  assert.equal(observed.peakInFlight, 5);
+  assert.equal(observed.maxInFlightPerConnection, 1);
+});
+
+test("operations for one connection stay in claim order while other connections proceed", async () => {
+  const jobs = pauseOperations([1, 1, 2]);
+  const { repository, observed } = concurrencyRepository([jobs]);
+  const result = await processor(repository, noSecrets).drainTenant(tenantId);
+  assert.equal(result.succeeded, 3);
+  assert.equal(observed.maxInFlightPerConnection, 1);
+  assert.equal(observed.peakInFlight, 2);
+  assert.ok(observed.completed.indexOf(jobs[0].id) < observed.completed.indexOf(jobs[1].id));
+});
+
+test("one drain empties a burst in bounded batches and stops at a short one", async () => {
+  const burst = pauseOperations(Array.from({ length: 12 }, (_, index) => index + 1));
+  const { repository, observed } = concurrencyRepository([burst.slice(0, 5), burst.slice(5, 10), burst.slice(10), pauseOperations([99])]);
+  assert.equal((await processor(repository, noSecrets).drainTenant(tenantId)).succeeded, 12);
+  assert.deepEqual(observed.limits, [5, 5, 5]);
+  assert.equal(new Set(observed.leases).size, 3);
+
+  const endless = concurrencyRepository(Array.from({ length: 10 }, () => pauseOperations([1, 2, 3, 4, 5])));
+  assert.equal((await processor(endless.repository, noSecrets, { maxBatches: 2 }).drainTenant(tenantId)).claimed, 10);
+  assert.equal(endless.observed.limits.length, 2, "a busy tenant yields its queue slot");
+});
+
+test("drain limits are clamped and never claim more than can start at once", async () => {
+  for (const [overrides, limit] of [
+    [{ claimLimit: 100, concurrency: 100 }, 25],
+    [{ claimLimit: 0, concurrency: 0 }, 1],
+    [{ claimLimit: 20, concurrency: 3 }, 3],
+    [{ claimLimit: 2 }, 2],
+  ]) {
+    const { repository, observed } = concurrencyRepository([]);
+    await processor(repository, noSecrets, overrides).drainTenant(tenantId);
+    assert.deepEqual(observed.limits, [limit]);
+  }
+  for (const name of ["claimLimit", "concurrency", "maxBatches"]) {
+    assert.throws(() => processor(repositoryFor([]), noSecrets, { [name]: Number.NaN }), new RegExp(`${name} must be an integer`));
+  }
+});
+
+test("a finalization failure is reported only after sibling connections finish", async () => {
+  const jobs = pauseOperations([1, 2, 3, 4, 5]);
+  const { repository, observed } = concurrencyRepository([jobs, pauseOperations([6])]);
+  const { complete } = repository;
+  repository.complete = async (job, leaseId) => {
+    if (job.id === jobs[0].id) throw new Error("synthetic database outage");
+    return complete(job, leaseId);
+  };
+  repository.fail = async () => { throw new Error("synthetic database outage"); };
+  await assert.rejects(processor(repository, noSecrets).drainTenant(tenantId), /synthetic database outage/);
+  assert.deepEqual(observed.completed.sort(), jobs.slice(1).map((job) => job.id).sort());
+  assert.equal(observed.limits.length, 1, "no further batch is claimed after a failure");
 });

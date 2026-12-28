@@ -54,7 +54,7 @@ export async function createMetaTemplatePreparationFixture(options){
   const runtimeCandidate={receiptId:registration.receiptId,descriptor:JSON.parse(registration.descriptorText),descriptorSha256:registration.descriptorSha256};
   const sourceTemplateId=String(BigInt('0x'+randomUUID().replaceAll('-',''))%1000000000000n+1000000000000n),targetTemplateId=String(BigInt('0x'+randomUUID().replaceAll('-',''))%1000000000000n+3000000000000n),sourceTemplates=[template(sourceTemplateId)],targetTemplates=[];
   const traffic=[],store=operations.templatePreparationStore();
-  const secrets={resolve:async ref=>{assert.ok([source.secret_reference,targetSecret].includes(ref));return{accessToken:ref===targetSecret?targetToken:'synthetic-managed-account-token'};}};
+  const secrets={resolve:async(ref,_owner,options)=>{assert.deepEqual(options,{bypassCache:true});assert.ok([source.secret_reference,targetSecret].includes(ref));return{accessToken:ref===targetSecret?targetToken:'synthetic-managed-account-token'};}};
   const run=async(work,{loseCopyResponse=false,beforeFetch,malformedCopy=false,failedSourceIds=[],incompleteSource=false,afterAcceptedCopy,storeOverride=store}={})=>{
    const prior=globalThis.fetch;
    globalThis.fetch=async(raw,init)=>{

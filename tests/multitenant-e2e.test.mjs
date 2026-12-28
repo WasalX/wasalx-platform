@@ -4002,21 +4002,45 @@ async function assertSignedGroupHistory({
               name: copy["groups.older"],
               exact: true,
             });
-            await expect(messages).toHaveCount(50);
-            for (const count of [100, 150, 200, 201]) {
-              await older.click();
-              await expect(messages).toHaveCount(count);
+            const message = (number) =>
+              history.getByText(`Slice Six message ${number}`, { exact: true });
+            // Only the rows near the screen are in the page, whatever was loaded.
+            const assertBounded = async () =>
+              assert.ok((await messages.count()) < 50);
+            await expect(message(201)).toBeInViewport();
+            await assertBounded();
+            let oldest = 152;
+            for (const size of [50, 50, 50, 1]) {
+              const [response] = await Promise.all([
+                page.waitForResponse((result) => {
+                  if (new URL(result.url()).pathname !== "/api/inbox")
+                    return false;
+                  const { operation, input } = result.request().postDataJSON();
+                  return (
+                    operation === "GROUP_MESSAGES" && Boolean(input.before)
+                  );
+                }),
+                older.click(),
+              ]);
+              assert.equal((await response.json()).items.length, size);
+              // The earlier messages stand above the one being read, which keeps its place.
+              await expect(message(oldest - 1)).toBeAttached();
+              await expect(message(oldest)).toBeInViewport();
+              await assertBounded();
+              oldest -= size;
             }
+            assert.equal(oldest, 1);
             await expect(older).toHaveCount(0);
+            const read = await readHistory(history);
             assert.deepEqual(
-              (await messages.allInnerTexts()).map(
-                (text) => /Slice Six message \d+/u.exec(text)?.[0],
-              ),
+              read.texts,
               Array.from(
                 { length: 201 },
                 (_, index) => "Slice Six message " + (index + 1),
               ),
             );
+            assert.ok(read.mostInPage < 50);
+            await expect(message(201)).toBeInViewport();
             const latest = messages.last().locator("time");
             await expect(latest).toHaveAttribute("datetime", instant);
             await expect(latest).toHaveAttribute(
@@ -4119,11 +4143,28 @@ async function assertSignedGroupHistory({
                   name: copy["groups.history"],
                   exact: true,
                 });
-                const messages = history.locator("[data-message-id]");
-                await expect(messages).toHaveCount(50);
-                await expect(messages.last()).toContainText(
-                  items[0].message_text,
+                const message = ({ message_text }) =>
+                  history.getByText(message_text, { exact: true });
+                assert.equal(
+                  items.at(-1).message_text,
+                  "Slice Six message 152",
                 );
+                await expect(message(items[0])).toBeInViewport();
+                const read = await readHistory(history);
+                assert.deepEqual(
+                  read.texts,
+                  items.map(({ message_text }) => message_text).reverse(),
+                );
+                assert.ok(read.mostInPage < 50);
+                await expect(message(items[0])).toBeInViewport();
+                await history.evaluate((region) => region.scrollTo(0, 0));
+                await expect(message(items.at(-1))).toBeInViewport();
+                await expect(
+                  history.getByRole("button", {
+                    name: copy["groups.older"],
+                    exact: true,
+                  }),
+                ).toBeInViewport();
               },
             ),
         );
@@ -4311,6 +4352,45 @@ async function assertConnectionPagination(admin, context, origin) {
     ),
   );
   await readPagedConnection(context, origin, "en");
+}
+
+/**
+ * Reads a group history as a person does, from its first loaded message to its last, less than one screen at a time.
+ * Returns the messages in the order they came on screen, and the most rows that were in the page at once.
+ */
+function readHistory(history) {
+  return history.evaluate(async (region) => {
+    const painted = () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+    const seen = new Map();
+    let mostInPage = 0;
+    region.scrollTop = 0;
+    for (;;) {
+      await painted();
+      const { top, bottom } = region.getBoundingClientRect();
+      const rows = [...region.querySelectorAll("[data-message-id]")];
+      mostInPage = Math.max(mostInPage, rows.length);
+      const onScreen = rows.filter((row) => {
+        const place = row.getBoundingClientRect();
+        return place.bottom > top && place.top < bottom;
+      });
+      if (!onScreen.length)
+        throw new Error(`The history is empty at ${region.scrollTop}`);
+      for (const row of onScreen)
+        seen.set(
+          row.dataset.messageId,
+          /Slice Six message \d+/u.exec(row.innerText)?.[0],
+        );
+      const from = region.scrollTop;
+      if (from + region.clientHeight >= region.scrollHeight - 1)
+        return { texts: [...seen.values()], mostInPage };
+      region.scrollTop = from + region.clientHeight * 0.8;
+      if (region.scrollTop <= from)
+        throw new Error(`The history does not scroll past ${from}`);
+    }
+  });
 }
 
 async function readPagedConnection(context, origin, locale) {

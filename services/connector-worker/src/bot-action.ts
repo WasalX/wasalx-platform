@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import {MetaDirectEffectNotAttempted} from "../../../packages/core/src/meta-direct-identity.js";
-import { request } from "node:https";
+import { Agent, request } from "node:https";
 import { isPublicAddress as isPublicBotActionAddress } from "../../../packages/core/src/public-address.js";
 import type { BotActionRequest } from "./types.js";
 
@@ -51,6 +51,12 @@ export async function executeBotAction(job:BotActionRequest,bearerToken?:string,
   }
 }
 
+// Bounded replacement for https.globalAgent, whose maxSockets is Infinity. The
+// idle timeout keeps the global agent's 5 s so a POST rarely meets a socket the
+// remote side already closed. Sockets are only ever opened to an address that
+// selectBotActionAddress accepted, so reuse stays inside the SSRF boundary.
+export const botActionAgent=new Agent({keepAlive:true,keepAliveMsecs:15_000,maxSockets:16,maxTotalSockets:128,timeout:5_000});
+
 export async function safeHttpsRequest(url:URL,method:"GET"|"POST",headers:Record<string,string>,body:string|undefined,timeoutMs:number,maxBytes:number,dependencies:{lookup?:BotActionLookup;call?:BotActionCall;beforeRequest?:()=>Promise<void>}={}){
   if(url.protocol!=="https:"||url.username||url.password||url.hash)throw new Error("Configured HTTPS endpoint is invalid");
   const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(abortError()),timeoutMs);
@@ -69,7 +75,7 @@ export function selectBotActionAddress(addresses:Array<{address:string;family:nu
 
 function call(url:URL,method:"GET"|"POST",headers:Record<string,string>,body:string|undefined,address:{address:string;family:number},maxBytes:number,signal:AbortSignal){
   return new Promise<{status:number;headers:Record<string,string|string[]|undefined>;body:string}>((resolve,reject)=>{
-    const req=request(url,{method,headers,signal,family:address.family,lookup:(_host,_options,callback)=>callback(null,address.address,address.family as 4|6)},response=>{
+    const req=request(url,{agent:botActionAgent,method,headers,signal,family:address.family,lookup:(_host,_options,callback)=>callback(null,address.address,address.family as 4|6)},response=>{
       const chunks:Buffer[]=[];let size=0;
       response.on("data",(chunk:Buffer)=>{size+=chunk.length;if(size>maxBytes){response.destroy(new ResponseLimitError());return}chunks.push(chunk)});
       response.on("end",()=>resolve({status:response.statusCode??0,headers:response.headers,body:Buffer.concat(chunks).toString("utf8")}));
