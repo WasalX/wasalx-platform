@@ -219,7 +219,8 @@ admit a manifest. For each exact digest it runs `gh attestation verify` against
 GitHub's native attestation and against the Cosign bundle in the registry. Both
 must name the main publication workflow, `refs/heads/main` and the manifest's
 commit. A missing or mismatched attestation exits 65 and stops the gate. A
-transport failure keeps its own exit status, so the DEV agent can try again.
+transport failure, or a verifier that GitHub CLI could not start, keeps its own
+exit status, so the DEV agent can try again.
 Commits published before the native attestation was added have none, so these
 gates refuse them. An existing release tag keeps the gate from its own commit.
 

@@ -1388,6 +1388,29 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   );
 });
 
+test("deployment recorder limits cover every provenance check in the image catalog", async () => {
+  const { release_record: record } = JSON.parse(
+    await read(".github/ci-timings.json"),
+  );
+  const catalog = JSON.parse(await read("scripts/release/product-images.json"));
+  assert(record.samples.length >= 3);
+  const slowest = (column) =>
+    Math.max(
+      ...record.samples.map(
+        (sample) => sample[record.sample_columns.indexOf(column)],
+      ),
+    );
+  const seconds =
+    slowest("setup_seconds") +
+    (slowest("gate_seconds") / record.images) *
+      record.checks_per_image *
+      catalog.length;
+  const limit = Math.max(3, Math.ceil((seconds / 60) * 1.5));
+  const { jobs } = parse(await read(record.workflow));
+  for (const id of ["record", "record-dev-manifest"])
+    assert.equal(jobs[id]["timeout-minutes"], limit, id);
+});
+
 test("Storybook runs the static and visual browser coverage in the full suite", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.equal(jobs.storybook.needs, "changes");
