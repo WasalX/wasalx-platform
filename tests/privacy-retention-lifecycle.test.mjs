@@ -929,6 +929,19 @@ test('user export discovers ticket read targets and finalizes without business m
   await assert.rejects(repository.finalize({ ...current, stage: 'LOCAL' }, 'lease-a'), /destructive target/);
 });
 
+test('privacy ticket target discovery keeps insert statement count bounded', async () => {
+  const queries = [];
+  const client = { query: async (sql, values = []) => {
+    queries.push({ sql, values });
+    return { rows: [], rowCount: 0 };
+  } };
+  const repository = new PrivacyRepository({ connect: async () => client });
+  await repository.insertTicketTargetsBatch(client, job(), Array.from({ length: 250 }, (_, index) => String(index)));
+  const inserts = queries.filter(({ sql }) => sql.includes('INSERT INTO privacy_job_targets'));
+  assert.equal(inserts.length, 3);
+  assert.deepEqual(inserts.map(({ values }) => values[2].length), [100, 100, 50]);
+});
+
 test("tenant signup metadata reaches uploaded bytes and count-only completion", async () => {
   const history=[{id:"signup-history-1",name:"Authorized signup name",status:"OUTCOME_UNKNOWN",selectedAsset:null},
     {id:"signup-history-2",name:"[removed]",status:"COMPLETED",selectedAsset:{phoneId:"5555555",proofSha256:"c".repeat(64)}}];
