@@ -976,9 +976,9 @@ export class InboundRepository{
         }
       }
       if(!delivery)throw new Error("Acknowledgement could not be queued");
-      for(const ticketId of new Set(ticketIds))await client.query(
-        "INSERT INTO delivery_ticket_links (tenant_id,delivery_id,zammad_ticket_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
-        [event.tenantId,delivery.id,ticketId],
+      await client.query(
+        "INSERT INTO delivery_ticket_links (tenant_id,delivery_id,zammad_ticket_id) SELECT $1,$2,ticket_id FROM unnest($3::text[]) AS ticket_id ON CONFLICT DO NOTHING",
+        [event.tenantId,delivery.id,[...new Set(ticketIds)]],
       );
       await completeLegacy();
       return delivery.id;
@@ -1100,13 +1100,11 @@ export class InboundRepository{
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,$11,$12)
         ON CONFLICT (connection_id,external_message_id) DO NOTHING RETURNING id`,[
         event.tenantId,event.id,event.connectionId,message.messageId,message.chatId,message.senderId,
-        message.senderName??null,directInputText(message),message.quotedMessageId??null,message.fromMe,message.timestamp,directInputMetadata(message),
+        message.senderName??null,directInputText(message),message.quotedMessageId??null,message.fromMe,message.timestamp,
+        {...directInputMetadata(message),zammad_customer_id:customer.id,zammad_customer_login:customer.login},
       ])).rows[0];
       if(!inserted)return{duplicate:true,queued:false,state:undefined,ignored:false};
       if(!message.fromMe)await upsertParticipantName(client,event,message.senderId,message.senderName,message.senderPhone,directNameQuality(message.senderNameQuality));
-      await client.query(`UPDATE normalized_messages SET provider_metadata=provider_metadata ||
-        jsonb_build_object('zammad_customer_id',$1::bigint,'zammad_customer_login',$2::text)
-        WHERE tenant_id=$3 AND event_inbox_id=$4`,[customer.id,customer.login,event.tenantId,event.id]);
       if(message.input.type==="reaction"&&!conversation){
         return{duplicate:false,queued:false,state:undefined,ignored:false};
       }
@@ -1741,7 +1739,12 @@ async function upsertParticipantName(client:PoolClient,event:InboundEvent,partic
       WHEN participant_identities.display_name IS NULL OR EXCLUDED.display_name_quality>=participant_identities.display_name_quality
       THEN EXCLUDED.display_name ELSE participant_identities.display_name END,
     display_name_quality=GREATEST(participant_identities.display_name_quality,EXCLUDED.display_name_quality),
-    normalized_phone=COALESCE(EXCLUDED.normalized_phone,participant_identities.normalized_phone)`,
+    normalized_phone=COALESCE(EXCLUDED.normalized_phone,participant_identities.normalized_phone)
+    -- Most messages repeat what is already stored; do not rewrite the row for them.
+    WHERE EXCLUDED.display_name_quality>participant_identities.display_name_quality
+      OR (EXCLUDED.display_name IS DISTINCT FROM participant_identities.display_name AND EXCLUDED.display_name IS NOT NULL
+        AND (participant_identities.display_name IS NULL OR EXCLUDED.display_name_quality>=participant_identities.display_name_quality))
+      OR (EXCLUDED.normalized_phone IS NOT NULL AND EXCLUDED.normalized_phone IS DISTINCT FROM participant_identities.normalized_phone)`,
     [event.tenantId,event.connectionId,participantId,human,verifiedPhone,human?quality:0]);
 }
 

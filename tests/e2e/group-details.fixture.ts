@@ -1,9 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Conversation } from "../../lib/conversations-contract";
 import { textDirection, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
+import type { NativeRoutingSyncStatus } from "../../packages/core/src/native-routing-contract.ts";
+import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { conversationPage, emptyConversationExtras } from "./conversation-page";
+import {
+  groupSyncCaptureTitle,
+  journeyCapturePath,
+} from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
 
 const stamp = "2026-12-01T09:00:00.000Z";
 export const groupId = "41000000-0000-4000-8000-000000000001";
@@ -83,6 +90,103 @@ export function registerGroupDetailsJourneys(
   // Owners and admins hold the same group permission; the admin shards have room.
   if (role !== "tenant_admin") return;
   const t = createTranslator(getMessages(locale));
+
+  // #1535: the open Team sync card keeps the edges, the inset and the single border of the cards above it.
+  test(groupSyncCaptureTitle, async ({ page }, testInfo) => {
+    const synced: NativeRoutingSyncStatus = {
+      state: "SYNCED",
+      desiredRevision: 1,
+      appliedRevision: 1,
+      desiredSha256: "a".repeat(64),
+      observedSha256: "a".repeat(64),
+      lastCheckedAt: stamp,
+      errorCode: null,
+      safeRetry: false,
+      departmentDefaults: [],
+    };
+    await page.route("**/api/zammad/routing-sync", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: synced })
+        : route.abort(),
+    );
+    const name = "Riyadh · Field team";
+    await open(page, "groups");
+    await page
+      .getByRole("button", {
+        name: t("tenant.group.configureNamed", { name }),
+        exact: true,
+      })
+      .click();
+    const dialog = page.getByRole("dialog", { name, exact: true });
+    const cases = dialog.getByRole("tabpanel", {
+      name: t("groupSetup.tab.cases"),
+      exact: true,
+    });
+    const card = (summary: string) =>
+      dialog
+        .locator("details")
+        .filter({ has: page.locator("summary", { hasText: summary }) });
+    const more = card(t("groupSetup.more"));
+    const sync = card(t("groupSetup.sync"));
+    await expect(cases.locator("section").first()).toBeVisible();
+    await sync.locator("summary").click();
+    const panel = sync.getByRole("region", {
+      name: t("nativeRouting.title"),
+      exact: true,
+    });
+    const status = panel.getByRole("status");
+    await expect(status).toContainText(t("nativeRouting.state.SYNCED"));
+
+    const span = (target: Locator) =>
+      target.evaluateAll((elements) => {
+        const boxes = elements.map((element) =>
+          element.getBoundingClientRect(),
+        );
+        return {
+          left: Math.min(...boxes.map((box) => box.left)),
+          right: Math.max(...boxes.map((box) => box.right)),
+        };
+      });
+    const [steps, sibling, own, siblingText, ownText, icon] =
+      await readStableLayout(page, () =>
+        Promise.all([
+          span(cases.locator("section")),
+          span(more),
+          span(sync),
+          span(more.locator("summary")),
+          span(status),
+          span(panel.locator("h2").locator("xpath=preceding-sibling::*[1]")),
+        ]),
+      );
+    const start = locale === "ar" ? "right" : "left";
+    for (const side of ["left", "right"] as const) {
+      expect(Math.abs(own[side] - sibling[side])).toBeLessThanOrEqual(1);
+      expect(Math.abs(own[side] - steps[side])).toBeLessThanOrEqual(1);
+      expect(Math.abs(ownText[side] - siblingText[side])).toBeLessThanOrEqual(
+        1,
+      );
+    }
+    expect(Math.abs(icon[start] - siblingText[start])).toBeLessThanOrEqual(1);
+    // The card draws the only border.
+    await expect(panel).toHaveCSS("border-top-width", "0px");
+    await expect(sync).toHaveCSS("border-top-width", "1px");
+
+    await expect(page.locator('[data-application-ready="true"]')).toHaveCSS(
+      "color-scheme",
+      "dark",
+    );
+    await captureViewport(page, sync, [panel.locator("h2"), status], {
+      path: journeyCapturePath(
+        "group-team-sync",
+        testInfo.project.name,
+        "dark",
+        locale,
+      ),
+      animations: "disabled",
+      caret: "hide",
+      scale: "css",
+    });
+  });
 
   test.describe("Group owner, tags and note", () => {
     test.beforeEach(async ({ page }) => {
