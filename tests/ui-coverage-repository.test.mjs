@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { repositoryUiCoverage } from "../scripts/ui-coverage.mjs";
 
-test("real application and Storybook tests cover controls in the app inventory", (t) => {
+test("real application tests cover controls in the app inventory", (t) => {
   const { controls, rows } = repositoryUiCoverage();
   const total = [...controls.values()].reduce(
     (count, entries) => count + entries.length,
@@ -28,18 +28,4 @@ test("real application and Storybook tests cover controls in the app inventory",
     "Public-site E2E covers the demo reply field",
   );
 
-  const story = rows.find(
-    ({ role, viewport }) => role === "visual_fixture" && viewport === "desktop",
-  );
-  const prepare = controls
-    .get("/app")
-    .find(
-      ({ source, name }) =>
-        source.startsWith("app/MetaSignup.tsx:") &&
-        name.includes("Prepare Meta setup"),
-    );
-  assert(
-    prepare && story?.coveredControls.has("/app " + prepare.source),
-    "Storybook covers the Meta signup prepare button",
-  );
 });

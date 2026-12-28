@@ -84,6 +84,7 @@ export const unitFiles = [
   "tests/meta-open-window.test.mjs",
   "tests/meta-terminal.test.mjs",
   "tests/meta-transition-dev-driver.test.mjs",
+  "tests/viewport-capture.test.mjs",
   "tests/portal-case-producers.test.mjs",
   "tests/portal-rule-command-producers.test.mjs",
   "tests/safe-retry.test.mjs",

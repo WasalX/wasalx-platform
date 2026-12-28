@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {assertFreshAccess,assertTarget,assertAccessOutcome,latestAttemptPath} from './journeys.mjs';
+import {captureViewport} from './viewport-capture.mjs';
 export const uiContexts={
  'tenant_owner-en-desktop':{locale:'en',width:1440,height:1000},'tenant_owner-ar-desktop':{locale:'ar',width:1440,height:1000},
  'tenant_owner-en-mobile':{locale:'en',width:390,height:844},'tenant_owner-ar-mobile':{locale:'ar',width:390,height:844},
@@ -60,8 +61,8 @@ export async function runAccessUi({m,page,localRoot,request,control,observe,poll
   const selectKey=reconnect?'tenant.metaSignup.reconnect.select':'tenant.metaSignup.addAccess.select',select=section.getByRole('button',{name:t(selectKey),exact:true});
   const snap=async(name,action=select)=>{await heading.scrollIntoViewIfNeeded();const record=async(n,bytes)=>{assert(bytes.length<10*1024*1024);await capture(n,bytes);names.push({name:n,sha256:createHash('sha256').update(bytes).digest('hex')});};
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Horizontal page overflow');
-   if(!reconnect&&name==='add-access-paused-completion')await record(name,await page.screenshot());
-   else if(context.width<=400||!reconnect){await record(name+'-top',await page.screenshot());await action.scrollIntoViewIfNeeded();await record(name+'-actions',await page.screenshot());}
+   if(!reconnect&&name==='add-access-paused-completion')await record(name,await captureViewport(page,heading));
+   else if(context.width<=400||!reconnect){await record(name+'-top',await captureViewport(page,heading));await record(name+'-actions',await captureViewport(page,action));}
    else await record(name,await section.screenshot());
    // Measure after the captures so the ready read cannot move the -top evidence.
    await action.scrollIntoViewIfNeeded();const box=await action.boundingBox();assert(box&&box.width>=24&&box.height>=24,'Action target smaller than 24 CSS px');
