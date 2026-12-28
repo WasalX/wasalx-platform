@@ -187,9 +187,10 @@ export class DatabaseService implements OnModuleDestroy {
    */
   async acceptWebhookEvents(route:WebhookRoute,inputs:WebhookEventInput[],verifiedAppId?:string):Promise<WebhookBatchOutcome>{
     let storing=false;
-    if(inputs.length>1&&inputs.every(input=>joinsWebhookBatch(route,input)))try{
+    const first=inputs[0];
+    if(inputs.length>1&&first&&inputs.every(input=>joinsWebhookBatch(route,input)
+      &&input.routeKey===first.routeKey&&input.providerSessionKey===first.providerSessionKey))try{
       return await this.withTenant(route.tenant_id,async client=>{
-        const first=inputs[0]!;
         const admissions=(await client.query<WebhookAdmission&{event_position:number|null}>("SELECT * FROM app.begin_webhook_admission_batch($1,$2,$3,$4,$5,$6,$7)",[
           route.connection_id,route.provider,inputs.map(input=>input.providerEventId),route.hmac_secret_reference,first.routeKey,first.providerSessionKey,verifiedAppId??null])).rows;
         const stored=new Map(admissions.map(row=>[row.event_position,row])),shared=stored.get(null);

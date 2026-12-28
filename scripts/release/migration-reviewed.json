@@ -271,5 +271,5 @@
   {"file": "0270_group_chat_read_indexes.sql", "sha256": "832c5c3faf544b7b7de62e5953d26c2bbba63de4083c6fc4ecd859787a6a0f04", "destructive": false},
   {"file": "0271_due_work_discovery.sql", "sha256": "2475d9737e0f98d9c578b72456144eb5dd5c9c3cc23f6ca4601719efb9ed08f7", "destructive": false},
   {"file": "0272_notification_dispatch_backoff.sql", "sha256": "95b08b66acf319fca2648a8641370f592e6075a8d76f9d84fc2039a4fa461247", "destructive": false},
-  {"file": "0273_webhook_admission_batches.sql", "sha256": "bd7fb23d35dc75a26b15613d36a0c0f63d472516926692cb0ab92a66b29896ee", "destructive": false}
+  {"file": "0273_webhook_admission_batches.sql", "sha256": "4970600dd4e803884d188da0f981e2a0378a76e224e194df787b3caf70704995", "destructive": false}
 ]

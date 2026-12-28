@@ -1,3 +1,10 @@
+-- RLS adds tenant_id as a security predicate. Keep that predicate in the
+-- lookup index, and cover the duplicate projection, so nonexistent digests
+-- never fall back to a heap scan when this table is small.
+CREATE INDEX event_inbox_tenant_provider_event_digest_idx
+  ON public.event_inbox (tenant_id,provider,connection_id,provider_event_id_sha256)
+  INCLUDE (id,event_type,payload_sha256);
+
 -- Admits a group of new events for one connection under one set of locks.
 -- The tenant comes first, then every event lock in key order, so two webhooks
 -- that share events cannot deadlock. app.begin_webhook_admission then locks and
@@ -54,7 +61,7 @@ BEGIN
       FROM unnest(event_digests) WITH ORDINALITY AS event(digest,position)
      CROSS JOIN LATERAL (
        SELECT stored.id,stored.event_type,stored.payload_sha256 FROM public.event_inbox stored
-        WHERE stored.tenant_id=tenant_value AND stored.connection_id=connection_value
+        WHERE stored.tenant_id=app.current_tenant_id() AND stored.connection_id=connection_value
           AND stored.provider=provider_value AND stored.provider_event_id_sha256=event.digest
         LIMIT 1
      ) inbox;
@@ -64,7 +71,7 @@ BEGIN
     FROM unnest(event_digests) WITH ORDINALITY AS event(digest,position)
     LEFT JOIN LATERAL (
       SELECT stored.id FROM public.event_inbox stored
-       WHERE stored.tenant_id=tenant_value AND stored.connection_id=connection_value
+       WHERE stored.tenant_id=app.current_tenant_id() AND stored.connection_id=connection_value
          AND stored.provider=provider_value AND stored.provider_event_id_sha256=event.digest
        LIMIT 1
     ) inbox ON true
