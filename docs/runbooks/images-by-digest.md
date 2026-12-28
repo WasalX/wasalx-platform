@@ -210,6 +210,27 @@ the predicate's public commit/tree, config digest, workflow SHA and inspection
 seal against admission policy. Origin verification alone does not prove source
 honesty or release approval. Sigstore verification failure means no admission.
 
+The manifest job also creates one native GitHub build provenance attestation
+that covers every digest in `images-manifest.json`. It verifies the bundle's
+signer, source commit and exact digest set before uploading the manifest.
+RC and stable promotion, the deployment recorder and the DEV agent call
+[`attest_release_manifest`](../../scripts/release/image-manifest.sh) before they
+admit a manifest. For each exact digest it runs `gh attestation verify` against
+GitHub's native attestation and against the Cosign bundle in the registry. Both
+must name the main publication workflow, `refs/heads/main` and the manifest's
+commit. A missing or mismatched attestation exits 65 and stops the gate. A
+transport failure keeps its own exit status, so the DEV agent can try again.
+Commits published before the native attestation was added have none, so these
+gates refuse them. An existing release tag keeps the gate from its own commit.
+
+To check one digest by hand:
+
+```sh
+gh attestation verify oci://ghcr.io/wasalx/<image>@sha256:<digest> \
+  --repo WasalX/wasalx-platform --source-ref refs/heads/main --source-digest <commit> \
+  --signer-workflow WasalX/wasalx-platform/.github/workflows/branch-image.yml
+```
+
 ## Installer hosted-image admission
 
 Staging is not in service under [`staging: none`](../../DELIVERY.md#environments). The staging-specific instructions below apply once `ephemeral` or `persistent` staging is selected.

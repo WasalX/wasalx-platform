@@ -296,7 +296,7 @@ def verify_manifest(work, source, token):
                 source["commit"],
             ],
             work,
-            750,
+            1380,  # Two 30-second checks for each of 21 images, plus two minutes.
             env={"GH_TOKEN": token, "GITHUB_REPOSITORY": REPO},
         )
     except subprocess.CalledProcessError as error:
