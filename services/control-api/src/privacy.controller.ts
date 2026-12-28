@@ -185,6 +185,9 @@ export class PrivacyController {
       if (Number(previous.version) !== input.expectedVersion) {
         throw new ConflictException("The retention policy changed; reload it before saving");
       }
+      const connectionOperationDays = input.connectionOperationDays === undefined
+        ? Number(previous.connection_operation_days)
+        : input.connectionOperationDays;
       const updated = (
         await client.query<Record<string, unknown>>(
           `UPDATE retention_policies
@@ -202,7 +205,7 @@ export class PrivacyController {
             input.mediaDays,
             input.unmatchedDiagnosticHours,
             input.exportTtlHours,
-            input.connectionOperationDays,
+            connectionOperationDays,
             request.principal.userId,
           ],
         )
@@ -642,7 +645,9 @@ function validatedPolicy(body: {
   const mediaDays = boundedInteger(body.mediaDays, 1, 3650, "Media retention");
   const unmatchedDiagnosticHours = boundedInteger(body.unmatchedDiagnosticHours, 1, 24, "Unmatched diagnostic retention");
   const exportTtlHours = boundedInteger(body.exportTtlHours, 1, 168, "Export lifetime");
-  const connectionOperationDays = boundedInteger(body.connectionOperationDays ?? 90, 1, 3650, "Connection operation retention");
+  const connectionOperationDays = body.connectionOperationDays === undefined
+    ? undefined
+    : boundedInteger(body.connectionOperationDays, 1, 3650, "Connection operation retention");
   const expectedVersion = boundedInteger(body.expectedVersion, 1, Number.MAX_SAFE_INTEGER, "Policy version");
   if (typeof body.includeOpenCases !== "boolean") throw new BadRequestException("Open-case retention choice is required");
   return { state: body.state, resolvedCaseDays, includeOpenCases: body.includeOpenCases, mediaDays, unmatchedDiagnosticHours, exportTtlHours, connectionOperationDays, expectedVersion };

@@ -15,7 +15,11 @@ const lifecycleSafetyMigrationUrl = new URL(
   import.meta.url,
 );
 const followUpMigrationUrl = new URL(
-  "../services/control-api/migrations/0274_db_follow_up_queries.sql",
+  "../services/control-api/migrations/0275_db_follow_up_queries.sql",
+  import.meta.url,
+);
+const retentionIndexMigrationUrl = new URL(
+  "../services/control-api/migrations/0276_connection_operations_retention_index.sql",
   import.meta.url,
 );
 
@@ -127,6 +131,7 @@ test("credential provisioning extends the existing operation queue without makin
 
 test("database follow-ups serialize invitation ownership, bound operation retention, and skip live references", async () => {
   const sql = await readFile(followUpMigrationUrl, "utf8");
+  const indexSql = await readFile(retentionIndexMigrationUrl, "utf8");
   assert.match(sql, /pg_advisory_xact_lock\(hashtextextended\('native-membership:'/);
   assert.match(sql, /FOR SHARE OF tenant/);
   assert.match(sql, /connection_operation_days integer NOT NULL DEFAULT 90/);
@@ -134,4 +139,6 @@ test("database follow-ups serialize invitation ownership, bound operation retent
   assert.match(sql, /LIMIT batch_size[\s\S]*FOR UPDATE SKIP LOCKED/);
   assert.match(sql, /EXCEPTION WHEN foreign_key_violation/);
   assert.match(sql, /blocked\.state='OUTCOME_UNKNOWN'/);
+  assert.match(indexSql, /-- wasalx:non-transactional/);
+  assert.match(indexSql, /CREATE INDEX CONCURRENTLY IF NOT EXISTS/);
 });

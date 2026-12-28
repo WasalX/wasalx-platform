@@ -345,13 +345,13 @@ export class TenantAdministrationController {
         }
         return invitationResponse(replay, true);
       }
+      await lockTenantMembershipWrites(client, request.principal.tenantId);
       const expiredIds = (await client.query<{ id: string }>(
         `SELECT id FROM tenant_invitations
           WHERE tenant_id=$1 AND email=$2 AND state='PENDING' AND expires_at<=now()
           ORDER BY id FOR UPDATE`,
         [request.principal.tenantId, input.email],
       )).rows.map((row) => row.id);
-      await lockTenantMembershipWrites(client, request.principal.tenantId);
       const livePrincipal = await activeActorPrincipal(client, request.principal);
       assertCanAssignRole(livePrincipal.role, input.role);
       if (teams.length && !can(livePrincipal.role, "team:write")) {
@@ -465,12 +465,12 @@ export class TenantAdministrationController {
         }
         return invitationResponse(replay, true);
       }
+      await lockTenantMembershipWrites(client, request.principal.tenantId);
       const previous = (await client.query<InvitationRow>(
         `SELECT id,email,display_name,role,state,expires_at,version,created_at,updated_at
            FROM tenant_invitations WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
         [request.principal.tenantId, id],
       )).rows[0];
-      await lockTenantMembershipWrites(client, request.principal.tenantId);
       const livePrincipal = await activeActorPrincipal(client, request.principal);
       if (livePrincipal.role !== "tenant_owner" && livePrincipal.role !== "tenant_admin") {
         throw new ForbiddenException("Your role cannot manage invitations");
@@ -548,12 +548,12 @@ export class TenantAdministrationController {
     assertUuid(id, "Invitation ID");
     const expectedVersion = positiveInteger(body.expectedVersion, "Invitation version");
     return this.database.withTenant(request.principal.tenantId, async (client) => {
+      await lockTenantMembershipWrites(client, request.principal.tenantId);
       const previous = (await client.query<InvitationRow>(
         `SELECT id,email,display_name,role,state,expires_at,version,created_at,updated_at
            FROM tenant_invitations WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
         [request.principal.tenantId, id],
       )).rows[0];
-      await lockTenantMembershipWrites(client, request.principal.tenantId);
       const livePrincipal = await activeActorPrincipal(client, request.principal);
       if (livePrincipal.role !== "tenant_owner" && livePrincipal.role !== "tenant_admin") {
         throw new ForbiddenException("Your role cannot manage invitations");
@@ -872,10 +872,7 @@ async function lockActiveInvitationDeliveries(client: PoolClient, tenantId: stri
 }
 
 async function lockTenantMembershipWrites(client: PoolClient, tenantId: string) {
-  await client.query(
-    "SELECT pg_advisory_xact_lock(hashtextextended('native-membership:'||$1::text,0))",
-    [tenantId.toLowerCase()],
-  );
+  await client.query("SELECT app.lock_tenant_membership_writes($1)", [tenantId]);
 }
 
 async function activeActorPrincipal(

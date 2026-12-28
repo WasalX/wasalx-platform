@@ -45,7 +45,10 @@ BEGIN
   IF EXISTS (SELECT 1 FROM tenant_memberships member WHERE member.tenant_id=invitation.tenant_id AND member.user_id=user_value) THEN RAISE EXCEPTION 'membership already exists' USING ERRCODE='23505'; END IF;
   INSERT INTO tenant_memberships (tenant_id,user_id,role,state,updated_by) VALUES (invitation.tenant_id,user_value,invitation.role,'ACTIVE',user_value);
   UPDATE tenant_invitations SET state='ACCEPTED',accepted_by=user_value,accepted_at=now(),version=version+1,updated_at=now() WHERE id=invitation.id;
-  UPDATE tenant_invitation_email_outbox SET state='CANCELLED',lease_id=NULL,lease_expires_at=NULL,updated_at=now() WHERE tenant_id=invitation.tenant_id AND invitation_id=invitation.id AND state IN ('PENDING','FAILED_RETRYABLE');
+  UPDATE tenant_invitation_email_outbox AS outbox
+     SET state='CANCELLED',lease_id=NULL,lease_expires_at=NULL,updated_at=now()
+   WHERE outbox.tenant_id=invitation.tenant_id AND outbox.invitation_id=invitation.id
+     AND outbox.state IN ('PENDING','FAILED_RETRYABLE');
   INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,previous_value,new_value,request_id) VALUES (invitation.tenant_id,'USER',user_value::text,'team.invitation_accepted','tenant_invitation',invitation.id::text,jsonb_build_object('state','PENDING'),jsonb_build_object('state','ACCEPTED','role',invitation.role),'invitation-accept-'||invitation.id::text);
   RETURN QUERY SELECT tenant_record.id,tenant_record.name,tenant_record.slug,user_value,invitation.role;
 END;
@@ -59,9 +62,87 @@ GRANT EXECUTE ON FUNCTION app.accept_tenant_invitation(text,text,text,text) TO w
 -- longer needs it, while an unreferenced row can be deleted immediately.
 ALTER TABLE retention_policies ADD COLUMN connection_operation_days integer NOT NULL DEFAULT 90
   CHECK (connection_operation_days BETWEEN 1 AND 3650);
-CREATE INDEX connection_operations_finished_retention_idx
-  ON connection_operations (tenant_id,completed_at,id)
-  WHERE state IN ('SUCCEEDED','FAILED_TERMINAL','CANCELLED') AND completed_at IS NOT NULL;
+
+-- SECURITY DEFINER owners need explicit table privileges even when the caller
+-- only has execute permission on the worker functions. Keep scheduler reads
+-- narrow while allowing the tenant-admin owner to inspect retention barriers.
+GRANT SELECT (tenant_id,state,next_sweep_at,connection_operation_days)
+  ON retention_policies TO wasalx_scheduler_reader;
+GRANT SELECT (tenant_id,id,state,available_at,lease_expires_at,completed_at)
+  ON connection_operations TO wasalx_scheduler_reader;
+GRANT SELECT (tenant_id,delivery_id,reason_code,state,resolution_code)
+  ON quarantine_records TO wasalx_scheduler_reader;
+GRANT SELECT ON retention_policies TO wasalx_tenant_admin_writer;
+GRANT SELECT,UPDATE,DELETE ON connection_operations TO wasalx_tenant_admin_writer;
+GRANT SELECT (tenant_id,current_observation_operation_id,execution_operation_id,provider_observation_operation_id,
+  template_operation_id,legacy_template_operation_id,legacy_authorization_operation_id,legacy_readback_operation_id,
+  legacy_review_operation_id,legacy_operation_id)
+  ON meta_account_transitions TO wasalx_tenant_admin_writer;
+GRANT SELECT (tenant_id,operation_id) ON meta_signup_attempts TO wasalx_tenant_admin_writer;
+GRANT SELECT (tenant_id,last_observation_operation_id) ON meta_messaging_accounts TO wasalx_tenant_admin_writer;
+GRANT SELECT (tenant_id,original_operation_id) ON meta_provider_effect_checkpoints TO wasalx_tenant_admin_writer;
+GRANT SELECT (tenant_id,template_mapping_operation_id) ON meta_connection_account_bindings TO wasalx_tenant_admin_writer;
+GRANT SELECT (tenant_id,observation_operation_id) ON meta_template_account_safety TO wasalx_tenant_admin_writer;
+GRANT SELECT (tenant_id,disconnect_operation_id) ON meta_number_releases TO wasalx_tenant_admin_writer;
+GRANT SELECT (tenant_id,connection_operation_id) ON secret_cleanup_outbox TO wasalx_tenant_admin_writer;
+
+CREATE OR REPLACE FUNCTION app.lock_tenant_membership_writes(tenant_value uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,public,app SET row_security=off AS $$
+BEGIN
+  IF tenant_value IS DISTINCT FROM app.current_tenant_id() THEN
+    RAISE EXCEPTION 'tenant scope mismatch' USING ERRCODE='42501';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('native-membership:'||tenant_value::text,0));
+  PERFORM 1 FROM tenants tenant WHERE tenant.id=tenant_value FOR SHARE OF tenant;
+  IF NOT FOUND THEN RAISE EXCEPTION 'workspace is unavailable' USING ERRCODE='55000'; END IF;
+END;
+$$;
+ALTER FUNCTION app.lock_tenant_membership_writes(uuid) OWNER TO wasalx_tenant_admin_writer;
+REVOKE ALL ON FUNCTION app.lock_tenant_membership_writes(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.lock_tenant_membership_writes(uuid) TO wasalx_app;
+
+-- A terminal operation can be retained by a composite foreign key or by one
+-- of the Meta history guards. This predicate is shared by discovery and the
+-- bounded delete pass so a retained row cannot hot-loop as due work.
+CREATE OR REPLACE FUNCTION app.connection_operation_cleanup_eligible(tenant_value uuid, operation_value uuid)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER
+SET search_path=pg_catalog,public,app SET row_security=off AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM connection_operations operation
+     WHERE operation.tenant_id=tenant_value AND operation.id=operation_value
+       AND NOT EXISTS (SELECT 1 FROM meta_account_transitions transition
+                        WHERE transition.tenant_id=operation.tenant_id
+                          AND operation.id IN (transition.current_observation_operation_id,
+                            transition.execution_operation_id,transition.provider_observation_operation_id,
+                            transition.template_operation_id,transition.legacy_template_operation_id,
+                            transition.legacy_authorization_operation_id,transition.legacy_readback_operation_id,
+                            transition.legacy_review_operation_id,transition.legacy_operation_id))
+       AND NOT EXISTS (SELECT 1 FROM meta_signup_attempts attempt
+                        WHERE attempt.tenant_id=operation.tenant_id AND attempt.operation_id=operation.id)
+       AND NOT EXISTS (SELECT 1 FROM meta_messaging_accounts account
+                        WHERE account.tenant_id=operation.tenant_id AND account.last_observation_operation_id=operation.id)
+       AND NOT EXISTS (SELECT 1 FROM meta_provider_effect_checkpoints arrangement
+                        WHERE arrangement.tenant_id=operation.tenant_id AND arrangement.original_operation_id=operation.id)
+       AND NOT EXISTS (SELECT 1 FROM meta_connection_account_bindings binding
+                        WHERE binding.tenant_id=operation.tenant_id AND binding.template_mapping_operation_id=operation.id)
+       AND NOT EXISTS (SELECT 1 FROM meta_template_account_safety safety
+                        WHERE safety.tenant_id=operation.tenant_id AND safety.observation_operation_id=operation.id)
+       AND NOT EXISTS (SELECT 1 FROM meta_number_releases release
+                        WHERE release.tenant_id=operation.tenant_id AND release.disconnect_operation_id=operation.id)
+       AND NOT EXISTS (SELECT 1 FROM secret_cleanup_outbox cleanup
+                        WHERE cleanup.tenant_id=operation.tenant_id AND cleanup.connection_operation_id=operation.id)
+       AND operation.operation_type NOT IN ('PREVIEW_META_ACCOUNT_TRANSITION','EXECUTE_META_ACCOUNT_TRANSITION')
+       AND NOT (operation.payload ?| ARRAY[
+         'metaManagedFunding','metaTransitionReadback','metaAddAccessActivation','metaLegacyAuthorization'])
+       AND NOT (operation.payload ? 'metaAccountPolicy'
+                AND NOT COALESCE(operation.result->'metaAccountFundingProof' ? 'redacted',false))
+  );
+$$;
+ALTER FUNCTION app.connection_operation_cleanup_eligible(uuid,uuid) OWNER TO wasalx_tenant_admin_writer;
+REVOKE ALL ON FUNCTION app.connection_operation_cleanup_eligible(uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.connection_operation_cleanup_eligible(uuid,uuid)
+  TO wasalx_scheduler_reader,wasalx_connector_worker;
 
 CREATE OR REPLACE FUNCTION app.cleanup_connection_operations(tenant_value uuid,batch_size integer DEFAULT 100)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app SET row_security=off AS $$
@@ -77,6 +158,7 @@ BEGIN
      WHERE operation.tenant_id=tenant_value
        AND operation.state IN ('SUCCEEDED','FAILED_TERMINAL','CANCELLED')
        AND operation.completed_at<clock_timestamp()-make_interval(days=>retention_days)
+       AND app.connection_operation_cleanup_eligible(operation.tenant_id,operation.id)
      ORDER BY operation.completed_at,operation.id
      LIMIT batch_size
      FOR UPDATE SKIP LOCKED
@@ -84,8 +166,9 @@ BEGIN
     BEGIN
       DELETE FROM connection_operations WHERE tenant_id=tenant_value AND id=candidate;
       deleted_count:=deleted_count+1;
-    EXCEPTION WHEN foreign_key_violation THEN
-      -- A live reference is a retention requirement. Leave the row for a later scan.
+    EXCEPTION WHEN foreign_key_violation OR check_violation OR object_not_in_prerequisite_state THEN
+      -- A live reference or immutable Meta history is a retention requirement.
+      -- Leave the row for a later privacy-aware pass without aborting the batch.
       NULL;
     END;
   END LOOP;
@@ -146,7 +229,12 @@ BEGIN
                      OR (delivery.group_binding_id IS NOT NULL AND blocked.group_binding_id=delivery.group_binding_id)
                      OR (delivery.bot_conversation_id IS NOT NULL AND blocked.bot_conversation_id=delivery.bot_conversation_id)
                      OR (delivery.external_chat_id IS NOT NULL AND blocked.external_chat_id=delivery.external_chat_id))
-                   AND (blocked.created_at,blocked.id)<=(delivery.created_at,delivery.id))
+                   AND (blocked.created_at,blocked.id)<=(delivery.created_at,delivery.id)
+                   AND NOT EXISTS (SELECT 1 FROM quarantine_records review
+                    WHERE review.tenant_id=blocked.tenant_id AND review.delivery_id=blocked.id
+                      AND review.reason_code='PROVIDER_OUTCOME_UNKNOWN'
+                      AND review.state='RESOLVED'
+                      AND review.resolution_code='DELIVERY_NO_FURTHER_ATTEMPTS'))
                -- Names no column of this queue, so it is checked once, before the first message is read. As a
                -- condition beside the help desk and retention ones, it could run after the whole queue was read.
                AND EXISTS (SELECT 1 FROM connections connection WHERE connection.tenant_id=queued_tenants.id AND connection.state='WORKING'
@@ -192,14 +280,17 @@ BEGIN
        WHERE tenant.state IN ('PROVISIONING','ACTIVE') AND ((handoff.state IN ('QUEUED','FAILED_RETRYABLE') AND handoff.available_at<=now()) OR (handoff.state='RUNNING' AND handoff.lease_expires_at<now()))
     ) pending GROUP BY pending.tenant_id
     UNION ALL
-    SELECT operation.tenant_id,'connection'::text,min(operation.available_at) FROM connection_operations operation JOIN tenants tenant ON tenant.id=operation.tenant_id
-     WHERE tenant.state IN ('PROVISIONING','ACTIVE') AND ((operation.state IN ('QUEUED','FAILED_RETRYABLE') AND operation.available_at<=now()) OR (operation.state='RUNNING' AND operation.lease_expires_at<now())) GROUP BY operation.tenant_id
-    UNION ALL
-    SELECT policy.tenant_id,'connection'::text,now() FROM retention_policies policy JOIN tenants tenant ON tenant.id=policy.tenant_id
-     WHERE tenant.state IN ('PROVISIONING','ACTIVE') AND EXISTS (
-       SELECT 1 FROM connection_operations operation
-        WHERE operation.tenant_id=policy.tenant_id AND operation.state IN ('SUCCEEDED','FAILED_TERMINAL','CANCELLED')
-          AND operation.completed_at<now()-make_interval(days=>policy.connection_operation_days))
+    SELECT connection.tenant_id,'connection'::text,min(connection.available_at) FROM (
+      SELECT operation.tenant_id,operation.available_at FROM connection_operations operation JOIN tenants tenant ON tenant.id=operation.tenant_id
+       WHERE tenant.state IN ('PROVISIONING','ACTIVE') AND ((operation.state IN ('QUEUED','FAILED_RETRYABLE') AND operation.available_at<=now()) OR (operation.state='RUNNING' AND operation.lease_expires_at<now()))
+      UNION ALL
+      SELECT policy.tenant_id,now() FROM retention_policies policy JOIN tenants tenant ON tenant.id=policy.tenant_id
+       WHERE tenant.state IN ('PROVISIONING','ACTIVE') AND EXISTS (
+         SELECT 1 FROM connection_operations operation
+          WHERE operation.tenant_id=policy.tenant_id AND operation.state IN ('SUCCEEDED','FAILED_TERMINAL','CANCELLED')
+            AND operation.completed_at<now()-make_interval(days=>policy.connection_operation_days)
+            AND app.connection_operation_cleanup_eligible(operation.tenant_id,operation.id))
+    ) connection GROUP BY connection.tenant_id
     UNION ALL
     SELECT due.tenant_id,'privacy'::text,min(due.available_at) FROM (
       SELECT policy.tenant_id,policy.next_sweep_at AS available_at FROM retention_policies policy JOIN tenants tenant ON tenant.id=policy.tenant_id
@@ -217,3 +308,80 @@ $$;
 ALTER FUNCTION app.list_due_worker_tenants(integer) OWNER TO wasalx_scheduler_reader;
 REVOKE ALL ON FUNCTION app.list_due_worker_tenants(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.list_due_worker_tenants(integer) TO wasalx_app;
+
+
+-- Keep operator owner-invitation resends on the same advisory -> tenant -> invitation lock order.
+CREATE OR REPLACE FUNCTION app.operator_resend_owner_invitation(
+  tenant_value uuid,
+  request_key text,
+  request_hash text,
+  actor_subject text,
+  audit_request_id text,
+  token_hash_value text,
+  token_ciphertext_value bytea,
+  token_key_version_value text,
+  expires_in_days integer
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path=pg_catalog,public,app
+SET row_security=off
+AS $$
+DECLARE
+  invitation tenant_invitations%ROWTYPE;
+  replayed_hash text;
+BEGIN
+  IF expires_in_days NOT BETWEEN 1 AND 30 THEN
+    RAISE EXCEPTION 'invalid invitation request' USING ERRCODE='22023';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('native-membership:'||tenant_value::text,0));
+  PERFORM 1 FROM tenants WHERE id=tenant_value AND state='ACTIVE' FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'the workspace is not active' USING ERRCODE='55000';
+  END IF;
+  SELECT candidate.* INTO invitation FROM tenant_invitations candidate
+   WHERE candidate.tenant_id=tenant_value AND candidate.invited_by IS NULL
+     AND candidate.role='tenant_owner'
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'owner invitation not found' USING ERRCODE='P0002';
+  END IF;
+  SELECT job.request_sha256 INTO replayed_hash FROM tenant_invitation_email_outbox job
+   WHERE job.tenant_id=tenant_value AND job.idempotency_key=request_key;
+  IF FOUND THEN
+    IF replayed_hash<>request_hash THEN
+      RAISE EXCEPTION 'idempotency key was already used for a different request' USING ERRCODE='23505';
+    END IF;
+    RETURN;
+  END IF;
+  IF invitation.state NOT IN ('PENDING','EXPIRED') OR EXISTS (
+    SELECT 1 FROM tenant_invitation_email_outbox job
+     WHERE job.tenant_id=tenant_value AND job.invitation_id=invitation.id AND job.state='SENDING'
+  ) THEN
+    RAISE EXCEPTION 'the owner invitation cannot be sent again now' USING ERRCODE='55000';
+  END IF;
+
+  UPDATE tenant_invitations
+     SET token_hash=token_hash_value,state='PENDING',
+         expires_at=now()+make_interval(days=>expires_in_days),version=version+1,updated_at=now()
+   WHERE tenant_id=tenant_value AND id=invitation.id;
+  UPDATE tenant_invitation_email_outbox
+     SET state='CANCELLED',updated_at=now()
+   WHERE tenant_id=tenant_value AND invitation_id=invitation.id
+     AND state IN ('PENDING','FAILED_RETRYABLE');
+  INSERT INTO tenant_invitation_email_outbox
+    (tenant_id,invitation_id,action,recipient_email,token_ciphertext,token_key_version,idempotency_key,request_sha256)
+  VALUES
+    (tenant_value,invitation.id,'RESEND',invitation.email,token_ciphertext_value,
+     token_key_version_value,request_key,request_hash);
+  INSERT INTO platform_operations_audit_events
+    (operator_subject,action,target_type,target_id,request_id)
+  VALUES (actor_subject,'tenant.owner_invitation_resent','tenant',tenant_value::text,audit_request_id);
+  INSERT INTO audit_events
+    (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
+  VALUES
+    (tenant_value,'PLATFORM_OPERATOR',actor_subject,'team.invitation_resent','tenant_invitation',
+     invitation.id::text,jsonb_build_object('state','PENDING'),audit_request_id);
+END;
+$$;
