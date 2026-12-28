@@ -300,6 +300,7 @@ export function WahaGroupInitiationPolicy({
             {dirty ? (
               <div
                 id="waha-send-policy-change"
+                className={styles.policyChange}
                 role="status"
                 aria-live="polite"
               >
@@ -364,7 +365,9 @@ export function WahaGroupInitiationPolicy({
               </div>
             ) : null}
             {dirty ? (
-              <div className="connection-detail-inline-actions">
+              <div
+                className={`connection-detail-inline-actions ${styles.policyActions}`}
+              >
                 <button
                   type="button"
                   className="button secondary"

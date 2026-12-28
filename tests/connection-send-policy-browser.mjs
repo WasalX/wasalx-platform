@@ -159,11 +159,31 @@ async function verifyAtWidth(width) {
     violations.map(({ id }) => id),
     [],
   );
-  assert.equal(
-    await policyRegion.evaluate(
-      (node) => node.scrollWidth <= node.clientWidth + 1,
-    ),
-    true,
+  const layout = await policyRegion.evaluate((node) => {
+    const regionRect = node.getBoundingClientRect();
+    let widest = "";
+    let maxOverflow = 0;
+    for (const child of node.querySelectorAll("*")) {
+      const rect = child.getBoundingClientRect();
+      const overflow = Math.max(
+        regionRect.left - rect.left,
+        rect.right - regionRect.right,
+        child.scrollWidth - child.clientWidth,
+      );
+      if (overflow > maxOverflow) {
+        maxOverflow = overflow;
+        widest = `${child.tagName.toLowerCase()}${child.id ? `#${child.id}` : ""}(w=${Math.round(rect.width)},sw=${child.scrollWidth},cw=${child.clientWidth})`;
+      }
+    }
+    return {
+      scrollWidth: node.scrollWidth,
+      clientWidth: node.clientWidth,
+      widest,
+    };
+  });
+  assert.ok(
+    layout.scrollWidth <= layout.clientWidth + 1,
+    `Send policy region overflowed horizontally in ${locale} at ${width}px (scrollWidth=${layout.scrollWidth}, clientWidth=${layout.clientWidth}, widest=${layout.widest})`,
   );
 
   await reason.fill("  Approved group operations  ");
