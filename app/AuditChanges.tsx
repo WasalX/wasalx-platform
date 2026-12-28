@@ -1,4 +1,5 @@
 "use client";
+import { memo } from "react";
 import { useI18n } from "./I18nProvider";
 
 type Values = Record<string, unknown>;
@@ -28,7 +29,7 @@ export function auditChanges(previous: unknown, next: unknown) {
     .filter((change) => change.before !== change.after);
 }
 
-export function AuditChanges({
+export const AuditChanges = memo(function AuditChanges({
   changes,
 }: {
   changes: ReturnType<typeof auditChanges>;
@@ -64,4 +65,4 @@ export function AuditChanges({
       ))}
     </>
   );
-}
+});

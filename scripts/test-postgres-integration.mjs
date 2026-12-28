@@ -77,6 +77,7 @@ import { verifyBilling } from "../tests/billing-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
+import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
 import { verifyMetaPricingReceipts } from "../tests/meta-pricing-postgres.mjs";
@@ -6313,6 +6314,7 @@ if (shouldRun("workspaceClosure")) {
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
+    ["deliveryClaimScale",()=>verifyDeliveryClaimScale({adminUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){

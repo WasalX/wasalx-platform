@@ -67,10 +67,6 @@ export type RuleMatch = {
   end: number;
 };
 
-function escapeRegex(input: string): string {
-  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 const MAX_PATTERN_LENGTH = 240;
 const MAX_DIGIT_LENGTH = 64;
 const MAX_MATCHES_PER_RULE = 1_000;
@@ -98,43 +94,66 @@ function requiredLiteral(value: string | null, label: string): string {
   return literal;
 }
 
+type NativeHandle = { delete(): void };
+type NativeGroupNames = NativeHandle & { keys(): NativeHandle };
+type NativeMatcher = NativeHandle & {
+  capturingGroupNames(): NativeGroupNames;
+};
+
 /**
- * Compiles a rule with RE2 so validation and advanced matching cannot trigger
- * catastrophic backtracking. Preset matchers are evaluated by deterministic
- * scanners below; their compiled expression is still useful for validation and
- * compatibility with callers that only need to validate a rule.
+ * Compiles an expression while recording every WASM allocation RE2 makes.
+ * re2-wasm exposes no dispose method, and its constructor can throw after it
+ * has allocated, so the handles are recorded as the constructor creates them.
  */
-export function compileRule(rule: TriggerRule): RE2 {
-  switch (rule.matcherType) {
-    case "exact_length":
-      return new RE2(`[0-9]{${requiredDigitLength(rule)}}`, "giu");
-    case "prefix_length":
-      return new RE2(
-        `${escapeRegex(requiredLiteral(rule.prefix, "Prefix"))}[0-9]{${requiredDigitLength(rule)}}`,
-        "giu",
+function compileOwned(pattern: string, owned: NativeHandle[]): RE2 {
+  const own = <T extends NativeHandle>(handle: T): T => {
+    owned.push(handle);
+    return handle;
+  };
+  class OwnedRE2 extends RE2 {}
+  Object.defineProperty(OwnedRE2.prototype, "wrapper", {
+    set(this: RE2, native: NativeMatcher) {
+      own(native);
+      const readGroupNames = native.capturingGroupNames.bind(native);
+      native.capturingGroupNames = () => {
+        const names = own(readGroupNames());
+        const readKeys = names.keys.bind(names);
+        names.keys = () => own(readKeys());
+        return names;
+      };
+      Object.defineProperty(this, "wrapper", { value: native });
+    },
+  });
+  return new OwnedRE2(pattern, "giu");
+}
+
+/**
+ * Compiles an advanced rule with RE2, so matching cannot backtrack
+ * catastrophically, and frees it when `run` returns or throws. The matcher must
+ * not outlive `run`. Do not cache matchers: re2-wasm has a fixed 16 MB heap that
+ * never recovers once exhausted, and a few large patterns can fill it.
+ */
+export function withAdvancedMatcher<T>(
+  rule: TriggerRule,
+  run: (matcher: RE2) => T,
+): T {
+  if (!rule.pattern) throw new Error("Expression is required.");
+  if (rule.pattern.length > MAX_PATTERN_LENGTH) {
+    throw new Error(`Expression exceeds ${MAX_PATTERN_LENGTH} characters.`);
+  }
+  const owned: NativeHandle[] = [];
+  try {
+    let matcher: RE2;
+    try {
+      matcher = compileOwned(rule.pattern, owned);
+    } catch (error) {
+      throw new Error(
+        `Expression is not supported by the safe RE2 engine: ${error instanceof Error ? error.message : "invalid expression"}`,
       );
-    case "starts_with":
-      return new RE2(
-        `${escapeRegex(requiredLiteral(rule.pattern, "Pattern"))}[A-Z0-9-]*`,
-        "giu",
-      );
-    case "contains":
-      return new RE2(
-        escapeRegex(requiredLiteral(rule.pattern, "Pattern")),
-        "giu",
-      );
-    case "advanced":
-      if (!rule.pattern) throw new Error("Expression is required.");
-      if (rule.pattern.length > MAX_PATTERN_LENGTH) {
-        throw new Error(`Expression exceeds ${MAX_PATTERN_LENGTH} characters.`);
-      }
-      try {
-        return new RE2(rule.pattern, "giu");
-      } catch (error) {
-        throw new Error(
-          `Expression is not supported by the safe RE2 engine: ${error instanceof Error ? error.message : "invalid expression"}`,
-        );
-      }
+    }
+    return run(matcher);
+  } finally {
+    for (const handle of owned.reverse()) handle.delete();
   }
 }
 
@@ -190,10 +209,8 @@ function evaluateRule(
 ): LocatedMatch[] {
   switch (rule.matcherType) {
     case "exact_length":
-      compileRule(rule);
       return exactLengthMatches(input, requiredDigitLength(rule), limit);
     case "prefix_length":
-      compileRule(rule);
       return prefixLengthMatches(
         input,
         requiredLiteral(rule.prefix, "Prefix"),
@@ -201,21 +218,21 @@ function evaluateRule(
         limit,
       );
     case "starts_with":
-      compileRule(rule);
       return startsWithMatches(
         input,
         requiredLiteral(rule.pattern, "Pattern"),
         limit,
       );
     case "contains":
-      compileRule(rule);
       return containsMatches(
         input,
         requiredLiteral(rule.pattern, "Pattern"),
         limit,
       );
     case "advanced":
-      return re2Matches(input, compileRule(rule), limit);
+      return withAdvancedMatcher(rule, (matcher) =>
+        re2Matches(input, matcher, limit),
+      );
   }
 }
 
