@@ -46,9 +46,9 @@ class Runner(unittest.TestCase):
                 mock.Mock(
                     stdout='{"gitHead":"a","gitTree":"b","gitObjectClosureSha256":"c"}\n'
                 ),
-                mock.Mock(stdout='{"playwright":"1.62.1"}\n'),
+                mock.Mock(stdout='{"playwright":"1.65.2"}\n'),
             ]
-            result = runner.preflight("/srv/wasalx-fast/candidate", "image", "1.62.1")
+            result = runner.preflight("/srv/wasalx-fast/candidate", "image", "1.65.2")
         git_command, browser_command = [call.args[0] for call in run.call_args_list]
         git_script = git_command[git_command.index("-e") + 1]
         browser_script = browser_command[browser_command.index("-e") + 1]
@@ -66,7 +66,7 @@ class Runner(unittest.TestCase):
         self.assertIn("launchPersistentContext", browser_script)
         self.assertIn("channel:'chromium'", browser_script)
         self.assertIn("['compose','-f','-','config']", browser_script)
-        self.assertEqual(result["playwright"], "1.62.1")
+        self.assertEqual(result["playwright"], "1.65.2")
         self.assertEqual(result["gitObjectClosureSha256"], "c")
 
     def test_run_preserves_exit_code(self):
@@ -389,7 +389,7 @@ class Runner(unittest.TestCase):
             ) as run,
         ):
             with self.assertRaises(subprocess.CalledProcessError):
-                runner.preflight("/candidate", "image", "1.62.1")
+                runner.preflight("/candidate", "image", "1.65.2")
             self.assertEqual(run.call_count, 1)
 
     def test_missing_dependency_stops_run_before_scenario(self):

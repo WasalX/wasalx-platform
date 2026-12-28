@@ -59,7 +59,7 @@ test("Storybook dependencies and scripts are exact and version-aligned", async (
   for (const dependency of required) {
     assert.equal(packageJson.devDependencies[dependency], "10.6.2", `${dependency} must stay pinned to the Storybook release`);
   }
-  assert.equal(packageJson.devDependencies["@playwright/test"], "1.62.1");
+  assert.equal(packageJson.devDependencies["@playwright/test"], "1.65.2");
   assert.equal(packageJson.devDependencies["@axe-core/playwright"], "4.12.1");
   assert.match(packageJson.scripts["build:storybook"], /storybook build/u);
   assert.match(packageJson.scripts["test:visual"], /storybook-visual-regression/u);

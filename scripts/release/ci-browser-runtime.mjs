@@ -161,7 +161,7 @@ async function loopbackPreflight() {
   assert.equal(process.version, "v22.23.4", "isolated browser gate requires the qualified Node runtime");
   assert.equal(checked("pnpm", ["--version"]), PNPM_VERSION, "isolated browser gate requires the packageManager pnpm version");
   const require = createRequire(join(process.cwd(), "package.json"));
-  assert.equal(require("@playwright/test/package.json").version, "1.62.1", "Playwright package version changed");
+  assert.equal(require("@playwright/test/package.json").version, "1.65.2", "Playwright package version changed");
   const { chromium } = await import("@playwright/test");
   const server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/plain" });
