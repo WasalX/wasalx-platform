@@ -203,7 +203,7 @@ try {
   for (const [fixture, locale] of recoveryCases) {
     actors[fixture] = { locale, username: "signin-" + fixture, password: "Qa9!" + randomBytes(24).toString("hex") };
   }
-  for (const [fixture, locale] of otpCases) {
+  for (const [fixture, locale] of [["en", "en"], ["ar", "ar"], ...otpCases]) {
     actors[fixture] = { locale, username: "signin-" + fixture, password: "Qa9!" + randomBytes(24).toString("hex"),
       secret: randomBytes(32).toString("hex"), counter: 23 };
   }
