@@ -3198,6 +3198,10 @@ test("main alias updates report independently and use the exact successful CI at
   );
   assert(move);
   assert(result);
+  assert.equal(
+    move.run,
+    'python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"',
+  );
   assert.deepEqual(
     aliases.steps
       .slice(aliases.steps.indexOf(validate) + 1)
