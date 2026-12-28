@@ -453,6 +453,22 @@ test("the platform console keeps the key of an unanswered close request", async 
   assert.doesNotMatch(source, />[^<{]*Zammad/u);
 });
 
+test("an editor takes focus once its code has loaded", async () => {
+  // A parent's own effect runs before a lazy child exists, so the focus waits inside the child's boundary.
+  for (const [file, child] of [
+    ["app/BotAutomation.tsx", "FlowEditor"],
+    ["app/ClientRouting.tsx", "RoutingDraftEditor"],
+  ])
+    assert.match(
+      await read(file),
+      new RegExp(
+        `<Suspense [^\\n]*>\\s*<${child}\\b(?:(?!</Suspense>)[\\s\\S])*<WhenShown (?:key=\\{[^}]+\\} )?run=\\{focusEditorTitle\\} />\\s*</Suspense>`,
+        "u",
+      ),
+      `${file} focuses ${child} from inside its boundary`,
+    );
+});
+
 test("a chosen step takes focus once its form has loaded", async () => {
   const source = await read("app/bots/editor/FlowEditor.tsx");
   assert.match(

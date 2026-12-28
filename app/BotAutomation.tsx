@@ -64,6 +64,7 @@ import { useI18n } from "./I18nProvider";
 import { useEditorReturnFocus } from "./ModalDialog";
 import { SectionLoading } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { WhenShown } from "./WhenShown";
 import {
   isCurrentUrlView,
   readUrlEnumParam,
@@ -246,6 +247,16 @@ function forgetDraftRecovery(storageKey: string) {
   } catch {
     /* recovery storage unavailable */
   }
+}
+
+function focusEditorTitle() {
+  const frame = window.requestAnimationFrame(() => {
+    const heading = document.getElementById("bot-flow-editor-title");
+    heading?.focus({ preventScroll: true });
+    // The bar above the title holds the way back.
+    heading?.closest("form")?.scrollIntoView({ block: "start" });
+  });
+  return () => window.cancelAnimationFrame(frame);
 }
 
 export function BotAutomation({
@@ -732,16 +743,6 @@ export function BotAutomation({
     if (editor) forgetDraftRecovery(editor.storageKey);
     setEditor(null);
   }, [editor]);
-  useEffect(() => {
-    if (!editorStorageKey) return;
-    const frame = window.requestAnimationFrame(() => {
-      const heading = document.getElementById("bot-flow-editor-title");
-      heading?.focus({ preventScroll: true });
-      // The bar above the title holds the way back.
-      heading?.closest("form")?.scrollIntoView({ block: "start" });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [editorStorageKey]);
   const mutate = async (
     url: string,
     body: unknown,
@@ -1517,6 +1518,7 @@ export function BotAutomation({
             initialSnapshot={editor.initialSnapshot}
             initialStep={editor.step}
           />
+          <WhenShown key={editor.storageKey} run={focusEditorTitle} />
         </Suspense>
       ) : null}
       {activationTarget ? (

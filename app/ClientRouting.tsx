@@ -53,6 +53,7 @@ import { MarketingIcon } from "./MarketingIcon";
 import { PageActions } from "./PageActions";
 import { SectionLoading } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { WhenShown } from "./WhenShown";
 
 const RoutingDraftEditor = lazy(async () => ({
   default: (await import("./customers/CustomerEditor")).RoutingDraftEditor,
@@ -104,6 +105,15 @@ const starter = (
   ],
   clients: [],
 });
+
+function focusEditorTitle() {
+  const frame = window.requestAnimationFrame(() => {
+    const heading = document.getElementById("routing-editor-title");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "start" });
+  });
+  return () => window.cancelAnimationFrame(frame);
+}
 
 export function ClientRouting({
   canWrite,
@@ -177,15 +187,6 @@ export function ClientRouting({
     setEditor(null);
   }, []);
   const editorOpen = editor !== null;
-  useEffect(() => {
-    if (!editorOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      const heading = document.getElementById("routing-editor-title");
-      heading?.focus({ preventScroll: true });
-      heading?.scrollIntoView({ block: "start" });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [editorOpen]);
   const applyRows = useCallback((page: CatalogPage) => {
     setVersions((current) =>
       refreshCatalogRows(
@@ -1056,6 +1057,7 @@ export function ClientRouting({
             catalogAvailable={catalogAvailable}
             integrations={integrations}
           />
+          <WhenShown run={focusEditorTitle} />
         </Suspense>
       ) : null}
       {activationTarget ? (

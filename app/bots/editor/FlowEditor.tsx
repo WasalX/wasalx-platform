@@ -55,6 +55,7 @@ import {
 } from "./flow-model";
 import { FlowOutline } from "./FlowOutline";
 import { SectionLoading } from "../../tenant-ui";
+import { WhenShown } from "../../WhenShown";
 import { stepProblems } from "./flow-problems";
 import type { EditingDirection } from "./FlowSettings";
 import { StepPicker } from "./StepPicker";
@@ -95,12 +96,6 @@ function useNarrow(query: string) {
     () => window.matchMedia(query).matches,
     () => false,
   );
-}
-
-/** Runs once the code of its Suspense boundary has arrived: effects wait while a boundary shows its fallback. */
-function WhenShown({ run }: { run: () => void }) {
-  useEffect(run, [run]);
-  return null;
 }
 
 export function FlowEditor({
