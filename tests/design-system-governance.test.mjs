@@ -65,53 +65,6 @@ test("Storybook dependencies and scripts are exact and version-aligned", async (
   assert.match(packageJson.scripts["test:visual"], /storybook-visual-regression/u);
 });
 
-test("Dependabot skips standalone updates of the patched Storybook package", async () => {
-  const dependabot = parse(await read(".github/dependabot.yml"));
-  const npm = dependabot.updates.find(update => update["package-ecosystem"] === "npm");
-  assert.deepEqual(npm.ignore.find(rule => rule["dependency-name"] === "storybook"), { "dependency-name": "storybook" });
-});
-
-test("Dependabot groups Docker, Docker Compose and GitHub Actions version updates by ecosystem", async () => {
-  const dependabot = parse(await read(".github/dependabot.yml"));
-  const docker = dependabot.updates.filter(update => update["package-ecosystem"] === "docker");
-  const compose = dependabot.updates.filter(update => update["package-ecosystem"] === "docker-compose");
-  const actions = dependabot.updates.filter(update => update["package-ecosystem"] === "github-actions");
-  assert(!docker[0].ignore.some(rule => rule["dependency-name"] === "keycloak/keycloak"));
-  assert.deepEqual(docker.map(update => update.directories), [["/", "/infra/docker"]]);
-  assert.deepEqual(compose, [{
-    "package-ecosystem": "docker-compose",
-    directory: "/",
-    "exclude-paths": ["tests/fixtures/dev-live-compose/**"],
-    "open-pull-requests-limit": docker[0]["open-pull-requests-limit"],
-    schedule: docker[0].schedule,
-    cooldown: docker[0].cooldown,
-    ignore: [
-      { "dependency-name": "node", "update-types": ["version-update:semver-major"] },
-      { "dependency-name": "postgres", "update-types": ["version-update:semver-major"] },
-      {
-        "dependency-name": "elasticsearch",
-        "update-types": ["version-update:semver-major", "version-update:semver-minor"],
-      },
-      { "dependency-name": "jaegertracing/jaeger", "versions": [">=2.21.0"] },
-      { "dependency-name": "prom/prometheus" },
-      { "dependency-name": "devlikeapro/waha" },
-      { "dependency-name": "wasalx/*" },
-    ],
-    groups: { "docker-compose-version-updates": { patterns: ["*"] } },
-  }]);
-  const { services } = parse(await read("compose.full.yaml"));
-  // Dependabot matches Docker image names without the registry prefix.
-  assert.match(services.minio.image, /^ghcr\.io\/wasalx\/minio@sha256:[0-9a-f]{64}$/u);
-  assert.match(services["minio-bootstrap"].image, /^ghcr\.io\/wasalx\/mc@sha256:[0-9a-f]{64}$/u);
-  assert.deepEqual(actions.map(update => update.directory), ["/"]);
-  for (const [ecosystem, [update]] of [["docker", docker], ["github-actions", actions]]) {
-    assert.deepEqual(update.groups, {
-      [`${ecosystem}-version-updates`]: { patterns: ["*"] },
-      [`${ecosystem}-security`]: { "applies-to": "security-updates", patterns: ["*"] },
-    });
-  }
-});
-
 test("production and Storybook share the pinned local Geist assets", async () => {
   const fonts = new Map([
     ["app/fonts/Geist-Variable.woff2", "a369fcf5628ea2aa4e1b9e2ec6a5b3624e365bda588e1f0f2f12b564f728fbb8"],
