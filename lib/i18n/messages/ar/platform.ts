@@ -109,6 +109,7 @@ export const arabicPlatformMessages = {
   "platform.navigation.label": "أقسام لوحة المشغّلين",
   "platform.navigation.tenants": "مساحات العمل",
   "platform.navigation.capacity": "عوامل التشغيل",
+  "platform.navigation.health": "الصحة والطوابير",
   "platform.navigation.support": "الدعم",
   "platform.navigation.usage": "الاستخدام",
   "platform.accessibility.skipToContent": "التخطي إلى المحتوى الرئيسي",

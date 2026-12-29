@@ -46,8 +46,7 @@ import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { isOpaqueIdentifier, RelativeTime, type RecordRow } from "./tenant-ui";
 import styles from "./Home.module.css";
 import type { WorkspaceHealthState } from "./shell-waiting";
-import { PlatformNoticeBanner } from "./PlatformNoticeBanner";
-import { activationChecklist } from "../lib/activation-checklist";
+import { WorkspaceHealth } from "./WorkspaceHealth";
 
 /** A customer who waits longer than this is marked red. */
 const LONG_WAIT_SECONDS = 15 * 60;
@@ -62,7 +61,6 @@ type HomeProps = {
   canReadCases: boolean;
   canReadReview: boolean;
   canManageTeam: boolean;
-  csrfToken?: string;
   /** Absent for people who cannot answer conversations. */
   availability?: WorkspaceExecutor;
 };
@@ -88,7 +86,6 @@ function areHomeOverviewPropsEqual(
     prev.canReadCases === next.canReadCases &&
     prev.canReadReview === next.canReadReview &&
     prev.canManageTeam === next.canManageTeam &&
-    prev.csrfToken === next.csrfToken &&
     prev.workspaceHealth === next.workspaceHealth &&
     Object.is(prev.availability, next.availability)
   );
@@ -172,6 +169,7 @@ export const HomeScreen = memo(function HomeScreen({
           </p>
         </div>
       )}
+      <WorkspaceHealth />
       {setup ? (
         <Setup
           first={quiet && items.length === 0}
@@ -838,16 +836,6 @@ function Setup({
       title: t("home.setup.test"),
       detail: t("home.setup.testDetail"),
     },
-    ...activationChecklist.map((row) => ({
-      icon: row.icon,
-      title: t(`home.setup.${row.key}`),
-      detail: t(`home.setup.${row.key}Detail`),
-      action: (
-        <Button onClick={() => navigate(row.view)}>
-          {t(`home.setup.${row.key}Action`)}
-        </Button>
-      ),
-    })),
   ];
   return (
     <section

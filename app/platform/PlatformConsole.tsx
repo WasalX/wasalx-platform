@@ -22,7 +22,7 @@ import { Dialog, DialogActions, type DialogProps } from "./PlatformDialog";
 import { useWorkspaceClosing } from "./use-workspace-closing";
 import type { PlatformPermission } from "../../packages/core/src/platform-permissions.ts";
 import styles from "./PlatformConsole.module.css";
-import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantDeploymentOptions, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
+import type { PlatformHealth, PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, PlatformSupportQueue, TenantDeploymentOptions, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
 
 import { META_ROUTING_ROLES, type MetaRoutingOperatorDto, type MetaRoutingReviewBody, type MetaRoutingReviewResult, type MetaRoutingRole } from "../../lib/meta-routing-contract";
 import { validMetaRoutingAssetId, validMetaRoutingReviewEvidence } from "../../lib/meta-routing-input";
@@ -55,6 +55,7 @@ type Modal =
 const PLATFORM_PLACES = [
   { id: "tenants", icon: "box", label: "platform.navigation.tenants" },
   { id: "capacity", icon: "chart", label: "platform.navigation.capacity" },
+  { id: "health", icon: "chart", label: "platform.navigation.health", needs: "support:manage" },
   { id: "support", icon: "support", label: "platform.navigation.support", needs: "support:request" },
   { id: "billing", icon: "money", label: "operatorBilling.title" },
   { id: "costs", icon: "chart", label: "operator.navigation.costs" },
@@ -92,6 +93,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [modal, setModal] = useState<Modal>(null);
   const [usage, setUsage] = useState<TenantUsage | null>(null);
   const [supportInspection, setSupportInspection] = useState<SupportInspection | null>(null);
+  const [supportQueue, setSupportQueue] = useState<PlatformSupportQueue | null>(null);
+  const [health, setHealth] = useState<PlatformHealth | null>(null);
   const [loadingSupport, setLoadingSupport] = useState<string>();
   const [loadingUsage, setLoadingUsage] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -127,10 +130,11 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     ? tenants.items.find((item) => item.tenant_id === view.tenantId) ?? (openedTenant?.tenant_id === view.tenantId ? openedTenant : undefined)
     : undefined;
   const closing = useWorkspaceClosing(operator, workspace?.tenant_id, refresh);
+  const supportItems = supportQueue?.items ?? overview.support_requests;
   const supportGroups = [
-    { id: "open", items: overview.support_requests.filter(({ state }) => state === "APPROVED") },
-    { id: "waiting", items: overview.support_requests.filter(({ state }) => state === "PENDING") },
-    { id: "earlier", items: overview.support_requests.filter(({ state }) => state !== "APPROVED" && state !== "PENDING") },
+    { id: "open", items: supportItems.filter(({ state }) => state === "APPROVED") },
+    { id: "waiting", items: supportItems.filter(({ state }) => state === "PENDING") },
+    { id: "earlier", items: supportItems.filter(({ state }) => state !== "APPROVED" && state !== "PENDING") },
   ] as const;
   const title = view.place === "tenants" ? workspace?.name ?? t("platform.navigation.tenants") : t(PLACE_TITLES[view.place]);
 
@@ -199,6 +203,15 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       await refreshSupportInspection(supportInspection.request, signal);
     } catch { /* The visible drawer keeps its last verified state until the next bounded refresh. */ }
   }, !signingOut && Boolean(supportInspection) && !busy);
+  useEffect(() => {
+    if (view.place !== "health" && view.place !== "support") return;
+    const controller = new AbortController();
+    void (async () => { try {
+      if (view.place === "health") setHealth(await platformRequest<PlatformHealth>(operator, "operations/health", { signal: controller.signal }));
+      if (view.place === "support" && can("support:manage")) setSupportQueue(await platformRequest<PlatformSupportQueue>(operator, "support-access?limit=50", { signal: controller.signal }));
+    } catch { if (!controller.signal.aborted) setFeedback(t("platform.feedback.failed")); } })();
+    return () => controller.abort();
+  }, [view.place, operator, t]);
 
   useEffect(() => {
     if (!filterInitialized.current) {
@@ -337,7 +350,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     }
   }
 
-  async function inspectSupport(summary: PlatformOverview["support_requests"][number], ending = false) {
+  async function inspectSupport(summary: PlatformSupportAccessRequest & { tenant_name?: string }, ending = false) {
     setLoadingSupport(summary.id);
     setFeedback(undefined);
     try {
@@ -403,7 +416,15 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             {view.place === "tenants" && !view.tenantId && can("workspaces:manage") ? (
               <button type="button" className={styles.primaryButton} onClick={() => setModal({ kind: "workspace" })}><MarketingIcon name="plus" />{t("platform.actions.newWorkspace")}</button>
             ) : null}
-            {view.place === "support" ? (
+            {view.place === "health" ? (
+            <section className={styles.stack} id="health" aria-label={t("operator.health.title")}>
+              <div className={styles.panel}>{!health ? <p className={styles.count} role="status">{t("platform.loading")}</p> : <ScrollRegion aria-label={t("operator.health.title")} className={styles.tableScroll}><table className="stacked-table"><thead><tr><th>{t("operator.health.service")}</th><th>{t("operator.health.status")}</th><th>{t("operator.health.queueDepth")}</th><th>{t("operator.health.oldest")}</th><th>{t("operator.health.failureRate")}</th><th>{t("operator.health.leaseAge")}</th><th>{t("operator.health.dlq")}</th></tr></thead><tbody>{health.services.map((service) => <tr key={service.service}><th scope="row"><bdi dir="ltr">{service.service}</bdi></th><td><Status value={service.status} /></td><td>{formatNumber(number(service.queue_depth), locale)}</td><td>{formatDuration(number(service.oldest_job_age_seconds), locale)}</td><td>{(number(service.failure_rate) * 100).toFixed(1)}%</td><td>{formatDuration(number(service.lease_age_seconds), locale)}</td><td>{formatNumber(number(service.dlq_count), locale)}</td></tr>)}</tbody></table></ScrollRegion>}</div>
+              {health?.degraded_connectors.length ? <div className={styles.panel}><h2>{t("operator.health.connectors")}</h2>{health.degraded_connectors.map((connector) => <p key={connector.connection_id}><bdi dir="ltr">{connector.connection_id}</bdi> · <Status value={connector.state} /> {connector.reason ?? ""}</p>)}</div> : null}
+              {health?.provisioning_failures.length ? <div className={styles.panel}><h2>{t("operator.health.provisioning")}</h2>{health.provisioning_failures.map((failure) => <p key={failure.tenant_id}><bdi dir="ltr">{failure.tenant_id}</bdi> · <Status value={failure.status} /> {failure.error_code ?? ""}</p>)}</div> : null}
+            </section>
+          ) : null}
+
+          {view.place === "support" ? (
               <button type="button" className={styles.primaryButton} onClick={() => setModal({ kind: "support" })}>{t("platform.support.newRequest")}</button>
             ) : null}
           </header>
@@ -488,6 +509,14 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
           ) : null}
 
+          {view.place === "health" ? (
+            <section className={styles.stack} id="health" aria-label={t("operator.health.title")}>
+              <div className={styles.panel}>{!health ? <p className={styles.count} role="status">{t("platform.loading")}</p> : <ScrollRegion aria-label={t("operator.health.title")} className={styles.tableScroll}><table className="stacked-table"><thead><tr><th>{t("operator.health.service")}</th><th>{t("operator.health.status")}</th><th>{t("operator.health.queueDepth")}</th><th>{t("operator.health.oldest")}</th><th>{t("operator.health.failureRate")}</th><th>{t("operator.health.leaseAge")}</th><th>{t("operator.health.dlq")}</th></tr></thead><tbody>{health.services.map((service) => <tr key={service.service}><th scope="row"><bdi dir="ltr">{service.service}</bdi></th><td><Status value={service.status} /></td><td>{formatNumber(number(service.queue_depth), locale)}</td><td>{formatDuration(number(service.oldest_job_age_seconds), locale)}</td><td>{(number(service.failure_rate) * 100).toFixed(1)}%</td><td>{formatDuration(number(service.lease_age_seconds), locale)}</td><td>{formatNumber(number(service.dlq_count), locale)}</td></tr>)}</tbody></table></ScrollRegion>}</div>
+              {health?.degraded_connectors.length ? <div className={styles.panel}><h2>{t("operator.health.connectors")}</h2>{health.degraded_connectors.map((connector) => <p key={connector.connection_id}><bdi dir="ltr">{connector.connection_id}</bdi> · <Status value={connector.state} /> {connector.reason ?? ""}</p>)}</div> : null}
+              {health?.provisioning_failures.length ? <div className={styles.panel}><h2>{t("operator.health.provisioning")}</h2>{health.provisioning_failures.map((failure) => <p key={failure.tenant_id}><bdi dir="ltr">{failure.tenant_id}</bdi> · <Status value={failure.status} /> {failure.error_code ?? ""}</p>)}</div> : null}
+            </section>
+          ) : null}
+
           {view.place === "support" ? (
             <section className={styles.stack} id="support" aria-label={t("operator.support.title")}>
               {supportGroups.map(({ id, items }) => items.length ? (
@@ -495,15 +524,15 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   <h2 id={`support-${id}`}>{t(`operator.support.${id}`)}</h2>
                   {items.map((request) => <article key={request.id}>
                     <IconTile icon={id === "waiting" ? "clock" : "support"} hue={id === "open" ? "teal" : id === "waiting" ? "amber" : "gray"} />
-                    <span><button type="button" dir="auto" className={styles.supportOpen} {...busyButton(loadingSupport === request.id)} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}><span aria-hidden="true" className={loadingSupport === request.id ? "wx-spinner" : undefined} />{request.tenant_name}</button>{id === "open" && request.access_expires_at ? <time dateTime={request.access_expires_at}>{t("operator.support.ends", { time: formatRelativeTime(request.access_expires_at, locale, renderedAt) })}</time> : <small dir="auto">{request.reason}</small>}</span>
+                    <span><button type="button" dir="auto" className={styles.supportOpen} {...busyButton(loadingSupport === request.id)} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}><span aria-hidden="true" className={loadingSupport === request.id ? "wx-spinner" : undefined} />{request.tenant_name ?? ""}</button>{id === "open" && request.access_expires_at ? <time dateTime={request.access_expires_at}>{t("operator.support.ends", { time: formatRelativeTime(request.access_expires_at, locale, renderedAt) })}</time> : <small dir="auto">{request.reason}</small>}</span>
                     <span className={styles.supportActions}>
                       {id === "earlier" ? <Status value={request.state} /> : null}
-                      {id !== "earlier" ? <button type="button" className={styles.secondaryButton} {...busyButton(loadingSupport === request.id)} aria-label={t(id === "open" ? "operator.support.endLabel" : "operator.support.cancelLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request, true)}>{t(id === "open" ? "operator.support.end" : "platform.actions.cancel")}</button> : null}
+                      {can("support:manage") ? <button type="button" className={styles.secondaryButton} onClick={() => { const assignee = window.prompt(t("operator.support.assignee"), request.assigned_operator_subject ?? ""); if (assignee !== null) void mutate(`support-access/${request.id}/assignment`, { assigneeSubject: assignee.trim() || null }, "PUT"); }}>{t("operator.support.assign")}</button> : null}{id !== "earlier" ? <button type="button" className={styles.secondaryButton} {...busyButton(loadingSupport === request.id)} aria-label={t(id === "open" ? "operator.support.endLabel" : "operator.support.cancelLabel", { tenant: request.tenant_name ?? "" })} onClick={() => void inspectSupport(request, true)}>{t(id === "open" ? "operator.support.end" : "platform.actions.cancel")}</button> : null}
                     </span>
                   </article>)}
                 </section>
               ) : null)}
-              {!overview.support_requests.length ? <div className={styles.panel}><EmptyNote icon="support" title={t("platform.support.empty")} /></div> : null}
+              {!supportItems.length ? <div className={styles.panel}><EmptyNote icon="support" title={t("platform.support.empty")} /></div> : null}
             </section>
           ) : null}
 
@@ -701,6 +730,7 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
 const PLACE_TITLES = {
   tenants: "platform.navigation.tenants",
   capacity: "platform.navigation.capacity",
+  health: "operator.health.title",
   support: "operator.support.title",
   billing: "operatorBilling.title",
   costs: "operator.navigation.costs",

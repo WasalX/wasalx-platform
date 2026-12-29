@@ -111,6 +111,7 @@ export const englishPlatformMessages = {
   "platform.navigation.label": "Console places",
   "platform.navigation.tenants": "Workspaces",
   "platform.navigation.capacity": "Workers",
+  "platform.navigation.health": "Health & queues",
   "platform.navigation.support": "Support",
   "platform.navigation.usage": "Usage",
   "platform.accessibility.skipToContent": "Skip to main content",

@@ -8,6 +8,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -101,6 +102,13 @@ export class TenantSupportAccessController {
 export class PlatformSupportAccessController {
   constructor(private readonly support: SupportAccessService) {}
 
+  @Get()
+  @RequiresPlatform("support:manage")
+  globalList(@Req() request: PlatformOperatorRequest, @Query() query: ListPageQuery = {}) {
+    const limit = listLimit(query.limit ?? "50");
+    return this.support.globalList(listCursor(query.cursor), limit, request.platformOperator, String(request.id));
+  }
+
   @Post()
   @RequiresPlatform("support:request")
   @HttpCode(HttpStatus.ACCEPTED)
@@ -120,6 +128,14 @@ export class PlatformSupportAccessController {
         requestId: String(request.id),
       },
     );
+  }
+
+  @Put(":id/assignment")
+  @RequiresPlatform("support:manage")
+  assign(@Req() request: PlatformOperatorRequest, @Param("id") id: string, @Body() body: unknown) {
+    const value = isRecord(body) ? body.assigneeSubject : undefined;
+    if (value !== null && value !== undefined && (typeof value !== "string" || value.length < 1 || value.length > 255 || hasControlCharacters(value))) throw new BadRequestException("Support assignee is invalid");
+    return this.support.assign(requireUuid(id, "Support access ID"), value === undefined ? null : value, request.platformOperator, String(request.id));
   }
 
   @Get(":id")

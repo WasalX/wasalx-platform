@@ -98,6 +98,10 @@ export class PlatformOperationsService {
     return this.execute(()=>this.repository.savePublicSite(input,operator,requestId));
   }
 
+  health(operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.health(operator, requestId));
+  }
+
   overview(operator: PlatformOperatorPrincipal, requestId: string) {
     return this.execute(() => this.repository.overview(operator, requestId));
   }

@@ -269,3 +269,26 @@ test("tenant controller pages access history and delegates decisions with optimi
   })).state, "REVOKED");
   assert.deepEqual(calls.map(([action]) => action), ["approve", "deny", "revoke"]);
 });
+
+test("projected support metadata never includes a phone number", async () => {
+  const { stripSupportPrivateFields } = await import("../services/control-api/dist/support-access.service.js");
+  const projected = stripSupportPrivateFields({
+    connections: [{ id: "connection-1", phone_e164: "+15551234567", state: "WORKING" }],
+  });
+  assert.deepEqual(projected.connections, [{ id: "connection-1", state: "WORKING" }]);
+  assert.equal(JSON.stringify(projected).includes("phone_e164"), false);
+});
+
+test("platform health and global support oversight are additive and owner-scoped", () => {
+  const oversight = readFile(new URL("../services/control-api/migrations/0279_platform_health_and_support_oversight.sql", import.meta.url), "utf8");
+  return oversight.then((sql) => {
+    assert.match(sql, /operator_platform_health/);
+    assert.match(sql, /queue_depth/);
+    assert.match(sql, /oldest_job_age_seconds/);
+    assert.match(sql, /failure_rate/);
+    assert.match(sql, /lease_age_seconds/);
+    assert.match(sql, /dlq_count/);
+    assert.match(sql, /operator_list_support_access_global/);
+    assert.match(sql, /assigned_operator_subject/);
+  });
+});

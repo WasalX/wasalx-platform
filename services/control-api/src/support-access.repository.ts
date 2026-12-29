@@ -85,6 +85,16 @@ export class SupportAccessRepository implements OnModuleDestroy {
     return requiredRecord(result.rows[0]?.result);
   }
 
+  async globalList(cursor: string | null, limit: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    const result = await this.requiredPool().query<{ result: unknown }>("SELECT app.operator_list_support_access_global($1,$2,$3,$4) AS result", [cursor, limit, operator.subject, requestId]);
+    return requiredRecord(result.rows[0]?.result);
+  }
+
+  async assign(id: string, assigneeSubject: string | null, operator: PlatformOperatorPrincipal, requestId: string) {
+    const result = await this.requiredPool().query<{ result: unknown }>("SELECT app.operator_assign_support_access($1,$2,$3,$4) AS result", [id, assigneeSubject, operator.subject, requestId]);
+    return requiredRecord(result.rows[0]?.result);
+  }
+
   async onModuleDestroy() {
     await this.pool?.end();
   }
