@@ -82,7 +82,7 @@ export default async function StatusPage() {
                         : "danger"
                   }
                 >
-                  {component.state}
+                  {t(`public.status.component.${component.state}`)}
                 </StatusBadge>
               </li>
             ))}
@@ -102,7 +102,7 @@ export default async function StatusPage() {
                 <StatusBadge
                   tone={incident.state === "MONITORING" ? "warning" : "danger"}
                 >
-                  {incident.state}
+                  {t(`public.status.incident.${incident.state}`)}
                 </StatusBadge>
               </li>
             ))}
