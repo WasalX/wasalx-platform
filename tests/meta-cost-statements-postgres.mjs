@@ -8,6 +8,7 @@ import {MediaRuntimeError} from '../services/connector-worker/dist/services/conn
 import {PrivacyRepository,PrivacyLegalHoldError} from '../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js';
 import {PrivacyProcessor} from '../services/connector-worker/dist/services/connector-worker/src/privacy-processor.js';
 import {PrivacyController} from '../services/control-api/dist/privacy.controller.js';
+import {runIsolatedPostgresScenario} from './run-isolated-postgres-scenario.mjs';
 
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const decimal=value=>String(value).replace(/(\.\d*?)0+$/u,'$1').replace(/\.$/u,'');
@@ -411,9 +412,21 @@ export async function verifyMetaStatementDiscoveryBound(options){
   const first=await f.reserve();
   // Exercise 1001 actual domain reservations, not INSERTs into a protected
   // finance table. They remain unuploaded staging descriptions with no claim.
-  const generated=await f.tx(f.platform,f.tenantId,client=>client.query(`SELECT app.operator_meta_statement('META_STATEMENT_RESERVE',$1,NULL,
-   jsonb_set($2::jsonb,'{source,documentId}',to_jsonb($3::text||'-'||n::text)),$3::text||'-'||n::text,'synthetic-mfa-operator','statement-batch') value
-   FROM generate_series(1,1000) n`,[f.tenantId,first.input,randomUUID()]));assert.equal(generated.rows.length,1000);
+  // Keep each bounded wave in its own transaction. The operator boundary is
+  // still invoked for every reservation, while advisory and row locks from a
+  // completed wave are released before the next 100 reservations. This avoids
+  // making one 1,000-row fixture transaction progressively slower as its lock
+  // table and indexes grow.
+  const batchKey=randomUUID();
+  for(let offset=0;offset<1000;offset+=100){
+   const generated=await f.tx(f.platform,f.tenantId,async client=>{
+    await client.query('SET LOCAL jit=off');
+   return client.query(`SELECT app.operator_meta_statement('META_STATEMENT_RESERVE',$1,NULL,
+     jsonb_set($2::jsonb,'{source,documentId}',to_jsonb($3::text||'-'||n::text)),$3::text||'-'||n::text,'synthetic-mfa-operator','statement-batch') value
+     FROM generate_series($4::integer+1,$4::integer+100) n`,[f.tenantId,first.input,batchKey,offset]);
+   });
+   assert.equal(generated.rows.length,100);
+  }
   const job=await f.createPrivacyJob('PARTICIPANT','synthetic-unmapped-batch');
   await f.privacy.discover(job,job.lease);
   const frozen=(await f.tx(f.worker,f.tenantId,client=>client.query('SELECT stage FROM public.privacy_jobs WHERE tenant_id=$1 AND id=$2',[f.tenantId,job.id]))).rows[0];
@@ -494,11 +507,14 @@ export async function verifyMetaStatementRolesAndLookup(options){
 }
 
 export async function verifyMetaCostStatementsPostgres(options){
- return{
-  lineage:await verifyMetaStatementLineage(options),correctionFence:await verifyMetaStatementCorrectionFence(options),
-  sourcePrivacy:await verifyMetaStatementSourcePrivacy(options),scopedArtifact:await verifyMetaStatementScopedArtifact(options),
-  selectedSubjects:await verifyMetaStatementSelectedSubjects(options),
-  concurrentUpload:await verifyMetaStatementConcurrentUpload(options),legalHold:await verifyMetaStatementLegalHold(options),
-  discoveryBound:await verifyMetaStatementDiscoveryBound(options),rolesAndLookup:await verifyMetaStatementRolesAndLookup(options),
- };
+ const moduleUrl=new URL('./meta-cost-statements-postgres.mjs',import.meta.url).href;
+ const checks=[
+  ['lineage','verifyMetaStatementLineage'],['correctionFence','verifyMetaStatementCorrectionFence'],
+  ['sourcePrivacy','verifyMetaStatementSourcePrivacy'],['scopedArtifact','verifyMetaStatementScopedArtifact'],
+  ['selectedSubjects','verifyMetaStatementSelectedSubjects'],['concurrentUpload','verifyMetaStatementConcurrentUpload'],
+  ['legalHold','verifyMetaStatementLegalHold'],['discoveryBound','verifyMetaStatementDiscoveryBound'],
+  ['rolesAndLookup','verifyMetaStatementRolesAndLookup'],
+ ];
+ const results=await Promise.all(checks.map(([,exportName])=>runIsolatedPostgresScenario(moduleUrl,exportName,options)));
+ return Object.fromEntries(checks.map(([name],index)=>[name,results[index]]));
 }
