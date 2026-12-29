@@ -129,6 +129,19 @@ test("PostgreSQL coverage requires an exact report from every shard", async (t) 
   );
 });
 
+test("PostgreSQL CLI accepts targeted scenario selection", () => {
+  assert.deepEqual(
+    parsePostgresShardArgs(["--shard", "2/4", "--scenarios", "billing,metaCostStatements", "--report", "report.json"]),
+    { shard: 2, scenarios: ["billing", "metaCostStatements"], report: "report.json" },
+  );
+  assert.deepEqual(parsePostgresShardArgs(["--scenario", "billing"]), { scenarios: ["billing"] });
+  assert.deepEqual(
+    parsePostgresShardArgs(["--scenarios", "billing", "--worker-db", "worker", "--worker-template", "template"]),
+    { scenarios: ["billing"], workerDatabase: "worker", workerTemplate: "template" },
+  );
+  assert.throws(() => parsePostgresShardArgs(["--scenarios", "unknownScenario"]), /Unknown PostgreSQL scenario/u);
+});
+
 test("PR unit selection catches a hidden transitive regression and falls back on shared inputs", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "wasalx-unit-selection-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

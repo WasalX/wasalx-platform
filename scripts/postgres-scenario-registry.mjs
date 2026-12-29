@@ -42,13 +42,38 @@ export function scenarioShard(name) {
 }
 
 export function parsePostgresShardArgs(args) {
-  if (args.length === 0) return {};
-  const [flag, selection, reportFlag, report] = args;
-  const match = /^([1-4])\/4$/u.exec(selection ?? "");
-  if (flag !== "--shard" || !match || (args.length !== 2 && (args.length !== 4 || reportFlag !== "--report" || !report))) {
-    throw new Error("Usage: node scripts/test-postgres-integration.mjs [--shard 1/4 ... 4/4 [--report file]]");
+  const result = {};
+  const scenarios = [];
+  for (let index = 0; index < args.length; index++) {
+    const flag = args[index];
+    const value = args[++index];
+    if (flag === "--shard" && /^([1-4])\/4$/u.test(value ?? "")) {
+      result.shard = Number(value[0]);
+    } else if (flag === "--report" && value) {
+      result.report = value;
+    } else if (flag === "--scenarios" && value) {
+      scenarios.push(...value.split(",").map(name => name.trim()).filter(Boolean));
+    } else if (flag === "--scenario" && value) {
+      scenarios.push(value);
+    } else if (flag === "--worker-db" && value) {
+      result.workerDatabase = value;
+    } else if (flag === "--worker-template" && value) {
+      result.workerTemplate = value;
+    } else {
+      throw new Error("Usage: node scripts/test-postgres-integration.mjs [--shard 1/4 ... 4/4] [--scenarios name,name] [--report file]");
+    }
   }
-  return { shard: Number(match[1]), report };
+  if (scenarios.length > 0) {
+    for (const name of scenarios) assert(registry.has(name), "Unknown PostgreSQL scenario: " + name);
+    result.scenarios = [...new Set(scenarios)];
+  }
+  if (result.workerDatabase && !result.workerTemplate) {
+    throw new Error("--worker-db requires --worker-template");
+  }
+  if (result.workerTemplate && !result.workerDatabase) {
+    throw new Error("--worker-template requires --worker-db");
+  }
+  return result;
 }
 
 export function verifyPostgresShard(shard, executed) {
