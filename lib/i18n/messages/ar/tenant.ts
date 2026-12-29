@@ -841,6 +841,9 @@ export const arabicTenantMessages = {
   "tenant.connections.actionRequiredBody":
     "اطلب من المسؤول إعادة ربط هذا الرقم.",
   "tenant.connections.viewNamed": "{name}، فتح التفاصيل",
+  "tenant.connections.loadMore": "تحميل المزيد من الأرقام",
+  "tenant.connections.loadingMore": "جارٍ تحميل المزيد من الأرقام…",
+  "tenant.connections.loadError": "تعذر تحميل المزيد من الأرقام. حاول مرة أخرى.",
   "tenant.actions.openTeamAccess": "فتح الأشخاص",
   "tenant.actions.retrySameRequest": "إعادة المحاولة",
   "tenant.data.refreshFailed": "تعذر التحديث. قد ترى معلومات أقدم.",

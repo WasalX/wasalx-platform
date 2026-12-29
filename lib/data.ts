@@ -4,6 +4,7 @@ import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import type { BotConversationPageQuery } from "./bot-conversations";
 import { portalDataBackend, sitesPrivateDemoError } from "./backend";
 import { fixtureListPage, type ListQuery } from "./list-page.ts";
+import type { ListPage } from "../packages/core/src/list-page.ts";
 import { MAX_LIST_PAGE_SIZE } from "../packages/core/src/list-page.ts";
 import { AUDIT_TARGET_ID_MAX_LENGTH } from "../packages/core/src/audit-areas.ts";
 
@@ -215,6 +216,20 @@ export async function getDashboardData(scope: DashboardScope = "full") {
     })),
     audit,
   }, scope);
+}
+
+export async function getConnectionsPage(query: ListQuery = {}): Promise<ListPage<Record<string, unknown>>> {
+  if (fixtureMode) {
+    const data = await (await fixture()).getDashboardData();
+    return fixtureListPage(data.connections, query);
+  }
+  if (controlPlaneMode) return (await controlPlane()).getConnectionsPage(query);
+  await initialize();
+  const rows = await all<Record<string, unknown>>(
+    "SELECT * FROM connections WHERE tenant_id = ? ORDER BY created_at DESC, id DESC",
+    TENANT_ID,
+  );
+  return fixtureListPage(rows, query);
 }
 
 export async function toggleGroup(id: string, enabled: boolean, actor: string, expectedRevision=0,idempotencyKey="") {

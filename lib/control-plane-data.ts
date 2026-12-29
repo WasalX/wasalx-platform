@@ -244,8 +244,8 @@ export async function getDashboardData(scope: DashboardScope = "full") {
   const listsNeeded = dashboardCovers(scope, "lists");
   // Home shows recent activity only to people who cannot read conversations.
   const auditNeeded = listsNeeded || (scope === "home" && !can(session.role, "ticket:read"));
-  const [connections, groups, ruleSets, deliveries, audit, health, workspace] = await Promise.all([
-    callList<Row>(session, "/v1/connections"),
+  const [connectionPage, groups, ruleSets, deliveries, audit, health, workspace] = await Promise.all([
+    callListPage<Row>(session, "/v1/connections", {}),
     scope === "shell"
       ? Promise.resolve([])
       : call<Row[]>(session, scope === "home" ? "/v1/groups?limit=200&projection=summary" : "/v1/groups?limit=200"),
@@ -302,7 +302,8 @@ export async function getDashboardData(scope: DashboardScope = "full") {
       contact_email: workspace.contact_email,
       logo: workspace.logo_sha256,
     },
-    connections: connections.map(normalizeConnection),
+    connections: connectionPage.items.map(normalizeConnection),
+    connectionsNextCursor: connectionPage.next_cursor,
     groups: groups.map((row) =>
       scope === "home" && typeof row.enabled === "boolean" && row.binding_state === undefined
         ? row
@@ -313,6 +314,12 @@ export async function getDashboardData(scope: DashboardScope = "full") {
     audit: normalizeAuditRows(audit),
     health,
   }, scope);
+}
+
+/** Reads one connection page for the portal BFF and the incremental list view. */
+export async function getConnectionsPage(query: ListQuery = {}) {
+  const page = await callListPage<Row>(await currentPortalSession(), "/v1/connections", query);
+  return { ...page, items: page.items.map(normalizeConnection) };
 }
 
 function normalizeDelivery(row: Row) {

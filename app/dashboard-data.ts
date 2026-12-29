@@ -43,6 +43,7 @@ export type DashboardData = {
   scope?: DashboardScope;
   tenant: RecordRow;
   connections: RecordRow[];
+  connectionsNextCursor?: string | null;
   groups: RecordRow[];
   rules: TriggerRule[];
   deliveries: RecordRow[];

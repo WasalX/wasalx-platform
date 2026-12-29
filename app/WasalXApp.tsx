@@ -1079,6 +1079,18 @@ function TenantWasalXApp({
     () => ({ ...liveData, connections, reviews: openReviews, reviewSummary, reviewQueueAvailable }),
     [liveData, connections, openReviews, reviewSummary, reviewQueueAvailable],
   );
+  const loadConnectionPage = useCallback(async (cursor: string | null) => {
+    const params = new URLSearchParams({ limit: "200" });
+    if (cursor) params.set("cursor", cursor);
+    const response = await fetch(`/api/connections?${params}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(await apiError(response));
+    const result = await response.json() as { data?: unknown };
+    if (!Array.isArray(result.data)) throw new Error(t("common.errors.generic"));
+    return {
+      rows: result.data.filter((row): row is RecordRow => Boolean(row) && typeof row === "object"),
+      nextCursor: response.headers.get(LIST_CURSOR_HEADER),
+    };
+  }, [t]);
   const homeAttentionCount = useMemo(
     () => (role === "agent" ? 0 : attentionCount(dashboardData, canReadReview)),
     [role, dashboardData, canReadReview],
@@ -1394,6 +1406,8 @@ function TenantWasalXApp({
               <WorkspaceView view={view}>
                 <Connections
                   rows={connections}
+                  nextCursor={liveData.connectionsNextCursor}
+                  loadPage={runtime === "CONTROL_PLANE" ? loadConnectionPage : undefined}
                   query={query}
                   setQuery={setQuery}
                   open={openConnection}
