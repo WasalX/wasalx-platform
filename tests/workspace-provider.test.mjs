@@ -314,3 +314,18 @@ test("provider service persists success, replays deterministically, and compensa
   assert.equal(calls.at(-1)[0], "rollback-superseded");
   assert.equal(calls.filter(([operation]) => operation === "rollback").length, 1);
 });
+
+test("rollback replay is fenced and bounded by the durable worker claim", async () => {
+  const input = parseProviderRequest(request({ action: "database", desired: { ...request().desired, desired_step: "database" } }), tenantId, "database");
+  const calls = [];
+  const store = {
+    async claimRollbackPending(limit) { calls.push(["claim", limit]); return [{ input, claimToken: "replay-claim" }]; },
+    async completeRollback(_input, token) { calls.push(["complete", token]); },
+    async failRollback(_input, token, code) { calls.push(["fail", token, code]); },
+  };
+  const gateway = { async rollback() { calls.push(["rollback"]); throw new ProviderError(503, "KUBERNETES_UNAVAILABLE", "Unavailable", true); } };
+  const service = new WorkspaceProviderService(store, gateway);
+  assert.equal(await service.replayRollbackOnce(1), 1);
+  assert.deepEqual(calls, [["claim", 1], ["rollback"], ["fail", "replay-claim", "KUBERNETES_UNAVAILABLE"]]);
+  assert.throws(() => service.startRollbackReplay(1000, 26), /claim limit/u);
+});

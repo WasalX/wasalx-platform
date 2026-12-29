@@ -229,6 +229,22 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return this.jsonFunction("SELECT app.operator_delete_release($1,$2,$3,$4) AS result",
       [id, expectedVersion, operator.subject, requestId]);
   }
+  async accessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_get_access_request($1,$2,$3) AS result",[id,operator.subject,requestId]);
+  }
+  async beginAccessRequestApproval(id:string,expectedVersion:number,key:string,hash:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_begin_access_request_approval($1,$2,$3,$4,$5,$6) AS result",[id,expectedVersion,key,hash,operator.subject,requestId]);
+  }
+  async completeAccessRequestApproval(id:string,key:string,tenantId:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_complete_access_request_approval($1,$2,$3,$4,$5) AS result",[id,key,tenantId,operator.subject,requestId]);
+  }
+  async resetAccessRequestApproval(id:string,key:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_reset_access_request_approval($1,$2,$3,$4) AS result",[id,key,operator.subject,requestId]);
+  }
+  async declineAccessRequest(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_decline_access_request($1,$2,$3,$4,$5) AS result",[id,expectedVersion,key,operator.subject,requestId]);
+  }
+
   async accessRequests(filter:{open:boolean;cursorTime:string|null;cursorId:string|null},operator:PlatformOperatorPrincipal,requestId:string) {
     return this.jsonFunction("SELECT app.operator_list_access_requests($1,$2,$3,$4,$5) AS result",[operator.subject,requestId,filter.open,filter.cursorTime,filter.cursorId]);
   }
