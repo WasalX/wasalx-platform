@@ -724,11 +724,7 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
         self.assertEqual(journal.read_bytes(), before)
         self.assertFalse((self.root / "restored-databases").exists())
         self.assertFalse(
-            any(
-                command[0] == "compose-wrapper"
-                or command[:2] == ["compose-wrapper", "pg-restore"]
-                for command in self.calls()[calls:]
-            )
+            any(command[0] == "compose-wrapper" for command in self.calls()[calls:])
         )
 
     def test_destructive_admission_has_no_runtime_cutover(self):
@@ -768,8 +764,14 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
         driver.compose.assert_called_once_with("pg-ledger", seconds=30)
         driver.run.assert_not_called()
 
+        archive = b"\x89PGDMP\xff\xfe\x00\x80binary archive"
         output = io.BytesIO()
         driver.compose.reset_mock()
+        driver.compose.side_effect = lambda *args, **kwargs: (
+            kwargs["output"].write(archive)
+            if args[0] == "pg-dump"
+            else self.assertEqual(kwargs["source"].read(), archive)
+        )
         driver.postgres(
             "keycloak-postgresql",
             "pg_dump",
@@ -782,9 +784,10 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
         driver.compose.assert_called_once_with(
             "pg-dump", "keycloak-postgresql", seconds=1200, output=output
         )
+        self.assertEqual(output.getvalue(), archive)
         driver.run.assert_not_called()
 
-        source = io.BytesIO(b"archive")
+        source = io.BytesIO(archive)
         driver.compose.reset_mock()
         driver.postgres(
             "zammad-postgresql",
@@ -900,6 +903,92 @@ class ContainerRollbackHarnessTest(unittest.TestCase):
             ),
         ):
             self.harness["compose"](self.root, "up", "-d", "--wait")
+
+    def test_fixture_postgres_commands_use_container_authentication(self):
+        fixture = self.harness["fixture_command"]
+        (self.root / "deploy").mkdir()
+        (self.root / "deploy/dev.env").write_text("fixture\n")
+        write_json(self.root / "images.json", {})
+        (self.root / "real-node").write_text(shutil.which("node"))
+        services = [
+            {
+                "service": "postgres",
+                "database": "wasalx",
+                "user": "wasalx",
+                "password": "synthetic",
+            },
+            {
+                "service": "keycloak-postgresql",
+                "database": "keycloak",
+                "user": "keycloak",
+                "password": "synthetic",
+            },
+            {
+                "service": "zammad-postgresql",
+                "database": "zammad",
+                "user": "zammad",
+                "password": "synthetic",
+            },
+        ]
+        compose = MagicMock(return_value="ledger")
+        stream = MagicMock()
+        with (
+            patch.dict(
+                fixture.__globals__, {"compose": compose, "compose_stream": stream}
+            ),
+            patch.object(
+                subprocess,
+                "check_output",
+                return_value=json.dumps(services),
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            with patch.object(
+                sys, "argv", [str(self.root / "compose-wrapper"), "pg-ledger"]
+            ):
+                fixture()
+            ledger = compose.call_args.args[1:]
+            self.assertEqual(ledger[:5], ("exec", "-T", "postgres", "/bin/sh", "-ec"))
+            self.assertIn("set -eu", ledger[5])
+            self.assertIn('-U "$POSTGRES_USER"', ledger[5])
+            self.assertIn("POSTGRES_PASSWORD_FILE", ledger[5])
+            self.assertIn("POSTGRES_PASSWORD", ledger[5])
+
+            with patch.object(
+                sys,
+                "argv",
+                [str(self.root / "compose-wrapper"), "pg-dump", "keycloak-postgresql"],
+            ):
+                fixture()
+            dump = stream.call_args
+            self.assertEqual(
+                dump.args[1:6],
+                ("exec", "-T", "keycloak-postgresql", "/bin/sh", "-ec"),
+            )
+            self.assertIn("set -eu", dump.args[6])
+            self.assertIn('-U "$POSTGRES_USER"', dump.args[6])
+            self.assertIn('--dbname="$POSTGRES_DB"', dump.args[6])
+            self.assertIn("POSTGRES_PASSWORD_FILE", dump.args[6])
+            self.assertIn("POSTGRES_PASSWORD", dump.args[6])
+            self.assertIs(dump.kwargs["stdin"], subprocess.DEVNULL)
+
+            with patch.object(
+                sys,
+                "argv",
+                [str(self.root / "compose-wrapper"), "pg-restore", "zammad-postgresql"],
+            ):
+                fixture()
+            restore = stream.call_args
+            self.assertEqual(
+                restore.args[1:6],
+                ("exec", "-T", "zammad-postgresql", "/bin/sh", "-ec"),
+            )
+            self.assertIn("set -eu", restore.args[6])
+            self.assertIn('-U "$POSTGRES_USER"', restore.args[6])
+            self.assertIn("POSTGRES_PASSWORD_FILE", restore.args[6])
+            self.assertIn("POSTGRES_PASSWORD", restore.args[6])
+            self.assertIn("--dbname=postgres", restore.args[6])
+            self.assertIs(restore.kwargs["stdout"], subprocess.DEVNULL)
 
     def test_ps_keeps_columns_when_a_pin_is_longer_than_its_routed_image(self):
         routed = "fixture@sha256:" + "1" * 64

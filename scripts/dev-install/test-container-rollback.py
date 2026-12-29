@@ -44,7 +44,7 @@ def compose(root, *args):
     )
 
 
-def compose_stream(root, *args):
+def compose_stream(root, *args, stdin=None, stdout=None):
     result = subprocess.run(
         [
             "docker",
@@ -57,8 +57,8 @@ def compose_stream(root, *args):
             str(root / "deploy/runtime.json"),
             *args,
         ],
-        stdin=sys.stdin.buffer,
-        stdout=sys.stdout.buffer,
+        stdin=sys.stdin.buffer if stdin is None else stdin,
+        stdout=sys.stdout.buffer if stdout is None else stdout,
         stderr=subprocess.PIPE,
         check=False,
         timeout=1200,
@@ -89,12 +89,16 @@ def fixture_command():
             "exec",
             "-T",
             "postgres",
-            "psql",
-            "-XqwAt",
-            "--dbname=wasalx",
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-c",
+            "/bin/sh",
+            "-ec",
+            "set -eu; "
+            'if [ -n "${POSTGRES_PASSWORD_FILE:-}" ] && [ -r "$POSTGRES_PASSWORD_FILE" ]; '
+            'then PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")"; export PGPASSWORD; '
+            'elif [ -n "${POSTGRES_PASSWORD:-}" ]; '
+            'then PGPASSWORD="$POSTGRES_PASSWORD"; export PGPASSWORD; fi; '
+            'exec psql -XqwAt -U "$POSTGRES_USER" --dbname=wasalx '
+            '-v ON_ERROR_STOP=1 -c "$1"',
+            "--",
             fixture["PG_QUERY"],
         )
         print(output)
@@ -103,7 +107,7 @@ def fixture_command():
         services = json.loads(
             subprocess.check_output(
                 [
-                    shutil.which("node"),
+                    (root / "real-node").read_text(),
                     Path(__file__).with_name("container-stack.mjs"),
                     "host-env",
                 ],
@@ -116,30 +120,24 @@ def fixture_command():
         service = args[1]
         if service not in databases:
             raise ValueError("Unexpected PostgreSQL service")
-        db = databases[service]
+        auth = (
+            "set -eu; "
+            'if [ -n "${POSTGRES_PASSWORD_FILE:-}" ] && [ -r "$POSTGRES_PASSWORD_FILE" ]; '
+            'then PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")"; export PGPASSWORD; '
+            'elif [ -n "${POSTGRES_PASSWORD:-}" ]; '
+            'then PGPASSWORD="$POSTGRES_PASSWORD"; export PGPASSWORD; fi; '
+        )
         if args[0] == "pg-dump":
-            subprocess.run(
-                [
-                    "docker",
-                    "compose",
-                    "--project-name",
-                    PROJECT,
-                    "--env-file",
-                    str(root / "deploy/dev.env"),
-                    "--file",
-                    str(root / "deploy/runtime.json"),
-                    "exec",
-                    "-T",
-                    service,
-                    "pg_dump",
-                    "-Fc",
-                    "-w",
-                    "--dbname=" + db["database"],
-                ],
-                stdout=sys.stdout.buffer,
-                stderr=subprocess.PIPE,
-                check=True,
-                timeout=1200,
+            compose_stream(
+                root,
+                "exec",
+                "-T",
+                service,
+                "/bin/sh",
+                "-ec",
+                auth
+                + 'exec pg_dump -Fc -w -U "$POSTGRES_USER" --dbname="$POSTGRES_DB"',
+                stdin=subprocess.DEVNULL,
             )
         else:
             compose_stream(
@@ -147,13 +145,11 @@ def fixture_command():
                 "exec",
                 "-T",
                 service,
-                "pg_restore",
-                "--clean",
-                "--if-exists",
-                "--create",
-                "--exit-on-error",
-                "-w",
-                "--dbname=postgres",
+                "/bin/sh",
+                "-ec",
+                auth + "exec pg_restore --clean --if-exists --create --exit-on-error "
+                '-w -U "$POSTGRES_USER" --dbname=postgres',
+                stdout=subprocess.DEVNULL,
             )
         return
     if tool.name in PG_TOOLS:
