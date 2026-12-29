@@ -45,11 +45,13 @@
   .composer { padding: 0 var(--wx-space-2) max(var(--wx-space-3), env(safe-area-inset-bottom)); }
   .wideOnly { display: none; }
   .phoneOnly { display: contents; }
+  .chips > * { min-inline-size: 0; max-inline-size: 100%; }
   .conversation :global(.wx-button) { min-block-size: var(--wx-control-height-touch); }
   .done { flex-wrap: wrap; }
   .done > div { flex: 1 0 100%; }
   .done > div > * { flex: 1; }
 }
+
 @media (forced-colors: active) {
   .sendNotice, .alert, .recipientNotice { border: 1px solid CanvasText; }
 }

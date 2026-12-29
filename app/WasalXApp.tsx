@@ -13,7 +13,6 @@ import {
 import type { ChatGPTUser } from "./chatgpt-auth";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { HomeOverview } from "./Home";
 import { MetaCostDisclosure } from "./MetaCostDisclosure";
 import { NotificationCenter } from "./NotificationCenter";
 import { PAGE_ACTIONS_ID, PAGE_RECORD_ID } from "./PageActions";
@@ -57,6 +56,7 @@ import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection,
 import { readUrlQueryParam, syncUrlViewParams } from "./url-view-state";
 import type { GroupsTarget } from "./number/number-sources";
 
+const HomeOverview = lazy(async () => ({ default: (await import("./Home")).HomeOverview }));
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
 const MailboxAdministration = lazy(async () => ({ default: (await import("./MailboxAdministration")).MailboxAdministration }));

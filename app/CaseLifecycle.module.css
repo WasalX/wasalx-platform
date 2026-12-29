@@ -234,6 +234,22 @@
     flex-direction: column;
     gap: var(--wx-space-2);
   }
+
+  .filters {
+    inline-size: 100%;
+    max-inline-size: 100%;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .filters button {
+    min-inline-size: 0;
+    flex: 1 1 7rem;
+    justify-content: center;
+    text-align: center;
+    white-space: normal;
+  }
+
   .table tbody tr {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
