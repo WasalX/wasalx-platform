@@ -82,6 +82,7 @@ export const unitFiles = [
   "tests/meta-cost-dev-driver.test.mjs",
   "tests/meta-deletion-journey.test.mjs",
   "tests/bundle-budget.test.mjs",
+  "tests/build-services.test.mjs",
   "tests/public-pages.test.ts",
   "tests/meta-open-window.test.mjs",
   "tests/meta-terminal.test.mjs",
