@@ -36,6 +36,9 @@ export function InvitationPanel({
   const [resendText, setResendText] = useState("");
   const name = invitation.display_name || invitation.email;
   const unknown = invitationDeliveryUnknown(invitation);
+  const partialTeams = invitation.teams_result?.state === "PARTIAL"
+    ? invitation.teams_result.missing_team_ids
+    : [];
   const sending = invitation.delivery_state === "SENDING";
   const open =
     invitation.state !== "ACCEPTED" && invitation.state !== "REVOKED";
@@ -133,6 +136,11 @@ export function InvitationPanel({
             </p>
           ) : invitation.delivery_error ? (
             <p className={styles.problem}>{t("tenant.team.errors.delivery")}</p>
+          ) : null}
+          {partialTeams.length ? (
+            <p className={styles.problem} role="alert">
+              {t("tenant.team.invitations.partialTeams", { teams: partialTeams.join(", ") })}
+            </p>
           ) : null}
           {error ? <PanelFeedback message={error} /> : null}
           {open && confirming ? (

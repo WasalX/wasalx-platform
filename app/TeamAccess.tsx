@@ -1096,7 +1096,11 @@ const InvitationRow = memo(function InvitationRow({
         ) : (
           <Status value={invitation.state} />
         )}
-        {isFinished(invitation) ? null : invitationDeliveryUnknown(
+        {invitation.state === "ACCEPTED" && invitation.teams_result?.state === "PARTIAL" ? (
+          <small className="danger-text">
+            {t("people.invitation.partialTeams")}
+          </small>
+        ) : isFinished(invitation) ? null : invitationDeliveryUnknown(
             invitation,
           ) || invitation.delivery_error ? (
           <small className="danger-text">

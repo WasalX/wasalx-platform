@@ -17,6 +17,7 @@ export const arabicPeopleMessages = {
   "people.invitation.title": "الدعوة",
   "people.invitation.email": "رسالة الدعوة",
   "people.invitation.problem": "رسالة الدعوة تحتاج إلى مراجعة",
+  "people.invitation.partialTeams": "يحتاج بعض وصول الفرق إلى المراجعة",
   "people.member.teams": "فتح الفرق",
   "people.member.noTeams": "ليس في أي فريق",
   "people.member.addTeam": "إضافة فريق",

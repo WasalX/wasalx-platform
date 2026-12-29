@@ -10,7 +10,7 @@ import { NativeMembershipObserver,type CapturedMembershipIdentity,type Membershi
 export type NativeMembership = {tenant_id:string;user_id:string;oidc_subject:string;email:string;display_name:string;role:string;member_state:string;revision:string|number;native_user_id:string|null;requested_native_user_id:string|null;applied_revision:string|number;sync_state:string;zammad_instance_id:string|null};
 type Instance={id:string;base_url:string;service_secret_reference:string};
 type InvitedTeam={team_id:string;access:string[]};
-type NativeResult={state:string;native_user_id?:string;revision?:number;team_ids?:unknown[];candidates?:Array<{id:string;name:string;email:string;active:boolean}>};
+type NativeResult={state:string;native_user_id?:string;revision?:number;team_ids?:unknown[];requested_team_ids?:unknown[];applied_team_ids?:unknown[];missing_team_ids?:unknown[];candidates?:Array<{id:string;name:string;email:string;active:boolean}>};
 type MembershipPayload={action:"APPLY"|"DISCOVER";tenant_id:string;instance_id:string;user_id:string;subject:string;email:string;name:string;role:string;state:string;revision:number;native_user_id:string|null;adopt_user_id:string|null};
 type GrantTeamsPayload={action:"GRANT_TEAMS";tenant_id:string;instance_id:string;user_id:string;native_user_id:string|null;revision:number;invitation_id:string;teams:InvitedTeam[]};
 type NativePayload=MembershipPayload|GrantTeamsPayload;
@@ -86,17 +86,35 @@ export class NativeMembershipService implements OnApplicationBootstrap,OnModuleD
         action: "GRANT_TEAMS", tenant_id: tenantId, instance_id: instance.id, user_id: person.user_id,
         native_user_id: person.native_user_id, revision: Number(person.revision), invitation_id: person.invitation_id, teams: person.teams,
       }).catch(() => null) : null;
-      if (result?.state !== "APPLIED") {
+      const requested = person.teams.map((team) => team.team_id).sort();
+      const requestedResult = result?.requested_team_ids;
+      const appliedResult = result?.applied_team_ids;
+      const missingResult = result?.missing_team_ids;
+      const validIds = (value: unknown): value is string[] => Array.isArray(value)
+        && value.every((id) => typeof id === "string" && /^[1-9][0-9]{0,15}$/u.test(id))
+        && new Set(value).size === value.length;
+      const validGrant = validIds(requestedResult) && validIds(appliedResult) && validIds(missingResult)
+        && JSON.stringify([...requestedResult].sort()) === JSON.stringify(requested)
+        && JSON.stringify([...appliedResult].sort()) === JSON.stringify(requested.filter((id) => appliedResult.includes(id)))
+        && JSON.stringify([...missingResult].sort()) === JSON.stringify(requested.filter((id) => missingResult.includes(id)))
+        && new Set(appliedResult).size + new Set(missingResult).size === requested.length
+        && appliedResult.every((id) => !missingResult.includes(id));
+      if (!validGrant || (result?.state !== "APPLIED" && result?.state !== "PARTIAL") || (result.state === "APPLIED" && missingResult.length > 0) || (result.state === "PARTIAL" && missingResult.length === 0)) {
         recordStructuredLog("error", "native_projection.failed", { projection: "membership", phase: "teams" });
         continue;
       }
-      const given = Array.isArray(result.team_ids) ? person.teams.filter((team) => result.team_ids!.includes(team.team_id)) : [];
+      const given = person.teams.filter((team) => appliedResult.includes(team.team_id));
       await this.database.withTenant(tenantId, (client) => client.query(
         `WITH settled AS (
-           UPDATE tenant_invitations SET teams_applied_at=now() WHERE tenant_id=$1 AND id=$2 AND teams_applied_at IS NULL RETURNING id
+           UPDATE tenant_invitations
+              SET teams_attempted_at=now(),
+                  teams_result=$3::jsonb,
+                  teams_applied_at=CASE WHEN $4::text[]='{}' THEN now() ELSE teams_applied_at END
+            WHERE tenant_id=$1 AND id=$2 AND teams_applied_at IS NULL
+            RETURNING id
          ) INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
            SELECT $1,'SYSTEM','native-membership','team.invitation_teams_given','tenant_invitation',id::text,$3::jsonb,'invitation-teams-'||id::text FROM settled`,
-        [tenantId, person.invitation_id, JSON.stringify({ member_id: person.user_id, teams: given })],
+        [tenantId, person.invitation_id, JSON.stringify({ state: result.state, member_id: person.user_id, requested_team_ids: requestedResult, applied_team_ids: appliedResult, missing_team_ids: missingResult, teams: given }), missingResult],
       ));
     }
   }
