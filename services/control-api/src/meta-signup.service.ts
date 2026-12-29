@@ -596,8 +596,8 @@ export class MetaSignupService {
 
     const availabilityRows = await this.database.rows<{ choice_index: number; available: boolean }>(attempt.tenant_id,
       `SELECT input.choice_index::integer AS choice_index, app.meta_signup_phone_available(input.phone_id) AS available
-         FROM unnest($2::text[]) WITH ORDINALITY AS input(phone_id, choice_index)
-        ORDER BY input.choice_index`, [attempt.tenant_id, availabilityChecks.map(({ choice }) => choice.phoneId)]);
+         FROM unnest($1::text[]) WITH ORDINALITY AS input(phone_id, choice_index)
+        ORDER BY input.choice_index`, [availabilityChecks.map(({ choice }) => choice.phoneId)]);
     const availabilityByIndex = new Map(availabilityRows.map(row => [row.choice_index, row.available]));
     const unavailable: { choice: VerifiedSignupChoice; index: number }[] = [];
     for (const check of availabilityChecks) {
