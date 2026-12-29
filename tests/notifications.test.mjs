@@ -240,3 +240,43 @@ test("marking alerts read needs exactly one valid selection", async () => {
   await controller.read(request, { ids: [job.id] });
   await controller.read(request, { throughId: job.id });
 });
+
+test("listing alerts reads the page and unread badge in one database query", async () => {
+  const queries = [];
+  const controller = new NotificationsController({
+    withTenant: async (_tenantId, operation) =>
+      operation({
+        query: async (...args) => (
+          queries.push(args),
+          {
+            rows: [
+              {
+                id: null,
+                kind: "connection.attention",
+                dedupe_key: "synthetic",
+                params: {},
+                occurrences: 0,
+                raised_at: null,
+                read_at: null,
+                resolved_at: null,
+                unread_count: 3,
+              },
+            ],
+          }
+        ),
+      }),
+  });
+  const result = await controller.list(
+    {
+      principal: { tenantId: job.tenant_id, userId: job.id, role: "agent" },
+    },
+    { limit: "50" },
+  );
+  assert.equal(queries.length, 1);
+  assert.equal(result.items.length, 0);
+  assert.equal(result.unread, 3);
+  assert.match(
+    queries[0][0],
+    /WITH page AS MATERIALIZED[\s\S]*unread AS MATERIALIZED/u,
+  );
+});
