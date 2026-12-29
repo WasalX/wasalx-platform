@@ -74,6 +74,52 @@ test("same-context Business App renewal is purpose-bound and auth-only", () => {
   assert.equal(metaSignupChoiceAdmission({ ...choice, mode: "STANDARD" }, undefined, "ADD_ACCESS").selectable, true);
   assert.equal(metaSignupChoiceAdmission(choice, undefined, "ADD_ACCESS").selectable, false);
 });
+
+test("meta signup availability batches 200 choices and keeps ADD_ACCESS fallback alignment", async () => {
+  const tenantId = "tenant-meta-signup-batch";
+  const unavailablePhones = new Set(Array.from({ length: 100 }, (_, index) => String(100000000 + index)));
+  const calls = [];
+  const database = {
+    rows: async (tenant, sql, values) => {
+      assert.equal(tenant, tenantId);
+      calls.push({ sql, values });
+      if (sql.includes("meta_signup_phone_available")) {
+        assert.match(sql, /unnest\(\$2::text\[\]\) WITH ORDINALITY/u);
+        return values[1].map((phoneId, index) => ({ choice_index: index + 1, available: !unavailablePhones.has(phoneId) }));
+      }
+      assert.match(sql, /unnest\(\$2::text\[\],\$3::text\[\]\) WITH ORDINALITY/u);
+      assert.equal(values[1].length, 100);
+      assert.equal(values[2].length, 100);
+      return [
+        { choice_index: 1, connection_id: "connection-existing", name: "Existing access" },
+        { choice_index: 2, connection_id: "connection-existing", name: "Existing access" },
+      ];
+    },
+  };
+  const service = new MetaSignupService(database, {}, {}, {});
+  const choices = Array.from({ length: 200 }, (_, index) => ({
+    mode: "STANDARD", numberState: "REGISTERED", businessId: "200000000", wabaId: "300000000",
+    phoneId: String(100000000 + index), proofSha256: `proof-${index}`,
+  }));
+  choices[1].phoneId = choices[0].phoneId;
+  choices[1].wabaId = "300000001";
+  const result = await service.available({
+    tenant_id: tenantId, purpose: "ADD_ACCESS", config: { variant: "STANDARD" },
+  }, choices);
+
+  assert.equal(calls.length, 2, "one batched availability query plus one batched ADD_ACCESS fallback query");
+  assert.equal(calls[0].values[1].length, 200);
+  assert.deepEqual(result.slice(0, 2).map(choice => choice.existingConnection), [
+    { connectionId: "connection-existing", name: "Existing access" },
+    { connectionId: "connection-existing", name: "Existing access" },
+  ]);
+  for (const choice of result.slice(0, 100)) {
+    assert.equal(choice.selectable, false);
+    assert.equal(choice.reasonCode, "META_SIGNUP_ASSET_CONFLICT");
+  }
+  for (const choice of result.slice(100)) assert.equal(choice.selectable, true);
+});
+
 const metadata = { app_id: appId, is_valid: true, expires_at: 0, user_id: "444444444", scopes: ["whatsapp_business_management", "whatsapp_business_messaging"],
   granular_scopes: [{ scope: "whatsapp_business_management", target_ids: [account] }, { scope: "whatsapp_business_messaging", target_ids: [account] }] };
 
