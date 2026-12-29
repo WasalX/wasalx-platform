@@ -36,6 +36,10 @@ type NotificationRow = {
   read_at: Date | null;
   resolved_at: Date | null;
 };
+type NotificationPageRow = Omit<NotificationRow, "id"> & {
+  id: string | null;
+  unread_count: number;
+};
 type PreferenceRow = { kind: string; in_app: boolean; email: boolean };
 
 /** Every query is limited to the signed-in person, on top of the tenant policy. */
@@ -54,28 +58,37 @@ export class NotificationsController {
     // A person whose role changed no longer sees alerts for screens they lost.
     const kinds = this.allowedKinds(principal.role);
     return this.database.withTenant(principal.tenantId, async (client) => {
-      const rows = (
-        await client.query<NotificationRow>(
-          `SELECT id,kind,dedupe_key,params,occurrences,raised_at,read_at,resolved_at
+      // The page and its badge use the same tenant and permission scope. Keep both reads in one
+      // statement so a busy notifications poll does not occupy a second pool slot or transaction
+      // round trip. The LEFT JOIN preserves a badge-only row when the requested page is empty.
+      const result = await client.query<NotificationPageRow>(
+        `WITH page AS MATERIALIZED (
+           SELECT id,kind,dedupe_key,params,occurrences,raised_at,read_at,resolved_at
              FROM notifications
             WHERE tenant_id=$1 AND user_id=$2 AND in_app AND kind=ANY($3::text[])
               AND ($4::uuid IS NULL OR (raised_at,id)<(
                 SELECT raised_at,id FROM notifications WHERE tenant_id=$1 AND user_id=$2 AND id=$4::uuid))
-            ORDER BY raised_at DESC,id DESC LIMIT $5`,
-          [principal.tenantId, principal.userId, kinds, cursor, limit + 1],
-        )
-      ).rows;
-      const unread = await client.query<{ count: number }>(
-        `SELECT count(*)::integer AS count FROM notifications
-          WHERE tenant_id=$1 AND user_id=$2 AND in_app AND kind=ANY($3::text[])
-            AND read_at IS NULL AND resolved_at IS NULL`,
-        [principal.tenantId, principal.userId, kinds],
+            ORDER BY raised_at DESC,id DESC LIMIT $5
+         ), unread AS MATERIALIZED (
+           SELECT count(*)::integer AS count FROM notifications
+            WHERE tenant_id=$1 AND user_id=$2 AND in_app AND kind=ANY($3::text[])
+              AND read_at IS NULL AND resolved_at IS NULL
+         )
+         SELECT page.id,page.kind,page.dedupe_key,page.params,page.occurrences,page.raised_at,page.read_at,page.resolved_at,
+                unread.count AS unread_count
+           FROM unread LEFT JOIN page ON true
+          ORDER BY page.raised_at DESC NULLS LAST,page.id DESC NULLS LAST`,
+        [principal.tenantId, principal.userId, kinds, cursor, limit + 1],
+      );
+      const unread = result.rows[0]?.unread_count ?? 0;
+      const rows = result.rows.filter(
+        (row): row is NotificationPageRow & { id: string } => row.id !== null,
       );
       const page = takeListPage(rows, limit, (row) => row.id);
       return {
         ...page,
         items: page.items.map(presentNotification),
-        unread: unread.rows[0]!.count,
+        unread,
       };
     });
   }
