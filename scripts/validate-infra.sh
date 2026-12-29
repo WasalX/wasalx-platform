@@ -153,7 +153,7 @@ provider_checksum() {
   esac
 }
 
-# Source-verified 2026-11-07 against the Prometheus and OpenTofu release manifests recorded in W7 r2 REPORT.md.
+# Source-verified 2026-11-07 against the upstream Helm, Prometheus, and OpenTofu release checksum manifests.
 tool_checksum() {
   case "$1:$2" in
     helm:darwin-arm64) printf '%s\n' f13f959015447b6bc309f9fd506509926543988a39035c088b52522ec95e2acb ;;
