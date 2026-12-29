@@ -57,6 +57,7 @@ import { PageActions } from "./PageActions";
 import { SectionLoading } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { WhenShown } from "./WhenShown";
+import type { WorkspaceHealthState } from "./shell-waiting";
 
 const RoutingDraftEditor = lazy(async () => ({
   default: (await import("./customers/CustomerEditor")).RoutingDraftEditor,
@@ -71,6 +72,7 @@ type Props = {
   canWrite: boolean;
   mutationHeaders: Record<string, string>;
   connections: Row[];
+  workspaceHealth?: WorkspaceHealthState;
 };
 /** What the editor opened with, so an untouched draft can close without a warning. */
 type EditorStart = {
@@ -116,6 +118,7 @@ export function ClientRouting({
   canWrite,
   mutationHeaders,
   connections,
+  workspaceHealth = "working",
 }: Props) {
   const { direction, locale, t } = useI18n();
   const requestError = useCallback(
@@ -277,7 +280,9 @@ export function ClientRouting({
           await Promise.allSettled([
             routingCapabilitiesData(requestError, signal),
             routingSourceData(requestError, signal),
-            routingCatalogData(requestError, signal),
+            workspaceHealth === "working"
+              ? routingCatalogData(requestError, signal)
+              : Promise.resolve(null),
             routingIntegrationData(requestError, signal),
           ]);
         if (!isCurrent()) return;
@@ -298,9 +303,12 @@ export function ClientRouting({
             ),
           );
         // Keep the last known catalog when a background refresh fails, so names do not flip to "unavailable".
-        if (nextCatalog.status === "fulfilled") setCatalog(nextCatalog.value);
+        if (nextCatalog.status === "fulfilled" && nextCatalog.value)
+          setCatalog(nextCatalog.value);
         setCatalogLoading(false);
-        setCatalogAvailable(nextCatalog.status === "fulfilled");
+        setCatalogAvailable(
+          nextCatalog.status === "fulfilled" && nextCatalog.value !== null,
+        );
         if (nextIntegrations.status === "fulfilled")
           setIntegrations(nextIntegrations.value);
       } catch (problem) {
@@ -310,7 +318,7 @@ export function ClientRouting({
         if (!background && isCurrent()) setLoading(false);
       }
     },
-    [applyRows, locale, requestError, t],
+    [applyRows, locale, requestError, t, workspaceHealth],
   );
   useEffect(() => {
     const fence = refreshFence.current;

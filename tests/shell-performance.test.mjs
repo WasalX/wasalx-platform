@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { shouldPollShellWaiting } from "../app/shell-waiting.ts";
+import {
+  isWorkingWorkspace,
+  shouldPollShellWaiting,
+} from "../app/shell-waiting.ts";
 import {
   chunkKeysForTenantView,
   createChunkPrefetcher,
@@ -27,6 +30,10 @@ function deferred() {
 }
 
 test("shell waiting refresh avoids repeated 503s for an unlinked workspace", () => {
+  assert.equal(isWorkingWorkspace("none"), false);
+  assert.equal(isWorkingWorkspace("stale"), false);
+  assert.equal(isWorkingWorkspace("attention"), false);
+  assert.equal(isWorkingWorkspace("working"), true);
   assert.equal(
     shouldPollShellWaiting({
       canReadInbox: false,
@@ -76,6 +83,26 @@ test("shell waiting refresh avoids repeated 503s for an unlinked workspace", () 
     }),
     true,
   );
+});
+
+test("all automatic help-desk reads use the working-health gate", async () => {
+  const [app, home, reports, bot, numberSources, groups, routing] =
+    await Promise.all([
+      read("app/WasalXApp.tsx"),
+      read("app/Home.tsx"),
+      read("app/Reports.tsx"),
+      read("app/BotAutomation.tsx"),
+      read("app/number/number-sources.ts"),
+      read("app/Groups.tsx"),
+      read("app/ClientRouting.tsx"),
+    ]);
+  assert.match(app, /!isWorkingWorkspace\(workspaceHealth\)/u);
+  assert.match(home, /workspaceHealth === "working" \? execute : undefined/u);
+  assert.match(reports, /workspaceHealth !== "working"/u);
+  assert.match(bot, /workspaceHealth === "working"/u);
+  assert.match(numberSources, /enabled && workspaceHealth === "working"/u);
+  assert.match(groups, /!teamIdsPresent \|\| workspaceHealth !== "working"/u);
+  assert.match(routing, /workspaceHealth === "working"\s*\?/u);
 });
 
 function makeDashboard(tenantId, role, scope, marker = "v1") {

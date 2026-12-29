@@ -51,7 +51,7 @@ import {
 import styles from "./Shell.module.css";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
-import { shouldPollShellWaiting } from "./shell-waiting";
+import { isWorkingWorkspace, shouldPollShellWaiting } from "./shell-waiting";
 import type { MoreWorkspacesState, WorkspaceOption } from "./WorkspaceSwitcher";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
 import { readUrlQueryParam, syncUrlViewParams } from "./url-view-state";
@@ -955,10 +955,11 @@ function TenantWasalXApp({
   // tenant has a working help-desk instance. An unlinked or stopped instance
   // deliberately returns 503 from /api/inbox, so avoid repeating that request
   // on every non-Inbox view while preserving Inbox's existing error contract.
+  const workspaceHealth = caseWorkspaceHealth(liveData.health, 0).state;
   const shellReadsWaiting = shouldPollShellWaiting({
     canReadInbox,
     view,
-    workspaceHealth: caseWorkspaceHealth(liveData.health, 0).state,
+    workspaceHealth,
   });
   const loadWaiting = useCallback(async (signal?: AbortSignal) => {
     if (shellReadsWaiting) await executeCounted("WAITING_SUMMARY", {}, signal).catch(() => undefined);
@@ -977,11 +978,11 @@ function TenantWasalXApp({
     return () => controller.abort();
   }, [canPollShell, loadWaiting]);
   useEffect(() => {
-    if (!canPollShell || !canAnswer) return;
+    if (!canPollShell || !canAnswer || !isWorkingWorkspace(workspaceHealth)) return;
     const controller = new AbortController();
     queueMicrotask(() => { if (!controller.signal.aborted) void executeAvailability("AVAILABILITY_SHOW", {}, controller.signal).catch(() => undefined); });
     return () => controller.abort();
-  }, [canAnswer, canPollShell, executeAvailability]);
+  }, [canAnswer, canPollShell, executeAvailability, workspaceHealth]);
   useVisibleRefresh((signal) => loadWaiting(signal), shellReadsWaiting && !signingOut && expiredSessionReturnTo === null);
   useEffect(() => {
     // The account page is one step of the tab's history, so Back closes it and a language reload keeps it open.
@@ -1382,6 +1383,7 @@ function TenantWasalXApp({
                   canReadReview={canReadReview}
                   canManageTeam={canReadTeam && canManageTeam}
                   availability={canAnswer ? executeAvailability : undefined}
+                  workspaceHealth={workspaceHealth}
                 />
               </WorkspaceView>
             )}
@@ -1399,6 +1401,7 @@ function TenantWasalXApp({
                   canReadBots={canReadBots}
                   openBots={canReadBots ? openAutomation : undefined}
                   openGroups={openGroups}
+                  workspaceHealth={workspaceHealth}
                 />
                 {!isPrivateDemo && can(role, "billing:read") && (
                   <MetaCostDisclosure
@@ -1411,7 +1414,7 @@ function TenantWasalXApp({
             {screenFeatureOn ? null : <p className="inline-warning" role="status">{t("shell.feature.off")}</p>}
             {view === "reports" && !isPrivateDemo && (
               <WorkspaceView view={view}>
-                <Reports key={inboxScope} execute={executeWorkspace} />
+                <Reports key={inboxScope} execute={executeWorkspace} workspaceHealth={workspaceHealth} />
               </WorkspaceView>
             )}
             {viewLoaded && view === "library" && (
@@ -1442,6 +1445,7 @@ function TenantWasalXApp({
                 canConfigure={canConfigure}
                 execute={executeWorkspace}
                 mutationHeaders={mutationHeaders}
+                workspaceHealth={workspaceHealth}
                 onSaved={() => {
                   showToast({ message: t("tenant.groups.saved"), tone: "success" });
                   void refreshDashboard();
@@ -1477,6 +1481,7 @@ function TenantWasalXApp({
                   connections={assignableConnections}
                   workspaceId={String(liveData.tenant.id)}
                   recoveryScope={inboxRecoveryScope}
+                  workspaceHealth={workspaceHealth}
                   openTicket={!isPrivateDemo && can(role, "ticket:read") ? ticket => navigate("inbox", { ticket }) : undefined}
                 />
               </WorkspaceView>
@@ -1495,6 +1500,7 @@ function TenantWasalXApp({
                   canWrite={canConfigure && screenFeatureOn}
                   mutationHeaders={mutationHeaders}
                   connections={assignableConnections}
+                  workspaceHealth={workspaceHealth}
                 />
               </WorkspaceView>
             )}

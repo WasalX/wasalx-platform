@@ -45,6 +45,7 @@ import { useHomeNumbers, type HomeNumbers } from "./home-numbers";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { isOpaqueIdentifier, RelativeTime, type RecordRow } from "./tenant-ui";
 import styles from "./Home.module.css";
+import type { WorkspaceHealthState } from "./shell-waiting";
 
 /** A customer who waits longer than this is marked red. */
 const LONG_WAIT_SECONDS = 15 * 60;
@@ -66,6 +67,7 @@ type HomeProps = {
 type HomeOverviewProps = HomeProps & {
   /** Reads live numbers. Leave out where the workspace has none, such as the private demo. */
   execute?: WorkspaceExecutor;
+  workspaceHealth?: WorkspaceHealthState;
 };
 
 function areHomeOverviewPropsEqual(
@@ -83,17 +85,20 @@ function areHomeOverviewPropsEqual(
     prev.canReadCases === next.canReadCases &&
     prev.canReadReview === next.canReadReview &&
     prev.canManageTeam === next.canManageTeam &&
+    prev.workspaceHealth === next.workspaceHealth &&
     Object.is(prev.availability, next.availability)
   );
 }
 
 export const HomeOverview = memo(function HomeOverview({
   execute,
+  workspaceHealth = "working",
   ...props
 }: HomeOverviewProps) {
   const { reload, ...numbers } = useHomeNumbers(
-    props.canReadCases ? execute : undefined,
+    props.canReadCases && workspaceHealth === "working" ? execute : undefined,
     props.canReadCases && props.canReadReview,
+    workspaceHealth,
   );
   return <HomeScreen {...props} numbers={numbers} onReload={reload} />;
 }, areHomeOverviewPropsEqual);
