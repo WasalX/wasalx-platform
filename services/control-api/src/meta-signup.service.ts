@@ -584,25 +584,50 @@ export class MetaSignupService {
     if (hash(token) !== row.credential_fingerprint) throw conflict("META_SIGNUP_CREDENTIAL_UNAVAILABLE"); return token;
   }
   private async available(attempt: Attempt, choices: VerifiedSignupChoice[]) {
+    const availabilityChecks: { choice: VerifiedSignupChoice; index: number }[] = [];
     for (const choice of choices) {
       const admission = metaSignupChoiceAdmission(choice, attempt.target_binding, attempt.purpose, attempt.config.variant);
       choice.selectable = admission.selectable; choice.reasonCode = admission.reasonCode;
       if (["RECONNECT", "TRANSITION_READBACK", "LEGACY_MIGRATION"].includes(attempt.purpose)) continue; // Exact owned route is checked by targetCurrent at every boundary.
       if (attempt.connection_id && choice.phoneId === attempt.selected_choice?.phoneId && choice.wabaId === attempt.selected_choice?.wabaId) continue;
-      const row = (await this.database.rows<{ available: boolean }>(attempt.tenant_id, "SELECT app.meta_signup_phone_available($1) AS available", [choice.phoneId]))[0];
-      if (row?.available !== true) {
-        choice.selectable = false; choice.reasonCode = "META_SIGNUP_ASSET_CONFLICT";
-        if (attempt.purpose === "ADD_ACCESS") {
-          const existing = await this.database.rows<{ connection_id: string; name: string }>(attempt.tenant_id, `SELECT connection.id AS connection_id,connection.name
-            FROM connections connection JOIN provider_sessions session ON session.tenant_id=connection.tenant_id AND session.connection_id=connection.id
-            JOIN webhook_routes route ON route.tenant_id=connection.tenant_id AND route.connection_id=connection.id
-            WHERE connection.tenant_id=$1 AND connection.provider='META' AND connection.state<>'REVOKED'
-              AND session.ownership_state='ACTIVE' AND session.opaque_session_id=$2 AND session.provider_state_data->>'wabaId'=$3
-              AND route.provider='META' AND route.external_key=$2 AND route.state<>'REVOKED'`, [attempt.tenant_id, choice.phoneId, choice.wabaId]);
-          if (existing.length === 1) choice.existingConnection = { connectionId: existing[0]!.connection_id, name: existing[0]!.name };
-        }
+      availabilityChecks.push({ choice, index: availabilityChecks.length });
+    }
+    if (availabilityChecks.length === 0) return choices;
+
+    const availabilityRows = await this.database.rows<{ choice_index: number; available: boolean }>(attempt.tenant_id,
+      `SELECT input.choice_index::integer AS choice_index, app.meta_signup_phone_available(input.phone_id) AS available
+         FROM unnest($1::text[]) WITH ORDINALITY AS input(phone_id, choice_index)
+        ORDER BY input.choice_index`, [availabilityChecks.map(({ choice }) => choice.phoneId)]);
+    const availabilityByIndex = new Map(availabilityRows.map(row => [row.choice_index, row.available]));
+    const unavailable: { choice: VerifiedSignupChoice; index: number }[] = [];
+    for (const check of availabilityChecks) {
+      if (availabilityByIndex.get(check.index + 1) === true) continue;
+      check.choice.selectable = false; check.choice.reasonCode = "META_SIGNUP_ASSET_CONFLICT";
+      if (attempt.purpose === "ADD_ACCESS") unavailable.push(check);
+    }
+    if (unavailable.length > 0) {
+      const existingRows = await this.database.rows<{ choice_index: number; connection_id: string; name: string }>(attempt.tenant_id, `
+        SELECT requested.choice_index::integer AS choice_index,connection.id AS connection_id,connection.name
+          FROM unnest($2::text[],$3::text[]) WITH ORDINALITY AS requested(phone_id,waba_id,choice_index)
+          JOIN connections connection ON connection.tenant_id=$1
+            AND connection.provider='META' AND connection.state<>'REVOKED'
+          JOIN provider_sessions session ON session.tenant_id=connection.tenant_id AND session.connection_id=connection.id
+            AND session.ownership_state='ACTIVE' AND session.opaque_session_id=requested.phone_id
+            AND session.provider_state_data->>'wabaId'=requested.waba_id
+          JOIN webhook_routes route ON route.tenant_id=connection.tenant_id AND route.connection_id=connection.id
+            AND route.provider='META' AND route.external_key=requested.phone_id AND route.state<>'REVOKED'
+         WHERE connection.tenant_id=$1`, [attempt.tenant_id, unavailable.map(({ choice }) => choice.phoneId), unavailable.map(({ choice }) => choice.wabaId)]);
+      const existingByIndex = new Map<number, typeof existingRows>();
+      for (const row of existingRows) {
+        const existing = existingByIndex.get(row.choice_index);
+        if (existing) existing.push(row); else existingByIndex.set(row.choice_index, [row]);
       }
-    } return choices;
+      for (const [index, check] of unavailable.entries()) {
+        const existing = existingByIndex.get(index + 1) ?? [];
+        if (existing.length === 1) check.choice.existingConnection = { connectionId: existing[0]!.connection_id, name: existing[0]!.name };
+      }
+    }
+    return choices;
   }
   private async guard(request: AuthenticatedRequest, expected: Attempt) {
     await this.database.withTenant(expected.tenant_id, async client => {

@@ -74,6 +74,88 @@ test("same-context Business App renewal is purpose-bound and auth-only", () => {
   assert.equal(metaSignupChoiceAdmission({ ...choice, mode: "STANDARD" }, undefined, "ADD_ACCESS").selectable, true);
   assert.equal(metaSignupChoiceAdmission(choice, undefined, "ADD_ACCESS").selectable, false);
 });
+
+test("meta signup availability batches choices with exact bindings and keeps fallback alignment", async () => {
+  const tenantId = "tenant-meta-signup-batch";
+  const calls = [];
+  const database = {
+    rows: async (tenant, sql, values) => {
+      assert.equal(tenant, tenantId);
+      calls.push({ sql, values });
+      if (sql.includes("meta_signup_phone_available")) {
+        assert.equal(values.length, 1);
+        assert.match(sql, /unnest\(\$1::text\[\]\) WITH ORDINALITY/u);
+        return values[0].map((phoneId, index) => ({ choice_index: index + 1, available: phoneId.startsWith("available-") }));
+      }
+      assert.match(sql, /unnest\(\$2::text\[\],\$3::text\[\]\) WITH ORDINALITY/u);
+      assert.equal(values[1].length, 100);
+      assert.equal(values[2].length, 100);
+      assert.deepEqual(values[1].slice(0, 2), ["unavailable-0", "unavailable-0"]);
+      assert.deepEqual(values[2].slice(0, 2), ["waba-0", "waba-1"]);
+      return [
+        { choice_index: 1, connection_id: "connection-existing", name: "Existing access" },
+        { choice_index: 2, connection_id: "connection-ambiguous-a", name: "Ambiguous A" },
+        { choice_index: 2, connection_id: "connection-ambiguous-b", name: "Ambiguous B" },
+      ];
+    },
+  };
+  const service = new MetaSignupService(database, {}, {}, {});
+  const choices = Array.from({ length: 100 }, (_, index) => [
+    { mode: "STANDARD", numberState: "REGISTERED", businessId: "200000000", wabaId: `available-waba-${index}`,
+      phoneId: `available-${index}`, proofSha256: `proof-available-${index}` },
+    { mode: "STANDARD", numberState: "REGISTERED", businessId: "200000000", wabaId: `waba-${index}`,
+      phoneId: index === 1 ? "unavailable-0" : `unavailable-${index}`, proofSha256: `proof-unavailable-${index}` },
+  ]).flat();
+  const result = await service.available({
+    tenant_id: tenantId, purpose: "ADD_ACCESS", config: { variant: "STANDARD" },
+  }, choices);
+
+  assert.equal(calls.length, 2, "one batched availability query plus one batched ADD_ACCESS fallback query");
+  assert.equal(calls[0].values.length, 1);
+  assert.equal(calls[0].values[0].length, 200);
+  assert.equal(result[0].selectable, true);
+  assert.deepEqual(result[1].existingConnection, { connectionId: "connection-existing", name: "Existing access" });
+  assert.equal(result[1].selectable, false);
+  assert.equal(result[2].selectable, true);
+  assert.equal(result[3].selectable, false);
+  assert.equal(result[3].existingConnection, undefined, "ambiguous fallback rows fail closed");
+  for (const [index, choice] of result.entries()) {
+    assert.equal(choice.selectable, index % 2 === 0, `choice ${index} availability`);
+    if (index % 2 === 1) assert.equal(choice.reasonCode, "META_SIGNUP_ASSET_CONFLICT");
+  }
+});
+
+test("meta signup availability fails closed for missing or null rows", async () => {
+  const calls = [];
+  const database = { rows: async (_tenant, sql, values) => {
+    calls.push({ sql, values });
+    assert.equal(values.length, 1);
+    return [{ choice_index: 1, available: true }, { choice_index: 3, available: null }];
+  } };
+  const service = new MetaSignupService(database, {}, {}, {});
+  const choices = [1, 2, 3].map(index => ({ mode: "STANDARD", numberState: "REGISTRATION_REQUIRED", businessId: "200000000",
+    wabaId: `30000000${index}`, phoneId: `40000000${index}`, proofSha256: `proof-${index}` }));
+  const result = await service.available({ tenant_id: "tenant-meta-signup-fail-closed", purpose: "NEW_NUMBER", config: { variant: "STANDARD" } }, choices);
+  assert.equal(calls.length, 1);
+  assert.equal(result[0].selectable, true);
+  for (const choice of result.slice(1)) {
+    assert.equal(choice.selectable, false);
+    assert.equal(choice.reasonCode, "META_SIGNUP_ASSET_CONFLICT");
+  }
+});
+
+test("meta signup availability makes no database calls for empty or purpose-skipped choices", async () => {
+  let calls = 0;
+  const database = { rows: async () => { calls++; return []; } };
+  const service = new MetaSignupService(database, {}, {}, {});
+  const choice = { mode: "STANDARD", numberState: "REGISTERED", businessId: "200000000", wabaId: "300000000",
+    phoneId: "400000000", proofSha256: "proof" };
+  assert.deepEqual(await service.available({ tenant_id: "tenant-meta-signup-empty", purpose: "NEW_NUMBER", config: { variant: "STANDARD" } }, []), []);
+  const skipped = await service.available({ tenant_id: "tenant-meta-signup-skipped", purpose: "RECONNECT", config: { variant: "STANDARD" } }, [choice]);
+  assert.equal(skipped.length, 1);
+  assert.equal(calls, 0);
+});
+
 const metadata = { app_id: appId, is_valid: true, expires_at: 0, user_id: "444444444", scopes: ["whatsapp_business_management", "whatsapp_business_messaging"],
   granular_scopes: [{ scope: "whatsapp_business_management", target_ids: [account] }, { scope: "whatsapp_business_messaging", target_ids: [account] }] };
 
