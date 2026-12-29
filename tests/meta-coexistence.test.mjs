@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { metaCoexistenceUnits, coexistencePhone, coexistenceSubjectDigest } from "../packages/core/dist/meta-coexistence.js";
+import { acceptCoexistence } from "../services/control-api/dist/meta-coexistence-ingress.js";
 
 const business = "12025550138", customer = "12025550163", account = "77777777", phone = "88888888";
 const now = Date.now(), timestamp = String(Math.floor(now / 1000) - 60);
@@ -70,4 +71,65 @@ test("privacy digest is stable across context/session/reconsent and isolated by 
   for (const args of [["tenant-b", "123456", phone, customer], ["tenant-a", "654321", phone, customer], ["tenant-a", "123456", "999999", customer]]) assert.notEqual(digest, coexistenceSubjectDigest(...args));
   assert.equal(coexistencePhone("12025550163"), customer);
   assert.equal(coexistencePhone("12345@g.us"), undefined);
+});
+
+test("coexistence admission batches blocked checks with ordinality and preserves item decisions", async () => {
+  const queryLog = [];
+  const unit = {
+    schemaVersion: 1, kind: "ECHO", wabaId: "waba", phoneId: "phone", businessPhone: "12025550138", key: "echo-key",
+    sourceSha256: "source-sha", phase: null, chunkOrder: null, progress: null,
+    messages: [
+      { id: "first", subject: "12025550163", direction: "OUTBOUND", timestamp: 100, type: "text", text: "first", mediaId: null, quotedId: null },
+      { id: "duplicate", subject: "12025550163", direction: "OUTBOUND", timestamp: 200, type: "text", text: "duplicate", mediaId: null, quotedId: null },
+      { id: "missing", subject: "12025550164", direction: "OUTBOUND", timestamp: 300, type: "text", text: "missing", mediaId: null, quotedId: null },
+    ],
+    contacts: [
+      { subject: "12025550165", name: "kept", action: "add", timestamp: 400 },
+      { subject: "12025550166", name: "missing", action: "add", timestamp: 500 },
+    ],
+  };
+  const client = { query: async (sql, values) => {
+    queryLog.push({ sql: String(sql), values });
+    if (String(sql).includes("lock_current_active_tenant_for_event_admission")) return { rows: [{ active: true }] };
+    if (String(sql).includes("FROM event_inbox")) return { rows: [] };
+    if (String(sql).includes("FROM meta_coexistence_contexts")) return { rows: [{
+      id: "context", provider_session_id: "session", consent_history: false, consent_contacts: false, consent_echoes: true,
+      contacts_state: null, history_state: null,
+    }] };
+    if (String(sql).includes("jsonb_to_recordset")) {
+      const input = JSON.parse(values[2]);
+      return input[0].subject === "12025550163"
+        ? { rows: [{ ordinality: "1", blocked: false }, { ordinality: "2", blocked: null }] }
+        : { rows: [{ ordinality: "1", blocked: false }] };
+    }
+    if (String(sql).includes("INSERT INTO event_inbox")) return { rows: [{ id: "event" }] };
+    if (String(sql).includes("pg_advisory_xact_lock")) return { rows: [] };
+    throw new Error(`unexpected query: ${sql}`);
+  } };
+  const result = await acceptCoexistence(client, {
+    tenant_id: "tenant", connection_id: "connection", provider: "META", hmac_secret_reference: "secret",
+  }, { unit, sourceSha256: unit.sourceSha256, appId: "app" });
+  assert.deepEqual(result, { id: "event", duplicate: false });
+  const blockedQueries = queryLog.filter(({ sql }) => sql.includes("jsonb_to_recordset"));
+  assert.equal(blockedQueries.length, 2, "messages and contacts use one set-based decision query each");
+  assert.ok(blockedQueries.every(({ sql }) => sql.includes("FROM ROWS FROM(jsonb_to_recordset($3::jsonb) AS (subject text,timestamp bigint)) WITH ORDINALITY AS input(subject,timestamp,ordinality)")));
+  assert.ok(blockedQueries.every(({ sql }) => sql.includes("meta_coexistence_subject_blocked($1,input.subject,$2,to_timestamp(input.timestamp))")));
+  assert.ok(blockedQueries.every(({ sql }) => !sql.includes("WITH ORDINALITY AS input(subject text,timestamp bigint,ordinality bigint)")));
+  assert.ok(blockedQueries.every(({ sql }) => !sql.includes("to_timestamp($4)")));
+  assert.deepEqual(blockedQueries.map(({ values }) => [values[1], JSON.parse(values[2])]), [
+    ["ECHO", unit.messages.map(({ subject, timestamp }) => ({ subject, timestamp }))],
+    ["ECHO", unit.contacts.map(({ subject, timestamp }) => ({ subject, timestamp }))],
+  ]);
+  assert.ok(blockedQueries.every(({ values }) => values[0] === "context" && values.length === 3), "subject and kind are SQL expressions, not shifted parameters");
+  const insert = queryLog.find(({ sql }) => sql.includes("INSERT INTO event_inbox"));
+  assert.deepEqual(insert.values[4].messages.map(({ id }) => id), ["first"]);
+  assert.deepEqual(insert.values[4].contacts.map(({ subject }) => subject), ["12025550165"]);
+
+  const beforeEmpty = queryLog.length;
+  await acceptCoexistence(client, {
+    tenant_id: "tenant", connection_id: "connection", provider: "META", hmac_secret_reference: "secret",
+  }, { unit: { ...unit, key: "empty", messages: [], contacts: [] }, sourceSha256: "empty-source-sha", appId: "app" });
+  const emptyQueries = queryLog.slice(beforeEmpty);
+  assert.equal(emptyQueries.filter(({ sql }) => sql.includes("meta_coexistence_subject_blocked")).length, 0,
+    "empty messages and contacts skip blocked-check SQL entirely");
 });

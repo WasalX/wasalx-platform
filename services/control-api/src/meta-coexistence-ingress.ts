@@ -35,9 +35,10 @@ export async function acceptCoexistence(client: PoolClient, route: WebhookRoute,
   if (!context || !context.consent_echoes) unavailable();
   if (unit.kind === "CONTACTS" ? !context.consent_contacts || !["CLAIMED", "ACCEPTED", "UNKNOWN"].includes(context.contacts_state)
     : unit.kind !== "ECHO" && (!context.consent_history || !["CLAIMED", "ACCEPTED", "UNKNOWN"].includes(context.history_state))) unavailable();
-  const messages: typeof unit.messages = [], contacts: typeof unit.contacts = [];
-  for (const item of unit.messages) if (!await blocked(client, context.id, item.subject, unit.kind, item.timestamp)) messages.push(item);
-  for (const item of unit.contacts) if (!await blocked(client, context.id, item.subject, unit.kind, item.timestamp)) contacts.push(item);
+  const messageBlocked = await blockedBatch(client, context.id, unit.kind, unit.messages);
+  const contactBlocked = await blockedBatch(client, context.id, unit.kind, unit.contacts);
+  const messages = unit.messages.filter((_, index) => !messageBlocked[index]);
+  const contacts = unit.contacts.filter((_, index) => !contactBlocked[index]);
   const payload = { ...unit, messages, contacts };
   const inserted = (await client.query<{ id: string }>(`INSERT INTO event_inbox
     (tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status,meta_coexistence_admission,meta_webhook_app_id)
@@ -46,8 +47,13 @@ export async function acceptCoexistence(client: PoolClient, route: WebhookRoute,
     { contextId: context.id, providerSessionId: context.provider_session_id, appId: input.appId, sourceSha256: input.sourceSha256 }, verifiedAppId ?? null])).rows[0]!;
   return { id: inserted.id, duplicate: false };
 }
-async function blocked(client: PoolClient, contextId: string, subject: string, kind: string, timestamp: number) {
-  return (await client.query<{ blocked: boolean }>("SELECT app.meta_coexistence_subject_blocked($1,$2,$3,to_timestamp($4)) AS blocked",
-    [contextId, subject, kind, timestamp])).rows[0]?.blocked !== false;
+async function blockedBatch(client: PoolClient, contextId: string, kind: string, items: readonly { subject: string; timestamp: number }[]) {
+  if (!items.length) return [] as boolean[];
+  const rows = (await client.query<{ ordinality: string | number; blocked: boolean | null }>(`SELECT input.ordinality,
+      app.meta_coexistence_subject_blocked($1,input.subject,$2,to_timestamp(input.timestamp)) AS blocked
+    FROM ROWS FROM(jsonb_to_recordset($3::jsonb) AS (subject text,timestamp bigint)) WITH ORDINALITY AS input(subject,timestamp,ordinality)
+    ORDER BY input.ordinality`, [contextId, kind, JSON.stringify(items.map(({ subject, timestamp }) => ({ subject, timestamp })))])).rows;
+  const blockedByOrdinal = new Map(rows.map(row => [Number(row.ordinality), row.blocked]));
+  return items.map((_, index) => blockedByOrdinal.get(index + 1) !== false);
 }
 function unavailable(): never { throw new NotFoundException("Business app capture is not available"); }

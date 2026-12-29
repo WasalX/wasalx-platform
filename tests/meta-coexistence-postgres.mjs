@@ -56,6 +56,34 @@ async function verifyCoexistenceJourney(fixture, progress) {
   assert.ok(context); assert.equal(context.last_onboarded_time, null);
   context = await verifyCoexistenceQueueLookup(fixture, context);
   await verifyCoexistenceAppLookup(fixture, context);
+  await withFixtureTenant(admin, tenantId, async () => {
+    const cutoffSubject = "19995550123";
+    const cutoffCreatedAt = new Date(Date.now() - 60_000).toISOString();
+    const cutoffJob = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: cutoffSubject,
+      createdAt: cutoffCreatedAt, stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", attempts: 1 };
+    await admin.query("SAVEPOINT coexistence_cutoff_fixture");
+    try {
+      await insertPrivacyJob(admin, cutoffJob, randomUUID());
+      await admin.query(`INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256)
+      VALUES($1,$2,'META_COEXISTENCE_SUBJECT_CUTOFF',$3,encode(sha256(convert_to($3,'UTF8')),'hex'))`,
+        [tenantId, cutoffJob.id, coexistenceSubjectDigest(tenantId, context.app_id, context.phone_id, cutoffSubject)]);
+      assert.equal((await admin.query(`SELECT app.meta_coexistence_subject_blocked($1,$2,'ECHO',to_timestamp($3)) blocked`,
+        [context.id, cutoffSubject, Math.floor(Date.now() / 1000) + 120])).rows[0].blocked, true,
+      "an active DELETE blocks even a later ECHO");
+      await admin.query("UPDATE privacy_jobs SET state='SUCCEEDED',stage='DONE',completed_at=clock_timestamp(),lease_id=NULL,lease_expires_at=NULL WHERE id=$1", [cutoffJob.id]);
+      assert.equal((await admin.query(`SELECT app.meta_coexistence_subject_blocked($1,$2,'HISTORY',to_timestamp($3)) blocked`,
+        [context.id, cutoffSubject, Math.floor(Date.now() / 1000)])).rows[0].blocked, true,
+      "a subject cutoff blocks history ingress");
+      assert.equal((await admin.query(`SELECT app.meta_coexistence_subject_blocked($1,$2,'ECHO',to_timestamp($3)) blocked`,
+        [context.id, cutoffSubject, Math.floor(new Date(cutoffCreatedAt).getTime() / 1000)])).rows[0].blocked, true,
+      "an ECHO at the cutoff is blocked");
+      assert.equal((await admin.query(`SELECT app.meta_coexistence_subject_blocked($1,$2,'ECHO',to_timestamp($3)) blocked`,
+        [context.id, cutoffSubject, Math.floor(Date.now() / 1000) + 120])).rows[0].blocked, false,
+      "a later ECHO remains eligible after the historical cutoff");
+    } finally {
+      await admin.query("ROLLBACK TO SAVEPOINT coexistence_cutoff_fixture");
+    }
+  });
   const otherConnection = (await admin.query(`SELECT connection.id FROM connections connection WHERE connection.tenant_id=$1 AND connection.id<>$2
     AND NOT EXISTS(SELECT 1 FROM meta_coexistence_contexts context WHERE context.tenant_id=connection.tenant_id AND context.connection_id=connection.id) LIMIT 1`, [tenantId, connectionId])).rows[0];
   assert.ok(otherConnection);
@@ -79,6 +107,60 @@ async function verifyCoexistenceJourney(fixture, progress) {
   const history = (chunk, items, progress = 50) => ({ history: [{ metadata: { phase: 0, chunk_order: chunk, progress }, threads: [
     ...new Set(items.map(item => item.from)),
   ].map(subject => ({ id: subject, messages: items.filter(item => item.from === subject) })) }] });
+  // Run the control-api ingress on one real app-role connection so the whole
+  // acceptCoexistence/blockedBatch path is exercised and rolled back cleanly.
+  const ingressClient = await db.pool.connect();
+  const ingressQuery = ingressClient.query.bind(ingressClient);
+  const ingressQueries = [];
+  ingressClient.query = (sql, values, ...rest) => {
+    if (typeof sql === "string" && sql.includes("meta_coexistence_subject_blocked")
+      && sql.includes("FROM ROWS FROM(jsonb_to_recordset($3::jsonb) AS (subject text,timestamp bigint)) WITH ORDINALITY")) {
+      ingressQueries.push({ kind: values[1], subjects: JSON.parse(values[2]) });
+    }
+    return ingressQuery(sql, values, ...rest);
+  };
+  const dbWithTenant = db.withTenant;
+  db.withTenant = async (_tenantId, work) => work(ingressClient);
+  try {
+    await ingressClient.query("BEGIN");
+    await ingressClient.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+    const activeSubject = "19995550124";
+    const activeJob = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: activeSubject,
+      createdAt: new Date().toISOString(), stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", attempts: 1 };
+    await insertPrivacyJob(ingressClient, activeJob, randomUUID());
+    let queryStart = ingressQueries.length;
+    const [activeEvent] = await admission("smb_message_echoes", { message_echoes: [{ ...message("wamid.ingress-active"), from: businessPhone, to: activeSubject }] });
+    assert.deepEqual((await ingressClient.query("SELECT payload->'messages' AS messages FROM event_inbox WHERE id=$1", [activeEvent.id])).rows[0].messages, [],
+      "the actual ingress path drops a subject under an active DELETE");
+    assert.deepEqual(ingressQueries.slice(queryStart).map(query => [query.kind, query.subjects.length]), [["ECHO", 1]],
+      "active ECHO checks batch once and skips the empty contacts collection");
+    const cutoffSubject = "19995550125";
+    const cutoffCreatedAt = new Date(Date.now() - 60_000).toISOString();
+    const cutoffJob = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: cutoffSubject,
+      createdAt: cutoffCreatedAt, stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", attempts: 1 };
+    await insertPrivacyJob(ingressClient, cutoffJob, randomUUID());
+    await ingressClient.query(`INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256)
+      VALUES($1,$2,'META_COEXISTENCE_SUBJECT_CUTOFF',$3,encode(sha256(convert_to($3,'UTF8')),'hex'))`,
+      [tenantId, cutoffJob.id, coexistenceSubjectDigest(tenantId, context.app_id, context.phone_id, cutoffSubject)]);
+    await ingressClient.query("UPDATE privacy_jobs SET state='SUCCEEDED',stage='DONE',completed_at=clock_timestamp(),lease_id=NULL,lease_expires_at=NULL WHERE id=$1", [cutoffJob.id]);
+    const cutoffTimestamp = Math.floor(new Date(cutoffCreatedAt).getTime() / 1000);
+    queryStart = ingressQueries.length;
+    const [cutoffEvent] = await admission("smb_message_echoes", { message_echoes: [{ ...message("wamid.ingress-cutoff"), from: businessPhone, to: cutoffSubject, timestamp: String(cutoffTimestamp) }] });
+    assert.deepEqual((await ingressClient.query("SELECT payload->'messages' AS messages FROM event_inbox WHERE id=$1", [cutoffEvent.id])).rows[0].messages, [],
+      "the actual ingress path blocks an ECHO at META_COEXISTENCE_SUBJECT_CUTOFF");
+    assert.deepEqual(ingressQueries.slice(queryStart).map(query => [query.kind, query.subjects.length]), [["ECHO", 1]],
+      "cutoff ECHO checks batch once and skips the empty contacts collection");
+    queryStart = ingressQueries.length;
+    const [laterEvent] = await admission("smb_message_echoes", { message_echoes: [{ ...message("wamid.ingress-later"), from: businessPhone, to: cutoffSubject, timestamp: String(cutoffTimestamp + 120) }] });
+    assert.equal((await ingressClient.query("SELECT jsonb_array_length(payload->'messages') AS messages FROM event_inbox WHERE id=$1", [laterEvent.id])).rows[0].messages, 1,
+      "the actual ingress path allows an ECHO after the subject cutoff");
+    assert.deepEqual(ingressQueries.slice(queryStart).map(query => [query.kind, query.subjects.length]), [["ECHO", 1]],
+      "later ECHO checks batch once and skips the empty contacts collection");
+  } finally {
+    db.withTenant = dbWithTenant;
+    await ingressClient.query("ROLLBACK").catch(() => {});
+    ingressClient.release();
+  }
   const holdCheck = { queries: 0, subjects: 0, contactQueries: 0, contactSubjects: 0 };
   const pool = new Pool({ ...workerConfig, statement_timeout: 15_000 });
   const poolConnect = pool.connect.bind(pool);
