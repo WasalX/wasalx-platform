@@ -1148,7 +1148,10 @@ test("Storybook limits diagnostics uploads to failures", async () => {
   assert.equal(uploads.length, 1);
   const [upload] = uploads;
   assert.equal(upload.if, "failure()");
-  assert.equal(upload.with.name, "storybook-audit");
+  assert.equal(
+    upload.with.name,
+    "storybook-visual-failures-shard-${{ matrix.shard }}",
+  );
   assert.deepEqual(upload.with.path.trim().split("\n"), [
     "test-results/storybook",
     "output/playwright/design-system",
