@@ -24,7 +24,7 @@ test("Tier 3 promotion requires exact-attempt gate evidence covering the pinned 
   const workflowRuns = (repo, event, sha = "") =>
     `${sha ? paginated : ""}repos/${repo}/actions/workflows/ci.yml/runs?branch=main${sha ? `&head_sha=${sha}` : ""}&event=${event}&status=success&per_page=100`;
   const attemptJobs = (repo, id, attempt) =>
-    `${paginated}repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`;
+    `${paginated}repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=30`;
   const compare = (base, head) =>
     `repos/${addonRepo}/compare/${base}...${head}?per_page=1`;
   const addonRuns = (event) => workflowRuns(addonRepo, event);
