@@ -15,7 +15,7 @@ export const Requires=(permission:Permission)=>SetMetadata(PERMISSION,permission
 export class PermissionGuard implements CanActivate {
   constructor(private readonly reflector: Reflector,@Optional() private readonly database?:DatabaseService) {}
 
-  async canActivate(context: ExecutionContext) {
+  canActivate(context: ExecutionContext) {
     const request=context.switchToHttp().getRequest<Partial<AuthenticatedRequest & ApiKeyRequest>>();
     const targets = [context.getHandler(), context.getClass()];
     const permission = this.reflector.getAllAndOverride<Permission>(PERMISSION, targets);
@@ -23,21 +23,20 @@ export class PermissionGuard implements CanActivate {
     if (scope !== undefined) {
       if (request.apiKey?.scopes.includes(scope)) return true;
       recordAuthorizationAnomaly("tenant_api", "api_key_scope_denied");
-      await this.recordDenied(request,"api_key.scope_denied",request.apiKey?.tenantId,"API_KEY",request.apiKey?.id??"unknown");
-      throw new ForbiddenException(`The API key lacks the ${scope} permission`);
+      return this.deny(request,"api_key.scope_denied",request.apiKey?.tenantId,"API_KEY",request.apiKey?.id??"unknown",`The API key lacks the ${scope} permission`);
     }
     if (permission === undefined && this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets) === true) return true;
 
     const principal = request.principal;
     if (permission === undefined || !principal || !can(principal.role, permission)) {
       recordAuthorizationAnomaly("tenant_api", "permission_denied");
-      await this.recordDenied(request,"permission.denied",principal?.tenantId,"USER",principal?.userId??"unknown");
-      throw new ForbiddenException(permission === undefined ? "Route permission is required" : `Missing permission ${permission}`);
+      return this.deny(request,"permission.denied",principal?.tenantId,"USER",principal?.userId??"unknown",permission === undefined ? "Route permission is required" : `Missing permission ${permission}`);
     }
     return true;
   }
-  private recordDenied(request:Partial<AuthenticatedRequest & ApiKeyRequest>,action:string,tenantId:string|undefined,actorType:string,actorId:string){
-    return this.database?recordSecurityEventBestEffort(this.database,request,{tenantId,actorType,actorId,action,targetType:"authorization",targetId:permissionTarget(action),metadata:{outcome:"DENIED",failureCode:action.replace(".","_")}}):Promise.resolve();
+  private deny(request:Partial<AuthenticatedRequest & ApiKeyRequest>,action:string,tenantId:string|undefined,actorType:string,actorId:string,message:string): true | Promise<never> {
+    if (!this.database) throw new ForbiddenException(message);
+    return recordSecurityEventBestEffort(this.database,request,{tenantId,actorType,actorId,action,targetType:"authorization",targetId:permissionTarget(action),metadata:{outcome:"DENIED",failureCode:action.replace(".","_")}}).then(() => { throw new ForbiddenException(message); });
   }
 }
 function permissionTarget(action:string){return action.includes("scope")?"api_key":"route"}
