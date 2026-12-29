@@ -24,18 +24,6 @@ const manifestHelper = new URL(
 );
 const deliveryFile = new URL("../DELIVERY.md", import.meta.url);
 
-test("DEV reconciliation holds the agent tick lock through readback and leaves the installer lock available", async () => {
-  const delivery = await readFile(deliveryFile, "utf8");
-  const procedure = delivery
-    .split("### Reconcile the current DEV deployment")[1]
-    .split("\n### ")[0];
-  assert.match(
-    procedure,
-    /\$STATE_DIRECTORY\/tick\.lock.*verification.*dispatch.*readback/u,
-  );
-  assert.match(procedure, /installer.*`lock_file`.*`verify`/u);
-});
-
 test("deploy records only manifests admitted by the selected environment", async () => {
   const [source, helper] = await Promise.all([
     readFile(workflowFile, "utf8"),

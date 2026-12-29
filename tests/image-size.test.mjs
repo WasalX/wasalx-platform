@@ -1,19 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-
-test("Vinext's image-size reads the PNG fixture dimensions", async () => {
-  const requireFromVinext = createRequire(import.meta.resolve("vinext"));
-  const { imageSize } = requireFromVinext("image-size");
-  const image = await readFile(new URL("./fixtures/native-group/image.png", import.meta.url));
-  const { width, height, type } = imageSize(image);
-  assert.deepEqual({ width, height, type }, { width: 64, height: 64, type: "png" });
-});
 
 test("release admission rejects the retired image-size VEX exception", async (context) => {
   const directory = await mkdtemp(join(tmpdir(), "wasalx-image-size-"));

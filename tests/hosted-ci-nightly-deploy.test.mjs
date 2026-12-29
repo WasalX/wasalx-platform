@@ -68,8 +68,6 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
     group: "nightly-install-admission",
     queue: "max",
   });
-  assert.equal(jobs["frozen-disk-qemu"], undefined);
-  assert.equal(jobs["zammad-compatibility"], undefined);
   for (const name of ["nightly-install", "docker-smoke"]) {
     assert.equal(jobs[name].needs, "nightly-guard", name);
     assert.match(

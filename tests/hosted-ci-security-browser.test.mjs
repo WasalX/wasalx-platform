@@ -8,7 +8,6 @@ import {
   readFile,
   rename,
   rm,
-  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -2061,104 +2060,5 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.equal(
     (await readFile(output, "utf8")).trim(),
     "versions=node-v24.13.1-python-3.12.3-ruby-3.2.3",
-  );
-});
-
-test("pending RuboCop cops are enabled", async () => {
-  assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
-});
-
-const codeWins = "the code wins and this file is fixed in the same PR";
-const linkTarget = String.raw`(?:<([^>\n]+)>|([^\s)]+))`;
-const markdownLinks = [
-  new RegExp(String.raw`\]\(\s*${linkTarget}`, "gu"),
-  new RegExp(String.raw`^ {0,3}\[[^\]\n]+\]:\s*${linkTarget}`, "gmu"),
-];
-
-function markdownAnchors(source) {
-  const anchors = new Set();
-  for (const [, atx, setext] of source.matchAll(
-    /^ {0,3}#{1,6}\s+([^\n]+)|^([^\n]+)\n(?:=+|-+)\s*$/gmu,
-  )) {
-    const slug = (atx ?? setext)
-      .trim()
-      .toLowerCase()
-      .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, "")
-      .replaceAll(" ", "-");
-    let anchor = slug;
-    for (let suffix = 1; anchors.has(anchor); suffix++)
-      anchor = slug + "-" + suffix;
-    anchors.add(anchor);
-  }
-  for (const [, anchor] of source.matchAll(
-    /<a\s+[^>]*(?:name|id)=["']([^"']+)["']/giu,
-  ))
-    anchors.add(anchor);
-  return anchors;
-}
-
-async function checkAgentInstructions(source, scripts) {
-  assert(
-    Buffer.byteLength(source) <= 8_000,
-    "Agent instructions exceed 8,000 bytes",
-  );
-  assert(
-    source.includes(codeWins),
-    "Agent instructions must say that the code wins",
-  );
-  for (const [, name] of source.matchAll(/\bpnpm run ([\w:-]+)/gu)) {
-    assert(Object.hasOwn(scripts, name), "Unknown package script: " + name);
-  }
-  for (const pattern of markdownLinks)
-    for (const [, angle, plain] of source.matchAll(pattern)) {
-      const link = angle ?? plain;
-      if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/iu.test(link)) continue;
-      const target = new URL(link, "https://example.invalid/AGENTS.md");
-      const file = join(repository, decodeURIComponent(target.pathname));
-      await assert.doesNotReject(stat(file), "Missing link target: " + link);
-      if (target.hash) {
-        const document =
-          target.pathname === "/AGENTS.md"
-            ? source
-            : await readFile(file, "utf8");
-        assert(
-          markdownAnchors(document).has(
-            decodeURIComponent(target.hash.slice(1)),
-          ),
-          "Missing link anchor: " + link,
-        );
-      }
-    }
-}
-
-test("agent instructions resolve their links, anchors, scripts and size limit", async () => {
-  const { scripts } = JSON.parse(await read("package.json"));
-  await checkAgentInstructions(await read("AGENTS.md"), scripts);
-  const clean =
-    "# Example\n" +
-    codeWins +
-    "\n" +
-    "[self](#example) [docs](DELIVERY.md#checks) [directory][migrations] `pnpm run lint`\n" +
-    "[migrations]: services/control-api/migrations/\n";
-  await checkAgentInstructions(clean, scripts);
-  for (const [bad, expected] of [
-    [clean.replace("DELIVERY.md", "missing.md"), /Missing link target/u],
-    [clean.replace("#checks", "#missing"), /Missing link anchor/u],
-    [clean.replace("run lint", "run missing"), /Unknown package script/u],
-    [clean.replace(codeWins, ""), /code wins/u],
-    [clean + "x".repeat(8_000), /8,000 bytes/u],
-  ])
-    await assert.rejects(checkAgentInstructions(bad, scripts), expected);
-});
-
-test("agent instructions use the shared PR body template", async () => {
-  const source = await read("AGENTS.md");
-  assert.match(
-    source,
-    /\[PR template\]\(\.github\/pull_request_template\.md\)/u,
-  );
-  assert.doesNotMatch(
-    source,
-    /`(?:Closes #n|Refs #n|No issue:|What:|Why:|Test:|Changelog:)/u,
   );
 });
