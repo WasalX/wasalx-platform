@@ -194,7 +194,8 @@ export function Billing({
     locale === "ar"
       ? overview.paymentInstructionsAr
       : overview.paymentInstructionsEn;
-  const overdue = pages.items.some((invoice) => invoice.state === "OVERDUE");
+  const overdue = overview.overdue.length > 0;
+  const displayedBalances = overdue ? overview.overdue : overview.balances;
   return (
     <div className={styles.page}>
       {notice ? (
@@ -215,7 +216,7 @@ export function Billing({
           <p>{error}</p>
         </div>
       ) : null}
-      {overview.balances.length ? (
+      {displayedBalances.length ? (
         <section
           aria-labelledby="billing-due-title"
           className={styles.due}
@@ -225,7 +226,7 @@ export function Billing({
           <div>
             <h2 id="billing-due-title">
               {t(overdue ? "billing.due.overdue" : "billing.due.title", {
-                amount: overview.balances
+                amount: displayedBalances
                   .map(({ currency, dueMinor }) =>
                     money(dueMinor, currency, locale),
                   )

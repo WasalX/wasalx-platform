@@ -215,7 +215,31 @@ export async function verifyBilling({
 
     let account = await choose(starterV1.id, 0);
     assert.equal(account.subscription.state, "ACTIVE");
+    assert.equal(account.subscription.lifecycleState, "ACTIVE");
     let [invoice] = await invoices();
+
+    const starterPlanId = starterV1.planId;
+    await admin.query(
+      `INSERT INTO billing_dunning_policies(scope,plan_id,grace_period_days,read_only_days)
+       VALUES ('PLAN',$1,9,4)`,
+      [starterPlanId],
+    );
+    assert.deepEqual(
+      (await admin.query("SELECT * FROM app.billing_dunning_policy($1)", [tenant])).rows[0],
+      { trial_notice_days: 3, grace_period_days: 9, read_only_days: 4, dunning_interval_days: 3 },
+      "plan policy overrides the system policy",
+    );
+    await admin.query(
+      `INSERT INTO billing_dunning_policies(scope,tenant_id,grace_period_days)
+       VALUES ('TENANT',$1,2)`,
+      [tenant],
+    );
+    assert.equal(
+      (await admin.query("SELECT grace_period_days FROM app.billing_dunning_policy($1)", [tenant])).rows[0].grace_period_days,
+      2,
+      "tenant policy overrides the plan policy",
+    );
+
     assert.deepEqual(
       [
         invoice.subtotalMinor,
@@ -451,6 +475,11 @@ export async function verifyBilling({
     );
     await advance();
     assert.equal((await overview()).subscription.state, "PAST_DUE");
+    assert.equal((await overview()).subscription.lifecycleState, "PAST_DUE");
+    await admin.query("UPDATE tenant_subscriptions SET grace_deadline=now()-interval '1 day' WHERE tenant_id=$1", [tenant]);
+    await admin.query("SELECT app.refresh_billing_lifecycle($1)", [tenant]);
+    assert.equal((await overview()).subscription.lifecycleState, "READ_ONLY");
+    await assert.rejects(addNumber(tenant), code("55000"), "read-only lifecycle blocks mutations");
     const pay = (
       amountMinor,
       expectedRevision,
@@ -486,6 +515,7 @@ export async function verifyBilling({
       "PAID",
     );
     assert.equal((await overview()).subscription.state, "ACTIVE");
+    assert.equal((await overview()).subscription.lifecycleState, "RECOVERED");
     const settle = (id) =>
       admin.query(
         "SELECT app.settle_billing_payment($1,$2,100,'CARD','','2026-01-02','service','SYNTHETIC',$3)",
