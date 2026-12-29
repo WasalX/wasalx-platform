@@ -16,6 +16,40 @@ export const arabicPlatformSettingsMessages = {
   "platformSettings.saveFailed": "لم يُحفظ التغيير. حاول مرة أخرى.",
   "platformSettings.changed": "غيّر شخص آخر هذا الإعداد. يظهر الآن أحدث إعداد.",
   "platformSettings.more": "عرض المزيد",
+  "platformSettings.registry.title": "إعدادات المنصة",
+  "platformSettings.registry.help":
+    "أدر الإعدادات الافتراضية المقيّدة بنوعها مع سجل تدقيق مُرقّم.",
+  "platformSettings.registry.maintenance_mode.title": "وضع الصيانة",
+  "platformSettings.registry.maintenance_mode.help":
+    "اعرض حالة صيانة مضبوطة لمساحات العمل المتأثرة.",
+  "platformSettings.registry.retention.title": "الاحتفاظ",
+  "platformSettings.registry.retention.help":
+    "اضبط افتراضيات المنصة للمدة التي تحتفظ فيها بسجلات مساحات العمل.",
+  "platformSettings.registry.provider_defaults.title": "افتراضيات المزوّدين",
+  "platformSettings.registry.provider_defaults.help":
+    "اختر المزوّدين الافتراضيين للنقل الوارد والصادر.",
+  "platformSettings.registry.notification_defaults.title":
+    "افتراضيات الإشعارات",
+  "platformSettings.registry.notification_defaults.help":
+    "اضبط القنوات الافتراضية لأعضاء مساحات العمل الجدد.",
+  "platformSettings.registry.guardrails.title": "الضوابط الوقائية",
+  "platformSettings.registry.guardrails.help":
+    "حدّد نشاط الرسائل الصادرة والأتمتة قبل وصوله إلى مسارات الإنتاج.",
+  "platformSettings.registry.field.enabled": "مفعّل",
+  "platformSettings.registry.field.messageEn": "الرسالة بالإنجليزية",
+  "platformSettings.registry.field.messageAr": "الرسالة بالعربية",
+  "platformSettings.registry.field.resolvedCaseDays": "أيام الحالات المحلولة",
+  "platformSettings.registry.field.mediaDays": "أيام الوسائط",
+  "platformSettings.registry.field.groupHistoryDays": "أيام سجل المجموعة",
+  "platformSettings.registry.field.inbound": "المزوّد الوارد",
+  "platformSettings.registry.field.outbound": "المزوّد الصادر",
+  "platformSettings.registry.field.inApp": "إشعارات داخل التطبيق",
+  "platformSettings.registry.field.email": "إشعارات البريد الإلكتروني",
+  "platformSettings.registry.field.maxOutboundPerMinute":
+    "الحد الأقصى للرسائل الصادرة في الدقيقة",
+  "platformSettings.registry.field.maxAutomationDepth":
+    "الحد الأقصى لعمق الأتمتة",
+  "platformSettings.registry.field.requireApproval": "يتطلب موافقة",
   "platformSettings.feature.meta.guided-signup.help":
     "ربط رقم عن طريق تسجيل الدخول إلى Meta.",
   "platformSettings.feature.meta.coexistence.help":

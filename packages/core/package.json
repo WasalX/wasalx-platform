@@ -291,6 +291,11 @@
     "./migration-format": {
       "types": "./src/migration-format.d.mts",
       "default": "./src/migration-format.mjs"
+    },
+    "./platform-settings": {
+      "types": "./dist/platform-settings.d.ts",
+      "default": "./dist/platform-settings.js"
+    }
     }
   },
   "files": [
