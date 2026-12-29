@@ -15,7 +15,12 @@
 }
 
 .bar > :last-child {
+  min-inline-size: 0;
   max-inline-size: 100%;
+}
+
+.filters {
+  min-inline-size: 0;
 }
 
 .manage {
@@ -204,6 +209,12 @@
 }
 
 @media (width <= 760px) {
+  /* The filter choices wrap on phones so RTL never starts with a clipped choice. */
+  .filters {
+    overflow: visible;
+    flex-wrap: wrap;
+  }
+
   .head {
     display: none;
   }

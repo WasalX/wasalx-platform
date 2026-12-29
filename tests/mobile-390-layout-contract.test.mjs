@@ -5,6 +5,12 @@ import test from "node:test";
 const usage = await readFile("app/MetaCostUsage.tsx", "utf8");
 const statements = await readFile("app/MetaCostStatements.tsx", "utf8");
 const styles = await readFile("app/MetaCostUsage.module.css", "utf8");
+const shellStyles = await readFile("app/Shell.module.css", "utf8");
+const automationStyles = await readFile(
+  "app/AutomationLibrary.module.css",
+  "utf8",
+);
+const automation = await readFile("app/AutomationLibrary.tsx", "utf8");
 
 test("cost tables keep the 390px stacked-card contract", () => {
   for (const source of [usage, statements]) {
@@ -24,4 +30,31 @@ test("cost tables keep the 390px stacked-card contract", () => {
     ),
   );
   assert.doesNotMatch(phone, /min-width:(?:[1-9][0-9]*|[1-9]\.[0-9]+)rem/u);
+});
+
+test("shell action rows stay inside a 390px RTL or LTR viewport", () => {
+  assert.match(
+    shellStyles,
+    /\.actions \{[\s\S]*?min-inline-size: 0;[\s\S]*?max-inline-size: 100%;/u,
+  );
+  assert.match(
+    shellStyles,
+    /\.shell\[data-settings="section"\] \.actions \{[\s\S]*?flex: 1 1 auto;[\s\S]*?min-inline-size: 0;[\s\S]*?flex-wrap: wrap;/u,
+  );
+  assert.match(
+    automationStyles,
+    /\.bar > :last-child \{[\s\S]*?min-inline-size: 0;[\s\S]*?max-inline-size: 100%;/u,
+  );
+  assert.match(
+    automation,
+    /<Segmented<Filter>\s+className=\{styles\.filters\}/u,
+  );
+  assert.match(
+    automationStyles,
+    /\.filters \{[\s\S]*?overflow: visible;[\s\S]*?flex-wrap: wrap;/u,
+  );
+  assert.match(
+    shellStyles,
+    /\.tabs,\s+\.shell :global\(\.bot-tabs\) \{[\s\S]*?overflow: visible;[\s\S]*?flex-wrap: wrap;/u,
+  );
 });
