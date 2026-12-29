@@ -10,6 +10,7 @@ import {
 import { FastifyAdapter } from "../services/control-api/node_modules/@nestjs/platform-fastify/index.js";
 import {
   API_OPERATIONS,
+  API_ROUTES,
   WEBHOOK_ALERT_FAILURES,
   WEBHOOK_EVENT_TYPES,
   WEBHOOK_RETRY_SECONDS,
@@ -342,7 +343,7 @@ export async function verifyDeveloperAccess({
 
     // Every published route answers with exactly its published fields.
     const allScopes = [
-      ...new Set(API_OPERATIONS.map((operation) => operation.scope)),
+      ...new Set(API_ROUTES.map((operation) => operation.scope)),
     ];
     const full = (
       await asStaff("POST", "api-keys", {
@@ -371,6 +372,62 @@ export async function verifyDeveloperAccess({
           operation.path,
         );
     }
+    const noteHeaders = {
+      authorization: `Bearer ${full}`,
+      "idempotency-key": "customer-note-1",
+    };
+    assert.equal(
+      (
+        await call(
+          "POST",
+          `/api/v1/groups/${records.group}/notes`,
+          { text: "Not allowed" },
+          {
+            authorization: `Bearer ${key}`,
+            "idempotency-key": "customer-note-denied",
+          },
+        )
+      ).status,
+      403,
+    );
+    const note = await call(
+      "POST",
+      `/api/v1/groups/${records.group}/notes`,
+      { text: "A private integration note" },
+      noteHeaders,
+    );
+    assert.equal(note.status, 201);
+    assert.equal(note.headers["x-api-version"], "1");
+    assert.equal(note.body.group_id, records.group);
+    assert.equal(note.body.duplicate, false);
+    const replay = await call(
+      "POST",
+      `/api/v1/groups/${records.group}/notes`,
+      { text: "A private integration note" },
+      noteHeaders,
+    );
+    assert.equal(replay.status, 201);
+    assert.equal(replay.body.id, note.body.id);
+    assert.equal(replay.body.duplicate, true);
+    assert.equal(
+      (
+        await call(
+          "POST",
+          `/api/v1/groups/${records.group}/notes`,
+          { text: "A different note" },
+          noteHeaders,
+        )
+      ).status,
+      409,
+    );
+    const noteAudit = (
+      await admin.query(
+        "SELECT actor_type,actor_id,action,target_id FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='customer_api.group_note_added'",
+        [one.tenant, records.group],
+      )
+    ).rows;
+    assert.equal(noteAudit.length, 1);
+    assert.equal(noteAudit[0].actor_type, "API_KEY");
     const firstPage = await asKey(full, "/api/v1/audit-events?limit=1");
     const secondPage = await asKey(
       full,

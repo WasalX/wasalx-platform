@@ -1,6 +1,6 @@
 # Customer API and webhooks
 
-A workspace's own systems can read its data with an API key and receive events through webhooks. Owners and admins manage both in Settings, under **API and webhooks**. Auditors can look, but see only the origin of a webhook address.
+A workspace's own systems can read its data and make a small set of safe mutations with an API key, then receive events through webhooks. Owners and admins manage both in Settings, under **API and webhooks**. Auditors can look, but see only the origin of a webhook address.
 
 The list of requests, fields, permissions, events and retry times is [packages/core/src/developer-api.ts](../packages/core/src/developer-api.ts). The service, the reference page in Settings and the OpenAPI file at `/api/v1/openapi.json` all read it.
 
@@ -10,8 +10,16 @@ The list of requests, fields, permissions, events and retry times is [packages/c
 - The key is shown once. The database stores its SHA-256 digest, and the application role cannot read the digest back.
 - A person can only give a key permissions they have. Creating a key needs a recent privileged sign-in; revoking does not, so a leaked key can be stopped at once.
 - A key stops working when it is revoked, when it expires, or while the workspace is not active. It keeps working after the person who made it leaves.
-- The portal serves `/api/v1/*` and passes on only the `Authorization` header, so the control API needs no public address.
+- The portal serves `/api/v1/*` and forwards only the API authorization, version and idempotency headers plus the JSON body, so the control API needs no public address.
 - Each key has its own [request limit](development.md#request-limits). Past it, requests get `429` with `Retry-After`.
+- `/api/v1` is OpenAPI `3.1.0` and returns `X-API-Version: 1` on successful API responses. `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) are reserved response headers and appear only when a route has a retirement policy.
+- Write requests require a scope matching the staff permission and an `Idempotency-Key` header. Reusing a key with the same request replays the original result. Reusing it with different content returns `409`.
+
+## Write requests
+
+The first customer-API mutation is deliberately narrow. `POST /api/v1/groups/{group_id}/notes` adds a private staff note to a tenant-owned WhatsApp group. The note is stored in the RLS-protected `group_notes` table and never reaches WhatsApp. The request body is `{ "text": "..." }`, and the key needs `group:write`.
+
+Every new note is written to the append-only audit log with the API-key actor and request ID. A missing group, invalid body, cross-tenant identifier, or reused idempotency key with different content is rejected.
 
 ## Webhooks
 

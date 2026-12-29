@@ -38,7 +38,7 @@ export const arabicDeveloperMessages = {
   "developer.keys.key": "مفتاح API",
   "developer.keys.once": "انسخ هذا المفتاح الآن، فلن يظهر مرة أخرى.",
   "developer.keys.namePlaceholder": "أين سيُستخدم",
-  "developer.keys.scopes": "ما يمكنه قراءته",
+  "developer.keys.scopes": "ما يمكنه قراءته أو تغييره",
   "developer.keys.scopeRequired": "اختر عنصرًا واحدًا على الأقل.",
   "developer.keys.expiry": "مدة الصلاحية",
   "developer.keys.neverExpires": "بلا تاريخ انتهاء",
@@ -113,6 +113,8 @@ export const arabicDeveloperMessages = {
   "developer.api.start": "البدء",
   "developer.api.startBody":
     "أرسل مفتاح API مع كل طلب. المفتاح هو ما يحدد مساحة العمل التي تقرأ منها. احفظه على خادمك، ولا تضعه أبدًا في صفحة ويب أو تطبيق.",
+  "developer.api.version":
+    "إصدار API هو {version}. تتضمن الردود X-API-Version. تظهر ترويساتا Deprecation وSunset عندما تكون للطلب سياسة إيقاف.",
   "developer.api.paging":
     "يحمل كل رد صفحة واحدة في data. أرسل next_cursor في cursor لتحصل على الصفحة التالية. حدد حجم الصفحة في limit: القيمة المعتادة {limit} والحد الأقصى {maximum}.",
   "developer.api.openapi": "تنزيل ملف OpenAPI",
@@ -122,6 +124,10 @@ export const arabicDeveloperMessages = {
   "developer.api.operation.cases": "عرض الحالات من الأحدث",
   "developer.api.operation.deliveries": "عرض الرسائل وحالتها من الأحدث",
   "developer.api.operation.auditEvents": "عرض سجل التدقيق من الأحدث",
+  "developer.api.writes": "طلبات التعديل",
+  "developer.api.operation.groupNotes": "إضافة ملاحظة خاصة إلى مجموعة",
+  "developer.api.idempotency":
+    "أرسل Idempotency-Key فريدًا وأعد استخدامه عند إعادة المحاولة. تؤدي إعادة استخدامه مع محتوى مختلف إلى تعارض.",
   "developer.api.permission": "يحتاج المفتاح إلى",
   "developer.api.fields": "حقول الرد",
   "developer.api.field": "الحقل",

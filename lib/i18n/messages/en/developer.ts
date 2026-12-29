@@ -39,7 +39,7 @@ export const englishDeveloperMessages = {
   "developer.keys.key": "API key",
   "developer.keys.once": "Copy this key now. It won’t be shown again.",
   "developer.keys.namePlaceholder": "Where it will be used",
-  "developer.keys.scopes": "What it can read",
+  "developer.keys.scopes": "What it can read or change",
   "developer.keys.scopeRequired": "Choose at least one.",
   "developer.keys.expiry": "Works for",
   "developer.keys.neverExpires": "No end date",
@@ -117,6 +117,8 @@ export const englishDeveloperMessages = {
   "developer.api.start": "Getting started",
   "developer.api.startBody":
     "Send your API key with every request. The key decides which workspace you read. Keep it on your server, never in a web page or an app.",
+  "developer.api.version":
+    "API version {version}. Responses include X-API-Version. Deprecation and Sunset headers appear when a route has a retirement policy.",
   "developer.api.paging":
     "Each answer holds one page in data. Pass next_cursor back as cursor to get the next page. Set limit for the page size: {limit} unless you choose, {maximum} at most.",
   "developer.api.openapi": "Download OpenAPI file",
@@ -127,6 +129,10 @@ export const englishDeveloperMessages = {
   "developer.api.operation.deliveries":
     "List messages and their status, newest first",
   "developer.api.operation.auditEvents": "List the audit log, newest first",
+  "developer.api.writes": "Write requests",
+  "developer.api.operation.groupNotes": "Add a private group note",
+  "developer.api.idempotency":
+    "Send a unique Idempotency-Key and reuse it for retries. Reusing it with different content returns a conflict.",
   "developer.api.permission": "The key needs",
   "developer.api.fields": "Fields in the answer",
   "developer.api.field": "Field",

@@ -5,6 +5,8 @@ import {
   API_DEFAULT_PAGE_SIZE,
   API_MAX_PAGE_SIZE,
   API_OPERATIONS,
+  API_VERSION,
+  API_WRITE_OPERATIONS,
   WEBHOOK_EVENT_TYPES,
 } from "../../../packages/core/src/developer-api.ts";
 import { Card, SectionHead, Tag } from "../../design-system/kit";
@@ -13,8 +15,6 @@ import { CopyButton } from "./developer-ui";
 import setup from "../ConversationSetup.module.css";
 import styles from "./Developer.module.css";
 
-/** The API only reads. */
-const METHOD = "GET";
 const ERRORS = ["400", "401", "403", "429", "5xx"] as const;
 const VERIFY = `import { createHmac, timingSafeEqual } from "node:crypto";
 
@@ -71,7 +71,10 @@ export function ApiReference() {
           id="api-start"
           title={t("developer.api.start")}
         />
-        <p className={styles.text}>{t("developer.api.startBody")}</p>
+        <p className={styles.text}>
+          {t("developer.api.startBody")}{" "}
+          {t("developer.api.version", { version: API_VERSION })}
+        </p>
         <Code
           value={`curl "${origin}${API_OPERATIONS[0].path}" \\\n  -H "Authorization: Bearer YOUR_API_KEY"`}
         />
@@ -88,9 +91,7 @@ export function ApiReference() {
           <details className={styles.operation} key={operation.id}>
             <summary>
               <span>{t(`developer.api.operation.${operation.id}`)}</span>
-              <code dir="ltr">
-                {METHOD} {operation.path}
-              </code>
+              <code dir="ltr">GET {operation.path}</code>
             </summary>
             <p className={styles.permission}>
               {t("developer.api.permission")}{" "}
@@ -129,6 +130,24 @@ export function ApiReference() {
                 </tbody>
               </table>
             </div>
+          </details>
+        ))}
+      </Card>
+      <Card aria-labelledby="api-writes">
+        <SectionHead id="api-writes" title={t("developer.api.writes")} />
+        {API_WRITE_OPERATIONS.map((operation) => (
+          <details className={styles.operation} key={operation.id}>
+            <summary>
+              <span>{t(`developer.api.operation.${operation.id}`)}</span>
+              <code dir="ltr">
+                {operation.method.toUpperCase()} {operation.path}
+              </code>
+            </summary>
+            <p className={styles.permission}>
+              {t("developer.api.permission")}{" "}
+              <Tag icon="key">{operation.scope}</Tag>
+            </p>
+            <p className={styles.text}>{t("developer.api.idempotency")}</p>
           </details>
         ))}
       </Card>
