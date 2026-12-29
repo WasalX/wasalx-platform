@@ -18,6 +18,7 @@ export const BILLING_INVOICE_STATES = [
  * adding its key here and an adapter that calls app.settle_billing_payment for each confirmed payment.
  */
 export const BILLING_PAYMENT_PROVIDERS = ["MANUAL"] as const;
+export type { PaymentGateway, BillingProvider } from "./billing-gateway.js";
 
 /** ZATCA's test service and its real one. */
 export const ZATCA_ENVIRONMENTS = ["SIMULATION", "PRODUCTION"] as const;
@@ -454,7 +455,10 @@ export function parseBillingProfile(value: unknown) {
   return profile;
 }
 
-export function parseBillingSettings(value: unknown) {
+export function parseBillingSettings(
+  value: unknown,
+  providers: readonly string[] = BILLING_PAYMENT_PROVIDERS,
+) {
   const input = fields(value, [
     "sellerName",
     "sellerTaxNumber",
@@ -505,7 +509,7 @@ export function parseBillingSettings(value: unknown) {
       BILLING_RECORD_YEARS.maximum,
     ),
     invoicePrefix,
-    paymentProvider: choice(input.paymentProvider, BILLING_PAYMENT_PROVIDERS),
+    paymentProvider: choice(input.paymentProvider, providers),
     expectedVersion: revision(input.expectedVersion, 1),
   };
   // Only a business registered for VAT may charge it, and its invoices must name it in full.

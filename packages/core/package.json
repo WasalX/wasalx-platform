@@ -16,6 +16,10 @@
       "types": "./dist/billing.d.ts",
       "default": "./dist/billing.js"
     },
+    "./billing-gateway": {
+      "types": "./dist/billing-gateway.d.ts",
+      "default": "./dist/billing-gateway.js"
+    },
     "./access-request": {
       "types": "./dist/access-request.d.ts",
       "default": "./dist/access-request.js"

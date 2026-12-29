@@ -58,10 +58,13 @@ A customer with no known country, or with a Saudi VAT number, pays the normal ra
 
 ## Connecting a payment service
 
-`billing_settings.payment_provider` names the service; `MANUAL` means an operator records each payment. To add one:
+`billing_settings.payment_provider` names the service; `MANUAL` means an operator records each payment. The provider-neutral contract lives in `packages/core/src/billing-gateway.ts`. It keeps provider keys, checkout creation, signed webhook verification, settlement and refund behavior behind one adapter boundary. `ManualPaymentGateway` is the safe default. External adapters are registered by the control API and keep their credentials in the secret store.
 
-1. Add its key to `BILLING_PAYMENT_PROVIDERS` in `packages/core/src/billing.ts` and name it in the console messages (`operatorBilling.settings.provider.<KEY>`). The console then offers it.
-2. Write an adapter that starts the payment and verifies the service's signed notification. Keep its credentials in the secret store.
-3. For each confirmed payment call `app.settle_billing_payment` with the service's own payment ID. A repeated notification for the same ID is not counted twice.
+1. Register the provider adapter and expose its validated key in the billing settings UI. Do not put provider credentials or tenant-specific IDs in code.
+2. Create a `billing_checkout_sessions` row with an idempotency key. The checkout state machine only permits forward terminal transitions. Payment methods use the same fail-closed revision fence in `billing_payment_methods`.
+3. Verify the provider's signature before inserting the event into `billing_payment_webhooks` through `app.record_billing_payment_webhook`. `(provider,event_id)` is the dedupe key, and the table has forced RLS.
+4. For a settled event call `app.settle_billing_gateway_payment` with the provider's payment ID. A refund adapter records its result through `app.refund_billing_payment`, which rejects refunds above the original payment amount. Replays are safe because payment and webhook identifiers are unique.
+
+The contract test double in `packages/core/src/billing-gateway.ts` is deterministic and uses only synthetic `payments.invalid` URLs. It is used by unit and PostgreSQL integration tests, so provider adapters can be checked without live credentials.
 
 Plans, invoices and pages stay as they are.

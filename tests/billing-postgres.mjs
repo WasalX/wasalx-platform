@@ -645,6 +645,123 @@ export async function verifyBilling({
         [tenant, id, "pay_1"],
       );
     const open = (await invoices()).find((item) => item.state === "OPEN");
+    const checkoutInput = {
+      invoiceId: open.id,
+      provider: "SYNTHETIC",
+      providerSessionId: "synthetic-session-1",
+      idempotencyKey: "synthetic-checkout-1",
+      state: "PENDING",
+      checkoutUrl: "https://payments.invalid/checkout/synthetic-checkout-1",
+    };
+    const checkout = await asTenant(
+      tenant,
+      "SELECT app.create_billing_checkout_session($1::jsonb) AS result",
+      [JSON.stringify(checkoutInput)],
+    );
+    assert.equal(checkout.state, "PENDING");
+    assert.equal(
+      (
+        await asTenant(
+          tenant,
+          "SELECT app.create_billing_checkout_session($1::jsonb) AS result",
+          [JSON.stringify(checkoutInput)],
+        )
+      ).duplicate,
+      true,
+      "checkout creation is idempotent",
+    );
+    await assert.rejects(
+      asTenant(
+        tenant,
+        "SELECT app.create_billing_checkout_session($1::jsonb) AS result",
+        [JSON.stringify({ ...checkoutInput, provider: "OTHER" })],
+      ),
+      code("23505"),
+      "a checkout idempotency key cannot change its provider",
+    );
+    assert.equal(
+      (
+        await asTenant(
+          tenant,
+          "SELECT app.transition_billing_checkout_session($1,$2,$3) AS result",
+          [checkout.id, "COMPLETED", checkout.revision],
+        )
+      ).state,
+      "COMPLETED",
+    );
+    const paymentMethod = await asTenant(
+      tenant,
+      "SELECT app.save_billing_payment_method($1::jsonb) AS result",
+      [
+        JSON.stringify({
+          provider: "SYNTHETIC",
+          providerMethodId: "method-1",
+          method: "CARD",
+          label: "Synthetic card",
+        }),
+      ],
+    );
+    assert.equal(paymentMethod.state, "PENDING");
+    assert.equal(
+      (
+        await asTenant(
+          tenant,
+          "SELECT app.transition_billing_payment_method($1,$2,$3) AS result",
+          [paymentMethod.id, "READY", paymentMethod.revision],
+        )
+      ).state,
+      "READY",
+    );
+    const webhook = (
+      await platform.query(
+        "SELECT app.record_billing_payment_webhook($1,$2,$3,$4,$5,$6::jsonb) AS result",
+        [
+          tenant,
+          "SYNTHETIC",
+          "event-1",
+          "sha256=synthetic-signature",
+          "a".repeat(64),
+          JSON.stringify({ kind: "PAYMENT_SETTLED", invoiceId: open.id }),
+        ],
+      )
+    ).rows[0].result;
+    assert.equal(webhook.state, "RECEIVED");
+    assert.equal(
+      (
+        await platform.query(
+          "SELECT app.record_billing_payment_webhook($1,$2,$3,$4,$5,$6::jsonb) AS result",
+          [
+            tenant,
+            "SYNTHETIC",
+            "event-1",
+            "sha256=synthetic-signature",
+            "a".repeat(64),
+            JSON.stringify({ kind: "PAYMENT_SETTLED", invoiceId: open.id }),
+          ],
+        )
+      ).rows[0].result.duplicate,
+      true,
+      "webhook event IDs are deduplicated",
+    );
+    await assert.rejects(
+      platform.query(
+        "SELECT app.record_billing_payment_webhook($1,$2,$3,$4,$5,$6::jsonb) AS result",
+        [
+          tenant,
+          "SYNTHETIC",
+          "event-1",
+          "sha256=synthetic-signature",
+          "b".repeat(64),
+          JSON.stringify({ kind: "PAYMENT_SETTLED" }),
+        ],
+      ),
+      code("23505"),
+      "a webhook event ID cannot change its payload",
+    );
+    await platform.query(
+      "SELECT app.settle_billing_gateway_payment($1,$2,1,'CARD','SYNTHETIC','gateway-payment-1','',CURRENT_DATE,'gateway-test')",
+      [tenant, open.id],
+    );
     await admin.query(
       "UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1",
       [open.id],
@@ -936,6 +1053,13 @@ export async function verifyBilling({
       app.query("SELECT app.billing_tenant_json($1)", [foreign]),
       code("42501"),
     );
+    for (const table of [
+      "billing_checkout_sessions",
+      "billing_payment_methods",
+      "billing_payment_webhooks",
+      "billing_payment_refunds",
+    ])
+      await assert.rejects(app.query(`SELECT 1 FROM ${table}`), code("42501"));
     await assert.rejects(
       platform.query(
         "SELECT app.settle_billing_payment($1,$2,1,'CASH','','2026-01-02','x','MANUAL',NULL)",
@@ -943,6 +1067,18 @@ export async function verifyBilling({
       ),
       code("42501"),
     );
+    const paymentId = (
+      await admin.query(
+        "SELECT id FROM billing_payments WHERE provider='SYNTHETIC' AND provider_payment_id='gateway-payment-1'",
+      )
+    ).rows[0].id;
+    const refundId = (
+      await platform.query(
+        "SELECT app.refund_billing_payment($1,$2,1,'SYNTHETIC','refund-1','Synthetic test') AS id",
+        [tenant, paymentId],
+      )
+    ).rows[0].id;
+    assert.ok(refundId);
     await assert.rejects(
       app.query("SELECT app.tenant_billing_invoices(NULL,50)"),
       code("42501"),
