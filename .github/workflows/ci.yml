@@ -778,7 +778,6 @@ jobs:
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          force-build: "true"
       - name: Test PostgreSQL integration
         env:
           SHARD: ${{ matrix.shard }}
