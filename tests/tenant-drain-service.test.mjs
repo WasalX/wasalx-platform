@@ -29,8 +29,8 @@ class FakeQueue {
     for (const [jobId, job] of this.jobs) {
       job.state = state;
       if (
-        (state === "completed" && job.opts.removeOnComplete) ||
-        (state === "failed" && job.opts.removeOnFail)
+        (state === "completed" && job.opts.removeOnComplete === true) ||
+        (state === "failed" && job.opts.removeOnFail === true)
       ) {
         this.jobs.delete(jobId);
       }
@@ -74,15 +74,23 @@ test("ordinary wake can be enqueued again after successful completion and termin
   const queue = new FakeQueue();
   await wake(queue);
   const firstJobId = [...queue.jobs.keys()][0];
+  const firstToken = queue.jobs.get(firstJobId).data.token;
   queue.settle("completed");
+  assert.equal(queue.jobs.size, 0);
   await wake(queue);
   assert.equal(queue.jobs.size, 1);
   assert.equal([...queue.jobs.keys()][0], firstJobId);
+  const secondToken = queue.jobs.get(firstJobId).data.token;
+  assert.notEqual(secondToken, firstToken);
+  assert.equal(queue.jobs.get(firstJobId).state, "waiting");
 
   queue.settle("failed");
+  assert.equal(queue.jobs.size, 0);
   await wake(queue);
   assert.equal(queue.jobs.size, 1);
   assert.equal([...queue.jobs.keys()][0], firstJobId);
+  assert.notEqual(queue.jobs.get(firstJobId).data.token, secondToken);
+  assert.equal(queue.jobs.get(firstJobId).state, "waiting");
 });
 
 test("direct ticket reads retain distinct random job IDs and payloads", async () => {
@@ -107,13 +115,30 @@ test("direct ticket reads retain distinct random job IDs and payloads", async ()
   }
 });
 
-test("enqueue failure is bounded and leaves durable work for PostgreSQL recovery", async () => {
-  const durableWork = [{ tenantId, workType: "delivery" }];
-  const queue = { add: async () => new Promise(() => {}) };
+test("ordinary and direct-ticket enqueue failures are bounded", async () => {
+  const queue = {
+    addCalls: 0,
+    add: async () => {
+      queue.addCalls++;
+      return new Promise(() => {});
+    },
+  };
   await assert.rejects(
     () => wake(queue, tenantId, "delivery", 10),
     /Tenant drain enqueue timed out after 10ms/,
   );
-  assert.deepEqual(durableWork, [{ tenantId, workType: "delivery" }]);
+  const read = {
+    instanceId: "11000000-0000-4000-8000-000000000001",
+    actorId: "12000000-0000-4000-8000-000000000001",
+    ticketId: "42",
+    connectionId: "13000000-0000-4000-8000-000000000001",
+    customerId: "7",
+    openedAt: Date.now(),
+  };
+  await assert.rejects(
+    () => enqueueDirectTicketRead(queue, secret, tenantId, read, 10),
+    /Tenant drain enqueue timed out after 10ms/,
+  );
+  assert.equal(queue.addCalls, 2);
   assert.equal(TENANT_DRAIN_ENQUEUE_TIMEOUT_MS, 5_000);
 });
