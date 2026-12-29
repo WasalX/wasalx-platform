@@ -18,10 +18,15 @@ export type OwnAccount = {
     last_active_at: string;
     current: boolean;
   }>;
+  sign_in_history?: {
+    events: Array<{ id: string; action: string; created_at: string }>;
+    next_cursor: string | null;
+  };
 };
 
 export type OwnAccountChange =
   | { action: "read" }
+  | { action: "history"; cursor?: string }
   | { action: "rename"; name: unknown }
   /** One device, or `others` for every other one. */
   | { action: "signOut"; session: string }
@@ -33,6 +38,11 @@ export function ownAccountRequest(change: OwnAccountChange) {
   switch (change.action) {
     case "read":
       return { path, method: "GET" };
+    case "history":
+      return {
+        path: `${path}/sign-in-history${change.cursor ? `?cursor=${encodeURIComponent(change.cursor)}` : ""}`,
+        method: "GET",
+      };
     case "rename":
       return {
         path: `${path}/name`,

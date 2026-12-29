@@ -17,6 +17,7 @@ import {
   Req,
   SetMetadata,
   UnauthorizedException,
+  Optional,
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -25,6 +26,7 @@ import { AuthService } from "./auth.service.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
+import { IdentityAccountsService } from "./identity-accounts.service.js";
 import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
@@ -77,6 +79,7 @@ type MemberRow = {
   version: string | number;
   created_at: string;
   updated_at: string;
+  oidc_subject?: string;
 };
 
 /** A support team an invited person joins, by its help desk ID. */
@@ -115,6 +118,7 @@ export class TenantAdministrationController {
     private readonly auth: AuthService,
     private readonly nativeMembership: NativeMembershipService,
     private readonly helpDeskTimeZone: HelpDeskTimeZoneService,
+    @Optional() private readonly accounts?: IdentityAccountsService,
   ) {}
 
   @Get("settings/workspace")
@@ -658,10 +662,12 @@ export class TenantAdministrationController {
           previousValue: { user_id: previous.user_id, role: previous.role, state: previous.state, version: Number(previous.version), whatsapp_numbers_registered: (previous.whatsapp_numbers ?? []).length },
           newValue: { user_id: updated.user_id, role: updated.role, state: updated.state, version: Number(updated.version), whatsapp_numbers_registered: updated.whatsapp_numbers.length, whatsapp_numbers_changed: JSON.stringify(previous.whatsapp_numbers ?? []) !== JSON.stringify(updated.whatsapp_numbers) },
         });
-        return { ...updated, version: Number(updated.version), is_current_user: updated.user_id === livePrincipal.userId };
+        return { ...updated, version: Number(updated.version), is_current_user: updated.user_id === livePrincipal.userId, oidc_subject: previous.oidc_subject };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
-      return result;
+      if (state === "SUSPENDED" && result.oidc_subject) await this.offboardIfFinalMembership(request, result.oidc_subject, result.user_id);
+      const { oidc_subject: _subject, ...publicResult } = result;
+      return publicResult;
     } catch (error) {
       if (lastOwnerError(error)) throw new ConflictException("Every workspace must retain at least one active owner");
       throw error;
@@ -697,14 +703,29 @@ export class TenantAdministrationController {
           previousValue: { user_id: previous.user_id, email: previous.email, role: previous.role, state: previous.state },
           newValue: { state: "REMOVED" },
         });
-        return { id, removed: true };
+        return { id, removed: true, user_id: previous.user_id, oidc_subject: previous.oidc_subject };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
-      return result;
+      if (result.oidc_subject) await this.offboardIfFinalMembership(request, result.oidc_subject, result.user_id);
+      return { id, removed: true };
     } catch (error) {
       if (lastOwnerError(error)) throw new ConflictException("Every workspace must retain at least one active owner");
       throw error;
     }
+  }
+
+  private async offboardIfFinalMembership(request: AuthenticatedRequest, subject: string, userId: string) {
+    if (!this.accounts?.enabled || (await this.database.hasActiveMembership(subject))) return;
+    await this.accounts.offboard(subject);
+    await this.database.withTenant(request.principal.tenantId, (client) =>
+      appendAudit(client, request.principal, {
+        action: "account.offboarded",
+        targetType: "user",
+        targetId: userId,
+        requestId: String(request.id),
+        newValue: { reason: "final_workspace_membership_lost" },
+      }),
+    );
   }
 
   @Post("invitations/accept")
@@ -899,7 +920,7 @@ async function activeActorPrincipal(
 
 async function memberForUpdate(client: PoolClient, tenantId: string, id: string) {
   return (await client.query<MemberRow>(
-    `SELECT m.id,m.user_id,u.email,u.display_name,m.role,m.state,m.version,m.whatsapp_numbers,m.created_at,m.updated_at
+    `SELECT m.id,m.user_id,u.email,u.display_name,u.oidc_subject,m.role,m.state,m.version,m.whatsapp_numbers,m.created_at,m.updated_at
        FROM tenant_memberships m JOIN users u ON u.id=m.user_id
       WHERE m.tenant_id=$1 AND m.id=$2 FOR UPDATE OF m`,
     [tenantId, id],
