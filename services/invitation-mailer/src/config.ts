@@ -237,6 +237,7 @@ function serviceUrl(value: string, name: string, production: boolean) {
     !["http:", "https:"].includes(url.protocol) ||
     url.username ||
     url.password ||
+    url.search ||
     url.hash ||
     (production && url.protocol !== "https:")
   ) {
@@ -255,6 +256,7 @@ function emailProviderUrl(value: string, name: string, production: boolean) {
     ["http:", "https:"].includes(url.protocol) &&
     !url.username &&
     !url.password &&
+    !url.search &&
     !url.hash &&
     (!production || url.protocol === "https:");
   const smtp =

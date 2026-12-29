@@ -20,7 +20,10 @@ export type NodeObservabilityOptions = {
  */
 export function startNodeObservability(options: NodeObservabilityOptions) {
   if (sdk || process.env.OTEL_SDK_DISABLED === "true") return sdk;
-  const endpoint = normalizedEndpoint(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
+  const endpoint = normalizedEndpoint(
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+  );
   if (!endpoint) {
     if (process.env.NODE_ENV === "production") {
       throw new Error("OTEL_EXPORTER_OTLP_ENDPOINT is required in production");
@@ -53,17 +56,25 @@ export function startNodeObservability(options: NodeObservabilityOptions) {
     15_000,
   );
   const timeoutMillis = boundedInteger(process.env.OTEL_EXPORTER_OTLP_TIMEOUT, 1_000, 30_000, 10_000);
+  const traceEndpoint = normalizedEndpoint(
+    process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT ?? `${endpoint}/v1/traces`,
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+  );
+  const metricsEndpoint = normalizedEndpoint(
+    process.env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ?? `${endpoint}/v1/metrics`,
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+  );
   sdk = new NodeSDK({
     serviceName,
     resource,
     autoDetectResources: false,
     traceExporter: new OTLPTraceExporter({
-      url: process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT ?? `${endpoint}/v1/traces`,
+      url: traceEndpoint,
       timeoutMillis,
     }),
     metricReaders: [new PeriodicExportingMetricReader({
       exporter: new OTLPMetricExporter({
-        url: process.env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ?? `${endpoint}/v1/metrics`,
+        url: metricsEndpoint,
         timeoutMillis,
         concurrencyLimit: 1,
       }),
@@ -106,16 +117,22 @@ function registerShutdown() {
   }));
 }
 
-function normalizedEndpoint(value: string | undefined) {
+function normalizedEndpoint(value: string | undefined, name: string) {
   if (!value) return undefined;
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new Error("OTEL_EXPORTER_OTLP_ENDPOINT must be an absolute HTTP(S) URL");
+    throw new Error(`${name} must be an absolute HTTP(S) URL`);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("OTEL_EXPORTER_OTLP_ENDPOINT must use HTTP or HTTPS");
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(`${name} must be an HTTP(S) URL without userinfo, query, or hash`);
   }
   url.pathname = url.pathname.replace(/\/$/u, "");
   return url.toString().replace(/\/$/u, "");
