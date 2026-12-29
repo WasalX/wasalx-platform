@@ -1,6 +1,14 @@
 import { MEDIA_LIMITS, normalizeMediaMime } from "./media.js";
 
 export type OutboundMediaProvider = "WAHA" | "META";
+export type ProviderCapabilityMetadata = Readonly<{
+  provider: OutboundMediaProvider;
+  media: GroupWorkspaceMediaCapabilities;
+  groups: "native" | "unsupported";
+  readSignals: "supported" | "unsupported";
+  typingSignals: "supported" | "unsupported";
+  combinedReadAndTyping: "supported" | "unsupported";
+}>;
 export type OutboundMediaKind = "image" | "audio" | "video" | "document";
 
 export type OutboundMediaRule = {
@@ -92,6 +100,27 @@ export function groupWorkspaceMediaCapabilities(
     maximum_total_bytes: GROUP_WORKSPACE_MAX_TOTAL_BYTES,
   };
 }
+
+/** Explicit provider contract metadata consumed by acceptance and operator tooling. */
+export function providerCapabilityMetadata(
+  provider: OutboundMediaProvider,
+): ProviderCapabilityMetadata {
+  return Object.freeze({
+    provider,
+    media: groupWorkspaceMediaCapabilities(provider),
+    groups: provider === "META" ? "native" : "unsupported",
+    readSignals: "supported",
+    typingSignals: "supported",
+    combinedReadAndTyping: provider === "META" ? "supported" : "unsupported",
+  });
+}
+
+export const PROVIDER_CAPABILITY_MATRIX: Readonly<
+  Record<OutboundMediaProvider, ProviderCapabilityMetadata>
+> = Object.freeze({
+  META: providerCapabilityMetadata("META"),
+  WAHA: providerCapabilityMetadata("WAHA"),
+});
 
 function mediaKind(mimeType: string): OutboundMediaKind {
   if (mimeType.startsWith("image/")) return "image";
