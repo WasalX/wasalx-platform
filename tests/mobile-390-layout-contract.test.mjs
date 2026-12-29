@@ -5,6 +5,10 @@ import test from "node:test";
 const usage = await readFile("app/MetaCostUsage.tsx", "utf8");
 const statements = await readFile("app/MetaCostStatements.tsx", "utf8");
 const styles = await readFile("app/MetaCostUsage.module.css", "utf8");
+const deliveriesStyles = await readFile("app/Deliveries.module.css", "utf8");
+const casesStyles = await readFile("app/CaseLifecycle.module.css", "utf8");
+const reportsStyles = await readFile("app/Reports.module.css", "utf8");
+const inboxStyles = await readFile("app/Inbox.module.css", "utf8");
 const shellStyles = await readFile("app/Shell.module.css", "utf8");
 const automationStyles = await readFile(
   "app/AutomationLibrary.module.css",
@@ -58,4 +62,22 @@ test("shell action rows stay inside a 390px RTL or LTR viewport", () => {
     /\.tabs \{[\s\S]*?overflow: visible;[\s\S]*?flex-wrap: wrap;/u,
   );
   assert.doesNotMatch(shellStyles, /:global\(\.bot-tabs\)/u);
+});
+
+test("operational mobile controls wrap without a horizontal filter scroller", () => {
+  assert.match(
+    deliveriesStyles,
+    /\.controls > :global\(\[role="group"\]\) \{[\s\S]*?inline-size: 100%;[\s\S]*?flex-wrap: wrap;[\s\S]*?overflow: visible;/u,
+  );
+  assert.match(
+    deliveriesStyles,
+    /\.controls > :global\(\[role="group"\]\) > button \{[\s\S]*?min-inline-size: 0;[\s\S]*?white-space: normal;/u,
+  );
+  assert.match(
+    casesStyles,
+    /\.filters \{[\s\S]*?inline-size: 100%;[\s\S]*?flex-wrap: wrap;[\s\S]*?overflow: visible;/u,
+  );
+  assert.match(casesStyles, /\.filters button \{[\s\S]*?flex: 1 1 7rem;/u);
+  assert.match(reportsStyles, /@media \(width <= 760px\)[\s\S]*?\.filters \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\);/u);
+  assert.match(inboxStyles, /\.chips > \* \{ min-inline-size: 0; max-inline-size: 100%; \}/u);
 });

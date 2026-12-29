@@ -367,6 +367,10 @@
     padding: var(--wx-space-3);
   }
 
+  .filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .xAxis [data-extra] {
     display: none;
   }
