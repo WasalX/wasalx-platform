@@ -1122,6 +1122,7 @@ export const englishTenantMessages = {
     "Delivery is in progress. Wait for it to finish before changing this invitation.",
   "tenant.team.invitations.expires": "Expires",
   "tenant.team.invitations.restrictedBody": "Owners and administrators see and manage invitations.",
+  "tenant.team.invitations.partialTeams": "Some selected teams were unavailable. Restore them in the help desk to retry access. Missing team IDs: {teams}",
   "tenant.team.notice.resent": "A new invitation to {email} is on its way.",
   "tenant.team.notice.revoked": "The invitation for {email} was cancelled.",
   "tenant.team.notice.scheduled":

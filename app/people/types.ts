@@ -31,6 +31,12 @@ export type TeamInvitation = {
   updated_at: string;
   /** The support teams the person joins. An older server does not send them. */
   teams?: InvitedTeam[];
+  teams_result?: {
+    state: "APPLIED" | "PARTIAL";
+    requested_team_ids: string[];
+    applied_team_ids: string[];
+    missing_team_ids: string[];
+  } | null;
   delivery_state: string | null;
   delivery_attempts?: number;
   delivery_error_code?: string | null;

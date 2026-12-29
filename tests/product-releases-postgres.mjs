@@ -12,6 +12,11 @@ export async function verifyProductReleases(
   const app = new pg.Client({ connectionString: appUrl });
   const operator = new pg.Client({ connectionString: platformOperationsUrl });
   await Promise.all([admin.connect(), app.connect(), operator.connect()]);
+  const rls = await admin.query(
+    `SELECT relrowsecurity,relforcerowsecurity FROM pg_class
+      WHERE oid='public.platform_releases'::regclass`,
+  );
+  assert.deepEqual(rls.rows[0], { relrowsecurity: true, relforcerowsecurity: true });
   const ids = [randomUUID(), randomUUID(), randomUUID()];
   const notes = [{ kind: "NEW", en: "Synthetic note", ar: "ملاحظة تجريبية" }];
   const one = async (sql, values) =>

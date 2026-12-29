@@ -17,6 +17,7 @@ export const englishPeopleMessages = {
   "people.invitation.title": "Invitation",
   "people.invitation.email": "Invitation email",
   "people.invitation.problem": "Invitation email needs a check",
+  "people.invitation.partialTeams": "Some team access needs a check",
   "people.member.teams": "Open teams",
   "people.member.noTeams": "Not in a team",
   "people.member.addTeam": "Add a team",

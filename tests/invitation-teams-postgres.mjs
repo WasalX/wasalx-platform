@@ -62,12 +62,19 @@ export async function verifyInvitationTeams(adminUrl) {
       });
     calls.push(sent);
     if (help === "older") return new Response("{}", { status: 400 });
-    const receipt = receipts.get(sent.invitation_id) ?? {
-      state: "APPLIED",
-      team_ids: sent.teams
-        .map((team) => team.team_id)
-        .filter((id) => id !== "9"),
-    };
+    const receipt = receipts.get(sent.invitation_id) ?? (() => {
+      const requested_team_ids = sent.teams.map((team) => team.team_id).sort();
+      const partial = help === "partial";
+      const applied_team_ids = partial ? requested_team_ids.filter((id) => id !== "9") : requested_team_ids;
+      const missing_team_ids = partial ? requested_team_ids.filter((id) => id === "9") : [];
+      return {
+        state: missing_team_ids.length ? "PARTIAL" : "APPLIED",
+        requested_team_ids,
+        applied_team_ids,
+        missing_team_ids,
+        team_ids: applied_team_ids,
+      };
+    })();
     receipts.set(sent.invitation_id, receipt);
     if (help === "lost") throw new Error("connection lost after send");
     return Response.json(receipt);
@@ -160,7 +167,7 @@ export async function verifyInvitationTeams(adminUrl) {
   const stored = async (id) =>
     (
       await client.query(
-        "SELECT teams,teams_attempted_at IS NOT NULL AS tried,teams_applied_at IS NOT NULL AS given FROM tenant_invitations WHERE id=$1",
+        "SELECT teams,teams_result,teams_attempted_at IS NOT NULL AS tried,teams_applied_at IS NOT NULL AS given FROM tenant_invitations WHERE id=$1",
         [id],
       )
     ).rows[0];
@@ -193,6 +200,7 @@ export async function verifyInvitationTeams(adminUrl) {
     ];
     assert.deepEqual(await stored(first.id), {
       teams: kept,
+      teams_result: null,
       tried: false,
       given: false,
     });
@@ -255,10 +263,25 @@ export async function verifyInvitationTeams(adminUrl) {
       [calls[2].user_id, calls[2].native_user_id, calls[2].invitation_id],
       [person.user_id, accounts.get(person.user_id), first.id],
     );
+    assert.deepEqual((await stored(first.id)).teams_result, {
+      state: "APPLIED",
+      requested_team_ids: ["3", "9"],
+      applied_team_ids: ["3", "9"],
+      missing_team_ids: [],
+      teams: kept,
+      member_id: person.user_id,
+    });
     assert.deepEqual(await audits(tenantId), [
       {
         actor_type: "SYSTEM",
-        new_value: { member_id: person.user_id, teams: [kept[0]] },
+        new_value: {
+          state: "APPLIED",
+          member_id: person.user_id,
+          requested_team_ids: ["3", "9"],
+          applied_team_ids: ["3", "9"],
+          missing_team_ids: [],
+          teams: kept,
+        },
       },
     ]);
 
@@ -323,6 +346,19 @@ export async function verifyInvitationTeams(adminUrl) {
     await accept("third@example.test");
     await service.syncTenant(late.principal.tenantId);
     assert.equal(calls.length, 4);
+
+    // A reduced remote grant is durable and remains retryable instead of being
+    // marked applied as if every requested team had been granted.
+    const partial = await invite(late, "partial@example.test", {
+      teams: [{ team_id: "3", access: REPLY }, { team_id: "9", access: REPLY }],
+    });
+    await accept("partial@example.test");
+    help = "partial";
+    await service.syncTenant(late.principal.tenantId);
+    const partialStored = await stored(partial.id);
+    assert.equal(partialStored.teams_result.state, "PARTIAL");
+    assert.equal(partialStored.given, false);
+    assert.deepEqual(partialStored.teams_result.missing_team_ids, ["9"]);
     return { invitationTeams: "PASS" };
   } finally {
     globalThis.fetch = fetchBefore;
