@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { execFileSync, spawn } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const projects = [
+export const projects = [
   "packages/observability/tsconfig.json",
   "packages/core/tsconfig.package.json",
   "packages/core/tsconfig.domain.json",
@@ -13,20 +13,167 @@ const projects = [
   "services/workspace-provider/tsconfig.json",
   "services/workspace-configurator/tsconfig.json",
 ];
-const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
-const run = (...args) => execFileSync(process.execPath, [tsc, ...args], { stdio: "inherit" });
 
-try {
-  const mode = process.argv[2] ?? process.env.WASALX_SERVICE_BUILD_MODE;
-  if (mode === "--force" || mode === "--build") {
-    const flags = mode === "--force" ? ["--force"] : [];
-    run("--build", "--incremental", "--stopBuildOnErrors", ...flags, ...projects);
-  } else {
-    // Project mode rechecks transitive inputs when reusing outputs from a different source tree.
-    const flags = mode === "--incremental" ? ["--incremental"] : [];
-    for (const project of projects) run("--project", project, ...flags);
+// The first wave contains projects with no workspace-package dependency. Every
+// service in the second wave consumes observability and/or core outputs.
+export const projectWaves = [
+  [projects[0], projects[1], projects[2], projects[8], projects[9]],
+  [projects[3], projects[4], projects[5], projects[6], projects[7]],
+];
+
+const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
+const defaultConcurrency = 5;
+
+export function parseConcurrency(
+  value = process.env.WASALX_SERVICE_BUILD_CONCURRENCY,
+) {
+  if (value === undefined || value === "") return defaultConcurrency;
+  if (!/^\d+$/.test(value)) {
+    throw new Error(
+      "WASALX_SERVICE_BUILD_CONCURRENCY must be an integer from 1 to 10",
+    );
   }
-} catch (error) {
-  if (typeof error.status !== "number") throw error;
-  process.exitCode = error.status;
+  const concurrency = Number(value);
+  if (concurrency < 1 || concurrency > 10) {
+    throw new Error(
+      "WASALX_SERVICE_BUILD_CONCURRENCY must be an integer from 1 to 10",
+    );
+  }
+  return concurrency;
+}
+
+function runProject(project, flags = [], { spawnProcess = spawn } = {}) {
+  const child = spawnProcess(
+    process.execPath,
+    [tsc, "--project", project, ...flags],
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const promise = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (status, signal) =>
+      resolve({ project, status: status ?? 1, signal, stdout, stderr }),
+    );
+  });
+  return { promise, cancel: () => child.kill("SIGTERM") };
+}
+
+function printResult(result, print) {
+  const output = [result.stdout, result.stderr].filter(Boolean).join("");
+  if (output) print(`[${result.project}]\n${output.trimEnd()}\n`);
+}
+
+export async function runProjectWave(
+  wave,
+  {
+    concurrency = parseConcurrency(),
+    flags = [],
+    run = (project, runFlags) => runProject(project, runFlags),
+    print = (text) => process.stdout.write(text),
+  } = {},
+) {
+  const limit = Math.min(concurrency, wave.length);
+  const results = [];
+  let failure;
+
+  // Complete each bounded batch before starting the next one. This preserves
+  // serial fail-fast semantics while allowing independent projects to overlap.
+  for (let index = 0; index < wave.length && !failure; index += limit) {
+    const batch = wave
+      .slice(index, index + limit)
+      .map((project) => ({ project, task: run(project, flags) }));
+    const batchResults = [];
+    await Promise.all(
+      batch.map(async ({ project, task }) => {
+        try {
+          const result = await task.promise;
+          batchResults.push(result);
+          if (result.status !== 0 && !failure) {
+            failure = result;
+            for (const active of batch)
+              if (active.project !== project) active.task.cancel?.();
+          }
+        } catch (error) {
+          if (!failure) failure = error;
+          for (const active of batch)
+            if (active.project !== project) active.task.cancel?.();
+          throw error;
+        }
+      }),
+    );
+    results.push(...batchResults);
+  }
+
+  for (const result of results.sort(
+    (a, b) => wave.indexOf(a.project) - wave.indexOf(b.project),
+  )) {
+    printResult(result, print);
+  }
+  if (failure) {
+    throw Object.assign(
+      new Error(`TypeScript project failed: ${failure.project}`),
+      {
+        project: failure.project,
+        status: failure.status,
+      },
+    );
+  }
+  return results;
+}
+
+export async function buildServices({
+  waves = projectWaves,
+  flags = [],
+  concurrency = parseConcurrency(),
+  run,
+  print,
+} = {}) {
+  for (const wave of waves) {
+    await runProjectWave(wave, { concurrency, flags, run, print });
+  }
+}
+
+function runBuildMode(mode) {
+  const flags = mode === "--force" ? ["--force"] : [];
+  execFileSync(
+    process.execPath,
+    [
+      tsc,
+      "--build",
+      "--incremental",
+      "--stopBuildOnErrors",
+      ...flags,
+      ...projects,
+    ],
+    { stdio: "inherit" },
+  );
+}
+
+const isMain =
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  try {
+    const mode = process.argv[2] ?? process.env.WASALX_SERVICE_BUILD_MODE;
+    if (mode === "--force" || mode === "--build") {
+      runBuildMode(mode);
+    } else {
+      await buildServices({
+        flags: mode === "--incremental" ? ["--incremental"] : [],
+      });
+    }
+  } catch (error) {
+    if (typeof error.status === "number") process.exitCode = error.status;
+    else throw error;
+  }
 }
