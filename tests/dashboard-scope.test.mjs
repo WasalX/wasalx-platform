@@ -102,20 +102,21 @@ test("the server asks only for what the open view needs", async (t) => {
   process.env.CONTROL_API_URL = "http://control.invalid";
   const asked = [];
   let deliveryQuery;
-<<<<<<< HEAD
   let auditQuery;
-=======
   let groupQuery;
->>>>>>> f9b1f969 (perf: project compact group summaries on home dashboard)
+  let lastData;
   t.mock.method(globalThis, "fetch", async (url) => {
-    const { pathname, search } = new URL(url);
+    const { pathname, search, searchParams } = new URL(url);
     asked.push(pathname.replace("/v1/", ""));
     if (pathname === "/v1/deliveries") deliveryQuery = search;
-<<<<<<< HEAD
     if (pathname === "/v1/audit-events") auditQuery = search;
-=======
     if (pathname === "/v1/groups") groupQuery = search;
->>>>>>> f9b1f969 (perf: project compact group summaries on home dashboard)
+    if (pathname === "/v1/groups" && searchParams.get("projection") === "summary")
+      return Response.json([
+        { id: "enabled-1", enabled: true },
+        { id: "disabled-1", enabled: false },
+        { id: "enabled-2", enabled: true },
+      ]);
     return Response.json(/health|presentation$/u.test(pathname) ? {} : []);
   });
   const { getDashboardData } = await import(bridge);
@@ -123,7 +124,8 @@ test("the server asks only for what the open view needs", async (t) => {
     globalThis.dashboardScopeRole = role;
     asked.length = 0;
     auditQuery = undefined;
-    await getDashboardData(scope);
+    groupQuery = undefined;
+    lastData = await getDashboardData(scope);
     return asked.toSorted();
   };
   const always = [
@@ -141,18 +143,19 @@ test("the server asks only for what the open view needs", async (t) => {
     await read("tenant_owner", "home"),
     [...always, "groups"].toSorted(),
   );
-<<<<<<< HEAD
   assert.equal(auditQuery, undefined, "owners with ticket access do not request home audit activity");
-=======
   assert.equal(groupQuery, "?limit=200&projection=summary");
->>>>>>> f9b1f969 (perf: project compact group summaries on home dashboard)
+  assert.deepEqual(lastData.groups, [
+    { id: "enabled-1", enabled: true },
+    { id: "disabled-1", enabled: false },
+    { id: "enabled-2", enabled: true },
+  ]);
+  assert.equal(lastData.groups.filter(({ enabled }) => enabled).length, 2);
   assert.deepEqual(
     await read("auditor", "home"),
     [...always, "audit-events", "groups"].toSorted(),
   );
-<<<<<<< HEAD
   assert.equal(auditQuery, "?routine=exclude&limit=4");
-=======
   assert.equal(groupQuery, "?limit=200&projection=summary");
   await read("tenant_owner", "lists");
   assert.equal(
@@ -160,7 +163,6 @@ test("the server asks only for what the open view needs", async (t) => {
     "?limit=200",
     "normal group views retain the full projection",
   );
->>>>>>> f9b1f969 (perf: project compact group summaries on home dashboard)
   assert.deepEqual(
     await read("tenant_owner", undefined),
     everything.toSorted(),

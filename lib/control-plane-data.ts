@@ -303,7 +303,11 @@ export async function getDashboardData(scope: DashboardScope = "full") {
       logo: workspace.logo_sha256,
     },
     connections: connections.map(normalizeConnection),
-    groups: groups.map(normalizeGroup),
+    groups: groups.map((row) =>
+      scope === "home" && typeof row.enabled === "boolean" && row.binding_state === undefined
+        ? row
+        : normalizeGroup(row),
+    ),
     rules,
     deliveries: deliveries.map(normalizeDelivery),
     audit: normalizeAuditRows(audit),

@@ -59,10 +59,11 @@ test("summary projection returns every authorized group as id and enabled withou
   assert.equal(calls, 1, "summary mode must skip the full-list activation-readiness query");
   assert.equal(statement.tenant, tenantId, "summary mode remains tenant scoped");
   assert.deepEqual(statement.values, [tenantId, null, 200, null, null]);
-  assert.match(statement.sql, /SELECT g\.id,[\s\S]*b\.state = 'ACTIVE'[\s\S]*AS enabled/u);
+  assert.match(statement.sql, /SELECT g\.id,[\s\S]*COALESCE\(b\.state = 'ACTIVE', false\) AS enabled/u);
   assert.match(statement.sql, /g\.tenant_id = \$1/u);
   assert.match(statement.sql, /LIMIT \$3/u);
   assert.doesNotMatch(statement.sql, /activation_ready/u);
+  assert.doesNotMatch(statement.sql, /LEFT JOIN rule_sets/u, "summary mode without search should not join rule sets");
   assert.deepEqual(Object.keys(result[0]).sort(), ["enabled", "id"]);
 
   const fullRows = summaryRows.map((row) => ({
@@ -97,6 +98,19 @@ test("summary projection returns every authorized group as id and enabled withou
   await assert.rejects(
     () => controller.list(request, undefined, "200", undefined, undefined, "unsupported"),
     (error) => error instanceof BadRequestException && /projection is invalid/u.test(error.message),
+  );
+  await controller.list(request, undefined, "200", undefined, undefined, "full");
+  await assert.rejects(
+    () => controller.list(request, undefined, "200", undefined, undefined, ""),
+    (error) => error instanceof BadRequestException && /projection is invalid/u.test(error.message),
+  );
+  await assert.rejects(
+    () => controller.list(request, undefined, "200", undefined, undefined, ["summary", "full"]),
+    (error) => error instanceof BadRequestException && /projection is invalid/u.test(error.message),
+  );
+  await assert.rejects(
+    () => controller.list(request, undefined, ["200", "100"]),
+    BadRequestException,
   );
 });
 
