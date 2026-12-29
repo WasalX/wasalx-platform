@@ -55,6 +55,6 @@ test("shell action rows stay inside a 390px RTL or LTR viewport", () => {
   );
   assert.match(
     shellStyles,
-    /\.tabs,\s+\.shell :global\(\.bot-tabs\) \{[\s\S]*?overflow: visible;[\s\S]*?flex-wrap: wrap;/u,
+    /\.tabs:not\(\.bot-tabs\) \{[\s\S]*?overflow: visible;[\s\S]*?flex-wrap: wrap;/u,
   );
 });

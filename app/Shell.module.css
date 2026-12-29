@@ -766,8 +766,7 @@
     flex-wrap: wrap;
   }
 
-  .tabs,
-  .shell :global(.bot-tabs) {
+  .tabs:not(.bot-tabs) {
     overflow: visible;
     flex-wrap: wrap;
   }
