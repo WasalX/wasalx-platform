@@ -37,6 +37,94 @@ test("group search is server-side, tenant scoped, bounded, and connection filter
   await assert.rejects(()=>controller.list(request,undefined,"50","Example","invalid"),BadRequestException);
 });
 
+test("summary projection returns every authorized group as id and enabled without readiness work", async () => {
+  let calls = 0;
+  let statement;
+  const summaryRows = [
+    { id: "group-enabled-1", enabled: true },
+    { id: "group-disabled", enabled: false },
+    { id: "group-enabled-2", enabled: true },
+  ];
+  const controller = new GroupsController({
+    rows: async (tenant, sql, values) => {
+      calls += 1;
+      statement = { tenant, sql, values };
+      return summaryRows;
+    },
+  }, readyCatalogs);
+
+  const result = await controller.list(request, undefined, "200", undefined, undefined, "summary");
+
+  assert.deepEqual(result, summaryRows, "summary mode must retain all rows, including every enabled group");
+  assert.equal(calls, 1, "summary mode must skip the full-list activation-readiness query");
+  assert.equal(statement.tenant, tenantId, "summary mode remains tenant scoped");
+  assert.equal(statement.values.length, 4, "summary mode without search must bind exactly four values");
+  assert.deepEqual(statement.values, [tenantId, null, 200, null]);
+  assert.match(statement.sql, /SELECT g\.id,[\s\S]*COALESCE\(b\.state = 'ACTIVE', false\) AS enabled/u);
+  assert.match(statement.sql, /g\.tenant_id = \$1/u);
+  assert.match(statement.sql, /LIMIT \$3/u);
+  assert.match(statement.sql, /g\.connection_id=\$4/u);
+  assert.doesNotMatch(statement.sql, /\$5/u, "summary mode without search must use dense parameters through $4 only");
+  assert.doesNotMatch(statement.sql, /activation_ready/u);
+  assert.doesNotMatch(statement.sql, /LEFT JOIN rule_sets/u, "summary mode without search should not join rule sets");
+  assert.deepEqual(Object.keys(result[0]).sort(), ["enabled", "id"]);
+
+  const summaryCalls = calls;
+  await controller.list(request, undefined, "200", "Example", undefined, "summary");
+  assert.equal(statement.values.length, 5, "summary mode with search must bind exactly five values");
+  assert.deepEqual(statement.values, [tenantId, null, 200, null, "Example"]);
+  assert.match(statement.sql, /LEFT JOIN rule_sets/u, "summary mode with search must join rule sets");
+  assert.match(statement.sql, /\$5::text/u, "summary search must use the dense fifth parameter");
+  assert.match(statement.sql, /g\.connection_id=\$4/u);
+
+  const fullRows = summaryRows.map((row) => ({
+    ...row,
+    display_name: "A representative group name",
+    provider_display_name: "A provider group name",
+    external_group_id: "12025550123@g.us",
+    connection_id: connectionId,
+    connection_name: "Primary connection",
+    rule_set_name: "Reference rules",
+    participant_count: 100,
+    last_synced_at: "2026-12-29T00:00:00.000Z",
+    binding_revision: 12,
+    activation_ready: true,
+  }));
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(result)) < Buffer.byteLength(JSON.stringify(fullRows)),
+    "summary response bytes must be smaller than a normal group-list payload",
+  );
+
+  let fullCalls = 0;
+  const fullController = new GroupsController({
+    rows: async (_tenant, sql) => {
+      fullCalls += 1;
+      return sql.includes("WITH cursor AS") ? fullRows : summaryRows.map((row) => ({ group_id: row.id }));
+    },
+  }, readyCatalogs);
+  await fullController.list(request, undefined, "200");
+  assert.equal(fullCalls, 2, "normal lists retain the readiness query");
+  assert.ok(summaryCalls < fullCalls, "summary mode query-count proxy must improve over the normal list");
+
+  await assert.rejects(
+    () => controller.list(request, undefined, "200", undefined, undefined, "unsupported"),
+    (error) => error instanceof BadRequestException && /projection is invalid/u.test(error.message),
+  );
+  await controller.list(request, undefined, "200", undefined, undefined, "full");
+  await assert.rejects(
+    () => controller.list(request, undefined, "200", undefined, undefined, ""),
+    (error) => error instanceof BadRequestException && /projection is invalid/u.test(error.message),
+  );
+  await assert.rejects(
+    () => controller.list(request, undefined, "200", undefined, undefined, ["summary", "full"]),
+    (error) => error instanceof BadRequestException && /projection is invalid/u.test(error.message),
+  );
+  await assert.rejects(
+    () => controller.list(request, undefined, ["200", "100"]),
+    BadRequestException,
+  );
+});
+
 test("concurrent activation constraint becomes an actionable conflict without hiding other database errors", async () => {
   const error = Object.assign(new Error("private database detail"), { code: "23505", constraint: "group_designated_binding_unique" });
   const controller = new GroupsController({ withTenant: async () => { throw error; } }, readyCatalogs);

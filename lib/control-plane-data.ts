@@ -248,7 +248,7 @@ export async function getDashboardData(scope: DashboardScope = "full") {
     callList<Row>(session, "/v1/connections"),
     scope === "shell"
       ? Promise.resolve([])
-      : call<Row[]>(session, "/v1/groups?limit=200"),
+      : call<Row[]>(session, scope === "home" ? "/v1/groups?limit=200&projection=summary" : "/v1/groups?limit=200"),
     listsNeeded
       ? callList<Row>(session, "/v1/rule-sets?state=ACTIVE")
       : Promise.resolve([]),
@@ -303,7 +303,11 @@ export async function getDashboardData(scope: DashboardScope = "full") {
       logo: workspace.logo_sha256,
     },
     connections: connections.map(normalizeConnection),
-    groups: groups.map(normalizeGroup),
+    groups: groups.map((row) =>
+      scope === "home" && typeof row.enabled === "boolean" && row.binding_state === undefined
+        ? row
+        : normalizeGroup(row),
+    ),
     rules,
     deliveries: deliveries.map(normalizeDelivery),
     audit: normalizeAuditRows(audit),

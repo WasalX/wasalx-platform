@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import test from "node:test";
+import typescript from "typescript";
 import {
   dashboardCovers,
   dashboardScope,
@@ -20,6 +21,20 @@ const data = {
   audit: Array.from({ length: 6 }, (_, id) => ({ id })),
 };
 const ids = (rows) => rows.map(({ id }) => id);
+const transformBridge = (url) => {
+  const source = readFileSync(new URL(url), "utf8");
+  try {
+    return stripTypeScriptTypes(source, { mode: "transform" });
+  } catch (error) {
+    if (error?.code !== "ERR_INVALID_ARG_VALUE") throw error;
+    return typescript.transpileModule(source, {
+      compilerOptions: {
+        module: typescript.ModuleKind.ESNext,
+        target: typescript.ScriptTarget.ES2022,
+      },
+    }).outputText;
+  }
+};
 
 test("a page or refresh leaves out the rows its view does not read", () => {
   const shell = scopeDashboard(data, "shell");
@@ -74,9 +89,7 @@ test("the server asks only for what the open view needs", async (t) => {
         ? {
             format: "module",
             shortCircuit: true,
-            source: stripTypeScriptTypes(readFileSync(new URL(url), "utf8"), {
-              mode: "transform",
-            }),
+            source: transformBridge(url),
           }
         : next(url, context),
     resolve: (specifier, context, next) => {
@@ -103,11 +116,20 @@ test("the server asks only for what the open view needs", async (t) => {
   const asked = [];
   let deliveryQuery;
   let auditQuery;
+  let groupQuery;
+  let lastData;
   t.mock.method(globalThis, "fetch", async (url) => {
-    const { pathname, search } = new URL(url);
+    const { pathname, search, searchParams } = new URL(url);
     asked.push(pathname.replace("/v1/", ""));
     if (pathname === "/v1/deliveries") deliveryQuery = search;
     if (pathname === "/v1/audit-events") auditQuery = search;
+    if (pathname === "/v1/groups") groupQuery = search;
+    if (pathname === "/v1/groups" && searchParams.get("projection") === "summary")
+      return Response.json([
+        { id: "enabled-1", enabled: true },
+        { id: "disabled-1", enabled: false },
+        { id: "enabled-2", enabled: true },
+      ]);
     return Response.json(/health|presentation$/u.test(pathname) ? {} : []);
   });
   const { getDashboardData } = await import(bridge);
@@ -115,7 +137,8 @@ test("the server asks only for what the open view needs", async (t) => {
     globalThis.dashboardScopeRole = role;
     asked.length = 0;
     auditQuery = undefined;
-    await getDashboardData(scope);
+    groupQuery = undefined;
+    lastData = await getDashboardData(scope);
     return asked.toSorted();
   };
   const always = [
@@ -134,11 +157,25 @@ test("the server asks only for what the open view needs", async (t) => {
     [...always, "groups"].toSorted(),
   );
   assert.equal(auditQuery, undefined, "owners with ticket access do not request home audit activity");
+  assert.equal(groupQuery, "?limit=200&projection=summary");
+  assert.deepEqual(lastData.groups, [
+    { id: "enabled-1", enabled: true },
+    { id: "disabled-1", enabled: false },
+    { id: "enabled-2", enabled: true },
+  ]);
+  assert.equal(lastData.groups.filter(({ enabled }) => enabled).length, 2);
   assert.deepEqual(
     await read("auditor", "home"),
     [...always, "audit-events", "groups"].toSorted(),
   );
   assert.equal(auditQuery, "?routine=exclude&limit=4");
+  assert.equal(groupQuery, "?limit=200&projection=summary");
+  await read("tenant_owner", "lists");
+  assert.equal(
+    groupQuery,
+    "?limit=200",
+    "normal group views retain the full projection",
+  );
   assert.deepEqual(
     await read("tenant_owner", undefined),
     everything.toSorted(),
