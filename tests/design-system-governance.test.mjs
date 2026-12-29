@@ -8,7 +8,6 @@ import { readBotsSource } from "./helpers/bots-source.mjs";
 import { pathToFileURL } from "node:url";
 import { canonicalCss, sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
-import { parse } from "yaml";
 import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const root = new URL("../", import.meta.url);
