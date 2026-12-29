@@ -66,13 +66,29 @@ const PlatformZatca = lazy(async () => ({
 
 type Operator = { csrfToken: string };
 type Account = BillingAccount & { tenantId: string; tenantName: string };
+type Revenue = {
+  mrrMinor: number;
+  arrMinor: number;
+  arAging: { current: number; pastDue: number };
+  delinquency: {
+    invoiceId: string;
+    tenantId: string;
+    tenantName: string;
+    currency: "SAR" | "USD";
+    dueMinor: number;
+    dueAt: string;
+    nextAction: string;
+    suspensionState: string | null;
+  }[];
+  nextCursor: string | null;
+};
 type Dialog =
   | { kind: "plan"; plan: BillingCatalogPlan | null }
   | { kind: "assign"; account: Account }
   | { kind: "end"; account: Account }
   | { kind: "invoice"; invoice: BillingInvoice }
   | null;
-const SECTIONS = ["organization", "plans", "settings"] as const;
+const SECTIONS = ["organization", "plans", "settings", "revenue"] as const;
 const FEATURES = PRODUCT_FEATURES.keys();
 const GIGABYTE = 1_024 ** 3;
 const isBytes = (key: string) => key.endsWith("_BYTES");
@@ -99,6 +115,7 @@ export function PlatformBilling({
     useState<(typeof SECTIONS)[number]>("organization");
   const [catalog, setCatalog] = useState<BillingCatalog | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
+  const [revenue, setRevenue] = useState<Revenue | null>(null);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState(0);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -113,15 +130,19 @@ export function PlatformBilling({
       platformRequest<BillingCatalog>(operator, "billing/catalog", {
         signal: controller.signal,
       }),
+      platformRequest<Revenue>(operator, "billing/revenue", {
+        signal: controller.signal,
+      }),
       tenantId
         ? platformRequest<Account>(operator, `billing/tenants/${tenantId}`, {
             signal: controller.signal,
           })
         : null,
     ])
-      .then(([nextCatalog, nextAccount]) => {
+      .then(([nextCatalog, nextRevenue, nextAccount]) => {
         if (controller.signal.aborted) return;
         setCatalog(nextCatalog);
+        setRevenue(nextRevenue);
         setAccount(nextAccount);
         setFailed(false);
       })
@@ -192,6 +213,9 @@ export function PlatformBilling({
             {t("billing.retry")}
           </button>
         </div>
+      ) : null}
+      {section === "revenue" ? (
+        <RevenuePanel canManage={canManage} revenue={revenue} save={save} />
       ) : null}
       {section === "organization" ? (
         <>
@@ -377,6 +401,117 @@ export function PlatformBilling({
           invoice={dialog.invoice}
           save={save}
         />
+      ) : null}
+    </div>
+  );
+}
+
+function RevenuePanel({
+  canManage,
+  revenue,
+  save,
+}: {
+  canManage: boolean;
+  revenue: Revenue | null;
+  save: Save;
+}) {
+  const { locale, t } = useI18n();
+  const [saving, setSaving] = useState(false);
+  if (!revenue)
+    return (
+      <Panel title={t("operatorBilling.revenue.title")}>
+        <p className={billingStyles.muted}>
+          {t("operatorBilling.errors.load")}
+        </p>
+      </Panel>
+    );
+  return (
+    <div className={billingStyles.columns}>
+      <Panel title={t("operatorBilling.revenue.title")}>
+        <dl>
+          <dt>MRR</dt>
+          <dd>{money(revenue.mrrMinor, "SAR", locale)}</dd>
+          <dt>ARR</dt>
+          <dd>{money(revenue.arrMinor, "SAR", locale)}</dd>
+          <dt>{t("operatorBilling.revenue.current")}</dt>
+          <dd>{money(revenue.arAging.current, "SAR", locale)}</dd>
+          <dt>{t("operatorBilling.revenue.pastDue")}</dt>
+          <dd>{money(revenue.arAging.pastDue, "SAR", locale)}</dd>
+        </dl>
+      </Panel>
+      <Panel title={t("operatorBilling.revenue.delinquency")}>
+        {revenue.delinquency.length ? (
+          <ul>
+            {revenue.delinquency.map((item) => (
+              <li key={item.invoiceId}>
+                <bdi>{item.tenantName}</bdi> ·{" "}
+                {money(item.dueMinor, item.currency, locale)} ·{" "}
+                {item.nextAction} · {item.suspensionState ?? "ACTIVE"}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className={billingStyles.muted}>
+            {t("operatorBilling.revenue.clear")}
+          </p>
+        )}
+      </Panel>
+      {canManage ? (
+        <Panel title={t("operatorBilling.revenue.adjustment")}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (saving) return;
+              const form = new FormData(event.currentTarget);
+              setSaving(true);
+              void save("adjustments", {
+                tenantId: String(form.get("tenantId")),
+                amountMinor: Number(form.get("amountMinor")),
+                kind: String(form.get("kind")),
+                currency: String(form.get("currency")),
+                reason: String(form.get("reason")),
+              }).finally(() => setSaving(false));
+            }}
+          >
+            <label>
+              {t("operatorBilling.revenue.tenantId")}
+              <input name="tenantId" required pattern="[0-9a-fA-F-]{36}" />
+            </label>
+            <label>
+              {t("operatorBilling.revenue.amount")}
+              <input name="amountMinor" required min="1" type="number" />
+            </label>
+            <label>
+              {t("operatorBilling.revenue.kind")}
+              <select name="kind" defaultValue="CREDIT">
+                <option value="CREDIT">
+                  {t("operatorBilling.revenue.credit")}
+                </option>
+                <option value="DEBIT">
+                  {t("operatorBilling.revenue.debit")}
+                </option>
+              </select>
+            </label>
+            <label>
+              {t("operatorBilling.revenue.currency")}
+              <select name="currency" defaultValue="SAR">
+                <option>SAR</option>
+                <option>USD</option>
+              </select>
+            </label>
+            <label>
+              {t("operatorBilling.revenue.reason")}
+              <input name="reason" required maxLength={240} />
+            </label>
+            <button
+              className={styles.primaryButton}
+              disabled={saving}
+              type="submit"
+            >
+              {t("operatorBilling.revenue.saveAdjustment")}
+            </button>
+          </form>
+        </Panel>
       ) : null}
     </div>
   );

@@ -14,7 +14,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^audit-events(?:\/export)?$/u,
       /^metering\/tenants\/[0-9a-f-]{36}$/iu,
       /^metering\/rates$/u,
-      /^billing\/(?:catalog|invoices|zatca|tenants\/[0-9a-f-]{36})$/iu,
+      /^billing\/(?:catalog|revenue|invoices|zatca|tenants\/[0-9a-f-]{36}(?:\/addons)?)$/iu,
       /^billing\/tenants\/[0-9a-f-]{36}\/invoices\/[0-9a-f-]{36}\/(?:pdf|xml)$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/export$/iu,
@@ -46,9 +46,9 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^releases\/[0-9a-f-]{36}\/(?:publish|withdraw|delete)$/iu,
       /^support-access\/[0-9a-f-]{36}\/cancel$/iu,
       /^metering\/rates$/u,
-      /^billing\/(?:plans|settings|zatca|zatca\/off)$/u,
+      /^billing\/(?:plans|settings|adjustments|zatca|zatca\/off)$/u,
       /^billing\/zatca\/documents\/[0-9a-f-]{36}\/resend$/iu,
-      /^billing\/tenants\/[0-9a-f-]{36}\/(?:subscription|cancellation)$/iu,
+      /^billing\/tenants\/[0-9a-f-]{36}\/(?:subscription|cancellation|addons\/[0-9a-f-]{36})$/iu,
       /^billing\/tenants\/[0-9a-f-]{36}\/invoices\/[0-9a-f-]{36}\/(?:payments|void)$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/tariffs$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/tariffs\/[0-9a-f-]{36}\/activate$/iu,
@@ -65,7 +65,10 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^metering\/tenants\/[0-9a-f-]{36}\/quotas\/[A-Z_]+$/u,
       /^operators\/[A-Za-z0-9][A-Za-z0-9._:|@-]{0,254}\/roles$/u,
     ],
-    PATCH: [/^waha-workers\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/mode$/u, /^waha-outbound-safety$/u],
+    PATCH: [
+      /^waha-workers\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/mode$/u,
+      /^waha-outbound-safety$/u,
+    ],
   };
   return (routes[method] ?? []).some((pattern) => pattern.test(path));
 }
