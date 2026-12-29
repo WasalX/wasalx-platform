@@ -65,6 +65,7 @@ import { useI18n } from "./I18nProvider";
 import { useEditorReturnFocus } from "./ModalDialog";
 import { SectionLoading } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import type { WorkspaceHealthState } from "./shell-waiting";
 import { WhenShown } from "./WhenShown";
 import {
   isCurrentUrlView,
@@ -132,6 +133,7 @@ type Props = {
   /** The workspace and the signed-in person; unsaved drafts belong to both. */
   recoveryScope: string;
   openTicket?: (ticket: string) => void;
+  workspaceHealth?: WorkspaceHealthState;
 };
 const BOT_TABS = [
   "flows",
@@ -268,6 +270,7 @@ export function BotAutomation({
   workspaceId,
   recoveryScope,
   openTicket,
+  workspaceHealth = "working",
 }: Props) {
   const { direction, locale, t } = useI18n();
   const requestError = useCallback(
@@ -428,17 +431,18 @@ export function BotAutomation({
         setError(null);
       }
       try {
-        void supportTeamData(requestError, signal)
-          .then((catalog) => {
-            setSupportTeams(catalog.teams);
-            setSupportOwners(catalog.owners);
-          })
-          .catch((problem) => {
-            if (!isAbortError(problem)) {
-              setSupportTeams([]);
-              setSupportOwners([]);
-            }
-          });
+        if (workspaceHealth === "working")
+          void supportTeamData(requestError, signal)
+            .then((catalog) => {
+              setSupportTeams(catalog.teams);
+              setSupportOwners(catalog.owners);
+            })
+            .catch((problem) => {
+              if (!isAbortError(problem)) {
+                setSupportTeams([]);
+                setSupportOwners([]);
+              }
+            });
         applyData(await botData(requestError, signal));
       } catch (problem) {
         if (isAbortError(problem)) return;
@@ -451,7 +455,7 @@ export function BotAutomation({
         if (!background) setLoading(false);
       }
     },
-    [applyData, requestError, t],
+    [applyData, requestError, t, workspaceHealth],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -471,6 +475,10 @@ export function BotAutomation({
       .finally(() => {
         if (active) setLoading(false);
       });
+    if (workspaceHealth !== "working") return () => {
+      active = false;
+      controller.abort();
+    };
     void supportTeamData(requestError, controller.signal)
       .then((catalog) => {
         if (active) {
@@ -488,7 +496,7 @@ export function BotAutomation({
       active = false;
       controller.abort();
     };
-  }, [applyData, requestError, t, workspaceId]);
+  }, [applyData, requestError, t, workspaceHealth, workspaceId]);
   useVisibleRefresh(
     (signal) => load(true, signal),
     !saving &&

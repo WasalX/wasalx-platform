@@ -28,6 +28,7 @@ import {
 import styles from "./Reports.module.css";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { NativeDateField, SectionLoading } from "./tenant-ui";
+import type { WorkspaceHealthState } from "./shell-waiting";
 import {
   isCurrentUrlView,
   readWindowSearch,
@@ -44,7 +45,13 @@ type Answer = {
 
 const UNAVAILABLE = new Set([400, 403, 404, 501]);
 
-export function Reports({ execute }: { execute: WorkspaceExecutor }) {
+export function Reports({
+  execute,
+  workspaceHealth = "working",
+}: {
+  execute: WorkspaceExecutor;
+  workspaceHealth?: WorkspaceHealthState;
+}) {
   const { locale, t, timeZone } = useI18n();
   const now = useRelativeClock();
   const [filter, setFilter] = useState(() =>
@@ -66,7 +73,7 @@ export function Reports({ execute }: { execute: WorkspaceExecutor }) {
   const ready = !problem && timeZone !== null;
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || workspaceHealth !== "working") return;
     const controller = new AbortController();
     const { signal } = controller;
     execute<ReportSummary>(
@@ -93,12 +100,12 @@ export function Reports({ execute }: { execute: WorkspaceExecutor }) {
       },
     );
     return () => controller.abort();
-  }, [execute, from, key, ready, team, to]);
+  }, [execute, from, key, ready, team, to, workspaceHealth]);
 
   // A link that opens one team still offers the others.
   const needsTeams = Boolean(team) && teams.length === 0;
   useEffect(() => {
-    if (!needsTeams) return;
+    if (!needsTeams || workspaceHealth !== "working") return;
     const controller = new AbortController();
     execute<WaitingSummary>("WAITING_SUMMARY", {}, controller.signal).then(
       (summary) => {
@@ -108,7 +115,7 @@ export function Reports({ execute }: { execute: WorkspaceExecutor }) {
       () => {},
     );
     return () => controller.abort();
-  }, [execute, needsTeams]);
+  }, [execute, needsTeams, workspaceHealth]);
 
   useEffect(() => {
     const restore = () => {
@@ -285,6 +292,10 @@ export function Reports({ execute }: { execute: WorkspaceExecutor }) {
               title={t(`reports.${answer.failure}`)}
             />
           </div>
+        </Card>
+      ) : workspaceHealth !== "working" ? (
+        <Card>
+          <EmptyNote icon="chart" title={t("reports.unavailable")} />
         </Card>
       ) : !report ? (
         <Card>

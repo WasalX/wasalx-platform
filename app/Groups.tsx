@@ -16,6 +16,7 @@ import { isAbortError } from "../lib/bot-conversations";
 import { spacerCellStyle, spacerRowStyle, useDebouncedValue, useTableWindow } from "./table-window";
 import { type RecordRow, apiError, Empty, WideTable, Toolbar } from "./tenant-ui";
 import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
+import type { WorkspaceHealthState } from "./shell-waiting";
 
 const GROUP_DISPLAY_PAGE_SIZE=50;
 const GROUP_STATES=["all","on","off","setup"] as const;
@@ -36,6 +37,7 @@ export function Groups({
   reload,
   start = null,
   startClosed,
+  workspaceHealth = "working",
 }: {
   rows: RecordRow[];
   connections: RecordRow[];
@@ -52,6 +54,7 @@ export function Groups({
   /** Opens one group or "Add a group" right away; closing it returns to where the person came from. */
   start?: { group?: string; focusTeam?: boolean; add?: boolean } | null;
   startClosed?: () => void;
+  workspaceHealth?: WorkspaceHealthState;
 }) {
   const { locale, t } = useI18n();
   const [setup, setSetup] = useState<{ groupId: string; focusTeam?: boolean } | null>(() => start?.group ? { groupId: start.group, focusTeam: start.focusTeam } : null);
@@ -174,14 +177,14 @@ export function Groups({
   // Rows carry the team's id. Its name comes from the team list; until then the row only says that a team is set.
   const teamIdsPresent = groupRows.some((row) => /^\d+$/u.test(String(row.zammad_group ?? "")));
   useEffect(() => {
-    if (!teamIdsPresent) return;
+    if (!teamIdsPresent || workspaceHealth !== "working") return;
     const controller = new AbortController();
     void fetch("/api/zammad/routing-catalogs", { cache: "no-store", signal: controller.signal })
       .then((response) => response.ok ? response.json() as Promise<ZammadRoutingCatalog> : null)
       .then((catalog) => { if (!controller.signal.aborted && catalog) setTeamNames(new Map(catalog.groups.map((team) => [team.id, team.name]))); })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [teamIdsPresent]);
+  }, [teamIdsPresent, workspaceHealth]);
   const debouncedQuery = useDebouncedValue(query, 120);
   const deferredQuery = useDeferredValue(debouncedQuery);
   const remoteFilter = Boolean(query.trim() || connectionFilter !== "all");

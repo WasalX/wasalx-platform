@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ZammadRoutingCatalog } from "../groups/model";
 import type { RecordRow } from "../tenant-ui";
+import type { WorkspaceHealthState } from "../shell-waiting";
 
 /** What Channels opens on the groups screen: one group, "Add a group", or the groups of one number. */
 export type GroupsTarget = {
@@ -45,10 +46,13 @@ export function activeBots(
 }
 
 /** Team names by id. */
-export function useTeamNames(enabled: boolean): ReadonlyMap<string, string> {
+export function useTeamNames(
+  enabled: boolean,
+  workspaceHealth: WorkspaceHealthState = "working",
+): ReadonlyMap<string, string> {
   const catalog = useOptional<ZammadRoutingCatalog>(
     "/api/zammad/routing-catalogs",
-    enabled,
+    enabled && workspaceHealth === "working",
   );
   return useMemo(
     () => new Map(catalog?.groups?.map((team) => [team.id, team.name]) ?? []),

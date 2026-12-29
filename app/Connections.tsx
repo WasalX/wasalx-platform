@@ -39,6 +39,7 @@ import {
   Toolbar,
 } from "./tenant-ui";
 import styles from "./Connections.module.css";
+import type { WorkspaceHealthState } from "./shell-waiting";
 
 const ConnectedDataServices = lazy(async () => ({
   default: (await import("./customers/ConnectedDataServices"))
@@ -73,6 +74,7 @@ export function Connections({
   canReadBots = false,
   openBots,
   openGroups,
+  workspaceHealth = "working",
 }: {
   rows: RecordRow[];
   query: string;
@@ -88,12 +90,14 @@ export function Connections({
   openBots?: () => void;
   /** Opens one group, the "Add a group" step, or the groups of one number. */
   openGroups?: (target: GroupsTarget) => void;
+  workspaceHealth?: WorkspaceHealthState;
 }) {
   const { t } = useI18n();
   const bots = useBotAssignments(canReadBots);
   const teamNames = useTeamNames(
     groups.some((row) => /^\d+$/u.test(String(row.zammad_group ?? ""))) ||
       Boolean(bots?.length),
+    workspaceHealth,
   );
   const [state, setState] = useState("ALL");
   const deferredQuery = useDeferredValue(query);

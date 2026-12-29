@@ -1,5 +1,8 @@
 export type WorkspaceHealthState = "none" | "working" | "stale" | "attention";
 
+export const isWorkingWorkspace = (workspaceHealth: WorkspaceHealthState) =>
+  workspaceHealth === "working";
+
 /**
  * The shell badge may refresh outside Inbox only when the help-desk service is
  * known to be working. Inbox keeps its own request and error handling so a
@@ -16,6 +19,7 @@ export function shouldPollShellWaiting({
 }) {
   return (
     canReadInbox &&
-    (view === "inbox" || (view !== "overview" && workspaceHealth === "working"))
+    (view === "inbox" ||
+      (view !== "overview" && isWorkingWorkspace(workspaceHealth)))
   );
 }

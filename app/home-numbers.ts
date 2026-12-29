@@ -6,6 +6,7 @@ import { parseConversationPage } from "../lib/conversations-contract.ts";
 import type { ReportSummary, WaitingSummary } from "../lib/reports-contract";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import type { WorkspaceHealthState } from "./shell-waiting";
 
 /** Reports read many messages, so they refresh less often than the waiting list. */
 const REPORT_MILLISECONDS = 5 * 60_000;
@@ -59,6 +60,7 @@ const refused = (problem: unknown) =>
 export function useHomeNumbers(
   execute: WorkspaceExecutor | undefined,
   canReadReports: boolean,
+  workspaceHealth: WorkspaceHealthState = "working",
 ): HomeNumbers & { reload: () => void } {
   const [numbers, setNumbers] = useState<HomeNumbers>({
     state: "loading",
@@ -70,7 +72,7 @@ export function useHomeNumbers(
   const reportedAt = useRef(0);
   const load = useCallback(
     async (signal?: AbortSignal) => {
-      if (!execute) return;
+      if (!execute || workspaceHealth !== "working") return;
       const reports = async () => {
         if (!canReadReports) return;
         if (Date.now() - reportedAt.current < REPORT_MILLISECONDS) return;
@@ -132,18 +134,19 @@ export function useHomeNumbers(
       };
       await Promise.all([waiting(), reports()]);
     },
-    [canReadReports, execute],
+    [canReadReports, execute, workspaceHealth],
   );
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
-  useVisibleRefresh(load, Boolean(execute));
+  useVisibleRefresh(load, Boolean(execute) && workspaceHealth === "working");
   return {
     ...numbers,
-    state: execute ? numbers.state : "none",
+    state: execute && workspaceHealth === "working" ? numbers.state : "none",
     reload: () => {
+      if (!execute || workspaceHealth !== "working") return;
       setNumbers((current) => ({ ...current, state: "loading" }));
       void load();
     },
