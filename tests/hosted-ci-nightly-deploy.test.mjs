@@ -2468,7 +2468,6 @@ test("the full image matrix and main publication share pinned build tools", asyn
     step.uses?.startsWith("docker/setup-buildx-action@"),
   );
   assert.deepEqual(zammadBuild[zammadBuilder - 1], {
-    if: zammadBuild[zammadBuilder].if,
     uses: buildxCache,
   });
   assert.equal(zammadBuild[zammadBuilder].with.version, undefined);

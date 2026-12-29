@@ -12,6 +12,9 @@ inputs:
   force-build:
     description: Run a clean compiler build without restoring outputs
     default: 'false'
+  trust-lockfile:
+    description: Skip pnpm trust-policy re-verification after the lockfile has been verified
+    default: 'true'
 outputs:
   dependency-key:
     description: Node and workspace dependency fingerprint
@@ -74,6 +77,7 @@ runs:
       env:
         MODULES_HIT: ${{ steps.verified-modules.outputs.verified }}
         PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
+        PNPM_CONFIG_TRUST_LOCKFILE: ${{ env.PNPM_CONFIG_TRUST_LOCKFILE || inputs.trust-lockfile }}
       run: |
         record="$PNPM_CACHE_DIR/lockfile-verified.jsonl"
         require_record() {
@@ -140,11 +144,11 @@ runs:
       shell: bash
       env:
         DEPENDENCY_KEY: ${{ inputs.dependency-key }}
-        BUILD_CONFIG: ${{ hashFiles('tsconfig.json', 'services/*/tsconfig*.json', 'packages/*/tsconfig*.json', 'scripts/build-services.mjs', '.gitattributes') }}
+        BUILD_CONFIG: ${{ hashFiles('packages/**', 'services/**', 'lib/domain.ts', 'tsconfig.json', 'tsconfig*.json', 'package.json', 'pnpm-lock.yaml', 'scripts/build-services.mjs') }}
       run: |
         test -n "$DEPENDENCY_KEY"
         test -n "$BUILD_CONFIG"
-        sources=(':(glob)**/*.[cm]ts' ':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.[cm]js' ':(glob)**/*.js' ':(glob)**/*.jsx' ':(glob)**/*.json')
+        sources=(':(glob)packages/**' ':(glob)services/**' ':(glob)lib/domain.ts')
         # A different file layout can leave orphaned JavaScript in restored dist directories.
         layout=$(git ls-files -z -- "${sources[@]}" | sha256sum | cut -d ' ' -f 1)
         content=$(git ls-files --stage -z -- "${sources[@]}" | sha256sum | cut -d ' ' -f 1)

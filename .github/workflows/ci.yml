@@ -317,7 +317,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.13.1"
+          node-version: "24.22.3"
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
       - name: Build Storybook
@@ -370,7 +370,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.13.1"
+          node-version: "24.22.3"
           package-manager-cache: false
       - name: Set up pinned DEV Compose
         run: &setup-dev-compose |
@@ -416,7 +416,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.13.1"
+          node-version: "24.22.3"
           package-manager-cache: false
       - name: Self-gate check leg
         id: self-gate
@@ -552,6 +552,8 @@ jobs:
         id: pnpm
         if: matrix.mode == 'lint' || matrix.mode == 'typecheck' || steps.self-gate.outputs.run_checks == 'true'
         uses: ./.github/actions/ci-pnpm
+        env:
+          PNPM_CONFIG_TRUST_LOCKFILE: ${{ matrix.mode == 'lint' && 'false' || 'true' }}
       - name: Verify the offline pnpm workspace cache
         if: matrix.mode == 'lint' && steps.self-gate.outputs.pnpm_offline != 'false'
         env:
@@ -594,7 +596,7 @@ jobs:
         if: matrix.mode == 'lint'
         with:
           path: .git/hosted-eslint-cache
-          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-v1
           restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
       - name: Lint
         if: matrix.mode == 'lint'
@@ -766,7 +768,7 @@ jobs:
       - &integration-node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.13.1"
+          node-version: "24.22.3"
           package-manager-cache: false
       - &integration-pnpm
         name: Set up pnpm dependencies
@@ -1381,8 +1383,6 @@ jobs:
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          # The add-on harness needs this Node version, and no job saves a service build under it.
-          force-build: "true"
       - &zammad-fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch

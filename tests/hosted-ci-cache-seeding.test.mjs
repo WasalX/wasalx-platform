@@ -338,6 +338,11 @@ test("main pushes that change a cache-key input seed that cache", async (t) => {
   git("init", "--quiet", "--template=");
   const output = join(directory, ".selection").replaceAll("\\", "/");
   const change = async (file) => {
+    try {
+      if ((await stat(join(directory, file))).isDirectory()) file += "/value";
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
     await mkdir(join(directory, posix.dirname(file)), { recursive: true });
     await writeFile(
       join(directory, file),
@@ -436,8 +441,8 @@ test("main pushes that change a cache-key input seed that cache", async (t) => {
   await change("services/fixture/nested/tsconfig.json");
   assert.deepEqual(
     await run("push"),
-    { "seed-caches": "false", "seed-zammad-cache": "false" },
-    "Seed selection matches a single directory for `*`, as hashFiles does",
+    { "seed-caches": "true", "seed-zammad-cache": "true" },
+    "Service source changes seed both dependent caches",
   );
 });
 
@@ -646,6 +651,12 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async (t) 
   );
 
   const keyStep = action.runs.steps.find((step) => step.id === "pnpm");
+  assert.equal(action.inputs["trust-lockfile"].default, "true");
+  assert.equal(
+    jobs.checks.steps.find((step) => step.id === "pnpm").env
+      .PNPM_CONFIG_TRUST_LOCKFILE,
+    "${{ matrix.mode == 'lint' && 'false' || 'true' }}",
+  );
   assert.deepEqual(keyStep.env, {
     MODULES_HASH:
       "${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '**/package.json', 'patches/**', '.npmrc') }}",
@@ -674,10 +685,10 @@ node() { echo "$NODE_VERSION"; }
   const trace = join(directory, "trace").replaceAll("\\", "/");
   const fixture = { BOOTSTRAP_TRACE: trace, STORE_FAILURE: "" };
   for (const [index, platform, version, hash] of [
-    [1, "Linux-X64", "v24.13.1", "hash1"],
-    [2, "Linux-ARM64", "v24.13.1", "hash1"],
+    [1, "Linux-X64", "v24.22.3", "hash1"],
+    [2, "Linux-ARM64", "v24.22.3", "hash1"],
     [3, "Linux-X64", "v24.13.2", "hash1"],
-    [4, "Linux-X64", "v24.13.1", "hash2"],
+    [4, "Linux-X64", "v24.22.3", "hash2"],
   ]) {
     const output = join(directory, String(index)).replaceAll("\\", "/");
     const result = runWorkflowScript(
@@ -711,7 +722,7 @@ node() { echo "$NODE_VERSION"; }
       GITHUB_OUTPUT: timedOutOutput,
       MODULES_HASH: "hash1",
       RUNNER_PLATFORM: "Linux-X64",
-      NODE_VERSION: "v24.13.1",
+      NODE_VERSION: "v24.22.3",
     },
     repository,
   );
@@ -835,7 +846,7 @@ node() { echo "$NODE_VERSION"; }
   );
   assert.equal(
     action.runs.steps.find((step) => step.id === "build-key").env.BUILD_CONFIG,
-    "${{ hashFiles('tsconfig.json', 'services/*/tsconfig*.json', 'packages/*/tsconfig*.json', 'scripts/build-services.mjs', '.gitattributes') }}",
+    "${{ hashFiles('packages/**', 'services/**', 'lib/domain.ts', 'tsconfig.json', 'tsconfig*.json', 'package.json', 'pnpm-lock.yaml', 'scripts/build-services.mjs') }}",
   );
   assert.equal(
     action.runs.steps.find(
