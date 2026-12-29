@@ -5128,6 +5128,14 @@ try{
   ]);
   await tenant("10000000-0000-4000-8000-000000000001",()=>app.query("INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id) VALUES ('10000000-0000-4000-8000-000000000001','USER','10100000-0000-4000-8000-000000000001','test','connection','c1','r1')"));
   await assert.rejects(()=>tenant("10000000-0000-4000-8000-000000000001",()=>app.query("UPDATE audit_events SET action='tampered'")),error=>error.message.includes("append-only"));
+  const securityAuditId=(await tenant("10000000-0000-4000-8000-000000000001",()=>app.query(`INSERT INTO audit_events
+    (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
+    VALUES (app.current_tenant_id(),'SYSTEM','auth.guard','auth.denied','security','fixture','trace-rls-1','trace-rls-1','203.0.113.0/24','Synthetic UA','DENIED','invalid_token','control_api',NULL)
+    RETURNING id`))).rows[0].id;
+  const securityAudit=(await tenant("10000000-0000-4000-8000-000000000001",()=>app.query(`SELECT trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject
+    FROM audit_events WHERE id=$1`,[securityAuditId]))).rows[0];
+  assert.deepEqual(securityAudit,{trace_id:"trace-rls-1",client_ip:"203.0.113.0/24",user_agent:"Synthetic UA",outcome:"DENIED",failure_code:"invalid_token",event_source:"control_api",impersonator_subject:null});
+  assert.deepEqual((await tenant("10000000-0000-4000-8000-000000000002",()=>app.query("SELECT id FROM audit_events WHERE id=$1",[securityAuditId]))).rows,[],"security audit metadata stays tenant isolated");
   await wahaRegistry.query(`SELECT worker_key FROM app.report_waha_worker_heartbeat(
     'postgres-gows-a','GOWS','http://waha-test.internal:3000',
     'secret://platform/waha/postgres-gows-a',100,'STABLE',NULL,300,

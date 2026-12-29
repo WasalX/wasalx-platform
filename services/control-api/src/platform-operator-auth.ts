@@ -20,6 +20,7 @@ import {
   type PlatformPermission,
 } from "@wasalx/core/platform-permissions";
 import { PlatformOperationsRepository } from "./platform-operations.repository.js";
+import { recordPlatformSecurityEventBestEffort } from "./audit.js";
 
 export const PLATFORM_OPERATOR_ROUTE = "wasalx:platform-operator";
 export const PlatformOperatorOnly = () =>
@@ -128,6 +129,7 @@ export class PlatformOperatorGuard implements CanActivate {
         "service_api",
         "operator_tenant_header_forbidden",
       );
+      await this.recordDenied(request, "operator.tenant_header_forbidden");
       throw new UnauthorizedException(
         "Platform operator requests must not use tenant-session headers",
       );
@@ -140,6 +142,7 @@ export class PlatformOperatorGuard implements CanActivate {
       );
     } catch (error) {
       recordAuthorizationAnomaly("service_api", "operator_claims_rejected");
+      await this.recordDenied(request, "operator.claims_rejected");
       throw error;
     }
     // Roles are read on every request, so a removed role stops working at once.
@@ -171,6 +174,7 @@ export class PlatformOperatorGuard implements CanActivate {
       ) ?? (request.method === "GET" ? "platform:read" : undefined);
     if (!permission || !permissions.includes(permission)) {
       recordAuthorizationAnomaly("service_api", "permission_denied");
+      await this.recordDenied(request, "operator.permission_denied");
       throw new ForbiddenException(
         permission
           ? `Missing permission ${permission}`
@@ -178,6 +182,17 @@ export class PlatformOperatorGuard implements CanActivate {
       );
     }
     return true;
+  }
+
+  private recordDenied(request: PlatformOperatorRequest, action: string) {
+    return recordPlatformSecurityEventBestEffort(this.operations, request, {
+      actorType: "PLATFORM_OPERATOR",
+      actorId: "anonymous",
+      action,
+      targetType: "platform_operator",
+      targetId: "unknown",
+      metadata: { outcome: "DENIED", failureCode: action.replace("operator.", "") },
+    });
   }
 }
 

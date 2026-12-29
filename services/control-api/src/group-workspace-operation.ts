@@ -94,7 +94,6 @@ export async function readGroupWorkspaceOperation(client:PoolClient,binding:Grou
             AND target.external_message_id=delivery.reply_to_message_id))
         AND EXISTS (SELECT 1 FROM audit_events audit WHERE audit.tenant_id=delivery.tenant_id
           AND audit.actor_type='ZAMMAD_USER' AND audit.actor_id=$6
-          AND audit.request_id=CASE WHEN $4='SEND' THEN 'zammad-group-send:' ELSE 'zammad-group-reaction:' END||$2
           AND audit.action=ANY(CASE WHEN $4='SEND' THEN ARRAY['group_workspace.message_queued']
             ELSE ARRAY['group_workspace.reaction_queued','group_workspace.reaction_removal_queued'] END)
           AND audit.target_type=CASE WHEN $4='SEND' THEN 'whatsapp_group' ELSE 'normalized_message' END
