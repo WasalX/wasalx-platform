@@ -64,20 +64,26 @@ test("shell action rows stay inside a 390px RTL or LTR viewport", () => {
   assert.doesNotMatch(shellStyles, /:global\(\.bot-tabs\)/u);
 });
 
-test("operational mobile controls wrap without a horizontal filter scroller", () => {
-  assert.match(
+test("operational mobile controls keep their intentional strip contracts", () => {
+  assert.doesNotMatch(
     deliveriesStyles,
-    /\.controls > :global\(\[role="group"\]\) \{[\s\S]*?inline-size: 100%;[\s\S]*?flex-wrap: wrap;[\s\S]*?overflow: visible;/u,
+    /\.controls > :global\(\[role="group"\]\)\s*\{[^}]*flex-wrap:\s*wrap;/u,
   );
-  assert.match(
+  assert.doesNotMatch(
     deliveriesStyles,
-    /\.controls > :global\(\[role="group"\]\) > button \{[\s\S]*?min-inline-size: 0;[\s\S]*?white-space: normal;/u,
+    /\.controls > :global\(\[role="group"\]\)\s*\{[^}]*overflow:\s*visible;/u,
   );
   assert.match(
     casesStyles,
     /\.filters \{[\s\S]*?inline-size: 100%;[\s\S]*?flex-wrap: wrap;[\s\S]*?overflow: visible;/u,
   );
   assert.match(casesStyles, /\.filters button \{[\s\S]*?flex: 1 1 7rem;/u);
-  assert.match(reportsStyles, /@media \(width <= 760px\)[\s\S]*?\.filters \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\);/u);
-  assert.match(inboxStyles, /\.chips > \* \{ min-inline-size: 0; max-inline-size: 100%; \}/u);
+  assert.match(
+    reportsStyles,
+    /@media \(width <= 760px\)[\s\S]*?\.filters \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\);/u,
+  );
+  assert.match(
+    inboxStyles,
+    /\.chips > \* \{ min-inline-size: 0; max-inline-size: 100%; \}/u,
+  );
 });

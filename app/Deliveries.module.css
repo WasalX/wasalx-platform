@@ -371,23 +371,6 @@
     flex: none;
   }
 
-  /* Keep the filter actions inside the phone viewport. Wrapping is easier to scan than
-     making the primary filter row depend on a hidden horizontal scroll position. */
-  .controls > :global([role="group"]) {
-    inline-size: 100%;
-    max-inline-size: 100%;
-    flex-wrap: wrap;
-    overflow: visible;
-  }
-
-  .controls > :global([role="group"]) > button {
-    min-inline-size: 0;
-    flex: 1 1 7rem;
-    justify-content: center;
-    text-align: center;
-    white-space: normal;
-  }
-
   .bannerActions {
     flex-basis: 100%;
   }
