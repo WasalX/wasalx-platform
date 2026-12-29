@@ -301,8 +301,12 @@ jobs:
     if: &full-suite >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     concurrency:
-      group: ${{ format('non-pr-storybook-{0}', github.run_id) }}
+      group: ${{ format('non-pr-storybook-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env: &ci-chromium-env
@@ -332,11 +336,11 @@ jobs:
         run: >-
           node scripts/storybook-visual-regression.mjs --require-browser tests/visual/storybook-ci.spec.ts
           tests/visual/inbox-synthetic.spec.ts tests/visual/design-system.spec.ts
-          --fully-parallel --workers=4 --update-snapshots=none
+          --fully-parallel --workers=4 --shard=${{ matrix.shard }}/2 --update-snapshots=none
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: storybook-audit
+          name: storybook-visual-failures-shard-${{ matrix.shard }}
           path: |
             test-results/storybook
             output/playwright/design-system

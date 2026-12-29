@@ -83,11 +83,12 @@ const operatorSpecs = [
 ];
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
 
-// Playwright assigns whole spec groups in project order. Starting with phone
-// puts the large desktop group on shard 2 and leaves tablet for shard 3.
+// Playwright assigns whole spec groups in project order. English owner runs
+// start with desktop so the measured large group lands on shard 1. Arabic
+// retains the phone-first order that keeps its tablet work balanced.
 const firstProject =
   role === "tenant_owner" && process.env.PWTEST_SHARD_WEIGHTS
-    ? "mobile-390"
+    ? (language === "en" ? "desktop" : "mobile-390")
     : "desktop";
 const tabletProject = {
   name: "tablet-820",
