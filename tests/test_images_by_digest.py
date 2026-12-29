@@ -220,8 +220,8 @@ class Tier3PromotionTests(unittest.TestCase):
     paginated = "--paginate --slurp "
     compare = f"repos/{repo}/compare/{commit}...main --jq .status"
     alerts = f"{paginated}repos/{repo}/code-scanning/alerts?state=open&per_page=100"
-    jobs = f"{paginated}repos/{repo}/actions/runs/42/attempts/3/jobs?per_page=100"
-    addon_jobs = f"{paginated}repos/{addon_repo}/actions/runs/17/attempts/2/jobs?per_page=100"
+    jobs = f"{paginated}repos/{repo}/actions/runs/42/attempts/3/jobs?per_page=30"
+    addon_jobs = f"{paginated}repos/{addon_repo}/actions/runs/17/attempts/2/jobs?per_page=30"
 
     def runs(self, event):
         return (
@@ -442,14 +442,23 @@ class Tier3PromotionTests(unittest.TestCase):
                 self.assertEqual(calls, platform_calls)
 
     def test_tier3_requires_complete_attempt_job_pages(self):
-        replies = self.qualification_fixture("schedule")
-        [ci_gate, scanning_gate] = json.loads(replies[self.jobs][0][1])[0]["jobs"]
-        unrelated = [{"name": f"suite-{index}"} for index in range(99)]
-        first_page = {"jobs": [*unrelated, ci_gate], "total_count": 101}
-        second_page = {"jobs": [scanning_gate], "total_count": 101}
-        for pages, expected in (([first_page, second_page], 0), ([first_page], 1)):
-            with self.subTest(expected=expected):
-                replies[self.jobs] = self.reply(pages)
+        baseline = self.qualification_fixture("schedule")
+        [ci_gate, scanning_gate] = json.loads(baseline[self.jobs][0][1])[0]["jobs"]
+        unrelated = [{"name": f"suite-{index}"} for index in range(75)]
+        pages = [
+            {"jobs": [*unrelated[:29], ci_gate], "total_count": 77},
+            {"jobs": unrelated[29:59], "total_count": 77},
+            {"jobs": [*unrelated[59:], scanning_gate], "total_count": 77},
+        ]
+        cases = {
+            "all three pages": (pages, 0),
+            "truncated pages": (pages[:2], 1),
+            "mismatched total count": ([*pages[:2], {**pages[2], "total_count": 76}], 1),
+        }
+        for name, (page_set, expected) in cases.items():
+            with self.subTest(name=name):
+                replies = copy.deepcopy(baseline)
+                replies[self.jobs] = self.reply(page_set)
                 result, calls = self.run_gate("require_tier3_lkgr", replies, self.commit)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual(self.alerts in calls, expected == 0)

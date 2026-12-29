@@ -329,7 +329,7 @@ tier3_records() {
 tier3_gates_passed() {
   local endpoint=$1 run=$2 attempt=$3 commit=$4 jobs
   [[ "$run" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
-  jobs=$(tier3_records "$endpoint/runs/$run/attempts/$attempt/jobs?per_page=100" jobs) || return
+  jobs=$(tier3_records "$endpoint/runs/$run/attempts/$attempt/jobs?per_page=30" jobs) || return
   jq -er --arg commit "$commit" '
     map(select(.name | IN("ci-gate", "code-scanning-gate")))
     | ((map(.name) | sort) == ["ci-gate", "code-scanning-gate"]

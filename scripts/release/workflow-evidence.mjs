@@ -64,7 +64,7 @@ export function lookupWorkflowEvidence({ repository, runId, runAttempt, headSha,
     assert.ok(sha.test(tree));
     assert.equal(commit.tree?.sha, tree, 'GitHub/Git tree differs');
     if (candidateTree !== undefined) assert.equal(tree, candidateTree, 'candidate tree differs');
-    const pages = api(repository, `actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=100`);
+    const pages = api(repository, `actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=30`);
     assert.ok(pages.length && pages.every(page => Array.isArray(page.jobs)));
     return { repository, run, jobs: pages.flatMap(page => page.jobs), tree };
   } catch {
