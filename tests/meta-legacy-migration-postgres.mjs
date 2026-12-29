@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {Client} from 'pg';
 import {createHash,randomUUID} from 'node:crypto';
 import {createMetaLegacyMigrationFixture} from './meta-legacy-migration-fixture-postgres.mjs';
+import {runIsolatedPostgresScenario} from './run-isolated-postgres-scenario.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const denied=e=>['42501','55000','23514','55P03'].includes(e.code)||[400,403,404,409,503].includes(e.getStatus?.());
 const plan=(f,id)=>f.rows(f.worker,'SELECT * FROM meta_account_transitions WHERE tenant_id=$1 AND id=$2',[f.tenantId,id]).then(v=>v[0]);
@@ -291,57 +292,49 @@ async function rotationHold(options){
  }finally{await Promise.allSettled([cleanup.end(),f.close(),other.close()]);}
 }
 
-export async function verifyMetaLegacyMigration(options){
- for(const withIdentity of [true,false]){
-  const f=await createMetaLegacyMigrationFixture(options,{withIdentity});
-  try{
-   await withPostgresClock(f.admin,'app.meta_legacy_destination_ready(uuid)',advance=>
-    (withIdentity?fundingRecoveryWithIdentityDrift:fundingRecovery)(f,advance));
-  }finally{await f.close();}
- }
- for(const afterEffect of [false,true]){
-  const f=await createMetaLegacyMigrationFixture(options);
-  try{
-   await withPostgresClock(f.admin,'app.meta_legacy_fixture_capability(uuid,uuid,uuid)',advance=>expiredRuntimeRenewal(f,afterEffect,advance));
-  }finally{await f.close();}
- }
- await rotationHold(options);
- for(const resolveFirst of [true,false]){const f=await createMetaLegacyMigrationFixture(options);try{await createOrdering(f,resolveFirst);}finally{await f.close();}}
- for(const resolveFirst of [true,false]){const f=await createMetaLegacyMigrationFixture(options);try{const created=await f.createLegacy();await f.authorize(created.id);await actionOrdering(f,created.id,resolveFirst);}finally{await f.close();}}
- for(const fault of ['disconnect','malformed','receipt-loss']){const f=await createMetaLegacyMigrationFixture(options);try{await unknown(f,fault,options);}finally{await f.close();}}
- {const f=await createMetaLegacyMigrationFixture(options);try{await positiveAndRollback(f);}finally{await f.close();}}
- {const f=await createMetaLegacyMigrationFixture(options);try{await signedReadbackRace(f);}finally{await f.close();}}
- {const f=await createMetaLegacyMigrationFixture(options);try{
-  const created=await f.createLegacy();await f.authorize(created.id);const work=await f.legacyAction(created.id,'register');
-  await assert.rejects(()=>f.runLegacy(work,{fault:'reject'}));const original=await checkpoints(f,created.id);assert.equal(original[0].outcome,'REJECTED');
-  const current=await f.legacyView(created.id);assert.equal(current.actions.register,false);assert.equal(current.actions.cancel,true);
-  await assert.rejects(()=>f.controller.cancelLegacyMigration(f.request,f.connectionId,created.id,{expectedRevision:current.revision-1}),denied);
-  await assert.rejects(()=>f.controller.cancelLegacyMigration({...f.request,principal:{...f.request.principal,tenantId:f.foreignTenantId}},f.connectionId,created.id,{expectedRevision:current.revision}),denied);
-  await f.controller.cancelLegacyMigration(f.request,f.connectionId,created.id,{expectedRevision:current.revision});
-  assert.equal((await f.rows(f.app,'SELECT state FROM connections WHERE id=$1',[f.connectionId]))[0].state,'PAUSED');
-  assert.equal((await f.rows(f.app,'SELECT state FROM provider_sessions WHERE id=$1',[f.source.provider_session_id]))[0].state,'PAUSED');
-  const duplicateClose=await f.controller.cancelLegacyMigration(f.request,f.connectionId,created.id,{expectedRevision:current.revision});
-  assert.equal(duplicateClose.duplicate,true);
-  assert.equal((await f.legacyView(created.id)).state,'CANCELLED');assert.ok((await reservations(f,created.id)).every(r=>r.released_at!==null));
-  assert.deepEqual(await checkpoints(f,created.id),original);assert.equal(f.providerPosts(),1);
- }finally{await f.close();}}
- {const f=await createMetaLegacyMigrationFixture(options);try{
+export async function verifyMetaLegacyMigrationPart(options,part){
+ if(part===0){
+  for(const withIdentity of [true,false]){
+   const f=await createMetaLegacyMigrationFixture(options,{withIdentity});
+   try{
+    await withPostgresClock(f.admin,'app.meta_legacy_destination_ready(uuid)',advance=>
+     (withIdentity?fundingRecoveryWithIdentityDrift:fundingRecovery)(f,advance));
+   }finally{await f.close();}
+  }
+  for(const afterEffect of [false,true]){
+   const f=await createMetaLegacyMigrationFixture(options);
+   try{
+    await withPostgresClock(f.admin,'app.meta_legacy_fixture_capability(uuid,uuid,uuid)',advance=>expiredRuntimeRenewal(f,afterEffect,advance));
+   }finally{await f.close();}
+  }
+  await rotationHold(options);
+ }else if(part===1){
+  for(const resolveFirst of [true,false]){const f=await createMetaLegacyMigrationFixture(options);try{await createOrdering(f,resolveFirst);}finally{await f.close();}}
+  for(const resolveFirst of [true,false]){const f=await createMetaLegacyMigrationFixture(options);try{const created=await f.createLegacy();await f.authorize(created.id);await actionOrdering(f,created.id,resolveFirst);}finally{await f.close();}}
+ }else if(part===2){
+  for(const fault of ['disconnect','malformed','receipt-loss']){const f=await createMetaLegacyMigrationFixture(options);try{await unknown(f,fault,options);}finally{await f.close();}}
+ }else if(part===6){
+  {const f=await createMetaLegacyMigrationFixture(options);try{await positiveAndRollback(f);}finally{await f.close();}}
+  {const f=await createMetaLegacyMigrationFixture(options);try{await signedReadbackRace(f);}finally{await f.close();}}
+ }else if(part===3){
+  {const f=await createMetaLegacyMigrationFixture(options);try{
   const audit=async()=>(await f.admin.query("SELECT id FROM platform_operations_audit_events WHERE action='meta.runtime.simulated.registered' AND safe_metadata->>'tenantId'=$1 ORDER BY id",[f.tenantId])).rows;
   const before=await audit();
   await withFixtureTenant(f.admin,f.tenantId,()=>f.admin.query("UPDATE meta_connection_account_bindings SET state='HELD',revision=revision+1 WHERE id=$1",[f.source.id]));
   await assert.rejects(()=>f.registerRuntime(f.candidate),denied);assert.deepEqual(await audit(),before,'A stale source binding cannot register eligibility');
- }finally{await f.close();}}
- {const f=await createMetaLegacyMigrationFixture(options);try{
+  }finally{await f.close();}}
+  {const f=await createMetaLegacyMigrationFixture(options);try{
   await f.duplicateSourceBinding();
   const count=(await f.rows(f.worker,"SELECT count(*)::integer AS count FROM meta_connection_account_bindings WHERE tenant_id=$1 AND account_id=$2 AND phone_number_id=$3 AND state='ACTIVE'",[f.tenantId,f.accountId,f.phoneNumberId]))[0].count;
   assert.equal(count,2,'The actual registrar must see ambiguous current same-phone scope');
   await assert.rejects(()=>f.registerRuntime(f.candidate),e=>e.code==='55000');assert.equal(f.providerPosts(),0);
- }finally{await f.close();}}
- {const f=await createMetaLegacyMigrationFixture(options);try{
+  }finally{await f.close();}}
+ }else if(part===4){
+  {const f=await createMetaLegacyMigrationFixture(options);try{
   const audit=async()=>(await f.admin.query("SELECT id FROM platform_operations_audit_events WHERE action='meta.runtime.simulated.registered' AND safe_metadata->>'tenantId'=$1 ORDER BY id",[f.tenantId])).rows;
   const initial=await audit();
-  for(const change of [{phoneId:'999999999'},{appId:'999999998'},{graphVersion:'v25.0'},{tenantId:f.foreignTenantId},{targetAccountId:f.accountId},{sourceProviderAccountId:f.targetProviderId},{sourceAccountId:f.accountId}])
-   await assert.rejects(()=>f.registerRuntime({...f.candidate,legacyMigration:{...f.candidate.legacyMigration,...change}}),denied);
+  await Promise.all([{phoneId:'999999999'},{appId:'999999998'},{graphVersion:'v25.0'},{tenantId:f.foreignTenantId},{targetAccountId:f.accountId},{sourceProviderAccountId:f.targetProviderId},{sourceAccountId:f.accountId}].map(change=>
+   assert.rejects(()=>f.registerRuntime({...f.candidate,legacyMigration:{...f.candidate.legacyMigration,...change}}),denied)));
   assert.deepEqual(await audit(),initial,'Invalid tuples cannot create synthetic eligibility');
   const created=await f.createLegacy();await f.authorize(created.id);
   const supportingOwner=randomUUID();await f.admin.query("INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1,$1::uuid::text,$2,'Synthetic migration support')",[supportingOwner,`legacy-${supportingOwner}@example.invalid`]);
@@ -359,6 +352,28 @@ export async function verifyMetaLegacyMigration(options){
   assert.equal((await f.rows(f.app,'SELECT flow_version_id FROM bot_conversations WHERE tenant_id=$1 AND id=$2',[f.tenantId,f.conversationId]))[0].flow_version_id,f.flow.id);
   const current=await f.legacyView(created.id);await assert.rejects(()=>f.controller.legacyMigrationAction(f.request,f.connectionId,created.id,'register',randomUUID(),{expectedRevision:current.revision,expectedReviewSha256:current.reviewSha256,confirmCutover:true}),denied);
   assert.equal((await checkpoints(f,created.id)).length,0);assert.equal((await reservations(f,created.id)).length,0);assert.equal(f.providerPosts(),0);
- }finally{await f.close();}}
+  }finally{await f.close();}}
+ }else if(part===5){
+  {const f=await createMetaLegacyMigrationFixture(options);try{
+  const created=await f.createLegacy();await f.authorize(created.id);const work=await f.legacyAction(created.id,'register');
+  await assert.rejects(()=>f.runLegacy(work,{fault:'reject'}));const original=await checkpoints(f,created.id);assert.equal(original[0].outcome,'REJECTED');
+  const current=await f.legacyView(created.id);assert.equal(current.actions.register,false);assert.equal(current.actions.cancel,true);
+  await assert.rejects(()=>f.controller.cancelLegacyMigration(f.request,f.connectionId,created.id,{expectedRevision:current.revision-1}),denied);
+  await assert.rejects(()=>f.controller.cancelLegacyMigration({...f.request,principal:{...f.request.principal,tenantId:f.foreignTenantId}},f.connectionId,created.id,{expectedRevision:current.revision}),denied);
+  await f.controller.cancelLegacyMigration(f.request,f.connectionId,created.id,{expectedRevision:current.revision});
+  assert.equal((await f.rows(f.app,'SELECT state FROM connections WHERE id=$1',[f.connectionId]))[0].state,'PAUSED');
+  assert.equal((await f.rows(f.app,'SELECT state FROM provider_sessions WHERE id=$1',[f.source.provider_session_id]))[0].state,'PAUSED');
+  const duplicateClose=await f.controller.cancelLegacyMigration(f.request,f.connectionId,created.id,{expectedRevision:current.revision});
+  assert.equal(duplicateClose.duplicate,true);
+  assert.equal((await f.legacyView(created.id)).state,'CANCELLED');assert.ok((await reservations(f,created.id)).every(r=>r.released_at!==null));
+  assert.deepEqual(await checkpoints(f,created.id),original);assert.equal(f.providerPosts(),1);
+  }finally{await f.close();}}
+ }
+ return true;
+}
+
+export async function verifyMetaLegacyMigration(options){
+ const moduleUrl=new URL('./meta-legacy-migration-postgres.mjs',import.meta.url).href;
+ await Promise.all([0,1,2,3,4,5,6].map(part=>runIsolatedPostgresScenario(moduleUrl,'verifyMetaLegacyMigrationPart',options,[part])));
  return{mode:'SIMULATED',actualRoles:true,typedLegacySuccessor:true,originalUnknownPreserved:true,liveEligibility:false};
 }

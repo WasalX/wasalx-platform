@@ -99,10 +99,20 @@ export async function verifyMetaCostFactAndBatchBounds(options){
  const f=await createMetaCostScenario(options);
  try{
   const selected=[];
+  const effects=[];
   for(let index=0;index<100;index++){
-   const effect=await f.begin();await f.complete(effect);
-   const head=(await f.heads(effect.job.id)).find(row=>row.purpose==='UPSTREAM_REFERENCE');assert(head);
-   selected.push({deliveryId:effect.job.id,expectedHeadId:head.id});
+   effects.push(await f.begin());
+  }
+  // The send admission must remain serial because it locks the shared
+  // connection row. Completion and head reads are per-delivery operations,
+  // so settle them in bounded waves after all 100 authoritative admissions.
+  for(let offset=0;offset<effects.length;offset+=10){
+   const wave=effects.slice(offset,offset+10);
+   await Promise.all(wave.map(effect=>f.complete(effect)));
+   selected.push(...await Promise.all(wave.map(async effect=>{
+    const head=(await f.heads(effect.job.id)).find(row=>row.purpose==='UPSTREAM_REFERENCE');assert(head);
+    return{deliveryId:effect.job.id,expectedHeadId:head.id};
+   })));
   }
   const batch=await f.operator('META_COST_REASSESS',f.accountId,{purpose:'UPSTREAM_REFERENCE',items:selected});assert.equal(batch.count,100);
   await assert.rejects(()=>f.operator('META_COST_REASSESS',f.accountId,{purpose:'UPSTREAM_REFERENCE',items:[...selected,{deliveryId:randomUUID(),expectedHeadId:randomUUID()}]}),code('22023'));
@@ -110,13 +120,18 @@ export async function verifyMetaCostFactAndBatchBounds(options){
   // Every fact enters through an authenticated signed Meta envelope and the
   // incumbent inbound worker. Bounded envelopes keep the existing ingress and
   // worker limits intact. READ facts do not replace DELIVERED charge time.
+  // Preserve the signed 100-status envelope bound while submitting the ten
+  // independent envelopes together. The worker still drains every event and
+  // the final count assertion covers all 999 receipts.
+  const envelopes=[];
   for(let offset=0;offset<999;offset+=100){
    const count=Math.min(100,999-offset);
-   await f.emitStatuses(Array.from({length:count},(_,index)=>({id:effect.external,status:'read',timestamp:String(now-1100+offset+index),
-    recipient_user_id:'SA.SyntheticCost',pricing:f.pricing})));
-   let drained=0;for(let wave=0;wave<101;wave++){const result=await f.drain();drained+=result.events;if(!result.events)break;if(wave===100)assert.fail('Receipt drain failed its bounded progress limit');}
-   assert.equal(drained,count);
+   envelopes.push(f.emitStatuses(Array.from({length:count},(_,index)=>({id:effect.external,status:'read',timestamp:String(now-1100+offset+index),
+    recipient_user_id:'SA.SyntheticCost',pricing:f.pricing}))));
   }
+  await Promise.all(envelopes);
+  let drained=0;for(let wave=0;wave<101;wave++){const result=await f.drain();drained+=result.events;if(!result.events)break;if(wave===100)assert.fail('Receipt drain failed its bounded progress limit');}
+  assert.equal(drained,999);
   const basis=async()=>(await f.heads(effect.job.id))[0].pricing_basis;
   const count=(await f.tx(f.worker,f.tenantId,c=>c.query('SELECT count(*)::integer n FROM delivery_receipts WHERE tenant_id=$1 AND delivery_id=$2',[f.tenantId,effect.job.id]))).rows[0].n;
   assert.equal(count,1000);assert.equal((await basis()).complete,true);assert.equal((await basis()).state,'COHERENT');
