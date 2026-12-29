@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Client } from "pg";
+
+async function withTenant(client, tenantId, work) {
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+    const result = await work();
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+export async function verifyPolicyResolver(adminUrl, appUrl) {
+  const admin = new Client({ connectionString: adminUrl, statement_timeout: 15000 });
+  const app = new Client({ connectionString: appUrl, statement_timeout: 15000 });
+  await admin.connect();
+  await app.connect();
+  const tenantId = randomUUID();
+  const planId = randomUUID();
+  const teamId = randomUUID();
+  const mailboxId = randomUUID();
+  const userId = randomUUID();
+  const policyKey = `fixture.policy.${tenantId.replaceAll("-", "")}`;
+  try {
+    await admin.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES($1,'Policy resolver fixture',$2,'ACTIVE')",
+      [tenantId, `policy-${tenantId}`],
+    );
+    await admin.query(
+      "INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1,$2,$3,'Policy fixture user')",
+      [userId, `policy-${userId}`, `${userId}@example.invalid`],
+    );
+    await admin.query(
+      "INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES($1,$2,'tenant_owner')",
+      [tenantId, userId],
+    );
+    const write = (scope, id, owner, value, expected = 0) => app.query(
+      "SELECT * FROM app.save_policy_configuration($1,$2,$3,$4,$5::jsonb,$6,$7,$8)",
+      [policyKey, scope, id, owner, JSON.stringify(value), expected, "fixture-user", randomUUID()],
+    );
+    await admin.query(
+      "INSERT INTO policy_definitions(policy_key,value_schema,default_value) VALUES($1,$2::jsonb,$3::jsonb)",
+      [policyKey, JSON.stringify({ type: "object", additionalProperties: false, properties: {
+        nested: { type: "object" }, enabled: { type: "boolean" }, source: { type: "string" },
+      } }), JSON.stringify({ nested: { from: "default", shared: "default" }, enabled: false })],
+    );
+    await withTenant(app, tenantId, async () => {
+      assert.equal((await write("SYSTEM", null, null, { nested: { shared: "system", system: true } })).rows[0].version, "1");
+      assert.equal((await write("PLAN", planId, null, { nested: { plan: true } })).rows[0].version, "1");
+      assert.equal((await write("TENANT", tenantId, tenantId, { nested: { tenant: true }, enabled: true })).rows[0].version, "1");
+      assert.equal((await write("TEAM", teamId, tenantId, { nested: { team: true } })).rows[0].version, "1");
+      assert.equal((await write("MAILBOX", mailboxId, tenantId, { nested: { mailbox: true } })).rows[0].version, "1");
+      assert.equal((await write("USER", userId, tenantId, { nested: { user: true }, source: "user" })).rows[0].version, "1");
+      const resolved = (await app.query(
+        "SELECT * FROM app.resolve_policy_configuration($1,$2,$3,$4,$5,$6)",
+        [policyKey, planId, tenantId, teamId, mailboxId, userId],
+      )).rows[0];
+      assert.deepEqual(resolved.value, {
+        nested: { from: "default", shared: "system", system: true, plan: true, tenant: true, team: true, mailbox: true, user: true },
+        enabled: true,
+        source: "user",
+      });
+      assert.equal(resolved.source_scope_type, "USER");
+      assert.equal(Number(resolved.version), 1);
+      await assert.rejects(
+        write("USER", userId, tenantId, { source: "stale" }, 0),
+        error => error.code === "40001",
+      );
+      await assert.rejects(
+        write("USER", userId, tenantId, { enabled: "yes" }, 1),
+        error => error.code === "22023",
+      );
+      await assert.rejects(
+        app.query("UPDATE policy_configuration_versions SET value='{}'::jsonb WHERE policy_key=$1", [policyKey]),
+        error => error.code === "42501",
+      );
+      const visible = await app.query(
+        "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE policy_key=$1",
+        [policyKey],
+      );
+      assert.equal(visible.rows[0].count, 6, "tenant RLS hides global versions from direct reads");
+    });
+    const compatibility = (await withTenant(app, tenantId, () => app.query(
+      "SELECT value FROM app.resolve_policy_configuration('workspace.settings',NULL,$1,NULL,NULL,NULL)", [tenantId],
+    ))).rows[0].value;
+    assert.equal(compatibility.accent_color, "#5B5BD6");
+    await admin.query(
+      "UPDATE tenant_settings SET accent_color='#123456',updated_at=now() WHERE tenant_id=$1",
+      [tenantId],
+    );
+    const synced = (await withTenant(app, tenantId, () => app.query(
+      "SELECT value FROM app.resolve_policy_configuration('workspace.settings',NULL,$1,NULL,NULL,NULL)", [tenantId],
+    ))).rows[0].value;
+    assert.equal(synced.accent_color, "#123456", "legacy tenant settings remain a compatibility source");
+    return { tenantId, policyKey };
+  } finally {
+    await app.end();
+    // Audit rows are append-only and intentionally retain this synthetic tenant in the isolated test database.
+    await admin.end();
+  }
+}
