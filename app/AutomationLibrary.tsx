@@ -261,6 +261,7 @@ export function AutomationLibrary({
           />
         </label>
         <Segmented<Filter>
+          className={styles.filters}
           label={t("library.filter")}
           onChange={(value) => {
             setFilter(value);

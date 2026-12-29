@@ -51,6 +51,7 @@ import {
 import styles from "./Shell.module.css";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
+import { shouldPollShellWaiting } from "./shell-waiting";
 import type { MoreWorkspacesState, WorkspaceOption } from "./WorkspaceSwitcher";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
 import { readUrlQueryParam, syncUrlViewParams } from "./url-view-state";
@@ -496,7 +497,7 @@ function TenantWasalXApp({
       if(isCurrent()){setWorkspaceLoadState("failed");setShellValidationState("failed")}
       return false;
     }
-  }, [initialData.tenant.id, role, runtime, cancelWorkspacePage]);
+  }, [initialData.tenant.id, role, runtime, cancelWorkspacePage, setMoreState]);
   const verifyWorkspaces=useCallback((signal?:AbortSignal)=>trackAccessCheck(loadWorkspaces(signal),accessCheck,shellVerified,signal),[loadWorkspaces]);
   // The initial check is published at layout time, before any view's mount effects, so their requests wait for it instead of being refused; the load itself starts a microtask later.
   useLayoutEffect(() => {
@@ -701,7 +702,7 @@ function TenantWasalXApp({
       if (isCurrent() && !isAbortError(problem)) setDashboardFreshness("stale");
       return false;
     }
-  }, [inboxScope, initialData.tenant.id, role]);
+  }, [inboxScope, initialData.tenant.id, role, setConnectionOverrides]);
   const refreshDashboard = useCallback((signal?: AbortSignal) => {
     dashboardScopeCache.invalidate(inboxScope);
     return loadDashboard(signal);
@@ -824,7 +825,7 @@ function TenantWasalXApp({
       if (!viewChanged && (sectionChanged || normalizedTarget.tab !== undefined)) window.dispatchEvent(new Event("wasalx:settings-tab"));
       if (viewChanged || sectionChanged || accountOpen) focusPageHeading();
     }
-  }, [applyNavigationTarget, canReadReview, focusPageHeading, inboxScope, isPrivateDemo, landing, loadDashboard, role, t, visibleViewIds]);
+  }, [applyNavigationTarget, canReadReview, focusPageHeading, inboxScope, isPrivateDemo, landing, loadDashboard, role, t, visibleViewIds, setConnectionOverrides, setAccountOpen, setQuery]);
   // Stable, so a memoized number card is not drawn again while the search is typed.
   const openConnection = useCallback((id: string) => navigate("connections", { connection: id }), [navigate]);
   const openAutomation = useCallback(() => navigate("automation"), [navigate]);
@@ -950,8 +951,15 @@ function TenantWasalXApp({
       throw problem;
     }
   }, [executeWorkspace]);
-  // Home polls that summary itself, so the shell asks only while another screen is open.
-  const shellReadsWaiting = canReadInbox && view !== "overview";
+  // Home polls that summary itself. Other views use the shell badge only when the
+  // tenant has a working help-desk instance. An unlinked or stopped instance
+  // deliberately returns 503 from /api/inbox, so avoid repeating that request
+  // on every non-Inbox view while preserving Inbox's existing error contract.
+  const shellReadsWaiting = shouldPollShellWaiting({
+    canReadInbox,
+    view,
+    workspaceHealth: caseWorkspaceHealth(liveData.health, 0).state,
+  });
   const loadWaiting = useCallback(async (signal?: AbortSignal) => {
     if (shellReadsWaiting) await executeCounted("WAITING_SUMMARY", {}, signal).catch(() => undefined);
   }, [shellReadsWaiting, executeCounted]);
@@ -960,7 +968,7 @@ function TenantWasalXApp({
     const result = await executeWorkspace<T & { available?: unknown }>(operation, input, signal);
     if (typeof result.available === "boolean") setAvailable(result.available);
     return result;
-  }, [executeWorkspace]);
+  }, [executeWorkspace, setAvailable]);
   const canPollShell = shellValidationState === "ready" && expiredSessionReturnTo === null && !signingOut;
   useEffect(() => {
     if (!canPollShell) return;
@@ -997,11 +1005,11 @@ function TenantWasalXApp({
     window.history.pushState({ ...window.history.state, wasalxView: current.view, wasalxAccount: true }, "", window.location.href);
     setAccountOpen(true);
     window.requestAnimationFrame(() => accountHeadingRef.current?.focus({ preventScroll: true }));
-  }, []);
+  }, [setAccountOpen]);
   const closeAccount = useCallback(() => {
     if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) window.history.back();
     else setAccountOpen(false);
-  }, []);
+  }, [setAccountOpen]);
   const [supportTeamCount, setSupportTeamCount] = useState<{ scope: string; count: number; hasMore: boolean } | null>(null);
   const reportSupportTeamCount = useCallback((summary: { count: number; hasMore: boolean } | null) => {
     setSupportTeamCount(summary === null ? null : { scope: inboxScope, ...summary });
@@ -1106,7 +1114,7 @@ function TenantWasalXApp({
         action_reason: detail.action_reason ?? null,
       },
     }));
-  }, []);
+  }, [setConnectionOverrides]);
   useEffect(() => {
     if (Object.keys(connectionOverrides).length > 0) {
       dashboardScopeCache.invalidate(inboxScope);
@@ -1121,7 +1129,7 @@ function TenantWasalXApp({
         toastTimer.current = null;
       }, 3500);
     }
-  }, []);
+  }, [setToast]);
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
   }, []);

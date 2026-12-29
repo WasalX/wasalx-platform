@@ -279,6 +279,8 @@
   justify-content: flex-end;
   gap: var(--wx-space-2);
   margin-inline-start: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .actions > * {
@@ -759,8 +761,15 @@
   }
 
   .shell[data-settings="section"] .actions {
-    flex: none;
-    flex-wrap: nowrap;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    flex-wrap: wrap;
+  }
+
+  .tabs,
+  .shell :global(.bot-tabs) {
+    overflow: visible;
+    flex-wrap: wrap;
   }
 
   .shell[data-settings="section"] .back,

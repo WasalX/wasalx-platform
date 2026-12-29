@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { shouldPollShellWaiting } from "../app/shell-waiting.ts";
 import {
   chunkKeysForTenantView,
   createChunkPrefetcher,
@@ -24,6 +25,58 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
+
+test("shell waiting refresh avoids repeated 503s for an unlinked workspace", () => {
+  assert.equal(
+    shouldPollShellWaiting({
+      canReadInbox: false,
+      view: "automation",
+      workspaceHealth: "working",
+    }),
+    false,
+  );
+  assert.equal(
+    shouldPollShellWaiting({
+      canReadInbox: true,
+      view: "overview",
+      workspaceHealth: "working",
+    }),
+    false,
+  );
+  assert.equal(
+    shouldPollShellWaiting({
+      canReadInbox: true,
+      view: "automation",
+      workspaceHealth: "none",
+    }),
+    false,
+  );
+  assert.equal(
+    shouldPollShellWaiting({
+      canReadInbox: true,
+      view: "settings",
+      workspaceHealth: "attention",
+    }),
+    false,
+  );
+  assert.equal(
+    shouldPollShellWaiting({
+      canReadInbox: true,
+      view: "automation",
+      workspaceHealth: "working",
+    }),
+    true,
+  );
+  // Inbox retains its request and the existing 503 error surface.
+  assert.equal(
+    shouldPollShellWaiting({
+      canReadInbox: true,
+      view: "inbox",
+      workspaceHealth: "none",
+    }),
+    true,
+  );
+});
 
 function makeDashboard(tenantId, role, scope, marker = "v1") {
   return {
