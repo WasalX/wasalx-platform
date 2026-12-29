@@ -102,16 +102,19 @@ test("the server asks only for what the open view needs", async (t) => {
   process.env.CONTROL_API_URL = "http://control.invalid";
   const asked = [];
   let deliveryQuery;
+  let auditQuery;
   t.mock.method(globalThis, "fetch", async (url) => {
     const { pathname, search } = new URL(url);
     asked.push(pathname.replace("/v1/", ""));
     if (pathname === "/v1/deliveries") deliveryQuery = search;
+    if (pathname === "/v1/audit-events") auditQuery = search;
     return Response.json(/health|presentation$/u.test(pathname) ? {} : []);
   });
   const { getDashboardData } = await import(bridge);
   const read = async (role, scope) => {
     globalThis.dashboardScopeRole = role;
     asked.length = 0;
+    auditQuery = undefined;
     await getDashboardData(scope);
     return asked.toSorted();
   };
@@ -130,13 +133,16 @@ test("the server asks only for what the open view needs", async (t) => {
     await read("tenant_owner", "home"),
     [...always, "groups"].toSorted(),
   );
+  assert.equal(auditQuery, undefined, "owners with ticket access do not request home audit activity");
   assert.deepEqual(
     await read("auditor", "home"),
     [...always, "audit-events", "groups"].toSorted(),
   );
+  assert.equal(auditQuery, "?routine=exclude&limit=4");
   assert.deepEqual(
     await read("tenant_owner", undefined),
     everything.toSorted(),
   );
   assert.equal(deliveryQuery, "", "the message list reads every message");
+  assert.equal(auditQuery, "?routine=exclude", "full dashboard reads the default audit page");
 });

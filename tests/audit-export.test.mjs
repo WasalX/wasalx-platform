@@ -331,6 +331,47 @@ test("audit activity uses a complete cursor and excludes routine no-op checks be
   assert.equal(calls[1].values[3], true);
 });
 
+test("audit list limit is validated, bounds the SQL page, and keeps the response shape", async () => {
+  const calls = [];
+  const row = {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab",
+    actor_type: "USER",
+    actor_id: request.principal.userId,
+    actor_display_name: "Auditor",
+    action: "connection.updated",
+    target_type: "connection",
+    target_id: "connection-1",
+    request_id: "request-1",
+    previous_value: null,
+    new_value: { state: "WORKING" },
+    created_at: "2026-08-20T12:29:00.000Z",
+  };
+  const controller = new AuditController({
+    rows: async (_tenant, sql, values) => {
+      calls.push({ sql, values });
+      return [row];
+    },
+  });
+  const defaultPage = await controller.list(request);
+  assert.deepEqual(defaultPage, [row]);
+  assert.match(calls[0].sql, /ORDER BY a\.created_at DESC,a\.id DESC LIMIT 100/u);
+  const homePage = await controller.list(request, undefined, undefined, "exclude", undefined, { limit: "4" });
+  assert.deepEqual(homePage, [row]);
+  assert.match(calls[1].sql, /ORDER BY a\.created_at DESC,a\.id DESC LIMIT 4/u);
+  assert.equal(calls[1].values[3], false, "routine exclusion remains enabled");
+  await controller.list(request, undefined, undefined, undefined, undefined, { limit: "1" });
+  assert.match(calls[2].sql, /ORDER BY a\.created_at DESC,a\.id DESC LIMIT 1/u);
+  await controller.list(request, undefined, undefined, undefined, undefined, { limit: "100" });
+  assert.match(calls[3].sql, /ORDER BY a\.created_at DESC,a\.id DESC LIMIT 100/u);
+  for (const invalid of ["0", "101", "1.5", "abc", "", ["4"], 4]) {
+    await assert.rejects(
+      () => controller.list(request, undefined, undefined, undefined, undefined, { limit: invalid }),
+      (error) => error instanceof BadRequestException && /between 1 and 100/u.test(error.message),
+      `invalid limit ${JSON.stringify(invalid)}`,
+    );
+  }
+});
+
 test("audit filters combine by area, person and time, and the export records what it was limited to", async () => {
   const calls = [];
   const query = async (sql, values) => { calls.push({ sql, values }); return { rows: [], rowCount: 0 }; };

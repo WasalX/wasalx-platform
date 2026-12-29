@@ -73,6 +73,8 @@ function auditPageSql(where: string, limit: string, namedRoots?: string) {
 }
 
 const AUDIT_TARGET_LOOKUP_MAX_BYTES = 2048;
+const AUDIT_LIST_DEFAULT_LIMIT = 100;
+const AUDIT_LIST_MAX_LIMIT = 100;
 
 function auditTargetFilter(targetId: string, parameter = "$5") {
   if (Buffer.byteLength(targetId, "utf8") <= AUDIT_TARGET_LOOKUP_MAX_BYTES) {
@@ -138,6 +140,7 @@ export class AuditController {
       cursor === undefined ? null : isoTimestamp(cursor, "cursor");
     const parsedCursorId =
       cursorId === undefined ? null : uuid(cursorId, "cursor ID");
+    const limit = auditListLimit(query.limit);
     const includeRoutine = auditRoutine(routineValue) === "include";
     const targetId = auditTargetId(rawTargetId);
     const values: unknown[] = [
@@ -187,7 +190,7 @@ export class AuditController {
          ))
          ${targetId === undefined ? "" : auditTargetFilter(targetId)}
          ${range} ${conditions}`,
-        "100",
+        String(limit),
         namedRoots,
       ),
       values,
@@ -459,6 +462,18 @@ function auditRoutine(value: string | undefined) {
     throw new BadRequestException("Audit routine filter is invalid");
   }
   return value;
+}
+
+function auditListLimit(value: unknown) {
+  if (value === undefined) return AUDIT_LIST_DEFAULT_LIMIT;
+  if (
+    typeof value !== "string" ||
+    !/^[1-9][0-9]{0,2}$/u.test(value) ||
+    Number(value) > AUDIT_LIST_MAX_LIMIT
+  ) {
+    throw new BadRequestException("Audit list limit must be between 1 and 100");
+  }
+  return Number(value);
 }
 
 export function uuid(value: unknown, label: string) {

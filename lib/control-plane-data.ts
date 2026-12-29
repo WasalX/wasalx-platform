@@ -255,7 +255,12 @@ export async function getDashboardData(scope: DashboardScope = "full") {
     // Health counts the problems; only those listed one by one are read.
     call<Row[]>(session, scope === "full" ? "/v1/deliveries" : `/v1/deliveries?attention=true&limit=${LISTED_PROBLEMS}`),
     auditAllowed && auditNeeded
-      ? call<Row[]>(session, "/v1/audit-events?routine=exclude")
+      ? call<Row[]>(
+          session,
+          scope === "home"
+            ? "/v1/audit-events?routine=exclude&limit=4"
+            : "/v1/audit-events?routine=exclude",
+        )
       : Promise.resolve([]),
     call<Row>(session, "/v1/health"),
     getWorkspacePresentation(session),
