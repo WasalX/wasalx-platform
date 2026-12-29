@@ -47,6 +47,8 @@ import {
   recordMetric,
   recordStructuredLog,
   safeErrorCode,
+  safeRequestId,
+  traceCarrierHeadersFrom,
   withSpan,
 } from "@wasalx/observability";
 
@@ -235,6 +237,12 @@ operationalMetrics.start();
 const mediaUploadAdmission=new MediaUploadAdmission(2,1);
 
 const server = createServer(async (request, response) => {
+  const telemetry = traceCarrierHeadersFrom({
+    traceparent: request.headers.traceparent,
+    tracestate: request.headers.tracestate,
+    requestId: request.headers["x-request-id"],
+  }, safeRequestId(typeof request.headers["x-request-id"] === "string" ? request.headers["x-request-id"] : undefined));
+  for (const [name, value] of Object.entries(telemetry)) response.setHeader(name, value);
   const costSource=request.url?.match(/^\/internal\/meta-cost-sources\/([0-9a-f-]{36})$/iu);
   if(costSource){
     if(request.method!=="PUT"&&request.method!=="GET"){response.writeHead(405,{allow:"PUT, GET"}).end();return;}

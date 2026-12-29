@@ -121,6 +121,9 @@ export const metricDefinitions = {
   wasalx_unmatched_diagnostic_purged_total: { kind: "counter", description: "Expired unmatched diagnostics purged" },
   wasalx_provisioning_operations_total: { kind: "counter", description: "Tenant provisioning step outcomes" },
   wasalx_provisioning_duration_seconds: { kind: "histogram", description: "Tenant provisioning step duration", unit: "s" },
+  wasalx_backup_operations_total: { kind: "counter", description: "Workspace backup outcomes" },
+  wasalx_backup_duration_seconds: { kind: "histogram", description: "Workspace backup duration", unit: "s" },
+  wasalx_notification_email_total: { kind: "counter", description: "Notification email delivery outcomes" },
   wasalx_media_quarantine_total: { kind: "counter", description: "Media or message quarantine outcomes" },
   wasalx_database_pool_connections: { kind: "gauge", description: "Database pool connections by state" },
   wasalx_dependency_ready: { kind: "gauge", description: "Runtime dependency readiness (1 ready, 0 unavailable)" },
@@ -244,6 +247,19 @@ export function traceCarrierHeaders(requestId?: string | null) {
     ...(carrier.tracestate ? { tracestate: carrier.tracestate } : {}),
     "x-request-id": carrier.requestId,
   };
+}
+
+/** Inject a child carrier while preserving the incoming W3C parent. */
+export function traceCarrierHeadersFrom(carrier: Partial<TraceCarrier> | Record<string, unknown>, requestId?: string | null) {
+  const parent = extractTraceCarrier(carrier);
+  const headers = context.with(parent, () => traceCarrierHeaders(requestId ?? (typeof carrier.requestId === "string" ? carrier.requestId : undefined)));
+  const incomingTrace = typeof carrier.traceparent === "string" ? traceParentPattern.exec(carrier.traceparent) : null;
+  if (incomingTrace && (!parseTraceParent(headers.traceparent) || parseTraceParent(headers.traceparent)?.traceId !== incomingTrace[1])) {
+    headers.traceparent = `00-${incomingTrace[1]}-${randomHex(8)}-${incomingTrace[3]}`;
+  }
+  const incomingState = typeof carrier.tracestate === "string" && carrier.tracestate.length <= 512 ? carrier.tracestate : undefined;
+  if (!headers.tracestate && incomingState) headers.tracestate = incomingState;
+  return headers;
 }
 
 export function extractTraceCarrier(carrier: Partial<TraceCarrier> | Record<string, unknown>): Context {
