@@ -2,18 +2,17 @@
 """Install or recover a digest-pinned DEV stack through the scoped Compose wrapper."""
 
 import argparse
-from contextlib import suppress
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
-from runpy import run_path
 import signal
 import subprocess
 import sys
-
+from contextlib import suppress
+from pathlib import Path
+from runpy import run_path
 
 HERE = Path(__file__).resolve().parent
 PULL = run_path(str(HERE / "templates/pull-agent.py"))
@@ -326,11 +325,13 @@ class Installation:
         )
         return self.prepared(path, old)
 
-    def compose(self, *args, seconds=30):
+    def compose(self, *args, seconds=30, source=None, output=None):
         return self.run(
             [*self.config["compose_command"], *args],
             f"Compose {args[0]}",
             seconds=seconds,
+            source=source,
+            output=output,
         )
 
     def activate(self, model):
@@ -390,15 +391,58 @@ class Installation:
         self.compose("up", "-d", "--wait", seconds=720)
 
     def postgres(self, service, tool, *args, **kwargs):
+        require(
+            service in {"postgres", "keycloak-postgresql", "zammad-postgresql"}
+            and service in self.databases,
+            "PostgreSQL service is not supported",
+        )
+        if (
+            service == "postgres"
+            and tool == "psql"
+            and args
+            == (
+                "-XqwAt",
+                "--dbname=wasalx",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-c",
+                PG_QUERY,
+            )
+        ):
+            require(not kwargs, "unexpected pg-ledger options")
+            return self.compose("pg-ledger", seconds=30)
+
         db = self.databases[service]
-        env = {
-            "PGHOST": "127.0.0.1",
-            "PGPORT": db["port"],
-            "PGUSER": db["user"],
-            "PGPASSWORD": db["password"],
-            "PGCONNECT_TIMEOUT": "10",
-        }
-        return self.run([tool, *args], tool, env=env, **kwargs)
+        if tool == "pg_dump" and args == (
+            "-Fc",
+            "-w",
+            "--dbname=" + db["database"],
+        ):
+            output = kwargs.pop("output", None)
+            seconds = kwargs.pop("seconds", 1200)
+            require(output is not None and not kwargs, "unexpected pg_dump options")
+            return self.compose("pg-dump", service, seconds=seconds, output=output)
+
+        if tool == "pg_restore" and args == ("--list",):
+            source = kwargs.pop("source", None)
+            seconds = kwargs.pop("seconds", 30)
+            require(source is not None and not kwargs, "unexpected pg_restore options")
+            return self.run([tool, *args], tool, seconds=seconds, source=source)
+
+        if tool == "pg_restore" and args == (
+            "--clean",
+            "--if-exists",
+            "--create",
+            "--exit-on-error",
+            "-w",
+            "--dbname=postgres",
+        ):
+            source = kwargs.pop("source", None)
+            seconds = kwargs.pop("seconds", 1200)
+            require(source is not None and not kwargs, "unexpected pg_restore options")
+            return self.compose("pg-restore", service, seconds=seconds, source=source)
+
+        raise Refusal("unsupported PostgreSQL invocation")
 
     def snapshot_path(self, service):
         return self.config["snapshot_dir"] / f"{self.work.name}.{service}.dump"
