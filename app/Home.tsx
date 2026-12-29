@@ -46,6 +46,7 @@ import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { isOpaqueIdentifier, RelativeTime, type RecordRow } from "./tenant-ui";
 import styles from "./Home.module.css";
 import type { WorkspaceHealthState } from "./shell-waiting";
+import { PlatformNoticeBanner } from "./PlatformNoticeBanner";
 
 /** A customer who waits longer than this is marked red. */
 const LONG_WAIT_SECONDS = 15 * 60;
@@ -157,6 +158,7 @@ export const HomeScreen = memo(function HomeScreen({
 
   return (
     <div className={canReadCases && !agent ? styles.home : styles.narrow}>
+      <PlatformNoticeBanner />
       {canReadCases ? null : (
         <div className={styles.notice}>
           <MarketingIcon name="info" />
@@ -790,6 +792,16 @@ function Setup({
 }) {
   const { t } = useI18n();
   const id = useId();
+  const activationRows = [
+    { key: "team", icon: "people" as IconName, view: "team" },
+    { key: "routing", icon: "route" as IconName, view: "settings" },
+    { key: "hours", icon: "clock" as IconName, view: "settings" },
+    { key: "replies", icon: "send" as IconName, view: "settings" },
+    { key: "billing", icon: "money" as IconName, view: "billing" },
+    { key: "security", icon: "lock" as IconName, view: "account" },
+    { key: "privacy", icon: "shield" as IconName, view: "settings" },
+    { key: "developer", icon: "key" as IconName, view: "settings" },
+  ] as const;
   const current = number ? 1 : 0;
   const steps: {
     icon: IconName;
@@ -832,6 +844,16 @@ function Setup({
       title: t("home.setup.test"),
       detail: t("home.setup.testDetail"),
     },
+    ...activationRows.map((row) => ({
+      icon: row.icon,
+      title: t(`home.setup.${row.key}`),
+      detail: t(`home.setup.${row.key}Detail`),
+      action: (
+        <Button onClick={() => navigate(row.view)}>
+          {t(`home.setup.${row.key}Action`)}
+        </Button>
+      ),
+    })),
   ];
   return (
     <section

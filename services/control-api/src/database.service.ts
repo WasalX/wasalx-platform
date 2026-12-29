@@ -84,6 +84,9 @@ export class DatabaseService implements OnModuleDestroy {
   async purgeAccessRequests(){await this.pool.query("SELECT app.purge_access_requests()")}
   async publicSite(){return(await this.pool.query<{site:Record<string,unknown>}>("SELECT app.public_site() AS site")).rows[0]!.site}
   async publicMessagingState(){return(await this.pool.query<{state:string}>("SELECT app.public_messaging_state() AS state")).rows[0]?.state??"unknown"}
+  async publicStatusOverview(){return(await this.pool.query<{result:Record<string,unknown>}>("SELECT app.public_status_overview() AS result")).rows[0]?.result??{components:[],incidents:[],maintenance:[],notices:[]}}
+  async tenantStatusNotices(tenantId:string,userId:string,cursor:string|null,limit:number){return this.withTenant(tenantId,async client=>(await client.query<{result:Record<string,unknown>}>("SELECT app.tenant_status_notices($1,$2,$3) AS result",[userId,cursor,limit])).rows[0]?.result??{items:[],nextCursor:null})}
+  async acknowledgeStatusNotice(tenantId:string,userId:string,noticeId:string){return this.withTenant(tenantId,async client=>(await client.query<{result:Record<string,unknown>}>("SELECT app.acknowledge_status_notice($1,$2) AS result",[noticeId,userId])).rows[0]!.result)}
   async rows<T extends QueryResultRow>(tenantId:string,sql:string,values:unknown[]=[]){return this.withTenant(tenantId,async(client)=>(await client.query<T>(sql,values)).rows)}
   async resolveApiKey(digest:string){const result=await this.pool.query<{tenant_id:string;api_key_id:string;scopes:string[];touch_due:boolean}>("SELECT * FROM app.resolve_api_key($1)",[digest]);return result.rows[0]??null}
   async acceptTenantInvitation(input:{tokenHash:string;oidcSubject:string;email:string;displayName:string}){

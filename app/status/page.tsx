@@ -11,6 +11,7 @@ import {
 import { StatusBadge } from "../design-system/primitives";
 import { PublicPage } from "../public-pages/PublicPage";
 import styles from "../public-pages/public-pages.module.css";
+import type { StatusLocale } from "../../packages/core/src/platform-status.ts";
 
 export const dynamic = "force-dynamic";
 const tones = {
@@ -34,6 +35,7 @@ export default async function StatusPage() {
     readServiceStatus(),
   ]);
   const t = createTranslator(getPublicMessages(locale));
+  const language = locale as StatusLocale;
   return (
     <PublicPage
       locale={locale}
@@ -61,6 +63,83 @@ export default async function StatusPage() {
           })}
         </ul>
       </section>
+      {status.components?.length ? (
+        <section className={styles.status} aria-labelledby="status-components">
+          <h2 id="status-components">{t("public.status.components")}</h2>
+          <ul>
+            {status.components.map((component) => (
+              <li key={component.id}>
+                <span>
+                  <strong>{component.name[language]}</strong>
+                  <small>{component.description[language]}</small>
+                </span>
+                <StatusBadge
+                  tone={
+                    component.state === "OPERATIONAL"
+                      ? "success"
+                      : component.state === "DEGRADED"
+                        ? "warning"
+                        : "danger"
+                  }
+                >
+                  {component.state}
+                </StatusBadge>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {status.incidents?.length ? (
+        <section className={styles.status} aria-labelledby="status-incidents">
+          <h2 id="status-incidents">{t("public.status.incidents")}</h2>
+          <ul>
+            {status.incidents.map((incident) => (
+              <li key={incident.id}>
+                <span>
+                  <strong>{incident.title[language]}</strong>
+                  <small>{incident.body[language]}</small>
+                </span>
+                <StatusBadge
+                  tone={incident.state === "MONITORING" ? "warning" : "danger"}
+                >
+                  {incident.state}
+                </StatusBadge>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {status.maintenance?.length ? (
+        <section className={styles.status} aria-labelledby="status-maintenance">
+          <h2 id="status-maintenance">{t("public.status.maintenance")}</h2>
+          <ul>
+            {status.maintenance.map((window) => (
+              <li key={window.id}>
+                <span>
+                  <strong>{window.title[language]}</strong>
+                  <small>{window.body[language]}</small>
+                </span>
+                <StatusBadge>{window.timeZone}</StatusBadge>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {status.notices?.length ? (
+        <section className={styles.status} aria-labelledby="status-notices">
+          <h2 id="status-notices">{t("public.status.notices")}</h2>
+          <ul>
+            {status.notices.map((notice) => (
+              <li key={notice.id}>
+                <span>
+                  <strong>{notice.title[language]}</strong>
+                  <small>{notice.body[language]}</small>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <p className={styles.links}>
         <time dateTime={status.checkedAt}>
           {t("public.status.checked", {

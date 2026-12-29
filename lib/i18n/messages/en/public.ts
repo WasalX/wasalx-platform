@@ -36,6 +36,10 @@ export const englishPublicMessages = {
   "public.status.refresh": "Check again",
   "public.status.note":
     "These results come from live checks, repeated at most every 30 seconds. They don’t cover problems inside WhatsApp or your own email provider.",
+  "public.status.components": "Platform components",
+  "public.status.incidents": "Current incidents",
+  "public.status.maintenance": "Maintenance windows",
+  "public.status.notices": "Platform notices",
   "public.request.title": "Request access",
   "public.request.description":
     "Tell us about your team. We set up each workspace ourselves, so we’ll email you to agree the next steps.",

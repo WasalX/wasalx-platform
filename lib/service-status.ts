@@ -1,5 +1,6 @@
 import { isControlPlaneBackend } from "./backend.ts";
 import { readBoundedJson } from "./bounded-json.ts";
+import type { PublicStatus } from "../packages/core/src/platform-status.ts";
 
 export const SERVICE_NAMES = ["workspace", "signIn", "messaging"] as const;
 export type ServiceName = (typeof SERVICE_NAMES)[number];
@@ -8,6 +9,10 @@ export type ServiceStatus = {
   overall: ServiceState;
   services: Partial<Record<ServiceName, ServiceState>>;
   checkedAt: string;
+  components?: PublicStatus["components"];
+  incidents?: PublicStatus["incidents"];
+  maintenance?: PublicStatus["maintenance"];
+  notices?: PublicStatus["notices"];
 };
 
 type Probes = {
@@ -46,7 +51,23 @@ export async function checkServiceStatus(
     (["outage", "degraded", "unknown"] as const).find((value) =>
       Object.values(services).includes(value),
     ) ?? "operational";
-  return { overall, services, checkedAt: now.toISOString() };
+  return {
+    overall,
+    services,
+    checkedAt: now.toISOString(),
+    ...(api?.components instanceof Array
+      ? { components: api.components as PublicStatus["components"] }
+      : {}),
+    ...(api?.incidents instanceof Array
+      ? { incidents: api.incidents as PublicStatus["incidents"] }
+      : {}),
+    ...(api?.maintenance instanceof Array
+      ? { maintenance: api.maintenance as PublicStatus["maintenance"] }
+      : {}),
+    ...(api?.notices instanceof Array
+      ? { notices: api.notices as PublicStatus["notices"] }
+      : {}),
+  };
 }
 
 const CACHE_MS = 30_000;
@@ -71,6 +92,10 @@ async function load(): Promise<ServiceStatus> {
         messaging: "unknown",
       },
       checkedAt: new Date().toISOString(),
+      components: [],
+      incidents: [],
+      maintenance: [],
+      notices: [],
     };
   return checkServiceStatus({
     controlApi: async () => {
