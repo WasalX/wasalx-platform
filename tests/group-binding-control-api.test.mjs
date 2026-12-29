@@ -58,13 +58,24 @@ test("summary projection returns every authorized group as id and enabled withou
   assert.deepEqual(result, summaryRows, "summary mode must retain all rows, including every enabled group");
   assert.equal(calls, 1, "summary mode must skip the full-list activation-readiness query");
   assert.equal(statement.tenant, tenantId, "summary mode remains tenant scoped");
-  assert.deepEqual(statement.values, [tenantId, null, 200, null, null]);
+  assert.equal(statement.values.length, 4, "summary mode without search must bind exactly four values");
+  assert.deepEqual(statement.values, [tenantId, null, 200, null]);
   assert.match(statement.sql, /SELECT g\.id,[\s\S]*COALESCE\(b\.state = 'ACTIVE', false\) AS enabled/u);
   assert.match(statement.sql, /g\.tenant_id = \$1/u);
   assert.match(statement.sql, /LIMIT \$3/u);
+  assert.match(statement.sql, /g\.connection_id=\$4/u);
+  assert.doesNotMatch(statement.sql, /\$5/u, "summary mode without search must use dense parameters through $4 only");
   assert.doesNotMatch(statement.sql, /activation_ready/u);
   assert.doesNotMatch(statement.sql, /LEFT JOIN rule_sets/u, "summary mode without search should not join rule sets");
   assert.deepEqual(Object.keys(result[0]).sort(), ["enabled", "id"]);
+
+  const summaryCalls = calls;
+  await controller.list(request, undefined, "200", "Example", undefined, "summary");
+  assert.equal(statement.values.length, 5, "summary mode with search must bind exactly five values");
+  assert.deepEqual(statement.values, [tenantId, null, 200, null, "Example"]);
+  assert.match(statement.sql, /LEFT JOIN rule_sets/u, "summary mode with search must join rule sets");
+  assert.match(statement.sql, /\$5::text/u, "summary search must use the dense fifth parameter");
+  assert.match(statement.sql, /g\.connection_id=\$4/u);
 
   const fullRows = summaryRows.map((row) => ({
     ...row,
@@ -93,7 +104,7 @@ test("summary projection returns every authorized group as id and enabled withou
   }, readyCatalogs);
   await fullController.list(request, undefined, "200");
   assert.equal(fullCalls, 2, "normal lists retain the readiness query");
-  assert.ok(calls < fullCalls, "summary mode query-count proxy must improve over the normal list");
+  assert.ok(summaryCalls < fullCalls, "summary mode query-count proxy must improve over the normal list");
 
   await assert.rejects(
     () => controller.list(request, undefined, "200", undefined, undefined, "unsupported"),

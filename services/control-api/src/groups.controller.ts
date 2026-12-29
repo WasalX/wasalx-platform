@@ -146,7 +146,7 @@ export class GroupsController {
               AND r.tenant_id = b.tenant_id`
         : "";
       const summarySearch = query
-        ? "AND ($4::text IS NULL OR position(lower($4) in lower(concat_ws(' ',COALESCE(g.wasalx_name,g.display_name),b.zammad_group_id,r.name)))>0)"
+        ? "AND ($5::text IS NULL OR position(lower($5) in lower(concat_ws(' ',COALESCE(g.wasalx_name,g.display_name),b.zammad_group_id,r.name)))>0)"
         : "";
       return this.database.rows<{ id: string; enabled: boolean }>(
         request.principal.tenantId,
@@ -166,10 +166,12 @@ export class GroupsController {
             WHERE g.tenant_id = $1
               AND ($2::uuid IS NULL OR (COALESCE(g.wasalx_name,g.display_name),g.id)>(SELECT display_name,id FROM cursor))
               ${summarySearch}
-              AND ($5::uuid IS NULL OR g.connection_id=$5)
+              AND ($4::uuid IS NULL OR g.connection_id=$4)
             ORDER BY COALESCE(g.wasalx_name, g.display_name),g.id
             LIMIT $3`,
-        [request.principal.tenantId, after ?? null, limit, query || null, connectionId ?? null],
+        query
+          ? [request.principal.tenantId, after ?? null, limit, connectionId ?? null, query]
+          : [request.principal.tenantId, after ?? null, limit, connectionId ?? null],
       );
     }
     const rows=await this.database.rows<Record<string,unknown>&{id:string}>(
