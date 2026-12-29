@@ -131,12 +131,41 @@ export class GroupsController {
   @Get()
   @Requires("group:read")
   async list(@Req() request: AuthenticatedRequest, @Query("after") after?: string, @Query("limit") limitValue?: string,
-    @Query("q") queryValue?: string, @Query("connection") connectionId?: string) {
+    @Query("q") queryValue?: string, @Query("connection") connectionId?: string,
+    @Query("projection") projectionValue?: string) {
     if (after !== undefined && !UUID.test(after)) throw new BadRequestException("Group cursor is invalid");
     if (connectionId !== undefined && !UUID.test(connectionId)) throw new BadRequestException("Connection filter is invalid");
     const query=queryValue?.trim();
     if (query && [...query].length>160) throw new BadRequestException("Group search is too long");
     const limit = boundedListLimit(limitValue, "Group");
+    const projection = groupProjection(projectionValue);
+    if (projection === "summary") {
+      return this.database.rows<{ id: string; enabled: boolean }>(
+        request.principal.tenantId,
+        `WITH cursor AS (
+           SELECT COALESCE(wasalx_name,display_name) AS display_name,id
+             FROM whatsapp_groups WHERE tenant_id=$1 AND id=$2
+         ) SELECT g.id,
+                  (b.state = 'ACTIVE') AS enabled
+             FROM whatsapp_groups g
+             JOIN connections c
+               ON c.id = g.connection_id
+              AND c.tenant_id = g.tenant_id
+        LEFT JOIN group_bindings b
+               ON b.whatsapp_group_id = g.id
+              AND b.tenant_id = g.tenant_id
+        LEFT JOIN rule_sets r
+               ON r.id = b.rule_set_id
+              AND r.tenant_id = b.tenant_id
+            WHERE g.tenant_id = $1
+              AND ($2::uuid IS NULL OR (COALESCE(g.wasalx_name,g.display_name),g.id)>(SELECT display_name,id FROM cursor))
+              AND ($4::text IS NULL OR position(lower($4) in lower(concat_ws(' ',COALESCE(g.wasalx_name,g.display_name),b.zammad_group_id,r.name)))>0)
+              AND ($5::uuid IS NULL OR g.connection_id=$5)
+            ORDER BY COALESCE(g.wasalx_name, g.display_name),g.id
+            LIMIT $3`,
+        [request.principal.tenantId, after ?? null, limit, query || null, connectionId ?? null],
+      );
+    }
     const rows=await this.database.rows<Record<string,unknown>&{id:string}>(
       request.principal.tenantId,
       `WITH cursor AS (
@@ -631,6 +660,7 @@ function validateBinding(body: BindingInput, groupId: string) {
 function positiveRevision(value:unknown){if(!Number.isSafeInteger(value)||Number(value)<1)throw new BadRequestException("expectedRevision must be a positive integer");return Number(value)}
 function nonNegativeRevision(value:unknown){if(!Number.isSafeInteger(value)||Number(value)<0)throw new BadRequestException("expectedRevision must be a non-negative integer");return Number(value)}
 function boundedListLimit(value:string|undefined,label:string){if(value===undefined)return 200;if(!/^[1-9][0-9]{0,2}$/u.test(value)||Number(value)>200)throw new BadRequestException(`${label} limit is invalid`);return Number(value)}
+function groupProjection(value:string|undefined):"full"|"summary"{if(value===undefined||value==="full")return"full";if(value==="summary")return"summary";throw new BadRequestException("Group projection is invalid")}
 function operationHash(value:unknown){return createHash("sha256").update(JSON.stringify(value)).digest("hex")}
 
 function mapGroupDesignationConflict(error:unknown):never{

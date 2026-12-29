@@ -73,6 +73,17 @@ test("only tenant administrators can access group invite links through the contr
   }
 });
 
+test("group summary projection keeps the group:read role boundary", () => {
+  const guard = new PermissionGuard(new Reflector());
+  const handler = GroupsController.prototype.list;
+  for (const role of ["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"])
+    assert.equal(guard.canActivate(permissionContext(GroupsController, handler, { role })), true);
+  assert.throws(
+    () => guard.canActivate(permissionContext(GroupsController, handler, undefined)),
+    ForbiddenException,
+  );
+});
+
 test("every registered control API route declares a tenant permission or explicitly skips tenant auth", () => {
   const reflector = new Reflector();
   const scanner = new MetadataScanner();

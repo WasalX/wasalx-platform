@@ -102,12 +102,20 @@ test("the server asks only for what the open view needs", async (t) => {
   process.env.CONTROL_API_URL = "http://control.invalid";
   const asked = [];
   let deliveryQuery;
+<<<<<<< HEAD
   let auditQuery;
+=======
+  let groupQuery;
+>>>>>>> f9b1f969 (perf: project compact group summaries on home dashboard)
   t.mock.method(globalThis, "fetch", async (url) => {
     const { pathname, search } = new URL(url);
     asked.push(pathname.replace("/v1/", ""));
     if (pathname === "/v1/deliveries") deliveryQuery = search;
+<<<<<<< HEAD
     if (pathname === "/v1/audit-events") auditQuery = search;
+=======
+    if (pathname === "/v1/groups") groupQuery = search;
+>>>>>>> f9b1f969 (perf: project compact group summaries on home dashboard)
     return Response.json(/health|presentation$/u.test(pathname) ? {} : []);
   });
   const { getDashboardData } = await import(bridge);
@@ -133,12 +141,26 @@ test("the server asks only for what the open view needs", async (t) => {
     await read("tenant_owner", "home"),
     [...always, "groups"].toSorted(),
   );
+<<<<<<< HEAD
   assert.equal(auditQuery, undefined, "owners with ticket access do not request home audit activity");
+=======
+  assert.equal(groupQuery, "?limit=200&projection=summary");
+>>>>>>> f9b1f969 (perf: project compact group summaries on home dashboard)
   assert.deepEqual(
     await read("auditor", "home"),
     [...always, "audit-events", "groups"].toSorted(),
   );
+<<<<<<< HEAD
   assert.equal(auditQuery, "?routine=exclude&limit=4");
+=======
+  assert.equal(groupQuery, "?limit=200&projection=summary");
+  await read("tenant_owner", "lists");
+  assert.equal(
+    groupQuery,
+    "?limit=200",
+    "normal group views retain the full projection",
+  );
+>>>>>>> f9b1f969 (perf: project compact group summaries on home dashboard)
   assert.deepEqual(
     await read("tenant_owner", undefined),
     everything.toSorted(),
