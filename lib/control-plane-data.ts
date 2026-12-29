@@ -941,6 +941,7 @@ async function storedAlerts<T>(path: string): Promise<T | null> {
 
 export async function ownAccount(change: OwnAccountChange) {
   const { path, ...request } = ownAccountRequest(change);
+  if (change.action === "history") return call<{ events: Array<{ id: string; action: string; created_at: string }>; next_cursor: string | null }>(await currentPortalSession(), path, request);
   const result = await call<OwnAccount>(await currentPortalSession(), path, request);
   if (change.action === "rename") await renameCurrentSession(result.name);
   return result;

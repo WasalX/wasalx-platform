@@ -167,6 +167,14 @@ export class DatabaseService implements OnModuleDestroy {
     const { rows } = await this.pool.query<{ id: string | null }>("SELECT app.company_sign_in_workspace($1) AS id", [domain]);
     return rows[0]?.id ?? null;
   }
+  /** Whether an identity still has an active membership in any workspace. */
+  async hasActiveMembership(subject: string) {
+    const { rows } = await this.pool.query<{ active: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM app.resolve_oidc_memberships($1)) AS active",
+      [subject],
+    );
+    return rows[0]?.active === true;
+  }
   /** Which of these workspaces require this person to use company sign-in. */
   async companySignInRequired(subject: string, tenantIds: string[]) {
     const { rows } = await this.pool.query<{ id: string }>(

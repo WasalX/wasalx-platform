@@ -38,6 +38,11 @@ export function AccountSecurity({
   const [removing, setRemoving] = useState<string>();
   const [problem, setProblem] = useState<Problem>();
   const [notice, setNotice] = useState<string>();
+  const [history, setHistory] = useState<OwnAccount["sign_in_history"]>({
+    events: [],
+    next_cursor: null,
+  });
+  const [historyBusy, setHistoryBusy] = useState(false);
 
   const nameField = useRef<HTMLInputElement>(null);
   const editingName = name !== undefined;
@@ -83,11 +88,33 @@ export function AccountSecurity({
     },
     [fail],
   );
+  const loadHistory = useCallback(async (cursor?: string) => {
+    setHistoryBusy(true);
+    try {
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+      const response = await fetch(`/api/account/sign-in-history${query}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const next = (await response.json()) as NonNullable<
+        OwnAccount["sign_in_history"]
+      >;
+      setHistory((current) => ({
+        events: cursor
+          ? [...(current?.events ?? []), ...next.events]
+          : next.events,
+        next_cursor: next.next_cursor,
+      }));
+    } finally {
+      setHistoryBusy(false);
+    }
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     queueMicrotask(() => void load(controller.signal));
+    queueMicrotask(() => void loadHistory());
     return () => controller.abort();
-  }, [load]);
+  }, [load, loadHistory]);
 
   /** Sends one change and returns the saved result. */
   const change = async <Result,>(
@@ -392,6 +419,38 @@ export function AccountSecurity({
                     );
                   })}
                 </ul>
+              </Card>
+              <Card aria-labelledby="account-security-history">
+                <SectionHead
+                  id="account-security-history"
+                  title={t("account.securityHistory")}
+                />
+                <ul
+                  className={styles.rows}
+                  aria-labelledby="account-security-history"
+                >
+                  {(history?.events ?? []).map((entry) => (
+                    <li key={entry.id}>
+                      <Row
+                        title={t(
+                          `account.history.${entry.action.replace("account.", "")}` as MessageKey,
+                        )}
+                        detail={
+                          <RelativeTime pastOnly value={entry.created_at} />
+                        }
+                      />
+                    </li>
+                  ))}
+                </ul>
+                {history?.next_cursor ? (
+                  <Button
+                    disabled={historyBusy}
+                    loading={historyBusy}
+                    onClick={() => void loadHistory(history.next_cursor!)}
+                  >
+                    {t("account.loadMoreHistory")}
+                  </Button>
+                ) : null}
               </Card>
             </>
           ) : null}

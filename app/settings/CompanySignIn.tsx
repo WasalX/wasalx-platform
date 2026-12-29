@@ -37,10 +37,13 @@ export function CompanySignIn({
   const { t } = useI18n();
   const [settings, setSettings] = useState<CompanySignInSettings>();
   const [form, setForm] = useState({
+    protocol: "oidc" as "oidc" | "saml",
     name: "",
     issuer: "",
     clientId: "",
     clientSecret: "",
+    samlSsoUrl: "",
+    samlCertificate: "",
   });
   const [domain, setDomain] = useState("");
   const [busy, setBusy] = useState<string>();
@@ -51,10 +54,13 @@ export function CompanySignIn({
   const show = useCallback((next: CompanySignInSettings) => {
     setSettings(next);
     setForm({
+      protocol: next.provider?.protocol ?? "oidc",
       name: next.provider?.name ?? "",
-      issuer: next.provider?.issuer ?? "",
+      issuer: next.provider?.saml_entity_id ?? next.provider?.issuer ?? "",
       clientId: next.provider?.client_id ?? "",
       clientSecret: "",
+      samlSsoUrl: next.provider?.saml_sso_url ?? "",
+      samlCertificate: "",
     });
   }, []);
   const fail = useCallback(
@@ -147,10 +153,13 @@ export function CompanySignIn({
   const verified = settings?.domains.some((entry) => entry.verified) ?? false;
   const canEdit = editable && Boolean(settings?.available);
   const unchanged =
+    form.protocol === (provider?.protocol ?? "oidc") &&
     form.name === (provider?.name ?? "") &&
-    form.issuer === (provider?.issuer ?? "") &&
+    form.issuer === (provider?.saml_entity_id ?? provider?.issuer ?? "") &&
     form.clientId === (provider?.client_id ?? "") &&
-    !form.clientSecret;
+    !form.clientSecret &&
+    form.samlSsoUrl === (provider?.saml_sso_url ?? "") &&
+    !form.samlCertificate;
   const save = (event: FormEvent) => {
     event.preventDefault();
     void change(
@@ -158,8 +167,21 @@ export function CompanySignIn({
       "",
       "PUT",
       {
-        ...form,
-        clientSecret: form.clientSecret || undefined,
+        protocol: form.protocol,
+        name: form.name,
+        ...(form.protocol === "saml"
+          ? {
+              samlEntityId: form.issuer,
+              samlSsoUrl: form.samlSsoUrl,
+              samlCertificate: form.samlCertificate,
+            }
+          : {
+              issuer: form.issuer,
+              clientId: form.clientId,
+              clientSecret: form.clientSecret || undefined,
+            }),
+        clientSecret:
+          form.protocol === "oidc" ? form.clientSecret || undefined : undefined,
         expectedVersion: provider?.version ?? 0,
       },
       t("companySignIn.saved"),
@@ -179,7 +201,13 @@ export function CompanySignIn({
       <input
         id={`company-${name}`}
         dir="ltr"
-        maxLength={name === "clientSecret" ? 1_024 : 500}
+        maxLength={
+          name === "clientSecret"
+            ? 1_024
+            : name === "samlCertificate"
+              ? 8_192
+              : 500
+        }
         autoComplete="off"
         spellCheck={false}
         value={form[name]}
@@ -246,18 +274,56 @@ export function CompanySignIn({
         <>
           <form className={styles.form} onSubmit={save}>
             <div className={`settings-fields ${styles.fields}`}>
+              <label htmlFor="company-protocol">
+                {t("companySignIn.protocol")}
+                <select
+                  id="company-protocol"
+                  value={form.protocol}
+                  disabled={!canEdit}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      protocol: event.target.value as "oidc" | "saml",
+                    }))
+                  }
+                >
+                  <option value="oidc">{t("companySignIn.oidc")}</option>
+                  <option value="saml">{t("companySignIn.saml")}</option>
+                </select>
+              </label>
               {field("name", "tenant.settings.identity.provider", {
                 dir: "auto",
                 placeholder: t("tenant.settings.identity.providerPlaceholder"),
               })}
-              {field("issuer", "tenant.settings.identity.issuer", {
-                placeholder: t("tenant.settings.identity.issuerPlaceholder"),
-              })}
-              {field("clientId", "companySignIn.clientId")}
-              {field("clientSecret", "companySignIn.clientSecret", {
-                type: "password",
-                placeholder: provider ? t("companySignIn.secretSaved") : "",
-              })}
+              {field(
+                "issuer",
+                form.protocol === "saml"
+                  ? "companySignIn.samlEntity"
+                  : "tenant.settings.identity.issuer",
+                {
+                  placeholder: t(
+                    form.protocol === "saml"
+                      ? "companySignIn.samlEntityPlaceholder"
+                      : "tenant.settings.identity.issuerPlaceholder",
+                  ),
+                },
+              )}
+              {form.protocol === "saml" ? (
+                <>
+                  {field("samlSsoUrl", "companySignIn.samlSsoUrl")}
+                  {field("samlCertificate", "companySignIn.samlCertificate", {
+                    dir: "ltr",
+                  })}
+                </>
+              ) : (
+                <>
+                  {field("clientId", "companySignIn.clientId")}
+                  {field("clientSecret", "companySignIn.clientSecret", {
+                    type: "password",
+                    placeholder: provider ? t("companySignIn.secretSaved") : "",
+                  })}
+                </>
+              )}
             </div>
             <div className={styles.fact}>
               <span>
@@ -290,7 +356,9 @@ export function CompanySignIn({
                     unchanged ||
                     !form.name.trim() ||
                     !form.issuer.trim() ||
-                    !form.clientId.trim()
+                    (form.protocol === "oidc" && !form.clientId.trim()) ||
+                    (form.protocol === "saml" &&
+                      (!form.samlSsoUrl.trim() || !form.samlCertificate.trim()))
                   }
                 >
                   {t("tenant.settings.actions.save")}

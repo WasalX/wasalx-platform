@@ -967,6 +967,13 @@ export const arabicTenantMessages = {
   "tenant.settings.general.disclosureMessage": "الرسالة",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · إذا غيّرت النص، تصل الصيغة الجديدة إلى كل مجموعة مرة واحدة مع تأكيد الحالة التالية. لا يرسله تشغيل المجموعة.",
+  "companySignIn.protocol": "البروتوكول",
+  "companySignIn.oidc": "OpenID Connect",
+  "companySignIn.saml": "SAML 2.0",
+  "companySignIn.samlEntity": "معرّف كيان SAML",
+  "companySignIn.samlEntityPlaceholder": "https://idp.example.com/entity",
+  "companySignIn.samlSsoUrl": "رابط تسجيل الدخول الأحادي SAML",
+  "companySignIn.samlCertificate": "شهادة توقيع SAML",
   "companySignIn.intro":
     "اسمح للأشخاص بتسجيل الدخول بحساب شركتك، مثل Microsoft Entra ID أو Google Workspace.",
   "companySignIn.unavailable":

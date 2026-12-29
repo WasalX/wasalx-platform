@@ -1008,6 +1008,13 @@ export const englishTenantMessages = {
   "tenant.settings.general.disclosureMessage": "Message",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · If you change the text, each group gets the new one once, with its next case confirmation. Turning a group on does not send it.",
+  "companySignIn.protocol": "Protocol",
+  "companySignIn.oidc": "OpenID Connect",
+  "companySignIn.saml": "SAML 2.0",
+  "companySignIn.samlEntity": "SAML entity ID",
+  "companySignIn.samlEntityPlaceholder": "https://idp.example.com/entity",
+  "companySignIn.samlSsoUrl": "SAML single sign-on URL",
+  "companySignIn.samlCertificate": "SAML signing certificate",
   "companySignIn.intro":
     "Let people sign in with your company account, such as Microsoft Entra ID or Google Workspace.",
   "companySignIn.unavailable":

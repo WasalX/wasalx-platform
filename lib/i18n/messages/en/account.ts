@@ -51,7 +51,17 @@ export const englishAccountMessages = {
   "account.signOutDevice": "Sign out the device at {address}",
   "account.signOutOthers": "Sign out all others",
   "account.deviceSignedOut": "Signed out.",
+  "account.securityHistory": "Security history",
+  "account.loadMoreHistory": "Load more",
+  "account.history.password_changed": "Changed their password",
+  "account.history.authenticator_added": "Added an authenticator app",
+  "account.history.authenticator_removed": "Removed an authenticator app",
+  "account.history.name_changed": "Changed their name",
+  "account.history.sessions_ended": "Signed out other devices",
+  "account.history.offboarded": "Workspace access ended",
   "auditLog.action.account.name_changed": "changed their name",
+  "auditLog.action.account.offboarded":
+    "lost access after leaving their last workspace",
   "auditLog.action.account.sessions_ended": "signed out other devices",
   "auditLog.action.account.password_changed": "changed their password",
   "auditLog.action.account.authenticator_added": "added an authenticator app",
@@ -230,6 +240,7 @@ export const englishAccountMessages = {
   "auditLog.action.workspace.deletion_started": "started deleting the data",
   "auditLog.action.workspace.data_deleted": "finished deleting the data",
   "auditLog.action.workspace.closed": "closed the workspace",
-  "auditLog.action.team.invitation_teams_given": "gave an invited person their teams",
+  "auditLog.action.team.invitation_teams_given":
+    "gave an invited person their teams",
   "auditLog.action.team.invitation_accepted": "accepted an invitation",
 } as const;
