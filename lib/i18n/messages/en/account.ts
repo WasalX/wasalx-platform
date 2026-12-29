@@ -160,6 +160,7 @@ export const englishAccountMessages = {
   "auditLog.action.client_routing.created": "created a client route",
   "auditLog.action.client_routing.activated": "turned on a client route",
   "auditLog.action.developer.api_key_created": "created an API key",
+  "auditLog.action.developer.api_key_rotated": "rotated an API key",
   "auditLog.action.developer.api_key_revoked": "revoked an API key",
   "auditLog.action.developer.webhook_created": "added a webhook",
   "auditLog.action.developer.webhook_updated": "changed a webhook",

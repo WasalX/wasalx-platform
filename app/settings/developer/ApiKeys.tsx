@@ -59,9 +59,10 @@ export function ApiKeys({
   const now = useRelativeClock();
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<ApiKeyRow | null>(null);
+  const [rotating, setRotating] = useState<ApiKeyRow | null>(null);
   const paging = useDeveloperList<ApiKeyRow>(
     "api-keys",
-    !creating && !revoking,
+    !creating && !revoking && !rotating,
   );
   const { list } = paging;
   const date = (value: string) =>
@@ -120,14 +121,19 @@ export function ApiKeys({
                           {t(`developer.keys.state.${state}`)}
                         </Tag>
                         {manage && state === "active" ? (
-                          <Button
-                            aria-label={t("developer.keys.revokeNamed", {
-                              name: key.name,
-                            })}
-                            onClick={() => setRevoking(key)}
-                          >
-                            {t("developer.keys.revoke")}
-                          </Button>
+                          <>
+                            <Button onClick={() => setRotating(key)}>
+                              {t("developer.keys.rotate")}
+                            </Button>
+                            <Button
+                              aria-label={t("developer.keys.revokeNamed", {
+                                name: key.name,
+                              })}
+                              onClick={() => setRevoking(key)}
+                            >
+                              {t("developer.keys.revoke")}
+                            </Button>
+                          </>
                         ) : null}
                       </>
                     }
@@ -195,6 +201,16 @@ export function ApiKeys({
           }}
         />
       ) : null}
+      {rotating ? (
+        <RotateKey
+          keyRow={rotating}
+          mutationHeaders={mutationHeaders}
+          onClose={() => {
+            setRotating(null);
+            void list.reload();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -213,15 +229,16 @@ function KeyEditor({
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<ApiKeyScope[]>([]);
   const [days, setDays] = useState<string>("90");
+  const [rateLimit, setRateLimit] = useState("");
   const [checked, setChecked] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
-  const dirty = !created && Boolean(name || scopes.length);
+  const dirty = !created && Boolean(name || scopes.length || rateLimit);
   const guard = useDialogCloseGuard(
     onClose,
     change.busy,
     dirty,
-    JSON.stringify([name, scopes, days]),
+    JSON.stringify([name, scopes, days, rateLimit]),
   );
   const nameProblem =
     checked && (!name.trim() || name.trim().length > 100)
@@ -240,6 +257,7 @@ function KeyEditor({
       name: name.trim(),
       scopes,
       expiresInDays: days ? Number(days) : null,
+      rateLimitPerMinute: rateLimit ? Number(rateLimit) : null,
     });
     if (answer) setCreated(answer.key);
   };
@@ -327,6 +345,20 @@ function KeyEditor({
                   </select>
                 )}
               </SetupField>
+              <SetupField label={t("developer.keys.rateLimitLabel")}>
+                {(attributes) => (
+                  <input
+                    {...attributes}
+                    inputMode="numeric"
+                    min="1"
+                    max="100000"
+                    onChange={(event) => setRateLimit(event.target.value)}
+                    placeholder="—"
+                    type="number"
+                    value={rateLimit}
+                  />
+                )}
+              </SetupField>
             </fieldset>
           )}
         </div>
@@ -401,6 +433,68 @@ function RevokeKey({
           >
             {t("developer.keys.revoke")}
           </Button>
+        </footer>
+      </div>
+    </ModalDialog>
+  );
+}
+
+function RotateKey({
+  keyRow,
+  mutationHeaders,
+  onClose,
+}: {
+  keyRow: ApiKeyRow;
+  mutationHeaders: Record<string, string>;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const change = useDeveloperChange(mutationHeaders);
+  const [created, setCreated] = useState<string | null>(null);
+  const close = () => {
+    if (!change.busy) onClose();
+  };
+  const rotate = async () => {
+    const answer = await change.run<{ key: string }>(
+      "POST",
+      `api-keys/${keyRow.id}/rotate`,
+      {},
+    );
+    if (answer) setCreated(answer.key);
+  };
+  return (
+    <ModalDialog
+      aria-labelledby="rotate-key-title"
+      className="modal-backdrop"
+      close={close}
+      focusVersion={created}
+    >
+      <div className={`modal ${setup.editor}`}>
+        <header className={setup.editorHead}>
+          <h2 id="rotate-key-title">{t("developer.keys.rotate")}</h2>
+          <IconButton icon="close" label={t("common.actions.close")} onClick={close} />
+        </header>
+        <div className={setup.editorBody}>
+          <ChangeProblem area="keys" problem={change.problem} />
+          {created ? (
+            <SecretOnce
+              label={t("developer.keys.key")}
+              value={created}
+              warning={t("developer.keys.once")}
+            />
+          ) : null}
+        </div>
+        <footer className="modal-actions">
+          {created ? (
+            <Button onClick={onClose} variant="primary">{t("developer.done")}</Button>
+          ) : (
+            <>
+              <Button disabled={change.busy} onClick={close}>{t("common.actions.cancel")}</Button>
+              <Button loading={change.busy} onClick={() => void rotate()} variant="primary">
+                {t("developer.keys.rotate")}
+              </Button>
+            </>
+          )}
         </footer>
       </div>
     </ModalDialog>

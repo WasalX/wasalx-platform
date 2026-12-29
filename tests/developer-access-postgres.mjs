@@ -244,6 +244,7 @@ export async function verifyDeveloperAccess({
       name: "Reporting",
       scopes: ["connection:read"],
       expiresInDays: 30,
+      rateLimitPerMinute: 100_000,
     };
     assert.equal(
       (await asStaff("POST", "api-keys", input, "auditor")).status,
@@ -300,7 +301,29 @@ export async function verifyDeveloperAccess({
     );
     assert.equal(stored.key_sha256, expected.rows[0].digest);
     assert.equal(stored.key_hint, `${key.slice(0, 8)}…${key.slice(-4)}`);
+    assert.equal(stored.rate_limit_per_minute, 100_000);
+    assert.equal(stored.request_count, 0);
+    assert.equal(stored.error_count, 0);
+    assert.equal(stored.quota_exceeded_count, 0);
     assert.ok(!JSON.stringify(stored).includes(key.slice(8, -4)));
+
+    // Rotation commits the successor and overlap atomically, while preserving the old key during grace.
+    const rotated = await asStaff("POST", `api-keys/${keyId}/rotate`, {});
+    assert.equal(rotated.status, 201);
+    assert.match(rotated.body.key, /^wsx_[A-Za-z0-9_-]{43}$/u);
+    assert.equal(rotated.body.rotated_from, keyId);
+    assert.equal(rotated.body.overlap_seconds, 3600);
+    assert.equal((await asKey(key, "/api/v1/connections")).status, 200);
+    assert.equal((await asKey(rotated.body.key, "/api/v1/connections")).status, 200);
+    const rotation = (
+      await admin.query(
+        "SELECT revoked_at,successor_id,overlap_expires_at FROM api_keys WHERE id=$1",
+        [keyId],
+      )
+    ).rows[0];
+    assert.equal(rotation.successor_id, rotated.body.id);
+    assert.ok(rotation.revoked_at instanceof Date);
+    assert.ok(rotation.overlap_expires_at instanceof Date);
     assert.deepEqual(
       (await asStaff("GET", "api-keys", undefined, "tenant_owner", two)).body,
       [],

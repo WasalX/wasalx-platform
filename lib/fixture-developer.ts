@@ -73,6 +73,11 @@ function initialState() {
       last_used_at: ago(8),
       created_at: ago(30 * DAY),
       revoked_at: null,
+      overlap_expires_at: null,
+      rate_limit_per_minute: null,
+      request_count: 0,
+      error_count: 0,
+      quota_exceeded_count: 0,
       created_by_name: "Maya Al-Salem",
     },
     {
@@ -84,6 +89,11 @@ function initialState() {
       last_used_at: null,
       created_at: ago(90 * DAY),
       revoked_at: ago(31 * DAY),
+      overlap_expires_at: null,
+      rate_limit_per_minute: null,
+      request_count: 0,
+      error_count: 0,
+      quota_exceeded_count: 0,
       created_by_name: "Omar Haddad",
     },
   ];
@@ -145,14 +155,18 @@ export function fixtureDeveloperRequest(
       key.revoked_at ??= now;
       return { id: key.id, revoked: true };
     }
-    const { name, scopes, expiresInDays: days } = body;
+    const { name, scopes, expiresInDays: days, rateLimitPerMinute } = body;
+    const validRateLimit = rateLimitPerMinute === null || rateLimitPerMinute === undefined ||
+      (typeof rateLimitPerMinute === "number" && Number.isSafeInteger(rateLimitPerMinute) &&
+        rateLimitPerMinute >= 1 && rateLimitPerMinute <= 100_000);
     if (
       typeof name !== "string" ||
       !name.trim() ||
       !Array.isArray(scopes) ||
       !scopes.length ||
       !scopes.every(isApiKeyScope) ||
-      (days !== null && !API_KEY_LIFETIME_DAYS.some((item) => item === days))
+      (days !== null && !API_KEY_LIFETIME_DAYS.some((item) => item === days)) ||
+      !validRateLimit
     )
       throw fail(400, "The key is invalid");
     const key = API_KEY_PREFIX + randomBytes(32).toString("base64url");
@@ -165,6 +179,11 @@ export function fixtureDeveloperRequest(
       last_used_at: null,
       created_at: now,
       revoked_at: null,
+      overlap_expires_at: null,
+      rate_limit_per_minute: typeof rateLimitPerMinute === "number" ? rateLimitPerMinute : null,
+      request_count: 0,
+      error_count: 0,
+      quota_exceeded_count: 0,
       created_by_name: "Maya Al-Salem",
     };
     state.keys.unshift(row);

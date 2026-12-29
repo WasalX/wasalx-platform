@@ -22,6 +22,9 @@ export const englishDeveloperMessages = {
     "No answer came back, so the change may have been made. Close this and check the list before you try again.",
   "developer.problem.API_KEY_LIMIT":
     "This workspace has as many active keys as it can. Revoke one first.",
+  "developer.problem.API_KEY_NON_EXPIRING_DISABLED":
+    "Expiry is required.",
+  "developer.problem.API_KEY_NOT_ACTIVE": "Active keys only.",
   "developer.problem.WEBHOOK_LIMIT":
     "This workspace has as many webhooks as it can. Delete one first.",
   "developer.problem.WEBHOOK_URL_INVALID":
@@ -35,6 +38,7 @@ export const englishDeveloperMessages = {
     "This event is already waiting to be sent, or is no longer in the log.",
   "developer.keys.new": "New API key",
   "developer.keys.create": "Create key",
+  "developer.keys.rotate": "Rotate",
   "developer.keys.created": "Your new API key",
   "developer.keys.key": "API key",
   "developer.keys.once": "Copy this key now. It won’t be shown again.",
@@ -42,6 +46,7 @@ export const englishDeveloperMessages = {
   "developer.keys.scopes": "Access rights",
   "developer.keys.scopeRequired": "Choose at least one.",
   "developer.keys.expiry": "Works for",
+  "developer.keys.rateLimitLabel": "Req/m",
   "developer.keys.neverExpires": "No end date",
   "developer.keys.expires": "Ends {date}",
   "developer.keys.used": "Last used {date}",

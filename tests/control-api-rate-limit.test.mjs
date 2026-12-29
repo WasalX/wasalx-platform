@@ -9,6 +9,7 @@ import {
   clientNetwork,
   isPublicAddress,
   registerPublicRateLimit,
+  RateLimitUnavailableException,
   trustedProxies,
 } from "../services/control-api/dist/rate-limit.js";
 
@@ -106,6 +107,21 @@ test("each API key has its own limit", async () => {
   assert.equal(await guard.canActivate(request(member("key-1")).context), true);
 });
 
+test("an API key override wins over the workspace member limit", async () => {
+  const guard = new RateLimitGuard(
+    service({ RATE_LIMIT_MEMBER_PER_MINUTE: "60" }, memoryRedis()),
+    new Reflector(),
+  );
+  const call = request(undefined, undefined, {
+    id: "key-override",
+    tenantId: "tenant-a",
+    rateLimitPerMinute: 2,
+  });
+  assert.equal(await guard.canActivate(call.context), true);
+  assert.equal(await guard.canActivate(call.context), true);
+  await assert.rejects(() => guard.canActivate(call.context), (error) => error.getStatus() === 429);
+});
+
 test("invitation email is limited for the whole workspace", async () => {
   const guard = new RateLimitGuard(
     service({ RATE_LIMIT_INVITATIONS_PER_HOUR: "1" }, memoryRedis()),
@@ -150,6 +166,46 @@ test("limits still apply on each replica while Redis is unavailable", async () =
     () => limits.spend("member:x", 1, 60),
     (error) => error.getStatus() === 429,
   );
+});
+
+test("critical boundaries fail closed when Redis is unavailable", async () => {
+  const limits = service({}, {
+    disconnect() {},
+    eval: async () => { throw new Error("down"); },
+  });
+  await assert.rejects(
+    () => limits.spend("api-key:tenant:key", 10, 60, "strict"),
+    (error) => error instanceof RateLimitUnavailableException &&
+      error.getStatus() === 503 && error.getResponse().code === "RATE_LIMIT_UNAVAILABLE",
+  );
+  await assert.rejects(
+    () => limits.publicClientBlocked("8.8.8.8"),
+    (error) => error.getStatus() === 503,
+  );
+});
+
+test("public requests receive an explicit outage response instead of bypassing throttling", async () => {
+  const limits = service({}, {
+    disconnect() {},
+    eval: async () => { throw new Error("down"); },
+  });
+  const app = fastify({ trustProxy: trustedProxies() });
+  registerPublicRateLimit({
+    get: () => limits,
+    getHttpAdapter: () => ({ getInstance: () => app }),
+  });
+  app.get("/ok", async () => "ok");
+  try {
+    const response = await app.inject({
+      url: "/ok",
+      remoteAddress: "8.8.8.8",
+    });
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.json().code, "RATE_LIMIT_UNAVAILABLE");
+    assert.equal(response.headers["retry-after"], "5");
+  } finally {
+    await app.close();
+  }
 });
 
 test("invalid limit settings stop startup", () => {

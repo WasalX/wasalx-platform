@@ -25,6 +25,7 @@ test("the portal passes on only the developer requests it knows", () => {
   for (const [method, path] of [
     ["GET", "api-keys"],
     ["POST", "webhooks"],
+    ["POST", `api-keys/${id}/rotate`],
     ["DELETE", `api-keys/${id}`],
     ["PATCH", `webhooks/${id}`],
     ["GET", `webhooks/${id}/deliveries`],

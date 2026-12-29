@@ -61,7 +61,7 @@ type EndpointRow = {
   consecutive_failures: number;
 };
 const KEY_COLUMNS =
-  "item.id,item.name,item.key_hint,item.scopes,item.expires_at,item.last_used_at,item.created_at,item.revoked_at";
+  "item.id,item.name,item.key_hint,item.scopes,item.expires_at,item.last_used_at,item.created_at,item.revoked_at,item.overlap_expires_at,item.rate_limit_per_minute,item.request_count,item.error_count,item.quota_exceeded_count";
 const ENDPOINT_COLUMNS = `item.id,item.url,item.description,item.event_types,item.state,item.version::integer AS version,
   item.consecutive_failures,item.last_success_at,item.last_failure_at,item.created_at,item.updated_at`;
 
@@ -103,7 +103,7 @@ export class DeveloperController {
   @Header("Cache-Control", "no-store")
   async createKey(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
     const { principal } = request;
-    const input = record(body, ["name", "scopes", "expiresInDays"]);
+    const input = record(body, ["name", "scopes", "expiresInDays", "rateLimitPerMinute"]);
     const name = label(input.name, 100, "Key name");
     if (!name) throw new BadRequestException("Key name is required");
     const scopes = uniqueList(
@@ -122,6 +122,7 @@ export class DeveloperController {
       !(API_KEY_LIFETIME_DAYS as readonly unknown[]).includes(days)
     )
       throw new BadRequestException("Choose one of the listed expiry times");
+    const rateLimitPerMinute = apiKeyRateLimit(input.rateLimitPerMinute);
     const key = API_KEY_PREFIX + randomBytes(32).toString("base64url");
     return this.database.withTenant(principal.tenantId, async (client) => {
       await requirePrivilegedAuthentication(
@@ -130,6 +131,16 @@ export class DeveloperController {
         "creating an API key",
       );
       await lockDeveloperSettings(client, principal);
+      const policy = (await client.query<{ api_key_non_expiring_allowed: boolean }>(
+        "SELECT api_key_non_expiring_allowed FROM tenant_settings WHERE tenant_id=$1",
+        [principal.tenantId],
+      )).rows[0];
+      if (days === null && policy && !policy.api_key_non_expiring_allowed)
+        throw new BadRequestException({
+          statusCode: 400,
+          code: "API_KEY_NON_EXPIRING_DISABLED",
+          message: "This workspace requires an expiry date for API keys.",
+        });
       const active = (
         await client.query<{ count: number }>(
           "SELECT count(*)::integer AS count FROM api_keys WHERE tenant_id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())",
@@ -144,8 +155,8 @@ export class DeveloperController {
         });
       const created = (
         await client.query<{ id: string }>(
-          `INSERT INTO api_keys AS item (tenant_id,name,key_sha256,key_hint,scopes,expires_at,created_by)
-        VALUES ($1,$2,$3,$4,$5,now()+make_interval(days=>$6),$7) RETURNING ${KEY_COLUMNS}`,
+          `INSERT INTO api_keys AS item (tenant_id,name,key_sha256,key_hint,scopes,expires_at,rate_limit_per_minute,created_by)
+        VALUES ($1,$2,$3,$4,$5,now()+make_interval(days=>$6),$7,$8) RETURNING ${KEY_COLUMNS}`,
           [
             principal.tenantId,
             name,
@@ -153,6 +164,7 @@ export class DeveloperController {
             `${key.slice(0, 8)}…${key.slice(-4)}`,
             scopes,
             days,
+            rateLimitPerMinute,
             principal.userId,
           ],
         )
@@ -162,9 +174,87 @@ export class DeveloperController {
         targetType: "api_key",
         targetId: created.id,
         requestId: String(request.id),
-        newValue: { name, scopes, expiresInDays: days },
+        newValue: { name, scopes, expiresInDays: days, rateLimitPerMinute },
       });
       return { ...created, key };
+    });
+  }
+
+  @Post("api-keys/:id/rotate")
+  @Requires("developer:write")
+  @Header("Cache-Control", "no-store")
+  async rotateKey(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") rawId: string,
+    @Body() body: unknown,
+  ) {
+    const { principal } = request;
+    const id = uuid(rawId);
+    const input = record(body ?? {}, ["rateLimitPerMinute"]);
+    const requestedRateLimit = input.rateLimitPerMinute === undefined
+      ? undefined
+      : apiKeyRateLimit(input.rateLimitPerMinute);
+    const key = API_KEY_PREFIX + randomBytes(32).toString("base64url");
+    return this.database.withTenant(principal.tenantId, async (client) => {
+      await requirePrivilegedAuthentication(client, principal, "rotating an API key");
+      await lockDeveloperSettings(client, principal);
+      const previous = (await client.query<{
+        id: string; name: string; scopes: string[]; expires_at: Date | null;
+        revoked_at: Date | null; rate_limit_per_minute: number | null;
+      }>(
+        `SELECT id,name,scopes,expires_at,revoked_at,rate_limit_per_minute
+           FROM api_keys WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+        [principal.tenantId, id],
+      )).rows[0];
+      if (!previous) throw new NotFoundException("API key was not found");
+      if (previous.revoked_at || (previous.expires_at && previous.expires_at <= new Date()))
+        throw new ConflictException({
+          statusCode: 409,
+          code: "API_KEY_NOT_ACTIVE",
+          message: "Only an active API key can be rotated.",
+        });
+      const policy = (await client.query<{ api_key_non_expiring_allowed: boolean; api_key_rotation_grace_seconds: number }>(
+        "SELECT api_key_non_expiring_allowed,api_key_rotation_grace_seconds FROM tenant_settings WHERE tenant_id=$1",
+        [principal.tenantId],
+      )).rows[0];
+      if (previous.expires_at === null && policy && !policy.api_key_non_expiring_allowed)
+        throw new BadRequestException({
+          statusCode: 400,
+          code: "API_KEY_NON_EXPIRING_DISABLED",
+          message: "This workspace requires an expiry date for API keys.",
+        });
+      const graceSeconds = policy?.api_key_rotation_grace_seconds ?? 3600;
+      const rateLimitPerMinute = requestedRateLimit === undefined
+        ? previous.rate_limit_per_minute
+        : requestedRateLimit;
+      const created = (await client.query<{ id: string }>(
+        `INSERT INTO api_keys AS item (tenant_id,name,key_sha256,key_hint,scopes,expires_at,rate_limit_per_minute,created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${KEY_COLUMNS}`,
+        [
+          principal.tenantId,
+          previous.name,
+          apiKeyDigest(key),
+          `${key.slice(0, 8)}…${key.slice(-4)}`,
+          previous.scopes,
+          previous.expires_at,
+          rateLimitPerMinute,
+          principal.userId,
+        ],
+      )).rows[0]!;
+      await client.query(
+        `UPDATE api_keys SET revoked_at=now(),overlap_expires_at=now()+make_interval(secs=>$3),successor_id=$4
+          WHERE tenant_id=$1 AND id=$2`,
+        [principal.tenantId, id, graceSeconds, created.id],
+      );
+      await appendAudit(client, principal, {
+        action: "developer.api_key_rotated",
+        targetType: "api_key",
+        targetId: id,
+        requestId: String(request.id),
+        previousValue: { name: previous.name, rateLimitPerMinute: previous.rate_limit_per_minute },
+        newValue: { successorId: created.id, overlapSeconds: graceSeconds, rateLimitPerMinute },
+      });
+      return { ...created, key, rotated_from: id, overlap_seconds: graceSeconds };
     });
   }
 
@@ -664,6 +754,13 @@ function uniqueList<T>(
   )
     throw new BadRequestException(message);
   return [...new Set(value)];
+}
+
+function apiKeyRateLimit(value: unknown) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 100_000)
+    throw new BadRequestException("The API key rate limit must be a whole number from 1 to 100000");
+  return value;
 }
 
 function uuid(value: string) {

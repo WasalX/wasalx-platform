@@ -21,6 +21,9 @@ export const arabicDeveloperMessages = {
     "لم يصل أي رد، وربما تم التغيير. أغلق هذه النافذة وراجع القائمة قبل أن تحاول مرة أخرى.",
   "developer.problem.API_KEY_LIMIT":
     "وصلت مساحة العمل إلى الحد الأقصى من المفاتيح النشطة. ألغِ أحدها أولًا.",
+  "developer.problem.API_KEY_NON_EXPIRING_DISABLED":
+    "يلزم تاريخ انتهاء.",
+  "developer.problem.API_KEY_NOT_ACTIVE": "للمفاتيح النشطة فقط.",
   "developer.problem.WEBHOOK_LIMIT":
     "وصلت مساحة العمل إلى الحد الأقصى من الإشعارات الآلية. احذف أحدها أولًا.",
   "developer.problem.WEBHOOK_URL_INVALID":
@@ -34,6 +37,7 @@ export const arabicDeveloperMessages = {
     "هذا الحدث في انتظار الإرسال، أو لم يعد في السجل.",
   "developer.keys.new": "مفتاح API جديد",
   "developer.keys.create": "إنشاء المفتاح",
+  "developer.keys.rotate": "تدوير المفتاح",
   "developer.keys.created": "مفتاح API الجديد",
   "developer.keys.key": "مفتاح API",
   "developer.keys.once": "انسخ هذا المفتاح الآن، فلن يظهر مرة أخرى.",
@@ -41,6 +45,7 @@ export const arabicDeveloperMessages = {
   "developer.keys.scopes": "الصلاحيات",
   "developer.keys.scopeRequired": "اختر عنصرًا واحدًا على الأقل.",
   "developer.keys.expiry": "مدة الصلاحية",
+  "developer.keys.rateLimitLabel": "طلب/د",
   "developer.keys.neverExpires": "بلا تاريخ انتهاء",
   "developer.keys.expires": "ينتهي {date}",
   "developer.keys.used": "آخر استخدام {date}",
