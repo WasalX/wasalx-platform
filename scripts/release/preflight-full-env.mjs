@@ -132,7 +132,7 @@ export function validateFullEnvironment(environment) {
     const reservedHost = /(?:^|\.)(?:example|invalid|local|localhost|test)$/u.test(provider.hostname)
       || /(?:^|\.)example\.(?:com|net|org)$/u.test(provider.hostname)
       || ["127.0.0.1", "[::1]"].includes(provider.hostname);
-    const https = provider.protocol === "https:" && !provider.username && !provider.password && !provider.hash;
+    const https = provider.protocol === "https:" && !provider.username && !provider.password && !provider.search && !provider.hash;
     const smtp = ["smtp:", "smtps:"].includes(provider.protocol)
       && !provider.username && !provider.password && !provider.search && !provider.hash
       && (provider.pathname === "" || provider.pathname === "/")

@@ -43,6 +43,60 @@ async function listenOtlp(t) {
   return { endpoint: `http://127.0.0.1:${address.port}`, requests };
 }
 
+test("OTLP endpoint validation rejects unsafe URL components and preserves collector paths", async () => {
+  const runtime = new URL("../packages/observability/dist/node.js", import.meta.url);
+  const validEndpoint = "http://collector.fixture.internal/otlp";
+  const run = async (overrides) => {
+    try {
+      await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
+        import { startNodeObservability } from ${JSON.stringify(runtime.href)};
+        startNodeObservability({ serviceName: "endpoint-validation-test" });
+        process.exit(0);
+      `], {
+        timeout: 10_000,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          NODE_ENV: "test",
+          OTEL_SDK_DISABLED: "false",
+          OTEL_EXPORTER_OTLP_ENDPOINT: validEndpoint,
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `${validEndpoint}/v1/traces`,
+          OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: `${validEndpoint}/v1/metrics`,
+          ...overrides,
+        },
+      });
+      return { code: 0, stderr: "" };
+    } catch (error) {
+      return { code: error.code, stderr: error.stderr };
+    }
+  };
+
+  const valid = await run({
+    OTEL_EXPORTER_OTLP_ENDPOINT: `${validEndpoint}/tenant-a/`,
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `${validEndpoint}/tenant-a/v1/traces`,
+    OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: `${validEndpoint}/tenant-a/v1/metrics`,
+  });
+  assert.equal(valid.code, 0);
+
+  const unsafeUrls = [
+    "http://collector.fixture.internal/otlp?tenant=tenant-a",
+    "http://user:password@collector.fixture.internal/otlp",
+    "http://collector.fixture.internal/otlp#tenant-a",
+    "grpc://collector.fixture.internal/otlp",
+  ];
+  for (const name of [
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+  ]) {
+    for (const value of unsafeUrls) {
+      const result = await run({ [name]: value });
+      assert.notEqual(result.code, 0, `${name} should reject ${value}`);
+      assert.match(result.stderr, new RegExp(name));
+    }
+  }
+});
+
 test("Node runtime exports WasalX metrics and traces as OTLP protobuf without sensitive dimensions", async (t) => {
   const { endpoint, requests } = await listenOtlp(t);
   const previous = Object.fromEntries([

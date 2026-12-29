@@ -64,10 +64,12 @@ test("mailer production configuration requires a live HTTPS or TLS-required SMTP
   const config = loadInvitationMailerConfig({
     ...base,
     INVITATION_EMAIL_PROVIDER_URL: "https://email.internal/v1/send",
+    SECRET_SIDECAR_URL: "https://secrets.internal/v1/",
   });
   assert.equal(config.tenantId, tenantId);
   assert.equal(config.privateKeyReferences.get("v1"), "secret://platform/invitations/v1");
   assert.equal(config.port, 8085);
+  assert.equal(config.secretSidecarUrl.pathname, "/v1/");
   assert.equal(config.testRecipients, undefined);
   const mailFence = "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST";
   const email = ["fixture_2718", "example.test"].join("@");
@@ -116,10 +118,22 @@ test("mailer production configuration requires a live HTTPS or TLS-required SMTP
   for (const providerUrl of [
     "https://transactional-email.invalid/v1/send",
     "https://fixture:placeholder@api.example.test/mail",
+    "https://email.internal/v1/send?mode=async",
+    "https://email.internal/v1/send#fragment",
+    "http://email.internal/v1/send",
     "smtp://example.home.arpa:25",
   ]) assert.throws(
     () => loadInvitationMailerConfig({ ...base, INVITATION_EMAIL_PROVIDER_URL: providerUrl }),
     /HTTPS endpoint or credential-free SMTP submission URL/,
+  );
+  for (const secretSidecarUrl of [
+    "https://user:password@secrets.internal/v1",
+    "https://secrets.internal/v1?region=primary",
+    "https://secrets.internal/v1#fragment",
+    "ftp://secrets.internal/v1",
+  ]) assert.throws(
+    () => loadInvitationMailerConfig({ ...base, SECRET_SIDECAR_URL: secretSidecarUrl }),
+    /SECRET_SIDECAR_URL must be an HTTPS service URL in production/u,
   );
 });
 
@@ -146,6 +160,17 @@ test("full installer preflight requires valid mail and password-reset policies",
   }
   for (const enabled of [undefined, "", "True", "yes"]) {
     assert.throws(() => validateFullEnvironment({ ...base, [reset]: enabled }), { variables: [reset] });
+  }
+  for (const providerUrl of [
+    "https://mail.fixture.internal/send?mode=async",
+    "https://user:password@mail.fixture.internal/send",
+    "https://mail.fixture.internal/send#fragment",
+    "http://mail.fixture.internal/send",
+  ]) {
+    assert.throws(
+      () => validateFullEnvironment({ ...base, WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL: providerUrl }),
+      { variables: ["WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL"] },
+    );
   }
   const directory = await mkdtemp(join(tmpdir(), "wasalx-full-env-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
