@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   isWorkingWorkspace,
   shouldPollShellWaiting,
+  workspaceHealthForReads,
 } from "../app/shell-waiting.ts";
 import {
   chunkKeysForTenantView,
@@ -82,6 +83,34 @@ test("shell waiting refresh avoids repeated 503s for an unlinked workspace", () 
       workspaceHealth: "none",
     }),
     true,
+  );
+});
+
+test("help-desk read health keeps fixtures and stale working instances readable", () => {
+  assert.equal(
+    workspaceHealthForReads({ runtime: "FIXTURE", workspaceHealth: "none" }),
+    "working",
+  );
+  assert.equal(
+    workspaceHealthForReads({
+      runtime: "CONTROL_PLANE",
+      workspaceHealth: "none",
+    }),
+    "none",
+  );
+  assert.equal(
+    workspaceHealthForReads({
+      runtime: "CONTROL_PLANE",
+      workspaceHealth: "stale",
+    }),
+    "working",
+  );
+  assert.equal(
+    workspaceHealthForReads({
+      runtime: "FIXTURE",
+      workspaceHealth: "attention",
+    }),
+    "attention",
   );
 });
 

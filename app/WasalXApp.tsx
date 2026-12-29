@@ -51,7 +51,7 @@ import {
 import styles from "./Shell.module.css";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
-import { isWorkingWorkspace, shouldPollShellWaiting } from "./shell-waiting";
+import { isWorkingWorkspace, shouldPollShellWaiting, workspaceHealthForReads } from "./shell-waiting";
 import type { MoreWorkspacesState, WorkspaceOption } from "./WorkspaceSwitcher";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
 import { readUrlQueryParam, syncUrlViewParams } from "./url-view-state";
@@ -955,7 +955,10 @@ function TenantWasalXApp({
   // tenant has a working help-desk instance. An unlinked or stopped instance
   // deliberately returns 503 from /api/inbox, so avoid repeating that request
   // on every non-Inbox view while preserving Inbox's existing error contract.
-  const workspaceHealth = caseWorkspaceHealth(liveData.health, 0).state;
+  const workspaceHealth = workspaceHealthForReads({
+    runtime,
+    workspaceHealth: caseWorkspaceHealth(liveData.health, 0).state,
+  });
   const shellReadsWaiting = shouldPollShellWaiting({
     canReadInbox,
     view,
