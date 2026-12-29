@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
+import { resolveCompiler } from "./typescript-compiler.mjs";
 
 export const projects = [
   "packages/observability/tsconfig.json",
@@ -21,7 +22,8 @@ export const projectWaves = [
   [projects[3], projects[4], projects[5], projects[6], projects[7]],
 ];
 
-const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
+export const compiler = resolveCompiler();
+export const tsc = compiler.cli;
 const defaultConcurrency = 5;
 
 export function parseConcurrency(
@@ -42,7 +44,7 @@ export function parseConcurrency(
   return concurrency;
 }
 
-function runProject(project, flags = [], { spawnProcess = spawn } = {}) {
+export function runProject(project, flags = [], { spawnProcess = spawn } = {}) {
   const child = spawnProcess(
     process.execPath,
     [tsc, "--project", project, ...flags],

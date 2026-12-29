@@ -5,7 +5,10 @@ import {
   parseConcurrency,
   projectWaves,
   runProjectWave,
+  runProject,
+  compiler,
 } from "../scripts/build-services.mjs";
+import { resolveCompiler } from "../scripts/typescript-compiler.mjs";
 
 const result = (project, status = 0, stdout = "", stderr = "") => ({
   project,
@@ -38,6 +41,32 @@ test("service build concurrency override is bounded and validated", () => {
   assert.throws(() => parseConcurrency("0"), /integer from 1 to 10/);
   assert.throws(() => parseConcurrency("11"), /integer from 1 to 10/);
   assert.throws(() => parseConcurrency("2.5"), /integer from 1 to 10/);
+});
+
+test("service builds invoke the pinned native compiler by default", () => {
+  assert.equal(compiler.name, "native");
+  assert.equal(compiler.packageName, "typescript-native");
+  assert.equal(compiler.version, "7.0.2");
+  assert.match(compiler.cli, /[\\/]bin[\\/]tsc$/u);
+  assert.equal(resolveCompiler("legacy").version, "5.9.3");
+  assert.throws(() => resolveCompiler("missing"), /must be one of: legacy, native/);
+});
+
+test("service project invocation uses the selected compiler CLI", async () => {
+  const calls = [];
+  await runProject("fixture/tsconfig.json", ["--noEmit"], {
+    spawnProcess: (node, args) => {
+      calls.push([node, args]);
+      return {
+        stdout: { setEncoding() {}, on() {} },
+        stderr: { setEncoding() {}, on() {} },
+        once(event, callback) {
+          if (event === "close") queueMicrotask(() => callback(0, null));
+        },
+      };
+    },
+  }).promise;
+  assert.deepEqual(calls, [[process.execPath, [compiler.cli, "--project", "fixture/tsconfig.json", "--noEmit"]]]);
 });
 
 test("dependency waves start in order and cap active project processes", async () => {
