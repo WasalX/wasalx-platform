@@ -112,13 +112,24 @@ test("coexistence admission batches blocked checks with ordinality and preserves
   assert.deepEqual(result, { id: "event", duplicate: false });
   const blockedQueries = queryLog.filter(({ sql }) => sql.includes("jsonb_to_recordset"));
   assert.equal(blockedQueries.length, 2, "messages and contacts use one set-based decision query each");
-  assert.ok(blockedQueries.every(({ sql }) => sql.includes("WITH ORDINALITY")));
+  assert.ok(blockedQueries.every(({ sql }) => sql.includes("FROM ROWS FROM(jsonb_to_recordset($3::jsonb) AS (subject text,timestamp bigint)) WITH ORDINALITY AS input(subject,timestamp,ordinality)")));
+  assert.ok(blockedQueries.every(({ sql }) => sql.includes("meta_coexistence_subject_blocked($1,input.subject,$2,to_timestamp(input.timestamp))")));
+  assert.ok(blockedQueries.every(({ sql }) => !sql.includes("WITH ORDINALITY AS input(subject text,timestamp bigint,ordinality bigint)")));
   assert.ok(blockedQueries.every(({ sql }) => !sql.includes("to_timestamp($4)")));
   assert.deepEqual(blockedQueries.map(({ values }) => [values[1], JSON.parse(values[2])]), [
     ["ECHO", unit.messages.map(({ subject, timestamp }) => ({ subject, timestamp }))],
     ["ECHO", unit.contacts.map(({ subject, timestamp }) => ({ subject, timestamp }))],
   ]);
+  assert.ok(blockedQueries.every(({ values }) => values[0] === "context" && values.length === 3), "subject and kind are SQL expressions, not shifted parameters");
   const insert = queryLog.find(({ sql }) => sql.includes("INSERT INTO event_inbox"));
   assert.deepEqual(insert.values[4].messages.map(({ id }) => id), ["first"]);
   assert.deepEqual(insert.values[4].contacts.map(({ subject }) => subject), ["12025550165"]);
+
+  const beforeEmpty = queryLog.length;
+  await acceptCoexistence(client, {
+    tenant_id: "tenant", connection_id: "connection", provider: "META", hmac_secret_reference: "secret",
+  }, { unit: { ...unit, key: "empty", messages: [], contacts: [] }, sourceSha256: "empty-source-sha", appId: "app" });
+  const emptyQueries = queryLog.slice(beforeEmpty);
+  assert.equal(emptyQueries.filter(({ sql }) => sql.includes("meta_coexistence_subject_blocked")).length, 0,
+    "empty messages and contacts skip blocked-check SQL entirely");
 });

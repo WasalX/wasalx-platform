@@ -50,8 +50,8 @@ export async function acceptCoexistence(client: PoolClient, route: WebhookRoute,
 async function blockedBatch(client: PoolClient, contextId: string, kind: string, items: readonly { subject: string; timestamp: number }[]) {
   if (!items.length) return [] as boolean[];
   const rows = (await client.query<{ ordinality: string | number; blocked: boolean | null }>(`SELECT input.ordinality,
-      app.meta_coexistence_subject_blocked($1,$2,input.subject,to_timestamp(input.timestamp)) AS blocked
-    FROM jsonb_to_recordset($3::jsonb) WITH ORDINALITY AS input(subject text,timestamp bigint,ordinality bigint)
+      app.meta_coexistence_subject_blocked($1,input.subject,$2,to_timestamp(input.timestamp)) AS blocked
+    FROM ROWS FROM(jsonb_to_recordset($3::jsonb) AS (subject text,timestamp bigint)) WITH ORDINALITY AS input(subject,timestamp,ordinality)
     ORDER BY input.ordinality`, [contextId, kind, JSON.stringify(items.map(({ subject, timestamp }) => ({ subject, timestamp })))])).rows;
   const blockedByOrdinal = new Map(rows.map(row => [Number(row.ordinality), row.blocked]));
   return items.map((_, index) => blockedByOrdinal.get(index + 1) !== false);

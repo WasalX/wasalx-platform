@@ -56,6 +56,26 @@ async function verifyCoexistenceJourney(fixture, progress) {
   assert.ok(context); assert.equal(context.last_onboarded_time, null);
   context = await verifyCoexistenceQueueLookup(fixture, context);
   await verifyCoexistenceAppLookup(fixture, context);
+  await withFixtureTenant(admin, tenantId, async client => {
+    const cutoffSubject = "15555550993";
+    const cutoffCreatedAt = new Date(Date.now() - 60_000).toISOString();
+    const cutoffJob = { id: randomUUID(), tenantId, jobType: "DELETE", scopeType: "PARTICIPANT", scopeValue: cutoffSubject,
+      createdAt: cutoffCreatedAt, stage: "DISCOVER", state: "RUNNING", fencingToken: 1, disposition: "RETENTION_DELETE", attempts: 1 };
+    await insertPrivacyJob(client, cutoffJob, randomUUID());
+    await client.query(`INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256)
+      VALUES($1,$2,'META_COEXISTENCE_SUBJECT_CUTOFF',$3,encode(sha256(convert_to($3,'UTF8')),'hex'))`,
+    [tenantId, cutoffJob.id, coexistenceSubjectDigest(tenantId, context.app_id, context.phone_id, cutoffSubject)]);
+    assert.equal((await client.query(`SELECT app.meta_coexistence_subject_blocked($1,$2,'HISTORY',to_timestamp($3)) blocked`,
+      [context.id, cutoffSubject, Math.floor(Date.now() / 1000)])).rows[0].blocked, true,
+    "a subject cutoff blocks history ingress");
+    assert.equal((await client.query(`SELECT app.meta_coexistence_subject_blocked($1,$2,'ECHO',to_timestamp($3)) blocked`,
+      [context.id, cutoffSubject, Math.floor(new Date(cutoffCreatedAt).getTime() / 1000)])).rows[0].blocked, true,
+    "an ECHO at the cutoff is blocked");
+    assert.equal((await client.query(`SELECT app.meta_coexistence_subject_blocked($1,$2,'ECHO',to_timestamp($3)) blocked`,
+      [context.id, cutoffSubject, Math.floor(Date.now() / 1000) + 120])).rows[0].blocked, false,
+    "a later ECHO remains eligible after the historical cutoff");
+    await client.query("DELETE FROM privacy_jobs WHERE id=$1", [cutoffJob.id]);
+  });
   const otherConnection = (await admin.query(`SELECT connection.id FROM connections connection WHERE connection.tenant_id=$1 AND connection.id<>$2
     AND NOT EXISTS(SELECT 1 FROM meta_coexistence_contexts context WHERE context.tenant_id=connection.tenant_id AND context.connection_id=connection.id) LIMIT 1`, [tenantId, connectionId])).rows[0];
   assert.ok(otherConnection);
@@ -89,7 +109,7 @@ async function verifyCoexistenceJourney(fixture, progress) {
     wrappedClients.add(client);
     client.query = (sql, values, ...rest) => {
       if (typeof sql === "string" && sql.includes("meta_coexistence_subject_blocked")
-        && sql.includes("jsonb_to_recordset($3::jsonb) input(subject text,timestamp bigint)")) {
+        && sql.includes("FROM ROWS FROM(jsonb_to_recordset($3::jsonb) AS (subject text,timestamp bigint)) WITH ORDINALITY")) {
         const kind = values[1], prefix = kind === "CONTACTS" ? "1555558" : "1555557";
         const subjects = JSON.parse(values[2]).filter(entry => entry.subject.startsWith(prefix));
         if (subjects.length) {
