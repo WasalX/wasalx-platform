@@ -29,6 +29,7 @@
     "tests/braces-image-patch.test.mjs": 1618,
     "tests/braces-patch.test.mjs": 166,
     "tests/browser-readiness.test.mjs": 2806,
+    "tests/build-services.test.mjs": 26,
     "tests/bulk-tables-performance.test.mjs": 88,
     "tests/bulk-toggle-errors.test.mjs": 51,
     "tests/bundle-budget.test.mjs": 181,
