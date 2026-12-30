@@ -7,6 +7,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
   SetMetadata,
+  Optional,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { NestFastifyApplication } from "@nestjs/platform-fastify";
@@ -19,6 +20,8 @@ import type { FastifyReply } from "fastify";
 import { Redis } from "ioredis";
 import type { ApiKeyRequest } from "./api-key.js";
 import type { AuthenticatedRequest } from "./types.js";
+import { DatabaseService } from "./database.service.js";
+import { recordSecurityEventBestEffort } from "./audit.js";
 
 type Counter = { count: number; retryAfterSeconds: number };
 export type RateLimitRedis = Pick<Redis, "eval" | "disconnect">;
@@ -182,12 +185,12 @@ export class RateLimitGuard implements CanActivate {
   constructor(
     private readonly limits: RateLimitService,
     private readonly reflector: Reflector,
+    @Optional() private readonly database?: DatabaseService,
   ) {}
 
   async canActivate(context: ExecutionContext) {
-    const { principal, apiKey } = context
-      .switchToHttp()
-      .getRequest<Partial<AuthenticatedRequest & ApiKeyRequest>>();
+    const request = context.switchToHttp().getRequest<Partial<AuthenticatedRequest & ApiKeyRequest>>();
+    const { principal, apiKey } = request;
     if (!principal && !apiKey) return true;
     const tenantId = apiKey?.tenantId ?? principal!.tenantId;
     try {
@@ -212,6 +215,15 @@ export class RateLimitGuard implements CanActivate {
     } catch (error) {
       if (error instanceof RateLimitedException) {
         recordAuthorizationAnomaly("tenant_api", "rate_limited");
+        if (this.database) await recordSecurityEventBestEffort(this.database, request, {
+          tenantId,
+          actorType: apiKey ? "API_KEY" : "USER",
+          actorId: apiKey?.id ?? principal!.userId,
+          action: "rate_limit.denied",
+          targetType: "rate_limit",
+          targetId: apiKey ? `api_key:${apiKey.id}` : `member:${principal!.userId}`,
+          metadata: { outcome: "DENIED", failureCode: "rate_limited" },
+        });
         context
           .switchToHttp()
           .getResponse<FastifyReply>()
@@ -230,11 +242,17 @@ export class RateLimitGuard implements CanActivate {
  */
 export function registerPublicRateLimit(app: NestFastifyApplication) {
   const limits = app.get(RateLimitService);
+  const database = app.get(DatabaseService);
   const instance = app.getHttpAdapter().getInstance();
   instance.addHook("onRequest", async (request, reply) => {
     if (!isPublicAddress(request.ip)) return;
     const retryAfter = await limits.publicClientBlocked(request.ip);
     if (!retryAfter) return;
+    await recordSecurityEventBestEffort(database, request, {
+      actorType: "SYSTEM", actorId: "public-rate-limit", action: "rate_limit.public_denied",
+      targetType: "rate_limit", targetId: clientNetwork(request.ip),
+      metadata: { outcome: "DENIED", failureCode: "rate_limited" },
+    });
     return reply
       .code(429)
       .header("retry-after", String(retryAfter))

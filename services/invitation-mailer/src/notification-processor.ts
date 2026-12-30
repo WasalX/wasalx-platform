@@ -42,6 +42,7 @@ type Config = Pick<
   | "sender"
   | "notificationTemplateId"
   | "testRecipients"
+  | "notificationBatchSize"
 > &
   Partial<Pick<InvitationMailerConfig, "concurrency">>;
 
@@ -142,7 +143,7 @@ export class NotificationMailerProcessor {
     const mayStart = startWindow(signal);
     const jobs = await this.store.claimNotifications(
       this.config.workerId,
-      this.config.batchSize,
+      this.config.notificationBatchSize ?? this.config.batchSize,
     );
     const outcomes = await mapBounded(
       jobs,

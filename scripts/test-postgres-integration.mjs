@@ -5129,6 +5129,14 @@ try{
   ]);
   await tenant("10000000-0000-4000-8000-000000000001",()=>app.query("INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id) VALUES ('10000000-0000-4000-8000-000000000001','USER','10100000-0000-4000-8000-000000000001','test','connection','c1','r1')"));
   await assert.rejects(()=>tenant("10000000-0000-4000-8000-000000000001",()=>app.query("UPDATE audit_events SET action='tampered'")),error=>error.message.includes("append-only"));
+  const securityAuditId=(await tenant("10000000-0000-4000-8000-000000000001",()=>app.query(`INSERT INTO audit_events
+    (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
+    VALUES (app.current_tenant_id(),'SYSTEM','auth.guard','auth.denied','security','fixture','trace-rls-1','trace-rls-1','203.0.113.0/24','Synthetic UA','DENIED','invalid_token','control_api',NULL)
+    RETURNING id`))).rows[0].id;
+  const securityAudit=(await tenant("10000000-0000-4000-8000-000000000001",()=>app.query(`SELECT trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject
+    FROM audit_events WHERE id=$1`,[securityAuditId]))).rows[0];
+  assert.deepEqual(securityAudit,{trace_id:"trace-rls-1",client_ip:"203.0.113.0/24",user_agent:"Synthetic UA",outcome:"DENIED",failure_code:"invalid_token",event_source:"control_api",impersonator_subject:null});
+  assert.deepEqual((await tenant("10000000-0000-4000-8000-000000000002",()=>app.query("SELECT id FROM audit_events WHERE id=$1",[securityAuditId]))).rows,[],"security audit metadata stays tenant isolated");
   await wahaRegistry.query(`SELECT worker_key FROM app.report_waha_worker_heartbeat(
     'postgres-gows-a','GOWS','http://waha-test.internal:3000',
     'secret://platform/waha/postgres-gows-a',100,'STABLE',NULL,300,
@@ -6226,9 +6234,62 @@ if(!sharedCorePrerequisitesPassed)throw sharedCoreFailure;
 return sharedCoreSummary;
 }
 
+async function verifyPlatformOperatorAudit(adminUrl, platformOperationsUrl) {
+  const admin = new Client({ connectionString: adminUrl });
+  const platform = new Client({ connectionString: platformOperationsUrl });
+  await Promise.all([admin.connect(), platform.connect()]);
+  const requestId = `platform-denial-grant-${process.pid}-${Date.now()}`;
+  try {
+    assert.deepEqual(
+      (await platform.query(`SELECT
+        has_schema_privilege(current_user,'public','USAGE') AS schema_usage,
+        has_table_privilege(current_user,'public.platform_operations_audit_events','INSERT') AS insert_allowed,
+        has_table_privilege(current_user,'public.platform_operations_audit_events','SELECT') AS select_allowed,
+        has_table_privilege(current_user,'public.platform_operations_audit_events','UPDATE') AS update_allowed,
+        has_table_privilege(current_user,'public.platform_operations_audit_events','DELETE') AS delete_allowed`)).rows,
+      [{ schema_usage: true, insert_allowed: true, select_allowed: false, update_allowed: false, delete_allowed: false }],
+      "platform operator audit client has only the required INSERT privilege",
+    );
+    await platform.query(`INSERT INTO public.platform_operations_audit_events
+      (operator_subject,action,target_type,target_id,safe_metadata,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
+      VALUES ('postgres-platform-operator','operator.permission_denied','platform_operator','unknown',
+        '{"permission":"platform:read"}'::jsonb,$1,$1,
+        '203.0.113.0/24','Synthetic platform operator','DENIED','permission_denied','control_api',NULL)`, [requestId]);
+    assert.deepEqual(
+      (await admin.query(`SELECT operator_subject,action,outcome,failure_code,request_id
+        FROM public.platform_operations_audit_events WHERE request_id=$1`, [requestId])).rows,
+      [{
+        operator_subject: "postgres-platform-operator",
+        action: "operator.permission_denied",
+        outcome: "DENIED",
+        failure_code: "permission_denied",
+        request_id: requestId,
+      }],
+      "platform operator denial audit is durable after the scoped client write",
+    );
+    await assert.rejects(
+      () => platform.query("UPDATE public.platform_operations_audit_events SET action='tampered' WHERE request_id=$1", [requestId]),
+      error => error.code === "42501",
+    );
+    await assert.rejects(
+      () => admin.query("UPDATE public.platform_operations_audit_events SET action='tampered' WHERE request_id=$1", [requestId]),
+      error => error.code === "42501" && /append-only/u.test(error.message),
+    );
+    return { insert_allowed: true, durable: true, append_only: true };
+  } finally {
+    await Promise.all([platform.end(), admin.end()]);
+  }
+}
+
 try{
 await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
+if (shouldRun("platformOperatorAudit")) {
+  const result = await runRegisteredScenario("platformOperatorAudit", () =>
+    verifyPlatformOperatorAudit(adminUrl, platformOperationsUrl.toString()),
+  );
+  console.log(JSON.stringify({ platformOperatorAudit: result }));
+}
 if (!workerMode) {
   latestTemplateDb = await createLatestTemplateDatabase();
   parallelPool = createPostgresScenarioPool(latestTemplateDb, {

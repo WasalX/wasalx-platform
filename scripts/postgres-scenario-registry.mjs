@@ -9,6 +9,7 @@ export const postgresScenarioGroups = [
     // 88.4 s
     "migrations",
     "sharedCore",
+    "platformOperatorAudit",
     "clientRouting",
     "lastOwnerConcurrency",
     "metaDirectIdentity",
