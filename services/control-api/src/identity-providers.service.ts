@@ -60,8 +60,8 @@ export class IdentityProvidersService {
   discoverSaml(entityId: string, singleSignOnServiceUrl: string, signingCertificate: string): SamlProviderMetadata | null {
     const entity = safeHttps(entityId);
     const endpoint = safeHttps(singleSignOnServiceUrl);
-    const certificate = signingCertificate.trim().replace(/\s+/gu, "");
-    if (!entity || !endpoint || !/^-----BEGINCERTIFICATE-----[A-Za-z0-9+/=]+-----ENDCERTIFICATE-----$/u.test(certificate)) return null;
+    const certificate = normalizePemCertificate(signingCertificate);
+    if (!entity || !endpoint || !certificate) return null;
     return { protocol: "saml", issuer: entity, entityId: entity, singleSignOnServiceUrl: endpoint, signingCertificate: certificate };
   }
 
@@ -270,3 +270,13 @@ function instancePath(alias: string) {
 }
 
 function safeHttps(value: string) { try { const url = new URL(value.trim()); return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash ? url.toString().replace(/\/$/u, "") : null; } catch { return null; } }
+
+/** Keycloak expects the PEM armor to remain intact when it stores a SAML certificate. */
+function normalizePemCertificate(value: string) {
+  const lines = value.trim().replace(/\r\n?/gu, "\n").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 3 || lines[0] !== "-----BEGIN CERTIFICATE-----" || lines.at(-1) !== "-----END CERTIFICATE-----") return null;
+  const body = lines.slice(1, -1).join("");
+  if (!body || !/^[A-Za-z0-9+/=]+$/u.test(body) || body.length % 4 !== 0) return null;
+  const wrapped = body.match(/.{1,64}/gu)?.join("\n");
+  return wrapped ? `-----BEGIN CERTIFICATE-----\n${wrapped}\n-----END CERTIFICATE-----` : null;
+}
