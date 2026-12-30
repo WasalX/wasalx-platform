@@ -834,6 +834,7 @@ const privacyRetentionPolicy: Record<string, unknown> = {
   media_days: 90,
   unmatched_diagnostic_hours: 24,
   export_ttl_hours: 24,
+  privacy_request_due_days: 30,
   next_sweep_at: new Date(Date.now() + 32 * 60_000).toISOString(),
   version: 3,
   updated_at: ago(60 * 24 * 5),
@@ -873,6 +874,10 @@ const privacyRequests: Array<Record<string, unknown>> = [
   {
     id: "72000000-0000-4000-8000-000000000001",
     request_type: "EXPORT",
+    received_at: ago(27),
+    due_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+    due_days: 30,
+    due_day_source: "TENANT_POLICY",
     scope_type: "REFERENCE",
     scope_value: "ABC1234567",
     scope_sha256: "354bd1208c1a4fb4",
@@ -894,6 +899,10 @@ const privacyRequests: Array<Record<string, unknown>> = [
   {
     id: "72000000-0000-4000-8000-000000000002",
     request_type: "DELETE",
+    received_at: ago(44),
+    due_at: new Date(Date.now() + 16 * 86_400_000).toISOString(),
+    due_days: 30,
+    due_day_source: "TENANT_POLICY",
     scope_type: "ZAMMAD_TICKET",
     scope_value: "10381",
     scope_sha256: "8d3c9a5f4e7b2a19",
@@ -915,6 +924,10 @@ const privacyRequests: Array<Record<string, unknown>> = [
   {
     id: "72000000-0000-4000-8000-000000000003",
     request_type: "EXPORT",
+    received_at: ago(71),
+    due_at: new Date(Date.now() - 41 * 86_400_000).toISOString(),
+    due_days: 30,
+    due_day_source: "TENANT_POLICY",
     scope_type: "PARTICIPANT",
     scope_value: "12025550100",
     scope_sha256: "92bc47ad303ce609",
@@ -935,6 +948,7 @@ const privacyRequests: Array<Record<string, unknown>> = [
   },
 ];
 const privacyRequestKeys = new Map<string, { digest: string; id: string }>();
+const privacyExtensionKeys = new Map<string, { digest: string; id: string; result: { id: string; due_at: string; extension_days: number } }>();
 const providerEvents = new Set<string>();
 const outbox = new Map<
   string,
@@ -2877,6 +2891,7 @@ export async function updatePrivacyRetentionPolicy(
     168,
     "Export lifetime",
   );
+  const privacyRequestDueDays = fixtureInteger(input.privacyRequestDueDays ?? privacyRetentionPolicy.privacy_request_due_days, 1, 90, "Privacy request due days");
   if (typeof input.includeOpenCases !== "boolean")
     throw Object.assign(new Error("Open-case retention choice is required"), {
       status: 400,
@@ -2888,6 +2903,7 @@ export async function updatePrivacyRetentionPolicy(
     media_days: mediaDays,
     unmatched_diagnostic_hours: unmatchedDiagnosticHours,
     export_ttl_hours: exportTtlHours,
+    privacy_request_due_days: privacyRequestDueDays,
     next_sweep_at: now(),
     version: Number(privacyRetentionPolicy.version) + 1,
     updated_at: now(),
@@ -2940,13 +2956,13 @@ export async function privacyOperationReceipt(
   role = portalFixturePersona()?.role ?? "tenant_owner",
 ) {
   if (
-    !["EXPORT", "DELETE", "HOLD"].includes(input.kind) ||
+    !["EXPORT", "DELETE", "CORRECTION", "HOLD"].includes(input.kind) ||
     !["LOOKUP", "CANCEL_IF_UNADMITTED"].includes(input.action)
   )
     throw Object.assign(new Error("Invalid receipt"), { status: 400 });
   if (
     role !== "tenant_owner" &&
-    (role !== "tenant_admin" || input.kind !== "EXPORT")
+    (role !== "tenant_admin" || !["EXPORT", "CORRECTION"].includes(input.kind))
   )
     throw Object.assign(new Error("Receipt unavailable"), { status: 403 });
   const key = fixturePrivacyKey(input.operationId),
@@ -3183,7 +3199,7 @@ export async function createPrivacyRequest(
   actor: string,
 ) {
   const requestType = String(input.requestType ?? "").toUpperCase();
-  if (requestType !== "EXPORT" && requestType !== "DELETE")
+  if (requestType !== "EXPORT" && requestType !== "DELETE" && requestType !== "CORRECTION")
     throw Object.assign(new Error("Request type must be EXPORT or DELETE"), {
       status: 400,
     });
@@ -3246,8 +3262,10 @@ export async function createPrivacyRequest(
     scope_display: scope.display,
     scope_sha256: crypto.randomUUID().replaceAll("-", "").slice(0, 16),
     disposition:
-      requestType === "EXPORT"
+    requestType === "EXPORT"
         ? "EXPORT_ONLY"
+        : requestType === "CORRECTION"
+          ? "CORRECTION"
         : scope.type === "ZAMMAD_USER"
           ? "ZAMMAD_USER_DATA_PRIVACY"
           : "DELETE_TICKETS",
@@ -3255,6 +3273,10 @@ export async function createPrivacyRequest(
     error_code: null,
     safe_error: null,
     completed_at: null,
+    received_at: now(),
+    due_days: Number(privacyRetentionPolicy.privacy_request_due_days ?? 30),
+    due_day_source: "TENANT_POLICY",
+    due_at: new Date(Date.now() + Number(privacyRetentionPolicy.privacy_request_due_days ?? 30) * 86_400_000).toISOString(),
     created_at: now(),
     updated_at: now(),
     stage: "DISCOVERY",
@@ -3277,11 +3299,34 @@ export async function createPrivacyRequest(
     actor,
     requestType === "EXPORT"
       ? "privacy.export_requested"
-      : "privacy.deletion_requested",
+      : requestType === "DELETE" ? "privacy.deletion_requested" : "privacy.correction_requested",
     request.id,
     `Queued ${requestType.toLowerCase()} for ${scope.type.toLowerCase()} scope`,
   );
   return { id: request.id, state: "QUEUED", duplicate: false };
+}
+export async function extendPrivacyRequest(id: string, input: Record<string, unknown>, idempotencyKey: string, actor: string) {
+  fixturePrivacyKey(idempotencyKey);
+  const days = fixtureInteger(input.extensionDays, 1, 30, "Extension days");
+  const reason = String(input.reason ?? "").trim();
+  if (reason.length < 3 || reason.length > 500) throw Object.assign(new Error("Extension reason must be between 3 and 500 characters"), { status: 400 });
+  const digest = JSON.stringify({ action: "extend", id, extensionDays: days, reason });
+  const prior = privacyExtensionKeys.get(idempotencyKey);
+  if (prior) {
+    if (prior.digest !== digest) throw Object.assign(new Error("The idempotency key was already used for another privacy deadline extension"), { status: 409 });
+    return { ...prior.result, duplicate: true };
+  }
+  const request = privacyRequests.find((item) => item.id === id);
+  if (!request) throw Object.assign(new Error("Privacy request not found"), { status: 404 });
+  if (["SUCCEEDED", "FAILED_TERMINAL"].includes(String(request.state)))
+    throw Object.assign(new Error("Completed privacy requests cannot be extended"), { status: 400 });
+  const previous = String(request.due_at);
+  const next = new Date(new Date(previous).getTime() + days * 86_400_000).toISOString();
+  Object.assign(request, { due_at: next, due_days: Number(request.due_days ?? 30) + days, due_day_source: "EXTENSION", updated_at: now() });
+  const result = { id, due_at: next, extension_days: days };
+  privacyExtensionKeys.set(idempotencyKey, { digest, id, result });
+  record(actor, "privacy.request_deadline_extended", id, `Extended privacy request by ${days} days: ${reason}`);
+  return { ...result, duplicate: false };
 }
 export async function retryPrivacyRequest(
   id: string,
@@ -4972,6 +5017,7 @@ export function resetFixtureData(): void {
   groupToggleOperations.clear();
   nativeRoutingCommands.clear();
   privacyRequestKeys.clear();
+  privacyExtensionKeys.clear();
   providerEvents.clear();
   outbox.clear();
   caseDetachOperations.clear();

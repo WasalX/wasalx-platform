@@ -8,7 +8,7 @@ export type PrivacyJob = {
   id: string;
   tenantId: string;
   requestId?: string;
-  jobType: "RETENTION_SWEEP" | "EXPORT" | "DELETE";
+  jobType: "RETENTION_SWEEP" | "EXPORT" | "DELETE" | "CORRECTION";
   scopeType: "TENANT" | "ZAMMAD_TICKET" | "REFERENCE" | "PARTICIPANT" | "ZAMMAD_USER";
   scopeValue: string;
   disposition: "RETENTION_DELETE" | "EXPORT_ONLY" | "DELETE_TICKETS" | "ZAMMAD_USER_DATA_PRIVACY";
@@ -84,8 +84,8 @@ type JobRow = {
   max_attempts: number;
   fencing_token: string | number;
   created_at: string | Date;
-  zammad_base_url: string;
-  zammad_privacy_secret_reference: string;
+  zammad_base_url: string | null;
+  zammad_privacy_secret_reference: string | null;
   unmatched_diagnostic_hours: number;
   export_ttl_hours: number;
   export_part_number?: number | null;
@@ -290,7 +290,7 @@ export class PrivacyRepository {
                   COALESCE(j.unmatched_diagnostic_hours_snapshot,p.unmatched_diagnostic_hours) AS unmatched_diagnostic_hours,p.export_ttl_hours,
                   part.part_number AS export_part_number,part.cursors AS export_part_cursors
              FROM claimed j
-             JOIN zammad_instances z ON z.tenant_id=j.tenant_id
+             LEFT JOIN zammad_instances z ON z.tenant_id=j.tenant_id
              JOIN retention_policies p ON p.tenant_id=j.tenant_id
              LEFT JOIN privacy_export_parts part ON part.tenant_id=j.tenant_id AND part.request_id=j.request_id`,
           [leaseId, limit],
@@ -2150,8 +2150,11 @@ function jobFromRow(row: JobRow): PrivacyJob {
     maxAttempts: Number(row.max_attempts),
     fencingToken: Number(row.fencing_token),
     createdAt: String(row.created_at),
-    zammadBaseUrl: row.zammad_base_url,
-    zammadPrivacySecretReference: row.zammad_privacy_secret_reference,
+    // Corrections are provider-neutral and may be admitted for tenants without
+    // a Zammad instance. Keep the worker contract total for those jobs while
+    // retaining strict provider resolution for export/delete paths.
+    zammadBaseUrl: row.zammad_base_url ?? "",
+    zammadPrivacySecretReference: row.zammad_privacy_secret_reference ?? "",
     unmatchedDiagnosticHours: Number(row.unmatched_diagnostic_hours),
     exportTtlHours: Number(row.export_ttl_hours),
     ...(row.export_part_number ? { exportPart: { number: row.export_part_number, cursors: row.export_part_cursors ?? {} } } : {}),

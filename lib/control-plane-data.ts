@@ -1201,13 +1201,19 @@ export async function getPrivacyRequest(id: string) {
 }
 
 export async function createPrivacyRequest(
-  input: { requestType: "EXPORT" | "DELETE"; scopeType: string; scopeValue?: string; confirmation?: string },
+  input: { requestType: "EXPORT" | "DELETE" | "CORRECTION"; scopeType: string; scopeValue?: string; confirmation?: string },
   idempotencyKey: string,
 ) {
   return call<Row>(await currentPortalSession(), "/v1/privacy/requests", {
     method: "POST",
     headers: { "idempotency-key": idempotencyKey },
     body: JSON.stringify(input),
+  });
+}
+
+export async function extendPrivacyRequest(id: string, input: { extensionDays: number; reason: string }, idempotencyKey: string) {
+  return call<Row>(await currentPortalSession(), `/v1/privacy/requests/${encodeURIComponent(id)}/extend`, {
+    method: "POST", headers: { "idempotency-key": idempotencyKey }, body: JSON.stringify(input),
   });
 }
 

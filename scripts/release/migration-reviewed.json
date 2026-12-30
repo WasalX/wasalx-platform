@@ -302,5 +302,6 @@
   {"file": "0301_identity_offboarding_claim_fence.sql", "sha256": "ab1a15c18be91c78d04bbaa83e69fbfa250857bd64c50a006a6f980acae49088", "destructive": false},
   {"file": "0302_platform_notices_rls.sql", "sha256": "536a9633b8136a3d1562f7bdb07844484064f503e8c59fc2c0444b0ff7cfe189", "destructive": false},
   {"file": "0303_zatca_conformance_gate.sql", "sha256": "581843ec3e19b9588d619968ac0919b1365120d71f212ee6533d5e82125fee53", "destructive": false},
-  {"file": "0304_zatca_conformance_freshness.sql", "sha256": "2330ed5c7c69b9695ca293f76bdf884d1accf4e9d2cf0c923531810f719d9a7f", "destructive": false}
+  {"file": "0304_zatca_conformance_freshness.sql", "sha256": "2330ed5c7c69b9695ca293f76bdf884d1accf4e9d2cf0c923531810f719d9a7f", "destructive": false},
+  {"file": "0305_privacy_request_lifecycle.sql", "sha256": "a5ffab60e2791056b0ace70e048b68a88a07e56a8a109cc4cf8eeb878b69b6b7", "destructive": false}
 ]
