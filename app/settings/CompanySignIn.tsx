@@ -3,6 +3,8 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { CompanySignInSettings } from "../../lib/company-sign-in.ts";
 import type { MessageKey } from "../../lib/i18n/messages/index.ts";
+import { arabicCompanySignInLabels } from "../../lib/i18n/messages/ar/company-sign-in.ts";
+import { englishCompanySignInLabels } from "../../lib/i18n/messages/en/company-sign-in.ts";
 import { Card, Row, SectionHead, Tag } from "../design-system/kit";
 import { Button } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
@@ -25,6 +27,7 @@ const PROBLEMS: Readonly<Record<string, MessageKey>> = {
   REAUTHENTICATION_REQUIRED: "companySignIn.error.reauthenticate",
 };
 type Problem = { message: string; reauthenticate: boolean };
+type FieldLabel = MessageKey | { text: string };
 
 /** The workspace's own sign-in provider. Every change saves by itself, apart from the settings form. */
 export function CompanySignIn({
@@ -34,7 +37,9 @@ export function CompanySignIn({
   editable: boolean;
   mutationHeaders: Record<string, string>;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const technicalLabels =
+    locale === "ar" ? arabicCompanySignInLabels : englishCompanySignInLabels;
   const [settings, setSettings] = useState<CompanySignInSettings>();
   const [form, setForm] = useState({
     protocol: "oidc" as "oidc" | "saml",
@@ -193,11 +198,11 @@ export function CompanySignIn({
   };
   const field = (
     name: keyof typeof form,
-    label: MessageKey,
+    label: FieldLabel,
     input: { placeholder?: string; type?: string; dir?: "auto" | "ltr" } = {},
   ) => (
     <label htmlFor={`company-${name}`}>
-      {t(label)}
+      {typeof label === "string" ? t(label) : label.text}
       {name === "samlCertificate" ? (
         <textarea
           id={`company-${name}`}
@@ -250,11 +255,9 @@ export function CompanySignIn({
         }
       />
       <p className={styles.note}>
-        {t(
-          settings && !settings.available
-            ? "companySignIn.unavailable"
-            : "companySignIn.intro",
-        )}
+        {settings && !settings.available
+          ? t("companySignIn.unavailable")
+          : technicalLabels.intro}
       </p>
       {problem ? (
         <div
@@ -297,12 +300,8 @@ export function CompanySignIn({
                     }))
                   }
                 >
-                  <option value="oidc">
-                    {t("tenant.settings.identity.protocolOidc")}
-                  </option>
-                  <option value="saml">
-                    {t("tenant.settings.identity.protocolSaml")}
-                  </option>
+                  <option value="oidc">{technicalLabels.oidc}</option>
+                  <option value="saml">{technicalLabels.saml}</option>
                 </select>
               </label>
               {field("name", "tenant.settings.identity.provider", {
@@ -314,10 +313,14 @@ export function CompanySignIn({
               })}
               {form.protocol === "saml" ? (
                 <>
-                  {field("samlSsoUrl", "companySignIn.sso")}
-                  {field("samlCertificate", "companySignIn.cert", {
-                    dir: "ltr",
-                  })}
+                  {field("samlSsoUrl", { text: technicalLabels.sso })}
+                  {field(
+                    "samlCertificate",
+                    { text: technicalLabels.cert },
+                    {
+                      dir: "ltr",
+                    },
+                  )}
                 </>
               ) : (
                 <>

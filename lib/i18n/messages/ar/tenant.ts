@@ -974,10 +974,6 @@ export const arabicTenantMessages = {
   "tenant.settings.general.disclosureMessage": "الرسالة",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · إذا غيّرت النص، تصل الصيغة الجديدة إلى كل مجموعة مرة واحدة مع تأكيد الحالة التالية. لا يرسله تشغيل المجموعة.",
-  "companySignIn.sso": "رابط تسجيل الدخول الأحادي SAML",
-  "companySignIn.cert": "شهادة توقيع SAML",
-  "companySignIn.intro":
-    "اسمح للأشخاص بتسجيل الدخول بحساب شركتك، مثل Microsoft Entra ID أو Google Workspace.",
   "companySignIn.unavailable":
     "تسجيل الدخول عبر الشركة غير مُعدّ في هذا النظام بعد. اطلب من دعم WasalX تفعيله.",
   "companySignIn.ready": "جاهز",
@@ -1034,8 +1030,6 @@ export const arabicTenantMessages = {
   "companySignIn.error.domainTaken": "تستخدم مساحة عمل أخرى هذا النطاق.",
   "companySignIn.error.reauthenticate": "أكّد هويتك، ثم أعد التغيير.",
   "tenant.settings.identity.provider": "المزوّد",
-  "tenant.settings.identity.protocolOidc": "OpenID Connect",
-  "tenant.settings.identity.protocolSaml": "SAML 2.0",
   "tenant.settings.identity.providerPlaceholder": "مثال: Microsoft Entra ID",
   "tenant.settings.identity.issuer": "العنوان",
   "tenant.settings.identity.issuerPlaceholder": "https://identity.example.com",

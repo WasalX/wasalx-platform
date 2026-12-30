@@ -1015,10 +1015,6 @@ export const englishTenantMessages = {
   "tenant.settings.general.disclosureMessage": "Message",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · If you change the text, each group gets the new one once, with its next case confirmation. Turning a group on does not send it.",
-  "companySignIn.sso": "SAML single sign-on URL",
-  "companySignIn.cert": "SAML signing certificate",
-  "companySignIn.intro":
-    "Let people sign in with your company account, such as Microsoft Entra ID or Google Workspace.",
   "companySignIn.unavailable":
     "Company sign-in is not set up on this installation yet. Ask WasalX support to turn it on.",
   "companySignIn.ready": "Ready",
@@ -1078,8 +1074,6 @@ export const englishTenantMessages = {
   "companySignIn.error.reauthenticate":
     "Confirm it is you, then make the change again.",
   "tenant.settings.identity.provider": "Provider",
-  "tenant.settings.identity.protocolOidc": "OpenID Connect",
-  "tenant.settings.identity.protocolSaml": "SAML 2.0",
   "tenant.settings.identity.providerPlaceholder": "e.g. Microsoft Entra ID",
   "tenant.settings.identity.issuer": "Address",
   "tenant.settings.identity.issuerPlaceholder": "https://identity.example.com",
