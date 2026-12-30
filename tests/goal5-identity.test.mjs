@@ -398,47 +398,143 @@ test("offboarding worker retries remote failures", async () => {
 
 test("identity offboarding retry ceilings reject invalid configuration", () => {
   assert.equal(identityOffboardingMaxAttemptsFromEnvironment({}), 8);
-  assert.equal(identityOffboardingMaxAttemptsFromEnvironment({ IDENTITY_OFFBOARDING_MAX_ATTEMPTS: "3" }), 3);
-  for (const value of ["0", "26", "1.5", "no limit"]) assert.throws(() => identityOffboardingMaxAttemptsFromEnvironment({ IDENTITY_OFFBOARDING_MAX_ATTEMPTS: value }), /IDENTITY_OFFBOARDING_MAX_ATTEMPTS/u);
+  assert.equal(
+    identityOffboardingMaxAttemptsFromEnvironment({
+      IDENTITY_OFFBOARDING_MAX_ATTEMPTS: "3",
+    }),
+    3,
+  );
+  for (const value of ["0", "26", "1.5", "no limit"])
+    assert.throws(
+      () =>
+        identityOffboardingMaxAttemptsFromEnvironment({
+          IDENTITY_OFFBOARDING_MAX_ATTEMPTS: value,
+        }),
+      /IDENTITY_OFFBOARDING_MAX_ATTEMPTS/u,
+    );
 });
 
 test("offboarding worker stops retrying after the terminal ceiling", async () => {
-  const job = { subject: "target-subject", user_id: "user", attempts: 0, max_attempts: 2 };
-  let state = "PENDING", remoteCalls = 0, failure;
-  const database = {
-    claimIdentityOffboarding: async () => { if (state === "FAILED_TERMINAL" || job.attempts >= job.max_attempts) return []; job.attempts += 1; state = "PROCESSING"; return [{ ...job }]; },
-    hasActiveMembership: async () => false,
-    completeIdentityOffboarding: async () => { state = "SUCCEEDED"; },
-    failIdentityOffboarding: async (_subject, code) => { state = job.attempts >= job.max_attempts ? "FAILED_TERMINAL" : "FAILED_RETRYABLE"; failure = { state, code, attempts: job.attempts, max_attempts: job.max_attempts }; return failure; },
+  const job = {
+    subject: "target-subject",
+    user_id: "user",
+    attempts: 0,
+    max_attempts: 2,
   };
-  const worker = new IdentityOffboardingService(database, { enabled: true, offboard: async () => { remoteCalls += 1; throw Object.assign(new Error("remote down"), { code: "REMOTE_DOWN" }); } });
-  await worker.tick(); await worker.tick(); await worker.tick();
-  assert.equal(remoteCalls, 2); assert.deepEqual(failure, { state: "FAILED_TERMINAL", code: "REMOTE_DOWN", attempts: 2, max_attempts: 2 }); assert.equal(state, "FAILED_TERMINAL");
+  let state = "PENDING",
+    remoteCalls = 0,
+    failure;
+  const database = {
+    claimIdentityOffboarding: async () => {
+      if (state === "FAILED_TERMINAL" || job.attempts >= job.max_attempts)
+        return [];
+      job.attempts += 1;
+      state = "PROCESSING";
+      return [{ ...job }];
+    },
+    hasActiveMembership: async () => false,
+    completeIdentityOffboarding: async () => {
+      state = "SUCCEEDED";
+    },
+    failIdentityOffboarding: async (_subject, code) => {
+      state =
+        job.attempts >= job.max_attempts
+          ? "FAILED_TERMINAL"
+          : "FAILED_RETRYABLE";
+      failure = {
+        state,
+        code,
+        attempts: job.attempts,
+        max_attempts: job.max_attempts,
+      };
+      return failure;
+    },
+  };
+  const worker = new IdentityOffboardingService(database, {
+    enabled: true,
+    offboard: async () => {
+      remoteCalls += 1;
+      throw Object.assign(new Error("remote down"), { code: "REMOTE_DOWN" });
+    },
+  });
+  await worker.tick();
+  await worker.tick();
+  await worker.tick();
+  assert.equal(remoteCalls, 2);
+  assert.deepEqual(failure, {
+    state: "FAILED_TERMINAL",
+    code: "REMOTE_DOWN",
+    attempts: 2,
+    max_attempts: 2,
+  });
+  assert.equal(state, "FAILED_TERMINAL");
 });
 
 test("offboarding worker retries a transient failure and completes success", async () => {
-  const job = { subject: "target-subject", user_id: "user", attempts: 0, max_attempts: 3 };
-  let state = "PENDING", remoteCalls = 0;
-  const database = {
-    claimIdentityOffboarding: async () => { if (state === "SUCCEEDED" || state === "FAILED_TERMINAL") return []; job.attempts += 1; state = "PROCESSING"; return [{ ...job }]; },
-    hasActiveMembership: async () => false,
-    completeIdentityOffboarding: async () => { state = "SUCCEEDED"; },
-    failIdentityOffboarding: async () => { state = "FAILED_RETRYABLE"; return { state, attempts: job.attempts, max_attempts: job.max_attempts }; },
+  const job = {
+    subject: "target-subject",
+    user_id: "user",
+    attempts: 0,
+    max_attempts: 3,
   };
-  const worker = new IdentityOffboardingService(database, { enabled: true, offboard: async () => { remoteCalls += 1; if (remoteCalls === 1) throw Object.assign(new Error("temporary"), { code: "TEMPORARY" }); } });
-  await worker.tick(); assert.equal(state, "FAILED_RETRYABLE"); await worker.tick(); assert.equal(remoteCalls, 2); assert.equal(state, "SUCCEEDED");
+  let state = "PENDING",
+    remoteCalls = 0;
+  const database = {
+    claimIdentityOffboarding: async () => {
+      if (state === "SUCCEEDED" || state === "FAILED_TERMINAL") return [];
+      job.attempts += 1;
+      state = "PROCESSING";
+      return [{ ...job }];
+    },
+    hasActiveMembership: async () => false,
+    completeIdentityOffboarding: async () => {
+      state = "SUCCEEDED";
+    },
+    failIdentityOffboarding: async () => {
+      state = "FAILED_RETRYABLE";
+      return { state, attempts: job.attempts, max_attempts: job.max_attempts };
+    },
+  };
+  const worker = new IdentityOffboardingService(database, {
+    enabled: true,
+    offboard: async () => {
+      remoteCalls += 1;
+      if (remoteCalls === 1)
+        throw Object.assign(new Error("temporary"), { code: "TEMPORARY" });
+    },
+  });
+  await worker.tick();
+  assert.equal(state, "FAILED_RETRYABLE");
+  await worker.tick();
+  assert.equal(remoteCalls, 2);
+  assert.equal(state, "SUCCEEDED");
 });
 
 test("identity offboarding claim excludes terminal and exhausted jobs", async () => {
-  const source = await (await import("node:fs/promises")).readFile(new URL("../services/control-api/src/database.service.ts", import.meta.url), "utf8");
+  const source = await (
+    await import("node:fs/promises")
+  ).readFile(
+    new URL("../services/control-api/src/database.service.ts", import.meta.url),
+    "utf8",
+  );
   assert.match(source, /state='FAILED_TERMINAL'/u);
   assert.match(source, /attempts<max_attempts/u);
   assert.match(source, /state IN \('PENDING','FAILED_RETRYABLE'\)/u);
 });
 
 test("identity offboarding retry migration enforces a terminal state and attempt bound", async () => {
-  const migration = await (await import("node:fs/promises")).readFile(new URL("../services/control-api/migrations/0298_identity_offboarding_retry_policy.sql", import.meta.url), "utf8");
-  assert.match(migration, /FAILED_TERMINAL/u); assert.match(migration, /max_attempts integer NOT NULL DEFAULT 8/u); assert.match(migration, /attempts <= max_attempts/u);
+  const migration = await (
+    await import("node:fs/promises")
+  ).readFile(
+    new URL(
+      "../services/control-api/migrations/0298_identity_offboarding_retry_policy.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(migration, /FAILED_TERMINAL/u);
+  assert.match(migration, /max_attempts integer NOT NULL DEFAULT 8/u);
+  assert.match(migration, /attempts <= max_attempts/u);
 });
 
 test("identity membership serialization is shared by invitation inserts and offboarding", async () => {
