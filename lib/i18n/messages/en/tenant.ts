@@ -879,6 +879,8 @@ export const englishTenantMessages = {
   "tenant.connections.actionRequiredBody":
     "Ask an administrator to reconnect this number.",
   "tenant.connections.viewNamed": "{name}, open details",
+  "tenant.connections.loadMore": "Load more numbers",
+  "tenant.connections.loadingMore": "Loading more numbers…",
   "tenant.actions.openTeamAccess": "Open People",
   "tenant.actions.retrySameRequest": "Try again",
   "tenant.data.refreshFailed":

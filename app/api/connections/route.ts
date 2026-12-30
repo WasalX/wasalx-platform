@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import { LIST_CURSOR_HEADER } from "../../../packages/core/src/list-page.ts";
 import { CONNECTION_NAME_ERROR, connectionNameProblem } from "../../../packages/core/src/operator-field-rules.ts";
 import { isControlPlaneBackend } from "../../../lib/backend";
-import { createConnection, getDashboardData } from "../../../lib/data";
+import { createConnection, getConnectionsPage } from "../../../lib/data";
+import { listQuery } from "../../../lib/list-page.ts";
 import {
   authenticatePortalRequest,
   authErrorResponse,
@@ -10,8 +12,10 @@ import {
 export async function GET(request: Request) {
   try {
     await authenticatePortalRequest(request, "connection:read");
-    const data = await getDashboardData("shell");
-    return NextResponse.json({ data: data.connections });
+    const page = await getConnectionsPage(listQuery(new URL(request.url).searchParams));
+    const headers = new Headers({ "cache-control": "private, no-store" });
+    if (page.next_cursor) headers.set(LIST_CURSOR_HEADER, page.next_cursor);
+    return NextResponse.json({ data: page.items }, { headers });
   } catch (error) {
     return authErrorResponse(error);
   }

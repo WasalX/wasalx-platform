@@ -62,6 +62,8 @@ const isOfficial = (row: RecordRow) =>
 const stateOf = (row: RecordRow) =>
   channelState(row, isDuplicateIdentityRejection(row.action_reason));
 
+type ConnectionPage = { rows: RecordRow[]; nextCursor: string | null };
+
 export function Connections({
   rows,
   query,
@@ -75,6 +77,8 @@ export function Connections({
   openBots,
   openGroups,
   workspaceHealth = "working",
+  nextCursor = null,
+  loadPage,
 }: {
   rows: RecordRow[];
   query: string;
@@ -91,8 +95,42 @@ export function Connections({
   /** Opens one group, the "Add a group" step, or the groups of one number. */
   openGroups?: (target: GroupsTarget) => void;
   workspaceHealth?: WorkspaceHealthState;
+  nextCursor?: string | null;
+  loadPage?: (cursor: string | null) => Promise<ConnectionPage>;
 }) {
   const { t } = useI18n();
+  const [pageState, setPageState] = useState<{
+    source: RecordRow[];
+    rows: RecordRow[];
+    cursor: string | null;
+  } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const currentPage = pageState?.source === rows ? pageState : null;
+  const displayedRows = loadPage && currentPage ? currentPage.rows : rows;
+  const cursor = loadPage && currentPage ? currentPage.cursor : nextCursor;
+  const loadMore = useCallback(async () => {
+    if (!loadPage || !cursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadError(false);
+    try {
+      const page = await loadPage(cursor);
+      setPageState((current) => {
+        const currentRows = current?.source === rows ? current.rows : rows;
+        const known = new Set(currentRows.map((row) => String(row.id)));
+        return {
+          source: rows,
+          rows: [...currentRows, ...page.rows.filter((row) => !known.has(String(row.id)))],
+          cursor: page.nextCursor,
+        };
+      });
+      setLoadError(false);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cursor, loadPage, loadingMore, rows]);
   const bots = useBotAssignments(canReadBots);
   const teamNames = useTeamNames(
     groups.some((row) => /^\d+$/u.test(String(row.zammad_group ?? ""))) ||
@@ -101,10 +139,10 @@ export function Connections({
   );
   const [state, setState] = useState("ALL");
   const deferredQuery = useDeferredValue(query);
-  const filterable = rows.length >= FILTERS_FROM;
+  const filterable = displayedRows.length >= FILTERS_FROM;
   const states = useMemo(
-    () => [...new Set(rows.map((row) => stateOf(row).id))].sort(),
-    [rows],
+    () => [...new Set(displayedRows.map((row) => stateOf(row).id))].sort(),
+    [displayedRows],
   );
   // A filter whose option disappeared after a state change falls back to "All" instead of hiding every row.
   const activeState = filterable && states.includes(state) ? state : "ALL";
@@ -127,20 +165,20 @@ export function Connections({
   const botsByConnection = useMemo(
     () =>
       new Map(
-        rows.map((row) => [String(row.id), activeBots(bots, String(row.id))]),
+        displayedRows.map((row) => [String(row.id), activeBots(bots, String(row.id))]),
       ),
-    [bots, rows],
+    [bots, displayedRows],
   );
   const filtered = useMemo(
     () =>
-      rows.filter(
+      displayedRows.filter(
         (row) =>
           (activeState === "ALL" || stateOf(row).id === activeState) &&
           `${row.name} ${row.phone ?? ""} ${phoneNumberText(row.phone)} ${kind(row)}`
             .toLowerCase()
             .includes(search),
       ),
-    [activeState, kind, rows, search],
+    [activeState, displayedRows, kind, search],
   );
   return (
     <div className={styles.page}>
@@ -214,12 +252,29 @@ export function Connections({
                 );
               })}
             </ul>
+            {loadPage && cursor ? (
+              <div className={styles.pagination}>
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => void loadMore()}
+                >
+                  {t(loadingMore ? "tenant.connections.loadingMore" : "tenant.connections.loadMore")}
+                </button>
+                {loadError ? (
+                  <p className={styles.loadError} role="alert">
+                    {t("common.errors.generic")}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
           </>
         ) : (
           <Card as="div">
             <EmptyNote
-              icon={rows.length ? "search" : "phone"}
-              title={t(rows.length ? "channels.noMatch" : "channels.empty")}
+              icon={displayedRows.length ? "search" : "phone"}
+              title={t(displayedRows.length ? "channels.noMatch" : "channels.empty")}
             />
           </Card>
         )}

@@ -70,6 +70,36 @@ async function literalTranslationUsage() {
   return usage;
 }
 
+async function dynamicTranslationKeyFamilies() {
+  const families = new Map();
+  for (const relativePath of clientSurfaces) {
+    const url = new URL(relativePath, import.meta.url);
+    const source = await readFile(url, "utf8");
+    const file = ts.createSourceFile(relativePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visit = (node) => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "t" &&
+        node.arguments[0] &&
+        ts.isTemplateExpression(node.arguments[0])
+      ) {
+        const template = node.arguments[0];
+        const prefix = template.head.text;
+        const suffix = template.templateSpans.at(-1)?.literal.text ?? "";
+        const family = `${prefix}*${suffix}`;
+        const line = file.getLineAndCharacterOfPosition(template.getStart(file)).line + 1;
+        const locations = families.get(family) ?? [];
+        locations.push(`${relativePath}:${line}`);
+        families.set(family, locations);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  return families;
+}
+
 test("every literal client translation key exists in both aggregate catalogs", async () => {
   const usage = await literalTranslationUsage();
   const missingEnglish = [...usage.keys()].filter((key) => !(key in englishMessages)).sort();
@@ -98,6 +128,23 @@ test("used translations preserve interpolation placeholders across locales", asy
     }
   }
   assert.deepEqual(mismatches, [], `Placeholder mismatches:\n${mismatches.join("\n")}`);
+});
+
+test("dynamic translation key families resolve in both aggregate catalogues", async () => {
+  const families = await dynamicTranslationKeyFamilies();
+  const missing = [];
+  for (const [family, locations] of families) {
+    const separator = family.indexOf("*");
+    const prefix = family.slice(0, separator);
+    const suffix = family.slice(separator + 1);
+    const matches = (catalog) => Object.keys(catalog).filter((key) => key.startsWith(prefix) && key.endsWith(suffix));
+    const english = matches(englishMessages).sort();
+    const arabic = matches(arabicMessages).sort();
+    if (!english.length || !arabic.length || english.join("\0") !== arabic.join("\0")) {
+      missing.push(`${family}: ${locations.join(", ")}`);
+    }
+  }
+  assert.deepEqual(missing, [], `Dynamic translation families are incomplete:\n${missing.join("\n")}`);
 });
 
 test("tenant-facing translations do not expose internal provider vocabulary", async () => {
