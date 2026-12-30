@@ -458,7 +458,6 @@ export class PrivacyController {
       scopeValue?: string;
       selection_sha256?: string;
       confirmation?: string;
-      receivedAt?: string;
     },
   ) {
     const requestType = body.requestType?.toUpperCase() as PrivacyRequestType | undefined;
@@ -468,8 +467,6 @@ export class PrivacyController {
     const permission = requestType === "EXPORT" ? "privacy:export" : requestType === "DELETE" ? "privacy:delete" : "privacy:correction";
     if (!can(request.principal.role, permission)) throw new ForbiddenException(`Missing permission ${permission}`);
     const idempotencyKey = requireOperationKey(idempotencyHeader);
-    const receivedAt = body.receivedAt ? new Date(body.receivedAt) : new Date();
-    if (!Number.isFinite(receivedAt.getTime()) || receivedAt.getTime() > Date.now()) throw new BadRequestException("Received time is invalid");
     const nativeScope = ["ZAMMAD_TICKET", "ZAMMAD_USER"].includes(body.scopeType?.toUpperCase() ?? "");
     if (nativeScope && !/^[a-f0-9]{64}$/u.test(body.selection_sha256 ?? "")) throw new BadRequestException("Confirm the selected target first");
     const intent = nativeScope ? { type: body.scopeType!.toUpperCase() as RequestScopeType,
@@ -506,7 +503,7 @@ export class PrivacyController {
           `INSERT INTO privacy_requests
              (tenant_id,request_type,scope_type,scope_value,scope_sha256,disposition,
               idempotency_key,request_sha256,requested_by,scope_display,received_at,due_days,due_day_source,due_at)
-           SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,policy.privacy_request_due_days,'TENANT_POLICY',$11::timestamptz+make_interval(days=>policy.privacy_request_due_days)
+           SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),policy.privacy_request_due_days,'TENANT_POLICY',now()+make_interval(days=>policy.privacy_request_due_days)
              FROM retention_policies policy WHERE policy.tenant_id=$1
            RETURNING id,state,received_at,due_at,due_days,due_day_source`,
           [
@@ -520,7 +517,6 @@ export class PrivacyController {
             requestDigest,
             request.principal.userId,
             scope.type === "ZAMMAD_TICKET" ? scope.display : null,
-            receivedAt.toISOString(),
           ],
         )
       ).rows[0]!;
@@ -619,27 +615,32 @@ export class PrivacyController {
   async extendRequest(
     @Req() request: AuthenticatedRequest,
     @Param("id") id: string,
+    @Headers("idempotency-key") idempotencyHeader: string | undefined,
     @Body() body: { extensionDays?: number; reason?: string },
   ) {
     requireUuid(id, "Privacy request ID");
+    const idempotencyKey = requireOperationKey(idempotencyHeader);
     const days = boundedInteger(body.extensionDays, 1, 30, "Extension days");
     const reason = cleanText(body.reason, 500, "Extension reason");
+    const requestSha256 = stableHash({ requestId: id, extensionDays: days, reason });
     return this.database.withTenant(request.principal.tenantId, async client => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`privacy:${request.principal.tenantId}`]);
       await this.requirePrivacyPrincipal(client, request, "privacy:correction", "extending a privacy request deadline");
-      const current = (await client.query<{due_at:string;state:string;request_type:PrivacyRequestType}>(
-        "SELECT due_at,state,request_type FROM privacy_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [request.principal.tenantId,id])).rows[0];
-      if (!current) throw new NotFoundException("Privacy request not found");
-      if (["SUCCEEDED","FAILED_TERMINAL"].includes(current.state)) throw new BadRequestException("Completed privacy requests cannot be extended");
-      const extended = (await client.query<{due_at:string}>(
-        "UPDATE privacy_requests SET due_at=due_at+make_interval(days=>$3),due_days=due_days+$3,due_day_source='EXTENSION',updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING due_at",
-        [request.principal.tenantId,id,days])).rows[0]!;
-      await client.query(
-        `INSERT INTO privacy_request_extensions (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,extended_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)`, [request.principal.tenantId,id,current.due_at,extended.due_at,days,reason,request.principal.userId]);
-      await appendAudit(client, request.principal, { action: "privacy.request_deadline_extended", targetType: "privacy_request", targetId: id,
-        requestId: String(request.id), previousValue: { due_at: current.due_at }, newValue: { due_at: extended.due_at, extension_days: days, reason } });
-      return { id, due_at: extended.due_at, extension_days: days };
+      return withOperationReceipt(client, request.principal, "PRIVACY_REQUEST_EXTEND", idempotencyKey, requestSha256, String(request.id), async () => {
+        const current = (await client.query<{due_at:string;state:string;request_type:PrivacyRequestType}>(
+          "SELECT due_at,state,request_type FROM privacy_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [request.principal.tenantId,id])).rows[0];
+        if (!current) throw new NotFoundException("Privacy request not found");
+        if (["SUCCEEDED","FAILED_TERMINAL"].includes(current.state)) throw new BadRequestException("Completed privacy requests cannot be extended");
+        const extended = (await client.query<{due_at:string}>(
+          "UPDATE privacy_requests SET due_at=due_at+make_interval(days=>$3),due_days=due_days+$3,due_day_source='EXTENSION',updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING due_at",
+          [request.principal.tenantId,id,days])).rows[0]!;
+        await client.query(
+          `INSERT INTO privacy_request_extensions (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,operation_key,extended_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [request.principal.tenantId,id,current.due_at,extended.due_at,days,reason,idempotencyKey,request.principal.userId]);
+        await appendAudit(client, request.principal, { action: "privacy.request_deadline_extended", targetType: "privacy_request", targetId: id,
+          requestId: String(request.id), previousValue: { due_at: current.due_at }, newValue: { due_at: extended.due_at, extension_days: days, reason } });
+        return { id, due_at: extended.due_at, extension_days: days };
+      }, "The idempotency key was already used for another privacy deadline extension");
     });
   }
 

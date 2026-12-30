@@ -46,8 +46,14 @@ UPDATE public.privacy_requests
 ALTER TABLE public.privacy_requests
   ALTER COLUMN received_at SET DEFAULT now(),
   ALTER COLUMN received_at SET NOT NULL,
+  -- Workspace-closure producers predate the lifecycle columns and intentionally
+  -- insert the old column set. Defaults keep those durable producers valid while
+  -- preserving a deterministic legacy statutory window until they are migrated.
+  ALTER COLUMN due_days SET DEFAULT 30,
   ALTER COLUMN due_days SET NOT NULL,
+  ALTER COLUMN due_day_source SET DEFAULT 'LEGACY_DEFAULT',
   ALTER COLUMN due_day_source SET NOT NULL,
+  ALTER COLUMN due_at SET DEFAULT (now()+make_interval(days=>30)),
   ALTER COLUMN due_at SET NOT NULL,
   ADD CONSTRAINT privacy_requests_request_type_check CHECK (request_type IN ('EXPORT','DELETE','CORRECTION')),
   ADD CONSTRAINT privacy_requests_due_days_check CHECK (due_days BETWEEN 1 AND 3650),
@@ -68,7 +74,7 @@ ALTER TABLE public.bot_flow_operations ADD CONSTRAINT bot_flow_operations_action
   'ROUTING_CREATE','ROUTING_ACTIVATE','ROUTING_SYNC','ACTION_SAVE','GROUP_WORKSPACE_DEFAULTS','GROUP_WORKSPACE_CAPTURE',
   'GROUP_WORKSPACE_GRANT','GROUP_WORKSPACE_REVOKE','GROUP_BINDING_SAVE','GROUP_BINDING_TOGGLE','DELIVERY_RETRY','DELIVERY_STOP_RETRY',
   'WAHA_OUTBOUND_TENANT_CONTROL','WAHA_OUTBOUND_CONNECTION_POLICY','PRIVACY_REQUEST_RETRY','TICKET_EVENT_BIND',
-  'PRIVACY_EXPORT_CREATE','PRIVACY_DELETE_CREATE','PRIVACY_HOLD_CREATE','PRIVACY_CORRECTION_CREATE'
+  'PRIVACY_EXPORT_CREATE','PRIVACY_DELETE_CREATE','PRIVACY_HOLD_CREATE','PRIVACY_CORRECTION_CREATE','PRIVACY_REQUEST_EXTEND'
 ));
 
 ALTER TABLE public.privacy_jobs
@@ -85,10 +91,15 @@ CREATE TABLE public.privacy_request_extensions (
   extended_due_at timestamptz NOT NULL,
   extension_days integer NOT NULL CHECK (extension_days BETWEEN 1 AND 30),
   reason text NOT NULL CHECK (length(reason) BETWEEN 3 AND 500 AND reason !~ '[[:cntrl:]]'),
+  operation_key text NOT NULL CHECK (
+    length(operation_key) BETWEEN 1 AND 255 AND operation_key=btrim(operation_key)
+    AND operation_key !~ '[[:cntrl:][:space:]]'
+  ),
   extended_by uuid REFERENCES public.users(id),
   extended_by_operator text CHECK (extended_by_operator IS NULL OR length(extended_by_operator) BETWEEN 1 AND 255),
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id,id),
+  UNIQUE (tenant_id,operation_key),
   FOREIGN KEY (tenant_id,request_id) REFERENCES public.privacy_requests(tenant_id,id) ON DELETE CASCADE,
   CHECK (extended_due_at>previous_due_at),
   CHECK (num_nonnulls(extended_by,extended_by_operator)=1)

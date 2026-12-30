@@ -22,11 +22,12 @@ export async function POST(
     requirePermission(principal, "privacy:correction");
     const { id } = await context.params;
     const body = (await request.json()) as Record<string, unknown>;
+    const idempotencyKey = request.headers.get("idempotency-key") ?? "";
     if (isFixtureBackend())
       return NextResponse.json(
         await (
           await import("../../../../../../lib/fixture-data")
-        ).extendPrivacyRequest(id, body, principal.displayName),
+        ).extendPrivacyRequest(id, body, idempotencyKey, principal.displayName),
       );
     if (!isControlPlaneBackend())
       return NextResponse.json(
@@ -37,6 +38,7 @@ export async function POST(
       await extendPrivacyRequest(
         id,
         body as { extensionDays: number; reason: string },
+        idempotencyKey,
       ),
     );
   } catch (error) {

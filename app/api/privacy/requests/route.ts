@@ -22,7 +22,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const principal = await authenticatePortalRequest(request, "privacy:read");
-    const body = await request.json() as { requestType?: string; scopeType?: string; scopeValue?: string; confirmation?: string; receivedAt?: string };
+    const body = await request.json() as { requestType?: string; scopeType?: string; scopeValue?: string; confirmation?: string };
     const requestType = body.requestType?.toUpperCase();
     if (requestType === "EXPORT") requirePermission(principal, "privacy:export");
     else if (requestType === "DELETE") requirePermission(principal, "privacy:delete");

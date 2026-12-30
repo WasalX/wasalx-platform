@@ -98,8 +98,11 @@ test("privacy request lifecycle records correction deadlines, overdue readback, 
   assert.equal(request.request_type, "CORRECTION");
   assert.equal(request.due_day_source, "TENANT_POLICY");
   assert.equal(new Date(request.due_at).getTime() > new Date(request.received_at).getTime(), true);
-  const extended = await fixture.extendPrivacyRequest(created.id, { extensionDays: 7, reason: "Awaiting the subject's written correction details" }, "Maya Al-Salem");
+  const extended = await fixture.extendPrivacyRequest(created.id, { extensionDays: 7, reason: "Awaiting the subject's written correction details" }, "privacy-extension-lifecycle", "Maya Al-Salem");
   assert.equal(new Date(extended.due_at).getTime() > new Date(request.due_at).getTime(), true);
+  const replay = await fixture.extendPrivacyRequest(created.id, { extensionDays: 7, reason: "Awaiting the subject's written correction details" }, "privacy-extension-lifecycle", "Maya Al-Salem");
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.due_at, extended.due_at);
   const updated = await fixture.getPrivacyRequest(created.id);
   assert.equal(updated.due_day_source, "EXTENSION");
   assert.equal(Number(updated.due_days), Number(request.due_days) + 7);
@@ -130,6 +133,10 @@ test("BFF fixture paths preserve permission checks while the control API enforce
   assert.match(retryRoute, /requirePermission\(principal, existing\.request_type === "DELETE" \? "privacy:delete" : "privacy:export"\)/);
   assert.match(retryRoute, /request\.headers\.get\("idempotency-key"\)/u);
   assert.match(controller, /withOperationReceipt\(client,request\.principal,"PRIVACY_REQUEST_RETRY"/u);
+  assert.match(controller, /received_at[\s\S]*now\(\)/u);
+  assert.doesNotMatch(controller, /receivedAt/u);
+  assert.match(controller, /withOperationReceipt\(client, request\.principal, "PRIVACY_REQUEST_EXTEND"/u);
+  assert.match(controller, /operation_key/u);
   assert.match(controller, /Type "\$\{expected\}" to confirm deletion/u);
   assert.match(privacySource, /"idempotency-key":\s*intent\.operationId/u);
   assert.match(privacySource, /value="WHATSAPP_GROUP"/u);
