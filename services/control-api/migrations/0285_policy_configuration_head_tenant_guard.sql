@@ -11,7 +11,8 @@ DECLARE version_tenant uuid;
 BEGIN
   SELECT version_row.tenant_id INTO version_tenant
     FROM public.policy_configuration_versions version_row
-   WHERE version_row.id = NEW.version_id;
+   WHERE version_row.id = NEW.version_id
+   FOR SHARE;
 
   IF NOT FOUND OR version_tenant IS DISTINCT FROM NEW.tenant_id THEN
     RAISE EXCEPTION 'policy configuration head version tenant mismatch'
@@ -42,7 +43,8 @@ DECLARE notice_tenant uuid;
 BEGIN
   SELECT notice.tenant_id INTO notice_tenant
     FROM public.platform_notices notice
-   WHERE notice.id = NEW.notice_id;
+   WHERE notice.id = NEW.notice_id
+   FOR SHARE;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'platform notice does not exist'

@@ -283,5 +283,5 @@
   {"file": "0282_billing_addons_revenue.sql", "sha256": "3a2f7133f6ad1f7b8629bc56996986b852e6c364e0d8a95493dfd3313f48ebc2", "destructive": false},
   {"file": "0283_hierarchical_policy_configuration.sql", "sha256": "34d7601518f5f62a448aa4202b107327b78dc9065bee9e73c96d09965e8f5991", "destructive": false},
   {"file": "0284_audit_hash_chains.sql", "sha256": "69af1f2ebb8178363c951e03bd24220a33df6ea2abe0c357ef7d012c2b631db3", "destructive": false},
-  {"file": "0285_policy_configuration_head_tenant_guard.sql", "sha256": "a1c285c7459fe67ba3f42de4d08b7ed60f35439746de230cb36016810b212079", "destructive": false}
+  {"file": "0285_policy_configuration_head_tenant_guard.sql", "sha256": "ee9b4f1b842884f58b38f1786dfb707cf0c30b34052625f4053f70d47e1e6d0c", "destructive": false}
 ]
