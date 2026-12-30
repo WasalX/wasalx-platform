@@ -129,7 +129,7 @@ GRANT EXECUTE ON FUNCTION app.verify_audit_chain(uuid) TO wasalx_app;
 GRANT EXECUTE ON FUNCTION app.verify_platform_audit_chain() TO wasalx_platform_operations_client;
 
 -- Public access requests are anonymous, so retain only a redacted state transition.
-CREATE FUNCTION app.submit_access_request(
+CREATE OR REPLACE FUNCTION app.submit_access_request(
   name_value text, email_value text, organization_value text, team_size_value text, message_value text, locale_value text,
   request_id_value text, trace_id_value text, outcome_value text
 ) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, app, pg_temp SET row_security = off AS $$
