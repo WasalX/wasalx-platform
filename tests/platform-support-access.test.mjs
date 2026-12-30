@@ -27,6 +27,14 @@ const platformOperationsController = await readFile(
   new URL("../services/control-api/src/platform-operations.controller.ts", import.meta.url),
   "utf8",
 );
+const supportQueueCursorMigration = await readFile(
+  new URL("../services/control-api/migrations/0293_fix_platform_support_queue_cursor.sql", import.meta.url),
+  "utf8",
+);
+const supportAccessControllerSource = await readFile(
+  new URL("../services/control-api/src/support-access.controller.ts", import.meta.url),
+  "utf8",
+);
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const supportId = "20000000-0000-4000-8000-000000000002";
 const userId = "30000000-0000-4000-8000-000000000003";
@@ -284,7 +292,7 @@ test("projected support metadata never includes a phone number", async () => {
 });
 
 test("platform health and global support oversight are additive and owner-scoped", () => {
-  const oversight = readFile(new URL("../services/control-api/migrations/0290_platform_health_and_support_oversight.sql", import.meta.url), "utf8");
+  const oversight = readFile(new URL("../services/control-api/migrations/0292_platform_health_and_support_oversight.sql", import.meta.url), "utf8");
   return oversight.then((sql) => {
     assert.match(sql, /operator_platform_health/);
     assert.match(sql, /queue_depth/);
@@ -302,4 +310,24 @@ test("platform health requires support-management permission", () => {
     platformOperationsController,
     /@Get\("health"\)\s*@RequiresPlatform\("support:manage"\)\s*health\(/u,
   );
+});
+
+test("global support queue cursor keeps the page boundary row", () => {
+  assert.match(supportAccessControllerSource, /@Get\(\)\s*@RequiresPlatform\("support:manage"\)\s*globalList\(/u);
+  assert.match(supportQueueCursorMigration, /LIMIT \(limit_value \+ 1\)/u);
+  assert.match(supportQueueCursorMigration, /'next_cursor',[\s\S]*?THEN \(SELECT r\.id FROM returned r ORDER BY r\.created_at DESC,r\.id DESC LIMIT 1\)/u);
+  assert.match(supportQueueCursorMigration, /WHERE cursor_id IS NULL OR \(s\.created_at,s\.id\) < \(/u);
+  assert.doesNotMatch(supportQueueCursorMigration, /OFFSET limit_value/u);
+
+  const rows = [
+    { id: "newest", created_at: "2026-12-30T12:00:03.000Z" },
+    { id: "boundary", created_at: "2026-12-30T12:00:02.000Z" },
+    { id: "older", created_at: "2026-12-30T12:00:01.000Z" },
+  ];
+  const firstPage = rows.slice(0, 2);
+  const cursor = firstPage.at(-1).id;
+  const secondPage = rows.filter((row) => row.created_at < firstPage.at(-1).created_at);
+  assert.deepEqual(firstPage.map((row) => row.id), ["newest", "boundary"]);
+  assert.equal(cursor, "boundary");
+  assert.deepEqual(secondPage.map((row) => row.id), ["older"]);
 });
