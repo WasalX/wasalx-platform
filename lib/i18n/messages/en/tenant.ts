@@ -1,6 +1,13 @@
 import type { MessageDictionary } from "../../translate.ts";
 
 export const englishTenantMessages = {
+  "tenant.health.title": "Health",
+  "tenant.health.operational": "Healthy",
+  "tenant.health.degraded": "Needs attention",
+  "tenant.health.connections": "Numbers",
+  "tenant.health.deliveryRate": "Delivery",
+  "tenant.health.deliveryQueue": "Queue",
+  "tenant.health.helpDesk": "Help desk",
   "tenant.metaNumberRelease.title": "Release this number",
   "tenant.metaNumberRelease.loading": "Checking the number…",
   "tenant.metaNumberRelease.review":

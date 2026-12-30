@@ -113,7 +113,10 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   // Keeps an open workspace when the list filter no longer includes it.
   const [openedTenant, setOpenedTenant] = useState<TenantOperation>();
   const [costTenantId, setCostTenantId] = useState<string>();
-  const can = (permission: PlatformPermission) => operator.permissions.includes(permission);
+  const can = useCallback(
+    (permission: PlatformPermission) => operator.permissions.includes(permission),
+    [operator.permissions],
+  );
   const places = PLATFORM_PLACES.filter((place) => !("needs" in place) || can(place.needs));
   const view: PlatformView = places.some(({ id }) => id === requestedView.place) ? requestedView : { place: "tenants" };
   const heading = useRef<HTMLHeadingElement>(null);
@@ -199,21 +202,37 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     catch { if (!signal?.aborted) setFeedback(t("platform.feedback.refreshFailed")); }
   }, !signingOut && !busy && modal === null);
 
-  async function loadSupportQueue(cursor?: string, reset = false, signal?: AbortSignal) {
-    if (!can("support:manage")) return;
-    setLoadingSupportQueue(true);
-    try {
-      const query = new URLSearchParams({ limit: "50" });
-      if (cursor) query.set("cursor", cursor);
-      const next = await platformRequest<PlatformSupportQueue>(operator, `support-access?${query}`, { signal });
-      setSupportQueue((current) => reset || !current ? next : {
-        ...next,
-        items: [...current.items, ...next.items.filter((item) => !current.items.some((row) => row.id === item.id))],
-      });
-    } finally {
-      if (!signal?.aborted) setLoadingSupportQueue(false);
-    }
-  }
+  const loadSupportQueue = useCallback(
+    async (cursor?: string, reset = false, signal?: AbortSignal) => {
+      if (!can("support:manage")) return;
+      setLoadingSupportQueue(true);
+      try {
+        const query = new URLSearchParams({ limit: "50" });
+        if (cursor) query.set("cursor", cursor);
+        const next = await platformRequest<PlatformSupportQueue>(
+          operator,
+          `support-access?${query}`,
+          { signal },
+        );
+        setSupportQueue((current) =>
+          reset || !current
+            ? next
+            : {
+                ...next,
+                items: [
+                  ...current.items,
+                  ...next.items.filter(
+                    (item) => !current.items.some((row) => row.id === item.id),
+                  ),
+                ],
+              },
+        );
+      } finally {
+        if (!signal?.aborted) setLoadingSupportQueue(false);
+      }
+    },
+    [can, operator],
+  );
   useVisibleRefresh(async (signal) => {
     if (!supportInspection) return;
     try {
@@ -227,7 +246,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       try {
         if (view.place === "health") {
           setHealth(await platformRequest<PlatformHealth>(operator, "operations/health", { signal: controller.signal }));
-        } else if (can("support:manage")) {
+        } else {
           await loadSupportQueue(undefined, true, controller.signal);
         }
       } catch {
@@ -235,7 +254,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       }
     })();
     return () => controller.abort();
-  }, [view.place, operator, t]);
+  }, [loadSupportQueue, operator, t, view.place]);
 
   useEffect(() => {
     if (!filterInitialized.current) {

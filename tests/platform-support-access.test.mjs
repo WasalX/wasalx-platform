@@ -280,7 +280,7 @@ test("projected support metadata never includes a phone number", async () => {
 });
 
 test("platform health and global support oversight are additive and owner-scoped", () => {
-  const oversight = readFile(new URL("../services/control-api/migrations/0282_platform_health_and_support_oversight.sql", import.meta.url), "utf8");
+  const oversight = readFile(new URL("../services/control-api/migrations/0283_platform_health_and_support_oversight.sql", import.meta.url), "utf8");
   return oversight.then((sql) => {
     assert.match(sql, /operator_platform_health/);
     assert.match(sql, /queue_depth/);
