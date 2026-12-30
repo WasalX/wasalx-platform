@@ -1,6 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, lstatSync, readFileSync } from "node:fs";
-import { join, posix, resolve } from "node:path";
+import {
+  appendFileSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fullInput =
@@ -313,8 +319,20 @@ function dependencyGraph(present, cwd, deleted = new Set()) {
   const read = (file) => {
     if (deleted.has(file)) return "";
     const path = join(cwd, file);
-    if (!lstatSync(path).isFile())
+    const mode = lstatSync(path);
+    if (mode.isSymbolicLink()) {
+      const target = realpathSync(path);
+      const within = relative(resolve(cwd), target);
+      if (
+        !statSync(path).isFile() ||
+        !within ||
+        (within === ".." || within.startsWith(".." + sep)) ||
+        isAbsolute(within)
+      )
+        throw new Error(`non-file dependency (${file})`);
+    } else if (!mode.isFile()) {
       throw new Error(`non-file dependency (${file})`);
+    }
     return readFileSync(path, "utf8");
   };
   const owned = new Map();

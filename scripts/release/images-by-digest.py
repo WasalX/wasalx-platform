@@ -122,6 +122,24 @@ def restricted_path(path):
     )
 
 
+def _safe_source_file(path, tracked_paths=None):
+    """Accept regular files and in-tree symlinks to regular files only."""
+    try:
+        resolved = path.resolve(strict=True)
+        inside = os.path.commonpath((str(ROOT), str(resolved))) == str(ROOT)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if not inside or not resolved.is_file():
+        return False
+    if path.is_symlink() and tracked_paths is not None:
+        try:
+            target = resolved.relative_to(ROOT).as_posix()
+        except ValueError:
+            return False
+        return target in tracked_paths
+    return True
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -316,12 +334,12 @@ def _tracked_paths():
         + (f": {diagnostic.decode(errors='replace').strip()}" if diagnostic else ""),
     )
     paths = [os.fsdecode(path) for path in raw.split(b"\0") if path]
+    tracked_paths = set(paths)
     require(
         all(
             path
             and not restricted_path(path)
-            and (ROOT / path).is_file()
-            and not (ROOT / path).is_symlink()
+            and _safe_source_file(ROOT / path, tracked_paths)
             for path in paths
         ),
         "Unprovable source input inventory",
@@ -354,7 +372,7 @@ def _git_tree_entries(commit="HEAD"):
         "Could not establish the Git tree inventory"
         + (f": {diagnostic.decode(errors='replace').strip()}" if diagnostic else ""),
     )
-    entries = []
+    raw_entries = []
     for raw_entry in raw.split(b"\0"):
         if not raw_entry:
             continue
@@ -362,10 +380,14 @@ def _git_tree_entries(commit="HEAD"):
         require(separator, "Malformed Git tree entry")
         mode, kind, blob = header.decode("ascii").split(" ")
         path = os.fsdecode(encoded_path)
+        raw_entries.append((mode, kind, blob, path))
+    tree_paths = {path for _, _, _, path in raw_entries}
+    entries = []
+    for mode, kind, blob, path in raw_entries:
         require(kind == "blob" and SHA.fullmatch(blob), "Unsupported Git tree entry")
         file_path = ROOT / path
         require(
-            file_path.is_file() and not file_path.is_symlink(), "Missing Git tree file"
+            _safe_source_file(file_path, tree_paths), "Missing Git tree file"
         )
         entries.append(
             {
