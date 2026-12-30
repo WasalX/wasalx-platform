@@ -72,7 +72,8 @@ export class SignInHistoryService implements OnModuleInit, OnModuleDestroy {
         WHERE tenant_id=$1 AND actor_type='USER' AND actor_id=$2
           AND action IN ('account.password_changed','account.authenticator_added',
                          'account.authenticator_removed','account.name_changed',
-                         'account.sessions_ended','account.offboarded')
+                         'account.sessions_ended','account.offboarded',
+                         'account.offboarding_requested')
           AND ($3::uuid IS NULL OR (created_at,id)<(
             SELECT created_at,id FROM cursor_position
           ))

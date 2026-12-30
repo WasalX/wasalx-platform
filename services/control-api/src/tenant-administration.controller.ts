@@ -27,6 +27,7 @@ import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
 import { IdentityAccountsService } from "./identity-accounts.service.js";
+import { IdentityOffboardingService } from "./identity-offboarding.service.js";
 import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
@@ -119,6 +120,7 @@ export class TenantAdministrationController {
     private readonly nativeMembership: NativeMembershipService,
     private readonly helpDeskTimeZone: HelpDeskTimeZoneService,
     @Optional() private readonly accounts?: IdentityAccountsService,
+    @Optional() private readonly offboarding?: IdentityOffboardingService,
   ) {}
 
   @Get("settings/workspace")
@@ -645,8 +647,8 @@ export class TenantAdministrationController {
         if (Number(previous.version) !== expectedVersion) {
           throw new ConflictException("The membership changed; reload before saving");
         }
-        const offboarded = state === "SUSPENDED" && previous.state === "ACTIVE" && previous.oidc_subject
-          ? await offboardFinalIdentity(client, previous.oidc_subject, id, this.accounts)
+        const queuedOffboarding = state === "SUSPENDED" && previous.state === "ACTIVE" && previous.oidc_subject
+          ? await enqueueFinalIdentityOffboarding(client, previous.oidc_subject, previous.user_id, request, livePrincipal, this.accounts)
           : false;
         const updated = (await client.query<MemberRow>(
           `UPDATE tenant_memberships
@@ -666,13 +668,14 @@ export class TenantAdministrationController {
           previousValue: { user_id: previous.user_id, role: previous.role, state: previous.state, version: Number(previous.version), whatsapp_numbers_registered: (previous.whatsapp_numbers ?? []).length },
           newValue: { user_id: updated.user_id, role: updated.role, state: updated.state, version: Number(updated.version), whatsapp_numbers_registered: updated.whatsapp_numbers.length, whatsapp_numbers_changed: JSON.stringify(previous.whatsapp_numbers ?? []) !== JSON.stringify(updated.whatsapp_numbers) },
         });
-        if (offboarded) await appendAudit(client, livePrincipal, {
-          action: "account.offboarded", targetType: "user", targetId: previous.user_id,
+        if (queuedOffboarding) await appendAudit(client, livePrincipal, {
+          action: "account.offboarding_requested", targetType: "user", targetId: previous.user_id,
           requestId: String(request.id), newValue: { reason: "final_workspace_membership_suspended" },
         });
         return { ...updated, version: Number(updated.version), is_current_user: updated.user_id === livePrincipal.userId, oidc_subject: previous.oidc_subject };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
+      void this.offboarding?.drainOnce();
       const { oidc_subject, ...publicResult } = result;
       void oidc_subject;
       return publicResult;
@@ -703,8 +706,8 @@ export class TenantAdministrationController {
         if (Number(previous.version) !== expectedVersion) {
           throw new ConflictException("The membership changed; reload before removing it");
         }
-        const offboarded = previous.state === "ACTIVE" && previous.oidc_subject
-          ? await offboardFinalIdentity(client, previous.oidc_subject, id, this.accounts)
+        const queuedOffboarding = previous.state === "ACTIVE" && previous.oidc_subject
+          ? await enqueueFinalIdentityOffboarding(client, previous.oidc_subject, previous.user_id, request, livePrincipal, this.accounts)
           : false;
         await client.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND id=$2", [request.principal.tenantId, id]);
         await appendAudit(client, livePrincipal, {
@@ -715,13 +718,14 @@ export class TenantAdministrationController {
           previousValue: { user_id: previous.user_id, email: previous.email, role: previous.role, state: previous.state },
           newValue: { state: "REMOVED" },
         });
-        if (offboarded) await appendAudit(client, livePrincipal, {
-          action: "account.offboarded", targetType: "user", targetId: previous.user_id,
+        if (queuedOffboarding) await appendAudit(client, livePrincipal, {
+          action: "account.offboarding_requested", targetType: "user", targetId: previous.user_id,
           requestId: String(request.id), newValue: { reason: "final_workspace_membership_lost" },
         });
         return { id, removed: true, user_id: previous.user_id, oidc_subject: previous.oidc_subject };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
+      void this.offboarding?.drainOnce();
       return { id, removed: true };
     } catch (error) {
       if (lastOwnerError(error)) throw new ConflictException("Every workspace must retain at least one active owner");
@@ -910,16 +914,35 @@ async function lockIdentityMembershipWrites(client: PoolClient, subject: string)
   await client.query("SELECT app.lock_identity_membership_writes($1)", [subject]);
 }
 
-async function offboardFinalIdentity(client: PoolClient, subject: string, membershipId: string, accounts: IdentityAccountsService | undefined) {
+async function enqueueFinalIdentityOffboarding(
+  client: PoolClient,
+  subject: string,
+  userId: string,
+  request: AuthenticatedRequest,
+  actor: AuthenticatedRequest["principal"],
+  accounts: IdentityAccountsService | undefined,
+) {
   if (!accounts?.enabled) return false;
   const otherActive = (await client.query<{ active: boolean }>(`SELECT EXISTS (
-       SELECT 1 FROM tenant_memberships membership JOIN users person ON person.id=membership.user_id
-       WHERE person.oidc_subject=$1 AND membership.state='ACTIVE' AND membership.id<>$2
-     ) AS active`, [subject, membershipId])).rows[0]?.active === true;
+       SELECT 1 FROM app.resolve_oidc_memberships($1) membership
+       WHERE membership.tenant_id<>$2::uuid
+     ) AS active`, [subject, request.principal.tenantId])).rows[0]?.active === true;
   if (otherActive) return false;
-  // Keep the membership mutation in this transaction. If Keycloak cannot disable and revoke sessions, the deletion rolls back.
-  await accounts.offboard(subject);
-  return true;
+  const inserted = await client.query(
+    `INSERT INTO identity_offboarding_jobs
+       (tenant_id,subject,user_id,requested_by,request_id)
+     VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (subject) DO UPDATE
+       SET tenant_id=excluded.tenant_id,user_id=excluded.user_id,
+           requested_by=excluded.requested_by,request_id=excluded.request_id,
+           state='QUEUED',attempts=0,available_at=now(),lease_id=NULL,
+           lease_expires_at=NULL,error_code=NULL,safe_error=NULL,
+           completed_at=NULL,updated_at=now()
+     WHERE identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL','CANCELLED')
+     RETURNING id`,
+    [request.principal.tenantId, subject, userId, actor.userId, String(request.id)],
+  );
+  return inserted.rowCount === 1;
 }
 
 async function activeActorPrincipal(

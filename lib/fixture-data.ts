@@ -2371,6 +2371,7 @@ const companySignInSettings: CompanySignInSettings = {
   callback_url: "https://identity.wasalx.example/broker/northstar/endpoint",
   signed_in_with_it: false,
   provider: {
+    protocol: "oidc",
     name: "Northstar Identity",
     issuer: "https://identity.northstar.example",
     client_id: "wasalx",
@@ -2438,6 +2439,7 @@ export async function companySignIn(change: CompanySignInChange) {
   switch (change.action) {
     case "save":
       state.provider = {
+        protocol: "oidc",
         name: String(change.body.name),
         issuer: String(change.body.issuer),
         client_id: String(change.body.clientId),

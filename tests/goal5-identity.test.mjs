@@ -3,6 +3,8 @@ import test from "node:test";
 import { IdentityAccountsService } from "../services/control-api/dist/identity-accounts.service.js";
 import { IdentityProvidersService } from "../services/control-api/dist/identity-providers.service.js";
 import { SignInHistoryService } from "../services/control-api/dist/sign-in-history.service.js";
+import { IdentityOffboardingService } from "../services/control-api/dist/identity-offboarding.service.js";
+import { providerInput } from "../services/control-api/dist/company-sign-in.controller.js";
 
 const alias = "company-saml";
 
@@ -20,8 +22,12 @@ test("SAML adapter validates the certificate and keeps verified-domain and step-
       return new Response(null, { status: method === "POST" ? 201 : 204 });
     },
   });
-  const certificate =
-    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+  const certificate = "-----BEGIN CERTIFICATE-----MIIB-----END CERTIFICATE-----";
+  const input = providerInput({
+    name: "Acme SAML", protocol: "saml", samlEntityId: "https://idp.example.test/entity",
+    samlSsoUrl: "https://idp.example.test/sso", samlCertificate: certificate, expectedVersion: 0,
+  });
+  assert.equal(input.samlCertificate, certificate);
   const metadata = service.discoverSaml(
     "https://idp.example.test/entity",
     "https://idp.example.test/sso",
@@ -59,6 +65,11 @@ test("SAML adapter validates the certificate and keeps verified-domain and step-
   assert.equal(instance.enabled, true);
   assert.equal(instance.postBrokerLoginFlowAlias, "wasalx-company-step-up");
   assert.equal(instance.config.wantAssertionsSigned, "true");
+  assert.equal(instance.config.filteredByClaim, "true");
+  assert.equal(instance.config.claimFilterName, "email");
+  const claimFilter = new RegExp(instance.config.claimFilterValue.replace("(?i)", ""), "i");
+  assert.equal(claimFilter.test("alice@acme.example"), true);
+  assert.equal(claimFilter.test("alice@evil.example"), false);
   assert.equal(
     instance.config.signingCertificate,
     "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
@@ -158,9 +169,11 @@ test("membership removal only offboards after the last active workspace is gone"
           return { rows: [] };
         if (
           sql.includes("SELECT EXISTS") &&
-          sql.includes("person.oidc_subject")
+          sql.includes("app.resolve_oidc_memberships")
         )
           return { rows: [{ active: stillActive }] };
+        if (sql.includes("INSERT INTO identity_offboarding_jobs"))
+          return { rows: [{ id: "job-1" }], rowCount: 1 };
         if (sql.startsWith("SELECT privileged_reauth_minutes"))
           return { rows: [{ privileged_reauth_minutes: 15 }] };
         if (sql.includes("WHERE tenant_id=$1 AND user_id=$2"))
@@ -201,7 +214,7 @@ test("membership removal only offboards after the last active workspace is gone"
       await controller.removeMember(request, target.id, { expectedVersion: 1 }),
       { id: target.id, removed: true },
     );
-    assert.deepEqual(offboarded, stillActive ? [] : [target.oidc_subject]);
+    assert.deepEqual(offboarded, []);
     assert.equal(database.auditRows.length, stillActive ? 1 : 2);
   }
 });
@@ -239,8 +252,10 @@ test("membership deletion stays intact when Keycloak offboarding fails", async (
         sql.includes("lock_identity_membership_writes")
       )
         return { rows: [] };
-      if (sql.includes("SELECT EXISTS") && sql.includes("person.oidc_subject"))
+      if (sql.includes("SELECT EXISTS") && sql.includes("app.resolve_oidc_memberships"))
         return { rows: [{ active: false }] };
+      if (sql.includes("INSERT INTO identity_offboarding_jobs"))
+        throw new Error("database commit failed");
       if (sql.startsWith("SELECT privileged_reauth_minutes"))
         return { rows: [{ privileged_reauth_minutes: 15 }] };
       if (sql.includes("WHERE tenant_id=$1 AND user_id=$2"))
@@ -269,9 +284,55 @@ test("membership deletion stays intact when Keycloak offboarding fails", async (
   );
   await assert.rejects(
     () => controller.removeMember(request, target.id, { expectedVersion: 1 }),
-    /Keycloak unavailable/u,
+    /database commit failed/u,
   );
   assert.equal(deleted, false);
+});
+
+function offboardingTask() {
+  return { id: "50000000-0000-4000-8000-000000000005", tenantId: "20000000-0000-4000-8000-000000000002", subject: "target-subject", userId: "40000000-0000-4000-8000-000000000004", requestedBy: "10000000-0000-4000-8000-000000000001", requestId: "offboard-request", attempts: 1, maxAttempts: 8, fencingToken: 1 };
+}
+
+function offboardingDatabase(task, active = false) {
+  const events = [];
+  let leaseId;
+  return {
+    events,
+    setLeaseId: (value) => { leaseId = value; },
+    claimIdentityOffboardingJobs: async () => [task],
+    failIdentityOffboardingJob: async (_task, _lease, failure) => { events.push({ type: "failed", failure }); return true; },
+    withTenant: async (_tenant, operation) => operation({
+      query: async (sql) => {
+        if (sql.includes("lock_identity_membership_writes")) { events.push({ type: "lock" }); return { rows: [] }; }
+        if (sql.includes("SELECT state,lease_id,fencing_token")) return { rows: [{ state: "RUNNING", lease_id: leaseId, fencing_token: 1 }] };
+        if (sql.includes("app.resolve_oidc_memberships")) return { rows: [{ active }] };
+        if (sql.startsWith("UPDATE identity_offboarding_jobs")) { events.push({ type: "completed" }); return { rowCount: 1, rows: [] }; }
+        if (sql.includes("INSERT INTO audit_events")) { events.push({ type: "audit" }); return { rows: [] }; }
+        throw new Error(`unexpected worker query: ${sql}`);
+      },
+    }),
+  };
+}
+
+test("offboarding worker retries an external failure after the committed queue row", async () => {
+  const task = offboardingTask();
+  const database = offboardingDatabase(task);
+  const service = new IdentityOffboardingService(database, { get enabled() { return true; }, offboard: async () => { throw new Error("Keycloak unavailable"); } });
+  database.setLeaseId(service.leaseId);
+  await service.drainOnce();
+  assert.equal(database.events.some((event) => event.type === "failed"), true);
+  assert.equal(database.events.some((event) => event.type === "completed"), false);
+});
+
+test("offboarding worker completes the committed queue row and audits success", async () => {
+  const task = offboardingTask();
+  const database = offboardingDatabase(task);
+  let calls = 0;
+  const service = new IdentityOffboardingService(database, { get enabled() { return true; }, offboard: async () => { calls += 1; } });
+  database.setLeaseId(service.leaseId);
+  await service.drainOnce();
+  assert.equal(calls, 1);
+  assert.deepEqual(database.events.map((event) => event.type), ["lock", "completed", "audit"]);
 });
 
 test("identity membership serialization is shared by invitation inserts and offboarding", async () => {

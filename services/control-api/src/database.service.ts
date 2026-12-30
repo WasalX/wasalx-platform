@@ -175,6 +175,24 @@ export class DatabaseService implements OnModuleDestroy {
     );
     return rows[0]?.active === true;
   }
+  async claimIdentityOffboardingJobs(leaseId: string, limit: number) {
+    return (await this.pool.query<{
+      task_id: string; tenant_id: string; subject: string; user_id: string;
+      requested_by: string; request_id: string; attempts: number;
+      max_attempts: number; fencing_token: string | number;
+    }>("SELECT * FROM app.claim_identity_offboarding_jobs($1,$2)", [leaseId, limit])).rows.map((row) => ({
+      id: row.task_id, tenantId: row.tenant_id, subject: row.subject, userId: row.user_id,
+      requestedBy: row.requested_by, requestId: row.request_id, attempts: row.attempts,
+      maxAttempts: row.max_attempts, fencingToken: Number(row.fencing_token),
+    }));
+  }
+  async failIdentityOffboardingJob(task: { id: string; fencingToken: number }, leaseId: string, failure: { retryable: boolean; code: string; safeError: string; retryAt?: string }) {
+    const result = await this.pool.query<{ failed: boolean }>(
+      "SELECT app.fail_identity_offboarding_job($1,$2,$3,$4,$5,$6,$7) AS failed",
+      [task.id, leaseId, task.fencingToken, failure.retryable, failure.code, failure.safeError, failure.retryAt ?? null],
+    );
+    return result.rows[0]?.failed === true;
+  }
   /** Which of these workspaces require this person to use company sign-in. */
   async companySignInRequired(subject: string, tenantIds: string[]) {
     const { rows } = await this.pool.query<{ id: string }>(

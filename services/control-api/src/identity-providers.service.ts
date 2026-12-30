@@ -102,7 +102,8 @@ export class IdentityProvidersService {
         trustEmail: true, storeToken: false, hideOnLogin: true,
         firstBrokerLoginFlowAlias: "first broker login", postBrokerLoginFlowAlias: STEP_UP_FLOW,
         config: { entityId: metadata.entityId, singleSignOnServiceUrl: metadata.singleSignOnServiceUrl,
-          signingCertificate: metadata.signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT" },
+          signingCertificate: metadata.signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT",
+          ...emailFilter(provider.domains) },
       }, "provider_save");
       await this.saveUsernameMapper(provider.alias, "saml");
       await this.saveEmailMapper(provider.alias);
@@ -136,7 +137,7 @@ export class IdentityProvidersService {
       {
         ...existing,
         ...access(domains),
-        config: { ...existing.config, ...(existing.providerId === "saml" ? {} : emailFilter(domains)) },
+        config: { ...existing.config, ...emailFilter(domains) },
       },
       "provider_domains",
     );
@@ -273,10 +274,15 @@ function safeHttps(value: string) { try { const url = new URL(value.trim()); ret
 
 /** Keycloak expects the PEM armor to remain intact when it stores a SAML certificate. */
 function normalizePemCertificate(value: string) {
-  const lines = value.trim().replace(/\r\n?/gu, "\n").split("\n").map((line) => line.trim()).filter(Boolean);
-  if (lines.length < 3 || lines[0] !== "-----BEGIN CERTIFICATE-----" || lines.at(-1) !== "-----END CERTIFICATE-----") return null;
-  const body = lines.slice(1, -1).join("");
-  if (!body || !/^[A-Za-z0-9+/=]+$/u.test(body) || body.length % 4 !== 0) return null;
+  // The settings page uses a single-line input. Accept that representation as
+  // well as pasted PEM, then always persist the Keycloak-compatible wrapped
+  // form. Whitespace is removed only from the base64 body after the armor is
+  // checked, so a second PEM block or malformed armor cannot be smuggled in.
+  const input = value.trim().replace(/\r\n?/gu, "\n");
+  const match = /^-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----$/u.exec(input);
+  if (!match) return null;
+  const body = match[1]!.replace(/\s+/gu, "");
+  if (!body || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(body)) return null;
   const wrapped = body.match(/.{1,64}/gu)?.join("\n");
   return wrapped ? `-----BEGIN CERTIFICATE-----\n${wrapped}\n-----END CERTIFICATE-----` : null;
 }

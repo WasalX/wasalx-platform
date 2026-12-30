@@ -509,7 +509,7 @@ function requiredDomain(value: unknown) {
   return domain;
 }
 
-function providerInput(body: {
+export function providerInput(body: {
   name?: unknown;
   issuer?: unknown;
   clientId?: unknown;
@@ -544,7 +544,7 @@ function providerInput(body: {
   if (protocol === "saml") {
     const entityId = httpsIssuer(text(body.samlEntityId ?? body.issuer, 500));
     const ssoUrl = httpsIssuer(text(body.samlSsoUrl, 500));
-    const certificate = text(body.samlCertificate, 8_192);
+    const certificate = pemText(body.samlCertificate, 8_192);
     if (!entityId || !ssoUrl || !certificate)
       throw new BadRequestException({
         code: "COMPANY_SIGN_IN_INVALID",
@@ -603,6 +603,14 @@ function httpsIssuer(value: string | null) {
   } catch {
     return null;
   }
+}
+
+function pemText(value: unknown, maximum: number) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= maximum && !hasControlCharacters(trimmed, true)
+    ? trimmed
+    : null;
 }
 
 function changed() {
