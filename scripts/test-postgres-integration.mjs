@@ -21,7 +21,7 @@ import {verifyMetaCostStatementsPostgres} from "../tests/meta-cost-statements-po
 import {verifyMetaCostAgedExpiry} from "../tests/meta-cost-aged-expiry-postgres.mjs";
 import { verifyMetaDeletionPostgres } from "../tests/meta-deletion-postgres.mjs";
 import { verifyAccessRequests } from "../tests/access-requests-postgres.mjs";
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from "node:child_process";
 import { designationResults } from '../tests/group-designation-evidence.mjs';
 import assert from "node:assert/strict";
 import { parsePostgresShardArgs, scenarioShard, verifyPostgresShard } from "./postgres-scenario-registry.mjs";
@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, Pool } from "pg";
+import { databaseUrlFor, postgresWorkerCount, quotePostgresIdentifier } from "./postgres-template-runner.mjs";
 import { InboundProcessor } from "../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
@@ -107,18 +108,38 @@ import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../test
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
 import { verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
 
-const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
+const { shard, report, scenarios, workerDatabase } = parsePostgresShardArgs(process.argv.slice(2));
+const workerMode = workerDatabase !== undefined;
 const executed = [];
+const serialScenarios = new Set([
+  "metaLifecycle/worker", "metaLifecycle/consumers", "metaLifecycle/ingress",
+  "failingWorkspaces", "databaseScale", "tenantIsolation", "postgresLoadRecovery",
+]);
 function shouldRun(name) {
   const assigned = scenarioShard(name);
-  return shard === undefined || shard === assigned;
+  return (shard === undefined || shard === assigned) && (scenarios === undefined || scenarios.includes(name));
 }
+let parallelPool;
+const pendingScenarioTasks = [];
 function runRegisteredScenario(name, run) {
   executed.push(name);
+  if (parallelPool !== undefined && !serialScenarios.has(name)) {
+    const task = parallelPool.run(name);
+    pendingScenarioTasks.push(task.catch(error => {
+      metaLifecycleFailures.push(error);
+      console.error(`PostgreSQL scenario ${name} failed`, error);
+    }));
+    return undefined;
+  }
+  if (parallelPool !== undefined && pendingScenarioTasks.length > 0) {
+    return Promise.all(pendingScenarioTasks).then(() => timeScenario(name, run));
+  }
   return timeScenario(name, run);
 }
 
-const adminUrl=required("DATABASE_ADMIN_URL");const appUrl=required("DATABASE_APP_URL");
+const configuredAdminUrl=required("DATABASE_ADMIN_URL");const configuredAppUrl=required("DATABASE_APP_URL");
+const adminUrl=workerMode?databaseUrlFor(configuredAdminUrl,workerDatabase):configuredAdminUrl;
+const appUrl=workerMode?databaseUrlFor(configuredAppUrl,workerDatabase):configuredAppUrl;
 // Synthetic provider fixtures exercise normal admission; scoped scenarios set their own allowlist.
 process.env.WASALX_TEST_RECIPIENT_ALLOWLIST="*";
 const connectorWorkerUrl=runtimeUrl("wasalx_connector_worker_runtime","wasalx-test-connector-worker");
@@ -240,10 +261,18 @@ const tenantForeignKeys=[
 let metaIdentityRoutingHistory;
 let pre0170TemplateDb;
 const metaLifecycleFailures=[];
+if (workerMode) {
+  pre0170TemplateDb = process.env.WASALX_PG_PRE0170_TEMPLATE_DB || undefined;
+  metaIdentityRoutingHistory = process.env.WASALX_PG_ROUTING_HISTORY
+    ? JSON.parse(process.env.WASALX_PG_ROUTING_HISTORY)
+    : undefined;
+}
+let latestTemplateDb;
 const SLOW_SCENARIO_TARGET_MS=2_000;
 const SLOW_SCENARIO_CEILING_MS=30_000;
 const scenarioTimings=[];
 async function prepareDatabase(){
+if(workerMode)return;
 const migrationStartedAt=performance.now();
 const qualifyMigrations=shouldRun("migrations");
 let admin=new Client({connectionString:adminUrl});await admin.connect();let adminConnected=true;
@@ -6198,6 +6227,14 @@ return sharedCoreSummary;
 try{
 await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
+if (!workerMode) {
+  latestTemplateDb = await createLatestTemplateDatabase();
+  parallelPool = createPostgresScenarioPool(latestTemplateDb, {
+    workerCount: postgresWorkerCount(),
+    pre0170TemplateDb,
+    routingHistory: metaIdentityRoutingHistory,
+  });
+}
 
 // Independent suites own their clients/tenants; prerequisite or cleanup failure never reaches this boundary.
 if (shouldRun("lastOwnerConcurrency")) {
@@ -6357,6 +6394,7 @@ if (shouldRun("workspaceClosure")) {
     if(!shouldRun(name))continue;
     try{console.log(JSON.stringify({[name]:await runRegisteredScenario(name,verify)}))}catch(error){metaLifecycleFailures.push(error);console.error(`Meta PostgreSQL ${name} failed`,error)}
   }
+  if (parallelPool !== undefined) await Promise.all(pendingScenarioTasks);
   if(metaLifecycleFailures.length)throw new AggregateError(metaLifecycleFailures,"Canonical shared/native/Meta PostgreSQL failure union");
 if(sharedCoreSummary!==undefined)process.stdout.write(`${sharedCoreSummary}\n`);
 
@@ -6366,9 +6404,10 @@ if(shard!==undefined){
       process.execPath,["--test","tests/postgres-load-recovery.test.mjs"],{stdio:"inherit",windowsHide:true},
     ));
   }
-  verifyPostgresShard(shard,executed);
+  if (scenarios === undefined) verifyPostgresShard(shard,executed);
   if(report!==undefined)await writeFile(report,JSON.stringify({shard,scenarios:executed})+"\n");
 }
+if (parallelPool !== undefined) await Promise.all(pendingScenarioTasks);
 }finally{
   try{
     await cleanupTemplateDatabase();
@@ -6379,18 +6418,112 @@ if(shard!==undefined){
 
 
 async function cleanupTemplateDatabase() {
-  if (!pre0170TemplateDb) return;
-  const database = pre0170TemplateDb;
-  pre0170TemplateDb = undefined;
+  if (workerMode) return;
   const maintenanceUrl = new URL(adminUrl);
   maintenanceUrl.pathname = "/postgres";
   const maintenance = new Client({ connectionString: maintenanceUrl.toString() });
   await maintenance.connect();
   try {
-    await maintenance.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+    for (const database of [latestTemplateDb, pre0170TemplateDb]) {
+      if (!database || database === workerDatabase) continue;
+      if (database === latestTemplateDb) {
+        await maintenance.query(`ALTER DATABASE ${quotePostgresIdentifier(database)} IS_TEMPLATE false`);
+      }
+      await maintenance.query(`DROP DATABASE IF EXISTS ${quotePostgresIdentifier(database)} WITH (FORCE)`);
+    }
+    latestTemplateDb = undefined;
+    pre0170TemplateDb = undefined;
   } finally {
     await maintenance.end();
   }
+}
+
+async function createLatestTemplateDatabase() {
+  const sourceDatabase = decodeURIComponent(new URL(configuredAdminUrl).pathname.slice(1));
+  const database = `wasalx_template_latest_${process.pid}_${Date.now()}`;
+  const maintenanceUrl = new URL(configuredAdminUrl);
+  maintenanceUrl.pathname = "/postgres";
+  const maintenance = new Client({ connectionString: maintenanceUrl.toString() });
+  await maintenance.connect();
+  try {
+    await maintenance.query(`CREATE DATABASE ${quotePostgresIdentifier(database)} TEMPLATE ${quotePostgresIdentifier(sourceDatabase)}`);
+    latestTemplateDb = database;
+    await maintenance.query(`ALTER DATABASE ${quotePostgresIdentifier(database)} IS_TEMPLATE true`);
+  } finally {
+    await maintenance.end();
+  }
+  return database;
+}
+
+function createPostgresScenarioPool(templateDatabase, { workerCount, pre0170TemplateDb: legacyTemplate, routingHistory }) {
+  const queue = [];
+  let active = 0;
+  let sequence = 0;
+  const execute = async ({ scenario }) => {
+    const database = `wasalx_pg_${process.pid}_${sequence++}`;
+    const maintenanceUrl = new URL(configuredAdminUrl);
+    maintenanceUrl.pathname = "/postgres";
+    const maintenance = new Client({ connectionString: maintenanceUrl.toString() });
+    await maintenance.connect();
+    try {
+      await maintenance.query(`CREATE DATABASE ${quotePostgresIdentifier(database)} TEMPLATE ${quotePostgresIdentifier(templateDatabase)}`);
+    } finally {
+      await maintenance.end();
+    }
+    try {
+      await runPostgresWorkerProcess(scenario, database, templateDatabase, {
+        legacyTemplate,
+        routingHistory,
+      });
+    } finally {
+      const cleanup = new Client({ connectionString: maintenanceUrl.toString() });
+      await cleanup.connect();
+      try {
+        await cleanup.query(`DROP DATABASE IF EXISTS ${quotePostgresIdentifier(database)} WITH (FORCE)`);
+      } finally {
+        await cleanup.end();
+      }
+    }
+  };
+  const pump = () => {
+    while (active < workerCount && queue.length > 0) {
+      const task = queue.shift();
+      active++;
+      execute(task).then(task.resolve, task.reject).finally(() => {
+        active--;
+        pump();
+      });
+    }
+  };
+  return {
+    run(scenario) {
+      return new Promise((resolve, reject) => {
+        queue.push({ scenario, resolve, reject });
+        pump();
+      });
+    },
+  };
+}
+
+function runPostgresWorkerProcess(scenario, database, templateDatabase, { legacyTemplate, routingHistory }) {
+  const environment = {
+    ...process.env,
+    ...(legacyTemplate ? { WASALX_PG_PRE0170_TEMPLATE_DB: legacyTemplate } : {}),
+    ...(routingHistory ? { WASALX_PG_ROUTING_HISTORY: JSON.stringify(routingHistory) } : {}),
+  };
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [
+      fileURLToPath(import.meta.url),
+      "--scenarios", scenario,
+      "--worker-db", database,
+      "--worker-template", templateDatabase,
+    ], { env: environment, stdio: "inherit", windowsHide: true });
+    child.once("error", reject);
+    child.once("close", (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`PostgreSQL scenario worker ${scenario} exited with ${signal ?? `code ${code}`}`));
+    });
+  });
 }
 
 function printSlowScenarioSummary() {
