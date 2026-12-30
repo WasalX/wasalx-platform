@@ -238,8 +238,8 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   async completeAccessRequestApproval(id:string,key:string,tenantId:string,operator:PlatformOperatorPrincipal,requestId:string) {
     return this.jsonFunction("SELECT app.operator_complete_access_request_approval($1,$2,$3,$4,$5) AS result",[id,key,tenantId,operator.subject,requestId]);
   }
-  async resetAccessRequestApproval(id:string,key:string,operator:PlatformOperatorPrincipal,requestId:string) {
-    return this.jsonFunction("SELECT app.operator_reset_access_request_approval($1,$2,$3,$4) AS result",[id,key,operator.subject,requestId]);
+  async resetAccessRequestApproval(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_reset_access_request_approval($1,$2,$3,$4,$5) AS result",[id,expectedVersion,key,operator.subject,requestId]);
   }
   async declineAccessRequest(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string) {
     return this.jsonFunction("SELECT app.operator_decline_access_request($1,$2,$3,$4,$5) AS result",[id,expectedVersion,key,operator.subject,requestId]);

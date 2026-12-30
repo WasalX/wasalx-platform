@@ -322,10 +322,30 @@ test("rollback replay is fenced and bounded by the durable worker claim", async 
     async claimRollbackPending(limit) { calls.push(["claim", limit]); return [{ input, claimToken: "replay-claim" }]; },
     async completeRollback(_input, token) { calls.push(["complete", token]); },
     async failRollback(_input, token, code) { calls.push(["fail", token, code]); },
+    async rollbackIfAuthoritative(_input, token, rollback) {
+      calls.push(["fence-check", token]);
+      await rollback();
+      return true;
+    },
   };
   const gateway = { async rollback() { calls.push(["rollback"]); throw new ProviderError(503, "KUBERNETES_UNAVAILABLE", "Unavailable", true); } };
   const service = new WorkspaceProviderService(store, gateway);
   assert.equal(await service.replayRollbackOnce(1), 1);
-  assert.deepEqual(calls, [["claim", 1], ["rollback"], ["fail", "replay-claim", "KUBERNETES_UNAVAILABLE"]]);
+  assert.deepEqual(calls, [["claim", 1], ["fence-check", "replay-claim"], ["rollback"], ["fail", "replay-claim", "KUBERNETES_UNAVAILABLE"]]);
   assert.throws(() => service.startRollbackReplay(1000, 26), /claim limit/u);
+});
+
+test("rollback replay refuses a stale fence before calling the provider", async () => {
+  const input = parseProviderRequest(request({ action: "database", desired: { ...request().desired, desired_step: "database" } }), tenantId, "database");
+  const calls = [];
+  const store = {
+    async claimRollbackPending() { calls.push(["claim"]); return [{ input, claimToken: "stale-claim" }]; },
+    async completeRollback() { calls.push(["complete"]); },
+    async failRollback() { calls.push(["fail"]); },
+    async rollbackIfAuthoritative(_input, token) { calls.push(["fence-check", token]); return false; },
+  };
+  const gateway = { async rollback() { calls.push(["rollback"]); } };
+  const service = new WorkspaceProviderService(store, gateway);
+  assert.equal(await service.replayRollbackOnce(1), 1);
+  assert.deepEqual(calls, [["claim"], ["fence-check", "stale-claim"]]);
 });

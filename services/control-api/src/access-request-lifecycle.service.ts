@@ -51,6 +51,7 @@ export class AccessRequestLifecycleService {
       call.requestId,
     );
     if (begun.state === "ACCEPTED") return begun;
+    let provisionedTenantId: string | undefined;
     try {
       const created = await this.provisioning.create(
         {
@@ -72,6 +73,10 @@ export class AccessRequestLifecycleService {
         throw new ServiceUnavailableException(
           "Tenant provisioning returned no tenant",
         );
+      // Once create has returned, the provisioning transaction has committed.
+      // Keep the approval in progress if linking it fails. Resetting here would
+      // let a different idempotency key provision a second, orphaned tenant.
+      provisionedTenantId = tenantId;
       return await this.operations.completeAccessRequestApproval(
         id,
         call.idempotencyKey,
@@ -80,14 +85,17 @@ export class AccessRequestLifecycleService {
         call.requestId,
       );
     } catch (error) {
-      await this.operations
-        .resetAccessRequestApproval(
-          id,
-          call.idempotencyKey,
-          call.operator,
-          call.requestId,
-        )
-        .catch(() => undefined);
+      if (!provisionedTenantId) {
+        await this.operations
+          .resetAccessRequestApproval(
+            id,
+            Number(begun.version),
+            call.idempotencyKey,
+            call.operator,
+            call.requestId,
+          )
+          .catch(() => undefined);
+      }
       throw error;
     }
   }

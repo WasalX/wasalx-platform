@@ -92,10 +92,17 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
       operator.query(setState, [first.id, 1, "ACCEPTED", actor, "r3"]),
       (error) => error.code === "40001",
     );
-    await operator.query(setState, [first.id, 2, "ACCEPTED", actor, "r4"]);
+    await assert.rejects(
+      operator.query(setState, [first.id, 2, "ACCEPTED", actor, "r4"]),
+      (error) => error.code === "55000",
+    );
+    await operator.query(
+      "SELECT app.operator_decline_access_request($1,$2,$3,$4,$5)",
+      [first.id, 2, "decline-key", actor, "r4-decline"],
+    );
     await assert.rejects(
       operator.query(setState, [first.id, 3, "DECLINED", actor, "r5"]),
-      (error) => error.code === "40001",
+      (error) => error.code === "55000",
     );
     await assert.rejects(
       operator.query(setState, [randomUUID(), 1, "ACCEPTED", actor, "r6"]),
@@ -127,7 +134,7 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
     ).rows[0].result;
     assert.deepEqual(
       closed.items.map((item) => [item.id, item.state]),
-      [[first.id, "ACCEPTED"]],
+      [[first.id, "DECLINED"]],
     );
 
     // The shared budget stops a flood.
@@ -170,8 +177,8 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
     const count = (action) =>
       audit.filter((row) => row.action === action).length;
     assert.deepEqual(
-      [count("access_request.state_changed"), count("access_request.deleted")],
-      [2, 1],
+      [count("access_request.state_changed"), count("access_request.declined"), count("access_request.deleted")],
+      [1, 1, 1],
     );
     assert.ok(count("access_request.listed") >= 3);
     assert.doesNotMatch(

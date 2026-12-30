@@ -84,7 +84,7 @@ export class PlatformOperationsService {
   accessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.accessRequest(id,operator,requestId)); }
   beginAccessRequestApproval(id:string,expectedVersion:number,key:string,hash:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.beginAccessRequestApproval(id,expectedVersion,key,hash,operator,requestId)); }
   completeAccessRequestApproval(id:string,key:string,tenantId:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.completeAccessRequestApproval(id,key,tenantId,operator,requestId)); }
-  resetAccessRequestApproval(id:string,key:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.resetAccessRequestApproval(id,key,operator,requestId)); }
+  resetAccessRequestApproval(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.resetAccessRequestApproval(id,expectedVersion,key,operator,requestId)); }
   declineAccessRequest(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.declineAccessRequest(id,expectedVersion,key,operator,requestId)); }
 
   accessRequests(filter:{open:boolean;cursorTime:string|null;cursorId:string|null},operator:PlatformOperatorPrincipal,requestId:string){

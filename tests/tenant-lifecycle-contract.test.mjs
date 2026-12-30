@@ -18,6 +18,20 @@ test("access approval and decline are explicit idempotent transitions", () => {
   assert.match(migration, /decision_key/);
   assert.match(migration, /tenant\.provisioning_linked/);
   assert.match(migration, /Use the explicit access request decision action/);
+  assert.match(migration, /state_value NOT IN \('CONTACTED'\)/);
+  assert.match(
+    migration,
+    /current\.state='APPROVING'[\s\S]*Use the explicit access request decision action/,
+  );
+  assert.match(migration, /current\.version<>expected_version/);
+  assert.match(
+    migration,
+    /provisioning_operator_requests[\s\S]*tenant_id IS NOT NULL/,
+  );
+  assert.doesNotMatch(
+    migration,
+    /state_value NOT IN \('CONTACTED','ACCEPTED','DECLINED'\)/,
+  );
   assert.match(
     migration,
     /CREATE OR REPLACE FUNCTION app\.advance_workspace_closures/,

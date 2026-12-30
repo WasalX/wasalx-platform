@@ -32,8 +32,15 @@ export class WorkspaceProviderService {
     const tasks = await this.store.claimRollbackPending(claimLimit);
     for (const task of tasks) {
       try {
-        await this.gateway.rollback(task.input);
-        await this.store.completeRollback(task.input, task.claimToken);
+        // Keep the tenant fence lock while the destructive provider call runs.
+        // A newer operation can therefore supersede this replay without an
+        // older rollback deleting its resources afterward.
+        const rolledBack = await this.store.rollbackIfAuthoritative(
+          task.input,
+          task.claimToken,
+          () => this.gateway.rollback(task.input),
+        );
+        if (!rolledBack) continue;
       } catch (error) {
         const code = error instanceof ProviderError ? error.code : "ROLLBACK_UNAVAILABLE";
         await this.store.failRollback(task.input, task.claimToken, code);

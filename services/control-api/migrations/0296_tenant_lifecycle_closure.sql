@@ -90,8 +90,9 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS app.operator_reset_access_request_approval(uuid,text,text,text);
 CREATE OR REPLACE FUNCTION app.operator_reset_access_request_approval(
-  request_value uuid, decision_key_value text, actor_subject text, audit_request_id text
+  request_value uuid, expected_version bigint, decision_key_value text, actor_subject text, audit_request_id text
 ) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
 DECLARE current public.access_requests%ROWTYPE;
@@ -99,8 +100,18 @@ BEGIN
   SELECT * INTO current FROM public.access_requests WHERE id=request_value FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Access request is unavailable' USING ERRCODE='P0002'; END IF;
   IF current.state='PENDING' THEN RETURN jsonb_build_object('id',current.id,'state',current.state,'version',current.version); END IF;
-  IF current.state<>'APPROVING' OR current.decision_key<>decision_key_value THEN
+  IF current.state<>'APPROVING' OR current.decision_key<>decision_key_value OR current.version<>expected_version THEN
     RAISE EXCEPTION 'Access request approval is unavailable' USING ERRCODE='40001';
+  END IF;
+  -- Match the CREATE transaction's advisory fence before inspecting its receipt.
+  PERFORM pg_advisory_xact_lock(8724591307);
+  -- A committed CREATE request is authoritative even when its response was lost.
+  -- Never reset the access row after provisioning has linked a tenant to this key.
+  IF EXISTS (
+    SELECT 1 FROM public.provisioning_operator_requests
+     WHERE idempotency_key=decision_key_value AND tenant_id IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'Access request provisioning is already committed' USING ERRCODE='40001';
   END IF;
   UPDATE public.access_requests SET state='PENDING',version=version+1,decision_key=NULL,decision_sha256=NULL WHERE id=request_value;
   INSERT INTO public.platform_operations_audit_events(operator_subject,action,target_type,target_id,safe_metadata,request_id)
@@ -134,13 +145,13 @@ $$;
 REVOKE ALL ON FUNCTION app.operator_get_access_request(uuid,text,text),
   app.operator_begin_access_request_approval(uuid,bigint,text,text,text,text),
   app.operator_complete_access_request_approval(uuid,text,uuid,text,text),
-  app.operator_reset_access_request_approval(uuid,text,text,text),
+  app.operator_reset_access_request_approval(uuid,bigint,text,text,text),
   app.operator_decline_access_request(uuid,bigint,text,text,text)
   FROM PUBLIC,wasalx_app,wasalx_connector_worker;
 GRANT EXECUTE ON FUNCTION app.operator_get_access_request(uuid,text,text),
   app.operator_begin_access_request_approval(uuid,bigint,text,text,text,text),
   app.operator_complete_access_request_approval(uuid,text,uuid,text,text),
-  app.operator_reset_access_request_approval(uuid,text,text,text),
+  app.operator_reset_access_request_approval(uuid,bigint,text,text,text),
   app.operator_decline_access_request(uuid,bigint,text,text,text)
   TO wasalx_platform_operations_client;
 
@@ -359,13 +370,13 @@ DECLARE current public.access_requests%ROWTYPE;
 BEGIN
   SELECT * INTO current FROM public.access_requests WHERE id=request_value FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Access request is unavailable' USING ERRCODE='P0002'; END IF;
+  IF state_value IN ('ACCEPTED','DECLINED') OR current.state='APPROVING' THEN
+    RAISE EXCEPTION 'Use the explicit access request decision action' USING ERRCODE='55000';
+  END IF;
   IF current.state=state_value AND current.version=expected_version+1 THEN
     RETURN jsonb_build_object('id',current.id,'state',current.state,'version',current.version);
   END IF;
-  IF current.state='PENDING' AND state_value IN ('ACCEPTED','DECLINED') THEN
-    RAISE EXCEPTION 'Use the explicit access request decision action' USING ERRCODE='55000';
-  END IF;
-  IF current.version<>expected_version OR current.closed_at IS NOT NULL OR current.state=state_value OR state_value NOT IN ('CONTACTED','ACCEPTED','DECLINED') THEN
+  IF current.version<>expected_version OR current.closed_at IS NOT NULL OR current.state=state_value OR state_value NOT IN ('CONTACTED') THEN
     RAISE EXCEPTION 'Access request changed' USING ERRCODE='40001';
   END IF;
   UPDATE public.access_requests SET state=state_value,version=version+1,closed_at=CASE WHEN state_value IN ('ACCEPTED','DECLINED') THEN clock_timestamp() END WHERE id=request_value;
