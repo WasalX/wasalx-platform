@@ -225,7 +225,7 @@ jobs:
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
       (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.workflow-lint != 'false'))) }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     env:
       ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
@@ -366,7 +366,7 @@ jobs:
           fail-on-severity: high
 
   dev-install-dryrun:
-    needs: changes
+    needs: [changes, infra-validate]
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
       (github.event_name == 'pull_request' &&
@@ -402,6 +402,7 @@ jobs:
         run: python3 -I -B scripts/dev-install/test_pull_agent.py
 
   checks:
+    needs: changes
     if: >-
       ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     name: ${{ matrix.name }}
@@ -433,6 +434,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           MATRIX_MODE: ${{ matrix.mode }}
+          SELECTION_CHECKS: ${{ needs.changes.outputs.checks }}
         run: |
           if [[ "$EVENT" != pull_request ]]; then
             printf 'run_checks=true\nfull=true\ncosign=true\nimage_contracts=true\nsecret_adapter=true\nbrowser_network=true\npnpm_offline=true\nsource_hook_proof=true\nfreemarker=true\nruby_zammad=true\n' >> "$GITHUB_OUTPUT"
@@ -442,14 +444,7 @@ jobs:
           if git merge-base --is-ancestor HEAD^1 HEAD; then
             base='HEAD^1'
           fi
-          selection_checks=true
-          if [[ ("$MATRIX_MODE" == lint || "$MATRIX_MODE" == typecheck) && -n "$base" && -f scripts/ci-selection.mjs ]]; then
-            sel_out=$(mktemp)
-            trap 'rm -f "$sel_out"' EXIT
-            BASE="$base" GITHUB_OUTPUT="$sel_out" node scripts/ci-selection.mjs
-            selection_checks=$(awk -F= '$1 == "checks" { print $2 }' "$sel_out")
-            selection_checks=${selection_checks:-true}
-          fi
+          selection_checks=${SELECTION_CHECKS:-true}
           diff_needs() {
             if git merge-base --is-ancestor HEAD^1 HEAD && git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- "$@"; then
               printf false
@@ -501,13 +496,11 @@ jobs:
           ruby_zammad=false
           if [[ "$full" == true ]]; then
             ruby_zammad=true
-          elif [[ "$checks" == true ]]; then
-            ruby_zammad=$(node --input-type=module -e '
-              import { selectUnitFiles, unitFilesNeedRubyOrAddon } from "./scripts/affected-unit-tests.mjs";
-              import { unitFiles } from "./scripts/test-unit.mjs";
-              const selected = selectUnitFiles(unitFiles).files;
-              console.log(unitFilesNeedRubyOrAddon(selected) ? "true" : "false");
-            ')
+          else
+            ruby_zammad=$(diff_needs ':(glob)**/*.rb' zammad-addon.json scripts/fetch-zammad-addon.mjs \
+              scripts/build-zammad-package.mjs scripts/zammad-compat-image.mjs \
+              tests/fixtures/native-session-state-contract.rb ':(glob)tests/zammad-*' \
+              infra/docker/Dockerfile.zammad infra/docker/full/zammad/)
           fi
           printf 'run_checks=%s\nfull=%s\ncosign=false\nruby_zammad=%s\n' "$checks" "$full" "$ruby_zammad" >> "$GITHUB_OUTPUT"
           if [[ "$checks" == false ]]; then
@@ -552,7 +545,7 @@ jobs:
         if: matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true' && steps.self-gate.outputs.browser_network != 'false'
         run: python3 -I -B tests/playwright-network-native.test.py
       - name: Start Ruby test prerequisites in background
-        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true' && steps.self-gate.outputs.ruby_zammad != 'false'
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         run: |
           if ruby -rminitest -e 'puts RUBY_VERSION' >/dev/null 2>&1; then
             printf '0\n' > "$RUNNER_TEMP/ruby-apt.status"
@@ -572,7 +565,7 @@ jobs:
           fi
       - name: Set up pnpm dependencies
         id: pnpm
-        if: steps.self-gate.outputs.run_checks == 'true'
+        if: matrix.mode == 'lint' || matrix.mode == 'typecheck' || steps.self-gate.outputs.run_checks == 'true'
         uses: ./.github/actions/ci-pnpm
         env:
           PNPM_CONFIG_TRUST_LOCKFILE: ${{ matrix.mode == 'lint' && 'false' || 'true' }}
@@ -583,7 +576,7 @@ jobs:
           COREPACK_ENABLE_NETWORK: "0"
         run: bash tests/ci-pnpm-offline.test.sh
       - name: Wait for Ruby test prerequisites
-        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true' && steps.self-gate.outputs.ruby_zammad != 'false'
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         run: |
           status_file="$RUNNER_TEMP/ruby-apt.status"
           pid_file="$RUNNER_TEMP/ruby-apt.pid"
@@ -600,7 +593,7 @@ jobs:
           fi
           ruby -rminitest -e 'puts RUBY_VERSION'
       - name: Build check prerequisites
-        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true' && steps.self-gate.outputs.ruby_zammad != 'false'
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         env:
           GIT_TERMINAL_PROMPT: "0"
         run: &unit-addon-prerequisites pnpm run zammad:package
@@ -611,7 +604,7 @@ jobs:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - name: Check add-on session state
-        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true' && steps.self-gate.outputs.ruby_zammad != 'false'
+        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'
         run: ruby tests/fixtures/native-session-state-contract.rb
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: eslint-cache

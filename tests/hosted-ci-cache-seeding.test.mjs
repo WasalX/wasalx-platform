@@ -662,7 +662,7 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async (t) 
   );
   assert.equal(
     proof.if,
-    "matrix.mode == 'lint' && steps.self-gate.outputs.pnpm_offline != 'false'",
+    "matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true' && steps.self-gate.outputs.pnpm_offline != 'false'",
   );
   assert.equal(proof.run, "bash tests/ci-pnpm-offline.test.sh");
   assert.deepEqual(proof.env, {

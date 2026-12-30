@@ -4,7 +4,7 @@ import { join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fullInput =
-  /(?:^\.github\/|^patches\/|^infra\/docker\/|^(?:compose(?:\.[^/]+)?|\.env(?:\.[^/]+)?)$|^scripts\/(?:ci-selection(?:\.test)?|check-changed)\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
+  /(?:^\.github\/|^patches\/|^scripts\/(?:ci-selection(?:\.test)?|check-changed)\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
 const documentation = /^docs\/.*\.md$/u;
 const pureTypeScriptFile = /\.(?:[cm]?ts|tsx)$/u;
 const rubyOrZammadFile = /\.rb$|(?:^|\/)test-unit\.mjs$|zammad|ruby/iu;
@@ -13,8 +13,14 @@ const rubyOrZammadFile = /\.rb$|(?:^|\/)test-unit\.mjs$|zammad|ruby/iu;
 // an otherwise narrow PR to the full suite.
 const devInstallPath = /^scripts\/dev-install\//u;
 const postgresMigrationPath = /^services\/[^/]+\/migrations\//u;
-const controlApiDatabasePath =
-  /^services\/control-api\/(?:migrations\/|(?:src|test|tests)\/.*(?:database|migration|rls|repository|tenant|policy|privacy|schema|\.sql)(?:\/|\.|$))/iu;
+const controlApiDatabasePath = /^services\/control-api\/src\//u;
+// The shared core package is imported by the database-backed control API. A
+// core runtime edit can change persistence or tenant-boundary behavior even
+// when its filename has no database hint, so PostgreSQL coverage stays
+// fail-closed for the whole package.
+const coreDatabasePath = /^packages\/core\/src\//u;
+const devInstallConfigPath =
+  /^(?:scripts\/test-docker-stack\.sh|tests\/installer-dev-recreatability\.test\.mjs|scripts\/dev-install\/|infra\/docker\/|compose(?:\.[^/]+)?|\.env(?:\.[^/]+)?|Dockerfile(?:\.[^/]+)?$|services\/[^/]+\/migrations\/)/u;
 const postgresCoreScenarios = [
   "migrations",
   "sharedCore",
@@ -779,7 +785,9 @@ export function postgresScenarioSelection(changes = []) {
   if (
     !relevant.some(
       (file) =>
-        postgresMigrationPath.test(file) || controlApiDatabasePath.test(file),
+        postgresMigrationPath.test(file) ||
+        controlApiDatabasePath.test(file) ||
+        coreDatabasePath.test(file),
     )
   )
     return [];
@@ -804,11 +812,10 @@ export function postgresScenarioSelection(changes = []) {
 
 export function shouldRunDevInstall(changes = [], full = false) {
   if (full) return true;
-  return changes.some(({ file }) =>
-    /^(?:scripts\/dev-install\/|infra\/docker\/)/u.test(
-      typeof file === "string" ? file : String(file),
-    ),
-  );
+  return changes.some((entry) => {
+    const file = typeof entry === "string" ? entry : entry?.file;
+    return typeof file === "string" && devInstallConfigPath.test(file);
+  });
 }
 
 const unitTestList = /export const unitFiles = \[([^\]]*)\];/u;
@@ -985,9 +992,10 @@ export function createSelectionPlanner(tracked, cwd) {
         status === "M" ||
         ((status === "A" || status === "D") && graphedPath.test(file));
       const dedicatedLane =
-        devInstallPath.test(file) ||
-        postgresMigrationPath.test(file) ||
-        controlApiDatabasePath.test(file);
+        status === "M" &&
+        (devInstallPath.test(file) ||
+          postgresMigrationPath.test(file) ||
+          controlApiDatabasePath.test(file));
       if (fullInput.test(file) || (!graphed && !dedicatedLane)) {
         return full(`shared or structural input changed (${file})`);
       }

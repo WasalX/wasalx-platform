@@ -29,9 +29,24 @@ test("DEV install selection stays off ordinary application and test changes", ()
     true,
   );
   assert.equal(
+    shouldRunDevInstall([change("scripts/test-docker-stack.sh")]),
+    true,
+  );
+  assert.equal(
+    shouldRunDevInstall([
+      change("tests/installer-dev-recreatability.test.mjs"),
+    ]),
+    true,
+  );
+  assert.equal(
     shouldRunDevInstall([change("infra/docker/full/portal/entrypoint.sh")]),
     true,
   );
+  assert.equal(
+    shouldRunDevInstall([change("services/control-api/migrations/0042.sql")]),
+    true,
+  );
+  assert.equal(shouldRunDevInstall([change("compose.full.yaml")]), true);
   assert.equal(shouldRunDevInstall([], true), true);
 });
 
@@ -58,7 +73,37 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
     postgresScenarioSelection([
       change("services/control-api/src/http.controller.ts"),
     ]),
-    [],
+    [
+      "migrations",
+      "sharedCore",
+      "tenantIsolation",
+      "nativeRouting",
+      "nativeMembership",
+    ],
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
+      change("services/control-api/src/audit.controller.ts"),
+    ]),
+    [
+      "migrations",
+      "sharedCore",
+      "tenantIsolation",
+      "nativeRouting",
+      "nativeMembership",
+    ],
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
+      change("packages/core/src/tenant-permissions.ts"),
+    ]),
+    [
+      "migrations",
+      "sharedCore",
+      "tenantIsolation",
+      "nativeRouting",
+      "nativeMembership",
+    ],
   );
   assert.deepEqual(
     postgresScenarioSelection([
@@ -99,7 +144,10 @@ test("Wave 2A workflow contracts keep docs, image, and Ready PR gates explicit",
     workflow,
     /types: \[opened, synchronize, reopened, ready_for_review\]/u,
   );
-  assert.match(workflow, /dev-install-dryrun:\n {4}needs: changes/u);
+  assert.match(
+    workflow,
+    /dev-install-dryrun:\n {4}needs: \[changes, infra-validate\]/u,
+  );
   assert.match(workflow, /uses: \.\/\.github\/actions\/ci-pnpm/u);
   assert.match(workflow, /\*\*\/\.dockerignore/u);
   assert.match(workflow, /infra\/docker\/full\/\*\*/u);
