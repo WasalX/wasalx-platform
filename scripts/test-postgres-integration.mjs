@@ -108,6 +108,8 @@ import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs"
 import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
 import { verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
+import { verifyPolicyResolver } from "../tests/policy-resolver-postgres.mjs";
+import { verifyAuditChains } from "../tests/audit-chain-postgres.mjs";
 
 const { shard, report, scenarios, workerDatabase } = parsePostgresShardArgs(process.argv.slice(2));
 const workerMode = workerDatabase !== undefined;
@@ -6289,6 +6291,10 @@ if (shouldRun("platformOperatorAudit")) {
   );
   console.log(JSON.stringify({ platformOperatorAudit: result }));
 }
+if (shouldRun("auditChains")) {
+  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl));
+  console.log(JSON.stringify({ auditChains: result }));
+}
 if (!workerMode) {
   latestTemplateDb = await createLatestTemplateDatabase();
   parallelPool = createPostgresScenarioPool(latestTemplateDb, {
@@ -6324,6 +6330,15 @@ if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(awai
 if(shouldRun("clientRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("clientRouting",()=>verifyClientRoutingPostgres(adminUrl,appUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Client routing PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
 if(shouldRun("groupMemberRoutingBulk"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("groupMemberRoutingBulk",()=>verifyGroupMemberRoutingBulk(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Group member routing bulk PostgreSQL failed",error)}
+if (shouldRun("policyResolver")) {
+  try {
+    const result = await runRegisteredScenario("policyResolver", () => verifyPolicyResolver(adminUrl, appUrl, platformOperationsUrl.toString()));
+    console.log(JSON.stringify({ policyResolver: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Policy resolver PostgreSQL failed", error);
+  }
+}
 if (shouldRun("platformSettings")) {
   try {
     const result = await runRegisteredScenario("platformSettings", () =>

@@ -70,6 +70,13 @@ spec:
               securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: { drop: ["ALL"] } }
               env:
                 - { name: NODE_ENV, value: production }
+                - { name: OTEL_SERVICE_NAME, value: wasalx-control-plane-backup }
+                - { name: OTEL_SDK_DISABLED, value: {{ ternary "false" "true" .Values.observability.enabled | quote }} }
+                - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.observability.otlpEndpoint | quote }} }
+                - { name: OTEL_EXPORTER_OTLP_PROTOCOL, value: http/protobuf }
+                - { name: OTEL_METRIC_EXPORT_INTERVAL, value: {{ .Values.observability.metricExportIntervalMs | quote }} }
+                - { name: OTEL_TRACES_SAMPLER, value: {{ .Values.observability.tracesSampler | quote }} }
+                - { name: OTEL_TRACES_SAMPLER_ARG, value: {{ .Values.observability.tracesSamplerArg | quote }} }
                 {{- if .Values.productionSecretSidecar.enabled }}
                 - { name: NODE_EXTRA_CA_CERTS, value: /backup-ca/ca.crt }
                 - { name: BACKUP_CA_CERT_FILE, value: /backup-ca/ca.crt }

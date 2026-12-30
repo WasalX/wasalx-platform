@@ -35,7 +35,7 @@ import { isUUID } from "class-validator";
 import type { FastifyReply } from "fastify";
 import type { PoolClient } from "pg";
 import { apiKeyDigest } from "./api-key.js";
-import { appendAudit } from "./audit.js";
+import { appendAudit, auditRequestMetadata } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import {
   listCursor,
@@ -434,6 +434,7 @@ export class DeveloperController {
           ],
         )
       ).rows[0]!;
+      await this.audit(client, request, "developer.webhook_test_queued", id, null, { deliveryId: delivery.id });
       return { id: delivery.id };
     });
   }
@@ -514,6 +515,7 @@ export class DeveloperController {
       targetType: "webhook_endpoint",
       targetId,
       requestId: String(request.id),
+      metadata: auditRequestMetadata(request, "developer"),
       previousValue,
       newValue,
     });

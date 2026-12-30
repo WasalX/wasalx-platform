@@ -16,6 +16,7 @@ import {
   ServiceAuthService,
   type ZammadServiceRequest,
 } from "./service-auth.service.js";
+import { appendAuditEvent, auditRequestMetadata } from "./audit.js";
 
 const KINDS = {
   DUE_SOON: "reply_target.due_soon",
@@ -90,6 +91,12 @@ export class ZammadTargetAlertsController {
             params: { ticket: ticketNumber },
           });
       }
+      await appendAuditEvent(client, {
+        tenantId, actorType: "ZAMMAD_SERVICE", actorId: instanceId, action: "zammad.target_alerts_applied",
+        targetType: "zammad_target_alert_batch", targetId: String(request?.id ?? instanceId), requestId: String(request?.id ?? instanceId),
+        metadata: auditRequestMetadata(request, "zammad_target_alerts"), previousValue: { alertCount: 0 },
+        newValue: { alertCount: alerts.length, raised: alerts.filter(alert => alert.action === "RAISE").length, resolved: alerts.filter(alert => alert.action === "RESOLVE").length },
+      });
       return { accepted: alerts.length };
     });
   }

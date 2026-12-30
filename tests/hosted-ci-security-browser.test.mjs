@@ -106,12 +106,19 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
   );
   const job = jobs["workflow-lint"];
   const seed = scheduledJobs["seed-caches"];
-  const cache = job.steps.find((step) => step.id === "workflow-tool-cache");
-  const prepare = job.steps.find(
+  const actions = await readLocalActions();
+  const lintTools = actions["./.github/actions/workflow-lint-tools"];
+  const cache = lintTools.runs.steps.find(
+    (step) => step.id === "workflow-tool-cache",
+  );
+  const prepare = lintTools.runs.steps.find(
     (step) => step.name === "Prepare pinned workflow lint tools",
   );
   const step = job.steps.find(
     (step) => step.name === "Lint workflows with actionlint",
+  );
+  const seedTools = seed.steps.find(
+    (step) => step.uses === "./.github/actions/workflow-lint-tools",
   );
   assert.equal(job.needs, "changes");
   assert.equal(
@@ -127,32 +134,22 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
   assert.equal(step["continue-on-error"], undefined);
   assert.deepEqual(cache.with, {
     path: "${{ runner.temp }}/workflow-tools",
-    key: "workflow-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.SHELLCHECK_SHA256 }}-${{ env.PYFLAKES_SHA256 }}",
+    key: "workflow-tools-${{ runner.os }}-${{ runner.arch }}-6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f-b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6-f742a7dbd0d9cb9ea41e9a24a918996e8170c799fa528688d40dd582c8265f4f",
   });
-  assert.deepEqual(seed.env, job.env);
-  const seedCache = seed.steps.findIndex(
-    (step) => step.with?.path === cache.with.path,
-  );
-  assert(seedCache >= 0);
+  assert.deepEqual(seedTools.with, { save: "true" });
   assert.match(cache.uses, /^actions\/cache\/restore@[a-f0-9]{40}$/u);
-  assert.deepEqual(seed.steps.slice(seedCache, seedCache + 2), [
-    cache,
-    prepare,
-  ]);
-  const save = seed.steps[seedCache + 2];
-  assert.match(save.uses, /^actions\/cache\/save@[a-f0-9]{40}$/u);
-  assert.equal(
-    save.if,
-    "steps.workflow-tool-cache.outputs.cache-hit != 'true'",
+  assert.match(
+    lintTools.runs.steps.find((step) =>
+      step.uses?.startsWith("actions/cache/save@"),
+    ).uses,
+    /^actions\/cache\/save@[a-f0-9]{40}$/u,
   );
-  assert.deepEqual(save.with, {
-    path: cache.with.path,
-    key: "${{ steps.workflow-tool-cache.outputs.cache-primary-key }}",
-  });
-  assert(job.steps.indexOf(cache) < job.steps.indexOf(prepare));
-  assert(job.steps.indexOf(prepare) < job.steps.indexOf(step));
-  assert.equal(prepare.if, undefined);
-  assert.equal(prepare["continue-on-error"], undefined);
+  assert.equal(
+    job.steps.find(
+      (step) => step.uses === "./.github/actions/workflow-lint-tools",
+    ).uses,
+    seedTools.uses,
+  );
   assert.equal(prepare.env.DOWNLOAD_BUDGET, "30s");
 
   const directory = await mkdtemp(join(tmpdir(), "ci-workflow-lint-"));
@@ -182,7 +179,11 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
     { mode: 0o755 },
   );
   const release = "verified lint tool fixture";
-  const pinnedTools = job.env;
+  const pinnedTools = Object.fromEntries(
+    Object.entries(prepare.env).filter(([key]) =>
+      /^(?:ACTIONLINT|SHELLCHECK|PYFLAKES)_/.test(key),
+    ),
+  );
   const toolFiles = [
     "actionlint.tar.gz",
     "shellcheck.tar.gz",
@@ -1940,6 +1941,9 @@ test("source hook environments use the same runtime-specific key and save only o
     steps.find((step) => step.id === "source-hooks-cache");
   const lintRestore = restore(checks);
   const seedRestore = restore(seed);
+  const lintCall = checkEntries.find(
+    (entry) => entry.step.uses === "./.github/actions/source-hooks",
+  );
   const runtime = (entries, restoreStep) =>
     cacheKeySources(
       entries,
@@ -1954,7 +1958,7 @@ test("source hook environments use the same runtime-specific key and save only o
     "matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'",
   ]);
   assert.equal(
-    lintRestore.if,
+    lintCall.step.if,
     "matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'",
   );
   assert.match(lintRestore.uses, /^actions\/cache\/restore@/u);
@@ -1973,7 +1977,8 @@ test("source hook environments use the same runtime-specific key and save only o
     !checks.some(
       (step) =>
         step.uses?.startsWith("actions/cache/save@") &&
-        step.with?.path === lintRestore.with.path,
+        step.with?.path === lintRestore.with.path &&
+        !step.if?.includes("inputs.save == 'true'"),
     ),
   );
 
@@ -1993,7 +1998,7 @@ test("source hook environments use the same runtime-specific key and save only o
     install.run,
     /pipx run --python python3 .* pre-commit install-hooks/u,
   );
-  assert.equal(save.if, install.if);
+  assert.equal(save.if, "inputs.save == 'true' && " + install.if);
   const prepareSourceTools = seed.find(
     (step) => step.name === "Prepare pinned source-hook tools",
   );

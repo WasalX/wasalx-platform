@@ -25,7 +25,7 @@ import {
   commands,
   hostedApplicationOwns,
   mapWithConcurrency,
-  read,
+  read as readRepository,
   referencesFile,
   repository,
   runsFile,
@@ -34,6 +34,12 @@ import {
 } from "./hosted-ci-support.mjs";
 
 const execFileAsync = promisify(execFile);
+const repositoryTextCache = new Map();
+const read = async (file) => {
+  if (!repositoryTextCache.has(file))
+    repositoryTextCache.set(file, readRepository(file));
+  return repositoryTextCache.get(file);
+};
 
 async function discoverBrowserCasesBatch(requests) {
   const tasks = [];
@@ -116,6 +122,13 @@ test("a case listed once for several projects keeps one identity per project", (
   // The run reporter builds the same identity from Playwright's own title path.
   const titlePath = ["", "desktop", "example.spec.ts", "group", "case"];
   assert.equal(full[0], browserCaseId(context, titlePath.slice(1)));
+});
+
+test("application E2E keeps retries disabled and shared fixture workers serial", async () => {
+  const config = await read("playwright.application.config.ts");
+  assert.match(config, /fullyParallel: false,/u);
+  assert.match(config, /retries: 0,/u);
+  assert.match(config, /workers: 1,/u);
 });
 
 test("runner ownership recognizes a bare sudo interpreter", () => {
