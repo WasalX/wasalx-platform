@@ -231,8 +231,14 @@ class Tier3PromotionTests(unittest.TestCase):
 
     def addon_runs(self, event):
         return (
-            f"repos/{self.addon_repo}/actions/workflows/ci.yml/runs"
+            f"{self.paginated}repos/{self.addon_repo}/actions/workflows/ci.yml/runs"
             f"?branch=main&event={event}&status=success&per_page=100"
+        )
+
+    def addon_exact_runs(self, event):
+        return (
+            f"{self.paginated}repos/{self.addon_repo}/actions/workflows/ci.yml/runs"
+            f"?branch=main&head_sha={self.pinned}&event={event}&status=success&per_page=100"
         )
 
     def addon_compare(self, base, head):
@@ -391,8 +397,14 @@ class Tier3PromotionTests(unittest.TestCase):
         jobs = self.gate_jobs(sha) if jobs is None else jobs
         return {
             **{
+                self.addon_exact_runs(kind): self.reply(
+                    [{"workflow_runs": [], "total_count": 0}]
+                )
+                for kind in ("schedule", "workflow_dispatch")
+            },
+            **{
                 self.addon_runs(kind): self.reply(
-                    {"workflow_runs": [run] if kind == event else [], "total_count": int(kind == event)}
+                    [{"workflow_runs": [run] if kind == event else [], "total_count": int(kind == event)}]
                 )
                 for kind in ("schedule", "workflow_dispatch")
             },
@@ -576,19 +588,20 @@ class Tier3PromotionTests(unittest.TestCase):
 
     def test_addon_retries_transient_run_lookup(self):
         replies = self.addon_qualification_fixture()
-        runs = self.addon_runs("schedule")
+        runs = self.addon_exact_runs("schedule")
         replies[runs][:0] = [
             (1, "partial response", "gh: server error (HTTP 503)"),
             (1, "", 'Get "https://example.invalid/private": unexpected EOF'),
         ]
         result, calls = self.run_gate("require_addon_tier3_lkgr", replies)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, [runs, runs, *replies])
+        self.assertEqual(calls[:3], [runs, runs, runs])
+        self.assertIn(self.addon_runs("schedule"), calls[3:])
         self.assertNotIn("private", result.stdout + result.stderr)
         self.assertNotIn("partial response", result.stdout + result.stderr)
 
     def test_addon_fails_closed_without_retrying_http_4xx_or_invalid_json(self):
-        runs = self.addon_runs("schedule")
+        runs = self.addon_exact_runs("schedule")
         main_compare = self.addon_compare(self.pinned, "main")
         for endpoint, failure, error in (
             (runs, (1, "", "gh: private response (HTTP 403)"), "Could not read"),
@@ -1006,11 +1019,36 @@ jobs:
         self.assertNotIn("Dockerfile.production-secret-sidecar", paths)
         self.assertNotIn("zammad-package", (ROOT / ".dockerignore").read_text().splitlines())
 
-    def test_static_publish_matrix_matches_catalog(self):
+    def test_zammad_docker_pin_contract_checks_every_addon_field(self):
+        pin = json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
+        dockerfile = (ROOT / "infra/docker/Dockerfile.zammad").read_text(encoding="utf-8")
+        fields = {
+            "repository": "WASALX_ADDON_REPOSITORY",
+            "commit": "WASALX_ADDON_COMMIT",
+            "tarballSha256": "WASALX_ADDON_TARBALL_SHA256",
+            "packageVersion": "WASALX_PACKAGE_VERSION",
+            "packageSha256": "WASALX_PACKAGE_SHA256",
+        }
+        self.assertEqual(images.zammad_pin_contract(), pin)
+        for field, argument in fields.items():
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "infra/docker").mkdir(parents=True)
+                (root / "zammad-addon.json").write_text(json.dumps(pin), encoding="utf-8")
+                (root / "infra/docker/Dockerfile.zammad").write_text(
+                    dockerfile.replace(f"ARG {argument}={pin[field]}", f"ARG {argument}=invalid"),
+                    encoding="utf-8",
+                )
+                with patch.object(images, "ROOT", root):
+                    with self.assertRaises(ValueError):
+                        images.zammad_pin_contract()
+
+    def test_main_publish_matrix_is_generated_from_catalog(self):
         workflow = (ROOT / ".github/workflows/branch-image.yml").read_text()
-        publish = workflow.split("        image:\n", 1)[1].split("    steps:\n", 1)[0]
-        catalog = [row["image"] for row in images.matrix()["include"]]
-        self.assertEqual(re.findall(r"(?m)^          - ([a-z-]+)$", publish), catalog)
+        self.assertIn("matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}", workflow)
+        self.assertNotIn("        image:\n          - portal", workflow)
+        self.assertIn("python3 scripts/release/images-by-digest.py matrix", workflow)
+        self.assertEqual(len(images.matrix()["include"]), 21)
 
     def test_hosted_builds_use_the_chainguard_mirror_before_building(self):
         config = ".github/buildkit.toml"
@@ -1650,7 +1688,9 @@ set -- 'example=1.2.3'
                     if line.startswith("RUN sh /usr/local/bin/fetch-source-archive"):
                         self.assertRegex(" ".join(line.split()),
                                          r"^RUN sh /usr/local/bin/fetch-source-archive "
-                                         r"[\w.-]+/[\w.-]+ [a-f0-9]{40} [a-f0-9]{64} /\S+(?: \S+)?$")
+                                         r"(?:[\w.-]+/[\w.-]+|\"\$WASALX_ADDON_REPOSITORY\") "
+                                         r"(?:[a-f0-9]{40}|\"\$WASALX_ADDON_COMMIT\") "
+                                         r"(?:[a-f0-9]{64}|\"\$WASALX_ADDON_TARBALL_SHA256\") /\S+(?: \S+)?$")
                         self.assertIn("COPY infra/docker/fetch-source-archive.sh ", source)
 
     def test_source_archive_download_retries_once_before_verifying_extraction(self):
@@ -4333,6 +4373,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertNotIn("attestations: write", alias_body)
         bodies["aliases"] = alias_body
         grants = {
+            "matrix": ["contents: read"],
             "queue": ["actions: read", "contents: read", "pull-requests: read"],
             "publish": ["actions: read", "contents: read", "packages: write", "id-token: write"],
             "manifest": ["actions: read", "contents: read", "id-token: write", "attestations: write"],
@@ -4362,7 +4403,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertIn(guard, bodies["manifest"])
         self.assertNotRegex(bodies["publish"], r"(?m)^    environment:")
         self.assertIn(guard, bodies["queue"])
-        self.assertRegex(bodies["publish"], r"(?m)^    needs: queue$")
+        self.assertRegex(bodies["publish"], r"(?m)^    needs: \[queue, matrix\]$")
         self.assertIn("ref: ${{ github.sha }}", bodies["publish"])
         build = 'images-by-digest.py build --cache read-write --image "$IMAGE" --output "records/$IMAGE.json"'
         publish = 'images-by-digest.py publish --output "records/$IMAGE.json"'

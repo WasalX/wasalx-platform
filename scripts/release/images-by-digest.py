@@ -168,6 +168,8 @@ def catalog(*, commit=None):
                 "Invalid Dockerfile",
             )
             require((ROOT / row["dockerfile"]).is_file(), "Missing Dockerfile")
+    if commit is None and any(row["image"] == "zammad" for row in rows):
+        zammad_pin_contract()
     return rows
 
 
@@ -186,6 +188,39 @@ def ci_catalog():
 
 def addon_images(rows):
     return {row["image"] for row in rows if row.get("stagesAddon", False)}
+
+
+def zammad_pin_contract():
+    """Require every Docker add-on pin to come from zammad-addon.json."""
+    pin = json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
+    required = {
+        "repository": r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+",
+        "commit": r"[0-9a-f]{40}",
+        "tarballSha256": r"[0-9a-f]{64}",
+        "packageVersion": r"[0-9]+\.[0-9]+\.[0-9]+",
+        "packageSha256": r"[0-9a-f]{64}",
+    }
+    require(isinstance(pin, dict), "Invalid Zammad add-on pin")
+    for field, pattern in required.items():
+        require(
+            isinstance(pin.get(field), str) and re.fullmatch(pattern, pin[field]),
+            f"Invalid Zammad add-on pin field: {field}",
+        )
+    dockerfile = (ROOT / "infra/docker/Dockerfile.zammad").read_text(encoding="utf-8")
+    docker_fields = {
+        "repository": "WASALX_ADDON_REPOSITORY",
+        "commit": "WASALX_ADDON_COMMIT",
+        "tarballSha256": "WASALX_ADDON_TARBALL_SHA256",
+        "packageVersion": "WASALX_PACKAGE_VERSION",
+        "packageSha256": "WASALX_PACKAGE_SHA256",
+    }
+    for field, argument in docker_fields.items():
+        matches = re.findall(rf"^ARG {argument}=([^\s]+)$", dockerfile, re.MULTILINE)
+        require(
+            len(matches) == 1 and matches[0] == pin[field],
+            f"Zammad Docker pin differs from zammad-addon.json: {field}",
+        )
+    return pin
 
 
 def public_addon_source(raw=None):
@@ -1158,7 +1193,7 @@ def build(image, output, cache="off", *, ci=False):
     row = next((r for r in rows if r["image"] == image), None)
     require(row is not None, f"Unknown build image: {image}")
     cache_args = cache_options(image, cache)
-    portal_args = ["--build-arg", "PUBLIC_CONTACT_EMAIL"] if image == "portal" else []
+    build_args = ["--build-arg", "PUBLIC_CONTACT_EMAIL"] if image == "portal" else []
     commit, tree = coordinates()
     epoch = run("git", "log", "-1", "--format=%ct", commit, cwd=ROOT)
     reference = "ghcr.io/wasalx/" + image + ":" + commit
@@ -1201,6 +1236,20 @@ def build(image, output, cache="off", *, ci=False):
             )
         if image == "zammad":
             pin = json.loads((context / "zammad-addon.json").read_text())
+            build_args.extend(
+                [
+                    "--build-arg",
+                    "WASALX_ADDON_REPOSITORY=" + pin["repository"],
+                    "--build-arg",
+                    "WASALX_ADDON_COMMIT=" + pin["commit"],
+                    "--build-arg",
+                    "WASALX_ADDON_TARBALL_SHA256=" + pin["tarballSha256"],
+                    "--build-arg",
+                    "WASALX_PACKAGE_VERSION=" + pin["packageVersion"],
+                    "--build-arg",
+                    "WASALX_PACKAGE_SHA256=" + pin["packageSha256"],
+                ]
+            )
             dockerfile = context / row["dockerfile"]
             source = f"RUN sh /usr/local/bin/fetch-source-archive {pin['repository']} {pin['commit']} "
             require(
@@ -1257,7 +1306,7 @@ def build(image, output, cache="off", *, ci=False):
             "COMMIT_SHA=" + commit,
             "--build-arg",
             "WASALX_CANDIDATE_TREE=" + tree,
-            *portal_args,
+            *build_args,
             "--label",
             "org.opencontainers.image.source=" + SOURCE,
             "--label",
@@ -1294,7 +1343,7 @@ def build(image, output, cache="off", *, ci=False):
                     "COMMIT_SHA=" + commit,
                     "--build-arg",
                     "WASALX_CANDIDATE_TREE=" + tree,
-                    *portal_args,
+                    *build_args,
                     "--label",
                     "org.opencontainers.image.source=" + SOURCE,
                     "--label",
