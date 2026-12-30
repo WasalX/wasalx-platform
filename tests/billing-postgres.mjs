@@ -349,6 +349,100 @@ export async function verifyBilling({
     );
     assert.equal((await invoices()).length, 2);
 
+    // Platform billing writes must be visible in the tenant audit without private free text.
+    const planNowRequest = "billing-plan-now-audit";
+    await platform.query(
+      "SELECT app.operator_billing_plan_now($1,$2,$3,$4,$5,$6,$7,$8) AS result",
+      [
+        tenant,
+        (await version(growth)).id,
+        await revision(),
+        0,
+        randomUUID(),
+        "c".repeat(64),
+        actor,
+        planNowRequest,
+      ],
+    );
+    const addonId = randomUUID();
+    await admin.query(
+      `INSERT INTO billing_addons(id,addon_key,name_en,name_ar,unit_price_minor,currency)
+       VALUES($1,$2,'Synthetic add-on','إضافة تجريبية',500,'SAR')`,
+      [addonId, `synthetic-${addonId.slice(0, 8)}`],
+    );
+    const addonRequest = "billing-addon-audit";
+    await platform.query(
+      "SELECT app.operator_billing_addon_override($1,$2,$3,$4,$5,$6,$7,$8) AS result",
+      [tenant, addonId, 700, 10, "MONTH", 0, actor, addonRequest],
+    );
+    const adjustmentRequest = "billing-adjustment-audit";
+    const adjustment = (
+      await platform.query(
+        "SELECT app.operator_billing_adjustment($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result",
+        [
+          tenant,
+          null,
+          null,
+          "CREDIT",
+          25,
+          "SAR",
+          "Synthetic private reason that must not reach audit",
+          actor,
+          randomUUID(),
+          "d".repeat(64),
+          adjustmentRequest,
+        ],
+      )
+    ).rows[0].result;
+    const auditFor = async (requestId) =>
+      (
+        await admin.query(
+          `SELECT actor_type,actor_id,action,target_type,target_id,previous_value,new_value,request_id
+             FROM audit_events WHERE tenant_id=$1 AND request_id=$2`,
+          [tenant, requestId],
+        )
+      ).rows[0];
+    const planAudit = await auditFor(planNowRequest);
+    assert.equal(planAudit.actor_type, "PLATFORM_OPERATOR");
+    assert.equal(planAudit.actor_id, actor);
+    assert.equal(planAudit.action, "billing.plan_changed_immediately");
+    assert.equal(planAudit.target_type, "tenant_subscription");
+    assert.equal(planAudit.target_id, tenant);
+    assert.equal(planAudit.previous_value.plan_version_id, (await version(growth)).id);
+    assert.equal(planAudit.new_value.plan_version_id, (await version(growth)).id);
+    assert.equal(planAudit.request_id, planNowRequest);
+    assert.deepEqual(await auditFor(addonRequest), {
+      actor_type: "PLATFORM_OPERATOR",
+      actor_id: actor,
+      action: "billing.addon_override_updated",
+      target_type: "billing_addon",
+      target_id: addonId,
+      previous_value: null,
+      new_value: {
+        addon_id: addonId,
+        price_minor: 700,
+        quota: 10,
+        term: "MONTH",
+      },
+      request_id: addonRequest,
+    });
+    assert.deepEqual(await auditFor(adjustmentRequest), {
+      actor_type: "PLATFORM_OPERATOR",
+      actor_id: actor,
+      action: "billing.adjustment_recorded",
+      target_type: "billing_adjustment",
+      target_id: adjustment.targetId,
+      previous_value: null,
+      new_value: {
+        kind: "CREDIT",
+        amount_minor: 25,
+        currency: "SAR",
+        invoice_id: null,
+        meta_cost_statement_id: null,
+      },
+      request_id: adjustmentRequest,
+    });
+
     // Payments: partial, over and complete; overdue marks the subscription and payment clears it.
     invoice = (await invoices()).find((item) => item.planNameEn === "starter");
     await admin.query(
@@ -584,6 +678,32 @@ export async function verifyBilling({
         expectedRevision: 0,
       }),
       code("P0002"),
+    );
+    await assert.rejects(
+      platform.query(
+        "SELECT app.operator_billing_plan_now($1,$2,$3,$4,$5,$6,$7,$8) AS result",
+        [
+          foreign,
+          (await version(internal)).id,
+          0,
+          0,
+          randomUUID(),
+          "e".repeat(64),
+          actor,
+          "billing-plan-now-deleting",
+        ],
+      ),
+      code("P0002"),
+      "an immediate plan change cannot recreate billing for a deleting workspace",
+    );
+    assert.equal(
+      (
+        await admin.query(
+          "SELECT count(*)::int AS count FROM tenant_subscriptions WHERE tenant_id=$1",
+          [foreign],
+        )
+      ).rows[0].count,
+      0,
     );
     // The time counts whole years after the last entry, and a legal hold stops it.
     const records = async () =>

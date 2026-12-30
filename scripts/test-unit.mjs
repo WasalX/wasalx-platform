@@ -55,6 +55,7 @@ export const unitFiles = [
   "tests/frontend-perf-core.test.mjs",
   "tests/mobile-rtl-perf-governance.test.mjs",
   "tests/billing-api.test.mjs",
+  "tests/billing-addons-api.test.mjs",
   "tests/developer-access.test.mjs",
   "tests/developer-portal.test.mjs",
   "tests/channel-state.test.mjs",
