@@ -298,7 +298,13 @@ export async function executeCustomOutbound(
   options: { resolve?: ResolveDns; fetch?: typeof fetch } = {},
 ): Promise<OutboundResult> {
   const prepared = prepareOutbound(definition, canonical, idempotencyKey);
+  const configuredUrl = validateUrl(definition.outbound.url);
   const url = validateUrl(prepared.url);
+  if (url.origin !== configuredUrl.origin)
+    throw new OutboundRequestError(
+      "INVALID_URL",
+      "rendered URL origin does not match configured origin",
+    );
   const addresses = await resolveAndValidate(
     url.hostname,
     options.resolve ??

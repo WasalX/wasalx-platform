@@ -64,7 +64,11 @@ const safeUrl = z
     } catch {
       return false;
     }
-  }, "must be an HTTPS URL without credentials, fragments, or control characters");
+  }, "must be an HTTPS URL without credentials, fragments, or control characters")
+  .refine((value) => {
+    const authority = value.match(/^https:\/\/([^/?#]*)/i)?.[1] ?? "";
+    return !authority.includes("{{") && !authority.includes("}}");
+  }, "URL authority cannot contain templates");
 
 const template = z
   .string()
