@@ -90,6 +90,7 @@ export const unitFiles = [
   "tests/meta-deletion-journey.test.mjs",
   "tests/bundle-budget.test.mjs",
   "tests/build-services.test.mjs",
+  "tests/trace-propagation.test.mjs",
   "tests/public-pages.test.ts",
   "tests/meta-open-window.test.mjs",
   "tests/meta-terminal.test.mjs",

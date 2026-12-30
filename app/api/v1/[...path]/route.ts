@@ -1,4 +1,4 @@
-import { traceCarrierHeaders } from "@wasalx/observability";
+import { traceCarrierHeadersFrom } from "@wasalx/observability";
 import { isControlPlaneBackend } from "../../../../lib/backend";
 import { readBoundedBody } from "../../../../lib/bounded-json";
 import { portalPublicOrigin } from "../../../../lib/portal-session";
@@ -40,7 +40,11 @@ export async function GET(
   try {
     const response = await fetch(`${base}${path}${incoming.search}`, {
       headers: {
-        ...traceCarrierHeaders(),
+        ...traceCarrierHeadersFrom({
+          traceparent: request.headers.get("traceparent") ?? undefined,
+          tracestate: request.headers.get("tracestate") ?? undefined,
+          requestId: request.headers.get("x-request-id") ?? undefined,
+        }),
         accept: "application/json",
         authorization: request.headers.get("authorization") ?? "",
       },

@@ -1,3 +1,4 @@
+import { traceCarrierHeaders } from "@wasalx/observability";
 export type ZammadPrivacyTask = { id: string; state: string };
 export type PrivacyNativeContext = { jobId: string; leaseId: string; fencingToken: number };
 type PrivacyNativeTarget = { id: string; attempts: number };
@@ -82,6 +83,7 @@ export class PrivacyZammadClient {
         headers: {
           authorization: `Token token=${this.token}`,
           accept: "application/json",
+          ...traceCarrierHeaders(),
           ...(init.body ? { "content-type": "application/json" } : {}),
           ...init.headers,
         },

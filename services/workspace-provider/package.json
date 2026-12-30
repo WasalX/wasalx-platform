@@ -10,6 +10,7 @@
     "migrate": "node dist/migrate.js"
   },
   "dependencies": {
+    "@wasalx/observability": "workspace:*",
     "pg": "^8.23.1"
   },
   "devDependencies": {

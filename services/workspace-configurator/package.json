@@ -8,6 +8,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/bootstrap.js"
   },
+  "dependencies": {
+    "@wasalx/observability": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "22.20.8",
     "typescript": "5.9.3"
