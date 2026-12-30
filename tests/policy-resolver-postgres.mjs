@@ -128,6 +128,26 @@ export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
       "1",
       "platform scope may write PLAN policy",
     );
+    assert.equal(
+      (
+        await platformWrite(
+          "SYSTEM",
+          null,
+          {
+            nested: { shared: "system-v2", system: true },
+          },
+          1,
+        )
+      ).rows[0].version,
+      "2",
+      "platform scope may append a SYSTEM policy version",
+    );
+    assert.equal(
+      (await platformWrite("PLAN", planId, { nested: { plan: "v2" } }, 1))
+        .rows[0].version,
+      "2",
+      "platform scope may append a PLAN policy version",
+    );
     await withTenant(app, tenantId, async () => {
       await expectFailure(
         app,
@@ -179,9 +199,9 @@ export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
       assert.deepEqual(resolved.value, {
         nested: {
           from: "default",
-          shared: "system",
+          shared: "system-v2",
           system: true,
-          plan: true,
+          plan: "v2",
           tenant: true,
           team: true,
           mailbox: true,
@@ -227,6 +247,24 @@ export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
         [policyKey, tenantId],
       )
     ).rows[0];
+    const globalVersions = (
+      await admin.query(
+        `SELECT scope_type,id FROM policy_configuration_versions
+          WHERE policy_key=$1 AND scope_type IN ('SYSTEM','PLAN') AND version=2
+          ORDER BY scope_type`,
+        [policyKey],
+      )
+    ).rows;
+    assert.deepEqual(
+      globalVersions.map((row) => row.scope_type),
+      ["PLAN", "SYSTEM"],
+    );
+    const systemVersion = globalVersions.find(
+      (row) => row.scope_type === "SYSTEM",
+    ).id;
+    const planVersion = globalVersions.find(
+      (row) => row.scope_type === "PLAN",
+    ).id;
     await assert.rejects(
       () =>
         admin.query(
@@ -237,6 +275,38 @@ export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
         ),
       (error) => error.code === "23514",
       "policy heads cannot point at another tenant's version",
+    );
+    await assert.rejects(
+      () =>
+        admin.query(
+          `UPDATE policy_configuration_heads SET version_id=$1
+             WHERE policy_key=$2 AND scope_type='TENANT' AND scope_id=$3`,
+          [systemVersion, policyKey, tenantId],
+        ),
+      (error) => error.code === "23514",
+      "policy heads cannot be updated to another tenant's version",
+    );
+    assert.equal(
+      (
+        await admin.query(
+          `UPDATE policy_configuration_heads SET version_id=$1,version=2
+             WHERE policy_key=$2 AND scope_type='SYSTEM'`,
+          [systemVersion, policyKey],
+        )
+      ).rowCount,
+      1,
+      "SYSTEM heads accept a matching global version on direct UPDATE",
+    );
+    assert.equal(
+      (
+        await admin.query(
+          `UPDATE policy_configuration_heads SET version_id=$1,version=2
+             WHERE policy_key=$2 AND scope_type='PLAN' AND scope_id=$3`,
+          [planVersion, policyKey, planId],
+        )
+      ).rowCount,
+      1,
+      "PLAN heads accept a matching global version on direct UPDATE",
     );
     await withTenant(app, otherTenantId, async () => {
       const hidden = await app.query(
