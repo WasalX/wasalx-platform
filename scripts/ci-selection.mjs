@@ -1078,6 +1078,11 @@ export function selectionOutputs(plan) {
   };
 }
 
+// Keep the singular export as a compatibility alias for existing callers.
+export function selectionOutput(plan) {
+  return selectionOutputs(plan);
+}
+
 // ci-gate compares this record, made by the base copy of this file, with the
 // candidate plan. Keep this module self-contained (Node built-ins only) so the
 // base copy runs unchanged from a temporary path.
@@ -1112,6 +1117,19 @@ export function selectionRecord(event, base, cwd = process.cwd()) {
     devInstall: plan.devInstall ?? plan.full,
     integration: plan.integration ?? false,
     postgresScenarios: plan.postgresScenarios ?? [],
+    reason: plan.reason.replace(/[\r\n]/gu, " "),
+  };
+}
+
+export function selectionOutput(plan) {
+  return {
+    ...plan.lanes,
+    full: plan.full,
+    checks: plan.checks,
+    devInstall: plan.devInstall ?? plan.full,
+    "dev-install": plan.devInstall ?? plan.full,
+    integration: plan.integration ?? false,
+    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
     reason: plan.reason.replace(/[\r\n]/gu, " "),
   };
 }
