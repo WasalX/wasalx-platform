@@ -373,13 +373,18 @@ test("a failed membership transaction cannot trigger remote offboarding", async 
 test("offboarding worker retries remote failures", async () => {
   const database = {
     claimIdentityOffboarding: async () => [
-      { subject: "target-subject", user_id: "user", attempts: 1 },
+      {
+        subject: "target-subject",
+        user_id: "user",
+        attempts: 1,
+        claim_token: "claim-1",
+      },
     ],
     hasActiveMembership: async () => false,
     completeIdentityOffboarding: async () => {
       throw new Error("unexpected");
     },
-    failIdentityOffboarding: async (subject, code) => {
+    failIdentityOffboarding: async (subject, _claimToken, code) => {
       database.failure = { subject, code };
     },
   };
@@ -420,6 +425,7 @@ test("offboarding worker stops retrying after the terminal ceiling", async () =>
     user_id: "user",
     attempts: 0,
     max_attempts: 2,
+    claim_token: "claim-0",
   };
   let state = "PENDING",
     remoteCalls = 0,
@@ -430,13 +436,13 @@ test("offboarding worker stops retrying after the terminal ceiling", async () =>
         return [];
       job.attempts += 1;
       state = "PROCESSING";
-      return [{ ...job }];
+      return [{ ...job, claim_token: `claim-${job.attempts}` }];
     },
     hasActiveMembership: async () => false,
     completeIdentityOffboarding: async () => {
       state = "SUCCEEDED";
     },
-    failIdentityOffboarding: async (_subject, code) => {
+    failIdentityOffboarding: async (_subject, _claimToken, code) => {
       state =
         job.attempts >= job.max_attempts
           ? "FAILED_TERMINAL"
@@ -476,6 +482,7 @@ test("offboarding worker retries a transient failure and completes success", asy
     user_id: "user",
     attempts: 0,
     max_attempts: 3,
+    claim_token: "claim-0",
   };
   let state = "PENDING",
     remoteCalls = 0;
@@ -484,7 +491,7 @@ test("offboarding worker retries a transient failure and completes success", asy
       if (state === "SUCCEEDED" || state === "FAILED_TERMINAL") return [];
       job.attempts += 1;
       state = "PROCESSING";
-      return [{ ...job }];
+      return [{ ...job, claim_token: `claim-${job.attempts}` }];
     },
     hasActiveMembership: async () => false,
     completeIdentityOffboarding: async () => {
@@ -510,6 +517,112 @@ test("offboarding worker retries a transient failure and completes success", asy
   assert.equal(state, "SUCCEEDED");
 });
 
+test("a stale completion after lease expiry cannot finish a reclaimed job", async () => {
+  const completions = [];
+  let claimCount = 0;
+  const database = {
+    claimIdentityOffboarding: async () => {
+      claimCount += 1;
+      return claimCount === 1
+        ? [{ subject: "target-subject", claim_token: "stale-claim" }]
+        : [{ subject: "target-subject", claim_token: "current-claim" }];
+    },
+    hasActiveMembership: async () => false,
+    completeIdentityOffboarding: async (subject, claimToken) => {
+      completions.push({ subject, claimToken });
+      return claimToken === "current-claim";
+    },
+    failIdentityOffboarding: async () => {
+      throw new Error("unexpected");
+    },
+  };
+  const worker = new IdentityOffboardingService(database, {
+    enabled: true,
+    offboard: async () => {},
+  });
+  await worker.tick();
+  await worker.tick();
+  assert.deepEqual(completions, [
+    { subject: "target-subject", claimToken: "stale-claim" },
+    { subject: "target-subject", claimToken: "current-claim" },
+  ]);
+});
+
+test("a stale failure after lease expiry cannot schedule a reclaimed job", async () => {
+  const failures = [];
+  const database = {
+    claimIdentityOffboarding: async () => [
+      { subject: "target-subject", claim_token: "expired-claim" },
+    ],
+    hasActiveMembership: async () => false,
+    completeIdentityOffboarding: async () => {
+      throw new Error("unexpected");
+    },
+    failIdentityOffboarding: async (subject, claimToken, code) => {
+      failures.push({ subject, claimToken, code });
+      return null;
+    },
+  };
+  const worker = new IdentityOffboardingService(database, {
+    enabled: true,
+    offboard: async () => {
+      throw Object.assign(new Error("remote down"), { code: "REMOTE_DOWN" });
+    },
+  });
+  await worker.tick();
+  assert.deepEqual(failures, [
+    {
+      subject: "target-subject",
+      claimToken: "expired-claim",
+      code: "REMOTE_DOWN",
+    },
+  ]);
+});
+
+test("current claim token is required for success and failure transitions", async () => {
+  const calls = [];
+  const successDatabase = {
+    claimIdentityOffboarding: async () => [
+      { subject: "target-subject", claim_token: "success-claim" },
+    ],
+    hasActiveMembership: async () => false,
+    completeIdentityOffboarding: async (subject, claimToken) => {
+      calls.push(["complete", subject, claimToken]);
+      return true;
+    },
+    failIdentityOffboarding: async () => {
+      throw new Error("unexpected");
+    },
+  };
+  await new IdentityOffboardingService(successDatabase, {
+    enabled: true,
+    offboard: async () => {},
+  }).tick();
+  const failureDatabase = {
+    claimIdentityOffboarding: async () => [
+      { subject: "target-subject", claim_token: "failure-claim" },
+    ],
+    hasActiveMembership: async () => false,
+    completeIdentityOffboarding: async () => {
+      throw new Error("unexpected");
+    },
+    failIdentityOffboarding: async (subject, claimToken, code) => {
+      calls.push(["fail", subject, claimToken, code]);
+      return { state: "FAILED_TERMINAL", attempts: 8, max_attempts: 8 };
+    },
+  };
+  await new IdentityOffboardingService(failureDatabase, {
+    enabled: true,
+    offboard: async () => {
+      throw Object.assign(new Error("remote down"), { code: "REMOTE_DOWN" });
+    },
+  }).tick();
+  assert.deepEqual(calls, [
+    ["complete", "target-subject", "success-claim"],
+    ["fail", "target-subject", "failure-claim", "REMOTE_DOWN"],
+  ]);
+});
+
 test("identity offboarding claim excludes terminal and exhausted jobs", async () => {
   const source = await (
     await import("node:fs/promises")
@@ -520,6 +633,9 @@ test("identity offboarding claim excludes terminal and exhausted jobs", async ()
   assert.match(source, /state='FAILED_TERMINAL'/u);
   assert.match(source, /attempts<max_attempts/u);
   assert.match(source, /state IN \('PENDING','FAILED_RETRYABLE'\)/u);
+  assert.match(source, /claim_token=gen_random_uuid\(\)/u);
+  assert.match(source, /claim_token=\$2/u);
+  assert.match(source, /lease_until>now\(\)/u);
 });
 
 test("identity offboarding retry migration enforces a terminal state and attempt bound", async () => {
@@ -527,7 +643,7 @@ test("identity offboarding retry migration enforces a terminal state and attempt
     await import("node:fs/promises")
   ).readFile(
     new URL(
-      "../services/control-api/migrations/0299_identity_offboarding_retry_policy.sql",
+      "../services/control-api/migrations/0300_identity_offboarding_retry_policy.sql",
       import.meta.url,
     ),
     "utf8",
@@ -542,7 +658,7 @@ test("identity membership serialization is shared by invitation inserts and offb
     await import("node:fs/promises")
   ).readFile(
     new URL(
-      "../services/control-api/migrations/0297_identity_membership_serialization.sql",
+      "../services/control-api/migrations/0298_identity_membership_serialization.sql",
       import.meta.url,
     ),
     "utf8",

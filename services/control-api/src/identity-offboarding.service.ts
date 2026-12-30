@@ -56,17 +56,36 @@ export class IdentityOffboardingService
       // A new invitation can restore a membership before this worker runs.
       // Never disable an identity that is active again.
       if (await this.database.hasActiveMembership(job.subject)) {
-        await this.database.cancelIdentityOffboarding(job.subject);
+        await this.database.cancelIdentityOffboarding(
+          job.subject,
+          job.claim_token,
+        );
         continue;
       }
       try {
         await this.accounts.offboard(job.subject);
-        await this.database.completeIdentityOffboarding(job.subject);
+        const completed = await this.database.completeIdentityOffboarding(
+          job.subject,
+          job.claim_token,
+        );
+        if (!completed) {
+          recordStructuredLog("warn", "identity_offboarding.stale_result", {
+            reason: "CLAIM_LOST",
+          });
+        }
       } catch (error) {
         const failure = await this.database.failIdentityOffboarding(
           job.subject,
+          job.claim_token,
           safeErrorCode(error),
         );
+        if (!failure) {
+          recordStructuredLog("warn", "identity_offboarding.stale_result", {
+            error_code: safeErrorCode(error),
+            reason: "CLAIM_LOST",
+          });
+          continue;
+        }
         const terminal = failure?.state === "FAILED_TERMINAL";
         recordStructuredLog(
           "error",
