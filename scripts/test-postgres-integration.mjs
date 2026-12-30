@@ -764,8 +764,8 @@ try{
   'notice tenant changes require the acknowledgement tenant guard trigger');
   assert.equal((await admin.query(`SELECT 1 FROM pg_policies
     WHERE schemaname='public' AND tablename='platform_notice_acknowledgements'
-      AND policyname='platform_notice_ack_guard_visible'`)).rowCount,1,
-  'notice guard owner must see acknowledgements across tenants');
+      AND policyname='platform_notice_ack_guard_visible'`)).rowCount,0,
+  'notice guards must not add a role-targeted policy that breaks pg_restore');
   const validatedTenantForeignKeys=await admin.query(`SELECT conname,convalidated FROM pg_constraint WHERE conname=ANY($1::text[]) ORDER BY conname`,[tenantForeignKeys]);
   assert.equal(validatedTenantForeignKeys.rowCount,27);
   assert.ok(validatedTenantForeignKeys.rows.every(row=>row.convalidated));

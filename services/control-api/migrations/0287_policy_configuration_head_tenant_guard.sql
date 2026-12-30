@@ -5,7 +5,8 @@ CREATE OR REPLACE FUNCTION app.enforce_policy_configuration_head_version_tenant(
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, app, pg_temp
+SET search_path = pg_catalog, public, pg_temp
+SET row_security = on
 AS $$
 DECLARE version_tenant uuid;
 BEGIN
@@ -37,7 +38,8 @@ CREATE OR REPLACE FUNCTION app.enforce_platform_notice_acknowledgement_notice_te
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
+SET row_security = off
 AS $$
 DECLARE notice_tenant uuid;
 BEGIN
@@ -62,7 +64,8 @@ CREATE OR REPLACE FUNCTION app.enforce_platform_notice_tenant_update()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, public, pg_temp
+SET row_security = off
 AS $$
 BEGIN
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
@@ -79,16 +82,8 @@ BEGIN
 END;
 $$;
 
-ALTER FUNCTION app.enforce_platform_notice_acknowledgement_notice_tenant() OWNER TO wasalx_policy_writer;
-ALTER FUNCTION app.enforce_platform_notice_tenant_update() OWNER TO wasalx_policy_writer;
 REVOKE ALL ON FUNCTION app.enforce_platform_notice_acknowledgement_notice_tenant() FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.enforce_platform_notice_tenant_update() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.enforce_platform_notice_acknowledgement_notice_tenant() TO wasalx_policy_writer;
-GRANT EXECUTE ON FUNCTION app.enforce_platform_notice_tenant_update() TO wasalx_policy_writer;
-GRANT SELECT ON public.platform_notices,public.platform_notice_acknowledgements TO wasalx_policy_writer;
-CREATE POLICY platform_notice_ack_guard_visible ON public.platform_notice_acknowledgements
-  FOR SELECT TO wasalx_policy_writer USING (true);
-
 CREATE TRIGGER platform_notice_acknowledgement_notice_tenant_guard
   BEFORE INSERT OR UPDATE
   ON public.platform_notice_acknowledgements
