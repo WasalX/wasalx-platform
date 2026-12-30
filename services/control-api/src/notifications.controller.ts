@@ -18,7 +18,7 @@ import {
   type NotificationParams,
 } from "@wasalx/core/notifications";
 import { isUUID } from "class-validator";
-import { appendAudit } from "./audit.js";
+import { appendAudit, auditRequestMetadata } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
 import { defaultChannels } from "./notifications.js";
@@ -97,9 +97,10 @@ export class NotificationsController {
   @Post("read")
   @HttpCode(200)
   async read(
-    @Req() { principal }: AuthenticatedRequest,
+    @Req() request: AuthenticatedRequest,
     @Body() body: { ids?: unknown; throughId?: unknown },
   ) {
+    const { principal } = request;
     const { ids, throughId } = body ?? {};
     if (
       throughId !== undefined
@@ -107,15 +108,23 @@ export class NotificationsController {
         : !isIdList(ids)
     )
       throw new BadRequestException("Give either ids or throughId");
-    const updated = await this.database.rows(
+    const updated = await this.database.withTenant(
       principal.tenantId,
-      throughId === undefined
+      async client => {
+        const result = await client.query<{ id: string }>(throughId === undefined
         ? `UPDATE notifications SET read_at=now()
             WHERE tenant_id=$1 AND user_id=$2 AND read_at IS NULL AND id=ANY($3::uuid[]) RETURNING id`
         : `UPDATE notifications SET read_at=now()
             WHERE tenant_id=$1 AND user_id=$2 AND read_at IS NULL AND (raised_at,id)<=(
               SELECT raised_at,id FROM notifications WHERE tenant_id=$1 AND user_id=$2 AND id=$3::uuid) RETURNING id`,
-      [principal.tenantId, principal.userId, throughId ?? ids],
+        [principal.tenantId, principal.userId, throughId ?? ids]);
+        await appendAudit(client, principal, {
+          action: "notification.read", targetType: "notification", targetId: String(throughId ?? "batch"),
+          requestId: String(request.id), metadata: auditRequestMetadata(request, "notifications"),
+          previousValue: { readAt: null, selector: throughId ?? "ids" }, newValue: { readAt: "set", count: result.rowCount },
+        });
+        return result.rows;
+      },
     );
     return { updated: updated.length };
   }

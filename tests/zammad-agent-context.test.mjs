@@ -54,6 +54,14 @@ test("direct-ticket read queues only a request-bound native agent's matching ten
   const controller = new ZammadInternalController({
     rows: async (tenant, sql, parameters) => sql.includes("zammad_instances") ? [{id:parameters[1]}]
       : tenant === tenantA && parameters.slice(1).join() === [connectionId,"42","31"].join() ? [{id:"conversation"}] : [],
+    withTenant: async (tenant, operation) => {
+      assert.equal(tenant, tenantA);
+      return operation({ query: async (sql, parameters) => {
+        assert.match(sql, /INSERT INTO audit_events/u);
+        assert.equal(parameters[0], tenantA);
+        return { rows: [] };
+      } });
+    },
   }, serviceAuth(), {wakeDirectTicketRead:async (...args)=>queued.push(args)});
   await assert.rejects(controller.readSignal(await authorization({claims:bound}),"42",body,request),UnauthorizedException);
   await assert.rejects(controller.readSignal(await authorization({claims:{...bound,zammad_user_id:"17",zammad_group_ids:["8"]}}),"42",body,request),UnauthorizedException);
