@@ -30,7 +30,10 @@ Off until an operator connects it in the console: Billing, Billing settings, ZAT
 2. Get a one-time code from the [Fatoora portal](https://fatoora.zatca.gov.sa/), from its simulation part for the test service.
 3. Enter the code, the branch and the industry. For a VAT group, the branch is the member's 10-digit tax number. The platform makes a key, sends three samples and receives its certificate. The key and the certificate's password stay in the secret store.
 
-From then on (`zatca.service.ts`, migration `0251_billing_zatca.sql`):
+From then on (`zatca.service.ts`, migration `0251_billing_zatca.sql` and `0303_zatca_conformance_gate.sql`):
+
+- The three synthetic samples are checked locally by the provider-neutral Phase 2 suite (`zatca-conformance.ts`) for UBL structure, all eight QR TLVs, PIH/ICV ordering, and the XAdES signature. The immutable fixture version and checks are recorded in the platform audit database. Production activation fails closed until that evidence exists.
+- Certificate status is surfaced as valid, expiring, or expired. An expiring certificate raises one daily platform alert. Production submissions stop seven days before expiry, or immediately when the expiry is missing, so an operator must renew before live traffic resumes. Renewal itself remains available and starts a new chain after its conformance samples pass.
 
 - Every invoice and credit note issued after connecting is signed and sent for clearance within about a minute, in one chain. Several API processes share the chain through a lease. The signed file is stored before it is sent, so a crash never signs it twice.
 - With the real service, a document can't be downloaded until ZATCA clears it. The PDF then has ZATCA's QR code and is made as PDF/A-3 with the cleared file inside. The test service changes no download.

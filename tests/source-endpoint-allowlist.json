@@ -643,5 +643,35 @@
     "path": "packages/connectors/src/telegram/index.ts",
     "literal": "https://api.telegram.org",
     "reason": "Canonical Telegram Bot API default endpoint for the adapter."
+  },
+  {
+    "path": "services/control-api/src/zatca-xml.ts",
+    "literal": "http://www.w3.org/2006/12/xml-c14n11",
+    "reason": "XML signature namespace, algorithm, or XPath required by ZATCA's file format; never fetched."
+  },
+  {
+    "path": "services/control-api/src/zatca-xml.ts",
+    "literal": "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+    "reason": "XML signature namespace, algorithm, or XPath required by ZATCA's file format; never fetched."
+  },
+  {
+    "path": "services/control-api/src/zatca-xml.ts",
+    "literal": "http://www.w3.org/2000/09/xmldsig#SignatureProperties",
+    "reason": "XML signature namespace, algorithm, or XPath required by ZATCA's file format; never fetched."
+  },
+  {
+    "path": "services/control-api/src/zatca-xml.ts",
+    "literal": "http://www.w3.org/TR/1999/REC-xpath-19991116",
+    "reason": "XML signature namespace, algorithm, or XPath required by ZATCA's file format; never fetched."
+  },
+  {
+    "path": "services/control-api/src/zatca-xml.ts",
+    "literal": "//ancestor-or-self:",
+    "reason": "XML signature namespace, algorithm, or XPath required by ZATCA's file format; never fetched."
+  },
+  {
+    "path": "services/control-api/src/zatca-xml.ts",
+    "literal": "http://www.w3.org/2001/04/xmlenc#sha256",
+    "reason": "XML signature namespace, algorithm, or XPath required by ZATCA's file format; never fetched."
   }
 ]
