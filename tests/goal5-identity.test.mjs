@@ -527,7 +527,7 @@ test("identity offboarding retry migration enforces a terminal state and attempt
     await import("node:fs/promises")
   ).readFile(
     new URL(
-      "../services/control-api/migrations/0298_identity_offboarding_retry_policy.sql",
+      "../services/control-api/migrations/0299_identity_offboarding_retry_policy.sql",
       import.meta.url,
     ),
     "utf8",
@@ -542,7 +542,7 @@ test("identity membership serialization is shared by invitation inserts and offb
     await import("node:fs/promises")
   ).readFile(
     new URL(
-      "../services/control-api/migrations/0296_identity_membership_serialization.sql",
+      "../services/control-api/migrations/0297_identity_membership_serialization.sql",
       import.meta.url,
     ),
     "utf8",
