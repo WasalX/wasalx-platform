@@ -23,6 +23,10 @@ const hardeningMigration = await readFile(
   new URL("../services/control-api/migrations/0129_authorization_privacy_boundaries.sql", import.meta.url),
   "utf8",
 );
+const platformOperationsController = await readFile(
+  new URL("../services/control-api/src/platform-operations.controller.ts", import.meta.url),
+  "utf8",
+);
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const supportId = "20000000-0000-4000-8000-000000000002";
 const userId = "30000000-0000-4000-8000-000000000003";
@@ -291,4 +295,11 @@ test("platform health and global support oversight are additive and owner-scoped
     assert.match(sql, /operator_list_support_access_global/);
     assert.match(sql, /assigned_operator_subject/);
   });
+});
+
+test("platform health requires support-management permission", () => {
+  assert.match(
+    platformOperationsController,
+    /@Get\("health"\)\s*@RequiresPlatform\("support:manage"\)\s*health\(/u,
+  );
 });

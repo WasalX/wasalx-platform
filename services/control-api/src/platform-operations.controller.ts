@@ -154,6 +154,7 @@ export class PlatformOperationsController {
   }
 
   @Get("health")
+  @RequiresPlatform("support:manage")
   health(@Req() request: PlatformOperatorRequest) {
     return this.operations.health(request.platformOperator, String(request.id));
   }
