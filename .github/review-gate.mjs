@@ -5,7 +5,8 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const VERDICT_PATTERN = /\bVERDICT:\s*GO\s*\(([0-9a-f]{7,40})\)/giu;
+const VERDICT_PATTERN =
+  /\bVERDICT:\s*GO\s*\(([0-9a-f]{7}|[0-9a-f]{8}|[0-9a-f]{40})\)/giu;
 const BOT_PATTERN = /\[bot\]$/u;
 const TRUSTED_AUTHOR_ASSOCIATIONS = new Set([
   "OWNER",
@@ -64,27 +65,46 @@ export function criticalPaths(paths) {
 export function hasMatchingVerdict(entries, headSha) {
   if (!Array.isArray(entries) || !/^[0-9a-f]{40}$/iu.test(headSha ?? ""))
     return false;
-  const accepted = new Set([
+  const accepted = acceptedVerdictShas(headSha);
+  return entries.some((entry) => {
+    if (!isActiveVerdictEntry(entry) || !isTrustedAuthor(entry)) return false;
+    return hasVerdictForSha(entry.body, accepted);
+  });
+}
+
+function acceptedVerdictShas(headSha) {
+  return new Set([
     headSha.slice(0, 7).toLowerCase(),
     headSha.slice(0, 8).toLowerCase(),
     headSha.toLowerCase(),
   ]);
-  return entries.some((entry) => {
-    if (
-      !entry ||
-      typeof entry !== "object" ||
-      !TRUSTED_AUTHOR_ASSOCIATIONS.has(entry.author_association)
-    )
-      return false;
-    if (entry.state === "DISMISSED" || entry.state === "PENDING") return false;
-    const body = entry.body;
-    if (typeof body !== "string") return false;
-    VERDICT_PATTERN.lastIndex = 0;
-    for (const match of body.matchAll(VERDICT_PATTERN)) {
-      if (accepted.has(match[1].toLowerCase())) return true;
-    }
-    return false;
-  });
+}
+
+function isTrustedAuthor(entry) {
+  return TRUSTED_AUTHOR_ASSOCIATIONS.has(
+    typeof entry?.author_association === "string"
+      ? entry.author_association.toUpperCase()
+      : "",
+  );
+}
+
+function isActiveVerdictEntry(entry) {
+  return (
+    entry &&
+    typeof entry === "object" &&
+    entry.state !== "DISMISSED" &&
+    entry.state !== "PENDING" &&
+    typeof entry.body === "string"
+  );
+}
+
+function hasVerdictForSha(body, accepted) {
+  if (typeof body !== "string") return false;
+  VERDICT_PATTERN.lastIndex = 0;
+  for (const match of body.matchAll(VERDICT_PATTERN)) {
+    if (accepted.has(match[1].toLowerCase())) return true;
+  }
+  return false;
 }
 
 export function githubApiUrl(path) {
@@ -138,17 +158,106 @@ async function githubJson(url, token) {
 
 async function githubPages(url, token) {
   const entries = [];
-  for (let page = 1; page <= 10; page += 1) {
-    const rows = await githubJson(
-      `${url}${url.includes("?") ? "&" : "?"}per_page=100&page=${page}`,
-      token,
-    );
+  let page = 1;
+  let nextUrl = new URL(url);
+  nextUrl.searchParams.set("per_page", "100");
+  nextUrl.searchParams.set("page", String(page));
+  while (nextUrl) {
+    const response = await fetch(nextUrl, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+    if (!response.ok)
+      throw new Error(`GitHub API ${response.status} for ${nextUrl}`);
+    const rows = await response.json();
     if (!Array.isArray(rows))
       throw new Error("GitHub API returned a non-list review response.");
     entries.push(...rows);
+    const link = response.headers?.get?.("link") ?? "";
+    const nextLink = link
+      .split(",")
+      .map((part) => part.trim())
+      .find((part) => /;\s*rel="next"/iu.test(part));
+    const nextMatch = nextLink?.match(/^<([^>]+)>/u);
+    if (nextMatch) {
+      nextUrl = new URL(nextMatch[1]);
+      continue;
+    }
     if (rows.length < 100) break;
+    page += 1;
+    nextUrl = new URL(url);
+    nextUrl.searchParams.set("per_page", "100");
+    nextUrl.searchParams.set("page", String(page));
   }
   return entries;
+}
+
+function entryLogin(entry) {
+  return entry?.user?.login ?? entry?.author?.login;
+}
+
+async function acceptedVerdict({ entries, headSha, permissionLookup }) {
+  const accepted = acceptedVerdictShas(headSha);
+  const reasons = [];
+  let matchingVerdictFound = false;
+  for (const entry of entries) {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !hasVerdictForSha(entry.body, accepted)
+    )
+      continue;
+    matchingVerdictFound = true;
+    if (!isActiveVerdictEntry(entry)) {
+      reasons.push("matching verdict was dismissed or pending");
+      continue;
+    }
+    if (isTrustedAuthor(entry)) return { accepted: true };
+    const login = entryLogin(entry);
+    if (!login || !permissionLookup) {
+      reasons.push("matching verdict author permission could not be verified");
+      continue;
+    }
+    let permission;
+    try {
+      permission = await permissionLookup(login);
+    } catch {
+      permission = null;
+    }
+    if (["admin", "maintain", "write"].includes(permission))
+      return { accepted: true };
+    reasons.push("matching verdict author lacks maintainer permission");
+  }
+  return { accepted: false, matchingVerdictFound, reasons };
+}
+
+function collaboratorPermissionLookup({ repo, token }) {
+  const cache = new Map();
+  return async (login) => {
+    if (cache.has(login)) return cache.get(login);
+    let permission = null;
+    try {
+      const result = await githubJson(
+        githubApiUrl(
+          `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`,
+        ),
+        token,
+      );
+      if (
+        ["admin", "maintain", "write", "read", "none"].includes(
+          result?.permission,
+        )
+      )
+        permission = result.permission;
+    } catch {
+      permission = null;
+    }
+    cache.set(login, permission);
+    return permission;
+  };
 }
 
 async function eventContext() {
@@ -161,6 +270,7 @@ export async function evaluateReviewGate({
   event,
   changedFiles,
   reviewEntries = [],
+  permissionLookup,
 } = {}) {
   if (
     event?.action &&
@@ -187,12 +297,18 @@ export async function evaluateReviewGate({
   if (bot || critical.length === 0) return { ok: true, critical, bot };
   const headSha = pullRequest.head?.sha ?? "";
   if (reviewEntries == null) return { ok: true, critical, pendingReview: true };
-  if (!hasMatchingVerdict(reviewEntries, headSha)) {
+  const verdict = await acceptedVerdict({
+    entries: reviewEntries,
+    headSha,
+    permissionLookup,
+  });
+  if (!verdict.accepted) {
     return {
       ok: false,
       errors: [
         `Critical PR requires VERDICT: GO (${headSha.slice(0, 7)}) for the current HEAD SHA.`,
       ],
+      diagnostics: verdict.matchingVerdictFound ? verdict.reasons : [],
       critical,
     };
   }
@@ -200,17 +316,25 @@ export async function evaluateReviewGate({
 }
 
 async function main() {
-  const event = await eventContext();
+  let event = await eventContext();
   if (event.pull_request == null)
     throw new Error("review-gate only runs for pull_request events.");
+  const repo = process.env.GITHUB_REPOSITORY;
+  const number = event.pull_request.number;
+  const token = process.env.GITHUB_TOKEN;
+  if (repo && number && token && process.env.GITHUB_API_URL) {
+    const freshPullRequest = await githubJson(
+      githubApiUrl(`repos/${repo}/pulls/${number}`),
+      token,
+    );
+    event = { ...event, pull_request: freshPullRequest };
+  }
   const base = event.pull_request.base?.sha;
   const head = event.pull_request.head?.sha;
   let changedFiles;
   try {
     changedFiles = await gitChangedFiles(base, head);
   } catch (error) {
-    const repo = process.env.GITHUB_REPOSITORY;
-    const number = event.pull_request.number;
     if (!repo || !number) throw error;
     const files = await githubPages(
       githubApiUrl(`repos/${repo}/pulls/${number}/files`),
@@ -235,9 +359,6 @@ async function main() {
     return;
   }
   if (result.critical?.length) {
-    const repo = process.env.GITHUB_REPOSITORY;
-    const number = event.pull_request.number;
-    const token = process.env.GITHUB_TOKEN;
     const [comments, reviews] = await Promise.all([
       githubPages(
         githubApiUrl(`repos/${repo}/issues/${number}/comments`),
@@ -249,9 +370,12 @@ async function main() {
       event,
       changedFiles,
       reviewEntries: [...comments, ...reviews],
+      permissionLookup: collaboratorPermissionLookup({ repo, token }),
     });
     if (!verdict.ok) {
       for (const error of verdict.errors) console.error(`::error::${error}`);
+      for (const diagnostic of verdict.diagnostics ?? [])
+        console.error(`::warning::${diagnostic}.`);
       console.error(
         "A reviewer must post the matching verdict after ci-gate is green.",
       );
@@ -266,7 +390,7 @@ async function main() {
   );
 }
 
-export { main };
+export { collaboratorPermissionLookup, githubPages, main };
 
 if (
   process.argv[1] &&

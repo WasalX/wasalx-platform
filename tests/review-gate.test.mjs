@@ -6,7 +6,9 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   criticalPaths,
+  collaboratorPermissionLookup,
   evaluateReviewGate,
+  githubPages,
   githubApiUrl,
   hasMatchingVerdict,
   isBotLogin,
@@ -228,6 +230,117 @@ test("non-critical PRs pass without a verdict and critical PRs require one", asy
     ).ok,
     true,
   );
+});
+
+test("private organization members are accepted through repository permission lookup", async () => {
+  for (const permission of ["admin", "maintain", "write"]) {
+    const result = await evaluateReviewGate({
+      event: event(),
+      changedFiles: [".github/workflows/ci.yml"],
+      reviewEntries: [
+        {
+          author_association: "NONE",
+          user: { login: "maintainer" },
+          body: `VERDICT: GO (${head.slice(0, 7)})`,
+        },
+      ],
+      permissionLookup: async () => permission,
+    });
+    assert.equal(result.ok, true, permission);
+  }
+});
+
+test("external verdict authors fail closed when permission is insufficient or unavailable", async () => {
+  for (const permission of ["read", "none", null]) {
+    const result = await evaluateReviewGate({
+      event: event(),
+      changedFiles: [".github/workflows/ci.yml"],
+      reviewEntries: [
+        {
+          author_association: "CONTRIBUTOR",
+          user: { login: "external" },
+          body: `VERDICT: GO (${head})`,
+        },
+      ],
+      permissionLookup: async () => permission,
+    });
+    assert.equal(result.ok, false, permission);
+    assert.match(result.diagnostics[0], /permission/u);
+  }
+});
+
+test("dismissed and pending reviews are rejected even from administrators", async () => {
+  for (const state of ["DISMISSED", "PENDING"]) {
+    const result = await evaluateReviewGate({
+      event: event(),
+      changedFiles: [".github/workflows/ci.yml"],
+      reviewEntries: [
+        {
+          author_association: "OWNER",
+          user: { login: "owner" },
+          state,
+          body: `VERDICT: GO (${head})`,
+        },
+      ],
+    });
+    assert.equal(result.ok, false, state);
+    assert.match(result.diagnostics[0], /dismissed or pending/u);
+  }
+});
+
+test("pagination follows GitHub Link headers for files, comments, and reviews", async () => {
+  const previousFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const page = new URL(url).searchParams.get("page");
+      const body = page === "1" ? [{ id: 1 }] : [{ id: 2 }];
+      const headers = new Headers(
+        page === "1"
+          ? {
+              link: '<https://api.example.test/items?per_page=100&page=2>; rel="next"',
+            }
+          : {},
+      );
+      return new Response(JSON.stringify(body), { status: 200, headers });
+    };
+    for (const endpoint of ["files", "comments", "reviews"])
+      assert.deepEqual(
+        await githubPages(`https://api.example.test/${endpoint}`, "token"),
+        [{ id: 1 }, { id: 2 }],
+      );
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("collaborator permission lookup caches each login and fails closed on API errors", async () => {
+  const previousFetch = globalThis.fetch;
+  const requested = [];
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async (url) => {
+      requested.push(String(url));
+      if (String(url).endsWith("/trusted/permission"))
+        return new Response(JSON.stringify({ permission: "write" }), {
+          status: 200,
+        });
+      return new Response("", { status: 403 });
+    };
+    const lookup = collaboratorPermissionLookup({
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+    });
+    assert.equal(await lookup("trusted"), "write");
+    assert.equal(await lookup("trusted"), "write");
+    assert.equal(await lookup("external"), null);
+    assert.equal(await lookup("external"), null);
+    assert.equal(requested.length, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
 });
 
 test("the CLI entrypoint awaits evaluation before handling failures", () => {
