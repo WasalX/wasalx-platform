@@ -190,6 +190,11 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   async releases(cursor: string | null, limit: number) {
     return this.jsonFunction("SELECT app.operator_list_releases($1,$2) AS result", [cursor, limit]);
   }
+  saveStatusRecord(kind: string, id: string, expectedVersion: number | null, payload: unknown, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_save_status_record($1,$2,$3,$4::jsonb,$5,$6) AS result", [kind, id, expectedVersion, JSON.stringify(payload), operator.subject, requestId]);
+  }
+  statusSnapshot() { return this.jsonFunction("SELECT app.operator_status_snapshot() AS result", []); }
+
   async workspaceVersions(cursor: string | null, limit: number) {
     return this.jsonFunction("SELECT app.operator_list_workspace_versions($1,$2) AS result", [cursor, limit]);
   }
