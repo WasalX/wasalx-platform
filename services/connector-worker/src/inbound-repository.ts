@@ -527,7 +527,7 @@ export class InboundRepository{
          AND COALESCE(session.provider_state_data->'metaAccountProof','null'::jsonb)=$7::jsonb
          AND EXISTS (SELECT 1 FROM app.meta_lifecycle_guard(connection.id,session.id,session.opaque_session_id,session.provider_state_data->>'wabaId',$8::text,$9::bigint) guard
                        WHERE guard.revision_matches AND NOT guard.blocked AND NOT guard.unresolved_hold)`,
-      [event.tenantId,event.connectionId,secretReference,expected.providerSessionId,expected.phoneNumberId,expected.wabaId,JSON.stringify(expected.proof??null),expected.appId,lifecycle?.revision??0])).rows[0];
+      [event.tenantId,event.connectionId,secretReference,expected.providerSessionId,expected.phoneNumberId,expected.wabaId,JSON.stringify(expected.proof??null),expected.appId??"",lifecycle?.revision??0])).rows[0];
     if(!row)throw new Error("Meta credential context changed before media retrieval");
     return row.meta_account_proof;
   })}

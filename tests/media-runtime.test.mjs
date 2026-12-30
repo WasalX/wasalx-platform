@@ -704,7 +704,7 @@ for(const support of [false,true])test(`Meta group media keeps exact session pro
   },release(){}};
   const repository=new InboundRepository({connect:async()=>client});
   const event={id:"event-1",tenantId:"tenant-a",connectionId:"20000000-0000-4000-8000-000000000002",provider:"meta"};
-  const expected={providerSessionId:identity.provider_session_id,phoneNumberId:identity.opaque_session_id,wabaId:identity.meta_waba_id,proof,lifecycle};
+  const expected={providerSessionId:identity.provider_session_id,phoneNumberId:identity.opaque_session_id,wabaId:identity.meta_waba_id,appId:"123456789",proof,lifecycle};
   const context=await repository.context(event,"group-1");
   assert.equal(context?.zammadGroup,support?"9":"2");
   assert.equal(context?.fixedOwnerId,support?"42":null);

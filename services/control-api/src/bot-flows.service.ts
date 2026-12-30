@@ -1267,16 +1267,25 @@ export class BotFlowsService {
     const [requestSha256] = uuidReplayDigests(
       (connectionId, familyId) => hash({action:"ASSIGN",attributionPolicy:"PRESERVE_OMITTED",input:{...input,connectionId,familyId}}), ...ids,
     );
-    // Older receipts expanded omitted attribution defaults.
-    const legacyInput={connectionId:input.connectionId,familyId:input.familyId,zammadGroupId:input.zammadGroupId,
-      agentPrefix:input.agentPrefix??"Agent:",agentIdentityPlacement:input.agentIdentityPlacement??"HEADER"};
-    const legacyRequestSha256=uuidReplayDigests(
-      (connectionId, familyId) => hash({action:"ASSIGN",input:{...legacyInput,connectionId,familyId}}), ...ids,
-    );
+    // Older receipts may omit the attribution policy and either or both
+    // attribution defaults. Keep every pre-expansion receipt replayable.
+    const oldInput=(connectionId:string,familyId:string)=>({connectionId,familyId,zammadGroupId:input.zammadGroupId});
+    const legacyInput=(connectionId:string,familyId:string)=>({
+      ...oldInput(connectionId,familyId),
+      agentPrefix:input.agentPrefix??"Agent:",
+      agentIdentityPlacement:input.agentIdentityPlacement??"HEADER",
+    });
+    const replayDigests=[
+      requestSha256,
+      ...uuidReplayDigests((connectionId,familyId)=>hash({action:"ASSIGN",input:oldInput(connectionId,familyId)}),...ids),
+      ...uuidReplayDigests((connectionId,familyId)=>hash({action:"ASSIGN",input:legacyInput(connectionId,familyId)}),...ids),
+      ...uuidReplayDigests((connectionId,familyId)=>hash({action:"ASSIGN",attributionPolicy:"PRESERVE_OMITTED",input:oldInput(connectionId,familyId)}),...ids),
+      ...uuidReplayDigests((connectionId,familyId)=>hash({action:"ASSIGN",attributionPolicy:"PRESERVE_OMITTED",input:legacyInput(connectionId,familyId)}),...ids),
+    ];
     input.connectionId = input.connectionId.toLowerCase();
     input.familyId = input.familyId.toLowerCase();
     return(async()=>{
-    const replay=await this.operationReplay(principal,"ASSIGN",idempotencyKey,requestSha256,legacyRequestSha256);if(replay)return replay;
+    const replay=await this.operationReplay(principal,"ASSIGN",idempotencyKey,requestSha256,replayDigests);if(replay)return replay;
     const current=(await this.database.withTenant(principal.tenantId,async client=>(await client.query<{id:string}>("SELECT id FROM bot_flow_versions WHERE tenant_id=$1 AND family_id=$2 AND state='ACTIVE'",[principal.tenantId,input.familyId])).rows[0]));
     if(!current)throw new NotFoundException("The active bot flow was not found");
     const prepared=await this.prepareFixedHandoffOwners(principal.tenantId,current.id);
@@ -1326,7 +1335,7 @@ export class BotFlowsService {
           afterHoursReplyPeriodMinutes:Number(attribution.after_hours_reply_period_minutes??input.afterHoursReplyPeriodMinutes),revision: Number(row.revision) };
         await appendAudit(client, principal, { action: "bot_flow.assigned", targetType: "bot_assignment", targetId: row.assignment_id, requestId, newValue: result });
         return result;
-      },legacyRequestSha256,
+      },replayDigests,
     ));
     })();
   }
