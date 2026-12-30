@@ -400,7 +400,7 @@ test("identity membership serialization is shared by invitation inserts and offb
     await import("node:fs/promises")
   ).readFile(
     new URL(
-      "../services/control-api/migrations/0293_identity_membership_serialization.sql",
+      "../services/control-api/migrations/0295_identity_membership_serialization.sql",
       import.meta.url,
     ),
     "utf8",
