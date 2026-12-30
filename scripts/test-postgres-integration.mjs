@@ -921,6 +921,11 @@ try{
   assert.deepEqual(appIdentity.rows,[{
     current_user:"wasalx_runtime",is_superuser:false,bypasses_rls:false,app_member:true,
   }]);
+  assert.equal(
+    (await app.query("SELECT has_table_privilege('wasalx_app','public.platform_notice_acknowledgements','UPDATE') AS allowed")).rows[0].allowed,
+    false,
+    "wasalx_app cannot update notice acknowledgements directly",
+  );
   const tenantNoticeId="18000000-0000-4000-8000-000000000001";
   const otherTenantNoticeId="18000000-0000-4000-8000-000000000002";
   const globalNoticeId="18000000-0000-4000-8000-000000000003";
@@ -1402,6 +1407,10 @@ try{
   )
   SELECT actor.table_name,actor.column_name FROM actor_columns actor
   WHERE NOT (actor.table_name='tenant_memberships' AND actor.column_name='user_id')
+    -- An acknowledgement names the member who acknowledged a notice. It is a
+    -- subject reference, while the table ACL intentionally prevents app-role
+    -- updates, so it is not an acting-user attribution.
+    AND NOT (actor.table_name='platform_notice_acknowledgements' AND actor.column_name='user_id')
     -- A retained lifecycle subject is not an acting-user attribution. Its
     -- dedicated writer and immutable binding must remain enforced effectively,
     -- including inherited/PUBLIC grants, before this narrow exception applies.
