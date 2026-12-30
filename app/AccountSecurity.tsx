@@ -16,6 +16,23 @@ import { useI18n } from "./I18nProvider";
 import { apiError, privilegedStepUpHref, RelativeTime } from "./tenant-ui";
 
 const RETURN_TO = "/app?account=1";
+// Supported server actions map to these translation keys: "account.history.password_changed", "account.history.authenticator_added", "account.history.authenticator_removed", "account.history.name_changed", "account.history.sessions_ended", and "account.history.offboarded".
+const HISTORY_MESSAGE_KEYS = (
+  [
+    "password_changed",
+    "authenticator_added",
+    "authenticator_removed",
+    "name_changed",
+    "sessions_ended",
+    "offboarded",
+  ] as const
+).map((action) => `account.history.${action}` as MessageKey);
+function historyMessageKey(action: string): MessageKey {
+  const key = `account.history.${action.replace("account.", "")}` as MessageKey;
+  return HISTORY_MESSAGE_KEYS.includes(key)
+    ? key
+    : "account.history.name_changed";
+}
 const PROBLEMS: Readonly<Record<string, MessageKey>> = {
   NAME_INVALID: "account.nameInvalid",
   LAST_AUTHENTICATOR: "account.lastAuthenticator",
@@ -432,9 +449,7 @@ export function AccountSecurity({
                   {(history?.events ?? []).map((entry) => (
                     <li key={entry.id}>
                       <Row
-                        title={t(
-                          `account.history.${entry.action.replace("account.", "")}` as MessageKey,
-                        )}
+                        title={t(historyMessageKey(entry.action))}
                         detail={
                           <RelativeTime pastOnly value={entry.created_at} />
                         }

@@ -666,7 +666,8 @@ export class TenantAdministrationController {
       });
       this.nativeMembership?.wake(request.principal.tenantId);
       if (state === "SUSPENDED" && result.oidc_subject) await this.offboardIfFinalMembership(request, result.oidc_subject, result.user_id);
-      const { oidc_subject: _subject, ...publicResult } = result;
+      const { oidc_subject, ...publicResult } = result;
+      void oidc_subject;
       return publicResult;
     } catch (error) {
       if (lastOwnerError(error)) throw new ConflictException("Every workspace must retain at least one active owner");

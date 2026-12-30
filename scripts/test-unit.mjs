@@ -50,10 +50,7 @@ export function unitConcurrency(env = process.env) {
   return Math.min(4, workers);
 }
 
-
-
 export const unitFiles = discoverUnitTests();
-
 export const { unitAllowlist } = JSON.parse(
   readFileSync(new URL("./hosted-ci-config.json", import.meta.url)),
 );
