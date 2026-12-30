@@ -33,7 +33,7 @@ const migrationUrl = new URL(
   import.meta.url,
 );
 const lifecycleMigrationUrl = new URL(
-  "../services/control-api/migrations/0303_privacy_request_lifecycle.sql",
+  "../services/control-api/migrations/0305_privacy_request_lifecycle.sql",
   import.meta.url,
 );
 const directBotPrivacyUrl = new URL(
