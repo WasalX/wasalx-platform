@@ -275,7 +275,7 @@ if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && n
 strategy:
   matrix:
     include:
-      - {reads: yes, node: &node '24.13.1'}
+      - {reads: yes, node: &node '24.22.3'}
       - {reads: no, node: '24.22.3'}
       - {reads: yes, node: *node}
 steps:
@@ -291,14 +291,14 @@ steps:
 `);
   const contexts = ["schedule", "pull_request"].map(eventContext);
   const pins = () => serviceBuildPins(job, contexts, actions, "fixture");
-  assert.deepEqual(pins(), ["24.13.1"]);
+  assert.deepEqual(pins(), ["24.22.3"]);
   const direct = structuredClone(job);
   for (const row of direct.strategy.matrix.include)
     row.forced = String(row.reads === "no");
   direct.steps.at(-1).with["force-build"] = "${{ matrix.forced }}";
   assert.deepEqual(
     serviceBuildPins(direct, contexts, actions, "direct matrix input"),
-    ["24.13.1"],
+    ["24.22.3"],
   );
   const [setup, install, build] = job.steps;
   job.if = "github.event_name == 'schedule'";
@@ -376,13 +376,17 @@ test("browser jobs share the pinned Chromium archive installer and only main see
     const job = jobs[id];
     const install = job.steps.find((step) => step.uses === action);
     assert.equal(install.if, undefined, id);
-    assert.deepEqual(install.with, { "browsers-path": path }, id);
+    assert.deepEqual(
+      install.with,
+      { variant: "browser", "browsers-path": path },
+      id,
+    );
     assert.equal(job.env.PLAYWRIGHT_BROWSERS_PATH, path, id);
   }
   const seeds = parse(await read(".github/workflows/scheduled.yml")).jobs;
   assert.deepEqual(
     seeds["seed-caches"].steps.find((step) => step.uses === action).with,
-    { seed: "true" },
+    { variant: "browser", seed: "true" },
   );
 
   assert(

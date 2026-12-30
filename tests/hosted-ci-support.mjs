@@ -1254,7 +1254,8 @@ function serviceDependencies(leg, producer, verifiedProducers) {
 function verifyServiceFallback(producer, [initial, changed]) {
   const directory = mkdtempSync(join(tmpdir(), "service-cache-keys-"));
   try {
-    const file = "fixture.ts";
+    const file = "services/fixture.ts";
+    mkdirSync(join(directory, "services"));
     const output = join(directory, "outputs");
     const git = (args) =>
       execFileSync("git", args, { cwd: directory, windowsHide: true });
@@ -1268,6 +1269,7 @@ function verifyServiceFallback(producer, [initial, changed]) {
         event = "pull_request",
       } = {},
     ) => {
+      name = name.includes("/") ? name : `services/${name}`;
       writeFileSync(join(directory, name), source);
       git(["add", "--", name]);
       writeFileSync(output, "");

@@ -2052,13 +2052,13 @@ test("source hook environments use the same runtime-specific key and save only o
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, "output").replaceAll("\\", "/");
   const mocks =
-    "node() { echo v24.13.1; }\npython3() { echo 3.12.3; }\nruby() { echo 3.2.3; }\n";
+    "node() { echo v24.22.3; }\npython3() { echo 3.12.3; }\nruby() { echo 3.2.3; }\n";
   const result = runWorkflowScript(mocks + lintRuntime.step.run, {
     GITHUB_OUTPUT: output,
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     (await readFile(output, "utf8")).trim(),
-    "versions=node-v24.13.1-python-3.12.3-ruby-3.2.3",
+    "versions=node-v24.22.3-python-3.12.3-ruby-3.2.3",
   );
 });
