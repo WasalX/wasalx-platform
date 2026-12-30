@@ -852,7 +852,7 @@ jobs:
         env:
           DATABASE_ADMIN_URL: postgresql://postgres:wasalx-ci-admin@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/wasalx_ci
           DATABASE_APP_URL: postgresql://wasalx_runtime:wasalx-test-app@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/wasalx_ci
-          POSTGRES_SCENARIOS: ${{ needs.changes.outputs.postgres-scenarios }}
+          POSTGRES_SCENARIOS: ${{ needs.changes.outputs['postgres-scenarios'] }}
         run: node scripts/test-postgres-integration.mjs --scenarios "$POSTGRES_SCENARIOS"
 
   portal-http:
