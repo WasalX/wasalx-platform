@@ -328,6 +328,7 @@ jobs:
         name: Install Playwright Chromium
         uses: ./.github/actions/ci-chromium
         with:
+          variant: browser
           browsers-path: *ci-chromium-path
       - name: Audit stories and compare design system screenshots
         env:

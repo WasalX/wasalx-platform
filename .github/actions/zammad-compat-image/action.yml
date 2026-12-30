@@ -49,7 +49,7 @@ runs:
         const registryCache = 'type=registry,ref=ghcr.io/wasalx/buildcache:zammad-compat';
         const output = ['--cache-from', registryCache];
         if (seed) {
-          output.push('--cache-to', registryCache + ',mode=max,compression=zstd', '--output', 'type=cacheonly');
+          output.push('--cache-to', registryCache + ',mode=max,compression=zstd,ignore-error=true', '--output', 'type=cacheonly');
         } else {
           output.push('--load');
         }

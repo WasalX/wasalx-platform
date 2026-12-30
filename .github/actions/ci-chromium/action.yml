@@ -3,7 +3,7 @@ description: Verify and extract the Playwright Chromium archives used by Linux C
 inputs:
   variant:
     description: Full Chromium or the Chromium headless shell.
-    default: shell
+    default: browser
   browsers-path:
     description: Destination for the Playwright browser installation.
     default: ""

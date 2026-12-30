@@ -2732,6 +2732,8 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
     ]),
   );
   const imageSeed = scheduledJobs["seed-zammad-cache"];
+  assert.equal(scheduledJobs["seed-caches"].concurrency.group, "seed-caches");
+  assert.equal(imageSeed.concurrency.group, "seed-zammad-cache");
   assert.equal(
     imageSeed.if,
     "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.seed-selection.outputs.seed-zammad-cache == 'true'",
@@ -2782,6 +2784,7 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
   );
   assert.match(build.run, /type=registry,ref=ghcr\.io\/wasalx\/buildcache:zammad-compat/u);
   assert.match(build.run, /compression=zstd/u);
+  assert.match(build.run, /ignore-error=true/u);
   assert.match(build.run, /COMMIT_SHA: commit, WASALX_CANDIDATE_TREE: tree/u);
   const pnpmActions = seed.steps.filter(
     (step) => step.uses === "./.github/actions/ci-pnpm",

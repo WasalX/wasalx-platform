@@ -376,13 +376,17 @@ test("browser jobs share the pinned Chromium archive installer and only main see
     const job = jobs[id];
     const install = job.steps.find((step) => step.uses === action);
     assert.equal(install.if, undefined, id);
-    assert.deepEqual(install.with, { "browsers-path": path }, id);
+    assert.deepEqual(
+      install.with,
+      { variant: "browser", "browsers-path": path },
+      id,
+    );
     assert.equal(job.env.PLAYWRIGHT_BROWSERS_PATH, path, id);
   }
   const seeds = parse(await read(".github/workflows/scheduled.yml")).jobs;
   assert.deepEqual(
     seeds["seed-caches"].steps.find((step) => step.uses === action).with,
-    { seed: "true" },
+    { variant: "browser", seed: "true" },
   );
 
   assert(
@@ -401,7 +405,7 @@ test("browser jobs share the pinned Chromium archive installer and only main see
       steps: [pin, restore, install, save],
     },
   } = parse(await read(action + "/action.yml"));
-  assert.equal(inputs.variant.default, "shell");
+  assert.equal(inputs.variant.default, "browser");
   assert.equal(inputs.seed.default, "false");
   assert.equal(
     pin.env.PLAYWRIGHT_VERSION,

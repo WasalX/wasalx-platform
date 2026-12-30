@@ -466,7 +466,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     concurrency:
-      group: wasalx-cache-seed
+      group: seed-caches
       cancel-in-progress: false
     env:
       ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
@@ -581,6 +581,7 @@ jobs:
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - uses: ./.github/actions/ci-chromium
         with:
+          variant: browser
           seed: "true"
 
   seed-zammad-cache:
@@ -592,7 +593,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
-      group: wasalx-cache-seed
+      group: seed-zammad-cache
       cancel-in-progress: false
     permissions:
       contents: read

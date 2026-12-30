@@ -47,6 +47,30 @@ test("a workspace reinstall after checkout supplies subsequent seed readers", as
   assertWorkflowCacheContracts(workflows, actions, scripts, configs);
 });
 
+test("cold pnpm installs always verify and record the lockfile", async () => {
+  const action = parse(await read(".github/actions/ci-pnpm/action.yml"));
+  const installStep = action.runs.steps.find(
+    (step) => step.name === "Install workspace dependencies",
+  );
+  assert.match(installStep.env.PNPM_CONFIG_TRUST_LOCKFILE, /verified-modules/u);
+  assert.match(installStep.env.PNPM_CONFIG_TRUST_LOCKFILE, /'false'/u);
+  assert.match(installStep.run, /require_record/u);
+
+  const seed = parse(await read(".github/workflows/scheduled.yml")).jobs[
+    "seed-caches"
+  ];
+  const seedInstall = seed.steps.find(
+    (step) => step.uses === "./.github/actions/ci-pnpm" && step.id === "pnpm",
+  );
+  assert.equal(seedInstall.with["seed-dependencies"], "true");
+  const modules = action.runs.steps.find((step) => step.id === "modules");
+  assert(modules.with.path.includes("lockfile-verified.jsonl"));
+  const seal = action.runs.steps.find(
+    (step) => step.name === "Seal modules identity",
+  );
+  assert(seal.if.includes("steps.modules.outputs.cache-hit != 'true'"));
+});
+
 test("a conditional cache lookup does not supply files on a reader miss", async () => {
   const [workflows, actions, scripts, configs] =
     await readCacheContractInputs();
