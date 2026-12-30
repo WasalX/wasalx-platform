@@ -52,6 +52,18 @@ export class SupportAccessService {
     }
   }
 
+  async globalList(cursor: string | null, limit: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    this.assertOperatorRuntime();
+    try { return await this.repository.globalList(cursor, limit, operator, requestId); }
+    catch (error) { throw mapSupportError(error); }
+  }
+
+  async assign(id: string, assigneeSubject: string | null, operator: PlatformOperatorPrincipal, requestId: string) {
+    this.assertOperatorRuntime();
+    try { return await this.repository.assign(id, assigneeSubject, operator, requestId); }
+    catch (error) { throw mapSupportError(error); }
+  }
+
   async operatorGet(
     id: string,
     operator: PlatformOperatorPrincipal,
@@ -79,7 +91,7 @@ export class SupportAccessService {
       if ((result as { active?: boolean }).active === false) {
         throw new ForbiddenException("Support access is not active");
       }
-      return result;
+      return stripSupportPrivateFields(result);
     } catch (error) {
       throw mapSupportError(error);
     }
@@ -336,4 +348,14 @@ function mapTenantSupportError(error: unknown) {
   return new ServiceUnavailableException(
     "The tenant support access service is temporarily unavailable",
   );
+}
+
+export function stripSupportPrivateFields(value: Record<string, unknown>) {
+  const connections = Array.isArray(value.connections) ? value.connections.map((connection) => {
+    if (!connection || typeof connection !== "object" || Array.isArray(connection)) return connection;
+    const safe = { ...(connection as Record<string, unknown>) };
+    delete safe.phone_e164;
+    return safe;
+  }) : value.connections;
+  return { ...value, connections };
 }

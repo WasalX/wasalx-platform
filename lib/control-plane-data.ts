@@ -234,6 +234,11 @@ export function getWorkspacePresentation(session: PortalSession, timeoutMs?: num
   return call<WorkspacePresentation>(session, "/v1/workspace/presentation", {}, undefined, timeoutMs);
 }
 
+export async function getTenantHealth() {
+  const session = await currentPortalSession();
+  return call<Row>(session, "/v1/health");
+}
+
 export async function getDashboardData(scope: DashboardScope = "full") {
   const session = await currentPortalSession();
   const auditAllowed =

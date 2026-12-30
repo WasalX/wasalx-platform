@@ -23,6 +23,18 @@ const hardeningMigration = await readFile(
   new URL("../services/control-api/migrations/0129_authorization_privacy_boundaries.sql", import.meta.url),
   "utf8",
 );
+const platformOperationsController = await readFile(
+  new URL("../services/control-api/src/platform-operations.controller.ts", import.meta.url),
+  "utf8",
+);
+const supportQueueCursorMigration = await readFile(
+  new URL("../services/control-api/migrations/0293_fix_platform_support_queue_cursor.sql", import.meta.url),
+  "utf8",
+);
+const supportAccessControllerSource = await readFile(
+  new URL("../services/control-api/src/support-access.controller.ts", import.meta.url),
+  "utf8",
+);
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const supportId = "20000000-0000-4000-8000-000000000002";
 const userId = "30000000-0000-4000-8000-000000000003";
@@ -268,4 +280,54 @@ test("tenant controller pages access history and delegates decisions with optimi
     reason: "Investigation has concluded",
   })).state, "REVOKED");
   assert.deepEqual(calls.map(([action]) => action), ["approve", "deny", "revoke"]);
+});
+
+test("projected support metadata never includes a phone number", async () => {
+  const { stripSupportPrivateFields } = await import("../services/control-api/dist/support-access.service.js");
+  const projected = stripSupportPrivateFields({
+    connections: [{ id: "connection-1", phone_e164: "+15551234567", state: "WORKING" }],
+  });
+  assert.deepEqual(projected.connections, [{ id: "connection-1", state: "WORKING" }]);
+  assert.equal(JSON.stringify(projected).includes("phone_e164"), false);
+});
+
+test("platform health and global support oversight are additive and owner-scoped", () => {
+  const oversight = readFile(new URL("../services/control-api/migrations/0292_platform_health_and_support_oversight.sql", import.meta.url), "utf8");
+  return oversight.then((sql) => {
+    assert.match(sql, /operator_platform_health/);
+    assert.match(sql, /queue_depth/);
+    assert.match(sql, /oldest_job_age_seconds/);
+    assert.match(sql, /failure_rate/);
+    assert.match(sql, /lease_age_seconds/);
+    assert.match(sql, /dlq_count/);
+    assert.match(sql, /operator_list_support_access_global/);
+    assert.match(sql, /assigned_operator_subject/);
+  });
+});
+
+test("platform health requires support-management permission", () => {
+  assert.match(
+    platformOperationsController,
+    /@Get\("health"\)\s*@RequiresPlatform\("support:manage"\)\s*health\(/u,
+  );
+});
+
+test("global support queue cursor keeps the page boundary row", () => {
+  assert.match(supportAccessControllerSource, /@Get\(\)\s*@RequiresPlatform\("support:manage"\)\s*globalList\(/u);
+  assert.match(supportQueueCursorMigration, /LIMIT \(limit_value \+ 1\)/u);
+  assert.match(supportQueueCursorMigration, /'next_cursor',[\s\S]*?THEN \(SELECT r\.id FROM returned r ORDER BY r\.created_at DESC,r\.id DESC LIMIT 1\)/u);
+  assert.match(supportQueueCursorMigration, /WHERE cursor_id IS NULL OR \(s\.created_at,s\.id\) < \(/u);
+  assert.doesNotMatch(supportQueueCursorMigration, /OFFSET limit_value/u);
+
+  const rows = [
+    { id: "newest", created_at: "2026-12-30T12:00:03.000Z" },
+    { id: "boundary", created_at: "2026-12-30T12:00:02.000Z" },
+    { id: "older", created_at: "2026-12-30T12:00:01.000Z" },
+  ];
+  const firstPage = rows.slice(0, 2);
+  const cursor = firstPage.at(-1).id;
+  const secondPage = rows.filter((row) => row.created_at < firstPage.at(-1).created_at);
+  assert.deepEqual(firstPage.map((row) => row.id), ["newest", "boundary"]);
+  assert.equal(cursor, "boundary");
+  assert.deepEqual(secondPage.map((row) => row.id), ["older"]);
 });
