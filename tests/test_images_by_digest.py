@@ -1841,6 +1841,21 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     with self.subTest(environment=environment, mode=mode), self.assertRaises(ValueError):
                         images.cache_options("portal", mode)
 
+    def test_branch_workflow_cache_argument_is_accepted_by_cli_parser(self):
+        workflow = (ROOT / ".github/workflows/branch-image.yml").read_text(
+            encoding="utf-8"
+        )
+        match = re.search(
+            r'python3 scripts/release/images-by-digest\.py '
+            r'(?P<args>build --cache (?P<cache>\S+) --image "\$IMAGE" '
+            r'--output "records/\$IMAGE\.json")',
+            workflow,
+        )
+        self.assertIsNotNone(match)
+        parsed = images.parse_args(shlex.split(match.group("args")))
+        self.assertEqual(parsed.command, "build")
+        self.assertEqual(parsed.cache, match.group("cache"))
+
     def test_docker_pull_retries_only_the_pull(self):
         command = ("docker", "pull", "--platform", "linux/amd64", "base")
         failure = subprocess.CalledProcessError(1, command, stderr=b"received unexpected HTTP status: 503 Service Unavailable")

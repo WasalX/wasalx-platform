@@ -128,3 +128,37 @@ except ValueError as error: print(json.dumps({"error":str(error),"deleted":any("
   assert.match(result.error, /safety grace window/u);
   assert.equal(result.deleted, false);
 });
+
+test("pre-delete recheck refuses a stale version that acquired an unexpected tag", () => {
+  const output = python(`
+import importlib.util, json
+from datetime import datetime, timezone
+import sys; sys.path.insert(0, "scripts/release")
+s=importlib.util.spec_from_file_location("retention", "scripts/release/prune-ghcr-images.py")
+m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+now=datetime(2026,12,30,tzinfo=timezone.utc)
+commit="a"*40
+digest="sha256:"+"1"*64
+def row(tags):
+  return {"id":7,"name":digest,"created_at":"2026-11-01T00:00:00Z","metadata":{"container":{"tags":tags}}}
+initial=row([commit])
+assert m.plan_prune([initial], protected_digests=set(), now=now)[0]["delete"]
+fresh=row([commit, "custom-alias"])
+calls=[]
+def api(args, **kwargs):
+  calls.append(args)
+  if args[-1].endswith("/versions/7") and "DELETE" not in args:
+    return json.dumps(fresh)
+  if args[-1].endswith("/versions?per_page=100"):
+    return json.dumps([[fresh]])
+  if "releases?" in args[-1] or "runs?" in args[-1]: return json.dumps([[]])
+  if "DELETE" in args: raise AssertionError("unexpected deletion")
+  raise AssertionError(args)
+m.gh_api=api
+try: m.delete_version_safely("portal",7,now=now)
+except ValueError as error: print(json.dumps({"error":str(error),"deleted":any("DELETE" in call for call in calls)}))
+`);
+  const result = JSON.parse(output);
+  assert.match(result.error, /stale deletion criteria/u);
+  assert.equal(result.deleted, false);
+});

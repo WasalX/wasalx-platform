@@ -108,6 +108,49 @@ def protected_tag(tag: str, releases: set[str]) -> bool:
     )
 
 
+def stale_commit_image(
+    row: dict, *, protected_digests: set[str], cutoff: datetime
+) -> bool:
+    tags = row["tags"]
+    return bool(
+        row["digest"]
+        and tags
+        and row["created"] < cutoff
+        and not row["protected"]
+        and row["digest"] not in protected_digests
+        and all(COMMIT_TAG.fullmatch(tag) for tag in tags)
+    )
+
+
+def classify_version(
+    row: dict,
+    *,
+    protected_digests: set[str],
+    stale_parent_digests: set[str],
+    cutoff: datetime,
+) -> tuple[bool, str]:
+    """Classify one normalized version using the retention deletion contract."""
+    if row["protected"]:
+        return False, "protected"
+    if row["digest"] in protected_digests:
+        return False, "referenced by a retained main manifest"
+    if stale_commit_image(row, protected_digests=protected_digests, cutoff=cutoff):
+        return True, "stale commit-tagged image"
+    if row["created"] < cutoff:
+        referrer_tags = [tag for tag in row["tags"] if REFERRER_TAG.fullmatch(tag)]
+        if referrer_tags and len(referrer_tags) == len(row["tags"]):
+            parents = [
+                "sha256:" + REFERRER_TAG.fullmatch(tag).group(1)
+                for tag in referrer_tags
+            ]
+            if all(parent in stale_parent_digests for parent in parents):
+                return True, "stale referrer for deleted commit image"
+            return False, "referrer parent is retained or unavailable"
+        if referrer_tags:
+            return False, "unidentified or non-commit version"
+    return False, "unidentified or non-commit version"
+
+
 def plan_prune(
     versions: list[dict],
     *,
@@ -139,46 +182,23 @@ def plan_prune(
             }
         )
 
-    stale_parent_ids = set()
-    for row in normalized:
-        commit_tags = [tag for tag in row["tags"] if COMMIT_TAG.fullmatch(tag)]
-        if (
-            row["digest"]
-            and commit_tags
-            and row["created"] < cutoff
-            and not row["protected"]
-            and row["digest"] not in protected_digests
-            and all(COMMIT_TAG.fullmatch(tag) for tag in row["tags"])
-        ):
-            stale_parent_ids.add(row["id"])
+    stale_parent_ids = {
+        row["id"]
+        for row in normalized
+        if stale_commit_image(row, protected_digests=protected_digests, cutoff=cutoff)
+    }
+    stale_parent_digests = {
+        row["digest"] for row in normalized if row["id"] in stale_parent_ids
+    }
 
     decisions = []
     for row in normalized:
-        reason = "protected"
-        delete = False
-        if not row["protected"] and row["digest"] in protected_digests:
-            reason = "referenced by a retained main manifest"
-        elif row["id"] in stale_parent_ids:
-            delete, reason = True, "stale commit-tagged image"
-        elif not row["protected"] and row["created"] < cutoff:
-            parents = [
-                "sha256:" + match.group(1)
-                for tag in row["tags"]
-                if (match := REFERRER_TAG.fullmatch(tag))
-            ]
-            if parents and all(
-                any(
-                    parent == candidate["digest"]
-                    and candidate["id"] in stale_parent_ids
-                    for candidate in normalized
-                )
-                for parent in parents
-            ):
-                delete, reason = True, "stale referrer for deleted commit image"
-            elif parents:
-                reason = "referrer parent is retained or unavailable"
-            else:
-                reason = "unidentified or non-commit version"
+        delete, reason = classify_version(
+            row,
+            protected_digests=protected_digests,
+            stale_parent_digests=stale_parent_digests,
+            cutoff=cutoff,
+        )
         decisions.append(
             {
                 "id": row["id"],
@@ -347,6 +367,14 @@ def prune(*, dry_run: bool, now: datetime | None = None) -> int:
         )
     for image, decision in decisions:
         print(json.dumps({"image": image, **decision}, sort_keys=True))
+
+    # Recheck referrers before deleting their stale parent images. This keeps a
+    # parent removed by this run from making its own referrers unverifiable.
+    deletion_order = sorted(
+        decisions,
+        key=lambda item: item[1]["reason"] == "stale commit-tagged image",
+    )
+    for image, decision in deletion_order:
         if decision["delete"] and not dry_run:
             delete_version_safely(
                 image,
@@ -370,10 +398,6 @@ def delete_version_safely(image: str, version_id: int, *, now: datetime) -> None
     digest = version_digest(version)
     require(digest is not None, "GHCR version lost its digest during prune")
     current_releases, current_release_digests = release_protection()
-    require(
-        not any(protected_tag(tag, current_releases) for tag in tags),
-        "GHCR version acquired a protected tag during prune",
-    )
     current_protected = recent_manifest_digests(now) | current_release_digests
     require(
         not any(protected_tag(tag, current_releases) for tag in tags)
@@ -384,6 +408,30 @@ def delete_version_safely(image: str, version_id: int, *, now: datetime) -> None
     require(
         created <= now - DELETE_GRACE,
         "GHCR version is inside the deletion safety grace window",
+    )
+    versions_endpoint = (
+        f"repos/{REPOSITORY}/packages/container/{image}/versions?per_page=100"
+    )
+    live_versions = paginated(versions_endpoint, f"GHCR versions for {image}")
+    refreshed = []
+    found = False
+    for candidate in live_versions:
+        if candidate.get("id") == version_id:
+            refreshed.append(version)
+            found = True
+        else:
+            refreshed.append(candidate)
+    require(found, "GHCR version disappeared during prune")
+    decisions = plan_prune(
+        refreshed,
+        protected_digests=current_protected,
+        release_tags=current_releases,
+        now=now,
+    )
+    decision = next((row for row in decisions if row["id"] == version_id), None)
+    require(
+        decision is not None and decision["delete"],
+        "GHCR version no longer satisfies stale deletion criteria",
     )
     gh_api(["--method", "DELETE", endpoint])
 

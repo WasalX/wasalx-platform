@@ -364,7 +364,9 @@ def _git_tree_entries(commit="HEAD"):
         path = os.fsdecode(encoded_path)
         require(kind == "blob" and SHA.fullmatch(blob), "Unsupported Git tree entry")
         file_path = ROOT / path
-        require(file_path.is_file() and not file_path.is_symlink(), "Missing Git tree file")
+        require(
+            file_path.is_file() and not file_path.is_symlink(), "Missing Git tree file"
+        )
         entries.append(
             {
                 "path": path,
@@ -382,7 +384,9 @@ def _git_tree_entries(commit="HEAD"):
 def source_tree_fingerprint(commit="HEAD"):
     """Hash Git paths, modes, blob IDs, and bytes used by the archive context."""
     return sha256(
-        json.dumps(_git_tree_entries(commit), sort_keys=True, separators=(",", ":")).encode()
+        json.dumps(
+            _git_tree_entries(commit), sort_keys=True, separators=(",", ":")
+        ).encode()
     )
 
 
@@ -412,10 +416,16 @@ def source_input_paths(row, *, addon=False):
     else:
         selected = {dockerfile}
         for source in sources:
-            matches = {path for path in tracked if path == source or path.startswith(source + "/")}
+            matches = {
+                path
+                for path in tracked
+                if path == source or path.startswith(source + "/")
+            }
             if addon and (
                 source == "zammad-package"
-                or source.startswith(("build/zammad", "build/addon-licenses", "tests/fixtures"))
+                or source.startswith(
+                    ("build/zammad", "build/addon-licenses", "tests/fixtures")
+                )
                 or (source.startswith("tests/") and source.endswith(".rb"))
             ):
                 # fetch-zammad-addon.mjs materializes these paths from the
@@ -474,7 +484,9 @@ def source_input_fingerprint(
     paths = source_input_paths(row, addon=addon)
     commit = commit or run("git", "rev-parse", "HEAD", cwd=ROOT)
     tree = tree or run("git", "rev-parse", "HEAD^{tree}", cwd=ROOT)
-    epoch = source_date_epoch or run("git", "log", "-1", "--format=%ct", commit, cwd=ROOT)
+    epoch = source_date_epoch or run(
+        "git", "log", "-1", "--format=%ct", commit, cwd=ROOT
+    )
     dockerfile_text = (ROOT / row["dockerfile"]).read_text(encoding="utf-8")
     addon_pin = json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
     entries = []
@@ -1127,8 +1139,18 @@ def cache_options(image, mode):
 
 def built_image_version(reference, *, entrypoint=None):
     override = ("--entrypoint", entrypoint) if entrypoint else ()
-    return run("docker", "run", "--rm", "--network", "none", "--pull", "never",
-               *override, reference, "--version")
+    return run(
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--pull",
+        "never",
+        *override,
+        reference,
+        "--version",
+    )
 
 
 def build(image, output, cache="off", *, ci=False):
@@ -1154,7 +1176,9 @@ def build(image, output, cache="off", *, ci=False):
         context = Path(directory) / "source"
         context.mkdir()
         archive_path = Path(directory) / "source.tar"
-        print(f"[{image}] Prepare the exact source snapshot", file=sys.stderr, flush=True)
+        print(
+            f"[{image}] Prepare the exact source snapshot", file=sys.stderr, flush=True
+        )
         subprocess.run(
             [
                 "git",
@@ -1178,9 +1202,7 @@ def build(image, output, cache="off", *, ci=False):
         if image == "zammad":
             pin = json.loads((context / "zammad-addon.json").read_text())
             dockerfile = context / row["dockerfile"]
-            source = (
-                f"RUN sh /usr/local/bin/fetch-source-archive {pin['repository']} {pin['commit']} "
-            )
+            source = f"RUN sh /usr/local/bin/fetch-source-archive {pin['repository']} {pin['commit']} "
             require(
                 sum(
                     line.startswith(source)
@@ -1245,7 +1267,9 @@ def build(image, output, cache="off", *, ci=False):
             str(context),
             capture_stdout=False,
             stream_stderr=True,
-            budget=420 if cache == "write" and image == "production-prometheus" else None,
+            budget=420
+            if cache == "write" and image == "production-prometheus"
+            else None,
             retry_go_proxy=cache == "write",
         )
         if cache == "write" and cache_args:
@@ -1629,7 +1653,13 @@ def carry_forward(manifest_path, image, output):
             ("sign", ("--upload=false",)),
             (
                 "attest",
-                ("--no-upload", "--type", "slsaprovenance", "--predicate", predicate_path),
+                (
+                    "--no-upload",
+                    "--type",
+                    "slsaprovenance",
+                    "--predicate",
+                    predicate_path,
+                ),
             ),
         ):
             registry_output(
@@ -1750,7 +1780,9 @@ def publish(receipt_path, *, report_cosign_failure=False):
             directory,
             receipt["inspection"]["addonLicenses"],
         )
-    require(final == receipt["inspection"], "Published image differs from inspected image")
+    require(
+        final == receipt["inspection"], "Published image differs from inspected image"
+    )
     receipt["verified"] = True
     receipt["status"] = "published"
     write(receipt_path, receipt)
@@ -1860,7 +1892,8 @@ def download_published_receipts(records, run_id):
                 deadline=deadline,
             )
             require(
-                len(archive) <= RECEIPT_MAX_BYTES, f"Archive too large for receipt {name}"
+                len(archive) <= RECEIPT_MAX_BYTES,
+                f"Archive too large for receipt {name}",
             )
             require(
                 sha256(archive) == digest, f"Archive digest mismatch for receipt {name}"
@@ -1991,7 +2024,7 @@ def verify_publication(manifest_path):
         verify_signatures(reference, commit=commit)
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
@@ -2009,17 +2042,25 @@ if __name__ == "__main__":
         ],
     )
     parser.add_argument("--image")
-    parser.add_argument("--ci", action="store_true", help="Include CI-only image builds")
+    parser.add_argument(
+        "--ci", action="store_true", help="Include CI-only image builds"
+    )
     diff = parser.add_mutually_exclusive_group()
     diff.add_argument("--pull-request", action="store_true")
     diff.add_argument("--base-sha")
-    parser.add_argument("--cache", choices=["off", "read", "write"], default="off")
+    parser.add_argument(
+        "--cache", choices=["off", "read", "read-write", "write"], default="off"
+    )
     parser.add_argument("--config-digest")
     parser.add_argument("--output", default="images-manifest.json")
     parser.add_argument("--records", default="records")
     parser.add_argument("--manifest", default="images-manifest.json")
     parser.add_argument("--prior-manifest")
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     if args.command == "loaded-config":
         try:
             print(json.dumps(inspect_loaded_config(args.image, args.config_digest)))
@@ -2050,7 +2091,12 @@ if __name__ == "__main__":
         try:
             require(args.prior_manifest, "Prior manifest is required")
             carry_forward(args.prior_manifest, args.image, args.output)
-        except (CosignPublicationFailure, subprocess.SubprocessError, OSError, ValueError) as error:
+        except (
+            CosignPublicationFailure,
+            subprocess.SubprocessError,
+            OSError,
+            ValueError,
+        ) as error:
             print(f"Carry-forward unavailable: {error}", file=sys.stderr)
             sys.exit(1)
     elif args.command == "verify-publication":
@@ -2071,3 +2117,7 @@ if __name__ == "__main__":
                 [json.loads(p.read_text()) for p in Path(args.records).glob("*.json")]
             ),
         )
+
+
+if __name__ == "__main__":
+    main()
