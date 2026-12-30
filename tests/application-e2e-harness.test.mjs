@@ -16,6 +16,7 @@ import { boundedCommand, fixtureStderr } from "./support/bounded-command.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import {
   partitionSpecFiles,
+  roleWorkerPort,
   runRoleSuites,
 } from "../scripts/application-e2e-pool.mjs";
 import { unitFiles } from "../scripts/test-unit.mjs";
@@ -362,6 +363,69 @@ test("fixture locale and role combinations have separate registry, log and artif
       (suite) => suite.file === "public-site.spec.ts" && suite.specs.length > 0,
     ),
   );
+});
+
+test("isolated sub-workers have separate server, port and artifact paths", async (t) => {
+  const directory = await mkdtemp(
+    join(tmpdir(), "application-subworker-paths-"),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const readWorkerConfig = async (workerIndex) => {
+    const port = roleWorkerPort(
+      ["en"],
+      ["tenant_owner"],
+      3191,
+      0,
+      0,
+      workerIndex,
+      2,
+      true,
+    );
+    const result = await boundedCommand(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        `const { default: config } = await import(${JSON.stringify(
+          new URL("../playwright.application.config.ts", import.meta.url).href,
+        )});
+        console.log(JSON.stringify({
+          port: config.webServer.env.WASALX_E2E_TEAM_SOCKET_PORT,
+          registry: config.webServer.env.MINIFLARE_REGISTRY_PATH,
+          log: config.webServer.env.WRANGLER_LOG_PATH,
+          output: config.outputDir,
+          report: config.reporter[1][1].outputFolder,
+          json: config.reporter.find(([name]) => name === "json")[1].outputFile,
+        }));`,
+      ],
+      {
+        cwd: directory,
+        env: {
+          ...fixtureEnv(undefined),
+          WASALX_E2E_LOCALE: "en",
+          WASALX_E2E_ROLE: "tenant_owner",
+          WASALX_E2E_PORT: String(port),
+          WASALX_E2E_SUBWORKER_INDEX: String(workerIndex),
+        },
+        timeout: 15_000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(result.code, 0, result.output);
+    return JSON.parse(result.stdout);
+  };
+
+  const paths = await Promise.all([readWorkerConfig(0), readWorkerConfig(1)]);
+  for (const key of ["port", "registry", "log", "output", "report", "json"])
+    assert.equal(
+      new Set(paths.map((worker) => worker[key])).size,
+      2,
+      `${key} must be unique per sub-worker`,
+    );
+  assert.deepEqual(paths.map((worker) => worker.port).sort(), ["3191", "3192"]);
+  for (const worker of paths)
+    assert.equal(worker.json, join(worker.output, "report.json"));
 });
 
 test("application runner forwards explicit server reuse only in operator mode", async (t) => {

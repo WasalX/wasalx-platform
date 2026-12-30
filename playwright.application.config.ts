@@ -38,6 +38,7 @@ const artifactSuite =
   process.env.WASALX_E2E_LOCALES === "en" ? "application-en" : "application";
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
 const subworker = process.env.WASALX_E2E_SUBWORKER_INDEX;
+const subworkerSuffix = subworker === undefined ? "" : `-worker-${subworker}`;
 const artifactRole =
   subworker === undefined ? role : `${role}/worker-${subworker}`;
 const resultsDir = resolve(artifactRoot, "results", artifactRole);
@@ -217,13 +218,13 @@ export default defineConfig({
         env: {
           ...process.env,
           PATH: `${nodeBin}${delimiter}${process.env.PATH ?? ""}`,
-          MINIFLARE_REGISTRY_PATH: `.wrangler/e2e-${language}-${role}-registry`,
+          MINIFLARE_REGISTRY_PATH: `.wrangler/e2e-${language}-${role}${subworkerSuffix}-registry`,
           WASALX_E2E_TEAM_SOCKET_PORT: String(port),
           PORTAL_DATA_BACKEND: "fixture",
           PORTAL_COOKIE_SECURE: "false",
           PORTAL_FIXTURE_ROLE: role,
           PORTAL_PUBLIC_ORIGIN: baseURL,
-          WRANGLER_LOG_PATH: `.wrangler/e2e-${language}-${role}.log`,
+          WRANGLER_LOG_PATH: `.wrangler/e2e-${language}-${role}${subworkerSuffix}.log`,
         },
         reuseExistingServer: process.env.WASALX_E2E_REUSE_SERVER === "1",
         timeout: 120_000,
