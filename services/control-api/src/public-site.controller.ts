@@ -1,4 +1,5 @@
 import { parseAccessRequest } from "@wasalx/core/access-request";
+import { isWorkspaceSize } from "@wasalx/core/workspace-sizes";
 import { recordStructuredLog } from "@wasalx/observability";
 import {
   BadRequestException,
@@ -233,7 +234,7 @@ function approvalBody(value: unknown) {
   const region = typeof d.region === "string" ? d.region : "";
   const resourceProfile = typeof d.resourceProfile === "string" ? d.resourceProfile : "";
   const zammadVersion = typeof d.zammadVersion === "string" ? d.zammadVersion : "";
-  if (!region || !["small", "medium", "large"].includes(resourceProfile) || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(zammadVersion)) throw new BadRequestException("Deployment details are invalid");
+  if (!region || !isWorkspaceSize(resourceProfile) || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(zammadVersion)) throw new BadRequestException("Deployment details are invalid");
   return { expectedVersion: decisionVersion({ expectedVersion: body.expectedVersion }), slug, retentionDays, deployment: { region, resourceProfile, zammadVersion } };
 }
 function requireIdempotencyKey(value: string | undefined) {
