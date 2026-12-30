@@ -277,5 +277,7 @@
   {"file": "0276_connection_operations_retention_index.sql", "sha256": "b9cba114c0b7857c1226b6c5a64b0839df63c9523cbfa9da383038d5ffcd978f", "destructive": false},
   {"file": "0277_audit_target_lookup_key_function.sql", "sha256": "77655d2dc6d69cc5cf2bbda7e89b144da15c3281d9fa712b3dddd1995bf27d2d", "destructive": false},
   {"file": "0278_audit_target_key_lookup_index.sql", "sha256": "8f2884e3901203501f0c604e6b9237c5672c44f0b86e2556592410e84b7009f2", "destructive": false},
-  {"file": "0279_invitation_team_results_and_release_rls.sql", "sha256": "2607a534c7936e17e93ed7ee8870d52bd9dfefb2dccca1dab2e1f092592d96d5", "destructive": false}
+  {"file": "0279_invitation_team_results_and_release_rls.sql", "sha256": "2607a534c7936e17e93ed7ee8870d52bd9dfefb2dccca1dab2e1f092592d96d5", "destructive": false},
+  {"file": "0280_omnichannel_messaging_foundation.sql", "sha256": "94b94b84129bb24e21ed32befb1b5b663806419a9d4977a9f474bcfba078e944", "destructive": false},
+  {"file": "0281_omnichannel_messaging_privacy.sql", "sha256": "42de035ca3c37b008ef07126492f5fca859540ebe4940721f71ef946c658bef9", "destructive": false}
 ]
