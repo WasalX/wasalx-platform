@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   isMigrationFilename,
   mergeMigrationReviews,
   migrationPolicy,
   parseMigrationReview,
+  readMigrationReviews,
 } from "../scripts/release/migration-format.mjs";
 
 const legacy = "0289_omnichannel_messaging_privacy.sql";
@@ -191,4 +195,24 @@ test("migration review sidecars reject traversal, nested entries, and empty chec
       }),
     /SHA-256/u,
   );
+});
+
+test("corrupt migration manifest fails closed even with a valid sidecar", async () => {
+  const root = await mkdtemp(join(tmpdir(), "migration-reviews-"));
+  try {
+    await mkdir(join(root, "scripts/release/migration-reviews"), {
+      recursive: true,
+    });
+    await writeFile(join(root, "scripts/release/migration-reviewed.json"), "[");
+    await writeFile(
+      join(
+        root,
+        "scripts/release/migration-reviews/20261230093000_add_foo_a1b2.sql.json",
+      ),
+      JSON.stringify(sidecar(timestamp).value),
+    );
+    await assert.rejects(() => readMigrationReviews(root), /malformed JSON/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
