@@ -53,14 +53,14 @@ export function WorkspaceHealth({ initial }: { initial?: TenantHealth }) {
       aria-labelledby="workspace-health-title"
     >
       <header>
-        <h2 id="workspace-health-title">{t("tenant.health.title")}</h2>
+        <h2 id="workspace-health-title">{t("operator.workspace.health")}</h2>
         <Tag filled hue={state === "operational" ? "teal" : "amber"}>
-          {t(`tenant.health.${state}`)}
+          {state === "operational" ? t("platform.states.healthy") : t("operator.workspace.attention")}
         </Tag>
       </header>
       <dl>
         <div>
-          <dt>{t("tenant.health.connections")}</dt>
+          <dt>{t("platform.support.connections")}</dt>
           <dd>
             {health?.connections?.working == null ||
             health?.connections?.total == null
@@ -69,7 +69,7 @@ export function WorkspaceHealth({ initial }: { initial?: TenantHealth }) {
           </dd>
         </div>
         <div>
-          <dt>{t("tenant.health.deliveryRate")}</dt>
+          <dt>{t("platform.support.deliveries")}</dt>
           <dd>
             {health?.deliveries?.success_rate == null
               ? "—"
@@ -77,7 +77,7 @@ export function WorkspaceHealth({ initial }: { initial?: TenantHealth }) {
           </dd>
         </div>
         <div>
-          <dt>{t("tenant.health.deliveryQueue")}</dt>
+          <dt>{t("platform.support.deliveries")}</dt>
           <dd>
             {health?.deliveries?.queue_age_seconds == null
               ? "—"
@@ -85,7 +85,7 @@ export function WorkspaceHealth({ initial }: { initial?: TenantHealth }) {
           </dd>
         </div>
         <div>
-          <dt>{t("tenant.health.inboxQueue")}</dt>
+          <dt>{t("platform.support.inboundEvents")}</dt>
           <dd>
             {health?.inbox?.queue_age_seconds == null
               ? "—"
@@ -93,7 +93,7 @@ export function WorkspaceHealth({ initial }: { initial?: TenantHealth }) {
           </dd>
         </div>
         <div>
-          <dt>{t("tenant.health.helpDesk")}</dt>
+          <dt>{t("operator.versions.helpDesk")}</dt>
           <dd>{health?.zammad?.state ?? "—"}</dd>
         </div>
       </dl>

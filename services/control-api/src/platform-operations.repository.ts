@@ -251,10 +251,6 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return this.jsonFunction("SELECT app.operator_platform_health($1,$2) AS result", [operator.subject, requestId]);
   }
 
-  async health(operator: PlatformOperatorPrincipal, requestId: string) {
-    return this.jsonFunction("SELECT app.operator_platform_health($1,$2) AS result", [operator.subject, requestId]);
-  }
-
   async overview(operator: PlatformOperatorPrincipal, requestId: string) {
     return this.jsonFunction(
       "SELECT app.operator_platform_operations_overview($1,$2) AS result",

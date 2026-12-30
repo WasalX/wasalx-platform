@@ -55,7 +55,7 @@ type Modal =
 const PLATFORM_PLACES = [
   { id: "tenants", icon: "box", label: "platform.navigation.tenants" },
   { id: "capacity", icon: "chart", label: "platform.navigation.capacity" },
-  { id: "health", icon: "chart", label: "platform.navigation.health", needs: "support:manage" },
+  { id: "health", icon: "chart", label: "platform.states.health", needs: "support:manage" },
   { id: "support", icon: "support", label: "platform.navigation.support", needs: "support:request" },
   { id: "billing", icon: "money", label: "operatorBilling.title" },
   { id: "costs", icon: "chart", label: "operator.navigation.costs" },

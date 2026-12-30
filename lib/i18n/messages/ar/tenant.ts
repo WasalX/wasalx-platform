@@ -2,14 +2,6 @@ import type { DictionaryFor } from "../../translate.ts";
 import type { englishTenantMessages } from "../en/tenant.ts";
 
 export const arabicTenantMessages = {
-  "tenant.health.title": "صحة مساحة العمل",
-  "tenant.health.operational": "تعمل جيدًا",
-  "tenant.health.degraded": "تحتاج إلى متابعة",
-  "tenant.health.connections": "الأرقام العاملة",
-  "tenant.health.deliveryRate": "نجاح التسليم",
-  "tenant.health.deliveryQueue": "طابور التسليم",
-  "tenant.health.inboxQueue": "طابور الوارد",
-  "tenant.health.helpDesk": "مكتب المساعدة",
   "tenant.metaNumberRelease.title": "تحرير هذا الرقم",
   "tenant.metaNumberRelease.loading": "جارٍ التحقق من الرقم…",
   "tenant.metaNumberRelease.review":
