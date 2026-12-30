@@ -278,5 +278,5 @@
   {"file": "0277_audit_target_lookup_key_function.sql", "sha256": "77655d2dc6d69cc5cf2bbda7e89b144da15c3281d9fa712b3dddd1995bf27d2d", "destructive": false},
   {"file": "0278_audit_target_key_lookup_index.sql", "sha256": "8f2884e3901203501f0c604e6b9237c5672c44f0b86e2556592410e84b7009f2", "destructive": false},
   {"file": "0279_invitation_team_results_and_release_rls.sql", "sha256": "2607a534c7936e17e93ed7ee8870d52bd9dfefb2dccca1dab2e1f092592d96d5", "destructive": false},
-  {"file": "0280_hierarchical_policy_configuration.sql", "sha256": "908f3cfa652679f36682d76cedcd623600105f724b8ef6da21608f637bef16ce", "destructive": false}
+  {"file": "0280_hierarchical_policy_configuration.sql", "sha256": "3a55673b22433abdd3b8970d3b75af10b8ddd892df5f12d8e3b31f50d8fd5dfa", "destructive": false}
 ]

@@ -39,6 +39,7 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
   await admin.connect();
   await app.connect();
   const tenantId = randomUUID();
+  const otherTenantId = randomUUID();
   const planId = randomUUID();
   const teamId = randomUUID();
   const mailboxId = randomUUID();
@@ -48,6 +49,10 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
     await admin.query(
       "INSERT INTO tenants(id,name,slug,state) VALUES($1,'Policy resolver fixture',$2,'ACTIVE')",
       [tenantId, `policy-${tenantId}`],
+    );
+    await admin.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES($1,'Other policy fixture',$2,'ACTIVE')",
+      [otherTenantId, `policy-other-${otherTenantId}`],
     );
     await admin.query(
       "INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1,$2,$3,'Policy fixture user')",
@@ -184,6 +189,49 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
         visible.rows[0].count,
         6,
         "tenant RLS hides global versions from direct reads",
+      );
+    });
+    await withTenant(app, otherTenantId, async () => {
+      const hidden = await app.query(
+        "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE tenant_id=$1",
+        [tenantId],
+      );
+      assert.equal(hidden.rows[0].count, 0, "cross-tenant policy rows are hidden by RLS");
+      await expectFailure(
+        app,
+        () => app.query(
+          "SELECT * FROM app.resolve_policy_configuration($1,NULL,$2,NULL,NULL,NULL)",
+          [policyKey, tenantId],
+        ),
+        "42501",
+      );
+      await expectFailure(
+        app,
+        () => write("TENANT", tenantId, tenantId, { source: "cross-tenant" }),
+        "42501",
+      );
+      await expectFailure(
+        app,
+        () => app.query(
+          "DELETE FROM policy_configuration_versions WHERE tenant_id=$1",
+          [tenantId],
+        ),
+        "42501",
+      );
+    });
+    const retained = await admin.query(
+      "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE tenant_id=$1",
+      [tenantId],
+    );
+    assert.equal(retained.rows[0].count, 5, "cross-tenant delete did not remove policy rows");
+    await withTenant(app, tenantId, async () => {
+      await expectFailure(
+        app,
+        () => app.query(
+          "DELETE FROM policy_configuration_versions WHERE tenant_id=$1",
+          [tenantId],
+        ),
+        "42501",
       );
     });
     const compatibility = (
