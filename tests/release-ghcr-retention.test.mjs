@@ -148,7 +148,7 @@ calls=[]
 def api(args, **kwargs):
   calls.append(args)
   if args[-1].endswith("/versions/7") and "DELETE" not in args:
-    return json.dumps(fresh)
+    return json.dumps(initial)
   if args[-1].endswith("/versions?per_page=100"):
     return json.dumps([[fresh]])
   if "releases?" in args[-1] or "runs?" in args[-1]: return json.dumps([[]])

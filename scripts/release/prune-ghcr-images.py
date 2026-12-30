@@ -417,7 +417,7 @@ def delete_version_safely(image: str, version_id: int, *, now: datetime) -> None
     found = False
     for candidate in live_versions:
         if candidate.get("id") == version_id:
-            refreshed.append(version)
+            refreshed.append(candidate)
             found = True
         else:
             refreshed.append(candidate)
