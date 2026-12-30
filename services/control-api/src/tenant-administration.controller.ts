@@ -122,7 +122,9 @@ export class TenantAdministrationController {
   async workspace(@Req() request: AuthenticatedRequest) {
     const row = (await this.database.rows<Record<string, unknown>>(
       request.principal.tenantId,
-      `SELECT t.id,t.name,t.slug,t.state,s.accent_color,s.default_theme,
+      `SELECT t.id,t.name,t.slug,t.state,
+              COALESCE(policy.value->>'accent_color',s.accent_color) AS accent_color,
+              COALESCE(policy.value->>'default_theme',s.default_theme) AS default_theme,
               s.group_disclosure_enabled,s.group_disclosure_message,
               s.mfa_required_roles,s.session_timeout_minutes,
               s.privileged_reauth_minutes,s.support_access_requires_approval,
@@ -133,6 +135,7 @@ export class TenantAdministrationController {
               (SELECT logo.sha256 FROM workspace_logos logo WHERE logo.tenant_id=t.id) AS logo_sha256
          FROM tenants t
          JOIN tenant_settings s ON s.tenant_id=t.id
+         LEFT JOIN LATERAL app.resolve_policy_configuration('workspace.settings',NULL,t.id,NULL,NULL,NULL) policy ON true
         WHERE t.id=$1`,
       [request.principal.tenantId],
     ))[0];
@@ -146,9 +149,13 @@ export class TenantAdministrationController {
   async presentation(@Req() request: AuthenticatedRequest) {
     const row = (await this.database.rows<Record<string, unknown>>(
       request.principal.tenantId,
-      `SELECT t.name,s.accent_color,s.default_theme,s.default_locale,s.time_zone,s.contact_email,
+      `SELECT t.name,
+              COALESCE(policy.value->>'accent_color',s.accent_color) AS accent_color,
+              COALESCE(policy.value->>'default_theme',s.default_theme) AS default_theme,
+              s.default_locale,s.time_zone,s.contact_email,
               logo.sha256 AS logo_sha256
          FROM tenants t JOIN tenant_settings s ON s.tenant_id=t.id
+         LEFT JOIN LATERAL app.resolve_policy_configuration('workspace.settings',NULL,t.id,NULL,NULL,NULL) policy ON true
          LEFT JOIN workspace_logos logo ON logo.tenant_id=t.id
         WHERE t.id=$1`,
       [request.principal.tenantId],
