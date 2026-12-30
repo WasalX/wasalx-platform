@@ -8,6 +8,16 @@ import {
 } from "../../core/src/messaging-contract.js";
 import { MetaGroupsAdapter, type MetaConfig } from "./meta.js";
 import { WahaAdapter } from "./waha.js";
+import {
+  SlackAdapter,
+  SLACK_CHANNEL_CAPABILITIES,
+  type SlackConfig,
+} from "./slack/index.js";
+import {
+  TelegramAdapter,
+  TELEGRAM_CHANNEL_CAPABILITIES,
+  type TelegramConfig,
+} from "./telegram/index.js";
 import type {
   AgentReplySignal,
   AgentReplySignalInput,
@@ -36,6 +46,7 @@ export const WAHA_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
 export const META_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
   channelCapabilitiesForProvider("meta"),
 );
+export { SLACK_CHANNEL_CAPABILITIES, TELEGRAM_CHANNEL_CAPABILITIES };
 
 /** A validated metadata wrapper that forwards every provider operation unchanged. */
 export class RegisteredMessagingAdapter implements MessagingAdapter {
@@ -180,6 +191,24 @@ export class MessagingAdapterRegistry {
       channelType: "WHATSAPP",
       capabilities: META_CHANNEL_CAPABILITIES,
       adapter: new MetaGroupsAdapter(config),
+    });
+  }
+
+  registerSlack(config: SlackConfig): RegisteredMessagingAdapter {
+    return this.register({
+      provider: "slack",
+      channelType: "SLACK",
+      capabilities: SLACK_CHANNEL_CAPABILITIES,
+      adapter: new SlackAdapter(config),
+    });
+  }
+
+  registerTelegram(config: TelegramConfig): RegisteredMessagingAdapter {
+    return this.register({
+      provider: "telegram",
+      channelType: "TELEGRAM",
+      capabilities: TELEGRAM_CHANNEL_CAPABILITIES,
+      adapter: new TelegramAdapter(config),
     });
   }
 

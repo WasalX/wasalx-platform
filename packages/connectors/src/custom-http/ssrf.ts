@@ -106,7 +106,7 @@ export function isBlockedAddress(address: string): boolean {
       : true;
 }
 
-async function resolveAndValidate(
+export async function resolveAndValidate(
   hostname: string,
   resolve: ResolveDns,
 ): Promise<Array<{ address: string; family: number }>> {

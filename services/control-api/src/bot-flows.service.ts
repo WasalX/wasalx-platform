@@ -364,6 +364,8 @@ export class BotFlowsService {
       connection.provider,connection.engine,connection.state AS connection_state,assignment.flow_family_id,
       COALESCE(NULLIF(version.definition->>'name',''),family.name) AS flow_name,assignment.flow_version_id,
       version.version,assignment.zammad_group_id,assignment.agent_prefix,assignment.agent_identity_placement,
+      assignment.business_hours_mode,assignment.business_hours_calendar_id,
+      assignment.after_hours_acknowledgement_template,assignment.after_hours_reply_period_minutes,
       assignment.state,assignment.revision,assignment.created_at,assignment.updated_at
       FROM bot_assignments assignment
       JOIN connections connection ON connection.tenant_id=assignment.tenant_id AND connection.id=assignment.connection_id
@@ -1262,18 +1264,28 @@ export class BotFlowsService {
   assign(principal: Principal, idempotencyKey: string, requestId: string, body: unknown) {
     const input = assignment(body);
     const ids = [input.connectionId, input.familyId] as const;
-    const [requestSha256, legacyUuidSha256] = uuidReplayDigests(
+    const [requestSha256] = uuidReplayDigests(
       (connectionId, familyId) => hash({action:"ASSIGN",attributionPolicy:"PRESERVE_OMITTED",input:{...input,connectionId,familyId}}), ...ids,
     );
-    // Older receipts expanded omitted attribution defaults.
-    const legacyRequestSha256 = [legacyUuidSha256, ...uuidReplayDigests(
-      (connectionId, familyId) => hash({action:"ASSIGN",input:{...input,connectionId,familyId,
-        agentPrefix:input.agentPrefix??"Agent:",agentIdentityPlacement:input.agentIdentityPlacement??"HEADER"}}), ...ids,
-    )];
+    // Older receipts may omit the attribution policy and either or both
+    // attribution defaults. Keep every pre-expansion receipt replayable.
+    const oldInput=(connectionId:string,familyId:string)=>({connectionId,familyId,zammadGroupId:input.zammadGroupId});
+    const legacyInput=(connectionId:string,familyId:string)=>({
+      ...oldInput(connectionId,familyId),
+      agentPrefix:input.agentPrefix??"Agent:",
+      agentIdentityPlacement:input.agentIdentityPlacement??"HEADER",
+    });
+    const replayDigests=[
+      requestSha256,
+      ...uuidReplayDigests((connectionId,familyId)=>hash({action:"ASSIGN",input:oldInput(connectionId,familyId)}),...ids),
+      ...uuidReplayDigests((connectionId,familyId)=>hash({action:"ASSIGN",input:legacyInput(connectionId,familyId)}),...ids),
+      ...uuidReplayDigests((connectionId,familyId)=>hash({action:"ASSIGN",attributionPolicy:"PRESERVE_OMITTED",input:oldInput(connectionId,familyId)}),...ids),
+      ...uuidReplayDigests((connectionId,familyId)=>hash({action:"ASSIGN",attributionPolicy:"PRESERVE_OMITTED",input:legacyInput(connectionId,familyId)}),...ids),
+    ];
     input.connectionId = input.connectionId.toLowerCase();
     input.familyId = input.familyId.toLowerCase();
     return(async()=>{
-    const replay=await this.operationReplay(principal,"ASSIGN",idempotencyKey,requestSha256,legacyRequestSha256);if(replay)return replay;
+    const replay=await this.operationReplay(principal,"ASSIGN",idempotencyKey,requestSha256,replayDigests);if(replay)return replay;
     const current=(await this.database.withTenant(principal.tenantId,async client=>(await client.query<{id:string}>("SELECT id FROM bot_flow_versions WHERE tenant_id=$1 AND family_id=$2 AND state='ACTIVE'",[principal.tenantId,input.familyId])).rows[0]));
     if(!current)throw new NotFoundException("The active bot flow was not found");
     const prepared=await this.prepareFixedHandoffOwners(principal.tenantId,current.id);
@@ -1305,17 +1317,25 @@ export class BotFlowsService {
           throw error;
         }
         if (!row) throw new Error("Bot flow assignment did not return a result");
-        const attribution=(await client.query<{agent_prefix:string;agent_identity_placement:"HEADER"|"FOOTER"|"OFF"}>(`UPDATE bot_assignments
-          SET agent_prefix=COALESCE($1,agent_prefix),agent_identity_placement=COALESCE($2,agent_identity_placement)
-          WHERE tenant_id=$3 AND id=$4 RETURNING agent_prefix,agent_identity_placement`,[
-          input.agentPrefix??null,input.agentIdentityPlacement??null,principal.tenantId,row.assignment_id,
+        const attribution=(await client.query<{agent_prefix:string;agent_identity_placement:"HEADER"|"FOOTER"|"OFF";business_hours_mode:string;business_hours_calendar_id:string|null;after_hours_acknowledgement_template:string|null;after_hours_reply_period_minutes:number}>(`UPDATE bot_assignments
+          SET agent_prefix=COALESCE($1,agent_prefix),agent_identity_placement=COALESCE($2,agent_identity_placement),
+              business_hours_mode=$3,business_hours_calendar_id=$4,after_hours_acknowledgement_template=$5,
+              after_hours_reply_period_minutes=$6
+          WHERE tenant_id=$7 AND id=$8 RETURNING agent_prefix,agent_identity_placement,business_hours_mode,business_hours_calendar_id,
+            after_hours_acknowledgement_template,after_hours_reply_period_minutes`,[
+          input.agentPrefix??null,input.agentIdentityPlacement??null,input.businessHoursMode,input.businessHoursCalendarId??null,
+          input.afterHoursAcknowledgementTemplate??null,input.afterHoursReplyPeriodMinutes,principal.tenantId,row.assignment_id,
         ])).rows[0];
         if(!attribution)throw new Error("Bot assignment attribution did not return a result");
         const result = { assignmentId: row.assignment_id, flowVersionId: row.flow_version_id, ...input,
-          agentPrefix:attribution.agent_prefix,agentIdentityPlacement:attribution.agent_identity_placement,revision: Number(row.revision) };
+          agentPrefix:attribution.agent_prefix,agentIdentityPlacement:attribution.agent_identity_placement,
+          businessHoursMode:attribution.business_hours_mode??input.businessHoursMode,
+          businessHoursCalendarId:attribution.business_hours_calendar_id??input.businessHoursCalendarId,
+          afterHoursAcknowledgementTemplate:attribution.after_hours_acknowledgement_template??input.afterHoursAcknowledgementTemplate,
+          afterHoursReplyPeriodMinutes:Number(attribution.after_hours_reply_period_minutes??input.afterHoursReplyPeriodMinutes),revision: Number(row.revision) };
         await appendAudit(client, principal, { action: "bot_flow.assigned", targetType: "bot_assignment", targetId: row.assignment_id, requestId, newValue: result });
         return result;
-      },legacyRequestSha256,
+      },replayDigests,
     ));
     })();
   }
@@ -1553,7 +1573,14 @@ function activation(value: unknown) {
 
 function assignment(value: unknown) {
   const body = object(value, "Assignment request");
-  return { connectionId: uuid(body.connectionId, "Connection ID"), familyId: uuid(body.familyId, "Bot flow family ID"), zammadGroupId: boundedText(body.zammadGroupId, "Zammad group ID", 80),agentPrefix:body.agentPrefix===undefined?undefined:boundedText(body.agentPrefix,"Agent prefix",80),agentIdentityPlacement:body.agentIdentityPlacement===undefined?undefined:agentIdentityPlacement(body.agentIdentityPlacement) };
+  const businessHoursMode=body.businessHoursMode===undefined?"ALWAYS":body.businessHoursMode;
+  if(businessHoursMode!=="ALWAYS"&&businessHoursMode!=="ZAMMAD_CALENDAR")throw new BadRequestException("Business-hours mode is invalid");
+  const businessHoursCalendarId=body.businessHoursCalendarId===undefined?undefined:boundedText(body.businessHoursCalendarId,"Business-hours calendar ID",128);
+  const afterHoursAcknowledgementTemplate=body.afterHoursAcknowledgementTemplate===undefined?undefined:boundedText(body.afterHoursAcknowledgementTemplate,"After-hours acknowledgement template",1000);
+  if(businessHoursMode==="ZAMMAD_CALENDAR"&&!businessHoursCalendarId)throw new BadRequestException("A business-hours calendar is required");
+  if(businessHoursMode==="ALWAYS"&&(businessHoursCalendarId||afterHoursAcknowledgementTemplate))throw new BadRequestException("After-hours settings require a Zammad calendar");
+  const afterHoursReplyPeriodMinutes=body.afterHoursReplyPeriodMinutes===undefined?1440:boundedNumber(body.afterHoursReplyPeriodMinutes,1,10080,"After-hours reply period");
+  return { connectionId: uuid(body.connectionId, "Connection ID"), familyId: uuid(body.familyId, "Bot flow family ID"), zammadGroupId: boundedText(body.zammadGroupId, "Zammad group ID", 80),agentPrefix:body.agentPrefix===undefined?undefined:boundedText(body.agentPrefix,"Agent prefix",80),agentIdentityPlacement:body.agentIdentityPlacement===undefined?undefined:agentIdentityPlacement(body.agentIdentityPlacement),businessHoursMode,businessHoursCalendarId,afterHoursAcknowledgementTemplate,afterHoursReplyPeriodMinutes };
 }
 
 function assignmentState(value:unknown){const body=object(value,"Assignment state request");if(body.state!=="ACTIVE"&&body.state!=="PAUSED")throw new BadRequestException("Assignment state is invalid");return{state:body.state,expectedRevision:boundedNumber(body.expectedRevision,1,Number.MAX_SAFE_INTEGER,"Expected revision")}}

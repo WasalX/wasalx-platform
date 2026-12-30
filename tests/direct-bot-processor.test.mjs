@@ -17,6 +17,27 @@ class InboundProcessor extends ProductionInboundProcessor {
 
 const directEvent=(id="direct-event")=>({id,tenantId:"t1",connectionId:"c1",provider:"waha",providerEventId:id,eventType:"message.any",attempts:1,payload:{event:"message.any",payload:{id:`message-${id}`,from:"12025550102@c.us",body:"Hello",timestamp:1_700_000_000}}});
 
+test("direct after-hours replies use the event instant and a controlled calendar clock",async()=>{
+  let clock=Date.parse("2026-01-05T20:00:00.000Z");
+  let calendarLoads=0;
+  const processor=new InboundProcessor({}, {resolve:async()=>({token:"zammad-token"})}, undefined, 8, undefined, undefined, {now:()=>clock});
+  const zammad={businessCalendars:async()=>{
+    calendarLoads+=1;
+    return new Map([["calendar-1",{timeZone:"UTC",workingHours:{mon:[["09:00","17:00"]]},holidays:new Set()}]]);
+  }};
+  const context={assignmentId:"assignment-1",businessHoursMode:"ZAMMAD_CALENDAR",businessHoursCalendarId:"calendar-1",
+    afterHoursAcknowledgementTemplate:"We are closed.",afterHoursReplyPeriodMinutes:60,zammadBaseUrl:"https://zammad.example",zammadSecretReference:"secret"};
+  const message={fromMe:false,input:{type:"text"},timestamp:new Date(clock)};
+  const event={...directEvent("after-hours"),receivedAt:new Date(clock).toISOString()};
+  assert.deepEqual(await processor.directAfterHoursReply(event,context,message,zammad,"zammad-token"),{text:"We are closed.",periodMinutes:60});
+  event.receivedAt="2026-01-05T10:00:00.000Z";
+  assert.equal(await processor.directAfterHoursReply(event,context,message,zammad,"zammad-token"),undefined);
+  clock+=1_000;
+  event.receivedAt="2026-01-05T21:00:00.000Z";
+  assert.deepEqual(await processor.directAfterHoursReply(event,context,message,zammad,"zammad-token"),{text:"We are closed.",periodMinutes:60});
+  assert.equal(calendarLoads,1,"the controlled clock keeps the tenant calendar cache stable");
+});
+
 test("distinguishes an unassigned direct chat from temporarily unavailable dependencies",async()=>{
   const repository=(assigned)=>new InboundRepository({connect:async()=>({
     query:async(sql)=>{
@@ -60,7 +81,7 @@ for(const support of [false,true])test(`direct Meta hydration preserves identity
   assert.equal(context?.clientRoute?.status,support?"FALLBACK":undefined);
   assert.equal(context?.participantName,"Maha");
   assert.equal(context?.participantPhone,"12025550135");
-  assert.deepEqual(context?.metaCredentialContext,{providerSessionId:"90000000-0000-4000-8000-000000000001",phoneNumberId:"15550001111",wabaId:"waba-1",proof,lifecycle});
+  assert.deepEqual(context?.metaCredentialContext,{providerSessionId:"90000000-0000-4000-8000-000000000001",phoneNumberId:"15550001111",wabaId:"waba-1",appId:"123456789",proof,lifecycle});
   const verified=await repository.directContext(event,"12025550134@lid","12025550134@lid","12025550135");
   assert.equal(verified?.zammadGroup,support?"8":"2","Verified phone routing still requires a support entry group");
   assert.equal(verified?.clientRoute?.clientId,support?"verified-phone":undefined);

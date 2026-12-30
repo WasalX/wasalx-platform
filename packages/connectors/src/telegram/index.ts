@@ -1,0 +1,708 @@
+import { timingSafeEqual } from "node:crypto";
+import {
+  fetchWithPool,
+  getSharedOutboundHttpPool,
+  readBoundedBytes,
+  UTF8_FATAL_DECODER,
+} from "../../../core/src/http-pool.js";
+import {
+  ChannelCapabilitiesSchema,
+  type ChannelCapabilities,
+} from "../../../core/src/messaging-contract.js";
+import {
+  ProviderError,
+  type ConnectionState,
+  type MessagingProviderAdapter,
+  type ProviderGroup,
+  type ProviderIdentity,
+  type ProviderMessage,
+  type SendMessage,
+} from "../types.js";
+import type { ConnectorSecretResolver } from "../slack/index.js";
+import type { ConnectorConnectionContext } from "../slack/index.js";
+import {
+  assertPublicProviderEndpoint,
+  canonicalProviderBaseUrl,
+  type ResolveDns,
+} from "../provider-endpoint-policy.js";
+import { OutboundRequestError } from "../custom-http/ssrf.js";
+
+const DEFAULT_BASE_URL = "https://api.telegram.org";
+const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_RESPONSE_BYTES = 2_000_000;
+const MAX_TOKEN_LENGTH = 4_096;
+
+export const TELEGRAM_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
+  ChannelCapabilitiesSchema.parse({
+    text: true,
+    media: true,
+    location: true,
+    choices: "BUTTONS",
+    templates: false,
+    flows: false,
+    reactions: false,
+    groups: true,
+    direct: true,
+    customerServiceWindowSeconds: null,
+  }),
+);
+
+export type TelegramConfig = {
+  connectionContextFor?: (
+    connectionId: string,
+  ) =>
+    | ConnectorConnectionContext
+    | undefined
+    | Promise<ConnectorConnectionContext | undefined>;
+  credentialsFor?: (context: ConnectorConnectionContext) =>
+    | Promise<
+        | { botToken: string; webhookSecretToken: string }
+        | ({
+            botToken: string;
+            webhookSecretToken: string;
+          } & ConnectorConnectionContext)
+        | undefined
+      >
+    | { botToken: string; webhookSecretToken: string }
+    | ({
+        botToken: string;
+        webhookSecretToken: string;
+      } & ConnectorConnectionContext)
+    | undefined;
+  resolveSecret?: ConnectorSecretResolver;
+  baseUrl?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+  resolveDns?: ResolveDns;
+  identityFor?: (connectionId: string) => ProviderIdentity;
+};
+
+type TelegramCredentialBinding = ConnectorConnectionContext & {
+  botToken: string;
+  webhookSecretToken: string;
+};
+
+export function verifyTelegramWebhookSecret(
+  headers: Headers,
+  expectedSecret: string,
+): true {
+  const actual = headers.get("x-telegram-bot-api-secret-token");
+  if (
+    !actual ||
+    !expectedSecret ||
+    actual.length > 256 ||
+    expectedSecret.length > 256
+  ) {
+    throw invalidWebhook("Telegram webhook secret is invalid");
+  }
+  const actualBytes = Buffer.from(actual, "utf8");
+  const expectedBytes = Buffer.from(expectedSecret, "utf8");
+  if (
+    actualBytes.length !== expectedBytes.length ||
+    !timingSafeEqual(actualBytes, expectedBytes)
+  ) {
+    throw invalidWebhook("Telegram webhook secret is invalid");
+  }
+  return true;
+}
+
+export class TelegramAdapter implements MessagingProviderAdapter {
+  // Telegram is registered through the widened neutral registry provider name.
+  readonly provider = "telegram" as unknown as "waha" | "meta";
+  readonly channelType = "TELEGRAM" as const;
+  readonly capabilities = TELEGRAM_CHANNEL_CAPABILITIES;
+  private readonly config: TelegramConfig;
+  private readonly baseUrl: URL;
+  private readonly timeoutMs: number;
+
+  constructor(config: TelegramConfig) {
+    if (!config || typeof config !== "object")
+      throw new Error("Telegram configuration is required");
+    this.config = config;
+    this.baseUrl = apiBaseUrl(config.baseUrl ?? DEFAULT_BASE_URL);
+    this.timeoutMs = boundedTimeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    if (!config.connectionContextFor)
+      throw new Error("Telegram connection context resolver is required");
+    if (!config.credentialsFor)
+      throw new Error("Telegram connection credentials resolver is required");
+  }
+
+  async getState(connectionId: string): Promise<{ state: ConnectionState }> {
+    await this.resolveBinding(connectionId);
+    return { state: "WORKING" };
+  }
+
+  async getIdentity(connectionId: string): Promise<ProviderIdentity> {
+    const binding = await this.resolveBinding(connectionId);
+    if (this.config.identityFor) return this.config.identityFor(connectionId);
+    const result = await this.api<{
+      id?: unknown;
+      first_name?: unknown;
+      username?: unknown;
+    }>("getMe", {}, false, binding);
+    const id = integerString(result.id);
+    if (!id) throw invalidResponse("Telegram identity response is invalid");
+    const displayName = [string(result.first_name), string(result.username)]
+      .filter(Boolean)
+      .join(" @");
+    return {
+      phone: id,
+      ...(displayName ? { displayName } : {}),
+      sessionId: id,
+    };
+  }
+
+  async listGroups(connectionId: string): Promise<{ groups: ProviderGroup[] }> {
+    await this.resolveBinding(connectionId);
+    // Telegram Bot API does not expose a safe, complete group listing. Updates
+    // discover chats and the adapter returns an explicit empty page.
+    return { groups: [] };
+  }
+
+  async normalizeWebhook(
+    connectionId: string,
+    payload: unknown,
+    headers: Headers,
+  ): Promise<ProviderMessage | null> {
+    const binding = await this.resolveBinding(connectionId);
+    const secret = await this.resolveSecret(
+      binding.webhookSecretToken,
+      "webhook secret",
+      binding,
+    );
+    verifyTelegramWebhookSecret(headers, secret);
+    const update = record(payload);
+    if (!update) return null;
+    const callback = record(update.callback_query);
+    if (callback) return this.normalizeCallback(connectionId, update, callback);
+    const edited = record(update.edited_message);
+    const message = edited ?? record(update.message);
+    if (!message) return null;
+    return this.normalizeMessage(
+      connectionId,
+      update,
+      message,
+      Boolean(edited),
+    );
+  }
+
+  async send(
+    input: SendMessage,
+  ): Promise<{ externalMessageId: string; state: "SENT" }> {
+    const binding = await this.resolveBinding(input.connectionId);
+    if (input.tenantId !== undefined && input.tenantId !== binding.tenantId)
+      throw credentialContextError(
+        "Telegram tenant context does not match the connection",
+      );
+    const chatId = validChatId(input.groupId);
+    if (!chatId || input.text.length > 65_536)
+      throw new ProviderError(
+        "Telegram message content is invalid",
+        false,
+        "TELEGRAM_INVALID_REQUEST",
+      );
+    if (input.template || input.flow || input.reaction)
+      throw new ProviderError(
+        "Telegram message content is unsupported",
+        false,
+        "TELEGRAM_UNSUPPORTED_MESSAGE",
+      );
+    const reply = input.replyToMessageId
+      ? {
+          reply_parameters: {
+            message_id: validMessageId(input.replyToMessageId),
+          },
+        }
+      : {};
+    const markup = input.choices
+      ? {
+          reply_markup: {
+            inline_keyboard: [
+              input.choices.options.slice(0, 100).map((option) => ({
+                text: option.label,
+                callback_data: option.id,
+              })),
+            ],
+          },
+        }
+      : {};
+    const base = { chat_id: chatId, ...reply, ...markup };
+    let method = "sendMessage";
+    let body: Record<string, unknown> = { ...base, text: input.text };
+    if (input.location) {
+      method = "sendLocation";
+      body = {
+        ...base,
+        latitude: input.location.latitude,
+        longitude: input.location.longitude,
+      };
+    } else if (input.media) {
+      if (!input.media.providerMediaId)
+        throw new ProviderError(
+          "Telegram media must be prepared before sending",
+          false,
+          "TELEGRAM_MEDIA_UNPREPARED",
+        );
+      method = input.media.mimeType.toLowerCase().startsWith("image/")
+        ? "sendPhoto"
+        : "sendDocument";
+      body = {
+        ...base,
+        [method === "sendPhoto" ? "photo" : "document"]:
+          input.media.providerMediaId,
+        ...(input.text ? { caption: input.text } : {}),
+      };
+    }
+    const result = await this.api<{ message_id?: unknown }>(
+      method,
+      body,
+      true,
+      binding,
+    );
+    const messageId = integerString(result.message_id);
+    if (!messageId)
+      throw invalidResponse("Telegram response did not include a message ID");
+    return { externalMessageId: messageId, state: "SENT" };
+  }
+
+  async setWebhook(
+    connectionId: string,
+    webhookUrl: string,
+  ): Promise<{ accepted: true }> {
+    const binding = await this.resolveBinding(connectionId);
+    const url = safeHttpsUrl(webhookUrl, "Telegram webhook URL");
+    await this.assertEndpoint();
+    const secret = await this.resolveSecret(
+      binding.webhookSecretToken,
+      "webhook secret",
+      binding,
+    );
+    if (secret.length < 1 || secret.length > 256)
+      throw new ProviderError(
+        "Telegram webhook secret is invalid",
+        false,
+        "TELEGRAM_SECRET_INVALID",
+      );
+    await this.api(
+      "setWebhook",
+      { url: url.toString(), secret_token: secret },
+      true,
+      binding,
+    );
+    return { accepted: true };
+  }
+
+  private normalizeMessage(
+    connectionId: string,
+    update: Record<string, unknown>,
+    message: Record<string, unknown>,
+    edited: boolean,
+  ): ProviderMessage | null {
+    const chat = record(message.chat);
+    const sender = record(message.from);
+    const chatId = validChatId(chat?.id);
+    const messageId = integerString(message.message_id);
+    const senderId = integerString(sender?.id) ?? chatId;
+    const timestamp = telegramTimestamp(message.date);
+    if (!chatId || !messageId || !senderId || !timestamp) return null;
+    const chatType = telegramChatType(
+      string(chat?.type),
+      message.message_thread_id !== undefined,
+    );
+    const threadId = integerString(message.message_thread_id);
+    const media = telegramMedia(message);
+    const text =
+      string(message.text) ?? string(message.caption) ?? (media ? "" : "");
+    const reply = record(message.reply_to_message);
+    const quotedMessageId = integerString(reply?.message_id);
+    const eventId = integerString(update.update_id) ?? messageId;
+    const name = [string(sender?.first_name), string(sender?.last_name)]
+      .filter(Boolean)
+      .join(" ");
+    return {
+      provider: "telegram" as unknown as "waha",
+      connectionId,
+      eventId,
+      messageId,
+      groupId: chatId,
+      participantId: senderId,
+      ...(name ? { participantName: name } : {}),
+      eventKind: edited ? "EDITED" : "MESSAGE",
+      text: text.normalize("NFC").slice(0, 65_536),
+      ...(quotedMessageId ? { quotedMessageId } : {}),
+      ...(threadId ? { threadId } : {}),
+      fromApi: false,
+      fromMe: false,
+      timestamp,
+      chatType,
+      ...(media ? { media } : {}),
+    };
+  }
+
+  private normalizeCallback(
+    connectionId: string,
+    update: Record<string, unknown>,
+    callback: Record<string, unknown>,
+  ): ProviderMessage | null {
+    const message = record(callback.message);
+    const chat = record(message?.chat);
+    const sender = record(callback.from);
+    const chatId = validChatId(chat?.id);
+    const messageId =
+      integerString(message?.message_id) ?? integerString(callback.id);
+    const senderId = integerString(sender?.id);
+    const callbackId = string(callback.id);
+    const data = string(callback.data);
+    const timestamp =
+      telegramTimestamp(message?.date) ?? new Date().toISOString();
+    if (!chatId || !messageId || !senderId || !callbackId || !data) return null;
+    return {
+      provider: "telegram" as unknown as "waha",
+      connectionId,
+      eventId: integerString(update.update_id) ?? callbackId,
+      messageId: `callback:${callbackId}`,
+      groupId: chatId,
+      participantId: senderId,
+      eventKind: "CHOICE",
+      text: data,
+      choice: { id: data, label: data },
+      quotedMessageId: messageId,
+      fromApi: false,
+      fromMe: false,
+      timestamp,
+      chatType: telegramChatType(
+        string(chat?.type),
+        message?.message_thread_id !== undefined,
+      ),
+    };
+  }
+
+  private async api<T extends Record<string, unknown>>(
+    method: string,
+    body: Record<string, unknown>,
+    mutation = false,
+    binding: TelegramCredentialBinding,
+  ): Promise<T> {
+    await this.assertEndpoint();
+    const token = await this.resolveSecret(
+      binding.botToken,
+      "bot token",
+      binding,
+    );
+    const endpoint = new URL(`/bot${token}/${method}`, this.baseUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const response = await fetchWithPool(
+        endpoint,
+        {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+          redirect: "error",
+          signal: controller.signal,
+        },
+        getSharedOutboundHttpPool("telegram-api"),
+        this.config.fetchImpl,
+      );
+      const value = await readJson(response);
+      if (!response.ok || value?.ok !== true)
+        throw new ProviderError(
+          "Telegram API request was rejected",
+          response.status === 408 || response.status >= 500,
+          "TELEGRAM_API_REJECTED",
+          response.status,
+          !mutation,
+        );
+      const result = record(value.result);
+      if (!result) throw invalidResponse("Telegram response was invalid");
+      return result as T;
+    } catch (error) {
+      if (error instanceof ProviderError) throw error;
+      throw new ProviderError(
+        "Telegram API request timed out or the network was unavailable",
+        true,
+        "TELEGRAM_NETWORK",
+        undefined,
+        !mutation,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async assertEndpoint(): Promise<void> {
+    try {
+      await assertPublicProviderEndpoint(this.baseUrl, this.config.resolveDns);
+    } catch (error) {
+      const reason =
+        error instanceof OutboundRequestError ? error.code : "DNS_FAILED";
+      throw new ProviderError(
+        "Telegram API endpoint is not allowed",
+        false,
+        `TELEGRAM_ENDPOINT_${reason}`,
+      );
+    }
+  }
+
+  private async resolveBinding(
+    connectionId: string,
+  ): Promise<TelegramCredentialBinding> {
+    const context = await this.config.connectionContextFor?.(connectionId);
+    if (!validConnectionContext(context, connectionId))
+      throw credentialContextError(
+        "Telegram connection context is unavailable",
+      );
+    const credentials = await this.config.credentialsFor!(context);
+    if (
+      !credentials ||
+      !credentials.botToken ||
+      !credentials.webhookSecretToken
+    )
+      throw credentialContextError(
+        "Telegram connection credentials are unavailable",
+      );
+    if (
+      ("connectionId" in credentials &&
+        credentials.connectionId !== context.connectionId) ||
+      ("tenantId" in credentials && credentials.tenantId !== context.tenantId)
+    )
+      throw credentialContextError(
+        "Telegram credentials do not belong to the connection",
+      );
+    return {
+      ...context,
+      botToken: credentials.botToken,
+      webhookSecretToken: credentials.webhookSecretToken,
+    };
+  }
+
+  private async resolveSecret(
+    value: string,
+    purpose: string,
+    context: ConnectorConnectionContext,
+  ): Promise<string> {
+    if (!value.startsWith("secret://")) return value;
+    if (!this.config.resolveSecret)
+      throw new ProviderError(
+        `Telegram ${purpose} is unavailable`,
+        false,
+        "TELEGRAM_SECRET_UNAVAILABLE",
+      );
+    const resolved = await this.config.resolveSecret(value, purpose, context);
+    const token =
+      typeof resolved === "string"
+        ? resolved
+        : (resolved.token ?? resolved.accessToken ?? resolved.value);
+    if (
+      !token ||
+      token.length > MAX_TOKEN_LENGTH ||
+      hasControlCharacters(token)
+    )
+      throw new ProviderError(
+        `Telegram ${purpose} is unavailable`,
+        false,
+        "TELEGRAM_SECRET_INVALID",
+      );
+    return token;
+  }
+}
+
+function telegramMedia(
+  message: Record<string, unknown>,
+): ProviderMessage["media"] | undefined {
+  const photo = Array.isArray(message.photo) ? message.photo.at(-1) : undefined;
+  const document = record(message.document);
+  const voice = record(message.voice);
+  const audio = record(message.audio);
+  const video = record(message.video);
+  if (photo && record(photo))
+    return {
+      type: "image",
+      ...(string(record(photo)?.file_id)
+        ? { url: `telegram-file://${string(record(photo)?.file_id)}` }
+        : {}),
+      mimeType: "image/*",
+    };
+  if (document)
+    return {
+      type: "document",
+      ...(string(document.file_id)
+        ? { url: `telegram-file://${string(document.file_id)}` }
+        : {}),
+      ...(string(document.mime_type)
+        ? { mimeType: string(document.mime_type) }
+        : {}),
+      ...(string(document.file_name)
+        ? { fileName: string(document.file_name) }
+        : {}),
+    };
+  if (voice)
+    return {
+      type: "audio",
+      ...(string(voice.file_id)
+        ? { url: `telegram-file://${string(voice.file_id)}` }
+        : {}),
+      ...(string(voice.mime_type) ? { mimeType: string(voice.mime_type) } : {}),
+    };
+  if (audio)
+    return {
+      type: "audio",
+      ...(string(audio.file_id)
+        ? { url: `telegram-file://${string(audio.file_id)}` }
+        : {}),
+      ...(string(audio.mime_type) ? { mimeType: string(audio.mime_type) } : {}),
+    };
+  if (video)
+    return {
+      type: "video",
+      ...(string(video.file_id)
+        ? { url: `telegram-file://${string(video.file_id)}` }
+        : {}),
+      ...(string(video.mime_type) ? { mimeType: string(video.mime_type) } : {}),
+    };
+  return undefined;
+}
+
+function telegramChatType(
+  type: string | undefined,
+  forum: boolean,
+): ProviderMessage["chatType"] {
+  if (type === "private") return "DIRECT";
+  if (forum) return "FORUM";
+  if (type === "supergroup") return "SUPERGROUP";
+  return "GROUP";
+}
+function validChatId(value: unknown): string | undefined {
+  const result = integerString(value);
+  return result && result.length <= 32 ? result : undefined;
+}
+function validMessageId(value: string): number {
+  const result = integerString(value);
+  const numeric = result === undefined ? NaN : Number(result);
+  if (!result || !Number.isSafeInteger(numeric) || numeric < 1)
+    throw new ProviderError(
+      "Telegram reply message ID is invalid",
+      false,
+      "TELEGRAM_INVALID_REQUEST",
+    );
+  return numeric;
+}
+function integerString(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value))
+    return String(value);
+  if (typeof value === "string" && /^-?\d{1,32}$/u.test(value)) return value;
+  return undefined;
+}
+function telegramTimestamp(value: unknown): string | undefined {
+  const number =
+    typeof value === "number" && Number.isSafeInteger(value)
+      ? value
+      : undefined;
+  if (!number || number < 1) return undefined;
+  const date = new Date(number * 1_000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+function string(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= 65_536
+    ? value
+    : undefined;
+}
+function hasControlCharacters(value: string): boolean {
+  return [...value].some((character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return code < 32 || code === 127;
+  });
+}
+function invalidWebhook(message: string): ProviderError {
+  return new ProviderError(message, false, "TELEGRAM_INVALID_WEBHOOK");
+}
+function invalidResponse(message: string): ProviderError {
+  return new ProviderError(message, false, "TELEGRAM_INVALID_RESPONSE");
+}
+function credentialContextError(message: string): ProviderError {
+  return new ProviderError(
+    message,
+    false,
+    "TELEGRAM_CREDENTIAL_CONTEXT_INVALID",
+  );
+}
+function validConnectionContext(
+  value: ConnectorConnectionContext | undefined,
+  connectionId: string,
+): value is ConnectorConnectionContext {
+  return Boolean(
+    value &&
+    value.connectionId === connectionId &&
+    boundedContextId(value.connectionId) &&
+    boundedContextId(value.tenantId),
+  );
+}
+function boundedContextId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z0-9._:-]{1,256}$/u.test(value)
+    ? value
+    : undefined;
+}
+function boundedTimeout(value: number): number {
+  if (!Number.isInteger(value) || value < 1_000 || value > 60_000)
+    throw new Error("Telegram request timeout is invalid");
+  return value;
+}
+function safeHttpsUrl(value: string, label: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${label} is invalid`);
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    throw new Error(`${label} is invalid`);
+  return url;
+}
+function apiBaseUrl(value: string): URL {
+  return canonicalProviderBaseUrl(
+    value,
+    new URL(DEFAULT_BASE_URL).origin,
+    "",
+    "Telegram API base URL",
+  );
+}
+async function readJson(
+  response: Response,
+): Promise<Record<string, unknown> | undefined> {
+  const bytes = await readBoundedBytes(
+    response,
+    MAX_RESPONSE_BYTES,
+    () =>
+      new ProviderError(
+        "Telegram response was oversized",
+        false,
+        "TELEGRAM_INVALID_RESPONSE",
+      ),
+  );
+  if (!bytes.byteLength) return undefined;
+  try {
+    const value = JSON.parse(UTF8_FATAL_DECODER.decode(bytes)) as unknown;
+    return record(value);
+  } catch {
+    throw new ProviderError(
+      "Telegram response was invalid",
+      false,
+      "TELEGRAM_INVALID_RESPONSE",
+    );
+  }
+}
