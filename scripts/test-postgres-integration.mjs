@@ -99,6 +99,7 @@ import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
+import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
@@ -6334,6 +6335,7 @@ if (shouldRun("workspaceClosure")) {
       PROVISIONING_DATABASE_URL:provisioningUrl.toString(),SUPPORT_ACCESS_DATABASE_URL:supportUrl.toString(),
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
+    ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
     ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],

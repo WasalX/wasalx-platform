@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { can, tenantRoles } from "../lib/tenant-permissions.ts";
+import { activationChecklist } from "../lib/activation-checklist.ts";
 
 const now = Date.parse("2026-12-07T12:00:00Z");
 const ago = (minutes) => new Date(now - minutes * 60_000).toISOString();
@@ -147,7 +148,7 @@ const outage = data({
   health: { zammad: { state: "DEGRADED" } },
 });
 
-let server, Home, Notices, dashboard, Provider, Panel, HelpDesk;
+let server, Home, Notices, dashboard, Provider, Panel, HelpDesk, NoticeBanner;
 before(async () => {
   server = await createServer({
     configFile: false,
@@ -157,7 +158,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, hmr: false, watch: null, ws: false },
   });
-  [Home, Notices, dashboard, Provider, Panel, HelpDesk] = await Promise.all(
+  [Home, Notices, dashboard, Provider, Panel, HelpDesk, NoticeBanner] = await Promise.all(
     [
       "Home.tsx",
       "NotificationCenter.tsx",
@@ -165,6 +166,7 @@ before(async () => {
       "I18nProvider.tsx",
       "NotificationPanel.tsx",
       "HelpDeskCheck.tsx",
+      "PlatformNoticeBanner.tsx",
     ].map((file) => server.ssrLoadModule(`/app/${file}`)),
   );
 });
@@ -597,18 +599,42 @@ test("an old help desk reading is neutral with its age on every screen, and neve
 test("first setup is offered once, only to people who may connect a number", () => {
   const empty = data({ connections: [], groups: [] });
   for (const role of tenantRoles) {
-    const page = text(
-      home(role, { data: empty, numbers: { ...none, state: "none" } }),
+    const markup = home(
+      role,
+      { data: empty, numbers: { ...none, state: "none" } },
     );
+    const page = text(markup);
     const may = can(role, "connection:write");
     assert.equal(
       page.includes("Set up your workspace Connect a number"),
       may,
       role,
     );
-    assert.equal(page.match(/ Connect /gu)?.length ?? 0, may ? 2 : 0);
+    assert.equal(
+      markup.match(/<li\b/gu)?.length ?? 0,
+      may ? 3 + activationChecklist.length : 0,
+      role,
+    );
+    if (may)
+      for (const row of activationChecklist) {
+        assert.match(
+          page,
+          new RegExp(getMessages("en")[`home.setup.${row.key}`], "u"),
+        );
+        assert.match(
+          page,
+          new RegExp(getMessages("en")[`home.setup.${row.key}Action`], "u"),
+        );
+      }
     assert.equal(page.includes("No numbers connected"), !may, role);
   }
+});
+
+test("status acknowledgement headers carry the portal CSRF token", () => {
+  assert.deepEqual(NoticeBanner.statusAcknowledgementHeaders("synthetic-csrf"), {
+    "content-type": "application/json",
+    "x-wasalx-csrf": "synthetic-csrf",
+  });
 });
 
 test("a connected number without a group leads to the groups, once and only for a quiet workspace", () => {

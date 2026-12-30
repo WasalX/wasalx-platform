@@ -1,13 +1,23 @@
 import { isControlPlaneBackend } from "./backend.ts";
 import { readBoundedJson } from "./bounded-json.ts";
+import {
+  parsePublicStatus,
+  type PublicStatus,
+} from "../packages/core/src/platform-status.ts";
 
 export const SERVICE_NAMES = ["workspace", "signIn", "messaging"] as const;
+/** The status projection contains database-bounded 2,000-character body fields. */
+export const PUBLIC_STATUS_MAX_BYTES = 262_144;
 export type ServiceName = (typeof SERVICE_NAMES)[number];
 export type ServiceState = "operational" | "degraded" | "outage" | "unknown";
 export type ServiceStatus = {
   overall: ServiceState;
   services: Partial<Record<ServiceName, ServiceState>>;
   checkedAt: string;
+  components?: PublicStatus["components"];
+  incidents?: PublicStatus["incidents"];
+  maintenance?: PublicStatus["maintenance"];
+  notices?: PublicStatus["notices"];
 };
 
 type Probes = {
@@ -46,11 +56,35 @@ export async function checkServiceStatus(
     (["outage", "degraded", "unknown"] as const).find((value) =>
       Object.values(services).includes(value),
     ) ?? "operational";
-  return { overall, services, checkedAt: now.toISOString() };
+  return {
+    overall,
+    services,
+    checkedAt: now.toISOString(),
+    ...(api?.components instanceof Array
+      ? { components: api.components as PublicStatus["components"] }
+      : {}),
+    ...(api?.incidents instanceof Array
+      ? { incidents: api.incidents as PublicStatus["incidents"] }
+      : {}),
+    ...(api?.maintenance instanceof Array
+      ? { maintenance: api.maintenance as PublicStatus["maintenance"] }
+      : {}),
+    ...(api?.notices instanceof Array
+      ? { notices: api.notices as PublicStatus["notices"] }
+      : {}),
+  };
 }
 
 const CACHE_MS = 30_000;
 let cached: { expires: number; result: Promise<ServiceStatus> } | undefined;
+
+export async function readPublicStatusPayload(
+  response: Response,
+): Promise<Record<string, unknown>> {
+  const value = await readBoundedJson<unknown>(response, PUBLIC_STATUS_MAX_BYTES);
+  parsePublicStatus(value);
+  return value as Record<string, unknown>;
+}
 
 /** Shares one set of checks between visitors for 30 seconds, so the public page cannot add load to a struggling service. */
 export function readServiceStatus(): Promise<ServiceStatus> {
@@ -71,6 +105,10 @@ async function load(): Promise<ServiceStatus> {
         messaging: "unknown",
       },
       checkedAt: new Date().toISOString(),
+      components: [],
+      incidents: [],
+      maintenance: [],
+      notices: [],
     };
   return checkServiceStatus({
     controlApi: async () => {
@@ -83,7 +121,7 @@ async function load(): Promise<ServiceStatus> {
         },
       );
       return response.ok
-        ? readBoundedJson<Record<string, unknown>>(response, 1_024)
+        ? readPublicStatusPayload(response)
         : null;
     },
     signIn: async () => {

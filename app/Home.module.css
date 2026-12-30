@@ -44,6 +44,20 @@ div.narrow {
   margin: 0;
 }
 
+.platformNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+  border: 1px solid var(--wx-hue-amber-border, var(--border));
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-hue-amber-soft);
+  padding: var(--wx-space-3) var(--wx-space-4);
+}
+
+.platformNotice span { display: flex; min-inline-size: 0; flex-direction: column; gap: var(--wx-space-1); }
+.platformNotice small { color: var(--muted); overflow-wrap: anywhere; }
+
 .notice b,
 .phoneOnly b {
   font-weight: var(--wx-weight-semibold);

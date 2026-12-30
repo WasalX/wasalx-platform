@@ -62,6 +62,7 @@ export const postgresScenarioGroups = [
     "wahaWorkerModeIdempotency",
     "workspaceClosure",
     "platformSettings",
+    "platformStatus",
     "productReleases",
     "groupChatReads",
   ],
