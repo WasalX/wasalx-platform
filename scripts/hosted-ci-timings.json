@@ -139,6 +139,7 @@
     "tests/hosted-ci-e2e-ownership-en.test.mjs": 17622,
     "tests/hosted-ci-e2e-ownership.test.mjs": 31334,
     "tests/hosted-ci-nightly-deploy.test.mjs": 15230,
+    "tests/release-ghcr-retention.test.mjs": 255,
     "tests/hosted-ci-security-browser.test.mjs": 18178,
     "tests/hosted-ci-sharding.test.mjs": 5586,
     "tests/hosted-ci.test.mjs": 3735,

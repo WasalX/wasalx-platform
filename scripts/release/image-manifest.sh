@@ -472,6 +472,35 @@ download_main_image_manifest() {
   gh run download "$run" --repo "$GITHUB_REPOSITORY" --name images-manifest --dir "$directory"
 }
 
+download_previous_main_image_manifest() {
+  local current=$1 directory=$2 candidates run commit selected=false
+  [[ "$current" =~ ^[0-9a-f]{40}$ ]] || {
+    echo '::error::Expected the current full main commit SHA' >&2
+    return 1
+  }
+  [[ -d "$directory" ]] || mkdir -p -- "$directory"
+  candidates=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+    --event push --status success --limit 30 --json databaseId,headSha \
+    --jq '.[] | [.databaseId, .headSha] | @tsv') || return
+  while IFS=$'\t' read -r run commit; do
+    [[ "$run" =~ ^[1-9][0-9]*$ && "$commit" =~ ^[0-9a-f]{40}$ && "$commit" != "$current" ]] || continue
+    [[ "$(successful_manifest_jobs "$run")" == 1 ]] || continue
+    rm -rf -- "$directory"/*
+    if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name images-manifest --dir "$directory"; then
+      if jq -e --arg commit "$commit" '
+        .schemaVersion == 1 and .repository == "WasalX/wasalx-platform" and
+        .platform == "linux/amd64" and .commit == $commit and
+        .publicationComplete == true and (.images | type == "object")
+      ' "$directory/images-manifest.json" >/dev/null; then
+        printf 'Selected verified prior main image manifest from %s (run %s).\n' "$commit" "$run" >&2
+        selected=true
+        break
+      fi
+    fi
+  done <<< "$candidates"
+  [[ "$selected" == true ]]
+}
+
 download_nightly_image_manifest() {
   local base=$1 directory=$2 mode=${3:-exact} candidates commit committed_at run jobs artifacts tree catalog complete reason summary
   local now tip_committed_at cutoff examined=0

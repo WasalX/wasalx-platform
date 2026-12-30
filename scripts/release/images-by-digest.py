@@ -1,12 +1,10 @@
 """Public-source image builds and inspected, signed digest receipts (linux/amd64)."""
 
 import argparse
-from fnmatch import fnmatchcase
 import hashlib
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
 import shlex
 import stat
@@ -14,10 +12,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from time import monotonic, sleep
 import tomllib
 import urllib.request
 import zipfile
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
+from time import monotonic, sleep
 
 from image_registry_retry import (
     TRANSIENT,
@@ -25,7 +25,6 @@ from image_registry_retry import (
     last_diagnostic,
     registry_output,
 )
-
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "WasalX/wasalx-platform"
@@ -99,6 +98,9 @@ PUBLIC_KEYS = {
 }
 ZAMMAD_PUBLIC_BASE = "ghcr.io/zammad/zammad@sha256:0aa8ea67e553a34187b9c80d5eab201eb9d3774a30c0ad22a83f22f1037ac100"
 _zammad_public_contract = None
+_tracked_path_cache = None
+_tracked_path_cache_root = None
+_tree_entry_cache = {}
 
 
 class HashingReader:
@@ -294,6 +296,261 @@ def context_sources(text):
                 return None
             paths.add(path)
     return paths
+
+
+def _tracked_paths():
+    """Return the checked-in source set used for conservative input discovery."""
+    global _tracked_path_cache, _tracked_path_cache_root
+    if _tracked_path_cache is not None and _tracked_path_cache_root == str(ROOT):
+        return _tracked_path_cache
+    child = subprocess.Popen(
+        ["git", "ls-files", "-z", "--cached"],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    raw, diagnostic = child.communicate()
+    require(
+        child.returncode == 0,
+        "Could not establish the checked-in source inventory"
+        + (f": {diagnostic.decode(errors='replace').strip()}" if diagnostic else ""),
+    )
+    paths = [os.fsdecode(path) for path in raw.split(b"\0") if path]
+    require(
+        all(
+            path
+            and not restricted_path(path)
+            and (ROOT / path).is_file()
+            and not (ROOT / path).is_symlink()
+            for path in paths
+        ),
+        "Unprovable source input inventory",
+    )
+    _tracked_path_cache = set(paths)
+    _tracked_path_cache_root = str(ROOT)
+    return _tracked_path_cache
+
+
+def _git_tree_entries(commit="HEAD"):
+    """Return every checked-in blob's mode and content identity for a commit."""
+    cache_key = (str(ROOT), commit)
+    cached = _tree_entry_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    child = subprocess.Popen(
+        ["git", "ls-tree", "-r", "-z", "--full-tree", commit],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        raw, diagnostic = child.communicate(timeout=20)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.communicate()
+        raise ValueError("Git tree inventory timed out") from None
+    require(
+        child.returncode == 0,
+        "Could not establish the Git tree inventory"
+        + (f": {diagnostic.decode(errors='replace').strip()}" if diagnostic else ""),
+    )
+    entries = []
+    for raw_entry in raw.split(b"\0"):
+        if not raw_entry:
+            continue
+        header, separator, encoded_path = raw_entry.partition(b"\t")
+        require(separator, "Malformed Git tree entry")
+        mode, kind, blob = header.decode("ascii").split(" ")
+        path = os.fsdecode(encoded_path)
+        require(kind == "blob" and SHA.fullmatch(blob), "Unsupported Git tree entry")
+        file_path = ROOT / path
+        require(
+            file_path.is_file() and not file_path.is_symlink(), "Missing Git tree file"
+        )
+        entries.append(
+            {
+                "path": path,
+                "mode": mode,
+                "blob": blob,
+                "bytesSha256": sha256(file_path.read_bytes()),
+            }
+        )
+    require(entries, "Empty Git tree")
+    result = tuple(sorted(entries, key=lambda entry: entry["path"]))
+    _tree_entry_cache[cache_key] = result
+    return result
+
+
+def source_tree_fingerprint(commit="HEAD"):
+    """Hash Git paths, modes, blob IDs, and bytes used by the archive context."""
+    return sha256(
+        json.dumps(
+            _git_tree_entries(commit), sort_keys=True, separators=(",", ":")
+        ).encode()
+    )
+
+
+def _docker_base_inputs(text):
+    return sorted(
+        {
+            line.split(None, 2)[1]
+            for line in text.splitlines()
+            if line.lstrip().startswith("FROM ") and len(line.split(None, 2)) >= 2
+        }
+    )
+
+
+def source_input_paths(row, *, addon=False):
+    """Resolve the files which can affect one Docker build.
+
+    Dockerfile parsing deliberately falls back to the complete checked-in source
+    set when a context expression cannot be proven. This keeps reuse fail closed
+    as Docker syntax or a shared helper evolves.
+    """
+    dockerfile = row["dockerfile"]
+    text = (ROOT / dockerfile).read_text(encoding="utf-8")
+    sources = context_sources(text)
+    tracked = _tracked_paths()
+    if sources is None:
+        selected = set(tracked)
+    else:
+        selected = {dockerfile}
+        for source in sources:
+            matches = {
+                path
+                for path in tracked
+                if path == source or path.startswith(source + "/")
+            }
+            if addon and (
+                source == "zammad-package"
+                or source.startswith(
+                    ("build/zammad", "build/addon-licenses", "tests/fixtures")
+                )
+                or (source.startswith("tests/") and source.endswith(".rb"))
+            ):
+                # fetch-zammad-addon.mjs materializes these paths from the
+                # immutable zammad-addon.json pin before Docker sees them.
+                continue
+            require(matches, f"Unprovable Docker build input: {source}")
+            selected.update(matches)
+
+    # These files are interpreted before Docker receives the context or are
+    # shared by every publication build. Include them for every image so a
+    # helper change forces a complete rebuild instead of risking stale output.
+    selected.update(
+        {
+            CATALOG_PATH,
+            "scripts/release/images-by-digest.py",
+            "scripts/release/image_registry_retry.py",
+            "scripts/release/fetch-verified-asset.sh",
+            "scripts/release/prepare-buildx-cache.sh",
+            "scripts/release/image-manifest.sh",
+            "scripts/fetch-zammad-addon.mjs",
+            BUILDKIT_CONFIG,
+            ".github/workflows/branch-image.yml",
+            ".gitattributes",
+            "pnpm-lock.yaml",
+            "package.json",
+        }
+    )
+    selected.update(path for path in tracked if path.endswith(".dockerignore"))
+    if addon or row.get("stagesAddon"):
+        selected.add("zammad-addon.json")
+    if row["image"] == "foundation-postgres":
+        selected.add("scripts/release/test-foundation-postgres.sh")
+    if row["image"] == "foundation-keycloak":
+        selected.update(
+            {
+                "scripts/release/test-foundation-keycloak.sh",
+                "compose.full.yaml",
+            }
+        )
+    if row["image"] == "zammad-redis":
+        selected.add("compose.full.yaml")
+    require(selected <= tracked, "Unprovable shared build input")
+    return selected
+
+
+def source_input_fingerprint(
+    row,
+    *,
+    addon=False,
+    contact_email_sha256=None,
+    commit=None,
+    tree=None,
+    source_date_epoch=None,
+):
+    """Hash the canonical path/digest inventory used by an image build."""
+    paths = source_input_paths(row, addon=addon)
+    commit = commit or run("git", "rev-parse", "HEAD", cwd=ROOT)
+    tree = tree or run("git", "rev-parse", "HEAD^{tree}", cwd=ROOT)
+    epoch = source_date_epoch or run(
+        "git", "log", "-1", "--format=%ct", commit, cwd=ROOT
+    )
+    dockerfile_text = (ROOT / row["dockerfile"]).read_text(encoding="utf-8")
+    addon_pin = json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
+    entries = []
+    # The publication checkout is required to be at the coordinates above.
+    # Reading HEAD keeps test fixtures and local callers deterministic while
+    # the commit/tree values remain part of the signed fingerprint payload.
+    tree_entries = _git_tree_entries()
+    tree_by_path = {entry["path"]: entry for entry in tree_entries}
+    for path in sorted(paths):
+        entry = tree_by_path.get(path)
+        require(entry is not None, f"Missing Git tree input: {path}")
+        entries.append(entry)
+    if row["image"] == "portal":
+        # The contact address is a build input but must never be emitted in a
+        # receipt or log. Binding its digest preserves that privacy boundary.
+        contact_digest = contact_email_sha256
+        if isinstance(contact_digest, str) and contact_digest.startswith("sha256:"):
+            contact_digest = contact_digest[7:]
+        if contact_digest is None:
+            contact_digest = hashlib.sha256(
+                os.environ.get(
+                    "PUBLIC_CONTACT_EMAIL",
+                    os.environ.get("WASALX_PORTAL_CONTACT", ""),
+                ).encode()
+            ).hexdigest()
+        require(
+            re.fullmatch(r"[0-9a-f]{64}", contact_digest),
+            "Invalid portal contact email digest",
+        )
+        entries.append(
+            {
+                "path": "env:PUBLIC_CONTACT_EMAIL",
+                "sha256": contact_digest,
+            }
+        )
+    payload = json.dumps(
+        {
+            "version": 2,
+            "image": row["image"],
+            "commit": commit,
+            "tree": tree,
+            "sourceDateEpoch": source_date_epoch or epoch,
+            # The build context is a canonical repository archive. Keep the complete
+            # tree inventory, including executable modes and blob identities,
+            # so no archive-affecting change can reuse a prior receipt.
+            "gitTree": tree_entries,
+            "gitTreeSha256": source_tree_fingerprint(),
+            "files": entries,
+            "buildArgs": {
+                "WASALX_CANDIDATE_SHA": commit,
+                "SOURCE_DATE_EPOCH": epoch,
+                "COMMIT_SHA": commit,
+                "WASALX_CANDIDATE_TREE": tree,
+                "PUBLIC_CONTACT_EMAIL_SHA256": contact_digest
+                if row["image"] == "portal"
+                else None,
+            },
+            "baseInputs": _docker_base_inputs(dockerfile_text),
+            "addonPin": addon_pin,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return hashlib.sha256(payload).hexdigest()
 
 
 def isolated_installer_steps():
@@ -824,6 +1081,26 @@ def pull(reference):
     )
 
 
+def source_archive_digest(commit):
+    """Hash the exact public repository snapshot without extracting it."""
+    with tempfile.TemporaryDirectory() as directory:
+        archive = Path(directory) / "source.tar"
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.autocrlf=false",
+                "archive",
+                "--format=tar",
+                "--output=" + str(archive),
+                commit,
+            ],
+            cwd=ROOT,
+            check=True,
+        )
+        return sha256(archive.read_bytes())
+
+
 def cache_options(image, mode):
     if mode == "off":
         return []
@@ -836,6 +1113,8 @@ def cache_options(image, mode):
     require(
         mode == "read"
         and event in {"pull_request", "merge_group", "schedule", "workflow_dispatch"}
+        or mode == "read-write"
+        and publishing
         or mode == "write"
         and publishing,
         "Cache imports are checks-only and cache exports are main-publish only",
@@ -843,17 +1122,35 @@ def cache_options(image, mode):
     if image not in CACHED_IMAGES:
         return []
     cache_ref = "type=registry,ref=ghcr.io/wasalx/buildcache:" + image
-    return (
-        ["--cache-from", cache_ref]
-        if mode == "read"
-        else ["--cache-to", cache_ref + ",mode=max,ignore-error=true"]
-    )
+    if mode == "read":
+        return ["--cache-from", cache_ref]
+    if mode == "read-write":
+        # Main publication keeps the hermetic image output and verification
+        # path, while importing only BuildKit's layer cache to avoid rebuilding
+        # identical work. The final image still carries current labels.
+        return [
+            "--cache-from",
+            cache_ref,
+            "--cache-to",
+            cache_ref + ",mode=max,ignore-error=true",
+        ]
+    return ["--cache-to", cache_ref + ",mode=max,ignore-error=true"]
 
 
 def built_image_version(reference, *, entrypoint=None):
     override = ("--entrypoint", entrypoint) if entrypoint else ()
-    return run("docker", "run", "--rm", "--network", "none", "--pull", "never",
-               *override, reference, "--version")
+    return run(
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--pull",
+        "never",
+        *override,
+        reference,
+        "--version",
+    )
 
 
 def build(image, output, cache="off", *, ci=False):
@@ -868,11 +1165,20 @@ def build(image, output, cache="off", *, ci=False):
     stages_addon = row.get("stagesAddon", False)
     addon = public_addon_source() if stages_addon else None
     require(not stages_addon or addon is not None, "pending add-on source")
+    input_sha256 = source_input_fingerprint(
+        row,
+        addon=addon is not None,
+        commit=commit,
+        tree=tree,
+        source_date_epoch=epoch,
+    )
     with tempfile.TemporaryDirectory() as directory:
         context = Path(directory) / "source"
         context.mkdir()
         archive_path = Path(directory) / "source.tar"
-        print(f"[{image}] Prepare the exact source snapshot", file=sys.stderr, flush=True)
+        print(
+            f"[{image}] Prepare the exact source snapshot", file=sys.stderr, flush=True
+        )
         subprocess.run(
             [
                 "git",
@@ -896,9 +1202,7 @@ def build(image, output, cache="off", *, ci=False):
         if image == "zammad":
             pin = json.loads((context / "zammad-addon.json").read_text())
             dockerfile = context / row["dockerfile"]
-            source = (
-                f"RUN sh /usr/local/bin/fetch-source-archive {pin['repository']} {pin['commit']} "
-            )
+            source = f"RUN sh /usr/local/bin/fetch-source-archive {pin['repository']} {pin['commit']} "
             require(
                 sum(
                     line.startswith(source)
@@ -963,7 +1267,9 @@ def build(image, output, cache="off", *, ci=False):
             str(context),
             capture_stdout=False,
             stream_stderr=True,
-            budget=420 if cache == "write" and image == "production-prometheus" else None,
+            budget=420
+            if cache == "write" and image == "production-prometheus"
+            else None,
             retry_go_proxy=cache == "write",
         )
         if cache == "write" and cache_args:
@@ -1048,6 +1354,7 @@ def build(image, output, cache="off", *, ci=False):
         "status": "built",
         "platform": "linux/amd64",
         "sourceArchiveDigest": archive_digest,
+        "input_sha256": input_sha256,
         "addonSource": addon,
         "dockerfileDigest": dockerfile_digest,
         "inspection": inspection,
@@ -1065,6 +1372,7 @@ def pending(image, output):
         "Only unset add-on source may be skipped",
     )
     commit, tree = coordinates()
+    row = next(r for r in catalog() if r["image"] == image)
     write(
         output,
         {
@@ -1072,6 +1380,9 @@ def pending(image, output):
             "commit": commit,
             "tree": tree,
             "platform": "linux/amd64",
+            "input_sha256": source_input_fingerprint(
+                row, addon=True, commit=commit, tree=tree
+            ),
             "status": "pending add-on source",
         },
     )
@@ -1180,6 +1491,191 @@ def verify_signatures(reference, *, commit=None, retry_missing_bundle=False):
             ) from error
 
 
+def publication_predicate(receipt, commit, tree):
+    contact_input = {}
+    if receipt["image"] == "portal":
+        contact_input["contactEmailSha256"] = receipt["contactEmailSha256"]
+    return {
+        "builder": {"id": receipt["workflow"]},
+        "buildType": SOURCE + "/image-build/v1",
+        "invocation": {
+            "configSource": {
+                "uri": "git+" + SOURCE,
+                "digest": {"sha1": commit},
+                "entryPoint": ".github/workflows/branch-image.yml",
+            },
+            "parameters": {
+                "image": receipt["image"],
+                "tree": tree,
+                "configDigest": receipt["configDigest"],
+                "sourceArchiveDigest": receipt["sourceArchiveDigest"],
+                "inputSha256": receipt.get("input_sha256"),
+                "addonSource": receipt["addonSource"],
+                "dockerfileDigest": receipt["dockerfileDigest"],
+                "inspectionSha256": sha256(
+                    json.dumps(receipt["inspection"], sort_keys=True).encode()
+                ),
+                "workflowSha": receipt["workflowSha"],
+                **contact_input,
+            },
+        },
+        "metadata": {
+            "buildInvocationId": SOURCE
+            + "/actions/runs/"
+            + receipt["runId"]
+            + "/attempts/"
+            + receipt["runAttempt"]
+        },
+        "materials": [
+            {"uri": "git+" + SOURCE, "digest": {"sha1": commit, "gitTree": tree}}
+        ],
+    }
+
+
+def carry_forward(manifest_path, image, output):
+    """Carry one previously verified digest to the current commit alias.
+
+    Every registry read and signature check happens before the new tag is
+    created. Any failure raises so the workflow can take its hermetic build
+    path without ever emitting a partial receipt.
+    """
+    # DEV admission compares these labels with the manifest's current commit
+    # and tree in installer-hosted-images.mjs. A digest built for an older
+    # commit cannot satisfy that invariant after retagging. Rebuild with
+    # BuildKit cache acceleration instead of risking a rejected candidate.
+    raise ValueError(
+        "Carry-forward disabled: DEV requires image revision/tree labels to match the manifest"
+    )
+    require(
+        os.environ.get("GITHUB_EVENT_NAME") == "push"
+        and os.environ.get("GITHUB_REF") == "refs/heads/main",
+        "Carry-forward requires a main push",
+    )
+    commit, tree = coordinates()
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    prior = manifest.get("images", {}).get(image)
+    require(
+        isinstance(prior, dict)
+        and manifest.get("publicationComplete") is True
+        and SHA.fullmatch(manifest.get("commit", ""))
+        and manifest.get("commit") != commit,
+        "No complete prior publication manifest",
+    )
+    row = next((r for r in catalog() if r["image"] == image), None)
+    require(row is not None, "Image is outside the publication catalog")
+    input_sha256 = source_input_fingerprint(
+        row,
+        addon=isinstance(prior.get("addonSource"), dict),
+        contact_email_sha256=(
+            prior.get("contactEmailSha256") if image == "portal" else None
+        ),
+    )
+    require(
+        re.fullmatch(r"[0-9a-f]{64}", prior.get("input_sha256", ""))
+        and prior["input_sha256"] == input_sha256,
+        "Image source inputs changed",
+    )
+    repository = "ghcr.io/wasalx/" + image
+    digest = prior.get("digest")
+    previous = prior.get("pullReference")
+    require(
+        DIGEST.fullmatch(digest or "")
+        and previous == repository + "@" + digest
+        and prior.get("verified") is True,
+        "Prior digest receipt is incomplete",
+    )
+    raw = registry_output(
+        "docker",
+        "buildx",
+        "imagetools",
+        "inspect",
+        "--raw",
+        previous,
+        timeout=20,
+        retry_missing_manifest=True,
+    )
+    require(sha256(raw) == digest, "Prior registry digest mismatch")
+    verify_manifest(json.loads(raw), prior.get("configDigest"))
+    verify_signatures(previous, retry_missing_bundle=True)
+
+    reference = repository + ":" + commit
+    registry_output(
+        "docker",
+        "buildx",
+        "imagetools",
+        "create",
+        "--prefer-index=false",
+        "--tag",
+        reference,
+        previous,
+    )
+    alias_raw = registry_output(
+        "docker",
+        "buildx",
+        "imagetools",
+        "inspect",
+        "--raw",
+        reference,
+        timeout=20,
+        retry_missing_manifest=True,
+    )
+    require(sha256(alias_raw) == digest, "Carry-forward alias digest mismatch")
+    receipt = dict(prior)
+    receipt.update(
+        {
+            "reference": reference,
+            "commit": commit,
+            "tree": tree,
+            "input_sha256": input_sha256,
+            "pullReference": repository + "@" + digest,
+            "reusedFrom": manifest["commit"],
+            "sourceArchiveDigest": source_archive_digest(commit),
+            "workflow": MAIN_PUBLISHER,
+            "workflowSha": os.environ["GITHUB_WORKFLOW_SHA"],
+            "runId": os.environ["GITHUB_RUN_ID"],
+            "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
+            "verified": True,
+            "status": "published",
+        }
+    )
+    predicate_path = str(output) + ".predicate.json"
+    write(predicate_path, publication_predicate(receipt, commit, tree))
+    signing_limits = dict(
+        timeout=28,
+        budget=60,
+        delays=(2,),
+        retry_actions_oidc=True,
+        stack_dump_grace=1,
+        report_final_failure=True,
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        for action, options in (
+            ("sign", ("--upload=false",)),
+            (
+                "attest",
+                (
+                    "--no-upload",
+                    "--type",
+                    "slsaprovenance",
+                    "--predicate",
+                    predicate_path,
+                ),
+            ),
+        ):
+            registry_output(
+                "cosign",
+                action,
+                "--yes",
+                *options,
+                previous,
+                cosign_bundle=Path(directory) / f"{action}.sigstore.json",
+                **signing_limits,
+            )
+    verify_signatures(previous, retry_missing_bundle=True)
+    write(output, receipt)
+    print(f"{image}: carried forward {digest}")
+
+
 def publish(receipt_path, *, report_cosign_failure=False):
     ref = os.environ.get("GITHUB_REF")
     require(
@@ -1198,14 +1694,12 @@ def publish(receipt_path, *, report_cosign_failure=False):
     require(
         receipt["reference"] == repository + ":" + commit, "Wrong publication reference"
     )
-    contact_input = {}
     if receipt["image"] == "portal":
         contact_digest = receipt.get("contactEmailSha256")
         require(
             isinstance(contact_digest, str) and DIGEST.fullmatch(contact_digest),
             "Invalid portal contact email digest",
         )
-        contact_input["contactEmailSha256"] = contact_digest
     result = registry_output(
         "docker", "push", receipt["reference"], retry_unknown_blob=True
     ).decode("utf-8")
@@ -1237,40 +1731,7 @@ def publish(receipt_path, *, report_cosign_failure=False):
         }
     )
     write(receipt_path, receipt)
-    predicate = {
-        "builder": {"id": receipt["workflow"]},
-        "buildType": SOURCE + "/image-build/v1",
-        "invocation": {
-            "configSource": {
-                "uri": "git+" + SOURCE,
-                "digest": {"sha1": commit},
-                "entryPoint": ".github/workflows/branch-image.yml",
-            },
-            "parameters": {
-                "image": receipt["image"],
-                "tree": tree,
-                "configDigest": receipt["configDigest"],
-                "sourceArchiveDigest": receipt["sourceArchiveDigest"],
-                "addonSource": receipt["addonSource"],
-                "dockerfileDigest": receipt["dockerfileDigest"],
-                "inspectionSha256": sha256(
-                    json.dumps(receipt["inspection"], sort_keys=True).encode()
-                ),
-                "workflowSha": receipt["workflowSha"],
-                **contact_input,
-            },
-        },
-        "metadata": {
-            "buildInvocationId": SOURCE
-            + "/actions/runs/"
-            + receipt["runId"]
-            + "/attempts/"
-            + receipt["runAttempt"]
-        },
-        "materials": [
-            {"uri": "git+" + SOURCE, "digest": {"sha1": commit, "gitTree": tree}}
-        ],
-    }
+    predicate = publication_predicate(receipt, commit, tree)
     predicate_path = str(receipt_path) + ".predicate.json"
     write(predicate_path, predicate)
     # Admit a retry only when the budget still covers a full attempt and cleanup.
@@ -1306,6 +1767,9 @@ def publish(receipt_path, *, report_cosign_failure=False):
                 **signing_limits,
             )
     verify_signatures(reference, retry_missing_bundle=True)
+    # Re-run the complete post-push inspection against the registry-selected
+    # digest. The local pre-push result cannot establish that the registry
+    # returned the same layer inventory or labels after upload.
     pull(reference)
     with tempfile.TemporaryDirectory() as directory:
         final = inspect_image(
@@ -1428,7 +1892,8 @@ def download_published_receipts(records, run_id):
                 deadline=deadline,
             )
             require(
-                len(archive) <= RECEIPT_MAX_BYTES, f"Archive too large for receipt {name}"
+                len(archive) <= RECEIPT_MAX_BYTES,
+                f"Archive too large for receipt {name}",
             )
             require(
                 sha256(archive) == digest, f"Archive digest mismatch for receipt {name}"
@@ -1559,15 +2024,17 @@ def verify_publication(manifest_path):
         verify_signatures(reference, commit=commit)
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
         choices=[
             "matrix",
+            "input-fingerprint",
             "build",
             "pending",
             "publish",
+            "carry-forward",
             "download-receipts",
             "assemble",
             "verify-publication",
@@ -1575,21 +2042,34 @@ if __name__ == "__main__":
         ],
     )
     parser.add_argument("--image")
-    parser.add_argument("--ci", action="store_true", help="Include CI-only image builds")
+    parser.add_argument(
+        "--ci", action="store_true", help="Include CI-only image builds"
+    )
     diff = parser.add_mutually_exclusive_group()
     diff.add_argument("--pull-request", action="store_true")
     diff.add_argument("--base-sha")
-    parser.add_argument("--cache", choices=["off", "read", "write"], default="off")
+    parser.add_argument(
+        "--cache", choices=["off", "read", "read-write", "write"], default="off"
+    )
     parser.add_argument("--config-digest")
     parser.add_argument("--output", default="images-manifest.json")
     parser.add_argument("--records", default="records")
     parser.add_argument("--manifest", default="images-manifest.json")
-    args = parser.parse_args()
+    parser.add_argument("--prior-manifest")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     if args.command == "loaded-config":
         try:
             print(json.dumps(inspect_loaded_config(args.image, args.config_digest)))
         except Exception:
             sys.exit("Loaded image config verification failed")
+    elif args.command == "input-fingerprint":
+        row = next((r for r in catalog() if r["image"] == args.image), None)
+        require(row is not None, "Image is outside the publication catalog")
+        print(source_input_fingerprint(row, addon=row.get("stagesAddon", False)))
     elif args.command == "matrix":
         base = PR_BASE if args.pull_request else args.base_sha
         paths = changed_paths(base) if base is not None else None
@@ -1607,6 +2087,18 @@ if __name__ == "__main__":
         except CosignPublicationFailure:
             # Tracebacks and interpreter shutdown can block on the same stderr sink.
             os._exit(1)
+    elif args.command == "carry-forward":
+        try:
+            require(args.prior_manifest, "Prior manifest is required")
+            carry_forward(args.prior_manifest, args.image, args.output)
+        except (
+            CosignPublicationFailure,
+            subprocess.SubprocessError,
+            OSError,
+            ValueError,
+        ) as error:
+            print(f"Carry-forward unavailable: {error}", file=sys.stderr)
+            sys.exit(1)
     elif args.command == "verify-publication":
         verify_publication(args.manifest)
     elif args.command == "pending":
@@ -1625,3 +2117,7 @@ if __name__ == "__main__":
                 [json.loads(p.read_text()) for p in Path(args.records).glob("*.json")]
             ),
         )
+
+
+if __name__ == "__main__":
+    main()
