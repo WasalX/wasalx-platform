@@ -121,5 +121,8 @@
   { "path": "services/control-api/src/zatca-stamp.ts", "literal": "http://www.w3.org/TR/1999/REC-xpath-19991116", "reason": "XML signature namespace or algorithm name required by ZATCA's file format; never fetched." },
   { "path": "services/control-api/src/zatca-stamp.ts", "literal": "http://www.w3.org/2000/09/xmldsig#SignatureProperties", "reason": "XML signature namespace or algorithm name required by ZATCA's file format; never fetched." },
   { "path": "services/tenant-provisioner/src/controller/resources.ts", "literal": "http://railsserver", "reason": "Nginx template routes traffic to the co-located help-desk application." },
-  { "path": "tools/fake-workspace-provider.mjs", "literal": "postgresql://postgres.fake.svc/", "reason": "Synthetic database reference returned by the fake workspace provider." }
+  { "path": "tools/fake-workspace-provider.mjs", "literal": "postgresql://postgres.fake.svc/", "reason": "Synthetic database reference returned by the fake workspace provider." },
+  { "path": "packages/connectors/src/custom-http/presets.ts", "literal": "https://api.twilio.com/2010-04-01/Accounts/", "reason": "Twilio's documented SMS API endpoint used by the provider starter preset." },
+  { "path": "packages/connectors/src/custom-http/presets.ts", "literal": "https://rest.nexmo.com/sms/json", "reason": "Vonage's documented SMS API endpoint used by the provider starter preset." },
+  { "path": "packages/connectors/src/custom-http/presets.ts", "literal": "https://api.unifonic.com/v1/messages", "reason": "Unifonic's documented SMS API endpoint used by the provider starter preset." }
 ]

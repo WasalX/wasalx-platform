@@ -336,6 +336,7 @@ export const unitFiles = [
   "tests/disaster-recovery.test.mjs",
   "tests/live-contract-harness.test.mjs",
   "tests/connector-worker.test.mjs",
+  "tests/custom-http.test.mjs",
   "tests/inbound-worker-concurrency.test.mjs",
   "tests/connector-worker-pool-options.test.mjs",
   "tests/message-mutation-pipeline.test.mjs",
