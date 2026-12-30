@@ -275,7 +275,7 @@ export function CompanySignIn({
           <form className={styles.form} onSubmit={save}>
             <div className={`settings-fields ${styles.fields}`}>
               <label htmlFor="company-protocol">
-                {t("companySignIn.protocol")}
+                {t("tenant.settings.identity.provider")}
                 <select
                   id="company-protocol"
                   value={form.protocol}
@@ -287,31 +287,21 @@ export function CompanySignIn({
                     }))
                   }
                 >
-                  <option value="oidc">{t("companySignIn.oidc")}</option>
-                  <option value="saml">{t("companySignIn.saml")}</option>
+                  <option value="oidc">OpenID Connect</option>
+                  <option value="saml">SAML 2.0</option>
                 </select>
               </label>
               {field("name", "tenant.settings.identity.provider", {
                 dir: "auto",
                 placeholder: t("tenant.settings.identity.providerPlaceholder"),
               })}
-              {field(
-                "issuer",
-                form.protocol === "saml"
-                  ? "companySignIn.samlEntity"
-                  : "tenant.settings.identity.issuer",
-                {
-                  placeholder: t(
-                    form.protocol === "saml"
-                      ? "companySignIn.samlEntityPlaceholder"
-                      : "tenant.settings.identity.issuerPlaceholder",
-                  ),
-                },
-              )}
+              {field("issuer", "tenant.settings.identity.issuer", {
+                placeholder: t("tenant.settings.identity.issuerPlaceholder"),
+              })}
               {form.protocol === "saml" ? (
                 <>
-                  {field("samlSsoUrl", "companySignIn.samlSsoUrl")}
-                  {field("samlCertificate", "companySignIn.samlCertificate", {
+                  {field("samlSsoUrl", "companySignIn.sso")}
+                  {field("samlCertificate", "companySignIn.cert", {
                     dir: "ltr",
                   })}
                 </>

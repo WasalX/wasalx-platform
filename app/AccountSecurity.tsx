@@ -16,7 +16,7 @@ import { useI18n } from "./I18nProvider";
 import { apiError, privilegedStepUpHref, RelativeTime } from "./tenant-ui";
 
 const RETURN_TO = "/app?account=1";
-// Supported server actions map to these translation keys: "account.history.password_changed", "account.history.authenticator_added", "account.history.authenticator_removed", "account.history.name_changed", "account.history.sessions_ended", and "account.history.offboarded".
+// History actions reuse the audit event translations so each event phrase has one source.
 const HISTORY_MESSAGE_KEYS = (
   [
     "password_changed",
@@ -26,12 +26,12 @@ const HISTORY_MESSAGE_KEYS = (
     "sessions_ended",
     "offboarded",
   ] as const
-).map((action) => `account.history.${action}` as MessageKey);
+).map((action) => `auditLog.action.account.${action}` as MessageKey);
 function historyMessageKey(action: string): MessageKey {
-  const key = `account.history.${action.replace("account.", "")}` as MessageKey;
+  const key = `auditLog.action.${action}` as MessageKey;
   return HISTORY_MESSAGE_KEYS.includes(key)
     ? key
-    : "account.history.name_changed";
+    : "auditLog.action.account.name_changed";
 }
 const PROBLEMS: Readonly<Record<string, MessageKey>> = {
   NAME_INVALID: "account.nameInvalid",
@@ -440,7 +440,7 @@ export function AccountSecurity({
               <Card aria-labelledby="account-security-history">
                 <SectionHead
                   id="account-security-history"
-                  title={t("account.securityHistory")}
+                  title={t("security.signIn.title")}
                 />
                 <ul
                   className={styles.rows}
@@ -463,7 +463,7 @@ export function AccountSecurity({
                     loading={historyBusy}
                     onClick={() => void loadHistory(history.next_cursor!)}
                   >
-                    {t("account.loadMoreHistory")}
+                    {t("platform.deletion.more")}
                   </Button>
                 ) : null}
               </Card>
