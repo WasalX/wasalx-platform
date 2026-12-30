@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { BadRequestException, Body, Controller, Get, Header, HttpCode, NotFoundException, type OnModuleInit, Param, Post, Query, Req, ServiceUnavailableException, SetMetadata, UnauthorizedException } from "@nestjs/common";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
-import { DatabaseService, joinsWebhookBatch, type MetaLifecycleEventType, type MetaLifecycleRoute, type MetaRoutingRoute, type WebhookEventInput, type WebhookRoute } from "./database.service.js";
+import { DatabaseService, joinsWebhookBatch, type MetaLifecycleEventType, type MetaLifecycleRoute, type MetaRoutingRoute, type MessagingWebhookRoute, type WebhookEventInput, type WebhookRoute } from "./database.service.js";
 import { admitMetaTemplateSafety } from "./meta-template-ingress.js";
 import { isMetaAppId, loadMetaWebhookApps, matchesMetaWebhookApp, type MetaWebhookApp } from "./meta-webhook-apps.js";
 import { classifyMetaLifecycleValue, metaLifecycleAccountId, metaLifecyclePayloadSha256, normalizeMetaDisplayPhoneNumber } from "@wasalx/core/meta-account-relation";
@@ -78,6 +78,47 @@ export class WebhookIngressController implements OnModuleInit{
     // Use the same engine default as ownership admission; WAHA may omit it.
     if(!wahaTestWebhookAllowed(this.testRecipients,{...body,engine:providerEngine})){recordWebhook("waha","rejected","test_recipient_scope");return{accepted:false,dropped:true}}
     const accepted=await this.database.acceptWebhookEvent(route,{providerEventId,eventType,payload:body,payloadSha256:await sha256Hex(raw),routeKey,providerSessionKey,providerEngine});recordWebhook("waha",accepted.duplicate?"duplicate":"accepted");if(!accepted.duplicate)await this.drains.wakeInbound(route.tenant_id);return{accepted:true,duplicate:accepted.duplicate,event_id:accepted.id}
+  }
+
+  /** Provider-neutral ingress. The token is looked up by digest and must be
+   * bound to a legacy connection before the compatibility inbox accepts it. */
+  @Post("channels/:provider/:token")@HttpCode(202)
+  async channel(@Param("provider")provider:string,@Param("token")token:string,@Req()request:RawWebhookRequest,@Body()body:Record<string,unknown>){
+    if(!/^[a-z][a-z0-9_-]{0,63}$/u.test(provider)||!/^[A-Za-z0-9_-]{32,256}$/u.test(token))
+      throw new NotFoundException("Webhook route was not found");
+    const neutral=await this.database.resolveMessagingWebhookRoute(provider,await sha256Hex(token));
+    if(!neutral||!neutral.legacy_connection_id||neutral.provider!==provider.toUpperCase()||!neutral.legacy_route_key||!neutral.hmac_secret_reference)
+      throw new NotFoundException("Webhook route was not found");
+    const route:WebhookRoute={tenant_id:neutral.tenant_id,connection_id:neutral.legacy_connection_id,provider:neutral.provider,hmac_secret_reference:neutral.hmac_secret_reference};
+    if(neutral.provider==="WAHA")return this.admitNeutralWaha(neutral,route,request,body);
+    const raw=rawBody(request,META_WEBHOOK_MAX_BYTES);
+    const verification=await this.verifyCachedHmac(route.hmac_secret_reference,{kind:"exact",expectedReference:route.hmac_secret_reference},{rawBody:raw,provided:header(request,"x-hub-signature-256")??"",algorithm:"sha256"});
+    if(!verification.valid)throw new UnauthorizedException("Invalid webhook signature");
+    if(!isRecord(body)||body.object!=="whatsapp_business_account")throw new BadRequestException("Meta webhook structure is invalid");
+    const externalKeys=metaExternalKeys(body);
+    if(externalKeys.length!==1||externalKeys[0]!==neutral.legacy_route_key)throw new NotFoundException("Webhook route was not found");
+    const legacy=await this.database.resolveMetaWebhookRoute(externalKeys[0]);
+    if(!legacy||legacy.connection_id!==route.connection_id)throw new NotFoundException("Webhook route was not found");
+    return this.meta(request,body);
+  }
+
+  private async admitNeutralWaha(neutral:MessagingWebhookRoute,route:WebhookRoute,request:RawWebhookRequest,body:Record<string,unknown>){
+    const raw=rawBody(request);const algorithm=header(request,"x-webhook-hmac-algorithm");
+    if(algorithm?.toLowerCase()!=="sha512")throw new UnauthorizedException("Unsupported webhook signature algorithm");
+    if(!isRecord(body))throw new BadRequestException("Webhook structure is invalid");
+    const timestamp=header(request,"x-webhook-timestamp");
+    if(typeof body.timestamp!=="number"||!Number.isSafeInteger(body.timestamp)||body.timestamp<=0||timestamp!==String(body.timestamp))
+      throw new UnauthorizedException("Invalid webhook timestamp");
+    const verification=await this.verifyCachedHmac(route.hmac_secret_reference,{kind:"waha-webhook",tenantId:route.tenant_id,connectionId:route.connection_id},{rawBody:raw,provided:header(request,"x-webhook-hmac")??"",algorithm:"sha512",timestamp,requireTimestamp:true});
+    if(!verification.valid)throw new UnauthorizedException(verification.reason==="stale"?"Stale webhook request":verification.reason==="timestamp"?"Invalid webhook timestamp":"Invalid webhook signature");
+    const providerEventId=stringValue(body.id)??`body:${await sha256Hex(raw)}`;const eventType=stringValue(body.event);
+    const providerSessionKey=boundedIdentifier(body.session,256);const providerEngine=body.engine===undefined?"GOWS":stringValue(body.engine)?.toUpperCase();const metadataConnectionId=stringValue(isRecord(body.metadata)?body.metadata.connectionId:undefined);
+    if(!eventType||!WAHA_EVENTS.has(eventType)||providerEventId.length>512||!providerSessionKey||!providerEngine||metadataConnectionId!==route.connection_id)
+      throw new BadRequestException("Webhook event ownership is invalid");
+    if(!wahaTestWebhookAllowed(this.testRecipients,{...body,engine:providerEngine})){recordWebhook("waha","rejected","test_recipient_scope");return{accepted:false,dropped:true}}
+    const accepted=await this.database.acceptWebhookEvent(route,{providerEventId,eventType,payload:body,payloadSha256:await sha256Hex(raw),routeKey:neutral.legacy_route_key!,providerSessionKey,providerEngine});
+    recordWebhook("waha",accepted.duplicate?"duplicate":"accepted","neutral");if(!accepted.duplicate)await this.drains.wakeInbound(route.tenant_id);
+    return{accepted:true,duplicate:accepted.duplicate,event_id:accepted.id};
   }
 
   @Get(["meta","meta/apps/:appId"])
@@ -453,6 +494,13 @@ function rawBody(request:RawWebhookRequest,maxBytes=2_000_000){if(!request.rawBo
 function header(request:RawWebhookRequest,name:string){const value=request.headers[name];return Array.isArray(value)?value[0]:value}
 function stringValue(value:unknown){return typeof value==="string"&&value.length?value:undefined}
 function metaExternalKey(value:Record<string,unknown>){const metadata=value.metadata as Record<string,unknown>|undefined;return stringValue(metadata?.phone_number_id)}
+function metaExternalKeys(body:MetaBody){
+  const keys=new Set<string>();
+  for(const entry of body.entry??[])for(const change of entry.changes??[]){
+    if(change.value){const key=metaExternalKey(change.value);if(key)keys.add(key)}
+  }
+  return [...keys];
+}
 async function metaEventUnits(value:Record<string,unknown>,accountId?:unknown){
   const messages=Array.isArray(value.messages)?value.messages.filter(isRecord):[];
   const statuses=Array.isArray(value.statuses)?value.statuses.filter(isRecord):[];

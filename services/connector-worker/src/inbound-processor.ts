@@ -1,11 +1,11 @@
 import {ticketEventSourceHash} from '../../../packages/core/src/ticket-event-runtime.js';
 import {TicketCommandAuthorizationError} from '../../../packages/core/src/ticket-event-flow.js';
 import { nativeCommandOnce } from './native-command-once.js';
-import { MetaGroupsAdapter } from "../../../packages/connectors/src/meta.js";
+import { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import { ProviderError } from "../../../packages/connectors/src/types.js";
 import { MetaDirectIdentityError } from "../../../packages/core/src/meta-direct-identity.js";
 import type { DirectProviderMessage, ProviderMessage, ProviderMessageMutation } from "../../../packages/connectors/src/types.js";
-import { WahaAdapter, normalizeWahaPhone, type WahaReceiptRejection } from "../../../packages/connectors/src/waha.js";
+import { normalizeWahaPhone, type WahaReceiptRejection } from "../../../packages/connectors/src/waha.js";
 import { backoffMs } from "../../../packages/core/src/delivery.js";
 import { isWithinBusinessHours, type BusinessCalendar, type CalendarWeekday } from "../../../packages/core/src/business-hours.js";
 import { assertMetaCredentialProof, assertMetaLifecycleAccess, MetaLifecycleError, MetaCredentialMetadataError } from "../../../packages/core/src/meta-account-relation.js";
@@ -100,6 +100,7 @@ export class InboundProcessor {
     private readonly actionTransport?:BotActionTransport,
     private readonly appId=process.env.META_APP_ID,
     options?: InboundProcessorOptions,
+    private readonly adapters: MessagingAdapterRegistry = createInboundAdapterRegistry(),
   ) {
     this.claimLimit = boundedIntegerOption(options?.claimLimit, process.env.INBOUND_CLAIM_LIMIT, DEFAULT_CLAIM_LIMIT, 1, 100);
     this.maxBatches = boundedIntegerOption(options?.maxBatches, process.env.INBOUND_MAX_BATCHES, DEFAULT_MAX_BATCHES, 1, 20);
@@ -190,7 +191,7 @@ export class InboundProcessor {
         return false;
       }
       let receiptRejection: WahaReceiptRejection | undefined;
-      const receipts = await normalizeReceipts(event, (reason) => { receiptRejection = reason; });
+      const receipts = await normalizeReceipts(this.adapters,event, (reason) => { receiptRejection = reason; });
       if (receipts.length > 0) {
         if(receipts.length>100)throw new InboundValidationError("Receipt event exceeds the safe item limit");
         // A single provider webhook can carry several receipt records. Commit
@@ -239,12 +240,13 @@ export class InboundProcessor {
           if (!secret.apiKey || secret.apiKey.length > 4_096) {
             throw new InboundValidationError("WAHA administrative credentials are unavailable");
           }
-          const adapter = new WahaAdapter({
+          const adapter = new MessagingAdapterRegistry();
+          const registered = adapter.registerWaha({
             baseUrl: validatedPrivateWorkerUrl(context.baseUrl),
             apiKey: secret.apiKey,
             sessionFor: () => context.opaqueSessionId,
           });
-          const providerIdentity = await adapter.getIdentity(event.connectionId);
+          const providerIdentity = await registered.getIdentity(event.connectionId);
           const phoneE164 = normalizeWahaPhone(providerIdentity.phone);
           if (!phoneE164) throw new InboundValidationError("WAHA returned an invalid connected WhatsApp number");
           identity = { phoneE164, pinnedWahaWorkerId: context.wahaWorkerId };
@@ -268,7 +270,7 @@ export class InboundProcessor {
         return false;
       }
 
-      const mutation = await normalizeMutation(event);
+      const mutation = await normalizeMutation(this.adapters,event);
       if (mutation) {
         if (mutation.fromApi) {
           await this.repository.complete(event, leaseId, "IGNORED", true, "PROVIDER_API_MUTATION");
@@ -323,14 +325,14 @@ export class InboundProcessor {
       }
 
       if(event.provider==="meta"&&event.eventType==="messages"){
-        const change=await getMetaNormalizer()
+        const change=await this.adapters.require("meta")
           .normalizeIdentityChangeWebhook(event.connectionId,event.payload);
         if(change){
           await this.repository.applyMetaIdentityTransition(event,leaseId,change.change,appId);
           return false;
         }
       }
-      let direct=await normalizeDirect(event);
+      let direct=await normalizeDirect(this.adapters,event);
       if(direct){
         if(direct.fromApi){
           await this.repository.complete(event,leaseId,"IGNORED",true,"PROVIDER_API_DIRECT_MESSAGE");
@@ -446,7 +448,7 @@ export class InboundProcessor {
 
       const message = event.eventType === "quarantine.reprocess"
         ? quarantineReprocessMessage(event)
-        : await normalize(event);
+        : await normalize(this.adapters,event);
       if (!message) {
         const reason = receiptRejection ? `UNSUPPORTED_WAHA_RECEIPT_${receiptRejection}` : "UNSUPPORTED_EVENT_PAYLOAD";
         await this.repository.complete(event, leaseId, "IGNORED", true, reason);
@@ -1483,46 +1485,46 @@ function asRules(context: InboundContext): TriggerRule[] {
 }
 
 const EMPTY_HEADERS = new Headers();
-let wahaNormalizer: WahaAdapter | undefined;
-let metaNormalizer: MetaGroupsAdapter | undefined;
 
-function getWahaNormalizer() {
-  return (wahaNormalizer ??= new WahaAdapter({
+function createInboundAdapterRegistry() {
+  const registry = new MessagingAdapterRegistry();
+  registry.registerWaha({
     baseUrl: "http://private.invalid",
     apiKey: "unused",
     sessionFor: () => "unused",
-  }));
-}
-
-function getMetaNormalizer() {
-  return (metaNormalizer ??= new MetaGroupsAdapter({
+  });
+  registry.registerMeta({
     accessToken: "unused-token-value",
     graphVersion: "v1.0",
     phoneNumberIdFor: () => "unused",
-  }));
+  });
+  return registry;
 }
 
-async function normalize(event: InboundEvent): Promise<ProviderMessage | null> {
+async function normalize(registry: MessagingAdapterRegistry,event: InboundEvent): Promise<ProviderMessage | null> {
   if (event.provider === "waha") {
-    return getWahaNormalizer().normalizeWebhook(event.connectionId, event.payload, EMPTY_HEADERS);
+    return registry.require("waha").normalizeWebhook(event.connectionId, event.payload, EMPTY_HEADERS);
   }
-  return getMetaNormalizer().normalizeWebhook(event.connectionId, event.payload);
+  return registry.require("meta").normalizeWebhook(event.connectionId, event.payload, EMPTY_HEADERS);
 }
 
-async function normalizeDirect(event:InboundEvent):Promise<DirectProviderMessage|null>{
+async function normalizeDirect(registry: MessagingAdapterRegistry,event:InboundEvent):Promise<DirectProviderMessage|null>{
   if(event.eventType==="quarantine.reprocess"||event.eventType==="session.status")return null;
-  if(event.provider==="waha")return getWahaNormalizer().normalizeDirectWebhook(event.connectionId,event.payload,EMPTY_HEADERS);
-  return getMetaNormalizer().normalizeDirectWebhook(event.connectionId,event.payload);
+  return registry.require(event.provider).normalizeDirectWebhook(event.connectionId,event.payload,EMPTY_HEADERS);
 }
 
-async function normalizeReceipts(event:InboundEvent,reject?:(reason:WahaReceiptRejection)=>void){
-  if(event.provider==="waha")return getWahaNormalizer().normalizeReceipts(event.connectionId,event.payload,event.receivedAt,event.providerEngine==="GOWS"||event.providerEngine==="NOWEB"?event.providerEngine:undefined,reject);
-  return getMetaNormalizer().normalizeReceipts(event.connectionId,event.payload);
+async function normalizeReceipts(registry: MessagingAdapterRegistry,event:InboundEvent,reject?:(reason:WahaReceiptRejection)=>void){
+  const adapter=registry.require(event.provider);
+  if(event.provider==="waha"){
+    const normalizeWahaReceipts=adapter.delegate.normalizeReceipts as unknown as ((connectionId:string,payload:unknown,receivedAt?:string,connectionEngine?:"GOWS"|"NOWEB",reject?:(reason:WahaReceiptRejection)=>void)=>Promise<import("../../../packages/connectors/src/types.js").ProviderReceipt[]>);
+    return await normalizeWahaReceipts(event.connectionId,event.payload,event.receivedAt,event.providerEngine==="GOWS"||event.providerEngine==="NOWEB"?event.providerEngine:undefined,reject);
+  }
+  return adapter.normalizeReceipts(event.connectionId,event.payload);
 }
 
-async function normalizeMutation(event:InboundEvent):Promise<ProviderMessageMutation|null>{
+async function normalizeMutation(registry: MessagingAdapterRegistry,event:InboundEvent):Promise<ProviderMessageMutation|null>{
   if(event.provider!=="waha")return null;
-  return getWahaNormalizer().normalizeMutationWebhook(event.connectionId,event.payload,EMPTY_HEADERS);
+  return registry.require("waha").normalizeMutationWebhook(event.connectionId,event.payload,EMPTY_HEADERS);
 }
 
 function orderReceipts<T extends {timestamp:string;status:string;receiptKey:string}>(receipts:T[]){

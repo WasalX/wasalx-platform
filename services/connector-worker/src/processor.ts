@@ -7,12 +7,14 @@ import {assertMetaCredentialProof} from "../../../packages/core/src/meta-account
 import {MetaDirectEffectNotAttempted,assertMetaDirectAccountProof,MetaDirectIdentityError,parseMetaDirectRecipientSnapshot} from "../../../packages/core/src/meta-direct-identity.js";
 import { renderNumberedChoices, renderOutboundText } from "../../../packages/core/src/outbound-text.js";
 import type { AgentReplySignalInput, MessagingProviderAdapter } from "../../../packages/connectors/src/types.js";
+import type { ChannelCapabilities } from "../../../packages/core/src/messaging-contract.js";
 import { Buffer } from "node:buffer";
 import timers from "node:timers/promises";
 import { MetaGroupsAdapter, assertMetaTestOutboundAllowed } from "../../../packages/connectors/src/meta.js";
 import { parseWahaTestRecipientAllowlist } from "../../../packages/core/src/waha-test-recipient-scope.js";
 import { ProviderError } from "../../../packages/connectors/src/types.js";
 import { WahaAdapter, assertWahaTestOutboundAllowed } from "../../../packages/connectors/src/waha.js";
+import { MessagingAdapterRegistry, META_CHANNEL_CAPABILITIES, WAHA_CHANNEL_CAPABILITIES } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import {
   backoffMs,
   botHandoffMaxAttemptsFromEnvironment,
@@ -40,6 +42,7 @@ import {
 const GROUP_REACTION_CONTENT_TYPE="application/vnd.wasalx.whatsapp-reaction";
 const AGENT_REPLY_SIGNAL_TIMEOUT_MS = 2_000;
 const AGENT_REPLY_SIGNAL_MAX_ATTEMPTS = 3;
+type RuntimeMessagingAdapter = MessagingProviderAdapter & { capabilities: ChannelCapabilities };
 
 export class DeliveryProcessor{
   private readonly repository:OutboxRepository;private readonly secrets:SecretResolver;private readonly providerConfig:{wahaBaseUrl?:string;metaGraphVersion:string;metaAppId?:string};private readonly retryPolicy:Required<DeliveryRetryPolicy>;private readonly outboundMedia?:OutboundMediaPipeline;private readonly mediaSlots:AsyncSemaphore;
@@ -95,12 +98,12 @@ export class DeliveryProcessor{
       await this.repository.completeBotHandoff(job,leaseId);
     }catch(error){if(error instanceof MetaDirectEffectNotAttempted&&error.reason!=="BUSY"){await this.repository.failBotHandoff(job,leaseId,safeError(error));return;}const retryable=job.attempts<this.retryPolicy.botHandoff&&(!(error instanceof ZammadError)||error.retryable)&&(!(error instanceof SecretResolutionError)||error.retryable);const detail=safeError(error);if(retryable)await this.repository.retryBotHandoff(job,leaseId,detail,new Date(Date.now()+backoffMs(job.attempts)).toISOString());else await this.repository.failBotHandoff(job,leaseId,detail)}
   }
-  private async adapter(job:DeliveryJob,leaseId:string,authorizeTestRecipient?: (bsuid:string)=>Promise<string|undefined>,checkTestRecipient?:()=>Promise<void>):Promise<MessagingProviderAdapter>{
+  private async adapter(job:DeliveryJob,leaseId:string,authorizeTestRecipient?: (bsuid:string)=>Promise<string|undefined>,checkTestRecipient?:()=>Promise<void>):Promise<RuntimeMessagingAdapter>{
     const secret=await this.secrets.resolve(job.connectionSecretReference,job.provider==="waha"?{kind:"exact",expectedReference:job.connectionSecretReference}:{kind:"meta-connection",tenantId:job.tenantId,connectionId:job.connectionId});
     if(job.provider==="waha"){
       if(!secret.apiKey)throw new Error("WAHA API key is missing");
       if(!job.providerBaseUrl||!job.wahaWorkerId||job.wahaAssignmentFencingToken===undefined)throw new Error("WAHA worker assignment is unavailable");
-      return new WahaAdapter({baseUrl:job.providerBaseUrl,apiKey:secret.apiKey,sessionFor:()=>job.sessionId});
+      return new MessagingAdapterRegistry([{provider:"waha",channelType:"WHATSAPP",capabilities:WAHA_CHANNEL_CAPABILITIES,adapter:new WahaAdapter({baseUrl:job.providerBaseUrl,apiKey:secret.apiKey,sessionFor:()=>job.sessionId})}]).require("waha") as unknown as RuntimeMessagingAdapter;
     }
     if(!secret.accessToken)throw new Error("Meta access token is missing");
     const accessToken=secret.accessToken;
@@ -143,12 +146,12 @@ export class DeliveryProcessor{
       }
       catch(error){if(error instanceof ProviderError)throw error;throw new ProviderError("Message request admission is unavailable.",true,"META_MESSAGE_ADMISSION_UNAVAILABLE",undefined,true);}
     };
-    const adapter:MetaGroupsAdapter=new MetaGroupsAdapter({accessToken,graphVersion:this.providerConfig.metaGraphVersion,phoneNumberIdFor:()=>job.sessionId,
+    const adapter: MetaGroupsAdapter = new MetaGroupsAdapter({accessToken,graphVersion:this.providerConfig.metaGraphVersion,phoneNumberIdFor:()=>job.sessionId,
       wabaIdFor:()=>job.metaCredentialContext?.wabaId??"",beforeRequest,beforeMessageSend,authorizeTestRecipient});
-    return adapter;
+    return new MessagingAdapterRegistry([{provider:"meta",channelType:"WHATSAPP",capabilities:META_CHANNEL_CAPABILITIES,adapter}]).require("meta") as unknown as RuntimeMessagingAdapter;
   }
   private async deliver(job:DeliveryJob,leaseId:string,replySignals:Promise<void>[]){
-    let adapter:MessagingProviderAdapter;
+    let adapter:RuntimeMessagingAdapter;
     let sendInput!:Parameters<MessagingProviderAdapter["send"]>[0];
     let checkTestRecipient=async()=>{};
     const beforeNativeRequest=job.provider==="meta"&&job.recipientType==="DIRECT"
@@ -190,6 +193,8 @@ export class DeliveryProcessor{
         }else assertMetaTestOutboundAllowed(sendInput);
       }
       adapter=await this.adapter(job,leaseId,authorizeTestRecipient,checkTestRecipient);
+      if(job.capabilitySnapshot && JSON.stringify(adapter.capabilities)!==JSON.stringify(job.capabilitySnapshot))
+        throw new ProviderError("The outbound capability snapshot no longer matches the registered adapter.",false,"CAPABILITY_SNAPSHOT_MISMATCH",undefined,true);
       // SENDING is the single durable privacy/handoff boundary for every
       // external mutation, including source cleanup and provider media upload.
       if(await this.repository.beginSend(job,leaseId)===false)return false;
@@ -299,11 +304,11 @@ export class DeliveryProcessor{
         if (!secret.accessToken) throw new Error("Meta access token is missing");
         const accessToken = secret.accessToken;
         assertMetaCredentialProof(source.proof, { appId, accessToken });
-        adapter = new MetaGroupsAdapter({ accessToken, graphVersion: this.providerConfig.metaGraphVersion,
-          phoneNumberIdFor: () => source.sessionId });
+        adapter = new MessagingAdapterRegistry([{provider:"meta",channelType:"WHATSAPP",capabilities:META_CHANNEL_CAPABILITIES,adapter:new MetaGroupsAdapter({ accessToken, graphVersion: this.providerConfig.metaGraphVersion,
+          phoneNumberIdFor: () => source.sessionId })}]).require("meta") as unknown as RuntimeMessagingAdapter;
       } else {
         if (!secret.apiKey || !source.providerBaseUrl) throw new Error("WAHA read transport is unavailable");
-        adapter = new WahaAdapter({ baseUrl: source.providerBaseUrl, apiKey: secret.apiKey, sessionFor: () => source.sessionId });
+        adapter = new MessagingAdapterRegistry([{provider:"waha",channelType:"WHATSAPP",capabilities:WAHA_CHANNEL_CAPABILITIES,adapter:new WahaAdapter({ baseUrl: source.providerBaseUrl, apiKey: secret.apiKey, sessionFor: () => source.sessionId })}]).require("waha") as unknown as RuntimeMessagingAdapter;
       }
       const expected = JSON.stringify(source);
       await this.runAgentSignals(adapter, {
