@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildServices,
   parseConcurrency,
   projectWaves,
   runProjectWave,
   runProject,
+  runBuildMode,
   compiler,
 } from "../scripts/build-services.mjs";
 import { resolveCompiler } from "../scripts/typescript-compiler.mjs";
@@ -49,7 +53,10 @@ test("service builds invoke the pinned native compiler by default", () => {
   assert.equal(compiler.version, "7.0.2");
   assert.match(compiler.cli, /[\\/]bin[\\/]tsc$/u);
   assert.equal(resolveCompiler("legacy").version, "5.9.3");
-  assert.throws(() => resolveCompiler("missing"), /must be one of: legacy, native/);
+  assert.throws(
+    () => resolveCompiler("missing"),
+    /must be one of: legacy, native/,
+  );
 });
 
 test("service project invocation uses the selected compiler CLI", async () => {
@@ -66,7 +73,12 @@ test("service project invocation uses the selected compiler CLI", async () => {
       };
     },
   }).promise;
-  assert.deepEqual(calls, [[process.execPath, [compiler.cli, "--project", "fixture/tsconfig.json", "--noEmit"]]]);
+  assert.deepEqual(calls, [
+    [
+      process.execPath,
+      [compiler.cli, "--project", "fixture/tsconfig.json", "--noEmit"],
+    ],
+  ]);
 });
 
 test("dependency waves start in order and cap active project processes", async () => {
@@ -101,6 +113,70 @@ test("dependency waves start in order and cap active project processes", async (
     "services/invitation-mailer/tsconfig.json",
     "services/identity-policy-activator/tsconfig.json",
   ]);
+});
+
+test("clean native build mode completes dependency waves before dependents", async () => {
+  const root = join(
+    tmpdir(),
+    `wasalx-build-services-${process.pid}-${Date.now()}`,
+  );
+  const waveOne = join(root, "wave-one");
+  const waveTwo = join(root, "wave-two");
+  try {
+    await mkdir(join(waveOne, "src"), { recursive: true });
+    await mkdir(join(waveTwo, "src"), { recursive: true });
+    await writeFile(
+      join(waveOne, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          rootDir: "src",
+          outDir: "dist",
+          declaration: true,
+          incremental: true,
+        },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    await writeFile(
+      join(waveOne, "src/index.ts"),
+      "export const answer: number = 42;\n",
+    );
+    await writeFile(
+      join(waveTwo, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          rootDir: "src",
+          outDir: "dist",
+          incremental: true,
+        },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    await writeFile(
+      join(waveTwo, "src/index.ts"),
+      `import { answer } from "${join(waveOne, "dist/index.js")}";\nexport const doubled = answer * 2;\n`,
+    );
+
+    await runBuildMode("--build", {
+      waves: [
+        [join(waveOne, "tsconfig.json")],
+        [join(waveTwo, "tsconfig.json")],
+      ],
+      concurrency: 1,
+      print: () => {},
+    });
+
+    const output = await import(join(waveTwo, "dist/index.js"));
+    assert.equal(output.doubled, 84);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("project mode forwards its exact incremental flag to every project", async () => {
