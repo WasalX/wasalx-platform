@@ -288,5 +288,6 @@
   {"file": "0287_policy_configuration_head_tenant_guard.sql", "sha256": "7f44c3fe1291a0ac7777360aaa7495048c092c55ac51a429b99346703c277e25", "destructive": false},
   {"file": "0288_omnichannel_messaging_foundation.sql", "sha256": "62b39dad826d0b899d1f5c757b25026fabb3468b62af0265a25ef80d56eb200e", "destructive": false},
   {"file": "0289_omnichannel_messaging_privacy.sql", "sha256": "7640fa2e06581c771e8828c015bab3c99d2239493acccf5d21a829f79ca2ce7b", "destructive": false},
-  {"file": "0284_company_saml_sign_in.sql", "sha256": "f0f7215d21560e6fa039e7befd594d5fdf26f99a6b754992a7a8b27ba05cc96d", "destructive": false}
+  {"file": "0290_company_saml_sign_in.sql", "sha256": "f0f7215d21560e6fa039e7befd594d5fdf26f99a6b754992a7a8b27ba05cc96d", "destructive": false},
+  {"file": "0291_identity_membership_serialization.sql", "sha256": "c9654b254a4a1cf81fee7b4a50a10b7b2839ec5f6f7862d482c967e1a15288a0", "destructive": false}
 ]
