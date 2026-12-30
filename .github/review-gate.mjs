@@ -7,6 +7,11 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const VERDICT_PATTERN = /\bVERDICT:\s*GO\s*\(([0-9a-f]{7,40})\)/giu;
 const BOT_PATTERN = /\[bot\]$/u;
+const TRUSTED_AUTHOR_ASSOCIATIONS = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+]);
 
 export function isBotLogin(login) {
   return typeof login === "string" && BOT_PATTERN.test(login);
@@ -34,14 +39,18 @@ export function metadataErrors({ body = "", labels = [], bot = false } = {}) {
 }
 
 const criticalPathPatterns = [
-  /^\.github\/(?:workflows|actions)\//u,
-  /^\.github\/(?:review-gate|check-migration-numbers)\.mjs$/u,
-  /(?:^|\/)(?:migrations|rls|auth|permissions?|privacy|audit|retention|backups?)\//iu,
-  /(?:^|\/)(?:secrets?|credentials?|auth|permissions?|rls|privacy|audit|retention|backup)[^/]*$/iu,
+  /^\.github\//u,
+  /^Dockerfile\.production(?:[-.].*)?$/iu,
+  /(?:^|\/)Dockerfile\.production[^/]*$/iu,
+  /(?:^|\/)(?:migrations|rls|auth|authorization|permissions?|privacy|audit|retention|backups?|disaster-recovery|dr|security|secrets?|credentials?|tokens?)(?:[/._-]|$)/iu,
   /^(?:infra|deploy|deployment)\//u,
+  /^infra\/(?:production|helm|opentofu|terraform)(?:\/|$)/iu,
   /^(?:scripts\/)?(?:release|deploy|ci)(?:\/|[-_])/iu,
   /^(?:scripts\/)?(?:release|deploy|ci)\//iu,
-  /(?:^|\/)(?:production|prod)[^/]*(?:\/|\.)/iu,
+  /^scripts\/(?:preflight-production|validate-production-foundation)\.(?:sh|rb)$/iu,
+  /^zammad-addon\.json$/iu,
+  /(?:^|\/)SECURITY\.md$/iu,
+  /(?:^|\/)(?:production|prod)(?:[/._-]|$)/iu,
 ];
 
 export function isCriticalPath(path) {
@@ -53,14 +62,22 @@ export function criticalPaths(paths) {
 }
 
 export function hasMatchingVerdict(entries, headSha) {
-  if (!/^[0-9a-f]{40}$/iu.test(headSha ?? "")) return false;
+  if (!Array.isArray(entries) || !/^[0-9a-f]{40}$/iu.test(headSha ?? ""))
+    return false;
   const accepted = new Set([
     headSha.slice(0, 7).toLowerCase(),
     headSha.slice(0, 8).toLowerCase(),
     headSha.toLowerCase(),
   ]);
   return entries.some((entry) => {
-    const body = typeof entry === "string" ? entry : entry?.body;
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !TRUSTED_AUTHOR_ASSOCIATIONS.has(entry.author_association)
+    )
+      return false;
+    if (entry.state === "DISMISSED" || entry.state === "PENDING") return false;
+    const body = entry.body;
     if (typeof body !== "string") return false;
     VERDICT_PATTERN.lastIndex = 0;
     for (const match of body.matchAll(VERDICT_PATTERN)) {
@@ -68,6 +85,31 @@ export function hasMatchingVerdict(entries, headSha) {
     }
     return false;
   });
+}
+
+export function githubApiUrl(path) {
+  const configured = process.env.GITHUB_API_URL;
+  if (!configured)
+    throw new Error("GITHUB_API_URL is required for GitHub API requests.");
+  let base;
+  try {
+    base = new URL(configured);
+  } catch {
+    throw new Error("GITHUB_API_URL must be a valid absolute URL.");
+  }
+  if (
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash ||
+    (process.env.GITHUB_ACTIONS === "true" && base.protocol !== "https:")
+  ) {
+    throw new Error("GITHUB_API_URL failed secure URL validation.");
+  }
+  return new URL(
+    path.replace(/^\/+/, ""),
+    `${base.toString().replace(/\/$/u, "")}/`,
+  ).toString();
 }
 
 async function gitChangedFiles(base, head) {
@@ -171,12 +213,12 @@ async function main() {
     const number = event.pull_request.number;
     if (!repo || !number) throw error;
     const files = await githubPages(
-      `https://api.github.com/repos/${repo}/pulls/${number}/files`,
+      githubApiUrl(`repos/${repo}/pulls/${number}/files`),
       process.env.GITHUB_TOKEN,
     );
     changedFiles = files.map((file) => file.filename);
   }
-  const result = evaluateReviewGate({
+  const result = await evaluateReviewGate({
     event,
     changedFiles,
     reviewEntries: null,
@@ -198,15 +240,12 @@ async function main() {
     const token = process.env.GITHUB_TOKEN;
     const [comments, reviews] = await Promise.all([
       githubPages(
-        `https://api.github.com/repos/${repo}/issues/${number}/comments`,
+        githubApiUrl(`repos/${repo}/issues/${number}/comments`),
         token,
       ),
-      githubPages(
-        `https://api.github.com/repos/${repo}/pulls/${number}/reviews`,
-        token,
-      ),
+      githubPages(githubApiUrl(`repos/${repo}/pulls/${number}/reviews`), token),
     ]);
-    const verdict = evaluateReviewGate({
+    const verdict = await evaluateReviewGate({
       event,
       changedFiles,
       reviewEntries: [...comments, ...reviews],
@@ -226,6 +265,8 @@ async function main() {
       : "Non-critical PR passed without review ceremony.",
   );
 }
+
+export { main };
 
 if (
   process.argv[1] &&
