@@ -18,6 +18,11 @@ import {
 
 const slackSecret = "signing-secret-fixture";
 const now = 1_700_000_000_000;
+const connectionContextFor = (connectionId) => ({
+  tenantId: "tenant-fixture",
+  connectionId,
+});
+const publicDns = async () => [{ address: "1.1.1.1", family: 4 }];
 
 function signedSlackHeaders(
   rawBody,
@@ -40,8 +45,13 @@ function slackAdapter(
     }),
 ) {
   return new SlackAdapter({
-    botToken: "xoxb-fixture-token",
-    signingSecret: slackSecret,
+    connectionContextFor,
+    credentialsFor: (context) => ({
+      ...context,
+      botToken: "xoxb-fixture-token",
+      signingSecret: slackSecret,
+    }),
+    resolveDns: publicDns,
     now: () => now,
     fetchImpl,
   });
@@ -105,6 +115,31 @@ test("Slack URL verification, bot echo suppression, Arabic text, threads, edits,
     ),
     null,
   );
+
+  const signed = {
+    type: "event_callback",
+    event_id: "evt-signed",
+    event: {
+      type: "message",
+      user: "U1",
+      channel: "C1",
+      ts: "1710000000.002",
+      text: "verified body",
+    },
+  };
+  const signedRaw = JSON.stringify(signed);
+  const substituted = await slackAdapter().normalizeWebhook(
+    "connection-1",
+    {
+      rawBody: signedRaw,
+      payload: {
+        ...signed,
+        event: { ...signed.event, text: "unverified wrapper" },
+      },
+    },
+    signedSlackHeaders(signedRaw),
+  );
+  assert.equal(substituted.text, "verified body");
 
   const bot = {
     type: "event_callback",
@@ -230,8 +265,13 @@ test("Slack outbound preserves thread and prepared file references without expos
 
   const token = "xoxb-secret-fixture";
   const failing = new SlackAdapter({
-    botToken: token,
-    signingSecret: slackSecret,
+    connectionContextFor,
+    credentialsFor: (context) => ({
+      ...context,
+      botToken: token,
+      signingSecret: slackSecret,
+    }),
+    resolveDns: publicDns,
     fetchImpl: async () => {
       throw new Error(`network URL contained ${token}`);
     },
@@ -246,6 +286,23 @@ test("Slack outbound preserves thread and prepared file references without expos
       }),
     (error) => !error.message.includes(token),
   );
+
+  let attempts = 0;
+  const noRetry = slackAdapter(async () => {
+    attempts += 1;
+    throw new Error("transport failed");
+  });
+  await assert.rejects(
+    () =>
+      noRetry.send({
+        connectionId: "c",
+        groupId: "C1",
+        text: "exactly once attempt",
+        idempotencyKey: "i",
+      }),
+    /network was unavailable/,
+  );
+  assert.equal(attempts, 1);
 });
 
 test("Telegram verifies secret headers, normalizes forum topics, media, edits, callbacks, and Arabic RTL", async () => {
@@ -266,8 +323,13 @@ test("Telegram verifies secret headers, normalizes forum topics, media, edits, c
     /invalid/,
   );
   const adapter = new TelegramAdapter({
-    botToken: "123:fixture-token",
-    webhookSecretToken: secret,
+    connectionContextFor,
+    credentialsFor: (context) => ({
+      ...context,
+      botToken: "123:fixture-token",
+      webhookSecretToken: secret,
+    }),
+    resolveDns: publicDns,
   });
   const update = {
     update_id: 7,
@@ -335,8 +397,13 @@ test("Telegram verifies secret headers, normalizes forum topics, media, edits, c
 test("Telegram outbound uses reply_parameters and inline keyboards, and redacts bot tokens", async () => {
   let request;
   const adapter = new TelegramAdapter({
-    botToken: "123:fixture-token",
-    webhookSecretToken: "secret",
+    connectionContextFor,
+    credentialsFor: (context) => ({
+      ...context,
+      botToken: "123:fixture-token",
+      webhookSecretToken: "secret",
+    }),
+    resolveDns: publicDns,
     fetchImpl: async (url, init) => {
       request = { url: String(url), body: JSON.parse(init.body) };
       return new Response(
@@ -362,8 +429,13 @@ test("Telegram outbound uses reply_parameters and inline keyboards, and redacts 
 
   const token = "123:secret-token";
   const failing = new TelegramAdapter({
-    botToken: token,
-    webhookSecretToken: "secret",
+    connectionContextFor,
+    credentialsFor: (context) => ({
+      ...context,
+      botToken: token,
+      webhookSecretToken: "secret",
+    }),
+    resolveDns: publicDns,
     fetchImpl: async () => {
       throw new Error(`request ${token}`);
     },
@@ -385,15 +457,192 @@ test("registry exposes exact Slack and Telegram contract capabilities", () => {
   assert.equal(TELEGRAM_CHANNEL_CAPABILITIES.choices, "BUTTONS");
   const registry = new MessagingAdapterRegistry();
   const slack = registry.registerSlack({
-    botToken: "xoxb-fixture",
-    signingSecret: "secret",
+    connectionContextFor,
+    credentialsFor: (context) => ({
+      ...context,
+      botToken: "xoxb-fixture",
+      signingSecret: "secret",
+    }),
+    resolveDns: publicDns,
   });
   const telegram = registry.registerTelegram({
-    botToken: "123:fixture",
-    webhookSecretToken: "secret",
+    connectionContextFor,
+    credentialsFor: (context) => ({
+      ...context,
+      botToken: "123:fixture",
+      webhookSecretToken: "secret",
+    }),
+    resolveDns: publicDns,
   });
   assert.equal(slack.provider, "slack");
   assert.equal(telegram.provider, "telegram");
   assert.equal(slack.channelType, "SLACK");
   assert.equal(telegram.channelType, "TELEGRAM");
+});
+
+test("connection and tenant credential bindings fail closed", async () => {
+  const slack = new SlackAdapter({
+    connectionContextFor: (connectionId) =>
+      connectionId === "c1"
+        ? { tenantId: "tenant-a", connectionId }
+        : { tenantId: "tenant-b", connectionId },
+    credentialsFor: ({ connectionId }) =>
+      connectionId === "c1"
+        ? {
+            tenantId: "tenant-a",
+            connectionId: "c1",
+            botToken: "token-a",
+            signingSecret: "secret-a",
+          }
+        : {
+            tenantId: "tenant-a",
+            connectionId: "c1",
+            botToken: "token-a",
+            signingSecret: "secret-a",
+          },
+    resolveDns: publicDns,
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ ok: true, ts: "1710000000.010" }), {
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  await assert.rejects(
+    () =>
+      slack.send({
+        tenantId: "tenant-b",
+        connectionId: "c2",
+        groupId: "C1",
+        text: "cross-connection",
+        idempotencyKey: "i",
+      }),
+    /credentials do not belong to the connection/,
+  );
+  await assert.rejects(
+    () =>
+      slack.send({
+        tenantId: "tenant-b",
+        connectionId: "c1",
+        groupId: "C1",
+        text: "cross-tenant",
+        idempotencyKey: "i",
+      }),
+    /tenant context does not match/,
+  );
+
+  const telegram = new TelegramAdapter({
+    connectionContextFor: () => undefined,
+    credentialsFor: () => undefined,
+    resolveSecret: () => "unused",
+  });
+  await assert.rejects(
+    () =>
+      telegram.normalizeWebhook(
+        "missing",
+        {},
+        new Headers({ "x-telegram-bot-api-secret-token": "unused" }),
+      ),
+    /connection context is unavailable/,
+  );
+
+  const telegramBound = new TelegramAdapter({
+    connectionContextFor: (connectionId) =>
+      connectionId === "c1"
+        ? { tenantId: "tenant-a", connectionId }
+        : { tenantId: "tenant-b", connectionId },
+    credentialsFor: ({ connectionId }) =>
+      connectionId === "c1"
+        ? {
+            tenantId: "tenant-a",
+            connectionId: "c1",
+            botToken: "token-a",
+            webhookSecretToken: "secret-a",
+          }
+        : {
+            tenantId: "tenant-a",
+            connectionId: "c1",
+            botToken: "token-a",
+            webhookSecretToken: "secret-a",
+          },
+    resolveDns: publicDns,
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ ok: true, result: { message_id: 11 } }), {
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  await assert.rejects(
+    () =>
+      telegramBound.send({
+        tenantId: "tenant-b",
+        connectionId: "c2",
+        groupId: "1",
+        text: "cross-connection",
+        idempotencyKey: "i",
+      }),
+    /credentials do not belong to the connection/,
+  );
+  await assert.rejects(
+    () =>
+      telegramBound.send({
+        tenantId: "tenant-b",
+        connectionId: "c1",
+        groupId: "1",
+        text: "cross-tenant",
+        idempotencyKey: "i",
+      }),
+    /tenant context does not match/,
+  );
+});
+
+test("provider API bases enforce canonical hosts and DNS private-address policy before secrets", async () => {
+  assert.throws(
+    () =>
+      new SlackAdapter({
+        connectionContextFor,
+        credentialsFor: (context) => ({
+          ...context,
+          botToken: "token",
+          signingSecret: "secret",
+        }),
+        baseUrl: "https://evil.example/api",
+      }),
+    /not an allowed provider endpoint/,
+  );
+  assert.throws(
+    () =>
+      new TelegramAdapter({
+        connectionContextFor,
+        credentialsFor: (context) => ({
+          ...context,
+          botToken: "token",
+          webhookSecretToken: "secret",
+        }),
+        baseUrl: "https://127.0.0.1",
+      }),
+    /not an allowed provider endpoint/,
+  );
+  let resolved = false;
+  const slack = new SlackAdapter({
+    connectionContextFor,
+    credentialsFor: (context) => ({
+      ...context,
+      botToken: "secret://tenant-a/token",
+      signingSecret: "secret://tenant-a/signing",
+    }),
+    resolveSecret: () => {
+      resolved = true;
+      return "token";
+    },
+    resolveDns: async () => [{ address: "127.0.0.1", family: 4 }],
+  });
+  await assert.rejects(
+    () =>
+      slack.send({
+        connectionId: "c1",
+        groupId: "C1",
+        text: "private",
+        idempotencyKey: "i",
+      }),
+    /endpoint is not allowed/,
+  );
+  assert.equal(resolved, false);
 });

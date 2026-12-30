@@ -19,6 +19,12 @@ import {
   type ProviderMessage,
   type SendMessage,
 } from "../types.js";
+import {
+  assertPublicProviderEndpoint,
+  canonicalProviderBaseUrl,
+  type ResolveDns,
+} from "../provider-endpoint-policy.js";
+import { OutboundRequestError } from "../custom-http/ssrf.js";
 
 const DEFAULT_BASE_URL = "https://slack.com/api";
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -44,19 +50,48 @@ export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
 export type ConnectorSecretResolver = (
   reference: string,
   purpose?: string,
+  context?: ConnectorConnectionContext,
 ) =>
   | Promise<string | { token?: string; accessToken?: string; value?: string }>
   | string
   | { token?: string; accessToken?: string; value?: string };
 
-export type SlackConfig = {
+export type ConnectorConnectionContext = {
+  tenantId: string;
+  connectionId: string;
+};
+
+export type SlackCredentialBinding = ConnectorConnectionContext & {
   botToken: string;
   signingSecret: string;
+};
+
+export type SlackCredentialResolver = (
+  context: ConnectorConnectionContext,
+) =>
+  | Promise<
+      | SlackCredentialBinding
+      | { botToken: string; signingSecret: string }
+      | undefined
+    >
+  | SlackCredentialBinding
+  | { botToken: string; signingSecret: string }
+  | undefined;
+
+export type SlackConfig = {
+  connectionContextFor?: (
+    connectionId: string,
+  ) =>
+    | ConnectorConnectionContext
+    | undefined
+    | Promise<ConnectorConnectionContext | undefined>;
+  credentialsFor?: SlackCredentialResolver;
   resolveSecret?: ConnectorSecretResolver;
   baseUrl?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  resolveDns?: ResolveDns;
   botUserIdFor?: (connectionId: string) => string | undefined;
   identityFor?: (connectionId: string) => ProviderIdentity;
   oauth?: {
@@ -143,7 +178,7 @@ export function slackOAuthV2AuthorizeUrl(config: {
 }
 
 export class SlackAdapter implements MessagingProviderAdapter {
-  // Provider is widened at runtime by the neutral registry in this phase.
+  // Slack is registered through the widened neutral registry provider name.
   readonly provider = "slack" as unknown as "waha" | "meta";
   readonly channelType = "SLACK" as const;
   readonly capabilities = SLACK_CHANNEL_CAPABILITIES;
@@ -157,22 +192,26 @@ export class SlackAdapter implements MessagingProviderAdapter {
     this.config = config;
     this.baseUrl = apiBaseUrl(config.baseUrl ?? DEFAULT_BASE_URL);
     this.timeoutMs = boundedTimeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    if (!config.botToken || !config.signingSecret)
-      throw new Error("Slack credentials are required");
+    if (!config.connectionContextFor)
+      throw new Error("Slack connection context resolver is required");
+    if (!config.credentialsFor)
+      throw new Error("Slack connection credentials resolver is required");
   }
 
-  async getState(): Promise<{ state: ConnectionState }> {
+  async getState(connectionId: string): Promise<{ state: ConnectionState }> {
+    await this.resolveBinding(connectionId);
     return { state: "WORKING" };
   }
 
   async getIdentity(connectionId: string): Promise<ProviderIdentity> {
+    const binding = await this.resolveBinding(connectionId);
     if (this.config.identityFor) return this.config.identityFor(connectionId);
     const result = await this.api<{
       ok?: unknown;
       user_id?: unknown;
       team_id?: unknown;
       user?: { name?: unknown };
-    }>("auth.test", {});
+    }>("auth.test", {}, false, binding);
     const userId = string(result.user_id) ?? string(result.team_id);
     if (!userId) throw invalidResponse("Slack identity response is invalid");
     return {
@@ -188,15 +227,20 @@ export class SlackAdapter implements MessagingProviderAdapter {
     connectionId: string,
     cursor?: string,
   ): Promise<{ groups: ProviderGroup[]; nextCursor?: string }> {
-    void connectionId;
+    const binding = await this.resolveBinding(connectionId);
     const result = await this.api<{
       channels?: unknown;
       response_metadata?: { next_cursor?: unknown };
-    }>("conversations.list", {
-      limit: 200,
-      ...(cursor ? { cursor } : {}),
-      types: "public_channel,private_channel,mpim,im",
-    });
+    }>(
+      "conversations.list",
+      {
+        limit: 200,
+        ...(cursor ? { cursor } : {}),
+        types: "public_channel,private_channel,mpim,im",
+      },
+      false,
+      binding,
+    );
     if (!Array.isArray(result.channels))
       throw invalidResponse("Slack groups response is invalid");
     const groups = result.channels.flatMap((value): ProviderGroup[] => {
@@ -215,9 +259,11 @@ export class SlackAdapter implements MessagingProviderAdapter {
     headers: Headers,
   ): Promise<ProviderMessage | null> {
     const { body, rawBody } = webhookBody(payload);
+    const binding = await this.resolveBinding(connectionId);
     const signingSecret = await this.resolveSecret(
-      this.config.signingSecret,
+      binding.signingSecret,
       "signing secret",
+      binding,
     );
     verifySlackSignature(
       rawBody,
@@ -296,6 +342,11 @@ export class SlackAdapter implements MessagingProviderAdapter {
   async send(
     input: SendMessage,
   ): Promise<{ externalMessageId: string; state: "SENT" }> {
+    const binding = await this.resolveBinding(input.connectionId);
+    if (input.tenantId !== undefined && input.tenantId !== binding.tenantId)
+      throw credentialContextError(
+        "Slack tenant context does not match the connection",
+      );
     const channel = boundedId(input.groupId);
     if (!channel || input.text.length > 65_536)
       throw new ProviderError(
@@ -344,6 +395,7 @@ export class SlackAdapter implements MessagingProviderAdapter {
       "chat.postMessage",
       body,
       true,
+      binding,
     );
     const messageId = boundedId(result.ts) ?? boundedId(result.message?.ts);
     if (!messageId)
@@ -351,7 +403,12 @@ export class SlackAdapter implements MessagingProviderAdapter {
     return { externalMessageId: messageId, state: "SENT" };
   }
 
-  async exchangeOAuthV2Code(code: string, state?: string) {
+  async exchangeOAuthV2Code(
+    connectionId: string,
+    code: string,
+    state?: string,
+  ) {
+    const binding = await this.resolveBinding(connectionId);
     const oauth = this.config.oauth;
     if (!oauth || !code || code.length > 2_048)
       throw new ProviderError(
@@ -359,9 +416,16 @@ export class SlackAdapter implements MessagingProviderAdapter {
         false,
         "SLACK_OAUTH_NOT_CONFIGURED",
       );
+    await this.assertEndpoint(
+      new URL(
+        "oauth.v2.access",
+        `${this.baseUrl.toString().replace(/\/$/u, "")}/`,
+      ),
+    );
     const secret = await this.resolveSecret(
       oauth.clientSecret,
       "OAuth client secret",
+      binding,
     );
     const body = new URLSearchParams({
       client_id: oauth.clientId,
@@ -374,7 +438,7 @@ export class SlackAdapter implements MessagingProviderAdapter {
       access_token?: unknown;
       team?: { id?: unknown };
       authed_user?: { id?: unknown };
-    }>("oauth.v2.access", body, false);
+    }>("oauth.v2.access", body, false, binding);
     if (result.ok !== true || !string(result.access_token))
       throw invalidResponse("Slack OAuth exchange failed");
     return {
@@ -430,14 +494,25 @@ export class SlackAdapter implements MessagingProviderAdapter {
     method: string,
     body: Record<string, unknown> | URLSearchParams,
     mutation = false,
+    binding: SlackCredentialBinding,
   ): Promise<T> {
-    const token = await this.resolveSecret(this.config.botToken, "bot token");
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    const endpoint = new URL(
+      method,
+      `${this.baseUrl.toString().replace(/\/$/u, "")}/`,
+    );
+    await this.assertEndpoint(endpoint);
+    const token = await this.resolveSecret(
+      binding.botToken,
+      "bot token",
+      binding,
+    );
+    const maxAttempts = mutation ? 1 : MAX_RETRIES + 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
         const response = await fetchWithPool(
-          new URL(method, `${this.baseUrl.toString().replace(/\/$/u, "")}/`),
+          endpoint,
           {
             method: "POST",
             headers: {
@@ -454,7 +529,7 @@ export class SlackAdapter implements MessagingProviderAdapter {
           getSharedOutboundHttpPool("slack-api"),
           this.config.fetchImpl,
         );
-        if (response.status === 429 && attempt < MAX_RETRIES) {
+        if (response.status === 429 && !mutation && attempt + 1 < maxAttempts) {
           const retryAfter = boundedRetryAfter(
             response.headers.get("retry-after"),
           );
@@ -474,7 +549,6 @@ export class SlackAdapter implements MessagingProviderAdapter {
         return value as T;
       } catch (error) {
         if (error instanceof ProviderError) throw error;
-        if (attempt < MAX_RETRIES && mutation) continue;
         throw new ProviderError(
           "Slack API request timed out or the network was unavailable",
           true,
@@ -495,7 +569,51 @@ export class SlackAdapter implements MessagingProviderAdapter {
     );
   }
 
-  private async resolveSecret(value: string, purpose: string): Promise<string> {
+  private async assertEndpoint(endpoint: URL): Promise<void> {
+    try {
+      await assertPublicProviderEndpoint(endpoint, this.config.resolveDns);
+    } catch (error) {
+      const reason =
+        error instanceof OutboundRequestError ? error.code : "DNS_FAILED";
+      throw new ProviderError(
+        "Slack API endpoint is not allowed",
+        false,
+        `SLACK_ENDPOINT_${reason}`,
+      );
+    }
+  }
+
+  private async resolveBinding(
+    connectionId: string,
+  ): Promise<SlackCredentialBinding> {
+    const context = await this.config.connectionContextFor?.(connectionId);
+    if (!validConnectionContext(context, connectionId))
+      throw credentialContextError("Slack connection context is unavailable");
+    const credentials = await this.config.credentialsFor!(context);
+    if (!credentials || !credentials.botToken || !credentials.signingSecret)
+      throw credentialContextError(
+        "Slack connection credentials are unavailable",
+      );
+    if (
+      ("connectionId" in credentials &&
+        credentials.connectionId !== context.connectionId) ||
+      ("tenantId" in credentials && credentials.tenantId !== context.tenantId)
+    )
+      throw credentialContextError(
+        "Slack credentials do not belong to the connection",
+      );
+    return {
+      ...context,
+      botToken: credentials.botToken,
+      signingSecret: credentials.signingSecret,
+    };
+  }
+
+  private async resolveSecret(
+    value: string,
+    purpose: string,
+    context: ConnectorConnectionContext,
+  ): Promise<string> {
     if (!value.startsWith("secret://")) return value;
     if (!this.config.resolveSecret)
       throw new ProviderError(
@@ -503,7 +621,7 @@ export class SlackAdapter implements MessagingProviderAdapter {
         false,
         "SLACK_SECRET_UNAVAILABLE",
       );
-    const resolved = await this.config.resolveSecret(value, purpose);
+    const resolved = await this.config.resolveSecret(value, purpose, context);
     const token =
       typeof resolved === "string"
         ? resolved
@@ -535,8 +653,7 @@ function webhookBody(payload: unknown): {
   if (wrapper && typeof wrapper.rawBody === "string") {
     try {
       const parsed = JSON.parse(wrapper.rawBody) as unknown;
-      const body =
-        record(wrapper.payload) ?? record(wrapper.event) ?? record(parsed);
+      const body = record(parsed);
       if (body) return { body, rawBody: wrapper.rawBody };
     } catch {
       /* fail below */
@@ -594,9 +711,12 @@ async function readJson(
 }
 
 function apiBaseUrl(value: string): URL {
-  const url = safeHttpsUrl(value, "Slack API base URL");
-  if (url.pathname.endsWith("/")) url.pathname = url.pathname.slice(0, -1);
-  return url;
+  return canonicalProviderBaseUrl(
+    value,
+    new URL(DEFAULT_BASE_URL).origin,
+    "/api",
+    "Slack API base URL",
+  );
 }
 function safeHttpsUrl(value: string, label: string): URL {
   let url: URL;
@@ -634,6 +754,25 @@ function invalidWebhook(message: string): ProviderError {
 }
 function invalidResponse(message: string): ProviderError {
   return new ProviderError(message, false, "SLACK_INVALID_RESPONSE");
+}
+function credentialContextError(message: string): ProviderError {
+  return new ProviderError(message, false, "SLACK_CREDENTIAL_CONTEXT_INVALID");
+}
+function validConnectionContext(
+  value: ConnectorConnectionContext | undefined,
+  connectionId: string,
+): value is ConnectorConnectionContext {
+  return Boolean(
+    value &&
+    value.connectionId === connectionId &&
+    boundedContextId(value.connectionId) &&
+    boundedContextId(value.tenantId),
+  );
+}
+function boundedContextId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z0-9._:-]{1,256}$/u.test(value)
+    ? value
+    : undefined;
 }
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)

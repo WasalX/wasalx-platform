@@ -134,6 +134,8 @@ export type ProviderReceipt = {
 };
 
 export type SendMessage = {
+  /** Optional tenant evidence used by adapters that require connection scope. */
+  tenantId?: string;
   connectionId: string;
   groupId: string;
   text: string;

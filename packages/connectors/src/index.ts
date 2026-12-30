@@ -6,7 +6,13 @@ export {
   slackUrlVerificationChallenge,
   verifySlackSignature,
 } from "./slack/index.js";
-export type { ConnectorSecretResolver, SlackConfig } from "./slack/index.js";
+export type {
+  ConnectorConnectionContext,
+  ConnectorSecretResolver,
+  SlackConfig,
+  SlackCredentialBinding,
+  SlackCredentialResolver,
+} from "./slack/index.js";
 export {
   TelegramAdapter,
   verifyTelegramWebhookSecret,
