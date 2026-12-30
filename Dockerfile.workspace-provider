@@ -28,6 +28,7 @@ COPY services/workspace-provider ./services/workspace-provider
 COPY packages/observability ./packages/observability
 COPY packages/core ./packages/core
 COPY tsconfig.json ./tsconfig.json
+COPY lib/domain.ts ./lib/domain.ts
 RUN pnpm --filter @wasalx/observability build \
     && pnpm --filter @wasalx/core build \
     && pnpm --filter @wasalx/workspace-provider build
