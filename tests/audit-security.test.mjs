@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  appendAudit,
   auditRequestMetadata,
   redactClientIp,
 } from "../services/control-api/dist/audit.js";
@@ -30,4 +31,25 @@ test("audit request metadata is redacted and bounded", () => {
     eventSource: "tenant_api",
     impersonatorSubject: null,
   });
+});
+
+test("the established USER audit statement keeps action at parameter three", async () => {
+  const calls = [];
+  await appendAudit(
+    { query: async (...args) => calls.push(args) },
+    {
+      tenantId: "10000000-0000-4000-8000-000000000001",
+      userId: "20000000-0000-4000-8000-000000000002",
+    },
+    {
+      action: "delivery.retry_stopped",
+      targetType: "delivery",
+      targetId: "30000000-0000-4000-8000-000000000003",
+      requestId: "request-1",
+      metadata: auditRequestMetadata({ id: "request-1" }),
+    },
+  );
+  assert.equal(calls.length, 1);
+  assert.match(calls[0][0], /VALUES \(\$1,'USER',\$2,\$3/u);
+  assert.equal(calls[0][1][2], "delivery.retry_stopped");
 });

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import type { WorkspaceProviderConfig } from "./config.js";
 import { isRemoval, ProviderError, type ProviderRequest } from "./types.js";
+import { traceCarrierHeaders } from "@wasalx/observability";
 
 export type ProviderResource = {
   apiVersion: "providers.wasalx.io/v1alpha1";
@@ -77,6 +78,7 @@ export class KubernetesProviderGateway implements ProviderGateway {
         headers: {
           authorization: `Bearer ${token}`,
           accept: "application/json",
+          ...traceCarrierHeaders(),
           ...(payload ? { "content-type": contentType ?? "application/json", "content-length": payload.byteLength } : {}),
         },
         timeout: this.config.requestTimeoutMs,

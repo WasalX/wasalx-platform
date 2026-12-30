@@ -27,6 +27,7 @@ const answered = {
 
 function setup({ members = {}, denied = false } = {}) {
   const calls = [];
+  const audits = [];
   const controller = new ZammadTargetAlertsController(
     {
       withTenant: async (tenant, block) => {
@@ -43,6 +44,10 @@ function setup({ members = {}, denied = false } = {}) {
                   .filter((id) => members[id])
                   .map((id) => ({ native_user_id: id, user_id: members[id] })),
               };
+            }
+            if (sql.includes("INSERT INTO audit_events")) {
+              audits.push(values);
+              return { rows: [] };
             }
             calls.push([/app\.(\w+)/u.exec(sql)[1], ...values]);
             return { rows: [] };
@@ -66,11 +71,13 @@ function setup({ members = {}, denied = false } = {}) {
       { alerts },
       { method: "POST", url: "/internal/v1/zammad/target-alerts" },
     );
-  return { calls, controller, receive };
+  return { calls, audits, controller, receive };
 }
 
 test("alerts name current members, hold only the conversation number and end by the same key", async () => {
-  const { calls, receive } = setup({ members: { 11: first, 21: second } });
+  const { calls, audits, receive } = setup({
+    members: { 11: first, 21: second },
+  });
   assert.deepEqual(await receive([soon, missed, answered]), { accepted: 3 });
   const key = `1:${soon.due_at}`;
   const params = JSON.stringify({ ticket: "10001" });
@@ -79,12 +86,18 @@ test("alerts name current members, hold only the conversation number and end by 
     ["raise_notification_once", "reply_target.missed", key, [second], params],
     ["resolve_notification", "reply_target.due_soon", key],
   ]);
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0][0], tenantId);
+  assert.equal(audits[0][1], "ZAMMAD_SERVICE");
+  assert.equal(audits[0][3], "zammad.target_alerts_applied");
 });
 
 test("nobody is alerted when no named person is a current member", async () => {
-  const { calls, receive } = setup();
+  const { calls, audits, receive } = setup();
   assert.deepEqual(await receive([soon]), { accepted: 1 });
   assert.deepEqual(calls, []);
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0][3], "zammad.target_alerts_applied");
 });
 
 test("an unsigned or malformed request stores nothing", async () => {

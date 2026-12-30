@@ -96,6 +96,13 @@ spec:
           ports: [{ name: https, containerPort: {{ .Values.workspaceProvider.port }} }]
           env:
             - { name: NODE_ENV, value: production }
+            - { name: OTEL_SERVICE_NAME, value: wasalx-workspace-provider }
+            - { name: OTEL_SDK_DISABLED, value: {{ ternary "false" "true" .Values.observability.enabled | quote }} }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.observability.otlpEndpoint | quote }} }
+            - { name: OTEL_EXPORTER_OTLP_PROTOCOL, value: http/protobuf }
+            - { name: OTEL_METRIC_EXPORT_INTERVAL, value: {{ .Values.observability.metricExportIntervalMs | quote }} }
+            - { name: OTEL_TRACES_SAMPLER, value: {{ .Values.observability.tracesSampler | quote }} }
+            - { name: OTEL_TRACES_SAMPLER_ARG, value: {{ .Values.observability.tracesSamplerArg | quote }} }
             - { name: PORT, value: {{ .Values.workspaceProvider.port | quote }} }
             - { name: WORKSPACE_PROVIDER_NAMESPACE, value: {{ .Release.Namespace | quote }} }
             - { name: WORKSPACE_PROVIDER_FIELD_MANAGER, value: {{ .Values.workspaceProvider.fieldManager | quote }} }
@@ -112,6 +119,7 @@ spec:
           resources: {{ toYaml .Values.workspaceProvider.resources | nindent 12 }}
           livenessProbe: { httpGet: { path: /health/live, port: https, scheme: HTTPS }, initialDelaySeconds: 10, periodSeconds: 20, timeoutSeconds: 3, failureThreshold: 3 }
           readinessProbe: { httpGet: { path: /health/ready, port: https, scheme: HTTPS }, initialDelaySeconds: 5, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3 }
+          startupProbe: { httpGet: { path: /health/live, port: https, scheme: HTTPS }, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 24 }
           volumeMounts:
             - { name: provider-identity, mountPath: /var/run/secrets/wasalx-provider, readOnly: true }
             - { name: provider-tls, mountPath: /var/run/secrets/wasalx-provider-tls, readOnly: true }

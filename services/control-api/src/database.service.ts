@@ -41,6 +41,7 @@ export class DatabaseService implements OnModuleDestroy {
     }finally{client.release(broken)}
   }
   async ready(){const result=await this.pool.query<{ok:number}>("SELECT 1 AS ok");return result.rows[0]?.ok===1}
+  async verifyAuditChain(tenantId: string) { return (await this.withTenant(tenantId, client => client.query<{ result: Record<string, unknown> }>("SELECT app.verify_audit_chain($1) AS result", [tenantId]))).rows[0]?.result ?? { valid: false, reason: "AUDIT_CHAIN_UNAVAILABLE" }; }
   async recordPlatformSecurityAudit(input: PlatformSecurityAuditInput) {
     await this.pool.query(`INSERT INTO public.platform_operations_audit_events
       (operator_subject,action,target_type,target_id,safe_metadata,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
@@ -90,7 +91,7 @@ export class DatabaseService implements OnModuleDestroy {
     const result=await this.pool.query<{result:{state:string;reason?:string;receivedAt?:string;refusalPolicyUrl?:string|null}}>("SELECT app.meta_deletion_receipt_status($1) AS result",[locator]);
     return result.rows[0]?.result??{state:"UNAVAILABLE"};
   }
-  async submitAccessRequest(input:AccessRequestInput){await this.pool.query("SELECT app.submit_access_request($1,$2,$3,$4,$5,$6)",[input.fullName,input.email,input.organization,input.teamSize,input.message,input.locale])}
+  async submitAccessRequest(input:AccessRequestInput, audit:{ requestId: string; traceId: string }){await this.pool.query("SELECT app.submit_access_request($1,$2,$3,$4,$5,$6,$7,$8,$9)",[input.fullName,input.email,input.organization,input.teamSize,input.message,input.locale,audit.requestId,audit.traceId,"SUCCESS"])}
   async purgeAccessRequests(){await this.pool.query("SELECT app.purge_access_requests()")}
   async publicSite(){return(await this.pool.query<{site:Record<string,unknown>}>("SELECT app.public_site() AS site")).rows[0]!.site}
   async publicMessagingState(){return(await this.pool.query<{state:string}>("SELECT app.public_messaging_state() AS state")).rows[0]?.state??"unknown"}

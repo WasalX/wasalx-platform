@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { DefaultsConfig, OidcConfig, PackageConfig } from "./config.js";
 import { startupRequest } from "./startup-request.js";
+import { traceCarrierHeaders } from "@wasalx/observability";
 
 export class ConfiguratorRuntimeError extends Error {
   constructor(readonly code: string) {
@@ -87,6 +88,7 @@ export class ZammadAdminClient {
         headers: {
           Authorization: `Token token=${this.token}`, "User-Agent": "WasalX-Workspace-Configurator/0.1",
           Accept: "application/json", "Content-Type": "application/json", ...init.headers,
+          ...traceCarrierHeaders(),
         },
       });
       if (![200, 201].includes(response.status)) {

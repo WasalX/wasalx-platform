@@ -35,6 +35,12 @@ const FILTERS = ["tenantId", "operator", "reads", "from", "to"];
 export class PlatformAuditController {
   constructor(private readonly operations: PlatformOperationsService) {}
 
+  @Get("verify-chain")
+  async verifyChain(@Req() request: PlatformOperatorRequest) {
+    void request;
+    return this.operations.verifyPlatformAuditChain();
+  }
+
   @Get()
   async list(
     @Req() request: PlatformOperatorRequest,

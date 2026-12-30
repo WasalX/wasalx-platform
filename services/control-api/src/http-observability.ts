@@ -6,6 +6,8 @@ import {
   recordWebhook,
   safeErrorCode,
   safeRequestId,
+  traceCarrierHeadersFrom,
+  withSpan,
 } from "@wasalx/observability";
 
 const startedAt = new WeakMap<object, number>();
@@ -16,25 +18,28 @@ export function registerHttpObservability(app: NestFastifyApplication) {
     startedAt.set(request, Date.now());
     const requestId = safeRequestId(header(request.headers["x-request-id"]));
     request.id = requestId;
-    reply.header("x-request-id", requestId);
+    const incomingCarrier = {
+      traceparent: header(request.headers.traceparent),
+      tracestate: header(request.headers.tracestate),
+      requestId,
+    };
+    const telemetry = traceCarrierHeadersFrom(incomingCarrier, requestId);
+    (request as typeof request & { telemetry?: typeof telemetry }).telemetry = telemetry;
+    for (const [name, value] of Object.entries(telemetry)) reply.header(name, value);
   });
   instance.addHook("onResponse", async (request, reply) => {
-    const start = startedAt.get(request) ?? Date.now();
-    const method = boundedMethod(request.method);
-    const status = statusClass(reply.statusCode);
-    recordMetric("wasalx_http_server_requests_total", 1, {
-      component: "control_api",
-      operation: method,
-      status,
+    const carrier = (request as typeof request & { telemetry?: { traceparent?: string; tracestate?: string; requestId: string } }).telemetry;
+    await withSpan("control_api.http", {
+      carrier,
+      attributes: { "wasalx.component": "control_api", "wasalx.request_id": carrier?.requestId ?? "unavailable" },
+    }, async () => {
+      const start = startedAt.get(request) ?? Date.now();
+      const method = boundedMethod(request.method);
+      const status = statusClass(reply.statusCode);
+      recordMetric("wasalx_http_server_requests_total", 1, { component: "control_api", operation: method, status });
+      observeDuration("wasalx_http_server_duration_seconds", start, { component: "control_api", operation: method, status });
+      if (reply.statusCode >= 400 && request.url.startsWith("/webhooks/")) recordWebhook(webhookProvider(request.url), "rejected", status);
     });
-    observeDuration("wasalx_http_server_duration_seconds", start, {
-      component: "control_api",
-      operation: method,
-      status,
-    });
-    if (reply.statusCode >= 400 && request.url.startsWith("/webhooks/")) {
-      recordWebhook(webhookProvider(request.url), "rejected", status);
-    }
   });
   instance.addHook("onError", async (request, reply, error) => {
     recordStructuredLog(reply.statusCode >= 500 ? "error" : "warn", "http.request.failed", {

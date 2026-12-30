@@ -221,8 +221,18 @@ test("failed alert emails retry within limits and test installs only reach allow
 });
 
 test("marking alerts read needs exactly one valid selection", async () => {
-  const controller = new NotificationsController({ rows: async () => [] });
+  const queries = [];
+  const controller = new NotificationsController({
+    withTenant: async (_tenantId, operation) =>
+      operation({
+        query: async (...args) => (
+          queries.push(args),
+          { rows: [], rowCount: 0 }
+        ),
+      }),
+  });
   const request = {
+    id: "notification-read-request",
     principal: { tenantId: job.tenant_id, userId: job.id, role: "agent" },
   };
   for (const body of [
@@ -239,6 +249,11 @@ test("marking alerts read needs exactly one valid selection", async () => {
     );
   await controller.read(request, { ids: [job.id] });
   await controller.read(request, { throughId: job.id });
+  assert.equal(queries.length, 4);
+  assert.equal(
+    queries.filter(([sql]) => sql.includes("INSERT INTO audit_events")).length,
+    2,
+  );
 });
 
 test("listing alerts reads the page and unread badge in one database query", async () => {

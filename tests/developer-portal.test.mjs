@@ -52,7 +52,7 @@ test("the public address forwards the API key and nothing else of the visitor", 
         context.parentURL === proxyUrl
       )
         return {
-          url: "data:text/javascript,export const traceCarrierHeaders=()=>({})",
+          url: "data:text/javascript,export const traceCarrierHeadersFrom=()=>({})",
           shortCircuit: true,
         };
       if (

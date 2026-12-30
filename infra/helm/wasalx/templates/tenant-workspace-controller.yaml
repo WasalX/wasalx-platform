@@ -77,6 +77,13 @@ spec:
           ports: [{ name: health, containerPort: {{ .Values.provisioner.controller.port }}, protocol: TCP }]
           env:
             - { name: NODE_ENV, value: production }
+            - { name: OTEL_SERVICE_NAME, value: wasalx-tenant-workspace-controller }
+            - { name: OTEL_SDK_DISABLED, value: {{ ternary "false" "true" .Values.observability.enabled | quote }} }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.observability.otlpEndpoint | quote }} }
+            - { name: OTEL_EXPORTER_OTLP_PROTOCOL, value: http/protobuf }
+            - { name: OTEL_METRIC_EXPORT_INTERVAL, value: {{ .Values.observability.metricExportIntervalMs | quote }} }
+            - { name: OTEL_TRACES_SAMPLER, value: {{ .Values.observability.tracesSampler | quote }} }
+            - { name: OTEL_TRACES_SAMPLER_ARG, value: {{ .Values.observability.tracesSamplerArg | quote }} }
             - { name: PORT, value: {{ .Values.provisioner.controller.port | quote }} }
             - { name: KUBERNETES_API_URL, value: {{ .Values.provisioner.kubernetesApiUrl | quote }} }
             - { name: KUBERNETES_BEARER_TOKEN_FILE, value: /var/run/secrets/wasalx-kubernetes/token }
