@@ -19,13 +19,14 @@ import { PlatformOperationsService } from "./platform-operations.service.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
 
 const PAGE_SIZE = 50;
 const EXPORT_ROWS = 10_000;
-const FILTERS = ["tenantId", "operator", "reads", "from", "to"];
+const FILTERS = ["tenantId", "operator", "reads", "from", "to", "action", "outcome", "targetType", "targetId"];
 
 /** What platform operators did, across organizations. Organization activity stays with the organization. */
 @Controller("platform/v1/audit-events")
@@ -42,6 +43,7 @@ export class PlatformAuditController {
   }
 
   @Get()
+  @RequiresPlatform("platform:read")
   async list(
     @Req() request: PlatformOperatorRequest,
     @Query() query: Record<string, unknown>,
@@ -61,29 +63,34 @@ export class PlatformAuditController {
       next_cursor: page.next_cursor
         ? `${page.next_cursor.time}~${page.next_cursor.id}`
         : null,
+      truncated: page.truncated ?? page.next_cursor !== null,
     };
   }
 
   @Get("export")
+  @RequiresPlatform("platform:read")
   async export(
     @Req() request: PlatformOperatorRequest,
     @Query() query: Record<string, unknown>,
     @Res() reply: FastifyReply,
   ) {
+    const format = auditExportFormat(query.format);
     const page = await this.operations.audit(
-      { ...auditFilter(query, FILTERS), limit: EXPORT_ROWS, exporting: true },
+      { ...auditFilter(query, [...FILTERS, "format"]), limit: EXPORT_ROWS, exporting: true },
       request.platformOperator,
       String(request.id),
     );
     reply
       .header("cache-control", "private, no-store")
-      .header("content-type", "text/csv; charset=utf-8")
+      .header("content-type", format === "json" ? "application/json; charset=utf-8" : "text/csv; charset=utf-8")
       .header(
         "content-disposition",
-        'attachment; filename="wasalx-platform-audit.csv"',
+        `attachment; filename="wasalx-platform-audit.${format}"`,
       )
       .header("x-content-type-options", "nosniff")
-      .send(platformAuditCsv(page.items));
+      .send(format === "json"
+        ? JSON.stringify({ items: page.items.map(safeRow), truncated: page.truncated ?? page.next_cursor !== null })
+        : platformAuditCsv(page.items));
   }
 }
 
@@ -97,6 +104,7 @@ export function platformAuditCsv(rows: PlatformAuditPage["items"]) {
     "operator_id",
     "operator_name",
     "action",
+    "outcome",
     "target_type",
     "target_id",
     "workspace_id",
@@ -111,6 +119,7 @@ export function platformAuditCsv(rows: PlatformAuditPage["items"]) {
       row.operator_subject,
       row.operator_name,
       row.action,
+      row.outcome,
       row.target_type,
       row.target_id,
       row.tenant_id,
@@ -137,16 +146,36 @@ function auditFilter(query: Record<string, unknown>, allowed: string[]) {
   const to = query.to === undefined ? undefined : isoTimestamp(query.to, "to");
   if (from && to && from >= to)
     throw new BadRequestException("Audit from must be earlier than to");
+  const exact = (key: string) => {
+    const value = query[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== "string" || !value || value.length > 255 || /[\p{Cc}\p{Cf}]/u.test(value))
+      throw new BadRequestException(`Audit ${key} is invalid`);
+    return value;
+  };
+  const outcome = exact("outcome");
+  if (outcome !== undefined && !["SUCCESS", "DENIED", "FAILED"].includes(outcome))
+    throw new BadRequestException("Audit outcome is invalid");
   return {
     tenantId:
       query.tenantId === undefined
         ? undefined
         : uuid(query.tenantId, "workspace"),
     operator: operator as string | undefined,
+    action: exact("action"),
+    outcome: outcome as "SUCCESS" | "DENIED" | "FAILED" | undefined,
+    targetType: exact("targetType"),
+    targetId: exact("targetId"),
     includeReads: reads === "include",
     from,
     to,
   };
+}
+
+function auditExportFormat(value: unknown): "csv" | "json" {
+  if (value === undefined || value === "csv") return "csv";
+  if (value === "json") return "json";
+  throw new BadRequestException("Audit export format is invalid");
 }
 
 function auditCursor(value: unknown) {

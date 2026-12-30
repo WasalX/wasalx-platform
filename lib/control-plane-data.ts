@@ -1018,7 +1018,8 @@ export async function exportAuditCsv(input: {
   to: string;
   limit: number;
   targetId?: string;
-  filter?: Pick<AuditFilter, "area" | "actor">;
+  filter?: AuditFilter;
+  format?: "csv" | "json";
 }) {
   const session = await currentPortalSession();
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
@@ -1028,13 +1029,14 @@ export async function exportAuditCsv(input: {
     to: input.to,
     limit: String(input.limit),
     ...input.filter,
+    ...(input.format ? { format: input.format } : {}),
   });
   if (input.targetId !== undefined) query.set("targetId", input.targetId);
   const response = await fetch(`${base}/v1/audit-events/export?${query}`, {
     headers: {
       authorization: `Bearer ${session.accessToken}`,
       "x-wasalx-tenant-id": session.tenantId,
-      accept: "text/csv",
+      accept: input.format === "json" ? "application/json" : "text/csv",
       ...traceCarrierHeaders(),
     },
     cache: "no-store",
@@ -1044,10 +1046,14 @@ export async function exportAuditCsv(input: {
   if (!response.ok) {
     throw new ControlPlaneError("Audit export failed", response.status);
   }
-  const body = decodeCsv(await response.arrayBuffer());
+  const contentType = response.headers.get("content-type") ?? "";
+  const expectedContentType = input.format === "json" ? "application/json" : "text/csv";
+  if (!contentType.startsWith(expectedContentType)) throw new Error("The audit export is unavailable");
+  const body = decodeCsv(await response.arrayBuffer(), input.format === "json");
   return {
     body,
-    filename: auditFilename(response.headers.get("content-disposition"), input),
+    filename: auditFilename(response.headers.get("content-disposition"), input, input.format),
+    contentType: response.headers.get("content-type") ?? `${expectedContentType}; charset=utf-8`,
   };
 }
 
@@ -1320,9 +1326,10 @@ async function call<T>(
 function auditFilename(
   disposition: string | null,
   input: { from: string; to: string },
+  format: "csv" | "json" = "csv",
 ) {
   const match = disposition?.match(/filename="([A-Za-z0-9._-]+)"/u);
-  return match?.[1] ?? `wasalx-audit-${input.from.slice(0, 10)}-${input.to.slice(0, 10)}.csv`;
+  return match?.[1] ?? `wasalx-audit-${input.from.slice(0, 10)}-${input.to.slice(0, 10)}.${format}`;
 }
 
 export async function metaTemplatePreparationPortalRequest(

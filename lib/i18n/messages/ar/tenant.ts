@@ -1792,7 +1792,7 @@ export const arabicTenantMessages = {
   "tenant.audit.export.maximumRows": "الحد الأقصى للصفوف",
   "tenant.audit.export.audited": "يُسجَّل هذا التصدير",
   "tenant.audit.export.auditedBody":
-    "يُضاف اسمك والتواريخ وعدد الصفوف إلى سجل التدقيق.",
+    "أُضيف إلى سجل التدقيق.",
   "tenant.audit.export.preparing": "جارٍ التجهيز…",
   "tenant.audit.export.download": "تنزيل CSV",
   "tenant.audit.actions.dismiss": "تجاهل",
