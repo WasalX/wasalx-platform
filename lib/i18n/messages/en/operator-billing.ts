@@ -160,4 +160,6 @@ export const englishOperatorBillingMessages = {
     "ZATCA could not be reached. Try again with a new code.",
   "operatorBilling.zatca.error.ZATCA_SELLER_INCOMPLETE":
     "Save the seller's name, tax number, registration number and full address first.",
+  "operatorBilling.zatca.error.ZATCA_CONFORMANCE_REQUIRED":
+    "Run the synthetic ZATCA conformance checks before production activation.",
 } as const satisfies MessageDictionary;

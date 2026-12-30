@@ -30,6 +30,15 @@ export type ZatcaConnection = {
   industry: string;
   startedAt: string | null;
   certificateExpiresAt: string | null;
+  certificateStatus?: "MISSING" | "VALID" | "EXPIRING" | "EXPIRED";
+  conformanceVerifiedAt?: string | null;
+  conformanceFixtureHash?: string | null;
+  conformanceChecks?: {
+    ubl: boolean;
+    tlv: boolean;
+    pih: boolean;
+    signature: boolean;
+  } | null;
   version: number;
   cleared: number;
   waiting: number;
