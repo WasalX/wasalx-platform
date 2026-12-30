@@ -16,6 +16,20 @@ import { useI18n } from "./I18nProvider";
 import { apiError, privilegedStepUpHref, RelativeTime } from "./tenant-ui";
 
 const RETURN_TO = "/app?account=1";
+// History actions reuse the audit event translations so each event phrase has one source.
+const HISTORY_ACTIONS = new Set([
+  "password_changed",
+  "authenticator_added",
+  "authenticator_removed",
+  "name_changed",
+  "sessions_ended",
+]);
+function historyMessageKey(action: string): MessageKey {
+  if (action === "offboarded") return "account.deviceSignedOut";
+  return HISTORY_ACTIONS.has(action)
+    ? (`auditLog.action.account.${action}` as MessageKey)
+    : "auditLog.action.account.name_changed";
+}
 const PROBLEMS: Readonly<Record<string, MessageKey>> = {
   NAME_INVALID: "account.nameInvalid",
   LAST_AUTHENTICATOR: "account.lastAuthenticator",
@@ -38,6 +52,11 @@ export function AccountSecurity({
   const [removing, setRemoving] = useState<string>();
   const [problem, setProblem] = useState<Problem>();
   const [notice, setNotice] = useState<string>();
+  const [history, setHistory] = useState<OwnAccount["sign_in_history"]>({
+    events: [],
+    next_cursor: null,
+  });
+  const [historyBusy, setHistoryBusy] = useState(false);
 
   const nameField = useRef<HTMLInputElement>(null);
   const editingName = name !== undefined;
@@ -83,11 +102,33 @@ export function AccountSecurity({
     },
     [fail],
   );
+  const loadHistory = useCallback(async (cursor?: string) => {
+    setHistoryBusy(true);
+    try {
+      const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+      const response = await fetch(`/api/account/sign-in-history${query}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) return;
+      const next = (await response.json()) as NonNullable<
+        OwnAccount["sign_in_history"]
+      >;
+      setHistory((current) => ({
+        events: cursor
+          ? [...(current?.events ?? []), ...next.events]
+          : next.events,
+        next_cursor: next.next_cursor,
+      }));
+    } finally {
+      setHistoryBusy(false);
+    }
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     queueMicrotask(() => void load(controller.signal));
+    queueMicrotask(() => void loadHistory());
     return () => controller.abort();
-  }, [load]);
+  }, [load, loadHistory]);
 
   /** Sends one change and returns the saved result. */
   const change = async <Result,>(
@@ -393,6 +434,36 @@ export function AccountSecurity({
                   })}
                 </ul>
               </Card>
+              <Card aria-labelledby="account-security-history">
+                <SectionHead
+                  id="account-security-history"
+                  title={t("security.signIn.title")}
+                />
+                <ul
+                  className={styles.rows}
+                  aria-labelledby="account-security-history"
+                >
+                  {(history?.events ?? []).map((entry) => (
+                    <li key={entry.id}>
+                      <Row
+                        title={t(historyMessageKey(entry.action))}
+                        detail={
+                          <RelativeTime pastOnly value={entry.created_at} />
+                        }
+                      />
+                    </li>
+                  ))}
+                </ul>
+                {history?.next_cursor ? (
+                  <Button
+                    disabled={historyBusy}
+                    loading={historyBusy}
+                    onClick={() => void loadHistory(history.next_cursor!)}
+                  >
+                    {t("common.more")}
+                  </Button>
+                ) : null}
+              </Card>
             </>
           ) : null}
         </>
@@ -400,3 +471,5 @@ export function AccountSecurity({
     </>
   );
 }
+
+export default AccountSecurity;

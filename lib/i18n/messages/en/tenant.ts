@@ -1015,8 +1015,6 @@ export const englishTenantMessages = {
   "tenant.settings.general.disclosureMessage": "Message",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · If you change the text, each group gets the new one once, with its next case confirmation. Turning a group on does not send it.",
-  "companySignIn.intro":
-    "Let people sign in with your company account, such as Microsoft Entra ID or Google Workspace.",
   "companySignIn.unavailable":
     "Company sign-in is not set up on this installation yet. Ask WasalX support to turn it on.",
   "companySignIn.ready": "Ready",

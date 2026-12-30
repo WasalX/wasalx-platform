@@ -1,11 +1,18 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { recordStructuredLog } from "@wasalx/observability";
 import { DatabaseService } from "./database.service.js";
+import { takeListPage } from "./list-pagination.js";
 import { IdentityAccountsService } from "./identity-accounts.service.js";
 
 const INTERVAL_MS = 60_000;
 /** An event can become visible a little after a later one. */
 const OVERLAP_MS = 5 * 60_000;
+
+export type SignInHistoryEntry = {
+  id: string;
+  action: string;
+  created_at: string;
+};
 
 /**
  * Copies password changes and new authenticator apps, which happen on the
@@ -47,6 +54,41 @@ export class SignInHistoryService implements OnModuleInit, OnModuleDestroy {
         this.active = undefined;
       });
     return this.active;
+  }
+
+  async page(
+    tenantId: string,
+    userId: string,
+    cursor: string | null,
+    limit: number,
+  ) {
+    const rows = await this.database.rows<SignInHistoryEntry>(
+      tenantId,
+      `WITH cursor_position AS (
+         SELECT created_at,id FROM audit_events WHERE tenant_id=$1 AND id=$3::uuid
+       )
+       SELECT id,action,created_at
+         FROM audit_events
+        WHERE tenant_id=$1 AND actor_type='USER' AND actor_id=$2
+          AND action IN ('account.password_changed','account.authenticator_added',
+                         'account.authenticator_removed','account.name_changed',
+                         'account.sessions_ended','account.offboarded')
+          AND ($3::uuid IS NULL OR (created_at,id)<(
+            SELECT created_at,id FROM cursor_position
+          ))
+        ORDER BY created_at DESC,id DESC
+        LIMIT $4`,
+      [tenantId, userId, cursor, limit + 1],
+    );
+    const page = takeListPage(rows, limit, (entry) => entry.id);
+    return {
+      events: page.items.map((entry) => ({
+        id: entry.id,
+        action: entry.action,
+        created_at: new Date(entry.created_at).toISOString(),
+      })),
+      next_cursor: page.next_cursor,
+    };
   }
 
   async record() {

@@ -2371,6 +2371,7 @@ const companySignInSettings: CompanySignInSettings = {
   callback_url: "https://identity.wasalx.example/broker/northstar/endpoint",
   signed_in_with_it: false,
   provider: {
+    protocol: "oidc",
     name: "Northstar Identity",
     issuer: "https://identity.northstar.example",
     client_id: "wasalx",
@@ -2401,10 +2402,13 @@ const ownAccountState: OwnAccount = {
     last_active_at: "2026-07-13T09:10:00.000Z",
     current,
   })),
+  sign_in_history: { events: [], next_cursor: null },
 };
 export async function ownAccount(change: OwnAccountChange) {
   const state = ownAccountState;
   switch (change.action) {
+    case "history":
+      return structuredClone(state.sign_in_history);
     case "rename":
       state.name = String(change.name);
       break;
@@ -2435,6 +2439,7 @@ export async function companySignIn(change: CompanySignInChange) {
   switch (change.action) {
     case "save":
       state.provider = {
+        protocol: "oidc",
         name: String(change.body.name),
         issuer: String(change.body.issuer),
         client_id: String(change.body.clientId),

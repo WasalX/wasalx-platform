@@ -3,6 +3,7 @@ import { englishErrorMessages } from "./errors.ts";
 
 export const englishCommonMessages = {
   "common.brand.name": "WasalX",
+  "common.more": "More",
   "common.metadata.defaultTitle": "WasalX | Shared inbox for teams",
   "common.metadata.titleTemplate": "%s · WasalX",
   "common.metadata.description":

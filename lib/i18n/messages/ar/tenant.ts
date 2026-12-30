@@ -974,8 +974,6 @@ export const arabicTenantMessages = {
   "tenant.settings.general.disclosureMessage": "الرسالة",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · إذا غيّرت النص، تصل الصيغة الجديدة إلى كل مجموعة مرة واحدة مع تأكيد الحالة التالية. لا يرسله تشغيل المجموعة.",
-  "companySignIn.intro":
-    "اسمح للأشخاص بتسجيل الدخول بحساب شركتك، مثل Microsoft Entra ID أو Google Workspace.",
   "companySignIn.unavailable":
     "تسجيل الدخول عبر الشركة غير مُعدّ في هذا النظام بعد. اطلب من دعم WasalX تفعيله.",
   "companySignIn.ready": "جاهز",

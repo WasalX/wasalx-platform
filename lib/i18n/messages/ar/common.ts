@@ -4,6 +4,7 @@ import { arabicErrorMessages } from "./errors.ts";
 
 export const arabicCommonMessages = {
   "common.brand.name": "WasalX",
+  "common.more": "المزيد",
   "common.metadata.defaultTitle": "WasalX | الوارد المشترك للفرق",
   "common.metadata.titleTemplate": "%s · WasalX",
   "common.metadata.description":
