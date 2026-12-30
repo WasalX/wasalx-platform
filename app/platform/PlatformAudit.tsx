@@ -285,15 +285,15 @@ export function PlatformAudit({
             </option>
           ))}
         </select>
-        <input aria-label={t("operatorAudit.actionFilter")} placeholder={t("operatorAudit.actionFilter")} value={filters.action} onChange={(event) => change({ action: event.target.value })} />
-        <select aria-label={t("operatorAudit.outcomeFilter")} value={filters.outcome} onChange={(event) => change({ outcome: event.target.value })}>
-          <option value="">{t("operatorAudit.allOutcomes")}</option>
-          <option value="SUCCESS">{t("operatorAudit.outcome.success")}</option>
+        <input aria-label={t("operatorAudit.field.action")} placeholder={t("operatorAudit.field.action")} value={filters.action} onChange={(event) => change({ action: event.target.value })} />
+        <select aria-label={t("tenant.privacy.detail.state")} value={filters.outcome} onChange={(event) => change({ outcome: event.target.value })}>
+          <option value="">{t("tenant.connections.allStates")}</option>
+          <option value="SUCCESS">{t("tenant.metaRouting.actionState.SUCCEEDED")}</option>
           <option value="DENIED">{t("operatorAudit.outcome.denied")}</option>
           <option value="FAILED">{t("operatorAudit.outcome.failed")}</option>
         </select>
-        <input aria-label={t("operatorAudit.targetTypeFilter")} placeholder={t("operatorAudit.targetTypeFilter")} value={filters.targetType} onChange={(event) => change({ targetType: event.target.value })} />
-        <input aria-label={t("operatorAudit.targetIdFilter")} placeholder={t("operatorAudit.targetIdFilter")} value={filters.targetId} onChange={(event) => change({ targetId: event.target.value })} />
+        <input aria-label={t("operatorAudit.field.target")} placeholder={t("operatorAudit.field.target")} value={filters.targetType} onChange={(event) => change({ targetType: event.target.value })} />
+        <input aria-label={t("operatorAudit.field.target")} placeholder={t("operatorAudit.field.target")} value={filters.targetId} onChange={(event) => change({ targetId: event.target.value })} />
         <select
           aria-label={t("operatorAudit.operator")}
           value={filters.operator}
@@ -334,7 +334,7 @@ export function PlatformAudit({
           {t(exporting ? "operatorAudit.exporting" : "operatorAudit.export")}
         </button>
         <button type="button" className={styles.secondaryButton} disabled={exporting} onClick={() => void exportAudit("json")}>
-          {t("operatorAudit.exportJson")}
+          {t("operatorAudit.export")}
         </button>
       </div>
       {notice ? (
@@ -383,7 +383,7 @@ export function PlatformAudit({
                           </bdi>
                         </dd>
                       </div>
-                      <div><dt>{t("operatorAudit.field.outcome")}</dt><dd><bdi dir="ltr">{event.outcome}</bdi></dd></div>
+                      <div><dt>{t("tenant.privacy.detail.state")}</dt><dd><bdi dir="ltr">{event.outcome}</bdi></dd></div>
                       <div>
                         <dt>{t("operatorAudit.field.operator")}</dt>
                         <dd>
