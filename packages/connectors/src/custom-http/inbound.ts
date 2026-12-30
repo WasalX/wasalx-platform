@@ -95,11 +95,11 @@ export async function verifyInboundWebhook(
             )
             .digest();
     const supplied = decodeSignature(signature);
-    if (
-      !supplied ||
-      (!safeEqual(supplied, expectedRaw) &&
-        !safeEqual(supplied, expectedTimestamped))
-    )
+    const validSignature =
+      timestampText === undefined
+        ? supplied !== undefined && safeEqual(supplied, expectedRaw)
+        : supplied !== undefined && safeEqual(supplied, expectedTimestamped);
+    if (!validSignature)
       return { accepted: false, reason: "INVALID_SIGNATURE" };
   }
   const extracted =

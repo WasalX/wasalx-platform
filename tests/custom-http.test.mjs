@@ -73,6 +73,40 @@ test("schema rejects non-secret credentials and insecure URLs", () => {
   assert.throws(() => parseCustomProviderDefinition(definition));
 });
 
+test("outbound URL authority templates are rejected before credentials are sent", async () => {
+  const definition = base();
+  definition.outbound.url = "https://{{/host}}.attacker.example/messages";
+  assert.throws(() => parseCustomProviderDefinition(definition));
+
+  const parsed = parseCustomProviderDefinition(base());
+  parsed.outbound.url = "https://{{/host}}.attacker.example/messages";
+  let fetchCalled = false;
+  let secretResolved = false;
+  await assert.rejects(
+    () =>
+      executeCustomOutbound(
+        parsed,
+        { host: "evil", text: "blocked" },
+        "idem-authority",
+        () => {
+          secretResolved = true;
+          return "should-not-be-resolved";
+        },
+        {
+          resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+          fetch: async () => {
+            fetchCalled = true;
+            return new Response("ok");
+          },
+        },
+      ),
+    (error) =>
+      error instanceof OutboundRequestError && error.code === "INVALID_URL",
+  );
+  assert.equal(fetchCalled, false);
+  assert.equal(secretResolved, false);
+});
+
 test("mapping supports escaped JSON pointers and redacts values from errors", () => {
   const definition = base();
   definition.mappings.inbound = [
@@ -172,6 +206,35 @@ test("HMAC rejects invalid, replayed, and missing signatures", async () => {
     ).reason,
     "REPLAYED",
   );
+});
+
+test("HMAC rejects a raw-body signature when a fresh timestamp is supplied", async () => {
+  const definition = base();
+  definition.auth = {
+    scheme: "HMAC",
+    secret: "secret://test/signing",
+    algorithm: "SHA256",
+    signatureHeader: "X-Signature",
+    timestampHeader: "X-Timestamp",
+  };
+  definition.inbound.signatureHeader = "X-Signature";
+  definition.inbound.timestampHeader = "X-Timestamp";
+  const parsed = parseCustomProviderDefinition(definition);
+  const now = 1_700_000_000_000;
+  const raw = '{"id":"evt-raw"}';
+  const timestamp = String(Math.floor(now / 1000));
+  const rawSignature = createHmac("sha256", "signing-secret")
+    .update(raw)
+    .digest("hex");
+  const result = await verifyInboundWebhook(
+    parsed,
+    raw,
+    { "x-signature": rawSignature, "x-timestamp": timestamp },
+    () => "signing-secret",
+    now,
+    { id: "evt-raw" },
+  );
+  assert.deepEqual(result, { accepted: false, reason: "INVALID_SIGNATURE" });
 });
 
 test("inbound body and dedupe boundaries quarantine safely", async () => {
