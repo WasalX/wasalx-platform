@@ -32,6 +32,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, Pool } from "pg";
 import { databaseUrlFor, postgresWorkerCount, quotePostgresIdentifier } from "./postgres-template-runner.mjs";
+import { isMigrationFilename } from "./release/migration-format.mjs";
 import { InboundProcessor } from "../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
@@ -185,7 +186,7 @@ const completedProvisioningReleaseEvidence={
 const controlMigrationsUrl=new URL("../services/control-api/migrations/",import.meta.url);
 const controlMigrationsPath=fileURLToPath(controlMigrationsUrl);
 const migrationFiles=(await readdir(controlMigrationsUrl))
-  .filter(file=>/^\d{4}_[a-z0-9_]+\.sql$/u.test(file))
+  .filter(isMigrationFilename)
   .sort();
 assert.ok(migrationFiles.includes("0182_meta_customer_tariff_acceptance.sql"));
 assert.ok(migrationFiles.includes("0025_rule_governance.sql"));
@@ -250,7 +251,7 @@ assert.ok(migrationFiles.includes("0095_client_routing_sync_noop.sql"));
 assert.ok(migrationFiles.includes("0099_client_routing_oauth_expiry.sql"));
 assert.ok(migrationFiles.includes("0100_force_webhook_routes_rls.sql"));
 assert.ok(migrationFiles.includes("0070_tenant_referential_integrity.sql"));
-assert.equal(new Set(migrationFiles.map(file=>file.slice(0,4))).size,migrationFiles.length);
+assert.equal(new Set(migrationFiles.map(file=>file.split("_",1)[0])).size,migrationFiles.length);
 const tenantForeignKeys=[
   "case_correlations_group_binding_tenant_fk","case_corr_predecessor_tenant_fk","case_corr_replacement_tenant_fk",
   "case_detach_correlation_tenant_fk","delivery_attempts_delivery_tenant_fk","delivery_outbox_connection_tenant_fk",
@@ -412,7 +413,7 @@ try{
     await executeMigrationSql(admin,await readFile(new URL(`../services/control-api/migrations/${file}`,import.meta.url),"utf8"));
     await admin.query("INSERT INTO public.wasalx_schema_migrations(name,checksum_sha256) VALUES ($1,$2)",[file,migrationChecksums.get(file)]);
   }
-  for(const file of (await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url))).filter(name=>/^\d{4}_[a-z0-9_]+\.sql$/u.test(name)).sort()){
+  for(const file of (await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url))).filter(isMigrationFilename).sort()){
     await admin.query(await readFile(new URL(`../services/workspace-provider/migrations/${file}`,import.meta.url),"utf8"));
   }
   assert.deepEqual((await admin.query("SELECT name FROM wasalx_schema_migrations ORDER BY name DESC LIMIT 1")).rows,[

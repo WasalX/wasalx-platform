@@ -11,6 +11,7 @@ import { assertLocalRegistry, hostedIssuer, localRegistryReference, verifyHosted
 import { artifactPath, preimagePath, preserveReplacement, readBoundArtifacts, sha256 } from "../scripts/release/installer-artifacts.mjs";
 import { admissionProgress, assertReviewedMigrations, createCandidatePlan, executeStage, run, writeCandidateComposeOverlay } from "../scripts/release/installer-stages.mjs";
 import { localRegistryOverlay } from "../scripts/release/installer-stack.mjs";
+import { readMigrationReviews } from "../scripts/release/migration-format.mjs";
 
 const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url)));
 const candidateSha = "a".repeat(40), candidateTree = "b".repeat(40);
@@ -775,8 +776,8 @@ test("the reviewed migration ledger covers every committed control API migration
   const migrations = await Promise.all(names.map(async name => ({
     name, checksum_sha256: sha256(await readFile(new URL(name, directory))),
   })));
-  const reviewed = JSON.parse(await readFile(new URL("../scripts/release/migration-reviewed.json", import.meta.url)));
-  assertReviewedMigrations(migrations, reviewed);
+  const { manifestEntries, sidecars } = await readMigrationReviews(new URL("..", import.meta.url).pathname);
+  assertReviewedMigrations(migrations, manifestEntries, { sidecars, allMigrations: migrations });
 });
 
 test("reviewed migration coverage rejects missing files, duplicates and invalid flags", () => {

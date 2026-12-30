@@ -287,10 +287,15 @@
     "./messaging-contract": {
       "types": "./dist/messaging-contract.d.ts",
       "default": "./dist/messaging-contract.js"
+    },
+    "./migration-format": {
+      "types": "./src/migration-format.d.mts",
+      "default": "./src/migration-format.mjs"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.package.json && tsc -p tsconfig.domain.json",

@@ -168,7 +168,11 @@ test("Helm gives the provisioner only a projected namespaced custom-resource tok
   assert.match(migrate, /SET lock_timeout = '30s'/u);
   assert.match(migrate, /SET statement_timeout = '10min'/u);
   assert.match(migrate, /pg_try_advisory_lock/u);
-  assert.match(migrate, /const exactPrefix = realApplied\.every/u);
+  assert.match(migrate, /const candidates = new Map\(\s*migrations\.map/u);
+  assert.match(migrate, /const appliedNames = new Set<string>\(\)/u);
+  assert.match(migrate, /candidate\.checksum !== row\.checksum_sha256/u);
+  assert.match(migrate, /const legacyMigrations = migrations\.filter/u);
+  assert.match(migrate, /appliedLegacy\.some/u);
   assert.match(migrate, /marker\.checksum_sha256 !== manifestChecksum/u);
   assert.doesNotMatch(config, /initContainers:/u);
   assert.match(config, /serviceAccountToken: \{ path: token,[\s\S]*expirationSeconds: 600/u);

@@ -24,7 +24,7 @@ test("PostgreSQL integration discovers and applies the complete ordered migratio
   assert.match(integration, /readdir\(controlMigrationsUrl\)/);
   assert.match(integration, /for\(const file of appliedBeforeOwnership\)/);
   assert.match(integration, /await migrate\(/);
-  assert.match(integration, /new Set\(migrationFiles\.map\(file=>file\.slice\(0,4\)\)\)/);
+  assert.match(integration, /new Set\(migrationFiles\.map\(file=>file\.split\("_",1\)\[0\]\)\)/);
   assert.match(integration, /fresh migration did not reach the blocked step/u);
   assert.match(migrator, /__wasalx_clean_install_0133__/u);
   assert.match(migrator, /marker\.checksum_sha256 !== manifestChecksum/u);

@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { Client } from "pg";
+import { isMigrationFilename, migrationKind } from "@wasalx/core/migration-format";
 
 const lockId = 8_724_591_307;
 const commercialGoBoundary = "0133_commercial_go_boundaries.sql";
@@ -134,23 +135,48 @@ async function assertCommercialGoDatabaseIsClean(
   );
   const marker = applied.rows.find(({ name }) => name === cleanInstallMarker);
   const realApplied = applied.rows.filter(({ name }) => name !== cleanInstallMarker);
-  const exactPrefix = realApplied.every((row, index) => {
-    const expected = migrations[index];
-    return expected?.name === row.name && expected.checksum === row.checksum_sha256;
-  });
-  if (!exactPrefix || realApplied.length > migrations.length) rejectCommercialGoUpgrade();
+  const candidates = new Map(
+    migrations.map((migration) => [migration.name, migration]),
+  );
+  const appliedNames = new Set<string>();
+  for (const row of realApplied) {
+    const candidate = candidates.get(row.name);
+    if (
+      !candidate ||
+      appliedNames.has(row.name) ||
+      candidate.checksum !== row.checksum_sha256
+    ) {
+      rejectCommercialGoUpgrade();
+    }
+    appliedNames.add(row.name);
+  }
+  const legacyMigrations = migrations.filter(
+    ({ name }) => migrationKind(name) === "legacy",
+  );
+  const appliedLegacy = legacyMigrations.filter(({ name }) =>
+    appliedNames.has(name),
+  );
+  if (
+    appliedLegacy.some(
+      (migration, index) => migration.name !== legacyMigrations[index]?.name,
+    )
+  ) {
+    rejectCommercialGoUpgrade();
+  }
+  const appliedLegacyCount = appliedLegacy.length;
   if (marker) {
     if (
       marker.checksum_sha256 !== manifestChecksum ||
-      realApplied.length > boundaryIndex ||
+      appliedLegacyCount > boundaryIndex ||
       realApplied.some(({ name }) => name === commercialGoBoundary) ||
-      Boolean(tenantRelation) !== (realApplied.length > 0)
-    ) rejectCommercialGoUpgrade();
+      Boolean(tenantRelation) !== realApplied.length > 0
+    )
+      rejectCommercialGoUpgrade();
     if (!tenantRelation) return;
   } else {
     if (!tenantRelation) rejectCommercialGoUpgrade();
     if (realApplied.some(({ name }) => name === commercialGoBoundary)) return;
-    if (realApplied.length !== boundaryIndex) rejectCommercialGoUpgrade();
+    if (appliedLegacyCount !== boundaryIndex) rejectCommercialGoUpgrade();
   }
   const tenants = await client.query<{ count: string }>("SELECT count(*)::text AS count FROM public.tenants");
   if (tenants.rows[0]?.count !== "0") rejectCommercialGoUpgrade();
@@ -177,7 +203,7 @@ export async function migrate(migrationsPath: string) {
   const connectionString = process.env.DATABASE_ADMIN_URL ?? process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_ADMIN_URL or DATABASE_URL is required");
   const directory = resolve(migrationsPath);
-  const files = (await readdir(directory)).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file)).sort();
+  const files = (await readdir(directory)).filter(isMigrationFilename).sort();
   if (files.length === 0) throw new Error(`No migrations were found in ${directory}`);
   const migrations = await Promise.all(files.map(async (name) => {
     const sql = await readFile(resolve(directory, name), "utf8");
