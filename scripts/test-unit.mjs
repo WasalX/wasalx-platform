@@ -76,6 +76,7 @@ export const unitFiles = [
   "tests/automation-library.test.mjs",
   "tests/no-agent-instruction-files.test.mjs",
   "tests/ci-selection-wave2.test.mjs",
+  "tests/review-gate.test.mjs",
   "tests/installer-hosted-images.test.mjs",
   "tests/application-e2e-harness.test.mjs",
   "tests/direct-derived-reload.test.mjs",
