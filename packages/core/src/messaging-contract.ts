@@ -27,6 +27,84 @@ export const ParticipantAddressSchema = z
   .strict();
 export type ParticipantAddress = z.infer<typeof ParticipantAddressSchema>;
 
+export const ChannelRegionalAvailabilitySchema = z.enum([
+  "GLOBAL",
+  "REGIONAL_RESTRICTED",
+]);
+export type ChannelRegionalAvailability = z.infer<
+  typeof ChannelRegionalAvailabilitySchema
+>;
+
+export const ChannelAuthModeSchema = z.enum([
+  "LINKED_DEVICE",
+  "OAUTH2",
+  "INSTAGRAM_LOGIN",
+  "PAGE_OAUTH",
+  "BOT_TOKEN",
+  "API_KEY",
+  "WEBHOOK_TOKEN",
+  "CUSTOM_HTTP",
+  "IMAP_SMTP",
+]);
+export type ChannelAuthMode = z.infer<typeof ChannelAuthModeSchema>;
+
+type CanonicalJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | CanonicalJsonValue[]
+  | { [key: string]: CanonicalJsonValue };
+
+function isBoundedCanonicalJsonValue(
+  value: unknown,
+  depth = 0,
+  state: { nodes: number } = { nodes: 0 },
+): value is CanonicalJsonValue {
+  if (++state.nodes > 512 || depth > 6) return false;
+  if (value === null || typeof value === "boolean") return true;
+  if (typeof value === "string") return value.length <= 4_096;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) {
+    return (
+      value.length <= 64 &&
+      value.every((entry) =>
+        isBoundedCanonicalJsonValue(entry, depth + 1, state),
+      )
+    );
+  }
+  if (typeof value !== "object") return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= 64 &&
+    entries.every(
+      ([key, entry]) =>
+        /^[A-Za-z0-9_.:-]{1,64}$/u.test(key) &&
+        isBoundedCanonicalJsonValue(entry, depth + 1, state),
+    )
+  );
+}
+
+/** Bounded JSON is used for provider-specific values without allowing an unbounded payload. */
+export const CanonicalBoundedJsonSchema = z.custom<CanonicalJsonValue>(
+  (value) => isBoundedCanonicalJsonValue(value),
+  "Value exceeds the canonical metadata bounds",
+);
+type CanonicalMetadataValue = {
+  [key: string]: CanonicalJsonValue;
+};
+export const CanonicalMetadataSchema = z.custom<CanonicalMetadataValue>(
+  (value) =>
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    isBoundedCanonicalJsonValue(value),
+  "Metadata must be a bounded object",
+);
+export type CanonicalMetadata = z.infer<typeof CanonicalMetadataSchema>;
+
 export const ChannelCapabilitiesSchema = z
   .object({
     text: z.boolean(),
@@ -39,9 +117,31 @@ export const ChannelCapabilitiesSchema = z
     groups: z.boolean(),
     direct: z.boolean(),
     customerServiceWindowSeconds: z.number().int().nonnegative().nullable(),
+    threads: z.boolean().default(false),
+    storyReplies: z.boolean().default(false),
+    publicComments: z.boolean().default(false),
+    publicCommentReplies: z.boolean().default(false),
+    privateReplyFromCommentWindowSeconds: z
+      .number()
+      .int()
+      .nonnegative()
+      .nullable()
+      .default(null),
+    readReceipts: z.boolean().default(false),
+    deliveryReceipts: z.boolean().default(false),
+    typingIndicators: z.boolean().default(false),
+    edits: z.boolean().default(false),
+    deletes: z.boolean().default(false),
+    userInitiatedOnly: z.boolean().default(false),
+    messageTags: z.boolean().default(false),
+    regionalAvailability: ChannelRegionalAvailabilitySchema.default("GLOBAL"),
+    authModes: z.array(ChannelAuthModeSchema).max(9).default([]),
   })
   .strict();
 export type ChannelCapabilities = z.infer<typeof ChannelCapabilitiesSchema>;
+export type ChannelCapabilitiesInput = z.input<
+  typeof ChannelCapabilitiesSchema
+>;
 
 const CanonicalParticipantSchema = z
   .object({
@@ -59,9 +159,52 @@ export const CanonicalConversationSchema = z
     participants: z.array(CanonicalParticipantSchema).min(1).max(10_000),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
+    kind: z
+      .enum(["DIRECT", "GROUP", "CHANNEL", "THREAD", "PUBLIC_COMMENT"])
+      .optional(),
+    threadExternalId: z.string().trim().min(1).max(512).optional(),
+    metadata: CanonicalMetadataSchema.optional(),
   })
   .strict();
 export type CanonicalConversation = z.infer<typeof CanonicalConversationSchema>;
+
+export const CanonicalMessageTypeSchema = z.enum([
+  "TEXT",
+  "MEDIA",
+  "LOCATION",
+  "CHOICE",
+  "TEMPLATE",
+  "FLOW",
+  "REACTION",
+  "COMMENT",
+  "STORY_REPLY",
+  "SYSTEM",
+  "UNSUPPORTED",
+]);
+export type CanonicalMessageType = z.infer<typeof CanonicalMessageTypeSchema>;
+
+export const CanonicalMediaAttachmentSchema = z
+  .object({
+    type: z.enum([
+      "IMAGE",
+      "VIDEO",
+      "AUDIO",
+      "DOCUMENT",
+      "STICKER",
+      "FILE",
+      "OTHER",
+    ]),
+    url: z.string().trim().min(1).max(2_048).optional(),
+    mimeType: z.string().trim().min(1).max(256).optional(),
+    fileName: z.string().trim().min(1).max(512).optional(),
+    sizeBytes: z.number().int().nonnegative().max(100_000_000).optional(),
+    providerMediaId: z.string().trim().min(1).max(512).optional(),
+    metadata: CanonicalMetadataSchema.optional(),
+  })
+  .strict();
+export type CanonicalMediaAttachment = z.infer<
+  typeof CanonicalMediaAttachmentSchema
+>;
 
 export const CanonicalMessageSchema = z
   .object({
@@ -72,18 +215,18 @@ export const CanonicalMessageSchema = z
     direction: z.enum(["INBOUND", "OUTBOUND"]),
     sender: ParticipantAddressSchema,
     recipients: z.array(ParticipantAddressSchema).min(1).max(10_000),
-    type: z.enum([
-      "TEXT",
-      "MEDIA",
-      "LOCATION",
-      "CHOICE",
-      "TEMPLATE",
-      "FLOW",
-      "REACTION",
-      "UNSUPPORTED",
-    ]),
+    type: CanonicalMessageTypeSchema,
     text: z.string().max(65_536).optional(),
     sentAt: z.string().datetime({ offset: true }),
+    replyToExternalId: z.string().trim().min(1).max(512).optional(),
+    threadExternalId: z.string().trim().min(1).max(512).optional(),
+    commentId: z.string().trim().min(1).max(512).optional(),
+    mediaAttachments: z
+      .array(CanonicalMediaAttachmentSchema)
+      .max(16)
+      .optional(),
+    interactive: CanonicalMetadataSchema.optional(),
+    metadata: CanonicalMetadataSchema.optional(),
   })
   .strict();
 export type CanonicalMessage = z.infer<typeof CanonicalMessageSchema>;
@@ -99,6 +242,45 @@ export const CanonicalReceiptSchema = z
   })
   .strict();
 export type CanonicalReceipt = z.infer<typeof CanonicalReceiptSchema>;
+
+export const CanonicalMessagingEventSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("MESSAGE"),
+      message: CanonicalMessageSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("RECEIPT"),
+      receipt: CanonicalReceiptSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("CONVERSATION"),
+      conversation: CanonicalConversationSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("EVENT"),
+      eventType: z.string().trim().min(1).max(128),
+      eventId: z.string().trim().min(1).max(256),
+      metadata: CanonicalMetadataSchema.optional(),
+    })
+    .strict(),
+]);
+export type CanonicalMessagingEvent = z.infer<
+  typeof CanonicalMessagingEventSchema
+>;
+export const CanonicalWebhookEventSchema = CanonicalMessagingEventSchema;
+export type CanonicalWebhookEvent = CanonicalMessagingEvent;
+export const CanonicalEventSchema = CanonicalMessagingEventSchema;
+export type CanonicalEvent = CanonicalMessagingEvent;
+export const CanonicalMessagingEventsSchema = z
+  .array(CanonicalMessagingEventSchema)
+  .max(1_000);
 
 export function parseChannelType(value: unknown): ChannelType {
   return ChannelTypeSchema.parse(value);
@@ -120,6 +302,16 @@ export function parseCanonicalMessage(value: unknown): CanonicalMessage {
 export function parseCanonicalReceipt(value: unknown): CanonicalReceipt {
   return CanonicalReceiptSchema.parse(value);
 }
+export function parseCanonicalMessagingEvent(
+  value: unknown,
+): CanonicalMessagingEvent {
+  return CanonicalMessagingEventSchema.parse(value);
+}
+export function parseCanonicalMessagingEvents(
+  value: unknown,
+): CanonicalMessagingEvent[] {
+  return CanonicalMessagingEventsSchema.parse(value);
+}
 
 /** The neutral adapter contract adds channel identity and a validated capability snapshot. */
 export interface MessagingAdapter {
@@ -135,6 +327,19 @@ export interface MessagingAdapter {
     headers: Headers,
   ): Promise<unknown>;
   send(input: unknown): Promise<unknown>;
+}
+
+/** Provider-neutral webhook and outbound contract used by omnichannel adapters. */
+export interface CanonicalMessagingAdapter {
+  readonly provider: string;
+  readonly channelType: ChannelType;
+  readonly capabilities: ChannelCapabilities;
+  verifyWebhook(payload: unknown, headers: Headers): Promise<boolean>;
+  normalizeWebhookEvents(
+    payload: unknown,
+    headers: Headers,
+  ): Promise<readonly CanonicalMessagingEvent[]>;
+  sendCanonicalMessage(message: CanonicalMessage): Promise<CanonicalMessage>;
 }
 
 /** The single capability projection used by bot-flow validation and adapters. */
@@ -154,6 +359,20 @@ export function channelCapabilitiesForProvider(
         groups: true,
         direct: true,
         customerServiceWindowSeconds: 86_400,
+        threads: false,
+        storyReplies: false,
+        publicComments: false,
+        publicCommentReplies: false,
+        privateReplyFromCommentWindowSeconds: null,
+        readReceipts: true,
+        deliveryReceipts: true,
+        typingIndicators: true,
+        edits: false,
+        deletes: false,
+        userInitiatedOnly: false,
+        messageTags: false,
+        regionalAvailability: "GLOBAL",
+        authModes: ["PAGE_OAUTH", "OAUTH2"],
       };
     case "waha":
       return {
@@ -167,6 +386,20 @@ export function channelCapabilitiesForProvider(
         groups: true,
         direct: true,
         customerServiceWindowSeconds: null,
+        threads: false,
+        storyReplies: false,
+        publicComments: false,
+        publicCommentReplies: false,
+        privateReplyFromCommentWindowSeconds: null,
+        readReceipts: true,
+        deliveryReceipts: true,
+        typingIndicators: true,
+        edits: true,
+        deletes: true,
+        userInitiatedOnly: false,
+        messageTags: false,
+        regionalAvailability: "GLOBAL",
+        authModes: ["API_KEY", "LINKED_DEVICE"],
       };
     default:
       throw new Error(`Unsupported messaging provider: ${provider}`);
