@@ -2,8 +2,16 @@
 
 ARG ZAMMAD_BASE_IMAGE=ghcr.io/zammad/zammad@sha256:0aa8ea67e553a34187b9c80d5eab201eb9d3774a30c0ad22a83f22f1037ac100
 ARG NODE_IMAGE=node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
+ARG WASALX_ADDON_REPOSITORY=WasalX/wasalx-zammad-addon
+ARG WASALX_ADDON_COMMIT=d9680484d14ee2295f522db627c731bd5c564561
+ARG WASALX_ADDON_TARBALL_SHA256=ef51b714ffd99e1e37bcb72654ba7eaf3ecc8ef883781bc67ac881f27065190a
+ARG WASALX_PACKAGE_VERSION=0.5.110
+ARG WASALX_PACKAGE_SHA256=840d770b9d9b00a111065008bd8b88c08820cff958f76505fb4d6813e037a09c
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS archive-tools
+ARG WASALX_ADDON_REPOSITORY
+ARG WASALX_ADDON_COMMIT
+ARG WASALX_ADDON_TARBALL_SHA256
 # Wolfi's BusyBox already provides tar and gzip.
 COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
 RUN /bin/sh /tmp/apk-add-with-retry.sh curl \
@@ -20,8 +28,8 @@ RUN sh /usr/local/bin/fetch-source-archive ruby/ruby 366f5fdc00cbd2e7997e03b6654
     d691ae3d7c16f1e1b2a0633f35789c9eef16ad75d2fd577e0b31c346c7a85a68 /source ext/openssl
 
 FROM archive-tools AS addon-source
-RUN sh /usr/local/bin/fetch-source-archive WasalX/wasalx-zammad-addon d9680484d14ee2295f522db627c731bd5c564561 \
-    ef51b714ffd99e1e37bcb72654ba7eaf3ecc8ef883781bc67ac881f27065190a /src
+RUN sh /usr/local/bin/fetch-source-archive "$WASALX_ADDON_REPOSITORY" "$WASALX_ADDON_COMMIT" \
+    "$WASALX_ADDON_TARBALL_SHA256" /src
 
 FROM ${ZAMMAD_BASE_IMAGE} AS zammad-base
 
@@ -54,15 +62,18 @@ COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 RUN node scripts/build-zammad-package.mjs
 
 FROM zammad-base AS package-source
-ARG WASALX_PACKAGE_VERSION=0.5.110
-ARG WASALX_PACKAGE_SHA256=840d770b9d9b00a111065008bd8b88c08820cff958f76505fb4d6813e037a09c
+ARG WASALX_PACKAGE_VERSION
+ARG WASALX_PACKAGE_SHA256
 USER 0:0
 RUN ruby -rresolv -e 'abort "Zammad base must provide resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
 COPY --from=node-toolchain /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=node-toolchain /usr/local/bin /usr/local/bin
 COPY --chown=1000:1000 --from=node-toolchain /usr/local/share/corepack /usr/local/share/corepack
 ENV COREPACK_HOME=/usr/local/share/corepack COREPACK_ENABLE_NETWORK=0
-COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.110.zpm /tmp/wasalx.zpm
+COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/ /tmp/zammad-packages/
+RUN test -f "/tmp/zammad-packages/wasalx-${WASALX_PACKAGE_VERSION}.zpm" \
+    && install -m 0644 "/tmp/zammad-packages/wasalx-${WASALX_PACKAGE_VERSION}.zpm" /tmp/wasalx.zpm \
+    && rm -rf /tmp/zammad-packages
 
 COPY --chown=1000:1000 infra/docker/full/zammad/unpack-zpm.mjs /tmp/unpack-zpm.mjs
 COPY --chown=1000:1000 scripts/prepare-zammad-typecheck.mjs /tmp/prepare-zammad-typecheck.mjs
@@ -111,8 +122,8 @@ RUN rm -rf \
 USER 1000:1000
 
 FROM cgr.dev/chainguard/ruby:latest-dev@sha256:b3e852a523fac55410decfd7cd95ef26fb04b9af0e4cc3c53a72732e33e71ca6
-ARG WASALX_PACKAGE_VERSION=0.5.110
-ARG WASALX_PACKAGE_SHA256=840d770b9d9b00a111065008bd8b88c08820cff958f76505fb4d6813e037a09c
+ARG WASALX_PACKAGE_VERSION
+ARG WASALX_PACKAGE_SHA256
 
 ARG OPENSSL_VERSION=3.6.5-r1
 

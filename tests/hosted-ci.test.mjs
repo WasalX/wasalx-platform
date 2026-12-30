@@ -1456,10 +1456,41 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
 
   const { publish } = timing.jobs;
   assert.equal(publish.workflow, ".github/workflows/branch-image.yml");
-  const release = parse(await read(publish.workflow)).jobs.publish;
+  const releaseWorkflow = parse(await read(publish.workflow));
+  const release = releaseWorkflow.jobs.publish;
+  const matrixJob = releaseWorkflow.jobs.matrix;
+  const queueJob = releaseWorkflow.jobs.queue;
+  assert.deepEqual(release.needs, ["queue", "matrix"]);
+  assert.equal(
+    release.strategy.matrix,
+    "${{ fromJSON(needs.matrix.outputs.matrix) }}",
+  );
+  const matrixStep = matrixJob.steps.find((step) => step.id === "matrix");
+  assert.match(matrixStep.run, /images-by-digest\.py matrix/u);
+  assert.match(matrixStep.run, /\.include \| length == 21/u);
+  const catalogImages = JSON.parse(
+    await read("scripts/release/product-images.json"),
+  ).map(({ image }) => image);
+  const produced = spawnSync(
+    "python3",
+    ["scripts/release/images-by-digest.py", "matrix"],
+    { cwd: repository, encoding: "utf8" },
+  );
+  assert.equal(produced.status, 0, produced.stderr);
+  assert.deepEqual(
+    JSON.parse(produced.stdout)
+      .include.map(({ image }) => image)
+      .sort(),
+    [...catalogImages].sort(),
+    "queue matrix producer must emit every catalog image exactly once",
+  );
+  assert.match(
+    queueJob.steps.find((step) => step.id === "source").run,
+    /GITHUB_SHA/u,
+  );
   assert.deepEqual(
     Object.keys(publish.image_legs).sort(),
-    [...release.strategy.matrix.image].sort(),
+    [...catalogImages].sort(),
   );
   const defaultPublishP95 = Math.max(
     ...Object.entries(publish.image_legs)
@@ -1655,7 +1686,10 @@ test("the queue, both schedules and full dispatch select the full image matrix",
 
 test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(Object.keys(jobs).sort(), [...gateJobs, "review-gate", "ci-gate"].sort());
+  assert.deepEqual(
+    Object.keys(jobs).sort(),
+    [...gateJobs, "review-gate", "ci-gate"].sort(),
+  );
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
     if (id === "images") {
@@ -2102,7 +2136,9 @@ test("full dispatch selects the same Tier 3 suite without a diff", async () => {
   assert.match(clamavCheckout.uses, /^actions\/checkout@/u);
   assert.deepEqual(clamavCheckout.with, { "persist-credentials": false });
   assert.equal(jobs.codeql.steps[0].uses, "./.github/actions/codeql-analysis");
-  assert.deepEqual(jobs.codeql.steps[0].with, { language: "${{ matrix.language }}" });
+  assert.deepEqual(jobs.codeql.steps[0].with, {
+    language: "${{ matrix.language }}",
+  });
 });
 
 test("scheduled and manual Tier 3 gate every result of the full suite", async (t) => {

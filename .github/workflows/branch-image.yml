@@ -14,6 +14,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  matrix:
+    name: Resolve main image matrix
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Require GitHub-hosted execution
+        env:
+          HOSTED_KIND: ${{ runner.environment }}
+        run: test "$HOSTED_KIND" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: matrix
+        run: |
+          matrix=$(python3 scripts/release/images-by-digest.py matrix)
+          jq -e '.include | length == 21' <<< "$matrix" >/dev/null
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
   queue:
     name: Verify main image admission
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
@@ -87,7 +111,7 @@ jobs:
             return "$status"
           )
 
-          # Use the latest matching run and its current attempt for each source.
+          # Use the latest matching run and its current attempt for the PR source.
           passing_gate() {
             local event=$1 sha=$2 head_repo=$3 head_branch=$4 pr_number=${5:-}
             local runs selected run attempt jobs
@@ -97,21 +121,17 @@ jobs:
               --arg head_repo "$head_repo" --arg head_branch "$head_branch" --arg pr "$pr_number" '
               def nonempty_string: type == "string" and length > 0;
               def positive_integer: type == "number" and . > 0 and . == floor;
-              def queue_metadata:
-                [.event, .path, .repository.full_name, .head_sha, .head_repository.full_name, .head_branch]
-                | all(.[]; nonempty_string);
               def binds_pr:
                 (.referenced_workflows | type == "array") and any(.referenced_workflows[]?;
                   .ref == "refs/pull/\($pr)/merge" and
                   (.path | strings | startswith("\($repo)/.github/workflows/branch-image.yml@")));
               if (.workflow_runs | type) != "array" or .total_count != (.workflow_runs | length) or .total_count > 100
               then error("Incomplete CI run list") else .workflow_runs end
-              | if $event == "merge_group" and any(.[]; queue_metadata | not)
-                then error("Invalid merge-queue CI run metadata") else . end
               | map(select(.event == $event and .path == ".github/workflows/ci.yml" and
-                  .repository.full_name == $repo and .head_sha == $sha and .head_repository.full_name == $head_repo and
-                  (if $event == "merge_group" then (.head_branch | startswith("gh-readonly-queue/main/"))
-                   else .head_branch == $head_branch and binds_pr end)))
+                  .repository.full_name == $repo and .head_sha == $sha and
+                  (if $head_repo == "" then true else .head_repository.full_name == $head_repo end) and
+                  (if $head_branch == "" then true else .head_branch == $head_branch end) and
+                  binds_pr))
               | if any(.[]; ((.id | positive_integer) and (.run_attempt | positive_integer)) | not) or
                   (unique_by(.id) | length) != length
                 then error("Invalid or duplicate CI run or attempt ID") else max_by(.id) end
@@ -139,42 +159,48 @@ jobs:
             ' <<< "$jobs"
           }
 
-          qualification=$(passing_gate merge_group "$GITHUB_SHA" "$GITHUB_REPOSITORY" "")
-          if [[ "$qualification" != none ]]; then
-            read -r run attempt <<< "$qualification"
-            printf 'Queue ci-gate passed for %s in run %s (attempt %s).\n' "$GITHUB_SHA" "$run" "$attempt" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          # Only commits with no queue run can qualify through a squash-merged PR.
-          prs=$(gh_api_get --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100")
-          pr=$(jq -ber --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
+          # GitHub indexes the squash commit association and the source CI run
+          # asynchronously. Retry only those two absent-evidence states. Any
+          # malformed response remains fail-closed.
+          for association_delay in 0 2 4 8 16; do
+            if (( association_delay > 0 )); then
+              sleep "$association_delay" || exit 1
+            fi
+            prs=$(gh_api_get --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100") || exit 1
+            pr=$(jq -ber --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
             if type != "array" or length == 0 or any(.[]; type != "array")
             then error("Invalid associated pull request pages") else add end
             | map(select(.base.repo.full_name == $repo and .base.ref == "main" and
                 .merge_commit_sha == $sha and (.merged_at | type == "string" and length > 0)))
-            | if length == 1 then .[0] else error("Expected exactly one merged main PR for the release commit") end
-            | if .state == "closed" and .draft == false and
+            | if length == 0 then "none"
+              elif length == 1 then .[0]
+              else error("Expected exactly one merged main PR for the release commit") end
+            | if . == "none" then .
+              elif .state == "closed" and .draft == false and
                 (.number | type == "number" and . > 0 and . == floor) and
                 (.head.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")) and
-                (.head.repo.full_name | type == "string" and length > 0) and
-                (.head.ref | type == "string" and length > 0)
-              then . else error("Invalid merged main PR metadata") end
-            | [.number, .head.sha, .head.repo.full_name, .head.ref] | @tsv
-          ' <<< "$prs")
-          IFS=$'\t' read -r pr_number head_sha head_repo head_branch <<< "$pr"
-          [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$head_sha" =~ ^[0-9a-f]{40}$ && -n "$head_repo" && -n "$head_branch" ]]
-          qualification=$(passing_gate pull_request "$head_sha" "$head_repo" "$head_branch" "$pr_number")
-          if [[ "$qualification" == none ]]; then
-            echo '::error::No CI run matches the merged main PR and its exact head.'
-            exit 1
-          fi
-          read -r run attempt <<< "$qualification"
-          printf 'PR #%s ci-gate passed for head %s merged as %s in run %s (attempt %s).\n' \
-            "$pr_number" "$head_sha" "$GITHUB_SHA" "$run" "$attempt" >> "$GITHUB_STEP_SUMMARY"
+                ((.head.repo == null) or (.head.repo.full_name | type == "string" and length > 0)) and
+                ((.head.ref == null) or (.head.ref | type == "string" and length > 0))
+              then [.number, .head.sha, (.head.repo.full_name // ""), (.head.ref // "")] | @tsv
+              else error("Invalid merged main PR metadata") end
+          ' <<< "$prs") || exit 1
+            [[ "$pr" != none ]] || continue
+            IFS=$'\t' read -r pr_number head_sha head_repo head_branch <<< "$pr"
+            [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$head_sha" =~ ^[0-9a-f]{40}$ ]]
+            qualification=$(passing_gate pull_request "$head_sha" "$head_repo" "$head_branch" "$pr_number") || exit 1
+            if [[ "$qualification" != none ]]; then
+              read -r run attempt <<< "$qualification"
+              printf 'PR #%s ci-gate passed for head %s merged as %s in run %s (attempt %s).\n' \
+                "$pr_number" "$head_sha" "$GITHUB_SHA" "$run" "$attempt" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            printf 'Admission evidence is still indexing for merged PR #%s; retrying.\n' "$pr_number" >&2
+          done
+          echo '::error::No CI run matches the merged main PR and its exact head after bounded indexing retries.'
+          exit 1
 
   publish:
-    needs: queue
+    needs: [queue, matrix]
     name: Publish ${{ matrix.image }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     timeout-minutes: 16
@@ -187,29 +213,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 10
-      matrix:
-        image:
-          - portal
-          - control-api
-          - connector-worker
-          - secret-sidecar
-          - invitation-mailer
-          - identity-policy-activator
-          - tenant-provisioner
-          - tenant-workspace-controller
-          - workspace-provider
-          - workspace-configurator
-          - foundation-postgres
-          - foundation-keycloak
-          - production-ingress
-          - production-cloudflared
-          - production-prometheus
-          - production-alertmanager
-          - production-otel
-          - zammad-nginx
-          - zammad-redis
-          - zammad-memcached
-          - zammad
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
     env:
       IMAGE: ${{ matrix.image }}
     steps:
