@@ -100,6 +100,8 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "scheduled.yml:aliases",
     "scheduled.yml:mirror-images",
     "scheduled.yml:nightly-guard",
+    "scheduled.yml:seed-caches",
+    "scheduled.yml:seed-zammad-cache",
   ]);
   const queues = new Map(
     Object.entries({
@@ -2730,6 +2732,8 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
     ]),
   );
   const imageSeed = scheduledJobs["seed-zammad-cache"];
+  assert.equal(scheduledJobs["seed-caches"].concurrency.group, "seed-caches");
+  assert.equal(imageSeed.concurrency.group, "seed-zammad-cache");
   assert.equal(
     imageSeed.if,
     "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.seed-selection.outputs.seed-zammad-cache == 'true'",
@@ -2770,34 +2774,17 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
   const {
     runs: { steps: imageSteps },
   } = actions[imageAction];
-  const cache = imageSteps.find((step) => step.id === "layers");
-  assert.match(cache.with.key, /steps\.build-inputs\.outputs\.digest/u);
-  assert.match(
-    cache.with.key,
-    /fromJSON\(steps\.build-inputs\.outputs\.config\)\.dockerfile/u,
-  );
-  assert.doesNotMatch(cache.with.key, /compose\.full\.yaml/u);
-  assert(
-    imageSteps.findIndex((step) => step.id === "build-inputs") <
-      imageSteps.indexOf(cache),
-  );
-  assert.match(cache.with.key, /'public\/fonts\/\*\*'/u);
-  assert.match(
-    cache.with.key,
-    /hashFiles\(.*'infra\/docker\/full\/keycloak\/apk-add-with-retry\.sh'/su,
-  );
-  const save = imageSteps.find((step) =>
-    step.uses?.startsWith("actions/cache/save@"),
-  );
-  assert.match(
-    save.if,
-    /inputs\.seed == 'true'.*github\.event_name == 'schedule'.*refs\/heads\/main/u,
+  assert.equal(imageSteps.some((step) => step.id === "layers"), false);
+  assert.equal(
+    imageSteps.some((step) => step.uses?.startsWith("actions/cache/")),
+    false,
   );
   const build = imageSteps.find(
     (step) => step.name === "Build the full-profile Zammad image",
   );
-  assert.match(build.run, /--cache-from/u);
-  assert.match(build.run, /--cache-to/u);
+  assert.match(build.run, /type=registry,ref=ghcr\.io\/wasalx\/buildcache:zammad-compat/u);
+  assert.match(build.run, /compression=zstd/u);
+  assert.match(build.run, /ignore-error=true/u);
   assert.match(build.run, /COMMIT_SHA: commit, WASALX_CANDIDATE_TREE: tree/u);
   const pnpmActions = seed.steps.filter(
     (step) => step.uses === "./.github/actions/ci-pnpm",

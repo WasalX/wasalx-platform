@@ -9,20 +9,6 @@ import {
 
 const cacheContractRegressions = [
   [
-    "identical SHA templates without an ESLint fallback",
-    /checks.*eslint.*main writer/u,
-    (workflows) => {
-      for (const job of [
-        workflows["ci.yml"].jobs.checks,
-        workflows["scheduled.yml"].jobs["seed-caches"],
-      ]) {
-        delete job.steps.find((step) => step.id === "eslint-cache").with[
-          "restore-keys"
-        ];
-      }
-    },
-  ],
-  [
     "an install-only store environment override",
     /store path/u,
     (_workflows, actions) => {
@@ -44,9 +30,9 @@ const cacheContractRegressions = [
   ],
   [
     "a mismatched runtime in the module seed",
-    /(?:compatibility|rehearse).*pnpm-modules.*main writer/u,
+    /checks.*(?:pre-commit|pnpm-modules).*main writer/u,
     (workflows) => {
-      const seed = workflows["scheduled.yml"].jobs["seed-zammad-cache"];
+      const seed = workflows["scheduled.yml"].jobs["seed-caches"];
       seed.steps.find(nodeSetup).with["node-version"] = "24.99.0";
     },
   ],
@@ -90,15 +76,6 @@ const cacheContractRegressions = [
         (step) => step.id === "build-key",
       );
       key.run = key.run.replace("prefix=%s", "prefix=legacy-%s");
-    },
-  ],
-  [
-    "a Zammad restore restricted to the seed",
-    /zammad-compatibility.*preceding.*restore/u,
-    (_workflows, actions) => {
-      actions["./.github/actions/zammad-compat-image"].runs.steps.find(
-        (step) => step.id === "layers",
-      ).if = "inputs.seed == 'true'";
     },
   ],
   [
