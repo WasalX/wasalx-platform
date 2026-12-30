@@ -21,6 +21,7 @@ REFERRER_TAG = re.compile(r"sha256-([0-9a-f]{64})\.(?:sig|att)\Z")
 PROTECTED_TAGS = {"main", "dev", "stg", "prod", "latest"}
 RETENTION_DAYS = 30
 RECENT_MANIFESTS = 20
+DELETE_GRACE = timedelta(hours=24)
 
 
 def require(condition: bool, message: str) -> None:
@@ -45,7 +46,7 @@ def _pages(raw: str | bytes, subject: str) -> list[dict]:
 def gh_api(args: list[str], *, binary: bool = False) -> bytes | str:
     command = ["gh", "api", *args]
     try:
-        output = subprocess.check_output(command, stderr=subprocess.PIPE)
+        output = subprocess.check_output(command, stderr=subprocess.PIPE, timeout=30)
     except (OSError, subprocess.CalledProcessError) as error:
         raise RuntimeError("GitHub API request failed") from error
     return output if binary else output.decode("utf-8")
@@ -172,8 +173,12 @@ def release_protection() -> tuple[set[str], set[str]]:
         tag = release.get("tag_name")
         require(isinstance(tag, str) and tag, "Invalid GitHub release tag")
         tags.add(tag)
-        assets = release.get("assets", [])
-        require(isinstance(assets, list), "Invalid GitHub release assets")
+        release_id = release.get("id")
+        require(isinstance(release_id, int) and release_id > 0, "Invalid GitHub release ID")
+        assets = paginated(
+            f"repos/{REPOSITORY}/releases/{release_id}/assets?per_page=100",
+            f"assets for release {release_id}",
+        )
         for asset in assets:
             require(isinstance(asset, dict), "Invalid GitHub release asset")
             if asset.get("name") != "images-manifest.json":
@@ -279,8 +284,44 @@ def prune(*, dry_run: bool, now: datetime | None = None) -> int:
     for image, decision in decisions:
         print(json.dumps({"image": image, **decision}, sort_keys=True))
         if decision["delete"] and not dry_run:
-            gh_api(["--method", "DELETE", f"repos/{REPOSITORY}/packages/container/{image}/versions/{decision['id']}"])
+            delete_version_safely(
+                image,
+                decision["id"],
+                now=now,
+            )
     return sum(decision["delete"] for _, decision in decisions)
+
+
+def delete_version_safely(image: str, version_id: int, *, now: datetime) -> None:
+    """Revalidate one live GHCR version immediately before deletion."""
+    endpoint = f"repos/{REPOSITORY}/packages/container/{image}/versions/{version_id}"
+    raw = gh_api([endpoint])
+    try:
+        version = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError("Invalid live GHCR version metadata") from error
+    require(isinstance(version, dict), "Invalid live GHCR version metadata")
+    require(version.get("id") == version_id, "GHCR version identity changed")
+    tags = version_tags(version)
+    digest = version_digest(version)
+    require(digest is not None, "GHCR version lost its digest during prune")
+    current_releases, current_release_digests = release_protection()
+    require(
+        not any(protected_tag(tag, current_releases) for tag in tags),
+        "GHCR version acquired a protected tag during prune",
+    )
+    current_protected = recent_manifest_digests(now) | current_release_digests
+    require(
+        not any(protected_tag(tag, current_releases) for tag in tags)
+        and digest not in current_protected,
+        "GHCR version became protected during prune",
+    )
+    created = parse_time(version.get("created_at", ""))
+    require(
+        created <= now - DELETE_GRACE,
+        "GHCR version is inside the deletion safety grace window",
+    )
+    gh_api(["--method", "DELETE", endpoint])
 
 
 def main(argv: list[str] | None = None) -> int:

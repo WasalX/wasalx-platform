@@ -613,6 +613,34 @@ class Tier3PromotionTests(unittest.TestCase):
 
 
 class ImagePublicationTests(unittest.TestCase):
+    def test_input_tree_fingerprint_changes_for_mode_and_gitattributes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            subprocess.run(["git", "init", "--quiet"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "Synthetic Test"], cwd=repo, check=True)
+            dockerfile = repo / "Dockerfile.test"
+            attrs = repo / ".gitattributes"
+            dockerfile.write_text("FROM scratch\n")
+            attrs.write_text("Dockerfile.test text\n")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "--quiet", "-m", "initial"], cwd=repo, check=True)
+            with patch.object(images, "ROOT", repo):
+                images._tree_entry_cache.clear()
+                first = images.source_tree_fingerprint()
+                dockerfile.chmod(0o755)
+                subprocess.run(["git", "add", "Dockerfile.test"], cwd=repo, check=True)
+                subprocess.run(["git", "commit", "--quiet", "-m", "executable"], cwd=repo, check=True)
+                images._tree_entry_cache.clear()
+                mode_changed = images.source_tree_fingerprint()
+                self.assertNotEqual(first, mode_changed)
+                attrs.write_text("Dockerfile.test text eol=lf\n")
+                subprocess.run(["git", "add", ".gitattributes"], cwd=repo, check=True)
+                subprocess.run(["git", "commit", "--quiet", "-m", "attributes"], cwd=repo, check=True)
+                images._tree_entry_cache.clear()
+                attributes_changed = images.source_tree_fingerprint()
+                self.assertNotEqual(mode_changed, attributes_changed)
+
     def test_git_archives_disable_autocrlf(self):
         script_paths = subprocess.check_output(
             ["git", "grep", "-Ilz", "-F", "archive", "--", "scripts", ":(exclude,glob)**/*.md"],
@@ -780,7 +808,7 @@ jobs:
         self.assertIn("\nARG PUBLIC_CONTACT_EMAIL=\nRUN pnpm build\n", build_stage)
         binding = "          PUBLIC_CONTACT_EMAIL: ${{ matrix.image == 'portal' && vars.PUBLIC_CONTACT_EMAIL || '' }}"
         for name, step_name in [("ci.yml", "Build and inspect without publication"),
-                                ("branch-image.yml", "Build without cache imports, export layers and inspect")]:
+                                ("branch-image.yml", "Build with BuildKit cache acceleration and inspect")]:
             with self.subTest(workflow=name):
                 workflow = (ROOT / ".github/workflows" / name).read_text()
                 step = workflow.split(f"      - name: {step_name}\n", 1)[1].split("\n      - ", 1)[0]
@@ -992,7 +1020,7 @@ jobs:
                 "keycloak-identity": "Build the pinned Keycloak image and run the isolated identity cases",
             },
             "branch-image.yml": {
-                "publish": "Build without cache imports, export layers and inspect",
+                "publish": "Build with BuildKit cache acceleration and inspect",
             },
         }
         for filename, builds in workflows.items():
@@ -1787,6 +1815,10 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         with mock.patch.dict(os.environ, main, clear=True):
             for image in ("foundation-keycloak", "production-prometheus", "production-alertmanager"):
                 self.assertEqual(images.cache_options(image, "write"), ["--cache-to", ref + image + ",mode=max,ignore-error=true"])
+                self.assertEqual(images.cache_options(image, "read-write"), [
+                    "--cache-from", ref + image,
+                    "--cache-to", ref + image + ",mode=max,ignore-error=true",
+                ])
             self.assertEqual(images.cache_options("portal", "off"), [])
             self.assertEqual(images.cache_options("postgres", "write"), [])
             with self.assertRaises(ValueError):
@@ -2313,7 +2345,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 images.write(path, receipt)
                 if published:
                     images.publish(path)
-                    pull.assert_not_called()
+                    pull.assert_called_once_with(reference)
                     self.assertEqual(json.loads(path.read_text()), {**pending, "status": "published", "verified": True})
                 else:
                     with self.assertRaisesRegex(RuntimeError, "Cosign verify-attestation failed"):
@@ -4317,7 +4349,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertIn(guard, bodies["queue"])
         self.assertRegex(bodies["publish"], r"(?m)^    needs: queue$")
         self.assertIn("ref: ${{ github.sha }}", bodies["publish"])
-        build = 'images-by-digest.py build --cache write --image "$IMAGE" --output "records/$IMAGE.json"'
+        build = 'images-by-digest.py build --cache read-write --image "$IMAGE" --output "records/$IMAGE.json"'
         publish = 'images-by-digest.py publish --output "records/$IMAGE.json"'
         self.assertLess(bodies["publish"].index(build), bodies["publish"].index(publish))
         self.assertNotIn("actions/download-artifact@", bodies["publish"])

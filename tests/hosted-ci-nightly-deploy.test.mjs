@@ -2515,7 +2515,7 @@ test("main checks the rebuilt foundation PostgreSQL image before publishing it",
   const name = "Verify foundation PostgreSQL compatibility";
   const build = publish.steps.findIndex(
     (step) =>
-      step.name === "Build without cache imports, export layers and inspect",
+      step.name === "Build with BuildKit cache acceleration and inspect",
   );
   const compatibility = publish.steps.findIndex((step) => step.name === name);
   const push = publish.steps.findIndex(
@@ -2541,7 +2541,7 @@ test("Prometheus build and publication share one deadline", async (t) => {
   ).jobs;
   const build = publish.steps.find(
     (step) =>
-      step.name === "Build without cache imports, export layers and inspect",
+      step.name === "Build with BuildKit cache acceleration and inspect",
   );
   const push = publish.steps.find(
     (step) =>

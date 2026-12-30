@@ -456,6 +456,7 @@ export const unitFiles = [
   "tests/hosted-ci-e2e-ownership-ar.test.mjs",
   "tests/hosted-ci-e2e-ownership-en.test.mjs",
   "tests/hosted-ci-nightly-deploy.test.mjs",
+  "tests/release-ghcr-retention.test.mjs",
   "tests/hosted-ci-security-browser.test.mjs",
   "tests/hosted-ci-sharding.test.mjs",
   "tests/affected-unit-tests.test.mjs",
