@@ -149,6 +149,10 @@ export class DatabaseService implements OnModuleDestroy {
     const row=(await this.pool.query<{app_id:string;secret_reference:string;verify_token_reference:string;enabled:boolean}>("SELECT * FROM app.resolve_meta_webhook_app($1)",[appId])).rows[0];
     return row?{appId:row.app_id,secretReference:row.secret_reference,verifyTokenReference:row.verify_token_reference,enabled:row.enabled}:null;
   }
+  async resolveMetaWebhookAppBySecretReference(reference:string){
+    const row=(await this.pool.query<{app_id:string;secret_reference:string;verify_token_reference:string;enabled:boolean}>("SELECT * FROM app.resolve_meta_webhook_app_by_secret_reference($1)",[reference])).rows[0];
+    return row?{appId:row.app_id,secretReference:row.secret_reference,verifyTokenReference:row.verify_token_reference,enabled:row.enabled}:null;
+  }
   async resolveMetaIdentityWebhookRoute(externalKey:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_meta_identity_webhook_route($1)",[externalKey]);return result.rows[0]??null}
   async acceptMetaCoexistenceEvent(route: WebhookRoute, input: CoexistenceIngressInput, verifiedAppId?: string) {
     return this.withTenant(route.tenant_id, client => acceptCoexistence(client, route, input, verifiedAppId));

@@ -56,6 +56,7 @@ export type DeliveryJob = {
   attempts: number;
   provider: "waha" | "meta";
   capabilitySnapshot?: ChannelCapabilities;
+  capabilitySnapshotError?: string;
   sessionId: string;
   connectionSecretReference: string;
   metaCredentialContext?: MetaCredentialContext;

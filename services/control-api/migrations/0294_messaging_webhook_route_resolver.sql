@@ -21,7 +21,8 @@ SECURITY DEFINER
 SET search_path=pg_catalog,public,app,pg_temp
 SET row_security=off
 AS $$
-  SELECT connection.tenant_id,
+  WITH candidates AS (
+    SELECT connection.tenant_id,
          COALESCE(connection.legacy_connection_id, connection.id),
          connection.legacy_connection_id,
          upper(adapter.provider_key),
@@ -43,15 +44,37 @@ AS $$
      AND legacy.connection_id=connection.legacy_connection_id
      AND legacy.provider=upper(adapter.provider_key)
      AND legacy.reservation_release_id IS NULL
-     AND legacy.state IN ('ACTIVE','PAUSED')
+     AND legacy.state='ACTIVE'
    WHERE route.route_token_hash=lower(token_hash_value)
      AND lower(adapter.provider_key)=lower(provider_value)
      AND route.state='ACTIVE'
      AND connection.state NOT IN ('REVOKED','FAILED')
      AND adapter.state='ACTIVE'
-   ORDER BY route.updated_at DESC, route.id
-   LIMIT 1;
+  )
+  SELECT candidate.*
+    FROM candidates candidate
+   WHERE (SELECT count(*) FROM candidates)=1;
+$$;
+
+-- Neutral Meta ingress can be routed to an app-specific HMAC reference even
+-- when the app is stored in the operator registry rather than the file.
+CREATE OR REPLACE FUNCTION app.resolve_meta_webhook_app_by_secret_reference(reference_value text)
+RETURNS TABLE(app_id text, secret_reference text, verify_token_reference text, enabled boolean)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path=pg_catalog,public,app,pg_temp
+AS $$
+  WITH matches AS (
+    SELECT registered.app_id, registered.secret_reference,
+           registered.verify_token_reference, registered.enabled
+      FROM public.platform_meta_webhook_apps registered
+     WHERE registered.secret_reference=reference_value
+  )
+  SELECT match.*
+    FROM matches match
+   WHERE (SELECT count(*) FROM matches)=1;
 $$;
 
 REVOKE ALL ON FUNCTION app.resolve_messaging_webhook_route(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.resolve_messaging_webhook_route(text,text) TO wasalx_app;
+REVOKE ALL ON FUNCTION app.resolve_meta_webhook_app_by_secret_reference(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.resolve_meta_webhook_app_by_secret_reference(text) TO wasalx_app;
