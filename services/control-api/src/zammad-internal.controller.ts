@@ -884,7 +884,7 @@ function cleanText(value:string,limit:number,label:string){const normalized=valu
 function genericIdentifier(value:unknown,label:string){if(typeof value!=="string"||value!==value.trim()||!value||value.length>512||hasControl(value))throw new BadRequestException(`Generic ${label} ID is invalid`);return value}
 function cleanFilename(value:string){const normalized=cleanText(value,120,"Attachment filename");if(normalized.includes("/")||normalized.includes("\\")||normalized.includes("..")||/[\p{Cf}]/u.test(normalized))throw new BadRequestException("Attachment filename is invalid");return normalized}
 function hasControl(value:string){return/[\p{Cc}\p{Cf}]/u.test(value)}
-function outboundFingerprint(input:{connectionId:string;groupId:string;ticketId:string;articleId:string;body:string;contentType:string;replyToMessageId:string|null;idempotencyKey:string;agentId:string|null;agentDisplayName:string|null;attachments:ValidAttachment[]}){return createHash("sha256").update(JSON.stringify(input)).digest("hex")}
+function outboundFingerprint(input:{connectionId:string;groupId:string;ticketId:string;articleId:string;body:string;contentType:string;replyToMessageId:string|null;idempotencyKey:string;agentId:string|null;agentDisplayName:string|null;channelType?:string|null;messagingConversationId?:string|null;messagingMessageId?:string|null;attachments:ValidAttachment[]}){return createHash("sha256").update(JSON.stringify(input)).digest("hex")}
 function retryFingerprint(input:{ticketId:string;articleId:string;actorId:string;deliveryId:string;confirmOutcomeUnknown:boolean}){return createHash("sha256").update(JSON.stringify(input)).digest("hex")}
 function mediaIdempotencyKey(base:string,attachmentId:string|number){return`wasalx-media:${createHash("sha256").update(`${base}\0${attachmentId}`).digest("hex")}`}
 
@@ -925,17 +925,17 @@ export async function queueOutboundParts(client:PoolClient,input:QueueOutboundIn
     const conflictClause=index===0?"ON CONFLICT (tenant_id,idempotency_key) DO NOTHING":"";
     const created=(await client.query<{id:string;state:string;message_text:string;participant_name:string|null;provider_timestamp:string}>(`INSERT INTO delivery_outbox
       (tenant_id,connection_id,group_binding_id,group_workspace_group_id,bot_conversation_id,external_chat_id,zammad_ticket_id,zammad_article_id,
-       channel_type,messaging_conversation_id,messaging_message_id,
        message_body,content_type,reply_to_message_id,idempotency_key,state,available_at,safe_error,request_sha256,agent_display_name,
-       agent_prefix_snapshot,batch_id,batch_sequence,batch_part_count,direct_origin,delivery_origin,mentions,agent_identity_placement_snapshot,direct_ownership_epoch,meta_routing_epoch,meta_routing_source_event_id,bot_content)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'QUEUED',CASE WHEN $20=0 THEN now() ELSE 'infinity'::timestamptz END,
-       CASE WHEN $20=0 THEN NULL ELSE 'Waiting for an earlier message part to complete.' END,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
+       agent_prefix_snapshot,batch_id,batch_sequence,batch_part_count,direct_origin,delivery_origin,mentions,agent_identity_placement_snapshot,direct_ownership_epoch,meta_routing_epoch,meta_routing_source_event_id,bot_content,
+       channel_type,messaging_conversation_id,messaging_message_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'QUEUED',CASE WHEN $17=0 THEN now() ELSE 'infinity'::timestamptz END,
+       CASE WHEN $17=0 THEN NULL ELSE 'Waiting for an earlier message part to complete.' END,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
       ${conflictClause}
       RETURNING id,state,message_body AS message_text,agent_display_name AS participant_name,created_at AS provider_timestamp`,[
       input.tenantId,input.connectionId,input.groupBindingId,input.workspaceGroupId,input.botConversationId,input.externalChatId,
-      input.ticketId,input.articleId,input.channelType??null,input.messagingConversationId??null,input.messagingMessageId??null,
-      part.body,part.contentType,input.replyToMessageId,partKey,input.requestSha256,
+      input.ticketId,input.articleId,part.body,part.contentType,input.replyToMessageId,partKey,input.requestSha256,
       input.agentDisplayName,index===0?input.agentPrefixSnapshot:null,batchId,index,parts.length,input.directOrigin,input.deliveryOrigin,index===0?input.mentions:[],index===0?input.agentIdentityPlacementSnapshot:"OFF",input.directOwnershipEpoch??null,input.metaRoutingEpoch??null,input.metaRoutingSourceEventId??null,input.templateContent??null,
+      input.channelType??null,input.messagingConversationId??null,input.messagingMessageId??null,
     ])).rows[0];
     if(!created)break;
     primary??={...created,...(part.attachment?{media_filename:part.attachment.filename,
