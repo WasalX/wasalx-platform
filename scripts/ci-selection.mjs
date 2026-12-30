@@ -1,6 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, lstatSync, readFileSync } from "node:fs";
-import { join, posix, resolve } from "node:path";
+import {
+  appendFileSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fullInput =
@@ -313,8 +319,20 @@ function dependencyGraph(present, cwd, deleted = new Set()) {
   const read = (file) => {
     if (deleted.has(file)) return "";
     const path = join(cwd, file);
-    if (!lstatSync(path).isFile())
+    const mode = lstatSync(path);
+    if (mode.isSymbolicLink()) {
+      const target = realpathSync(path);
+      const within = relative(resolve(cwd), target);
+      if (
+        !statSync(path).isFile() ||
+        !within ||
+        (within === ".." || within.startsWith(".." + sep)) ||
+        isAbsolute(within)
+      )
+        throw new Error(`non-file dependency (${file})`);
+    } else if (!mode.isFile()) {
       throw new Error(`non-file dependency (${file})`);
+    }
     return readFileSync(path, "utf8");
   };
   const owned = new Map();
@@ -1064,6 +1082,25 @@ export function planSelection(event, base, cwd = process.cwd()) {
   }
 }
 
+export function selectionOutputs(plan) {
+  const reason = plan.reason.replace(/[\r\n]/gu, " ");
+  return {
+    full: plan.full,
+    checks: plan.checks,
+    ...plan.lanes,
+    devInstall: plan.devInstall ?? plan.full,
+    "dev-install": plan.devInstall ?? plan.full,
+    integration: plan.integration ?? false,
+    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
+    reason,
+  };
+}
+
+// Keep the singular export as a compatibility alias for existing callers.
+export function selectionOutput(plan) {
+  return selectionOutputs(plan);
+}
+
 // ci-gate compares this record, made by the base copy of this file, with the
 // candidate plan. Keep this module self-contained (Node built-ins only) so the
 // base copy runs unchanged from a temporary path.
@@ -1120,17 +1157,7 @@ if (
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
   const plan = planSelection(process.env.GITHUB_EVENT_NAME, process.env.BASE);
-  const reason = plan.reason.replace(/[\r\n]/gu, " ");
-  const output = {
-    full: plan.full,
-    checks: plan.checks,
-    devInstall: plan.devInstall ?? plan.full,
-    "dev-install": plan.devInstall ?? plan.full,
-    integration: plan.integration ?? false,
-    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
-    reason,
-    ...plan.lanes,
-  };
+  const output = selectionOutputs(plan);
   appendFileSync(
     process.env.GITHUB_OUTPUT,
     Object.entries(output)
@@ -1139,6 +1166,6 @@ if (
   );
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `Test selection: ${reason}.\n`,
+    `Test selection: ${output.reason}.\n`,
   );
 }

@@ -262,6 +262,9 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
         filter.limit, filter.exporting],
     ) as Promise<PlatformAuditPage>;
   }
+  async verifyPlatformAuditChain() {
+    return (await this.requiredPool().query<{ result: Record<string, unknown> }>("SELECT app.verify_platform_audit_chain() AS result")).rows[0]?.result ?? { valid: false, reason: "AUDIT_CHAIN_UNAVAILABLE" };
+  }
 
   async tenants(
     filter: PlatformTenantFilter,

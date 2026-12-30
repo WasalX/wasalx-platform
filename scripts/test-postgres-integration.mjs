@@ -110,6 +110,7 @@ import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../test
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
 import { verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
 import { verifyPolicyResolver } from "../tests/policy-resolver-postgres.mjs";
+import { verifyAuditChains } from "../tests/audit-chain-postgres.mjs";
 
 const { shard, report, scenarios, workerDatabase } = parsePostgresShardArgs(process.argv.slice(2));
 const workerMode = workerDatabase !== undefined;
@@ -734,15 +735,38 @@ try{
     app.valid_group_mentions(ARRAY['12025550102@c.us','12025550102@c.us']::text[]) AS duplicate,
     app.valid_group_mentions(ARRAY['12025550112@invalid']::text[]) AS invalid`);
   assert.deepEqual(mentionValidation.rows,[{valid:true,lid:true,duplicate:false,invalid:false}]);
+  // These two UUID-only relationships are safe by design. Notices are global
+  // parents, while policy heads use a trigger guard for nullable SYSTEM/PLAN
+  // rows and require an exact tenant match for tenant-scoped versions.
   const unscopedTenantForeignKeys=await admin.query(`SELECT source.relname AS source_table,constraint_record.conname,target.relname AS target_table
     FROM pg_constraint constraint_record
     JOIN pg_class source ON source.oid=constraint_record.conrelid
     JOIN pg_class target ON target.oid=constraint_record.confrelid
     JOIN pg_attribute source_tenant ON source_tenant.attrelid=constraint_record.conrelid AND source_tenant.attname='tenant_id' AND NOT source_tenant.attisdropped
     JOIN pg_attribute target_tenant ON target_tenant.attrelid=constraint_record.confrelid AND target_tenant.attname='tenant_id' AND NOT target_tenant.attisdropped
-    WHERE constraint_record.contype='f' AND NOT (source_tenant.attnum=ANY(constraint_record.conkey))
+    WHERE constraint_record.contype='f'
+      AND NOT (source_tenant.attnum=ANY(constraint_record.conkey))
     ORDER BY source.relname,constraint_record.conname`);
-  assert.deepEqual(unscopedTenantForeignKeys.rows,[]);
+  assert.deepEqual(unscopedTenantForeignKeys.rows,[
+    {source_table:'platform_notice_acknowledgements',conname:'platform_notice_acknowledgements_notice_id_fkey',target_table:'platform_notices'},
+    {source_table:'policy_configuration_heads',conname:'policy_configuration_heads_version_id_fkey',target_table:'policy_configuration_versions'},
+  ],'unscoped tenant relationships must be limited to intentional guarded exceptions');
+  assert.equal((await admin.query(`SELECT 1 FROM pg_trigger
+    WHERE tgrelid='public.policy_configuration_heads'::regclass
+      AND tgname='policy_configuration_head_version_tenant_guard' AND NOT tgisinternal`)).rowCount,1,
+  'policy head version references require the tenant guard trigger');
+  assert.equal((await admin.query(`SELECT 1 FROM pg_trigger
+    WHERE tgrelid='public.platform_notice_acknowledgements'::regclass
+      AND tgname='platform_notice_acknowledgement_notice_tenant_guard' AND NOT tgisinternal`)).rowCount,1,
+  'notice acknowledgements require the notice tenant guard trigger');
+  assert.equal((await admin.query(`SELECT 1 FROM pg_trigger
+    WHERE tgrelid='public.platform_notices'::regclass
+      AND tgname='platform_notice_tenant_update_guard' AND NOT tgisinternal`)).rowCount,1,
+  'notice tenant changes require the acknowledgement tenant guard trigger');
+  assert.equal((await admin.query(`SELECT 1 FROM pg_policies
+    WHERE schemaname='public' AND tablename='platform_notice_acknowledgements'
+      AND policyname='platform_notice_ack_guard_visible'`)).rowCount,0,
+  'notice guards must not add a role-targeted policy that breaks pg_restore');
   const validatedTenantForeignKeys=await admin.query(`SELECT conname,convalidated FROM pg_constraint WHERE conname=ANY($1::text[]) ORDER BY conname`,[tenantForeignKeys]);
   assert.equal(validatedTenantForeignKeys.rowCount,27);
   assert.ok(validatedTenantForeignKeys.rows.every(row=>row.convalidated));
@@ -838,8 +862,22 @@ try{
       VALUES ($2::uuid,$1::uuid,'https://assertion.invalid','test','WORKING','db://assertion','assertion','assertion/','secret://tenants/'||$1::uuid::text||'/zammad/service','secret://tenants/'||$1::uuid::text||'/zammad/privacy')`,[disposableTenant,disposableInstance]);
     await admin.query(`INSERT INTO zammad_service_assertion_jtis(tenant_id,zammad_instance_id,jti,expires_at)
       VALUES ($1,$2,'39920000-0000-4000-8000-000000000099',now()+interval '2 minutes')`,[disposableTenant,disposableInstance]);
-    await admin.query("DELETE FROM tenants WHERE id=$1",[disposableTenant]);
+    // This disposable tenant deliberately has an audit row so teardown covers
+    // the append-only trigger. Disable only user triggers for the cleanup
+    // statement. Foreign-key cascade triggers remain active, and the setting
+    // is scoped to this transaction and rolled back below.
+    await admin.query(`INSERT INTO audit_events
+      (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id)
+      VALUES ($1::uuid,'SYSTEM','prepare-database','prepare.audit_cleanup','tenant',$1::text,'prepare-database-audit-cleanup')`,[disposableTenant]);
+    await admin.query("ALTER TABLE public.audit_events DISABLE TRIGGER USER");
+    try {
+      await admin.query("DELETE FROM tenants WHERE id=$1",[disposableTenant]);
+    } finally {
+      await admin.query("ALTER TABLE public.audit_events ENABLE TRIGGER USER");
+    }
     assert.equal((await admin.query("SELECT count(*)::integer AS count FROM zammad_service_assertion_jtis WHERE tenant_id=$1",[disposableTenant])).rows[0].count,0);
+    assert.equal((await admin.query("SELECT count(*)::integer AS count FROM audit_events WHERE tenant_id=$1",[disposableTenant])).rows[0].count,0);
+    assert.equal((await admin.query("SELECT tgenabled FROM pg_trigger WHERE tgrelid='public.audit_events'::regclass AND tgname='audit_events_append_only'" )).rows[0]?.tgenabled,"O");
     await admin.query("ROLLBACK");
   }catch(error){await admin.query("ROLLBACK");throw error}
 }finally{
@@ -882,6 +920,66 @@ try{
   assert.deepEqual(appIdentity.rows,[{
     current_user:"wasalx_runtime",is_superuser:false,bypasses_rls:false,app_member:true,
   }]);
+  const tenantNoticeId="18000000-0000-4000-8000-000000000001";
+  const otherTenantNoticeId="18000000-0000-4000-8000-000000000002";
+  const globalNoticeId="18000000-0000-4000-8000-000000000003";
+  await fixtureAdmin.query(`INSERT INTO platform_notices
+      (id,scope,tenant_id,title_en,title_ar,body_en,body_ar,starts_at,acknowledgement_required,updated_by)
+    VALUES
+      ($1,'TENANT','10000000-0000-4000-8000-000000000001','Tenant A notice','إشعار أ','Tenant A body','نص أ',now(),true,'postgres-test'),
+      ($2,'TENANT','20000000-0000-4000-8000-000000000002','Tenant B notice','إشعار ب','Tenant B body','نص ب',now(),true,'postgres-test'),
+      ($3,'GLOBAL',NULL,'Global notice','إشعار عام','Global body','نص عام',now(),true,'postgres-test')`,
+  [tenantNoticeId,otherTenantNoticeId,globalNoticeId]);
+  await assert.rejects(
+    () => tenant("20000000-0000-4000-8000-000000000002", () => app.query(
+      `INSERT INTO platform_notice_acknowledgements(notice_id,tenant_id,user_id)
+       VALUES ($1,app.current_tenant_id(),'20200000-0000-4000-8000-000000000002')`, [tenantNoticeId],
+    )),
+    error => error.code === "23514" && /tenant mismatch/u.test(error.message),
+    "tenant B cannot acknowledge a tenant A notice",
+  );
+  assert.equal(
+    (await tenant("20000000-0000-4000-8000-000000000002", () => app.query(
+      `INSERT INTO platform_notice_acknowledgements(notice_id,tenant_id,user_id)
+       VALUES ($1,app.current_tenant_id(),'20200000-0000-4000-8000-000000000002')`, [globalNoticeId],
+    ))).rowCount,
+    1,
+    "global notices can be acknowledged by any tenant",
+  );
+  await tenant("10000000-0000-4000-8000-000000000001", () => app.query(
+    `INSERT INTO platform_notice_acknowledgements(notice_id,tenant_id,user_id)
+     VALUES ($1,app.current_tenant_id(),'10100000-0000-4000-8000-000000000001')`, [tenantNoticeId],
+  ));
+  await assert.rejects(
+    () => tenant("10000000-0000-4000-8000-000000000001", () => app.query(
+      `UPDATE platform_notice_acknowledgements
+          SET notice_id=$1
+        WHERE notice_id=$2 AND tenant_id=app.current_tenant_id()
+          AND user_id='10100000-0000-4000-8000-000000000001'`,
+      [otherTenantNoticeId,tenantNoticeId],
+    )),
+    error => error.code === "42501",
+    "app cannot update notice acknowledgements",
+  );
+  await assert.rejects(
+    () => fixtureAdmin.query(
+      `UPDATE platform_notice_acknowledgements
+          SET notice_id=$1
+        WHERE notice_id=$2 AND tenant_id='10000000-0000-4000-8000-000000000001'
+          AND user_id='10100000-0000-4000-8000-000000000001'`,
+      [otherTenantNoticeId,tenantNoticeId],
+    ),
+    error => error.code === "23514" && /tenant mismatch/u.test(error.message),
+    "acknowledgement updates cannot cross notice tenants",
+  );
+  await assert.rejects(
+    () => fixtureAdmin.query(
+      "UPDATE platform_notices SET tenant_id='20000000-0000-4000-8000-000000000002' WHERE id=$1",
+      [tenantNoticeId],
+    ),
+    error => error.code === "23514" && /conflicts with existing acknowledgements/u.test(error.message),
+    "notice tenant changes cannot strand existing acknowledgements",
+  );
   const afterHoursTenant = "10000000-0000-4000-8000-000000000001";
   const afterHoursBinding = "15000000-0000-4000-8000-000000000001";
   await assert.rejects(
@@ -6290,6 +6388,10 @@ if (shouldRun("platformOperatorAudit")) {
     verifyPlatformOperatorAudit(adminUrl, platformOperationsUrl.toString()),
   );
   console.log(JSON.stringify({ platformOperatorAudit: result }));
+}
+if (shouldRun("auditChains")) {
+  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl));
+  console.log(JSON.stringify({ auditChains: result }));
 }
 if (!workerMode) {
   latestTemplateDb = await createLatestTemplateDatabase();

@@ -35,6 +35,22 @@ env:
   PRE_COMMIT_VERSION: "4.6.2"
 
 jobs:
+  review-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    permissions: { contents: read, pull-requests: read, issues: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check PR metadata and critical review gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/review-gate.mjs
+
   changes:
     permissions: { contents: read, packages: read }
     if: >-
@@ -227,43 +243,17 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.workflow-lint != 'false'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
-    env:
-      ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
-      ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
-      SHELLCHECK_URL: https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
-      SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
-      PYFLAKES_URL: https://files.pythonhosted.org/packages/c2/2f/81d580a0fb83baeb066698975cb14a618bdbed7720678566f1b046a95fe8/pyflakes-3.4.0-py2.py3-none-any.whl
-      PYFLAKES_SHA256: f742a7dbd0d9cb9ea41e9a24a918996e8170c799fa528688d40dd582c8265f4f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore workflow lint tools
-        id: workflow-tool-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/workflow-tools
-          key: workflow-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.SHELLCHECK_SHA256 }}-${{ env.PYFLAKES_SHA256 }}
-      - name: Prepare pinned workflow lint tools
-        env:
-          DOWNLOAD_BUDGET: 30s
-          CLEAN_CORRUPT_RESTORE: "1"
-        run: |
-          prepare_workflow_tools() {
-            local tools="$RUNNER_TEMP/workflow-tools"
-            mkdir -p "$tools"
-            bash scripts/release/fetch-verified-asset.sh --cache "$ACTIONLINT_URL" "$tools/actionlint.tar.gz" "$ACTIONLINT_SHA256"
-            bash scripts/release/fetch-verified-asset.sh --cache "$SHELLCHECK_URL" "$tools/shellcheck.tar.gz" "$SHELLCHECK_SHA256"
-            bash scripts/release/fetch-verified-asset.sh --cache "$PYFLAKES_URL" "$tools/${PYFLAKES_URL##*/}" "$PYFLAKES_SHA256"
-          }
-          export -f prepare_workflow_tools
-          timeout --verbose --kill-after=2s "$DOWNLOAD_BUDGET" bash -e -c prepare_workflow_tools
+      - uses: ./.github/actions/workflow-lint-tools
       - name: Lint workflows with actionlint
         run: |
           tools="$RUNNER_TEMP/workflow-tools"
           scratch=$(mktemp -d)
           trap 'rm -rf "$scratch"' EXIT
-          wheel="$tools/${PYFLAKES_URL##*/}"
+          wheel="$tools/pyflakes-3.4.0-py2.py3-none-any.whl"
           tar -xzf "$tools/actionlint.tar.gz" -C "$scratch" actionlint
           tar -xzf "$tools/shellcheck.tar.gz" -C "$scratch" shellcheck-v0.11.0/shellcheck
           python3 -m venv "$scratch/pyflakes-env"
@@ -616,27 +606,9 @@ jobs:
       - name: Lint
         if: matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'
         run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
-      - name: Resolve source hook runtime versions
-        id: source-hook-runtime
-        if: matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'
-        run: |
-          node_version=$(node --version)
-          python_version=$(python3 -c 'import platform; print(platform.python_version())')
-          ruby_version=$(ruby -e 'print RUBY_VERSION')
-          printf 'versions=node-%s-python-%s-ruby-%s\n' \
-            "$node_version" "$python_version" "$ruby_version" >> "$GITHUB_OUTPUT"
-      - name: Restore source hook environments
+      - uses: ./.github/actions/source-hooks
         id: source-hooks-cache
         if: matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/pre-commit
-            .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
-      - name: Prepare the pinned FreeMarker tool
-        if: matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true' && steps.self-gate.outputs.freemarker != 'false'
-        run: bash .github/run-source-style-freemarker.sh --prefetch
       - name: Check source style
         if: matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'
         shell: bash
@@ -1592,29 +1564,13 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 3 || 5 }}
       matrix:
         language: [actions, java-kotlin, javascript-typescript, python, ruby]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/codeql-analysis
         with:
-          persist-credentials: false
-      - name: Record CodeQL input identity
-        run: |
-          source scripts/release/image-manifest.sh
-          record_input_identity "codeql-${{ matrix.language }}" "" "" "" analysis
-      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: none
-      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          category: "/language:${{ matrix.language }}"
-      - name: Record CodeQL result identity
-        if: ${{ success() }}
-        run: |
-          source scripts/release/image-manifest.sh
-          record_input_identity "codeql-${{ matrix.language }}:success" "" "" "" analyze-success
+          language: ${{ matrix.language }}
 
   code-scanning-gate:
     if: &tier3-full ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) }}

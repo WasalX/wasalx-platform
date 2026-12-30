@@ -10,7 +10,7 @@ import {
   GROUP_WORKSPACE_MAX_ATTACHMENTS, GROUP_WORKSPACE_MAX_TOTAL_BYTES,
   groupWorkspaceMediaCapabilities, providerOutboundMediaRule,
 } from "@wasalx/core/provider-media-capabilities";
-import { appendAudit, auditRequestMetadata } from "./audit.js";
+import { appendAudit, appendAuditEvent, auditRequestMetadata } from "./audit.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
@@ -1501,6 +1501,12 @@ export class ZammadGroupWorkspaceController{
       if(receipt?.disposition==="CANCELLED")return{outcome:"NOT_APPLIED",terminal:true};
       if(receipt?.disposition==="UNKNOWN"||body.action==="LOOKUP")return{outcome:"UNKNOWN",terminal:false};
       await recordGroupWorkspaceOperation(client,binding,null,null);
+      await appendAuditEvent(client, {
+        tenantId: claims.tenantId, actorType: "ZAMMAD_USER", actorId: claims.userId!, action: "group_workspace.operation_receipt_cancelled",
+        targetType: "group_workspace_operation", targetId: binding.key, requestId: String(request?.id ?? body.requestId),
+        metadata: auditRequestMetadata(request, "zammad_group_workspace"), previousValue: { disposition: "UNKNOWN" },
+        newValue: { disposition: "CANCELLED", kind: body.kind },
+      });
       return{outcome:"NOT_APPLIED",terminal:true};
     });
   }

@@ -4,22 +4,40 @@ import type { ConfiguratorConfig } from "./config.js";
 import { createVerifiedBackup } from "./backup-runtime.js";
 import { assertSecretFree } from "./safe-output.js";
 import { ZammadAdminClient } from "./zammad-client.js";
+import { observeDuration, recordMetric, recordStructuredLog, safeErrorCode, withSpan } from "@wasalx/observability";
 
 export async function runConfigurator(config: ConfiguratorConfig, request: typeof fetch = fetch) {
-  let result: Record<string, unknown>;
-  if (config.action === "backup" || config.action === "control-backup") {
-    result = await createVerifiedBackup(config);
-  } else {
-    const client = new ZammadAdminClient(config.zammadBaseUrl, config.zammadToken, config.requestTimeoutMs, request);
-    if (config.action === "package") result = await client.configurePackage(config);
-    else if (config.action === "oidc") result = await client.configureOidc(config);
-    else result = await client.configureDefaults(config);
-  }
-  assertSecretFree(result);
-  if (config.action !== "backup" && config.action !== "control-backup") {
-    await writeConfigurationReceipt(config.outputDirectory, config.action, result);
-  }
-  return result;
+  const startedAt = Date.now();
+  return withSpan("workspace_configurator.run", {
+    attributes: { "wasalx.component": "workspace_configurator", "wasalx.operation": config.action },
+  }, async () => {
+    let result: Record<string, unknown>;
+    let outcome = "failed";
+    try {
+      if (config.action === "backup" || config.action === "control-backup") {
+        result = await createVerifiedBackup(config);
+      } else {
+        const client = new ZammadAdminClient(config.zammadBaseUrl, config.zammadToken, config.requestTimeoutMs, request);
+        if (config.action === "package") result = await client.configurePackage(config);
+        else if (config.action === "oidc") result = await client.configureOidc(config);
+        else result = await client.configureDefaults(config);
+        recordMetric("wasalx_provisioning_operations_total", 1, { component: "workspace_configurator", operation: config.action, result: "succeeded" });
+        observeDuration("wasalx_provisioning_duration_seconds", startedAt, { component: "workspace_configurator", operation: config.action, result: "succeeded" });
+      }
+      assertSecretFree(result);
+      if (config.action !== "backup" && config.action !== "control-backup") await writeConfigurationReceipt(config.outputDirectory, config.action, result);
+      outcome = "succeeded";
+      return result;
+    } catch (error) {
+      recordStructuredLog("error", "workspace_configurator.failed", { operation: config.action, error_code: safeErrorCode(error) });
+      throw error;
+    } finally {
+      if (outcome === "failed") {
+        const metric = config.action === "backup" || config.action === "control-backup" ? "wasalx_backup_duration_seconds" : "wasalx_provisioning_duration_seconds";
+        observeDuration(metric, startedAt, { component: "workspace_configurator", operation: config.action, result: "failed" });
+      }
+    }
+  });
 }
 
 async function writeConfigurationReceipt(outputDirectory: string, action: string, result: Record<string, unknown>) {

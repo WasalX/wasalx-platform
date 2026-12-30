@@ -3,6 +3,8 @@ import {
   recordMetric,
   recordStructuredLog,
   safeErrorCode,
+  safeRequestId,
+  traceCarrierHeadersFrom,
 } from "@wasalx/observability";
 import { loadInvitationMailerConfig } from "./config.js";
 import {
@@ -62,7 +64,13 @@ const stopping = new AbortController();
 let lastSuccessfulPollAt = 0;
 
 const server = createServer(async (request, response) => {
+  const telemetry = traceCarrierHeadersFrom({
+    traceparent: header(request.headers.traceparent),
+    tracestate: header(request.headers.tracestate),
+    requestId: header(request.headers["x-request-id"]),
+  }, safeRequestId(header(request.headers["x-request-id"])),);
   setHeaders(response);
+  for (const [name, value] of Object.entries(telemetry)) response.setHeader(name, value);
   if (request.method === "GET" && request.url === "/livez") {
     response
       .writeHead(stopping.signal.aborted ? 503 : 200)
@@ -193,4 +201,8 @@ function setHeaders(response: import("node:http").ServerResponse) {
   response.setHeader("x-content-type-options", "nosniff");
   response.setHeader("x-frame-options", "DENY");
   response.setHeader("referrer-policy", "no-referrer");
+}
+
+function header(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
 }

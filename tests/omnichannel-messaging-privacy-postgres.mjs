@@ -11,10 +11,13 @@ export async function verifyOmnichannelMessagingPrivacy(adminUrl, appUrl) {
   const admin = new Client({ connectionString: adminUrl });
   const app = new Client({ connectionString: appUrl });
   const tenantId = randomUUID();
+  const otherTenantId = randomUUID();
   const userId = randomUUID();
+  const otherUserId = randomUUID();
   const channelTypeId = randomUUID();
   const adapterId = randomUUID();
   const connectionId = randomUUID();
+  const revisionId = randomUUID();
   const conversationId = randomUUID();
   const addressId = randomUUID();
   const messageId = randomUUID();
@@ -44,6 +47,25 @@ export async function verifyOmnichannelMessagingPrivacy(adminUrl, appUrl) {
       [tenantId, userId],
     );
     await admin.query(
+      `INSERT INTO tenants(id,name,slug,state)
+       VALUES ($1,'Synthetic other messaging tenant',$2,'ACTIVE')`,
+      [otherTenantId, `synthetic-messaging-other-${otherTenantId}`],
+    );
+    await admin.query(
+      `INSERT INTO users(id,oidc_subject,email,display_name)
+       VALUES ($1,$2,$3,'Synthetic other messaging user')`,
+      [
+        otherUserId,
+        `synthetic-messaging-other-${otherUserId}`,
+        `synthetic-messaging-other-${otherUserId}@example.invalid`,
+      ],
+    );
+    await admin.query(
+      `INSERT INTO tenant_memberships(tenant_id,user_id,role)
+       VALUES ($1,$2,'agent')`,
+      [otherTenantId, otherUserId],
+    );
+    await admin.query(
       `INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name)
        VALUES ($1,$2,'SYNTHETIC','Synthetic messaging')`,
       [channelTypeId, tenantId],
@@ -59,6 +81,22 @@ export async function verifyOmnichannelMessagingPrivacy(adminUrl, appUrl) {
          id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference
        ) VALUES ($1,$2,$3,$4,'Synthetic connection','secret://synthetic/messaging')`,
       [connectionId, tenantId, channelTypeId, adapterId],
+    );
+    await admin.query(
+      `INSERT INTO messaging_connection_revisions(
+         id,tenant_id,connection_id,revision_no,configuration,capability_snapshot,created_by
+       ) VALUES ($1,$2,$3,1,'{}'::jsonb,'{}'::jsonb,$4)`,
+      [revisionId, tenantId, connectionId, userId],
+    );
+    await assert.rejects(
+      admin.query(
+        `INSERT INTO messaging_connection_revisions(
+           tenant_id,connection_id,revision_no,configuration,capability_snapshot,created_by
+         ) VALUES ($1,$2,2,'{}'::jsonb,'{}'::jsonb,$3)`,
+        [tenantId, connectionId, otherUserId],
+      ),
+      (error) => error?.code === "23503",
+      "cross-tenant revision attribution is rejected by the composite membership foreign key",
     );
     await admin.query(
       `INSERT INTO messaging_conversations(
@@ -109,6 +147,9 @@ export async function verifyOmnichannelMessagingPrivacy(adminUrl, appUrl) {
     await admin.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [
       jobId,
     ]);
+    await admin.query("SELECT set_config('app.tenant_id',$1,false)", [
+      tenantId,
+    ]);
     const held = await admin.query(
       `SELECT app.messaging_privacy_hold_active($1,'MESSAGING_MESSAGE',$2) AS active,
               scope_sha256=encode(digest(convert_to(scope_type,'UTF8')||decode('00','hex')||convert_to(scope_value,'UTF8'),'sha256'),'hex') AS canonical
@@ -117,6 +158,15 @@ export async function verifyOmnichannelMessagingPrivacy(adminUrl, appUrl) {
       [tenantId, messageId, holdId],
     );
     assert.deepEqual(held.rows[0], { active: true, canonical: true });
+    const crossTenantProbe = await admin.query(
+      `SELECT app.messaging_privacy_hold_active($1,'MESSAGING_MESSAGE',$2) AS active`,
+      [otherTenantId, messageId],
+    );
+    assert.equal(
+      crossTenantProbe.rows[0].active,
+      false,
+      "cross-tenant legal-hold probing fails closed",
+    );
 
     await app.query("BEGIN");
     await app.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
@@ -172,7 +222,9 @@ export async function verifyOmnichannelMessagingPrivacy(adminUrl, appUrl) {
   } finally {
     await app.query("ROLLBACK").catch(() => {});
     await admin.query("SET session_replication_role = replica");
-    await admin.query("DELETE FROM tenants WHERE id=$1", [tenantId]);
+    await admin.query("DELETE FROM tenants WHERE id=ANY($1::uuid[])", [
+      [tenantId, otherTenantId],
+    ]);
     await Promise.all([admin.end(), app.end()]);
   }
 }

@@ -122,6 +122,24 @@ def restricted_path(path):
     )
 
 
+def _safe_source_file(path, tracked_paths=None):
+    """Accept regular files and in-tree symlinks to regular files only."""
+    try:
+        resolved = path.resolve(strict=True)
+        inside = os.path.commonpath((str(ROOT), str(resolved))) == str(ROOT)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if not inside or not resolved.is_file():
+        return False
+    if path.is_symlink() and tracked_paths is not None:
+        try:
+            target = resolved.relative_to(ROOT).as_posix()
+        except ValueError:
+            return False
+        return target in tracked_paths
+    return True
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -168,6 +186,8 @@ def catalog(*, commit=None):
                 "Invalid Dockerfile",
             )
             require((ROOT / row["dockerfile"]).is_file(), "Missing Dockerfile")
+    if commit is None and any(row["image"] == "zammad" for row in rows):
+        zammad_pin_contract()
     return rows
 
 
@@ -186,6 +206,107 @@ def ci_catalog():
 
 def addon_images(rows):
     return {row["image"] for row in rows if row.get("stagesAddon", False)}
+
+
+def _validate_zammad_pin(pin):
+    required = {
+        "repository": r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+",
+        "commit": r"[0-9a-f]{40}",
+        "tarballSha256": r"[0-9a-f]{64}",
+        "packageVersion": r"[0-9]+\.[0-9]+\.[0-9]+",
+        "packageSha256": r"[0-9a-f]{64}",
+    }
+    require(isinstance(pin, dict), "Invalid Zammad add-on pin")
+    for field, pattern in required.items():
+        require(
+            isinstance(pin.get(field), str) and re.fullmatch(pattern, pin[field]),
+            f"Invalid Zammad add-on pin field: {field}",
+        )
+    return pin
+
+
+def zammad_pin_contract():
+    """Require every Docker add-on pin to come from zammad-addon.json."""
+    pin = _validate_zammad_pin(
+        json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
+    )
+    dockerfile = (ROOT / "infra/docker/Dockerfile.zammad").read_text(encoding="utf-8")
+    docker_fields = {
+        "repository": "WASALX_ADDON_REPOSITORY",
+        "commit": "WASALX_ADDON_COMMIT",
+        "tarballSha256": "WASALX_ADDON_TARBALL_SHA256",
+        "packageVersion": "WASALX_PACKAGE_VERSION",
+        "packageSha256": "WASALX_PACKAGE_SHA256",
+    }
+    for field, argument in docker_fields.items():
+        matches = re.findall(rf"^ARG {argument}=([^\s]+)$", dockerfile, re.MULTILINE)
+        require(
+            len(matches) == 1 and matches[0] == pin[field],
+            f"Zammad Docker pin differs from zammad-addon.json: {field}",
+        )
+    return pin
+
+
+def zammad_build_contract(dockerfile, pin=None):
+    """Validate the build-arg-driven Zammad source and package plan."""
+    if pin is None:
+        pin = zammad_pin_contract()
+    _validate_zammad_pin(pin)
+    text = Path(dockerfile).read_text(encoding="utf-8")
+    docker_fields = {
+        "repository": "WASALX_ADDON_REPOSITORY",
+        "commit": "WASALX_ADDON_COMMIT",
+        "tarballSha256": "WASALX_ADDON_TARBALL_SHA256",
+        "packageVersion": "WASALX_PACKAGE_VERSION",
+        "packageSha256": "WASALX_PACKAGE_SHA256",
+    }
+    for field, argument in docker_fields.items():
+        declarations = re.findall(
+            rf"^ARG {argument}(?:=([^\s]+))?$", text, re.MULTILINE
+        )
+        require(
+            declarations.count(pin[field]) == 1 and declarations.count("") >= 1,
+            f"Zammad Docker build argument differs from source contract: {field}",
+        )
+    normalized = [" ".join(line.split()) for line in instructions(text)]
+
+    source = (
+        "RUN sh /usr/local/bin/fetch-source-archive "
+        '"$WASALX_ADDON_REPOSITORY" "$WASALX_ADDON_COMMIT" '
+        '"$WASALX_ADDON_TARBALL_SHA256" /src'
+    )
+    require(
+        normalized.count(source) == 1,
+        "Zammad source downloader command differs from source contract",
+    )
+
+    package_copy = (
+        "COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/ "
+        "/tmp/zammad-packages/"
+    )
+    require(
+        normalized.count(package_copy) == 1,
+        "Zammad package copy command differs from source contract",
+    )
+    package_install = (
+        'RUN test -f "/tmp/zammad-packages/wasalx-${WASALX_PACKAGE_VERSION}.zpm" '
+        '&& install -m 0644 "/tmp/zammad-packages/wasalx-${WASALX_PACKAGE_VERSION}.zpm" '
+        "/tmp/wasalx.zpm && rm -rf /tmp/zammad-packages"
+    )
+    require(
+        normalized.count(package_install) == 1,
+        "Zammad package install command differs from source contract",
+    )
+    package_verify = (
+        'RUN test -n "${WASALX_PACKAGE_SHA256}" '
+        '&& echo "${WASALX_PACKAGE_SHA256} /tmp/wasalx.zpm" '
+        "> /tmp/wasalx.sha256 && sha256sum --check --strict /tmp/wasalx.sha256 "
+    )
+    require(
+        sum(line.startswith(package_verify) for line in normalized) == 1,
+        "Zammad package checksum command differs from source contract",
+    )
+    return pin
 
 
 def public_addon_source(raw=None):
@@ -316,12 +437,12 @@ def _tracked_paths():
         + (f": {diagnostic.decode(errors='replace').strip()}" if diagnostic else ""),
     )
     paths = [os.fsdecode(path) for path in raw.split(b"\0") if path]
+    tracked_paths = set(paths)
     require(
         all(
             path
             and not restricted_path(path)
-            and (ROOT / path).is_file()
-            and not (ROOT / path).is_symlink()
+            and _safe_source_file(ROOT / path, tracked_paths)
             for path in paths
         ),
         "Unprovable source input inventory",
@@ -354,7 +475,7 @@ def _git_tree_entries(commit="HEAD"):
         "Could not establish the Git tree inventory"
         + (f": {diagnostic.decode(errors='replace').strip()}" if diagnostic else ""),
     )
-    entries = []
+    raw_entries = []
     for raw_entry in raw.split(b"\0"):
         if not raw_entry:
             continue
@@ -362,10 +483,14 @@ def _git_tree_entries(commit="HEAD"):
         require(separator, "Malformed Git tree entry")
         mode, kind, blob = header.decode("ascii").split(" ")
         path = os.fsdecode(encoded_path)
+        raw_entries.append((mode, kind, blob, path))
+    tree_paths = {path for _, _, _, path in raw_entries}
+    entries = []
+    for mode, kind, blob, path in raw_entries:
         require(kind == "blob" and SHA.fullmatch(blob), "Unsupported Git tree entry")
         file_path = ROOT / path
         require(
-            file_path.is_file() and not file_path.is_symlink(), "Missing Git tree file"
+            _safe_source_file(file_path, tree_paths), "Missing Git tree file"
         )
         entries.append(
             {
@@ -1158,7 +1283,7 @@ def build(image, output, cache="off", *, ci=False):
     row = next((r for r in rows if r["image"] == image), None)
     require(row is not None, f"Unknown build image: {image}")
     cache_args = cache_options(image, cache)
-    portal_args = ["--build-arg", "PUBLIC_CONTACT_EMAIL"] if image == "portal" else []
+    build_args = ["--build-arg", "PUBLIC_CONTACT_EMAIL"] if image == "portal" else []
     commit, tree = coordinates()
     epoch = run("git", "log", "-1", "--format=%ct", commit, cwd=ROOT)
     reference = "ghcr.io/wasalx/" + image + ":" + commit
@@ -1201,16 +1326,22 @@ def build(image, output, cache="off", *, ci=False):
             )
         if image == "zammad":
             pin = json.loads((context / "zammad-addon.json").read_text())
-            dockerfile = context / row["dockerfile"]
-            source = f"RUN sh /usr/local/bin/fetch-source-archive {pin['repository']} {pin['commit']} "
-            require(
-                sum(
-                    line.startswith(source)
-                    for line in instructions(dockerfile.read_text())
-                )
-                == 1,
-                "Zammad source pin differs from source contract",
+            build_args.extend(
+                [
+                    "--build-arg",
+                    "WASALX_ADDON_REPOSITORY=" + pin["repository"],
+                    "--build-arg",
+                    "WASALX_ADDON_COMMIT=" + pin["commit"],
+                    "--build-arg",
+                    "WASALX_ADDON_TARBALL_SHA256=" + pin["tarballSha256"],
+                    "--build-arg",
+                    "WASALX_PACKAGE_VERSION=" + pin["packageVersion"],
+                    "--build-arg",
+                    "WASALX_PACKAGE_SHA256=" + pin["packageSha256"],
+                ]
             )
+            dockerfile = context / row["dockerfile"]
+            zammad_build_contract(dockerfile, pin)
         if addon:
             dockerfile = context / row["dockerfile"]
             dockerfile.write_text(
@@ -1257,7 +1388,7 @@ def build(image, output, cache="off", *, ci=False):
             "COMMIT_SHA=" + commit,
             "--build-arg",
             "WASALX_CANDIDATE_TREE=" + tree,
-            *portal_args,
+            *build_args,
             "--label",
             "org.opencontainers.image.source=" + SOURCE,
             "--label",
@@ -1294,7 +1425,7 @@ def build(image, output, cache="off", *, ci=False):
                     "COMMIT_SHA=" + commit,
                     "--build-arg",
                     "WASALX_CANDIDATE_TREE=" + tree,
-                    *portal_args,
+                    *build_args,
                     "--label",
                     "org.opencontainers.image.source=" + SOURCE,
                     "--label",

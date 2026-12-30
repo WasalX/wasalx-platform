@@ -121,6 +121,12 @@ const AUDIT_PEOPLE = `WITH RECURSIVE actors AS (
 export class AuditController {
   constructor(private readonly database: DatabaseService) {}
 
+  @Get("verify-chain")
+  @Requires("audit:read")
+  verifyChain(@Req() request: AuthenticatedRequest) {
+    return this.database.verifyAuditChain(request.principal.tenantId);
+  }
+
   @Get()
   @Requires("audit:read")
   async list(

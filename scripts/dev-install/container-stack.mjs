@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, lstatSync, realpathSync } from "node:fs";
+import {
+  readFileSync,
+  readdirSync,
+  lstatSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -175,11 +181,15 @@ export function assertSandbox(model) {
 
 function filesAt(repository, source, files) {
   const name = relative(repository, source);
+  const resolved = realpathSync(source);
+  const resolvedName = relative(repository, resolved);
   assert.ok(
     name &&
       !isAbsolute(name) &&
       !name.split("/").includes("..") &&
-      realpathSync(source) === source,
+      resolvedName &&
+      !isAbsolute(resolvedName) &&
+      !resolvedName.split("/").includes(".."),
     "Compose asset must stay within the checked-out tree",
   );
   const mode = lstatSync(source);
@@ -187,9 +197,13 @@ function filesAt(repository, source, files) {
     for (const entry of readdirSync(source).sort())
       filesAt(repository, resolve(source, entry), files);
   } else {
-    assert.ok(mode.isFile(), "Compose asset must be a regular file");
+    assert.ok(
+      mode.isFile() || (mode.isSymbolicLink() && statSync(source).isFile()),
+      "Compose asset must be a regular file",
+    );
+    const fileMode = statSync(source);
     files[name] = [
-      mode.mode & 0o111 ? 0o755 : 0o644,
+      fileMode.mode & 0o111 ? 0o755 : 0o644,
       readFileSync(source).toString("base64"),
     ];
   }

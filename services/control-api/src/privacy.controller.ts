@@ -19,7 +19,7 @@ import {
 } from "@nestjs/common";
 import type { FastifyReply } from "fastify";
 import { createHash } from "node:crypto";
-import { appendAudit } from "./audit.js";
+import { appendAudit, auditRequestMetadata } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
@@ -99,6 +99,11 @@ export class PrivacyController {
       if (body.action === "LOOKUP") return { state: "UNKNOWN" };
       const cancelled = { state: "NOT_APPLIED", terminal: true, effect: "NONE" };
       await this.savePrivacyAdmission(client,request,kind,key,stableHash({kind,cancelled:true}),cancelled);
+      await appendAudit(client, request.principal, {
+        action: "privacy.receipt_cancelled", targetType: "privacy_receipt", targetId: key,
+        requestId: String(request.id), metadata: auditRequestMetadata(request, "privacy"),
+        previousValue: { state: "UNKNOWN", action: "CANCEL_IF_UNADMITTED" }, newValue: cancelled,
+      });
       return cancelled;
     });
   }

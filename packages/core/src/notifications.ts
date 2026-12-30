@@ -172,6 +172,74 @@ export const notificationKinds = {
       },
     },
   },
+  "billing.trial_expiring": {
+    category: "billing",
+    permission: "billing:read",
+    emailPermission: "billing:read",
+    view: "billing",
+    label: { en: "Your trial is ending", ar: "تنتهي الفترة التجريبية" },
+    text: {
+      en: {
+        title: "Your trial ends on {date}",
+        body: "Choose a plan before your trial ends to keep using your workspace.",
+      },
+      ar: {
+        title: "تنتهي فترتك التجريبية في {date}",
+        body: "اختر خطة قبل انتهاء الفترة التجريبية لمواصلة استخدام مساحة العمل.",
+      },
+    },
+  },
+  "billing.invoice_issued": {
+    category: "billing",
+    permission: "billing:read",
+    emailPermission: "billing:read",
+    view: "billing",
+    label: { en: "A billing invoice was issued", ar: "صدرَت فاتورة" },
+    text: {
+      en: {
+        title: "A new invoice is ready",
+        body: "Open billing to review the invoice and its due date.",
+      },
+      ar: {
+        title: "فاتورة جديدة جاهزة",
+        body: "افتح الفوترة لمراجعة الفاتورة وتاريخ استحقاقها.",
+      },
+    },
+  },
+  "billing.renewal_upcoming": {
+    category: "billing",
+    permission: "billing:read",
+    emailPermission: "billing:read",
+    view: "billing",
+    label: { en: "A renewal is coming up", ar: "اقترب موعد التجديد" },
+    text: {
+      en: {
+        title: "Your plan renews on {date}",
+        body: "Review your plan and billing details before renewal.",
+      },
+      ar: {
+        title: "تتجدد خطتك في {date}",
+        body: "راجع خطتك وتفاصيل الفوترة قبل التجديد.",
+      },
+    },
+  },
+  "billing.dunning": {
+    category: "billing",
+    permission: "billing:read",
+    emailPermission: "billing:read",
+    view: "billing",
+    label: { en: "Billing needs attention", ar: "تحتاج الفوترة إلى متابعة" },
+    text: {
+      en: {
+        title: "Billing needs attention",
+        body: "Update payment details or settle the overdue invoice to keep your workspace active.",
+      },
+      ar: {
+        title: "تحتاج الفوترة إلى متابعة",
+        body: "حدّث تفاصيل الدفع أو سدّد الفاتورة المتأخرة للحفاظ على نشاط مساحة العمل.",
+      },
+    },
+  },
   "workspace.closing": {
     category: "workspace",
     permission: "privacy:read",

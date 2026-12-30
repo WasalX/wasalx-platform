@@ -9,6 +9,7 @@ import { decodeCsv } from "../../../../lib/csv.ts";
 import { platformOperatorRecoveryScope } from "../../../../lib/platform-operator-recovery-scope.ts";
 import { platformOidcConfiguration } from "../../../../lib/platform-oidc.ts";
 import { parseMetaTransitionOperatorRequest, type MetaTransitionOperatorAction } from "../../../../packages/core/src/meta-transition-operator-contract.ts";
+import { traceCarrierHeadersFrom } from "../../../../packages/observability/src/index.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -75,12 +76,18 @@ async function proxy(request: Request, context: RouteContext) {
       }
     }
     const idempotencyKey = request.headers.get("idempotency-key");
+    const telemetryHeaders = traceCarrierHeadersFrom({
+      traceparent: request.headers.get("traceparent") ?? undefined,
+      tracestate: request.headers.get("tracestate") ?? undefined,
+      requestId: request.headers.get("x-request-id") ?? undefined,
+    });
     forwarded=true;
     const response = await fetch(target, {
       method: request.method,
       headers: {
         authorization: `Bearer ${session.accessToken}`,
         accept: "application/json",
+        ...telemetryHeaders,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
       },
@@ -115,6 +122,7 @@ async function proxy(request: Request, context: RouteContext) {
       headers: {
         "content-type": contentType,
         "cache-control": "no-store",
+        ...(telemetryHeaders["x-request-id"] ? { "x-request-id": telemetryHeaders["x-request-id"] } : {}),
       },
     });
   } catch (error) {

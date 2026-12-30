@@ -1,0 +1,45 @@
+name: Prepare pinned workflow lint tools
+description: Restore and verify the pinned actionlint, ShellCheck, and Pyflakes tools.
+inputs:
+  save:
+    description: Save the prepared tools in the hosted cache.
+    default: "false"
+outputs:
+  path:
+    description: Directory containing the verified tool archives.
+    value: ${{ runner.temp }}/workflow-tools
+runs:
+  using: composite
+  steps:
+    - name: Restore workflow lint tools
+      id: workflow-tool-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/workflow-tools
+        key: workflow-tools-${{ runner.os }}-${{ runner.arch }}-6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f-b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6-f742a7dbd0d9cb9ea41e9a24a918996e8170c799fa528688d40dd582c8265f4f
+    - name: Prepare pinned workflow lint tools
+      shell: bash
+      env:
+        ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
+        ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
+        SHELLCHECK_URL: https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
+        SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+        PYFLAKES_URL: https://files.pythonhosted.org/packages/c2/2f/81d580a0fb83baeb066698975cb14a618bdbed7720678566f1b046a95fe8/pyflakes-3.4.0-py2.py3-none-any.whl
+        PYFLAKES_SHA256: f742a7dbd0d9cb9ea41e9a24a918996e8170c799fa528688d40dd582c8265f4f
+        DOWNLOAD_BUDGET: 30s
+        CLEAN_CORRUPT_RESTORE: "1"
+      run: |
+        prepare_workflow_tools() {
+          local tools="$RUNNER_TEMP/workflow-tools"
+          mkdir -p "$tools"
+          bash scripts/release/fetch-verified-asset.sh --cache "$ACTIONLINT_URL" "$tools/actionlint.tar.gz" "$ACTIONLINT_SHA256"
+          bash scripts/release/fetch-verified-asset.sh --cache "$SHELLCHECK_URL" "$tools/shellcheck.tar.gz" "$SHELLCHECK_SHA256"
+          bash scripts/release/fetch-verified-asset.sh --cache "$PYFLAKES_URL" "$tools/${PYFLAKES_URL##*/}" "$PYFLAKES_SHA256"
+        }
+        export -f prepare_workflow_tools
+        timeout --verbose --kill-after=2s "$DOWNLOAD_BUDGET" bash -e -c prepare_workflow_tools
+    - if: inputs.save == 'true' && steps.workflow-tool-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/workflow-tools
+        key: ${{ steps.workflow-tool-cache.outputs.cache-primary-key }}

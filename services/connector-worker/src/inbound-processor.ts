@@ -405,6 +405,7 @@ export class InboundProcessor {
           const added=await this.observeZammadWithCustomerInvalidation("append_direct_article",customerCacheKey,()=>zammad.addArticle(numeric,directArticle(providerMessage,customer.id,preparedMedia?.attachment)));
           return String(added.id);
         };
+        const afterHoursReply=await this.directAfterHoursReply(event,context,direct,zammad,secret.token);
         const result=await this.repository.processDirectMessage(event,context,direct,{id:customer.id,login:customer.login},{
           create:async(correlationKey,reference)=>{
             const existing=await this.observeZammadWithCustomerInvalidation("find_direct_conversation",customerCacheKey,()=>zammad.findByCorrelationKey(correlationKey));
@@ -428,7 +429,7 @@ export class InboundProcessor {
             return{id:String(created.id),number:created.number,...(createdArticle?{articleId:String(createdArticle.id)}:{})};
           },
           append:appendDirectArticle,
-        });
+        },afterHoursReply);
         if (result.pendingTarget) {
           if (event.attempts < this.maxAttempts) throw new ProviderTargetPendingError("Provider choice prompt is not available yet");
           await this.repository.complete(event, leaseId, "UNMATCHED", true, "PROVIDER_TARGET_UNAVAILABLE");
@@ -828,6 +829,29 @@ export class InboundProcessor {
         calendar_id: id,
       });
       return false;
+    }
+  }
+
+  private async directAfterHoursReply(
+    event: InboundEvent,
+    context: DirectBotContext,
+    message: DirectProviderMessage,
+    zammad: ZammadClient,
+    zammadToken: string,
+  ): Promise<{text:string;periodMinutes:number}|undefined> {
+    if(message.fromMe||message.input.type==='reaction'||!context.afterHoursAcknowledgementTemplate
+      ||context.businessHoursMode!=='ZAMMAD_CALENDAR') return undefined;
+    const calendarId=context.businessHoursCalendarId;
+    try {
+      if(!calendarId)throw new Error('Zammad calendar ID is missing');
+      const catalogKey=JSON.stringify([event.tenantId,context.zammadBaseUrl,context.zammadSecretReference]);
+      const calendar=await this.businessCalendar(catalogKey,calendarId,context.zammadBaseUrl,zammadToken,zammad);
+      if(!calendar)throw new Error('Zammad calendar schedule is unavailable');
+      if(isWithinBusinessHours(calendar,new Date(event.receivedAt??message.timestamp)))return undefined;
+      return {text:context.afterHoursAcknowledgementTemplate,periodMinutes:context.afterHoursReplyPeriodMinutes};
+    } catch {
+      recordStructuredLog('warn','inbound.business_hours_unavailable',{trace_id:parseTraceParent(currentTraceCarrier(event.id).traceparent)?.traceId,tenant_id:event.tenantId,event_id:event.id,binding_id:context.assignmentId,calendar_id:calendarId});
+      return undefined;
     }
   }
 
