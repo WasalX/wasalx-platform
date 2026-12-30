@@ -68,9 +68,14 @@ export class PublicSiteController implements OnModuleInit, OnModuleDestroy {
       this.secrets.ready(),
       this.database.publicMessagingState().catch(() => "unknown"),
     ]);
+    const overview = await (typeof this.database.publicStatusOverview ===
+    "function"
+      ? this.database.publicStatusOverview().catch(() => undefined)
+      : Promise.resolve(undefined));
     return {
       workspace: !database ? "outage" : secrets ? "operational" : "degraded",
       messaging: queue ? workers : "outage",
+      ...(overview ?? {}),
     };
   }
 

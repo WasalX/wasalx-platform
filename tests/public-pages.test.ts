@@ -7,7 +7,10 @@ import { helpTopics } from "../lib/public-content/help.ts";
 import { DEFAULT_LEGAL_TEXT } from "../lib/public-content/legal.ts";
 import { allowedPlatformProxyRoute } from "../lib/platform-proxy-routes.ts";
 import { legalDocument } from "../lib/public-site.ts";
-import { checkServiceStatus } from "../lib/service-status.ts";
+import {
+  checkServiceStatus,
+  readPublicStatusPayload,
+} from "../lib/service-status.ts";
 import { parseAccessRequest } from "../packages/core/src/access-request.ts";
 import {
   COMPANY_DETAIL_NAMES,
@@ -224,6 +227,23 @@ test("the status page never reports an unchecked service as working", async () =
     "operational",
     "unknown",
   ]);
+});
+
+test("public status accepts the database-supported notice body boundary", async () => {
+  const response = new Response(
+    JSON.stringify({
+      workspace: "operational",
+      messaging: "operational",
+      components: [],
+      incidents: [],
+      maintenance: [],
+      notices: [{ body: { en: "x".repeat(2_000), ar: "س".repeat(2_000) } }],
+    }),
+    { headers: { "content-type": "application/json" } },
+  );
+  const payload = await readPublicStatusPayload(response);
+  const notice = (payload.notices as Array<{ body: { en: string } }>)[0]!;
+  assert.equal(notice.body.en.length, 2_000);
 });
 
 test("operators reach only the review commands, with a checked cursor and state", () => {

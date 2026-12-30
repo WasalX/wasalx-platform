@@ -196,3 +196,16 @@ The connection-scoped Meta read and reset under `/api/connections/{connectionId}
 Both surfaces recheck eligibility before returning a link. Successful reads and reset replays record the same audit event without the link. Portal responses use `Cache-Control: private, no-store`. Changing the UUID letter case keeps the same reset receipt. Meta invalidates old links on confirmed rotation. If the reset outcome is uncertain, reconcile with the same key and read the current link again. Keep bearer links in transient UI state and out of logs, storage and evidence.
 
 The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a disposable provider stub, verifying that the original invite link returns `200` before reset, `410` after the real portal reset rotates it, and `200` for the replacement link. The [managed-group invite fixture](../tests/e2e/group-invite.fixture.ts) also registers a standalone `tenant_owner` tablet journey on owner shard 3/3 in English and Arabic to cover synchronized capability denial, concealed obtain, focus-selected manual copy, clipboard copy, reset cancellation and same-key reconciliation, recipient-page old-link `410` invalidation, and session clearing on untraced pages. [Meta Groups API reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/reference#get-and-reset-group-invite-link)
+
+### Platform status and first-workspace activation
+
+Open `/status` in English and Arabic and confirm component states, active incidents,
+maintenance windows, and global notices use the selected language. Check the same page
+at a narrow viewport and with `dir="rtl"` to verify status badges and dates stay readable.
+In an authenticated workspace, load Home as a member of a targeted tenant and confirm
+the compact platform notice appears only for that tenant, can be acknowledged once, and
+disappears after its scheduled auto-clear time. Load Home as an unrelated tenant to
+confirm it is absent. On a first-use workspace, verify the activation checklist exposes
+team and roles, number, routing, business hours, replies, billing, security, privacy,
+and developer rows in English and Arabic, with actions opening the matching workspace
+view.

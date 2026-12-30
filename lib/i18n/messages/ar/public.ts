@@ -36,6 +36,18 @@ export const arabicPublicMessages = {
   "public.status.refresh": "إعادة الفحص",
   "public.status.note":
     "هذه النتائج من فحوصات مباشرة تتكرر كل 30 ثانية على الأكثر. ولا تشمل المشكلات داخل واتساب أو لدى مزود بريدك الإلكتروني.",
+  "public.status.components": "مكوّنات المنصة",
+  "public.status.incidents": "الحوادث الحالية",
+  "public.status.maintenance": "نوافذ الصيانة",
+  "public.status.notices": "إشعارات المنصة",
+  "public.status.component.OPERATIONAL": "يعمل",
+  "public.status.component.DEGRADED": "توجد مشكلات",
+  "public.status.component.OUTAGE": "متوقف",
+  "public.status.component.MAINTENANCE": "صيانة",
+  "public.status.incident.INVESTIGATING": "جارٍ التحقيق",
+  "public.status.incident.IDENTIFIED": "تم تحديد السبب",
+  "public.status.incident.MONITORING": "تحت المراقبة",
+  "public.status.incident.RESOLVED": "تم الحل",
   "public.request.title": "طلب الوصول",
   "public.request.description":
     "أخبرنا عن فريقك. نجهّز كل مساحة عمل بأنفسنا، لذلك سنراسلك بالبريد الإلكتروني للاتفاق على الخطوات التالية.",

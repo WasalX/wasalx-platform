@@ -67,6 +67,8 @@ export class PlatformOperationsService {
   releases(cursor: string | null, limit: number) {
     return this.execute(() => this.repository.releases(cursor, limit));
   }
+  saveStatusRecord(kind: string, id: string, expectedVersion: number | null, payload: unknown, operator: PlatformOperatorPrincipal, requestId: string) { return this.execute(() => this.repository.saveStatusRecord(kind, id, expectedVersion, payload, operator, requestId)); }
+  statusSnapshot() { return this.execute(() => this.repository.statusSnapshot()); }
   workspaceVersions(cursor: string | null, limit: number) {
     return this.execute(() => this.repository.workspaceVersions(cursor, limit));
   }

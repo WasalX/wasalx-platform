@@ -40,6 +40,10 @@
       "types": "./dist/workspace-profile.d.ts",
       "default": "./dist/workspace-profile.js"
     },
+    "./platform-status": {
+      "types": "./dist/platform-status.d.ts",
+      "default": "./dist/platform-status.js"
+    },
     "./display-time-zone": {
       "types": "./dist/display-time-zone.d.ts",
       "default": "./dist/display-time-zone.js"
