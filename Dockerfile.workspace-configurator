@@ -12,6 +12,7 @@ COPY infra/docker/pnpm.npmrc ./.npmrc
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
 COPY services/workspace-configurator/package.json ./services/workspace-configurator/package.json
+COPY packages/observability/package.json ./packages/observability/package.json
 WORKDIR /workspace/services/workspace-configurator
 COPY package.json /tmp/wasalx-package.json
 RUN echo 'pnpm bootstrap: read the pinned manager' \
@@ -34,7 +35,10 @@ FROM dependencies AS build
 COPY tsconfig.json /workspace/tsconfig.json
 COPY services/workspace-configurator/tsconfig.json ./tsconfig.json
 COPY services/workspace-configurator/src ./src
-RUN pnpm build
+COPY packages/observability /workspace/packages/observability
+RUN pnpm --filter @wasalx/observability build \
+    && pnpm build \
+    && pnpm --filter @wasalx/workspace-configurator deploy --prod --legacy /workspace-configurator
 
 FROM node-base AS package-artifact
 WORKDIR /workspace
@@ -67,8 +71,7 @@ ENV NODE_ENV=production
 ENV HOME=/tmp
 ENV PATH=/usr/local/bin:/usr/bin:/bin
 WORKDIR /app
-COPY --from=build --chown=1000:1000 /workspace/services/workspace-configurator/package.json ./package.json
-COPY --from=build --chown=1000:1000 /workspace/services/workspace-configurator/dist ./dist
+COPY --from=build --chown=1000:1000 /workspace-configurator/ ./
 COPY --from=package-artifact --chown=1000:1000 /workspace/build/zammad/wasalx-0.5.110.zpm /app/artifacts/wasalx-0.5.110.zpm
 
 ARG WASALX_CANDIDATE_SHA=unfrozen

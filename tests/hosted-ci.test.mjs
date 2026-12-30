@@ -557,7 +557,7 @@ test("CodeQL covers main pushes and Tier 3 within its measured budget", async ()
   assert.doesNotMatch(tier3Codeql.if, /github\.event_name == 'push'/u);
   assert.equal(
     tier3Codeql.strategy["max-parallel"],
-    "${{ github.event_name == 'schedule' && 1 || 5 }}",
+    "${{ github.event_name == 'schedule' && 3 || 5 }}",
   );
   assert.equal(pushCodeql.strategy["max-parallel"], 5);
   const expectedLanguages = [
@@ -924,6 +924,7 @@ test("control-plane recovery rehearses on quarterly schedules and affected PRs",
     "services/control-api/package.json",
     "pnpm-lock.yaml",
     ".github/actions/ci-pnpm/**",
+    ".github/actions/**",
   ]);
   assert.deepEqual(workflow.permissions, { contents: "read" });
   const job = workflow.jobs.rehearse;
@@ -1685,7 +1686,7 @@ test("the queue, both schedules and full dispatch select the full image matrix",
 
 test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(Object.keys(jobs).sort(), [...gateJobs, "ci-gate"].sort());
+  assert.deepEqual(Object.keys(jobs).sort(), [...gateJobs, "review-gate", "ci-gate"].sort());
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
     if (id === "images") {
@@ -2128,11 +2129,11 @@ test("full dispatch selects the same Tier 3 suite without a diff", async () => {
     /manual Tier 3 runs \(`workflow_dispatch` with `maintenance_only: false`\)/u,
   );
   assert.equal(jobs["installer-portal"].if, fullSuiteCondition);
-  for (const id of ["clamav-runtime", "codeql"]) {
-    const [checkout] = jobs[id].steps;
-    assert.match(checkout.uses, /^actions\/checkout@/u, id);
-    assert.deepEqual(checkout.with, { "persist-credentials": false }, id);
-  }
+  const [clamavCheckout] = jobs["clamav-runtime"].steps;
+  assert.match(clamavCheckout.uses, /^actions\/checkout@/u);
+  assert.deepEqual(clamavCheckout.with, { "persist-credentials": false });
+  assert.equal(jobs.codeql.steps[0].uses, "./.github/actions/codeql-analysis");
+  assert.deepEqual(jobs.codeql.steps[0].with, { language: "${{ matrix.language }}" });
 });
 
 test("scheduled and manual Tier 3 gate every result of the full suite", async (t) => {
@@ -2862,7 +2863,9 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
     ({ step }) => step.name === "Prepare pinned source-hook tools",
   );
   const sourceRestore = mainSeed.find(
-    ({ step }) => step.id === "source-hooks-cache",
+    ({ step }) =>
+      step.id === "source-hooks-cache" &&
+      step.uses?.startsWith("actions/cache/restore@"),
   );
   const [sourceRuntime] = cacheKeySources(
     mainSeed,

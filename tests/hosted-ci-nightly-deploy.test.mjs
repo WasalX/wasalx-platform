@@ -142,9 +142,11 @@ test("the latest ended installer decides whether to skip the nightly", async () 
     env: { NIGHTLY_WINDOW_HOURS },
   } = jobs["nightly-guard"].steps.find((step) => step.id === "recent");
   const directory = await mkdtemp(join(tmpdir(), "nightly-guard-"));
+  const nightlyHead = "a".repeat(40);
   const schedule = {
     id: 1,
     event: "schedule",
+    head_sha: nightlyHead,
     run_started_at: "2026-01-02T04:00:00Z",
     updated_at: "2026-01-02T05:00:00Z",
     status: "completed",
@@ -297,6 +299,13 @@ timeout() {
         [dispatch],
         { 3: [admitted, installer("success")] },
         3,
+        3,
+      ],
+      [
+        "successful nightly for an older main SHA must not skip",
+        [{ ...schedule, head_sha: "b".repeat(40) }],
+        { 1: [older] },
+        null,
         3,
       ],
       ["no ended installer", [inProgress], { 3: [running] }, null, 3],
@@ -614,6 +623,8 @@ timeout() {
             NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000),
             GITHUB_REPOSITORY: "example/repo",
             GITHUB_RUN_ID: "2",
+            GITHUB_SHA: nightlyHead,
+            CURRENT_MAIN_SHA: nightlyHead,
             GITHUB_RUN_ATTEMPT: String(options.attempt ?? 1),
             GITHUB_OUTPUT: caseOutput,
             CALLS: caseCalls,
@@ -2306,14 +2317,21 @@ test("signing, promotion and nightly workflows use the same Cosign pin", async (
     release: ["stg", "prod"],
     scheduled: ["nightly-install", "aliases"],
   };
+  const promotionAction = "./.github/actions/release-tag-promotion";
+  const promotionSteps = parse(await read(`${promotionAction}/action.yml`)).runs
+    .steps;
   for (const [workflow, expectedJobs] of Object.entries(installJobs)) {
     const { jobs } = parse(await read(`.github/workflows/${workflow}.yml`));
     for (const [job, { steps = [] }] of Object.entries(jobs)) {
-      const installs = steps.filter(
-        (step) =>
-          step.uses === cosignAction ||
-          step.uses?.startsWith("sigstore/cosign-installer@"),
-      );
+      const installs = steps
+        .flatMap((step) =>
+          step.uses === promotionAction ? promotionSteps : [step],
+        )
+        .filter(
+          (step) =>
+            step.uses === cosignAction ||
+            step.uses?.startsWith("sigstore/cosign-installer@"),
+        );
       assert.deepEqual(
         installs.map((step) => step.uses),
         expectedJobs.includes(job) ? [cosignAction] : [],
@@ -3787,22 +3805,7 @@ test("CI checks service migration numbers against current main and the combined 
   const distinct = run("pull_request");
   assert.equal(distinct.status, 0, distinct.stderr);
 
-  git("checkout", "main", "--", ...landed);
-  commit("combine the migrations");
-  const combined = run("merge_group");
-  assert.equal(combined.status, 0, combined.stderr);
-  await add(migration("0005_duplicate"));
-  await add(migration("0007_gap"));
-  commit("combine conflicting migrations");
-  const invalidGroup = run("merge_group");
-  assert.equal(invalidGroup.status, 1);
-  assert(
-    invalidGroup.stderr.includes(
-      `${migration("0005_followup")} and ${migration("0005_duplicate")} both use migration number 0005`,
-    ),
-  );
-  assert.match(
-    invalidGroup.stderr,
-    /0007_gap\.sql has migration number 0007\. Expected 0006\./u,
-  );
+  const removedMergeGroup = run("merge_group");
+  assert.equal(removedMergeGroup.status, 1);
+  assert.match(removedMergeGroup.stderr, /Expected a pull request base\./u);
 });

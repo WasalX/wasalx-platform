@@ -24,8 +24,10 @@ RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
 
 FROM dependencies AS build
 COPY services/workspace-provider ./services/workspace-provider
+COPY packages/observability ./packages/observability
 COPY tsconfig.json ./tsconfig.json
-RUN pnpm --filter @wasalx/workspace-provider build
+RUN pnpm --filter @wasalx/observability build \
+    && pnpm --filter @wasalx/workspace-provider build
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
     pnpm --prefer-offline --filter @wasalx/workspace-provider deploy --prod --legacy /workspace-provider

@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import type { BackupConfig } from "./config.js";
 import { S3BackupStore } from "./s3-store.js";
 import { ConfiguratorRuntimeError } from "./zammad-client.js";
+import { observeDuration, recordMetric, recordStructuredLog, safeErrorCode, withSpan } from "@wasalx/observability";
 
 type CommandRunner = (
   command: string,
@@ -14,6 +15,33 @@ type CommandRunner = (
 ) => Promise<{ stdout: string }>;
 
 export async function createVerifiedBackup(
+  config: BackupConfig,
+  dependencies: {
+    store?: S3BackupStore;
+    run?: CommandRunner;
+    now?: () => Date;
+    uuid?: () => string;
+  } = {},
+) {
+  const startedAt = Date.now();
+  return withSpan("workspace_configurator.backup", {
+    attributes: { "wasalx.component": "workspace_configurator", "wasalx.operation": config.action },
+  }, async () => {
+    try {
+      const result = await createVerifiedBackupRuntime(config, dependencies);
+      recordMetric("wasalx_backup_operations_total", 1, { component: "workspace_configurator", operation: config.action, result: "succeeded" });
+      observeDuration("wasalx_backup_duration_seconds", startedAt, { component: "workspace_configurator", operation: config.action, result: "succeeded" });
+      return result;
+    } catch (error) {
+      recordMetric("wasalx_backup_operations_total", 1, { component: "workspace_configurator", operation: config.action, result: "failed", reason: safeErrorCode(error) });
+      observeDuration("wasalx_backup_duration_seconds", startedAt, { component: "workspace_configurator", operation: config.action, result: "failed" });
+      recordStructuredLog("error", "workspace_configurator.backup_failed", { operation: config.action, error_code: safeErrorCode(error) });
+      throw error;
+    }
+  });
+}
+
+async function createVerifiedBackupRuntime(
   config: BackupConfig,
   dependencies: {
     store?: S3BackupStore;

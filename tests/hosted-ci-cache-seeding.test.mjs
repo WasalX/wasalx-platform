@@ -622,7 +622,6 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async (t) 
   const modules = action.runs.steps.find((step) => step.id === "modules");
   const restoreEvents = [
     "pull_request",
-    "merge_group",
     "push",
     "schedule",
     "workflow_dispatch",
@@ -837,7 +836,6 @@ node() { echo "$NODE_VERSION"; }
   }
   const restore = action.runs.steps.find((step) => step.id === "services");
   assert(restore?.if.includes("inputs.force-build != 'true'"));
-  assert(restore.if.includes("github.event_name == 'merge_group'"));
   assert(restore.if.includes("github.event_name == 'pull_request'"));
   assert.equal(restore.with.key, "${{ steps.build-key.outputs.key }}");
   assert.equal(

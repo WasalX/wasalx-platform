@@ -27,9 +27,7 @@ test("Tier 3 promotion requires exact-attempt gate evidence covering the pinned 
     `${paginated}repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=30`;
   const compare = (base, head) =>
     `repos/${addonRepo}/compare/${base}...${head}?per_page=1`;
-  const addonRuns = (event) =>
-    `${paginated}repos/${addonRepo}/actions/workflows/ci.yml/runs?branch=main&event=${event}&status=success&per_page=100`;
-  const addonExactRuns = (event) => workflowRuns(addonRepo, event, pinned);
+  const addonRuns = (event) => workflowRuns(addonRepo, event);
   const alerts = `${paginated}repos/${platformRepo}/code-scanning/alerts?state=open&per_page=100`;
   const pages = (field, ...rows) => [
     { total_count: rows.length, [field]: rows },
@@ -53,17 +51,11 @@ test("Tier 3 promotion requires exact-attempt gate evidence covering the pinned 
       conclusion: "success",
     }));
   const evidence = (status, sha = pinned, jobs = gates(sha)) => ({
-    [addonExactRuns("schedule")]: [{ workflow_runs: [], total_count: 0 }],
-    [addonExactRuns("workflow_dispatch")]: [
-      { workflow_runs: [], total_count: 0 },
-    ],
-    [addonRuns("schedule")]: [{ workflow_runs: [], total_count: 0 }],
-    [addonRuns("workflow_dispatch")]: [
-      {
-        workflow_runs: [run(addonRepo, "workflow_dispatch", sha, 17, 2)],
-        total_count: 101,
-      },
-    ],
+    [addonRuns("schedule")]: { workflow_runs: [], total_count: 0 },
+    [addonRuns("workflow_dispatch")]: {
+      workflow_runs: [run(addonRepo, "workflow_dispatch", sha, 17, 2)],
+      total_count: 101,
+    },
     [compare(pinned, sha)]: { status },
     [compare(sha, "main")]: { status: "ahead" },
     [attemptJobs(addonRepo, 17, 2)]: pages("jobs", ...jobs),
@@ -150,11 +142,9 @@ gh() {
     () => {
       const responses = {
         ...evidence("identical"),
-        [addonRuns("schedule")]: [
-          {
-            workflow_runs: [run(addonRepo, "schedule", descendant, 18, 1)],
-          },
-        ],
+        [addonRuns("schedule")]: {
+          workflow_runs: [run(addonRepo, "schedule", descendant, 18, 1)],
+        },
         [compare(pinned, descendant)]: { status: "ahead" },
         [compare(descendant, "main")]: { status: "ahead" },
         [attemptJobs(addonRepo, 18, 1)]: pages("jobs", ...gates(descendant)),
@@ -180,7 +170,7 @@ gh() {
   );
 
   await t.test(
-    "expands the complete paginated lookback across both events",
+    "considers only the ten newest candidates across both events",
     () => {
       const schedule = (count) => ({
         workflow_runs: Array.from({ length: count }, (_, index) =>
@@ -193,13 +183,13 @@ gh() {
       };
       const blocked = invoke({
         ...responses,
-        [addonRuns("schedule")]: [schedule(10)],
+        [addonRuns("schedule")]: schedule(10),
       });
-      assert.equal(blocked.status, 0, blocked.stderr);
-      assert.match(blocked.stdout, /run 17 \(attempt 2\)/u);
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.ok(blocked.stderr.includes(absent));
       const passed = invoke({
         ...responses,
-        [addonRuns("schedule")]: [schedule(9)],
+        [addonRuns("schedule")]: schedule(9),
       });
       assert.equal(passed.status, 0, passed.stderr);
       assert.match(passed.stdout, /run 17 \(attempt 2\)/u);
@@ -214,19 +204,14 @@ gh() {
     ]) {
       const result = invoke({
         ...evidence("identical"),
-        [addonRuns("schedule")]: [
-          {
-            workflow_runs: [
-              { ...run(addonRepo, "schedule", pinned, 18, 1), ...fields },
-            ],
-          },
-        ],
+        [addonRuns("schedule")]: {
+          workflow_runs: [
+            { ...run(addonRepo, "schedule", pinned, 18, 1), ...fields },
+          ],
+        },
       });
       assert.equal(result.status, 1, result.stderr);
-      assert.match(
-        result.stderr,
-        /Invalid add-on Tier 3 workflow (?:evidence|lookback)/u,
-      );
+      assert.match(result.stderr, /Invalid add-on Tier 3 workflow evidence/u);
     }
   });
 
@@ -372,7 +357,7 @@ test("dev deployment receipts retain exact digests and reject invalid identities
 });
 
 test("release promotion uses existing tags and the intended environment protections", async () => {
-  const [source, script, helper] = await Promise.all([
+  const [source, script, helper, promotionActionSource] = await Promise.all([
     readFile(
       new URL("../.github/workflows/release.yml", import.meta.url),
       "utf8",
@@ -385,8 +370,16 @@ test("release promotion uses existing tags and the intended environment protecti
       new URL("../scripts/release/image-manifest.sh", import.meta.url),
       "utf8",
     ),
+    readFile(
+      new URL(
+        "../.github/actions/release-tag-promotion/action.yml",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
   ]);
   const workflow = parse(source);
+  const promotionAction = parse(promotionActionSource);
   assert.deepEqual(Object.keys(workflow.on).sort(), [
     "push",
     "workflow_dispatch",
@@ -430,18 +423,34 @@ test("release promotion uses existing tags and the intended environment protecti
     const job = jobs[name];
     assert.equal(job.environment, name);
     assert.equal(
-      job.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with[
-        "fetch-depth"
-      ],
-      0,
-    );
-    assert(
-      job.steps.some(
-        (step) => step.run === "bash scripts/release/promote-tag.sh",
-      ),
+      job.steps.filter(
+        (step) => step.uses === "./.github/actions/release-tag-promotion",
+      ).length,
+      1,
     );
     commands.push(...job.steps.map((step) => step.run ?? ""));
   }
+  assert.deepEqual(
+    promotionAction.runs.steps.map(
+      (step) => step.uses ?? step.run ?? step.name,
+    ),
+    [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
+      "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
+      "./.github/actions/cosign",
+      "bash scripts/release/promote-tag.sh",
+    ],
+  );
+  assert.equal(promotionAction.runs.steps[0].with["fetch-depth"], 0);
+  assert.equal(promotionAction.runs.steps[1].with.registry, "ghcr.io");
+  assert.equal(promotionAction.runs.steps[2].with.version, "v0.30.1");
+  assert.equal(promotionAction.runs.steps[2].with["cache-binary"], false);
+  assert.equal(promotionAction.runs.steps[4].shell, "bash");
+  assert.equal(
+    promotionAction.runs.steps[4].run,
+    "bash scripts/release/promote-tag.sh",
+  );
   const shell = commands.join("\n");
   assert.doesNotMatch(
     shell,
