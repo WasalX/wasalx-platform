@@ -2177,7 +2177,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         for name, results, push_count, inspect_count, delays, published in cases:
             with (self.subTest(name=name), tempfile.TemporaryDirectory() as directory,
                   patch.dict(os.environ, env, clear=True), patch.object(images, "coordinates", return_value=(commit, tree)),
-                  patch.object(images, "pull"), patch.object(images, "inspect_image", return_value=inspection),
+                  patch.object(images, "pull") as pull, patch.object(images, "inspect_image", return_value=inspection),
                   patch.object(subprocess, "run", side_effect=results) as run,
                   mock_cosign_start(lambda args, stdout, stderr: FakeCosign(args, stdout, advance=None)),
                   patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
@@ -2313,7 +2313,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 images.write(path, receipt)
                 if published:
                     images.publish(path)
-                    pull.assert_called_once_with(reference)
+                    pull.assert_not_called()
                     self.assertEqual(json.loads(path.read_text()), {**pending, "status": "published", "verified": True})
                 else:
                     with self.assertRaisesRegex(RuntimeError, "Cosign verify-attestation failed"):
@@ -4287,7 +4287,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         bodies["aliases"] = alias_body
         grants = {
             "queue": ["actions: read", "contents: read", "pull-requests: read"],
-            "publish": ["contents: read", "packages: write", "id-token: write"],
+            "publish": ["actions: read", "contents: read", "packages: write", "id-token: write"],
             "manifest": ["actions: read", "contents: read", "id-token: write", "attestations: write"],
             "aliases": ["actions: read", "contents: read", "packages: write"],
         }

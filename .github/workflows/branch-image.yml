@@ -2,6 +2,12 @@ name: Main image publication
 
 on:
   workflow_call:
+    inputs:
+      full_rebuild:
+        description: Force hermetic rebuilds for every catalog image
+        required: false
+        type: boolean
+        default: false
     outputs:
       complete:
         value: ${{ jobs.manifest.outputs.complete }}
@@ -180,12 +186,13 @@ jobs:
     timeout-minutes: 16
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       packages: write
       id-token: write
     strategy:
       fail-fast: false
-      max-parallel: 21
+      max-parallel: 10
       matrix:
         image:
           - portal
@@ -211,6 +218,7 @@ jobs:
           - zammad
     env:
       IMAGE: ${{ matrix.image }}
+      FORCE_FULL_REBUILD: ${{ inputs.full_rebuild || vars.WASALX_FORCE_FULL_REBUILD == 'true' }}
     steps:
       - name: Require GitHub-hosted execution
         env:
@@ -236,6 +244,20 @@ jobs:
           addon_source=$(jq -c '.addonSource' <<< "$row")
           echo "pending=$pending" >> "$GITHUB_OUTPUT"
           echo "PUBLIC_ADDON_SOURCE=$addon_source" >> "$GITHUB_ENV"
+      - name: Download the latest verified main image manifest
+        id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/prior-manifest"
+          if source scripts/release/image-manifest.sh && \
+             download_previous_main_image_manifest "$GITHUB_SHA" "$RUNNER_TEMP/prior-manifest"; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            rm -rf -- "$RUNNER_TEMP/prior-manifest"/*
+            echo 'available=false' >> "$GITHUB_OUTPUT"
+            echo 'No verified prior main image manifest is available. Falling back to a full build.'
+          fi
       - if: steps.image.outputs.pending == 'false'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -255,20 +277,37 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - if: steps.image.outputs.pending == 'false'
         uses: ./.github/actions/cosign
+      - name: Carry forward an unchanged verified image
+        id: carry
+        if: >-
+          steps.image.outputs.pending == 'false' &&
+          steps.prior.outputs.available == 'true' &&
+          env.FORCE_FULL_REBUILD != 'true'
+        run: |
+          mkdir -p records
+          if python3 scripts/release/images-by-digest.py carry-forward \
+              --image "$IMAGE" \
+              --prior-manifest "$RUNNER_TEMP/prior-manifest/images-manifest.json" \
+              --output "records/$IMAGE.json"; then
+            echo 'reused=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'reused=false' >> "$GITHUB_OUTPUT"
+            echo 'Carry-forward verification failed. Falling back to a full hermetic build.'
+          fi
       - name: Build without cache imports, export layers and inspect
-        if: steps.image.outputs.pending == 'false'
+        if: steps.image.outputs.pending == 'false' && steps.carry.outputs.reused != 'true'
         env:
           PUBLIC_CONTACT_EMAIL: ${{ matrix.image == 'portal' && vars.PUBLIC_CONTACT_EMAIL || '' }}
         run: >-
           bash scripts/release/with-publication-deadline.sh
           python3 scripts/release/images-by-digest.py build --cache write --image "$IMAGE" --output "records/$IMAGE.json"
       - name: Verify foundation PostgreSQL compatibility
-        if: matrix.image == 'foundation-postgres' && steps.image.outputs.pending == 'false'
+        if: matrix.image == 'foundation-postgres' && steps.image.outputs.pending == 'false' && steps.carry.outputs.reused != 'true'
         run: |
           reference=$(jq -er .reference "records/$IMAGE.json")
           bash scripts/release/test-foundation-postgres.sh "$reference"
       - name: Publish, sign, attest and inspect the published digest
-        if: steps.image.outputs.pending == 'false'
+        if: steps.image.outputs.pending == 'false' && steps.carry.outputs.reused != 'true'
         run: >-
           bash scripts/release/with-publication-deadline.sh
           python3 scripts/release/images-by-digest.py publish --output "records/$IMAGE.json"

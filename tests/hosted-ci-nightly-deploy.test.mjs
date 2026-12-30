@@ -2501,7 +2501,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
     group: "release-${{ github.sha }}",
     "cancel-in-progress": false,
   });
-  assert.equal(branch.publish.strategy["max-parallel"], 21);
+  assert.equal(branch.publish.strategy["max-parallel"], 10);
   assert.equal(branch.manifest.needs, "publish");
   assert.equal(branch.manifest.concurrency, undefined);
   assert.equal(branch.aliases, undefined);
