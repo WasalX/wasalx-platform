@@ -354,7 +354,7 @@ tier3_commit_status() {
 }
 
 require_addon_tier3_lkgr() {
-  local pin_path=${1-zammad-addon.json} pin addon_repo pinned_commit endpoint event response records candidates
+  local pin_path=${1-zammad-addon.json} pin addon_repo pinned_commit endpoint event response records candidates query
   local run attempt qualified_sha status passed
   local -a event_records=()
 
@@ -375,14 +375,17 @@ require_addon_tier3_lkgr() {
 
   endpoint="repos/$addon_repo/actions"
   for event in schedule workflow_dispatch; do
-    response=$(read_github_api "$endpoint/workflows/ci.yml/runs?branch=main&event=$event&status=success&per_page=100") || {
+    query="$endpoint/workflows/ci.yml/runs?branch=main&head_sha=$pinned_commit&event=$event&status=success&per_page=100"
+    response=$(read_paginated_github_api "$query") || {
       echo "::error::Could not read add-on Tier 3 workflow evidence for $addon_repo ($event)" >&2
       return 1
     }
-    records=$(jq -ces --arg repo "$addon_repo" --arg event "$event" '
+    records=$(jq -ce --arg repo "$addon_repo" --arg event "$event" '
       def positive_integer: type == "number" and . > 0 and . == floor;
-      select(length == 1) | .[0] | objects | .workflow_runs
-      | select(type == "array" and length <= 100 and all(.[]; type == "object"))
+      select(type == "array" and length > 0 and all(.[]; type == "object"))
+      | if all(.[]; (.workflow_runs | type == "array" and length <= 100))
+        then ([.[].workflow_runs] | add)
+        else error("Invalid add-on workflow run pages") end
       | map(select(.head_branch == "main" and .head_repository.full_name == $repo
         and .path == ".github/workflows/ci.yml" and .event == $event
         and .status == "completed" and .conclusion == "success"))
@@ -396,9 +399,43 @@ require_addon_tier3_lkgr() {
     event_records+=("$records")
   done
   candidates=$(printf '%s\n' "${event_records[@]}" | jq -ers '
-    add | sort_by(.id) | reverse | .[:10]
+    add | sort_by(.id) | reverse
     | map([.id, .run_attempt, .head_sha] | @tsv) | join("\n")
   ') || return
+
+  # GitHub can lag indexing a run by head SHA. Expand the same successful,
+  # paginated Tier 3 history only when the exact-SHA query returned no runs.
+  if [[ -z "$candidates" ]]; then
+    event_records=()
+    for event in schedule workflow_dispatch; do
+      query="$endpoint/workflows/ci.yml/runs?branch=main&event=$event&status=success&per_page=100"
+      response=$(read_paginated_github_api "$query") || {
+        echo "::error::Could not read add-on Tier 3 workflow lookback for $addon_repo ($event)" >&2
+        return 1
+      }
+      records=$(jq -ce --arg repo "$addon_repo" --arg event "$event" '
+        def positive_integer: type == "number" and . > 0 and . == floor;
+        select(type == "array" and length > 0 and all(.[]; type == "object"))
+        | if all(.[]; (.workflow_runs | type == "array" and length <= 100))
+          then ([.[].workflow_runs] | add)
+          else error("Invalid add-on workflow run pages") end
+        | map(select(.head_branch == "main" and .head_repository.full_name == $repo
+          and .path == ".github/workflows/ci.yml" and .event == $event
+          and .status == "completed" and .conclusion == "success"))
+        | if all(.[]; (.id | positive_integer) and (.run_attempt | positive_integer)
+            and (.head_sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
+          then . else error("Invalid add-on CI run, attempt or commit") end
+      ' <<<"$response" 2>/dev/null) || {
+        echo "::error::Invalid add-on Tier 3 workflow lookback for $addon_repo ($event)" >&2
+        return 1
+      }
+      event_records+=("$records")
+    done
+    candidates=$(printf '%s\n' "${event_records[@]}" | jq -ers '
+      add | sort_by(.id) | reverse
+      | map([.id, .run_attempt, .head_sha] | @tsv) | join("\n")
+    ') || return
+  fi
 
   if [[ -n "$candidates" ]]; then
     while IFS=$'\t' read -r run attempt qualified_sha; do

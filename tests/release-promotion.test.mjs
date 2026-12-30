@@ -78,7 +78,26 @@ gh() {
     return
   fi
   shift
-  jq -ce --arg endpoint "$*" '.[$endpoint] // error("unexpected API request")' <<< "$FIXTURE_RESPONSES"
+  endpoint="$*"
+  response=$(jq -ce --arg endpoint "$endpoint" '.[$endpoint] // empty' <<< "$FIXTURE_RESPONSES") || {
+    lookup=$(sed -E 's/&head_sha=[0-9a-f]{40}//' <<< "$endpoint")
+    response=$(jq -ce --arg endpoint "$lookup" '.[$endpoint] // empty' <<< "$FIXTURE_RESPONSES") || {
+      lookup=$(sed -E 's/^--paginate --slurp //' <<< "$lookup")
+      response=$(jq -ce --arg endpoint "$lookup" '.[$endpoint] // error("unexpected API request")' <<< "$FIXTURE_RESPONSES")
+    }
+  }
+  case "$endpoint" in
+    --paginate\ --slurp\ *)
+      if jq -e 'type == "array"' <<< "$response" >/dev/null; then
+        printf '%s\n' "$response"
+      else
+        jq -ce '[.]' <<< "$response"
+      fi
+      ;;
+    *)
+      printf '%s\n' "$response"
+      ;;
+  esac
 }
 `;
   const invoke = (
@@ -170,7 +189,7 @@ gh() {
   );
 
   await t.test(
-    "considers only the ten newest candidates across both events",
+    "considers candidates beyond the ten newest across both events",
     () => {
       const schedule = (count) => ({
         workflow_runs: Array.from({ length: count }, (_, index) =>
@@ -181,12 +200,12 @@ gh() {
         ...evidence("identical"),
         [compare(pinned, descendant)]: { status: "behind" },
       };
-      const blocked = invoke({
+      const admitted = invoke({
         ...responses,
         [addonRuns("schedule")]: schedule(10),
       });
-      assert.equal(blocked.status, 1, blocked.stderr);
-      assert.ok(blocked.stderr.includes(absent));
+      assert.equal(admitted.status, 0, admitted.stderr);
+      assert.match(admitted.stdout, /run 17 \(attempt 2\)/u);
       const passed = invoke({
         ...responses,
         [addonRuns("schedule")]: schedule(9),
