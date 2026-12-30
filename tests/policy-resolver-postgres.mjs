@@ -221,6 +221,23 @@ export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
         "tenant RLS hides global versions from direct reads",
       );
     });
+    const tenantVersion = (
+      await admin.query(
+        "SELECT id FROM policy_configuration_versions WHERE policy_key=$1 AND tenant_id=$2 AND scope_type='TENANT'",
+        [policyKey, tenantId],
+      )
+    ).rows[0];
+    await assert.rejects(
+      () =>
+        admin.query(
+          `INSERT INTO policy_configuration_heads
+             (policy_key,scope_type,scope_id,tenant_id,version,version_id)
+           VALUES ($1,'TENANT',$2,$2,1,$3)`,
+          [policyKey, otherTenantId, tenantVersion.id],
+        ),
+      (error) => error.code === "23514",
+      "policy heads cannot point at another tenant's version",
+    );
     await withTenant(app, otherTenantId, async () => {
       const hidden = await app.query(
         "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE tenant_id=$1",
