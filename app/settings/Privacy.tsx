@@ -326,6 +326,7 @@ type PrivacyPolicy = {
   media_days: number;
   unmatched_diagnostic_hours: number;
   export_ttl_hours: number;
+  privacy_request_due_days: number;
   next_sweep_at: string;
   version: number;
   updated_at: string;
@@ -344,7 +345,7 @@ type PrivacyHold = {
 };
 type PrivacyRequest = {
   id: string;
-  request_type: "EXPORT" | "DELETE";
+  request_type: "EXPORT" | "DELETE" | "CORRECTION";
   scope_type: string;
   scope_value: string | null;
   scope_sha256: string;
@@ -352,6 +353,13 @@ type PrivacyRequest = {
   state: string;
   error_code: string | null;
   safe_error: string | null;
+  received_at?: string;
+  due_at?: string;
+  due_days?: number;
+  due_day_source?: string;
+  overdue?: boolean;
+  extension_count?: number;
+  extensions?: Array<{ id: string; previous_due_at: string; extended_due_at: string; extension_days: number; reason: string; created_at: string }>;
   completed_at: string | null;
   created_at: string;
   updated_at: string;
@@ -372,6 +380,7 @@ type PrivacyPolicyForm = {
   mediaDays: string;
   unmatchedDiagnosticHours: string;
   exportTtlHours: string;
+  privacyRequestDueDays: string;
 };
 
 function privacyPolicyForm(policy: PrivacyPolicy): PrivacyPolicyForm {
@@ -382,6 +391,7 @@ function privacyPolicyForm(policy: PrivacyPolicy): PrivacyPolicyForm {
     mediaDays: String(policy.media_days),
     unmatchedDiagnosticHours: String(policy.unmatched_diagnostic_hours),
     exportTtlHours: String(policy.export_ttl_hours),
+    privacyRequestDueDays: String(policy.privacy_request_due_days),
   };
 }
 
@@ -432,7 +442,7 @@ export function PrivacySettings({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [holdOpen, setHoldOpen] = useState(false);
-  const [requestType, setRequestType] = useState<"EXPORT" | "DELETE" | null>(
+  const [requestType, setRequestType] = useState<"EXPORT" | "DELETE" | "CORRECTION" | null>(
     null,
   );
   const [releaseHold, setReleaseHold] = useState<PrivacyHold | null>(null);
@@ -756,6 +766,7 @@ export function PrivacySettings({
       t("tenant.privacy.policy.unmatchedDiagnostics"),
     ],
     ["exportTtlHours", 1, 168, t("tenant.privacy.policy.exportLifetime")],
+    ["privacyRequestDueDays", 1, 90, t("tenant.privacy.policy.requestDueDays")],
   ] as const) {
     const number = Number(policyForm[field]);
     if (!Number.isInteger(number) || number < min || number > max)
@@ -799,6 +810,7 @@ export function PrivacySettings({
           mediaDays: Number(policyForm.mediaDays),
           unmatchedDiagnosticHours: Number(policyForm.unmatchedDiagnosticHours),
           exportTtlHours: Number(policyForm.exportTtlHours),
+          privacyRequestDueDays: Number(policyForm.privacyRequestDueDays),
           expectedVersion: policy.version,
         }),
       });
@@ -1108,6 +1120,14 @@ export function PrivacySettings({
                     }
                   />
                 </EditorField>
+                <EditorField
+                  label={t("tenant.privacy.policy.requestDueDays")}
+                  immediateError={policyErrors.privacyRequestDueDays}
+                >
+                  <input required type="number" min={1} max={90} value={policyForm.privacyRequestDueDays}
+                    readOnly={!canManagePolicy} disabled={busy === "policy"}
+                    onChange={(event) => updatePolicy("privacyRequestDueDays", event.target.value)} />
+                </EditorField>
                 <label>
                   {t("tenant.privacy.policy.lifecycle")}
                   <select
@@ -1208,7 +1228,7 @@ export function PrivacySettings({
             </>
           )}
         </Card>
-        {canExport || canDelete ? (
+        {canExport || canDelete || role === "tenant_owner" || role === "tenant_admin" ? (
           <Card
             aria-labelledby="privacy-customer-title"
             className={styles.card}
@@ -1231,6 +1251,11 @@ export function PrivacySettings({
                   onClick={() => openDialog(() => setRequestType("DELETE"))}
                 >
                   {t("tenant.privacy.action.requestDeletion")}
+                </Button>
+              ) : null}
+              {role === "tenant_owner" || role === "tenant_admin" ? (
+                <Button onClick={() => openDialog(() => setRequestType("CORRECTION"))}>
+                  {t("tenant.privacy.action.requestCorrection")}
                 </Button>
               ) : null}
             </div>
@@ -1468,7 +1493,7 @@ export function PrivacySettings({
   );
 }
 
-type PrivacySubmissionKind = "EXPORT" | "DELETE" | "HOLD";
+type PrivacySubmissionKind = "EXPORT" | "DELETE" | "CORRECTION" | "HOLD";
 
 const PrivacyRequestRow = memo(function PrivacyRequestRow({
   request,
@@ -1500,16 +1525,17 @@ const PrivacyRequestRow = memo(function PrivacyRequestRow({
     "BLOCKED_LEGAL_HOLD",
   ].includes(request.state);
   const isExport = request.request_type === "EXPORT";
+  const isCorrection = request.request_type === "CORRECTION";
   return (
     <li>
       <Row
-        lead={<IconTile icon={isExport ? "file" : "trash"} />}
+        lead={<IconTile icon={isExport ? "file" : isCorrection ? "file" : "trash"} />}
         title={
           <>
             {t(
               isExport
                 ? "security.privacy.exportFor"
-                : "security.privacy.deleteFor",
+                : isCorrection ? "tenant.privacy.request.correctionFor" : "security.privacy.deleteFor",
             )}{" "}
             <bdi className="privacy-readback">{targetLabel}</bdi>
           </>
@@ -1518,6 +1544,7 @@ const PrivacyRequestRow = memo(function PrivacyRequestRow({
         detail={
           <>
             {kindLabel ? <>{kindLabel} · </> : null}
+            {request.overdue ? <>{t("tenant.privacy.requests.overdue")} · </> : null}
             {request.export_part ? (
               <>
                 {t("tenant.privacy.requests.part", {
@@ -2594,7 +2621,7 @@ export function PrivacyRequestDialog({
   recoveryScope,
   recovered,
 }: {
-  requestType: "EXPORT" | "DELETE";
+  requestType: "EXPORT" | "DELETE" | "CORRECTION";
   recoveryScope: string;
   recovered: () => void;
   mutationHeaders: Record<string, string>;
@@ -2629,7 +2656,7 @@ export function PrivacyRequestDialog({
     recovery.ready &&
     target.ready &&
     (!needsValue || scopeValue.trim().length > 0) &&
-    (requestType === "EXPORT" || confirmation === phrase);
+    (requestType === "EXPORT" || requestType === "CORRECTION" || confirmation === phrase);
   const draftDirty =
     !error &&
     !recovery.pending &&
@@ -2717,9 +2744,11 @@ export function PrivacyRequestDialog({
         disposition:
           requestType === "EXPORT"
             ? "EXPORT_ONLY"
-            : scopeType === "ZAMMAD_USER"
-              ? "ZAMMAD_USER_DATA_PRIVACY"
-              : "DELETE_TICKETS",
+            : requestType === "CORRECTION"
+              ? "CORRECTION"
+              : scopeType === "ZAMMAD_USER"
+                ? "ZAMMAD_USER_DATA_PRIVACY"
+                : "DELETE_TICKETS",
         state: returned.state,
         error_code: null,
         safe_error: null,
@@ -2740,6 +2769,7 @@ export function PrivacyRequestDialog({
     }
   };
   const isExport = requestType === "EXPORT";
+  const isCorrection = requestType === "CORRECTION";
   return (
     <ModalDialog
       close={closeGuard.requestClose}
@@ -2758,7 +2788,7 @@ export function PrivacyRequestDialog({
               {t(
                 isExport
                   ? "tenant.privacy.requestDialog.exportTitle"
-                  : "tenant.privacy.requestDialog.deleteTitle",
+                  : isCorrection ? "tenant.privacy.requestDialog.correctionTitle" : "tenant.privacy.requestDialog.deleteTitle",
               )}
             </h2>
           </div>

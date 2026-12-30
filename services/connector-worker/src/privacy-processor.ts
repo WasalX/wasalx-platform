@@ -135,6 +135,10 @@ export class PrivacyProcessor {
   }
 
   private async process(job: PrivacyJob, leaseId: string): Promise<Record<string, unknown> | "deferred"> {
+    // Corrections are documented requests. They never authorize data deletion
+    // or external side effects, but a worker-created correction job still
+    // transitions through the same fenced completion path.
+    if (job.jobType === "CORRECTION") return { correctionRequested: true };
     const discovered = await this.repository.discover(job, leaseId);
     if (job.jobType === "EXPORT") {
       const artifact = await this.export(job, leaseId);

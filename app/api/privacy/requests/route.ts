@@ -22,15 +22,16 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const principal = await authenticatePortalRequest(request, "privacy:read");
-    const body = await request.json() as { requestType?: string; scopeType?: string; scopeValue?: string; confirmation?: string };
+    const body = await request.json() as { requestType?: string; scopeType?: string; scopeValue?: string; confirmation?: string; receivedAt?: string };
     const requestType = body.requestType?.toUpperCase();
     if (requestType === "EXPORT") requirePermission(principal, "privacy:export");
     else if (requestType === "DELETE") requirePermission(principal, "privacy:delete");
+    else if (requestType === "CORRECTION") requirePermission(principal, "privacy:correction");
     const key = request.headers.get("idempotency-key");
     if (!key) return NextResponse.json({ error: "Idempotency-Key is required" }, { status: 400 });
     if (isFixtureBackend()) return NextResponse.json(await (await import("../../../../lib/fixture-data")).createPrivacyRequest(body, key, principal.displayName), { status: 202 });
     if (!isControlPlaneBackend()) return unavailable();
-    return NextResponse.json(await createPrivacyRequest(body as { requestType: "EXPORT" | "DELETE"; scopeType: string; scopeValue?: string; confirmation?: string }, key), { status: 202 });
+    return NextResponse.json(await createPrivacyRequest(body as { requestType: "EXPORT" | "DELETE" | "CORRECTION"; scopeType: string; scopeValue?: string; confirmation?: string }, key), { status: 202 });
   } catch (error) {
     return authErrorResponse(error);
   }

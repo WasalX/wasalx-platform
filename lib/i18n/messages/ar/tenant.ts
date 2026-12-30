@@ -1232,6 +1232,7 @@ export const arabicTenantMessages = {
   "tenant.privacy.action.releasing": "جارٍ رفع الحماية…",
   "tenant.privacy.action.reload": "تحميل الأحدث",
   "tenant.privacy.action.requestDeletion": "حذف بيانات شخص",
+  "tenant.privacy.action.requestCorrection": "تصحيح بيانات شخص",
   "tenant.privacy.action.requestExport": "تصدير بيانات شخص",
   "tenant.privacy.action.retry": "إعادة المحاولة",
   "tenant.privacy.action.retryRequest": "إعادة المحاولة",
@@ -1818,6 +1819,7 @@ export const arabicTenantMessages = {
   "tenant.privacy.policy.mediaRetention": "الملفات",
   "tenant.privacy.policy.readOnly": "المالك وحده يمكنه تغيير هذا",
   "tenant.privacy.policy.resolvedDays": "الرسائل (بالأيام)",
+  "tenant.privacy.policy.requestDueDays": "طلبات الخصوصية (بالأيام)",
   "tenant.privacy.policy.resolvedHelp":
     "تُحسب من وقت إغلاق الحالة.",
   "tenant.privacy.policy.resolvedRetention": "الرسائل",
@@ -1830,10 +1832,12 @@ export const arabicTenantMessages = {
   "tenant.privacy.release.title": "رفع الحماية عن هذه البيانات؟",
   "tenant.privacy.release.value": "القيمة المحمية",
   "tenant.privacy.request.delete": "حذف",
+  "tenant.privacy.request.correctionFor": "تصحيح بيانات",
   "tenant.privacy.request.export": "تصدير",
   "tenant.privacy.requestDialog.closeAria": "إغلاق",
   "tenant.privacy.requestDialog.confirmationAria": "اكتب {phrase} للتأكيد",
   "tenant.privacy.requestDialog.deleteTitle": "حذف البيانات",
+  "tenant.privacy.requestDialog.correctionTitle": "تصحيح البيانات",
   "tenant.privacy.requestDialog.exportLimits": "حدود التصدير",
   "tenant.privacy.requestDialog.exportLimitsBody":
     "حتى 250 حالة و5,000 رسالة و50 ميغابايت. يعمل كل رابط خمس دقائق على الأكثر.",
@@ -1848,6 +1852,7 @@ export const arabicTenantMessages = {
   "tenant.privacy.requests.expires": "تنتهي",
   "tenant.privacy.requests.part": "الملف {number}",
   "tenant.privacy.requests.title": "الطلبات",
+  "tenant.privacy.requests.overdue": "متأخر",
   "tenant.privacy.retry.authRequired": "سجّل الدخول مجددًا أولًا",
   "tenant.privacy.retry.authRequiredBody":
     "يجب أن يكون تسجيل دخولك خلال آخر خمس دقائق. يُتحقق من البيانات المحمية مجددًا قبل حذف أي شيء.",

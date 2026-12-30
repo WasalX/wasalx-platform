@@ -20,6 +20,25 @@ export function registerPrivacyFormJourneys(
   if (role !== "tenant_admin") return;
   const t = createTranslator(getMessages(locale));
 
+  test("a correction request submits the neutral lifecycle type", async ({ page }) => {
+    const writes: unknown[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === requestsPath)
+        writes.push(request.postDataJSON());
+    });
+    const panel = await openSettingsSection(page, "privacy");
+    await panel.getByRole("button", { name: t("tenant.privacy.action.requestCorrection"), exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: t("tenant.privacy.requestDialog.correctionTitle"), exact: true });
+    await page.route(requestsPath, (route) => route.request().method() === "POST"
+      ? route.fulfill({ status: 202, json: { id: "72000000-0000-4000-8000-000000000099", state: "QUEUED" } })
+      : route.continue());
+    await dialog.locator("#privacy-request-target").fill("ABC2760001");
+    await dialog.locator("form > .modal-actions > button").last().click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toEqual([expect.objectContaining({ requestType: "CORRECTION", scopeType: "REFERENCE", scopeValue: "ABC2760001" })]);
+    await page.unroute(requestsPath);
+  });
+
   test("a privacy export names what its target needs and keeps focus through a lost answer and its recovery", async ({
     page,
   }) => {

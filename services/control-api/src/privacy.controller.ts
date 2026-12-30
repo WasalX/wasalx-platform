@@ -32,7 +32,7 @@ import { listCursor, listLimit, takeListPage, withListCursor, type ListPageQuery
 
 type ScopeType = "TENANT" | "ZAMMAD_TICKET" | "REFERENCE" | "PARTICIPANT" | "GROUP_BINDING" | "WHATSAPP_GROUP" | "ZAMMAD_USER";
 type RequestScopeType = Exclude<ScopeType, "GROUP_BINDING" | "WHATSAPP_GROUP">;
-type PrivacyRequestType = "EXPORT" | "DELETE";
+type PrivacyRequestType = "EXPORT" | "DELETE" | "CORRECTION";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -58,7 +58,7 @@ export class PrivacyController {
   private async privacyAdmission(client: PoolClient, request: AuthenticatedRequest, kind: string, key: string, digest?: string, legacyDigest?: string) {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`privacy:${request.principal.tenantId}`]);
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`bot-flow:${request.principal.tenantId}:${key}`]);
-    const permission = kind === "HOLD" ? "privacy:hold:write" : kind === "DELETE" ? "privacy:delete" : "privacy:export";
+    const permission = kind === "HOLD" ? "privacy:hold:write" : kind === "DELETE" ? "privacy:delete" : kind === "CORRECTION" ? "privacy:correction" : "privacy:export";
     await this.requirePrivacyPrincipal(client, request, permission, "recovering or submitting a privacy action");
     const row = (await client.query("SELECT action,request_sha256,result,requested_by FROM bot_flow_operations WHERE tenant_id=$1 AND idempotency_key=$2", [request.principal.tenantId,key])).rows[0];
     if (row) {
@@ -88,7 +88,7 @@ export class PrivacyController {
   @Requires("privacy:read")
   async receipt(@Req() request: AuthenticatedRequest, @Body() body: { operationId?: string; kind?: string; action?: string }) {
     const key = requireOperationKey(body.operationId), kind = body.kind;
-    if (!kind || !["EXPORT","DELETE","HOLD"].includes(kind) || !["LOOKUP","CANCEL_IF_UNADMITTED"].includes(body.action ?? "")) throw new BadRequestException("Invalid privacy receipt");
+    if (!kind || !["EXPORT","DELETE","CORRECTION","HOLD"].includes(kind) || !["LOOKUP","CANCEL_IF_UNADMITTED"].includes(body.action ?? "")) throw new BadRequestException("Invalid privacy receipt");
     return this.database.withTenant(request.principal.tenantId, async client => {
       const saved = await this.privacyAdmission(client,request,kind,key);
       if (saved) {
@@ -141,7 +141,7 @@ export class PrivacyController {
     const row = (
       await this.database.rows<Record<string, unknown>>(
         request.principal.tenantId,
-        `SELECT state,resolved_case_days,include_open_cases,media_days,
+      `SELECT state,resolved_case_days,include_open_cases,media_days,privacy_request_due_days,
                 unmatched_diagnostic_hours,export_ttl_hours,connection_operation_days,next_sweep_at,version,updated_at,
                 EXISTS (
                   SELECT 1 FROM zammad_instances z
@@ -170,6 +170,7 @@ export class PrivacyController {
       unmatchedDiagnosticHours?: number;
       exportTtlHours?: number;
       connectionOperationDays?: number;
+      privacyRequestDueDays?: number;
       expectedVersion?: number;
     },
   ) {
@@ -180,7 +181,7 @@ export class PrivacyController {
       const previous = (
         await client.query<Record<string, unknown>>(
           `SELECT state,resolved_case_days,include_open_cases,media_days,
-                  unmatched_diagnostic_hours,export_ttl_hours,connection_operation_days,version
+                  unmatched_diagnostic_hours,export_ttl_hours,connection_operation_days,privacy_request_due_days,version
              FROM retention_policies
             WHERE tenant_id=$1 FOR UPDATE`,
           [request.principal.tenantId],
@@ -193,15 +194,18 @@ export class PrivacyController {
       const connectionOperationDays = input.connectionOperationDays === undefined
         ? Number(previous.connection_operation_days)
         : input.connectionOperationDays;
+      const privacyRequestDueDays = input.privacyRequestDueDays === undefined
+        ? Number(previous.privacy_request_due_days)
+        : input.privacyRequestDueDays;
       const updated = (
         await client.query<Record<string, unknown>>(
           `UPDATE retention_policies
               SET state=$2,resolved_case_days=$3,include_open_cases=$4,media_days=$5,
-                  unmatched_diagnostic_hours=$6,export_ttl_hours=$7,connection_operation_days=$8,next_sweep_at=now(),
-                  version=version+1,updated_by=$9,updated_at=now()
+                  unmatched_diagnostic_hours=$6,export_ttl_hours=$7,connection_operation_days=$8,privacy_request_due_days=$9,next_sweep_at=now(),
+                  version=version+1,updated_by=$10,updated_at=now()
             WHERE tenant_id=$1
         RETURNING state,resolved_case_days,include_open_cases,media_days,
-                unmatched_diagnostic_hours,export_ttl_hours,connection_operation_days,next_sweep_at,version,updated_at`,
+                unmatched_diagnostic_hours,export_ttl_hours,connection_operation_days,privacy_request_due_days,next_sweep_at,version,updated_at`,
           [
             request.principal.tenantId,
             input.state,
@@ -210,7 +214,7 @@ export class PrivacyController {
             input.mediaDays,
             input.unmatchedDiagnosticHours,
             input.exportTtlHours,
-            connectionOperationDays,
+            connectionOperationDays,privacyRequestDueDays,
             request.principal.userId,
           ],
         )
@@ -312,7 +316,7 @@ export class PrivacyController {
         });
       }
       const inserted = (
-        await client.query<{ id: string; state: string }>(
+        await client.query<{ id: string; state: string; released_at: string }>(
           `INSERT INTO privacy_legal_holds
              (tenant_id,scope_type,scope_value,scope_sha256,reason,expires_at,created_by,scope_display)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -395,7 +399,10 @@ export class PrivacyController {
       request.principal.tenantId,
       `SELECT r.id,r.request_type,r.scope_type,r.scope_sha256,
               CASE WHEN $2 THEN CASE WHEN r.scope_type IN ('ZAMMAD_TICKET','ZAMMAD_USER') THEN r.scope_display ELSE r.scope_value END ELSE NULL END AS scope_value,
-              r.disposition,r.state,r.error_code,r.safe_error,r.completed_at,r.created_at,r.updated_at,
+              r.disposition,r.state,r.error_code,r.safe_error,r.completed_at,r.received_at,r.due_at,
+              r.due_days,r.due_day_source,(r.state NOT IN ('SUCCEEDED','FAILED_TERMINAL') AND r.due_at<=now()) AS overdue,
+              (SELECT count(*)::integer FROM privacy_request_extensions extension WHERE extension.tenant_id=r.tenant_id AND extension.request_id=r.id) AS extension_count,
+              r.created_at,r.updated_at,
               CASE WHEN EXISTS (SELECT 1 FROM privacy_export_parts other
                 WHERE other.tenant_id=part.tenant_id AND other.export_id=part.export_id AND other.part_number>1)
                 THEN part.part_number END AS export_part,
@@ -423,7 +430,10 @@ export class PrivacyController {
         request.principal.tenantId,
         `SELECT r.id,r.request_type,r.scope_type,r.scope_sha256,
                 CASE WHEN $3 THEN CASE WHEN r.scope_type IN ('ZAMMAD_TICKET','ZAMMAD_USER') THEN r.scope_display ELSE r.scope_value END ELSE NULL END AS scope_value,
-                r.disposition,r.state,r.error_code,r.safe_error,r.completed_at,r.created_at,r.updated_at,
+                r.disposition,r.state,r.error_code,r.safe_error,r.completed_at,r.received_at,r.due_at,
+                r.due_days,r.due_day_source,(r.state NOT IN ('SUCCEEDED','FAILED_TERMINAL') AND r.due_at<=now()) AS overdue,
+                COALESCE((SELECT jsonb_agg(jsonb_build_object('id',extension.id,'previous_due_at',extension.previous_due_at,'extended_due_at',extension.extended_due_at,'extension_days',extension.extension_days,'reason',extension.reason,'created_at',extension.created_at) ORDER BY extension.created_at) FROM privacy_request_extensions extension WHERE extension.tenant_id=r.tenant_id AND extension.request_id=r.id),'[]'::jsonb) AS extensions,
+                r.created_at,r.updated_at,
                 j.stage,j.attempts,j.max_attempts,j.summary,
                 a.id AS artifact_id,a.byte_size AS artifact_byte_size,a.expires_at AS artifact_expires_at
            FROM privacy_requests r
@@ -448,15 +458,18 @@ export class PrivacyController {
       scopeValue?: string;
       selection_sha256?: string;
       confirmation?: string;
+      receivedAt?: string;
     },
   ) {
     const requestType = body.requestType?.toUpperCase() as PrivacyRequestType | undefined;
-    if (requestType !== "EXPORT" && requestType !== "DELETE") {
-      throw new BadRequestException("Request type must be EXPORT or DELETE");
+    if (requestType !== "EXPORT" && requestType !== "DELETE" && requestType !== "CORRECTION") {
+      throw new BadRequestException("Request type must be EXPORT, DELETE, or CORRECTION");
     }
-    const permission = requestType === "EXPORT" ? "privacy:export" : "privacy:delete";
+    const permission = requestType === "EXPORT" ? "privacy:export" : requestType === "DELETE" ? "privacy:delete" : "privacy:correction";
     if (!can(request.principal.role, permission)) throw new ForbiddenException(`Missing permission ${permission}`);
     const idempotencyKey = requireOperationKey(idempotencyHeader);
+    const receivedAt = body.receivedAt ? new Date(body.receivedAt) : new Date();
+    if (!Number.isFinite(receivedAt.getTime()) || receivedAt.getTime() > Date.now()) throw new BadRequestException("Received time is invalid");
     const nativeScope = ["ZAMMAD_TICKET", "ZAMMAD_USER"].includes(body.scopeType?.toUpperCase() ?? "");
     if (nativeScope && !/^[a-f0-9]{64}$/u.test(body.selection_sha256 ?? "")) throw new BadRequestException("Confirm the selected target first");
     const intent = nativeScope ? { type: body.scopeType!.toUpperCase() as RequestScopeType,
@@ -468,6 +481,8 @@ export class PrivacyController {
     }
     const disposition = requestType === "EXPORT"
       ? "EXPORT_ONLY"
+      : requestType === "CORRECTION"
+        ? "CORRECTION"
       : intent.type === "ZAMMAD_USER"
         ? "ZAMMAD_USER_DATA_PRIVACY"
         : "DELETE_TICKETS";
@@ -487,12 +502,13 @@ export class PrivacyController {
         throw new ConflictException({ code: "LEGAL_HOLD_ACTIVE", message: "An active legal hold blocks this deletion scope" });
       }
       const privacyRequest = (
-        await client.query<{ id: string; state: string }>(
+        await client.query<{ id: string; state: string; received_at: string; due_at: string; due_days: number; due_day_source: string }>(
           `INSERT INTO privacy_requests
              (tenant_id,request_type,scope_type,scope_value,scope_sha256,disposition,
-              idempotency_key,request_sha256,requested_by,scope_display)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-           RETURNING id,state`,
+              idempotency_key,request_sha256,requested_by,scope_display,received_at,due_days,due_day_source,due_at)
+           SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::timestamptz,policy.privacy_request_due_days,'TENANT_POLICY',$11::timestamptz+make_interval(days=>policy.privacy_request_due_days)
+             FROM retention_policies policy WHERE policy.tenant_id=$1
+           RETURNING id,state,received_at,due_at,due_days,due_day_source`,
           [
             request.principal.tenantId,
             requestType,
@@ -504,6 +520,7 @@ export class PrivacyController {
             requestDigest,
             request.principal.userId,
             scope.type === "ZAMMAD_TICKET" ? scope.display : null,
+            receivedAt.toISOString(),
           ],
         )
       ).rows[0]!;
@@ -522,11 +539,11 @@ export class PrivacyController {
         ],
       );
       await appendAudit(client, request.principal, {
-        action: requestType === "EXPORT" ? "privacy.export_requested" : "privacy.deletion_requested",
+        action: requestType === "EXPORT" ? "privacy.export_requested" : requestType === "DELETE" ? "privacy.deletion_requested" : "privacy.correction_requested",
         targetType: "privacy_request",
         targetId: privacyRequest.id,
         requestId: String(request.id),
-        newValue: { request_type: requestType, scope_type: scope.type, scope_sha256: digest, disposition },
+        newValue: { request_type: requestType, scope_type: scope.type, scope_sha256: digest, disposition, due_at: privacyRequest.due_at },
       });
       await this.savePrivacyAdmission(client,request,requestType,idempotencyKey,requestDigest,privacyRequest);
       return { ...privacyRequest, duplicate: false };
@@ -557,7 +574,7 @@ export class PrivacyController {
         )
       ).rows[0];
       if (!current) throw new NotFoundException("Privacy request not found");
-      const permission = current.request_type === "EXPORT" ? "privacy:export" : "privacy:delete";
+      const permission = current.request_type === "EXPORT" ? "privacy:export" : current.request_type === "DELETE" ? "privacy:delete" : "privacy:correction";
       if (!can(request.principal.role, permission)) throw new ForbiddenException(`Missing permission ${permission}`);
       if(current.request_type==="DELETE"){
         const expected=current.scope_type==="TENANT"?"DELETE TENANT DATA":"DELETE";
@@ -595,6 +612,35 @@ export class PrivacyController {
     });
     if(!result.duplicate)await this.drains.wakePrivacy(request.principal.tenantId);
     return result;
+  }
+
+  @Post("requests/:id/extend")
+  @Requires("privacy:correction")
+  async extendRequest(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Body() body: { extensionDays?: number; reason?: string },
+  ) {
+    requireUuid(id, "Privacy request ID");
+    const days = boundedInteger(body.extensionDays, 1, 30, "Extension days");
+    const reason = cleanText(body.reason, 500, "Extension reason");
+    return this.database.withTenant(request.principal.tenantId, async client => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`privacy:${request.principal.tenantId}`]);
+      await this.requirePrivacyPrincipal(client, request, "privacy:correction", "extending a privacy request deadline");
+      const current = (await client.query<{due_at:string;state:string;request_type:PrivacyRequestType}>(
+        "SELECT due_at,state,request_type FROM privacy_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [request.principal.tenantId,id])).rows[0];
+      if (!current) throw new NotFoundException("Privacy request not found");
+      if (["SUCCEEDED","FAILED_TERMINAL"].includes(current.state)) throw new BadRequestException("Completed privacy requests cannot be extended");
+      const extended = (await client.query<{due_at:string}>(
+        "UPDATE privacy_requests SET due_at=due_at+make_interval(days=>$3),due_days=due_days+$3,due_day_source='EXTENSION',updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING due_at",
+        [request.principal.tenantId,id,days])).rows[0]!;
+      await client.query(
+        `INSERT INTO privacy_request_extensions (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,extended_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`, [request.principal.tenantId,id,current.due_at,extended.due_at,days,reason,request.principal.userId]);
+      await appendAudit(client, request.principal, { action: "privacy.request_deadline_extended", targetType: "privacy_request", targetId: id,
+        requestId: String(request.id), previousValue: { due_at: current.due_at }, newValue: { due_at: extended.due_at, extension_days: days, reason } });
+      return { id, due_at: extended.due_at, extension_days: days };
+    });
   }
 
   @Post("requests/:id/download")
@@ -643,6 +689,7 @@ function validatedPolicy(body: {
   unmatchedDiagnosticHours?: number;
   exportTtlHours?: number;
   connectionOperationDays?: number;
+  privacyRequestDueDays?: number;
   expectedVersion?: number;
 }) {
   if (body.state !== "ACTIVE" && body.state !== "PAUSED") throw new BadRequestException("Policy state is invalid");
@@ -654,8 +701,11 @@ function validatedPolicy(body: {
     ? undefined
     : boundedInteger(body.connectionOperationDays, 1, 3650, "Connection operation retention");
   const expectedVersion = boundedInteger(body.expectedVersion, 1, Number.MAX_SAFE_INTEGER, "Policy version");
+  const privacyRequestDueDays = body.privacyRequestDueDays === undefined
+    ? undefined
+    : boundedInteger(body.privacyRequestDueDays, 1, 90, "Privacy request due days");
   if (typeof body.includeOpenCases !== "boolean") throw new BadRequestException("Open-case retention choice is required");
-  return { state: body.state, resolvedCaseDays, includeOpenCases: body.includeOpenCases, mediaDays, unmatchedDiagnosticHours, exportTtlHours, connectionOperationDays, expectedVersion };
+  return { state: body.state, resolvedCaseDays, includeOpenCases: body.includeOpenCases, mediaDays, unmatchedDiagnosticHours, exportTtlHours, connectionOperationDays, privacyRequestDueDays, expectedVersion };
 }
 
 function validatedScope(tenantId: string, rawType: string | undefined, rawValue: string | undefined, allowGroup: boolean) {

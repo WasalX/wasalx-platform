@@ -8,7 +8,7 @@ export type PrivacyJob = {
   id: string;
   tenantId: string;
   requestId?: string;
-  jobType: "RETENTION_SWEEP" | "EXPORT" | "DELETE";
+  jobType: "RETENTION_SWEEP" | "EXPORT" | "DELETE" | "CORRECTION";
   scopeType: "TENANT" | "ZAMMAD_TICKET" | "REFERENCE" | "PARTICIPANT" | "ZAMMAD_USER";
   scopeValue: string;
   disposition: "RETENTION_DELETE" | "EXPORT_ONLY" | "DELETE_TICKETS" | "ZAMMAD_USER_DATA_PRIVACY";
