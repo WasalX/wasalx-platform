@@ -22,6 +22,7 @@ import { directMessageCapabilities } from "@wasalx/core/bot-flow";
 import { renderOutboundText } from "@wasalx/core/outbound-text";
 import { completeTicketEventExecution, type TicketEventReceipt } from "@wasalx/core/ticket-event-runtime";
 import { recordStructuredLog } from "@wasalx/observability";
+import { appendAuditEvent, auditRequestMetadata } from "./audit.js";
 
 import {directCustomerCloseAdmission} from '@wasalx/core/direct-customer-close';
 import {ticketCommandAdmission,assertTicketCommandBarrier,lockTicketCommand} from '@wasalx/core/ticket-command-guards';
@@ -239,6 +240,11 @@ export class ZammadInternalController{
     await this.drain.wakeDirectTicketRead(claims.tenantId, {
       instanceId: claims.instanceId, actorId: claims.userId, ticketId, connectionId, customerId, openedAt,
     });
+    await this.database.withTenant(claims.tenantId, client => appendAuditEvent(client, {
+      tenantId: claims.tenantId, actorType: "ZAMMAD_USER", actorId: claims.userId!, action: "zammad.ticket_read_signal",
+      targetType: "zammad_ticket", targetId: ticketId, requestId: String(request.id ?? `zammad-ticket-read:${ticketId}`),
+      metadata: auditRequestMetadata(request, "zammad_ticket_read"), previousValue: { queued: false }, newValue: { queued: true },
+    }));
     return { queued: true };
   }
 

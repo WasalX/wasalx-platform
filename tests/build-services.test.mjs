@@ -120,13 +120,13 @@ test("dependency waves start in order and cap active project processes", async (
     "packages/observability/tsconfig.json",
     "packages/core/tsconfig.package.json",
     "packages/core/tsconfig.domain.json",
-    "services/workspace-provider/tsconfig.json",
-    "services/workspace-configurator/tsconfig.json",
     "services/control-api/tsconfig.json",
     "services/connector-worker/tsconfig.json",
     "services/tenant-provisioner/tsconfig.json",
     "services/invitation-mailer/tsconfig.json",
     "services/identity-policy-activator/tsconfig.json",
+    "services/workspace-provider/tsconfig.json",
+    "services/workspace-configurator/tsconfig.json",
   ]);
 });
 

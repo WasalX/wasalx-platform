@@ -12,6 +12,7 @@ import { getSystemErrorMap } from "node:util";
 import nodemailer from "nodemailer";
 import { canonicalEmail } from "./config.js";
 import { MailerSecretError, type MailerSecretResolver } from "./secrets.js";
+import { traceCarrierHeaders } from "@wasalx/observability";
 
 const INVITATION_TOKEN = /^[A-Za-z0-9_-]{43}$/u;
 const UUID =
@@ -252,6 +253,7 @@ export class HttpsTransactionalEmailProvider implements TransactionalEmailProvid
           "content-type": "application/json",
           accept: "application/json",
           "idempotency-key": input.idempotencyKey,
+          ...traceCarrierHeaders(),
         },
         body: JSON.stringify({
           from: input.sender,

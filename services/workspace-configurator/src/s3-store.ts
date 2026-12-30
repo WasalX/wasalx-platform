@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { startupRequest } from "./startup-request.js";
 import type { BackupStorageConfig } from "./config.js";
 import { ConfiguratorRuntimeError } from "./zammad-client.js";
+import { traceCarrierHeaders } from "@wasalx/observability";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
@@ -165,6 +166,7 @@ export class S3BackupStore {
       "x-amz-content-sha256": options.payloadSha256,
       "x-amz-date": amzDate,
       ...options.headers,
+      ...traceCarrierHeaders(),
     };
     const signedHeaderNames = Object.keys(headers).map((value) => value.toLowerCase()).sort();
     const canonicalHeaders = signedHeaderNames.map((name) => `${name}:${headers[name]!.trim().replace(/\s+/gu, " ")}\n`).join("");

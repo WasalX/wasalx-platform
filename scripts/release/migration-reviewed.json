@@ -281,5 +281,9 @@
   {"file": "0280_platform_status_and_notices.sql", "sha256": "37dc1da2fa77896172dd739c1841b6f871c819e33c2f97c8071aa3f861528301", "destructive": false},
   {"file": "0281_audit_security_metadata.sql", "sha256": "9217e9a5a7b79366f2a9379fa66715fcff6d0b67045e240cd0e63374560e9bb8", "destructive": false},
   {"file": "0282_billing_addons_revenue.sql", "sha256": "3a2f7133f6ad1f7b8629bc56996986b852e6c364e0d8a95493dfd3313f48ebc2", "destructive": false},
-  {"file": "0283_hierarchical_policy_configuration.sql", "sha256": "34d7601518f5f62a448aa4202b107327b78dc9065bee9e73c96d09965e8f5991", "destructive": false}
+  {"file": "0283_hierarchical_policy_configuration.sql", "sha256": "34d7601518f5f62a448aa4202b107327b78dc9065bee9e73c96d09965e8f5991", "destructive": false},
+  {"file": "0284_audit_hash_chains.sql", "sha256": "69af1f2ebb8178363c951e03bd24220a33df6ea2abe0c357ef7d012c2b631db3", "destructive": false},
+  {"file": "0285_billing_dunning_lifecycle.sql", "sha256": "5e759432caaf5bd8671c9e3c7424143827ecf7cd1f689eaa1b574f539b723585", "destructive": false},
+  {"file": "0286_billing_lifecycle_mutation_boundaries.sql", "sha256": "5a08ced94eb7195f1e846b89120ed25f1e565761b28a9d354f923dbb031efeb2", "destructive": false},
+  {"file": "0287_policy_configuration_head_tenant_guard.sql", "sha256": "7f44c3fe1291a0ac7777360aaa7495048c092c55ac51a429b99346703c277e25", "destructive": false}
 ]

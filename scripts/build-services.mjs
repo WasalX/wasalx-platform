@@ -15,11 +15,20 @@ export const projects = [
   "services/workspace-configurator/tsconfig.json",
 ];
 
-// The first wave contains projects with no workspace-package dependency. Every
-// service in the second wave consumes observability and/or core outputs.
+// The first wave contains only workspace packages. Every service in the second
+// wave consumes observability and/or core outputs, so it must start after those
+// package declarations and outputs are available.
 export const projectWaves = [
-  [projects[0], projects[1], projects[2], projects[8], projects[9]],
-  [projects[3], projects[4], projects[5], projects[6], projects[7]],
+  [projects[0], projects[1], projects[2]],
+  [
+    projects[3],
+    projects[4],
+    projects[5],
+    projects[6],
+    projects[7],
+    projects[8],
+    projects[9],
+  ],
 ];
 
 export const compiler = resolveCompiler();

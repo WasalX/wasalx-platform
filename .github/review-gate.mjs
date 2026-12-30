@@ -1,0 +1,275 @@
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const VERDICT_PATTERN = /\bVERDICT:\s*GO\s*\(([0-9a-f]{7,40})\)/giu;
+const BOT_PATTERN = /\[bot\]$/u;
+const TRUSTED_AUTHOR_ASSOCIATIONS = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+]);
+
+export function isBotLogin(login) {
+  return typeof login === "string" && BOT_PATTERN.test(login);
+}
+
+export function metadataErrors({ body = "", labels = [], bot = false } = {}) {
+  if (bot) return [];
+  const errors = [];
+  if (
+    !/(?:closes|refs|fixes|resolves)\s+#\d+/iu.test(body) &&
+    !/no issue:\s*\S/iu.test(body)
+  ) {
+    errors.push(
+      "PR body must contain Closes, Refs, Fixes, Resolves #<N>, or No issue: <reason>.",
+    );
+  }
+  if (
+    !labels.some((label) =>
+      /^kind:/u.test(typeof label === "string" ? label : (label?.name ?? "")),
+    )
+  ) {
+    errors.push("PR must have at least one kind:* label.");
+  }
+  return errors;
+}
+
+const criticalPathPatterns = [
+  /^\.github\//u,
+  /^Dockerfile\.production(?:[-.].*)?$/iu,
+  /(?:^|\/)Dockerfile\.production[^/]*$/iu,
+  /(?:^|\/)(?:migrations|rls|auth|authorization|permissions?|privacy|audit|retention|backups?|disaster-recovery|dr|security|secrets?|credentials?|tokens?)(?:[/._-]|$)/iu,
+  /^(?:infra|deploy|deployment)\//u,
+  /^infra\/(?:production|helm|opentofu|terraform)(?:\/|$)/iu,
+  /^(?:scripts\/)?(?:release|deploy|ci)(?:\/|[-_])/iu,
+  /^(?:scripts\/)?(?:release|deploy|ci)\//iu,
+  /^scripts\/(?:preflight-production|validate-production-foundation)\.(?:sh|rb)$/iu,
+  /^zammad-addon\.json$/iu,
+  /(?:^|\/)SECURITY\.md$/iu,
+  /(?:^|\/)(?:production|prod)(?:[/._-]|$)/iu,
+];
+
+export function isCriticalPath(path) {
+  return criticalPathPatterns.some((pattern) => pattern.test(path));
+}
+
+export function criticalPaths(paths) {
+  return paths.filter(isCriticalPath);
+}
+
+export function hasMatchingVerdict(entries, headSha) {
+  if (!Array.isArray(entries) || !/^[0-9a-f]{40}$/iu.test(headSha ?? ""))
+    return false;
+  const accepted = new Set([
+    headSha.slice(0, 7).toLowerCase(),
+    headSha.slice(0, 8).toLowerCase(),
+    headSha.toLowerCase(),
+  ]);
+  return entries.some((entry) => {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !TRUSTED_AUTHOR_ASSOCIATIONS.has(entry.author_association)
+    )
+      return false;
+    if (entry.state === "DISMISSED" || entry.state === "PENDING") return false;
+    const body = entry.body;
+    if (typeof body !== "string") return false;
+    VERDICT_PATTERN.lastIndex = 0;
+    for (const match of body.matchAll(VERDICT_PATTERN)) {
+      if (accepted.has(match[1].toLowerCase())) return true;
+    }
+    return false;
+  });
+}
+
+export function githubApiUrl(path) {
+  const configured = process.env.GITHUB_API_URL;
+  if (!configured)
+    throw new Error("GITHUB_API_URL is required for GitHub API requests.");
+  let base;
+  try {
+    base = new URL(configured);
+  } catch {
+    throw new Error("GITHUB_API_URL must be a valid absolute URL.");
+  }
+  if (
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash ||
+    (process.env.GITHUB_ACTIONS === "true" && base.protocol !== "https:")
+  ) {
+    throw new Error("GITHUB_API_URL failed secure URL validation.");
+  }
+  return new URL(
+    path.replace(/^\/+/, ""),
+    `${base.toString().replace(/\/$/u, "")}/`,
+  ).toString();
+}
+
+async function gitChangedFiles(base, head) {
+  const { stdout } = await execFileAsync("git", [
+    "diff",
+    "--name-only",
+    "--no-ext-diff",
+    "--no-renames",
+    base,
+    head,
+  ]);
+  return stdout.split(/\r?\n/u).filter(Boolean);
+}
+
+async function githubJson(url, token) {
+  const response = await fetch(url, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+  });
+  if (!response.ok) throw new Error(`GitHub API ${response.status} for ${url}`);
+  return response.json();
+}
+
+async function githubPages(url, token) {
+  const entries = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const rows = await githubJson(
+      `${url}${url.includes("?") ? "&" : "?"}per_page=100&page=${page}`,
+      token,
+    );
+    if (!Array.isArray(rows))
+      throw new Error("GitHub API returned a non-list review response.");
+    entries.push(...rows);
+    if (rows.length < 100) break;
+  }
+  return entries;
+}
+
+async function eventContext() {
+  const path = process.env.GITHUB_EVENT_PATH;
+  if (!path) throw new Error("GITHUB_EVENT_PATH is required for review-gate.");
+  return JSON.parse(await readFile(path, "utf8"));
+}
+
+export async function evaluateReviewGate({
+  event,
+  changedFiles,
+  reviewEntries = [],
+} = {}) {
+  if (
+    event?.action &&
+    !["opened", "synchronize", "reopened", "ready_for_review"].includes(
+      event.action,
+    )
+  ) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: "unsupported pull_request action",
+    };
+  }
+  const pullRequest = event?.pull_request;
+  if (!pullRequest)
+    throw new Error("review-gate requires a pull_request event.");
+  const bot =
+    isBotLogin(pullRequest.user?.login) || isBotLogin(event.sender?.login);
+  const labels = pullRequest.labels ?? [];
+  const errors = metadataErrors({ body: pullRequest.body ?? "", labels, bot });
+  const paths = changedFiles ?? [];
+  const critical = criticalPaths(paths);
+  if (errors.length > 0) return { ok: false, errors, critical };
+  if (bot || critical.length === 0) return { ok: true, critical, bot };
+  const headSha = pullRequest.head?.sha ?? "";
+  if (reviewEntries == null) return { ok: true, critical, pendingReview: true };
+  if (!hasMatchingVerdict(reviewEntries, headSha)) {
+    return {
+      ok: false,
+      errors: [
+        `Critical PR requires VERDICT: GO (${headSha.slice(0, 7)}) for the current HEAD SHA.`,
+      ],
+      critical,
+    };
+  }
+  return { ok: true, critical };
+}
+
+async function main() {
+  const event = await eventContext();
+  if (event.pull_request == null)
+    throw new Error("review-gate only runs for pull_request events.");
+  const base = event.pull_request.base?.sha;
+  const head = event.pull_request.head?.sha;
+  let changedFiles;
+  try {
+    changedFiles = await gitChangedFiles(base, head);
+  } catch (error) {
+    const repo = process.env.GITHUB_REPOSITORY;
+    const number = event.pull_request.number;
+    if (!repo || !number) throw error;
+    const files = await githubPages(
+      githubApiUrl(`repos/${repo}/pulls/${number}/files`),
+      process.env.GITHUB_TOKEN,
+    );
+    changedFiles = files.map((file) => file.filename);
+  }
+  const result = await evaluateReviewGate({
+    event,
+    changedFiles,
+    reviewEntries: null,
+  });
+  if (!result.ok) {
+    for (const error of result.errors) console.error(`::error::${error}`);
+    if (result.critical?.length)
+      console.error(`Critical paths:\n${result.critical.join("\n")}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (result.bot) {
+    console.log("Review gate passed for an automation bot.");
+    return;
+  }
+  if (result.critical?.length) {
+    const repo = process.env.GITHUB_REPOSITORY;
+    const number = event.pull_request.number;
+    const token = process.env.GITHUB_TOKEN;
+    const [comments, reviews] = await Promise.all([
+      githubPages(
+        githubApiUrl(`repos/${repo}/issues/${number}/comments`),
+        token,
+      ),
+      githubPages(githubApiUrl(`repos/${repo}/pulls/${number}/reviews`), token),
+    ]);
+    const verdict = await evaluateReviewGate({
+      event,
+      changedFiles,
+      reviewEntries: [...comments, ...reviews],
+    });
+    if (!verdict.ok) {
+      for (const error of verdict.errors) console.error(`::error::${error}`);
+      console.error(
+        "A reviewer must post the matching verdict after ci-gate is green.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+  }
+  console.log(
+    result.critical?.length
+      ? "Critical review verdict accepted."
+      : "Non-critical PR passed without review ceremony.",
+  );
+}
+
+export { main };
+
+if (
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === resolve(process.argv[1])
+)
+  await main();

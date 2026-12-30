@@ -223,4 +223,7 @@ export function recordJobMetric(
     outcome,
     reason,
   });
+  if (component === "notification_mailer") {
+    recordMetric("wasalx_notification_email_total", 1, { component, outcome, reason });
+  }
 }

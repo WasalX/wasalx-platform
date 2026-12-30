@@ -16,6 +16,7 @@ import {
   planSelection,
   readPrDiff,
   requiresRubyToolchain,
+  selectionOutput,
   selectionRecord,
 } from "./ci-selection.mjs";
 import { planLocalChecks, runCheckChanged } from "./check-changed.mjs";
@@ -54,6 +55,23 @@ function selectedLanes(plan) {
   assert.equal(plan.full, false, plan.reason);
   return Object.keys(plan.lanes).filter((lane) => plan.lanes[lane]);
 }
+
+test("selector output keeps affected PostgreSQL selection authoritative", () => {
+  const output = selectionOutput({
+    full: false,
+    checks: true,
+    devInstall: false,
+    integration: false,
+    postgresScenarios: [],
+    reason: "verified diff and dependency graph",
+    // The dependency graph can select the integration runner when the runner
+    // itself changes. That must not enable the affected-scenarios job without
+    // a scenario list.
+    lanes: { integration: true },
+  });
+  assert.equal(output.integration, false);
+  assert.equal(output.postgresScenarios, "");
+});
 
 const topLevelTests = [];
 function concurrentTest(name, fn) {

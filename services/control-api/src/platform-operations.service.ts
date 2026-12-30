@@ -105,6 +105,7 @@ export class PlatformOperationsService {
   audit(filter: PlatformAuditFilter, operator: PlatformOperatorPrincipal, requestId: string) {
     return this.execute(() => this.repository.audit(filter, operator, requestId));
   }
+  verifyPlatformAuditChain() { return this.execute(() => this.repository.verifyPlatformAuditChain()); }
 
   tenants(
     filter: PlatformTenantFilter,
