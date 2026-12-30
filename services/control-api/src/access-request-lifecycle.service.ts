@@ -4,9 +4,22 @@ import { TenantProvisioningService } from "./tenant-provisioning.service.js";
 import { PlatformOperationsService } from "./platform-operations.service.js";
 import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 
-type DecisionCall = { idempotencyKey: string; operator: PlatformOperatorPrincipal; requestId: string };
-type Deployment = { region: string; resourceProfile: "small" | "medium" | "large"; zammadVersion: string };
-type Approval = { expectedVersion: number; slug: string; retentionDays: number; deployment: Deployment };
+type DecisionCall = {
+  idempotencyKey: string;
+  operator: PlatformOperatorPrincipal;
+  requestId: string;
+};
+type Deployment = {
+  region: string;
+  resourceProfile: "small" | "medium" | "large";
+  zammadVersion: string;
+};
+type Approval = {
+  expectedVersion: number;
+  slug: string;
+  retentionDays: number;
+  deployment: Deployment;
+};
 
 @Injectable()
 export class AccessRequestLifecycleService {
@@ -16,7 +29,11 @@ export class AccessRequestLifecycleService {
   ) {}
 
   async approve(id: string, input: Approval, call: DecisionCall) {
-    const request = await this.operations.accessRequest(id, call.operator, call.requestId);
+    const request = await this.operations.accessRequest(
+      id,
+      call.operator,
+      call.requestId,
+    );
     const spec = {
       action: "APPROVE",
       requestId: id,
@@ -26,28 +43,63 @@ export class AccessRequestLifecycleService {
     };
     const requestSha256 = hash(spec);
     const begun = await this.operations.beginAccessRequestApproval(
-      id, input.expectedVersion, call.idempotencyKey, requestSha256, call.operator, call.requestId,
+      id,
+      input.expectedVersion,
+      call.idempotencyKey,
+      requestSha256,
+      call.operator,
+      call.requestId,
     );
     if (begun.state === "ACCEPTED") return begun;
     try {
-      const created = await this.provisioning.create({
-        tenant: { name: String(request.organization), slug: input.slug, retentionDays: input.retentionDays },
-        owner: { email: String(request.email), displayName: String(request.full_name) },
-        deployment: input.deployment,
-      }, call);
+      const created = await this.provisioning.create(
+        {
+          tenant: {
+            name: String(request.organization),
+            slug: input.slug,
+            retentionDays: input.retentionDays,
+          },
+          owner: {
+            email: String(request.email),
+            displayName: String(request.full_name),
+          },
+          deployment: input.deployment,
+        },
+        call,
+      );
       const tenantId = String(created.tenant_id ?? "");
-      if (!tenantId) throw new ServiceUnavailableException("Tenant provisioning returned no tenant");
+      if (!tenantId)
+        throw new ServiceUnavailableException(
+          "Tenant provisioning returned no tenant",
+        );
       return await this.operations.completeAccessRequestApproval(
-        id, call.idempotencyKey, tenantId, call.operator, call.requestId,
+        id,
+        call.idempotencyKey,
+        tenantId,
+        call.operator,
+        call.requestId,
       );
     } catch (error) {
-      await this.operations.resetAccessRequestApproval(id, call.idempotencyKey, call.operator, call.requestId).catch(() => undefined);
+      await this.operations
+        .resetAccessRequestApproval(
+          id,
+          call.idempotencyKey,
+          call.operator,
+          call.requestId,
+        )
+        .catch(() => undefined);
       throw error;
     }
   }
 
   decline(id: string, expectedVersion: number, call: DecisionCall) {
-    return this.operations.declineAccessRequest(id, expectedVersion, call.idempotencyKey, call.operator, call.requestId);
+    return this.operations.declineAccessRequest(
+      id,
+      expectedVersion,
+      call.idempotencyKey,
+      call.operator,
+      call.requestId,
+    );
   }
 }
 
@@ -55,9 +107,14 @@ function hash(value: unknown) {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }
 function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === "boolean" || typeof value === "number") return JSON.stringify(value);
+  if (value === null || typeof value === "boolean" || typeof value === "number")
+    return JSON.stringify(value);
   if (typeof value === "string") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
+  if (value && typeof value === "object")
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
+      .join(",")}}`;
   throw new Error("Unsupported access request decision");
 }

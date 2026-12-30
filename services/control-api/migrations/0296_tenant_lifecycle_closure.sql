@@ -210,7 +210,7 @@ AS $$
   WHERE closure.id=closure_value;
 $$;
 
-CREATE FUNCTION app.advance_workspace_closures(batch_limit integer,remove_storage boolean)
+CREATE OR REPLACE FUNCTION app.advance_workspace_closures(batch_limit integer,remove_storage boolean)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER

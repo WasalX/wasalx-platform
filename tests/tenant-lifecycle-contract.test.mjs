@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-const migration = await readFile(new URL("../services/control-api/migrations/0295_tenant_lifecycle_closure.sql", import.meta.url), "utf8");
+const migration = await readFile(
+  new URL(
+    "../services/control-api/migrations/0295_tenant_lifecycle_closure.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 
 test("access approval and decline are explicit idempotent transitions", () => {
   assert.match(migration, /operator_begin_access_request_approval/);
@@ -12,10 +18,17 @@ test("access approval and decline are explicit idempotent transitions", () => {
   assert.match(migration, /decision_key/);
   assert.match(migration, /tenant\.provisioning_linked/);
   assert.match(migration, /Use the explicit access request decision action/);
+  assert.match(
+    migration,
+    /CREATE OR REPLACE FUNCTION app\.advance_workspace_closures/,
+  );
 });
 
 test("workspace closure fails closed until provider removal is complete", () => {
   assert.match(migration, /STORAGE_REMOVAL_BLOCKED/);
   assert.match(migration, /closure\.state='REMOVING' AND EXISTS/);
-  assert.doesNotMatch(migration, /STOPPING' AND tenant_state='SUSPENDED' AND NOT remove_storage[\s\S]{0,500}state='CLOSED'/);
+  assert.doesNotMatch(
+    migration,
+    /STOPPING' AND tenant_state='SUSPENDED' AND NOT remove_storage[\s\S]{0,500}state='CLOSED'/,
+  );
 });
