@@ -15,7 +15,7 @@ export async function GET(request: Request) {
     return new Response(result.body, {
       headers: {
         "cache-control": "private, no-store",
-        "content-type": "text/csv; charset=utf-8",
+        "content-type": result.contentType ?? (input.format === "json" ? "application/json; charset=utf-8" : "text/csv; charset=utf-8"),
         "content-disposition": `attachment; filename="${result.filename}"`,
         "x-content-type-options": "nosniff",
       },
@@ -32,7 +32,10 @@ export async function GET(request: Request) {
   }
 }
 
-function exportQuery(query: URLSearchParams) {
+function exportQuery(query: URLSearchParams): {
+  from: string; to: string; limit: number; format: "csv" | "json"; targetId?: string;
+  filter: ReturnType<typeof parseAuditFilter>;
+} {
   const to = timestamp(query.get("to") ?? new Date().toISOString(), "to");
   const from = timestamp(
     query.get("from") ?? new Date(new Date(to).getTime() - 30 * DAY).toISOString(),
@@ -48,7 +51,9 @@ function exportQuery(query: URLSearchParams) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
     throw new Error("Audit export limit must be between 1 and 10000");
   }
-  return { from, to, limit, targetId: query.get("targetId") ?? undefined, filter: parseAuditFilter(query, false) };
+  const format = query.get("format");
+  if (format !== null && format !== "csv" && format !== "json") throw new Error("Audit export format is invalid");
+  return { from, to, limit, format: format ?? "csv", targetId: query.get("targetId") ?? undefined, filter: parseAuditFilter(query, false) };
 }
 
 function timestamp(value: string, label: string) {
