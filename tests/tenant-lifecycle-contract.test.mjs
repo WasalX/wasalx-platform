@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-const migration = await readFile(new URL("../services/control-api/migrations/0279_tenant_lifecycle_closure.sql", import.meta.url), "utf8");
+const migration = await readFile(new URL("../services/control-api/migrations/0295_tenant_lifecycle_closure.sql", import.meta.url), "utf8");
 
 test("access approval and decline are explicit idempotent transitions", () => {
   assert.match(migration, /operator_begin_access_request_approval/);
