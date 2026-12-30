@@ -195,35 +195,34 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.workspace.closed",
   ].find((key) => key === `auditLog.action.${action}`);
   if (messageKey) return t(messageKey);
-  return t(AUDIT_CATEGORY_MESSAGES[auditArea(action)]);
+  const auditCategoryMessages = {
+    team: "tenant.audit.category.team",
+    invitation: "tenant.audit.category.invitation",
+    support: "tenant.audit.category.support",
+    settings: "tenant.audit.category.settings",
+    privacy: "tenant.audit.category.privacy",
+    connection: "tenant.audit.category.connection",
+    group: "tenant.audit.category.group",
+    routing: "tenant.audit.category.routing",
+    rule: "tenant.audit.category.rule",
+    bot: "tenant.audit.category.bot",
+    plugin: "tenant.audit.category.plugin",
+    case: "tenant.audit.category.case",
+    delivery: "tenant.audit.category.delivery",
+    review: "tenant.audit.category.review",
+    workspaceIntegration: "tenant.audit.category.workspaceIntegration",
+    billing: "tenant.audit.category.billing",
+    release: "tenant.audit.category.release",
+    account: "tenant.audit.category.account",
+    platform: "tenant.audit.category.platform",
+    developer: "tenant.audit.category.developer",
+    notification: "tenant.audit.category.notification",
+    template: "tenant.audit.category.template",
+    audit: "tenant.audit.category.audit",
+    workspace: "tenant.audit.category.workspace",
+  } as const satisfies Record<AuditArea, string>;
+  return t(auditCategoryMessages[auditArea(action)]);
 }
-
-const AUDIT_CATEGORY_MESSAGES = {
-  team: "tenant.audit.category.team",
-  invitation: "tenant.audit.category.invitation",
-  support: "tenant.audit.category.support",
-  settings: "tenant.audit.category.settings",
-  privacy: "tenant.audit.category.privacy",
-  connection: "tenant.audit.category.connection",
-  group: "tenant.audit.category.group",
-  routing: "tenant.audit.category.routing",
-  rule: "tenant.audit.category.rule",
-  bot: "tenant.audit.category.bot",
-  plugin: "tenant.audit.category.plugin",
-  case: "tenant.audit.category.case",
-  delivery: "tenant.audit.category.delivery",
-  review: "tenant.audit.category.review",
-  workspaceIntegration: "tenant.audit.category.workspaceIntegration",
-  billing: "tenant.audit.category.billing",
-  release: "tenant.audit.category.release",
-  account: "tenant.audit.category.account",
-  platform: "tenant.audit.category.platform",
-  developer: "tenant.audit.category.developer",
-  notification: "tenant.audit.category.notification",
-  template: "tenant.audit.category.template",
-  audit: "tenant.audit.category.audit",
-  workspace: "tenant.audit.category.workspace",
-} as const satisfies Record<AuditArea, string>;
 
 const AUDIT_CATEGORY_LABELS = {
   team: "auditLog.area.team",
