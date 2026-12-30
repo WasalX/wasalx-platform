@@ -61,22 +61,37 @@ test("service builds invoke the pinned native compiler by default", () => {
 
 test("service project invocation uses the selected compiler CLI", async () => {
   const calls = [];
+  const spawnProcess = (node, args) => {
+    calls.push([node, args]);
+    return {
+      stdout: { setEncoding() {}, on() {} },
+      stderr: { setEncoding() {}, on() {} },
+      once(event, callback) {
+        if (event === "close") queueMicrotask(() => callback(0, null));
+      },
+    };
+  };
   await runProject("fixture/tsconfig.json", ["--noEmit"], {
-    spawnProcess: (node, args) => {
-      calls.push([node, args]);
-      return {
-        stdout: { setEncoding() {}, on() {} },
-        stderr: { setEncoding() {}, on() {} },
-        once(event, callback) {
-          if (event === "close") queueMicrotask(() => callback(0, null));
-        },
-      };
-    },
+    spawnProcess,
+  }).promise;
+  await runProject("fixture/tsconfig.json", ["--incremental"], {
+    spawnProcess,
+    build: true,
   }).promise;
   assert.deepEqual(calls, [
     [
       process.execPath,
       [compiler.cli, "--project", "fixture/tsconfig.json", "--noEmit"],
+    ],
+    [
+      process.execPath,
+      [
+        compiler.cli,
+        "--build",
+        "--stopBuildOnErrors",
+        "--incremental",
+        "fixture/tsconfig.json",
+      ],
     ],
   ]);
 });

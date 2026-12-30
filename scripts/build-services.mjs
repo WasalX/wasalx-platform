@@ -158,7 +158,10 @@ export async function runBuildMode(
       waves,
       concurrency,
       flags: ["--incremental"],
-      run,
+      run:
+        run ??
+        ((project, projectFlags) =>
+          runProject(project, projectFlags, { build: true })),
       print,
     });
     return;
