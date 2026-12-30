@@ -867,7 +867,7 @@ try{
     // is scoped to this transaction and rolled back below.
     await admin.query(`INSERT INTO audit_events
       (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id)
-      VALUES ($1,'SYSTEM','prepare-database','prepare.audit_cleanup','tenant',$1,'prepare-database-audit-cleanup')`,[disposableTenant]);
+      VALUES ($1::uuid,'SYSTEM','prepare-database','prepare.audit_cleanup','tenant',$1::text,'prepare-database-audit-cleanup')`,[disposableTenant]);
     await admin.query("ALTER TABLE public.audit_events DISABLE TRIGGER USER");
     try {
       await admin.query("DELETE FROM tenants WHERE id=$1",[disposableTenant]);
