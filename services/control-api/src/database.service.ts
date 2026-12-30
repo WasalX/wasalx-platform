@@ -175,6 +175,30 @@ export class DatabaseService implements OnModuleDestroy {
     );
     return rows[0]?.active === true;
   }
+  async claimIdentityOffboarding(limit = 20) {
+    const { rows } = await this.pool.query<{ subject: string; user_id: string; attempts: number }>(
+      `WITH next AS (
+         SELECT subject FROM identity_offboarding_jobs
+          WHERE (state IN ('PENDING','FAILED_RETRYABLE') AND available_at<=now())
+             OR (state='PROCESSING' AND lease_until<now())
+          ORDER BY available_at,subject FOR UPDATE SKIP LOCKED LIMIT $1
+       )
+       UPDATE identity_offboarding_jobs job
+          SET state='PROCESSING', attempts=job.attempts+1,
+              lease_until=now()+interval '5 minutes', updated_at=now()
+         FROM next WHERE job.subject=next.subject
+        RETURNING job.subject,job.user_id,job.attempts`, [limit]);
+    return rows;
+  }
+  async completeIdentityOffboarding(subject: string) {
+    await this.pool.query(`UPDATE identity_offboarding_jobs SET state='SUCCEEDED', lease_until=NULL, completed_at=now(), updated_at=now() WHERE subject=$1 AND state='PROCESSING'`, [subject]);
+  }
+  async cancelIdentityOffboarding(subject: string) {
+    await this.pool.query(`UPDATE identity_offboarding_jobs SET state='SUCCEEDED', lease_until=NULL, completed_at=now(), last_error_code='ACTIVE_MEMBERSHIP', updated_at=now() WHERE subject=$1 AND state='PROCESSING'`, [subject]);
+  }
+  async failIdentityOffboarding(subject: string, errorCode: string) {
+    await this.pool.query(`UPDATE identity_offboarding_jobs SET state='FAILED_RETRYABLE', lease_until=NULL, available_at=now()+make_interval(secs => LEAST(3600, GREATEST(30, attempts*30))), last_error_code=$2, updated_at=now() WHERE subject=$1 AND state='PROCESSING'`, [subject, errorCode.slice(0, 120)]);
+  }
   /** Which of these workspaces require this person to use company sign-in. */
   async companySignInRequired(subject: string, tenantIds: string[]) {
     const { rows } = await this.pool.query<{ id: string }>(

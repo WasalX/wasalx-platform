@@ -198,25 +198,35 @@ export function CompanySignIn({
   ) => (
     <label htmlFor={`company-${name}`}>
       {t(label)}
-      <input
-        id={`company-${name}`}
-        dir="ltr"
-        maxLength={
-          name === "clientSecret"
-            ? 1_024
-            : name === "samlCertificate"
-              ? 8_192
-              : 500
-        }
-        autoComplete="off"
-        spellCheck={false}
-        value={form[name]}
-        readOnly={!canEdit}
-        onChange={(event) =>
-          setForm((current) => ({ ...current, [name]: event.target.value }))
-        }
-        {...input}
-      />
+      {name === "samlCertificate" ? (
+        <textarea
+          id={`company-${name}`}
+          dir="ltr"
+          maxLength={8_192}
+          autoComplete="off"
+          spellCheck={false}
+          rows={6}
+          value={form[name]}
+          readOnly={!canEdit}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, [name]: event.target.value }))
+          }
+        />
+      ) : (
+        <input
+          id={`company-${name}`}
+          dir="ltr"
+          maxLength={name === "clientSecret" ? 1_024 : 500}
+          autoComplete="off"
+          spellCheck={false}
+          value={form[name]}
+          readOnly={!canEdit}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, [name]: event.target.value }))
+          }
+          {...input}
+        />
+      )}
     </label>
   );
 

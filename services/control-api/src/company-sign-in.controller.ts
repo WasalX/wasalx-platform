@@ -33,7 +33,10 @@ import {
 import { appendAudit } from "./audit.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
-import { IdentityProvidersService } from "./identity-providers.service.js";
+import {
+  IdentityProvidersService,
+  normalizePemCertificate,
+} from "./identity-providers.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import type { AuthenticatedRequest } from "./types.js";
@@ -509,7 +512,7 @@ function requiredDomain(value: unknown) {
   return domain;
 }
 
-function providerInput(body: {
+export function providerInput(body: {
   name?: unknown;
   issuer?: unknown;
   clientId?: unknown;
@@ -544,7 +547,10 @@ function providerInput(body: {
   if (protocol === "saml") {
     const entityId = httpsIssuer(text(body.samlEntityId ?? body.issuer, 500));
     const ssoUrl = httpsIssuer(text(body.samlSsoUrl, 500));
-    const certificate = text(body.samlCertificate, 8_192);
+    // PEM deliberately contains line breaks. Normalize it before the generic
+    // control-character rule so textarea and one-line API submissions share
+    // the same canonical certificate sent to Keycloak.
+    const certificate = normalizePemCertificate(body.samlCertificate);
     if (!entityId || !ssoUrl || !certificate)
       throw new BadRequestException({
         code: "COMPANY_SIGN_IN_INVALID",

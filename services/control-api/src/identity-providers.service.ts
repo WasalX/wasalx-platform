@@ -102,7 +102,8 @@ export class IdentityProvidersService {
         trustEmail: true, storeToken: false, hideOnLogin: true,
         firstBrokerLoginFlowAlias: "first broker login", postBrokerLoginFlowAlias: STEP_UP_FLOW,
         config: { entityId: metadata.entityId, singleSignOnServiceUrl: metadata.singleSignOnServiceUrl,
-          signingCertificate: metadata.signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT" },
+          signingCertificate: metadata.signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT",
+          ...emailFilter(provider.domains) },
       }, "provider_save");
       await this.saveUsernameMapper(provider.alias, "saml");
       await this.saveEmailMapper(provider.alias);
@@ -136,7 +137,7 @@ export class IdentityProvidersService {
       {
         ...existing,
         ...access(domains),
-        config: { ...existing.config, ...(existing.providerId === "saml" ? {} : emailFilter(domains)) },
+        config: { ...existing.config, ...emailFilter(domains) },
       },
       "provider_domains",
     );
@@ -272,10 +273,12 @@ function instancePath(alias: string) {
 function safeHttps(value: string) { try { const url = new URL(value.trim()); return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash ? url.toString().replace(/\/$/u, "") : null; } catch { return null; } }
 
 /** Keycloak expects the PEM armor to remain intact when it stores a SAML certificate. */
-function normalizePemCertificate(value: string) {
-  const lines = value.trim().replace(/\r\n?/gu, "\n").split("\n").map((line) => line.trim()).filter(Boolean);
-  if (lines.length < 3 || lines[0] !== "-----BEGIN CERTIFICATE-----" || lines.at(-1) !== "-----END CERTIFICATE-----") return null;
-  const body = lines.slice(1, -1).join("");
+export function normalizePemCertificate(value: unknown) {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().replace(/\r\n?/gu, "\n");
+  const match = normalized.match(/^-----BEGIN CERTIFICATE-----([\s\S]+)-----END CERTIFICATE-----$/u);
+  if (!match) return null;
+  const body = match[1].replace(/[\s\n]/gu, "");
   if (!body || !/^[A-Za-z0-9+/=]+$/u.test(body) || body.length % 4 !== 0) return null;
   const wrapped = body.match(/.{1,64}/gu)?.join("\n");
   return wrapped ? `-----BEGIN CERTIFICATE-----\n${wrapped}\n-----END CERTIFICATE-----` : null;

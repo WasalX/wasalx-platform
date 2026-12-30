@@ -294,9 +294,11 @@
   {"file": "0292_platform_health_and_support_oversight.sql", "sha256": "fdc2a34452af476fd5448255caf0ac2a9ff040b7d7e4cbe871f7f56c1de82942", "destructive": false},
   {"file": "0293_fix_platform_support_queue_cursor.sql", "sha256": "4895327d092c98d97123392f3ab54b4613aaf6f3db98711b4ba3b5d751c88529", "destructive": false},
   {"file": "0294_platform_settings_registry.sql", "sha256": "a30937e0a046a39513d31a34c2b8fa650d031ef320f34fc2f76d4beef492e2c0", "destructive": false},
-<<<<<<< ours
-  {"file": "0295_platform_audit_query_filters.sql", "sha256": "8f1eb9ecaa95070c9e0d798c373198dabd17d19e2170584355c488ab9b9dbdd3", "destructive": false}
+  {"file": "0295_platform_audit_query_filters.sql", "sha256": "8f1eb9ecaa95070c9e0d798c373198dabd17d19e2170584355c488ab9b9dbdd3", "destructive": false},
+  {"file": "0295_identity_membership_serialization.sql", "sha256": "c9654b254a4a1cf81fee7b4a50a10b7b2839ec5f6f7862d482c967e1a15288a0", "destructive": false},
+  {"file": "0296_identity_offboarding_outbox.sql", "sha256": "66445c466f600d4786f2c40b76c5fcdc5e659cc61a24fc0c62d3539bfc690e80", "destructive": false},
 =======
-  {"file": "0295_identity_membership_serialization.sql", "sha256": "c9654b254a4a1cf81fee7b4a50a10b7b2839ec5f6f7862d482c967e1a15288a0", "destructive": false}
->>>>>>> theirs
+  {"file": "0295_identity_membership_serialization.sql", "sha256": "c9654b254a4a1cf81fee7b4a50a10b7b2839ec5f6f7862d482c967e1a15288a0", "destructive": false},
+  {"file": "0296_identity_offboarding_outbox.sql", "sha256": "66445c466f600d4786f2c40b76c5fcdc5e659cc61a24fc0c62d3539bfc690e80", "destructive": false}
+>>>>>>> 7ca0812f (fix: close identity offboarding and SAML admission blockers)
 ]

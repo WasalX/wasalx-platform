@@ -1,0 +1,76 @@
+import {
+  Injectable,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+} from "@nestjs/common";
+import { recordStructuredLog, safeErrorCode } from "@wasalx/observability";
+import { DatabaseService } from "./database.service.js";
+import { IdentityAccountsService } from "./identity-accounts.service.js";
+
+const INTERVAL_MS = 15_000;
+
+/** Applies committed identity-offboarding intents and retries remote failures safely. */
+@Injectable()
+export class IdentityOffboardingService
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
+  private timer?: ReturnType<typeof setInterval>;
+  private active?: Promise<void>;
+
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly accounts: IdentityAccountsService,
+  ) {}
+
+  onApplicationBootstrap() {
+    if (!this.accounts.enabled) return;
+    this.timer = setInterval(() => void this.tick(), INTERVAL_MS);
+    this.timer.unref?.();
+    void this.tick();
+  }
+
+  async onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+    await this.active;
+  }
+
+  tick() {
+    this.active ??= this.drain()
+      .catch((error: unknown) => {
+        recordStructuredLog("error", "identity_offboarding.failed", {
+          error_code: safeErrorCode(error),
+        });
+      })
+      .finally(() => {
+        this.active = undefined;
+      });
+    return this.active;
+  }
+
+  wake() {
+    void this.tick();
+  }
+
+  private async drain() {
+    for (const job of await this.database.claimIdentityOffboarding()) {
+      // A new invitation can restore a membership before this worker runs.
+      // Never disable an identity that is active again.
+      if (await this.database.hasActiveMembership(job.subject)) {
+        await this.database.cancelIdentityOffboarding(job.subject);
+        continue;
+      }
+      try {
+        await this.accounts.offboard(job.subject);
+        await this.database.completeIdentityOffboarding(job.subject);
+      } catch (error) {
+        await this.database.failIdentityOffboarding(
+          job.subject,
+          safeErrorCode(error),
+        );
+        recordStructuredLog("error", "identity_offboarding.remote_failed", {
+          error_code: safeErrorCode(error),
+        });
+      }
+    }
+  }
+}

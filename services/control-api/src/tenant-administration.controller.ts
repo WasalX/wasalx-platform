@@ -27,6 +27,7 @@ import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
 import { IdentityAccountsService } from "./identity-accounts.service.js";
+import { IdentityOffboardingService } from "./identity-offboarding.service.js";
 import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
@@ -119,6 +120,7 @@ export class TenantAdministrationController {
     private readonly nativeMembership: NativeMembershipService,
     private readonly helpDeskTimeZone: HelpDeskTimeZoneService,
     @Optional() private readonly accounts?: IdentityAccountsService,
+    @Optional() private readonly offboarding?: IdentityOffboardingService,
   ) {}
 
   @Get("settings/workspace")
@@ -658,6 +660,7 @@ export class TenantAdministrationController {
               (SELECT display_name FROM users WHERE id=user_id) AS display_name`,
           [request.principal.tenantId, id, role, state, livePrincipal.userId, body.whatsappNumbers !== undefined, whatsappNumbers ?? []],
         )).rows[0]!;
+        if (offboarded) await enqueueIdentityOffboarding(client, previous.oidc_subject!, previous.user_id, this.accounts);
         await appendAudit(client, livePrincipal, {
           action: "team.membership_updated",
           targetType: "tenant_membership",
@@ -673,6 +676,7 @@ export class TenantAdministrationController {
         return { ...updated, version: Number(updated.version), is_current_user: updated.user_id === livePrincipal.userId, oidc_subject: previous.oidc_subject };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
+      this.offboarding?.wake();
       const { oidc_subject, ...publicResult } = result;
       void oidc_subject;
       return publicResult;
@@ -707,6 +711,7 @@ export class TenantAdministrationController {
           ? await offboardFinalIdentity(client, previous.oidc_subject, id, this.accounts)
           : false;
         await client.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND id=$2", [request.principal.tenantId, id]);
+        if (offboarded) await enqueueIdentityOffboarding(client, previous.oidc_subject!, previous.user_id, this.accounts);
         await appendAudit(client, livePrincipal, {
           action: "team.membership_removed",
           targetType: "tenant_membership",
@@ -722,6 +727,7 @@ export class TenantAdministrationController {
         return { id, removed: true, user_id: previous.user_id, oidc_subject: previous.oidc_subject };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
+      this.offboarding?.wake();
       return { id, removed: true };
     } catch (error) {
       if (lastOwnerError(error)) throw new ConflictException("Every workspace must retain at least one active owner");
@@ -917,9 +923,18 @@ async function offboardFinalIdentity(client: PoolClient, subject: string, member
        WHERE person.oidc_subject=$1 AND membership.state='ACTIVE' AND membership.id<>$2
      ) AS active`, [subject, membershipId])).rows[0]?.active === true;
   if (otherActive) return false;
-  // Keep the membership mutation in this transaction. If Keycloak cannot disable and revoke sessions, the deletion rolls back.
-  await accounts.offboard(subject);
   return true;
+}
+
+async function enqueueIdentityOffboarding(client: PoolClient, subject: string, userId: string, accounts: IdentityAccountsService | undefined) {
+  if (!accounts?.enabled) return;
+  await client.query(
+    `INSERT INTO identity_offboarding_jobs (subject,user_id) VALUES ($1,$2)
+     ON CONFLICT (subject) DO UPDATE SET user_id=excluded.user_id,
+       state=CASE WHEN identity_offboarding_jobs.state='SUCCEEDED' THEN 'PENDING' ELSE identity_offboarding_jobs.state END,
+       available_at=CASE WHEN identity_offboarding_jobs.state='SUCCEEDED' THEN now() ELSE identity_offboarding_jobs.available_at END,
+       completed_at=CASE WHEN identity_offboarding_jobs.state='SUCCEEDED' THEN NULL ELSE identity_offboarding_jobs.completed_at END,
+       updated_at=now()`, [subject, userId]);
 }
 
 async function activeActorPrincipal(
