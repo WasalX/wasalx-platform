@@ -164,7 +164,18 @@ export class PublicApiController {
       );
       const group = (
         await client.query(
-          "SELECT 1 FROM whatsapp_groups WHERE tenant_id=$1 AND id=$2",
+          `SELECT 1
+             FROM whatsapp_groups group_record
+             JOIN tenant_settings tenant
+               ON tenant.tenant_id=group_record.tenant_id
+             JOIN group_workspace_settings workspace
+               ON workspace.tenant_id=group_record.tenant_id
+              AND workspace.whatsapp_group_id=group_record.id
+            WHERE group_record.tenant_id=$1
+              AND group_record.id=$2
+              AND tenant.group_workspace_enabled
+              AND workspace.capture_enabled
+            FOR SHARE OF group_record,tenant,workspace`,
           [tenantId, groupId.toLowerCase()],
         )
       ).rows[0];
@@ -216,7 +227,7 @@ export class PublicApiController {
           tenantId,
           request.apiKey.id,
           groupId.toLowerCase(),
-          { note_id: id, idempotency_key: key },
+          { note_id: id },
           String(request.id),
         ],
       );

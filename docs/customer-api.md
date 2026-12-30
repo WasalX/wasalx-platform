@@ -6,7 +6,7 @@ The list of requests, fields, permissions, events and retry times is [packages/c
 
 ## API keys
 
-- A key reads one workspace and cannot change anything. The workspace comes from the key, never from the request.
+- A key is bound to one workspace and can only perform the published operations for its scopes. The workspace comes from the key, never from the request.
 - The key is shown once. The database stores its SHA-256 digest, and the application role cannot read the digest back.
 - A person can only give a key permissions they have. Creating a key needs a recent privileged sign-in; revoking does not, so a leaked key can be stopped at once.
 - A key stops working when it is revoked, when it expires, or while the workspace is not active. It keeps working after the person who made it leaves.

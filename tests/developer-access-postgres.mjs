@@ -376,6 +376,28 @@ export async function verifyDeveloperAccess({
       authorization: `Bearer ${full}`,
       "idempotency-key": "customer-note-1",
     };
+    const disabledNote = await call(
+      "POST",
+      `/api/v1/groups/${records.group}/notes`,
+      { text: "Workspace history is disabled" },
+      {
+        authorization: `Bearer ${full}`,
+        "idempotency-key": "customer-note-disabled",
+      },
+    );
+    assert.equal(disabledNote.status, 404);
+    await withFixtureTenant(admin, one.tenant, async () => {
+      await admin.query(
+        "UPDATE tenant_settings SET group_workspace_enabled=true WHERE tenant_id=$1",
+        [one.tenant],
+      );
+      await admin.query(
+        `INSERT INTO group_workspace_settings
+          (tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by)
+         VALUES ($1,$2,true,now(),90,'RESTRICTED',$3)`,
+        [one.tenant, records.group, one.user],
+      );
+    });
     assert.equal(
       (
         await call(
@@ -400,6 +422,13 @@ export async function verifyDeveloperAccess({
     assert.equal(note.headers["x-api-version"], "1");
     assert.equal(note.body.group_id, records.group);
     assert.equal(note.body.duplicate, false);
+    const storedNote = (
+      await admin.query(
+        "SELECT body FROM group_notes WHERE tenant_id=$1 AND id=$2",
+        [one.tenant, note.body.id],
+      )
+    ).rows[0];
+    assert.equal(storedNote.body, "A private integration note");
     const replay = await call(
       "POST",
       `/api/v1/groups/${records.group}/notes`,
@@ -422,12 +451,14 @@ export async function verifyDeveloperAccess({
     );
     const noteAudit = (
       await admin.query(
-        "SELECT actor_type,actor_id,action,target_id FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='customer_api.group_note_added'",
+        "SELECT actor_type,actor_id,action,target_id,new_value FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='customer_api.group_note_added'",
         [one.tenant, records.group],
       )
     ).rows;
     assert.equal(noteAudit.length, 1);
     assert.equal(noteAudit[0].actor_type, "API_KEY");
+    assert.deepEqual(noteAudit[0].new_value, { note_id: note.body.id });
+    assert.doesNotMatch(JSON.stringify(noteAudit[0].new_value), /customer-note-1/u);
     const firstPage = await asKey(full, "/api/v1/audit-events?limit=1");
     const secondPage = await asKey(
       full,
