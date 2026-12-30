@@ -27,12 +27,19 @@ import {
   smtpTransportOptions,
 } from "../services/invitation-mailer/dist/provider.js";
 import { InvitationMailerProcessor, nextAttempt } from "../services/invitation-mailer/dist/processor.js";
-import { invitationExpiry } from "../services/invitation-mailer/dist/repository.js";
+import { fairTenantBatchCap, invitationExpiry } from "../services/invitation-mailer/dist/repository.js";
 import { MailerSecretError } from "../services/invitation-mailer/dist/secrets.js";
 
 const tenantId = "11111111-1111-4111-8111-111111111111";
 const workerId = "22222222-2222-4222-8222-222222222222";
 const deliveryId = "33333333-3333-4333-8333-333333333333";
+
+test("shared mailer claims cap each tenant in the first round", () => {
+  assert.equal(fairTenantBatchCap(10, 3), 4);
+  assert.equal(fairTenantBatchCap(10, 10), 1);
+  assert.equal(fairTenantBatchCap(10, 1), 10);
+  assert.equal(fairTenantBatchCap(10, 0), 10);
+});
 
 test("mailer production configuration requires a live HTTPS or TLS-required SMTP provider", () => {
   const base = {
@@ -71,6 +78,16 @@ test("mailer production configuration requires a live HTTPS or TLS-required SMTP
   assert.equal(config.port, 8085);
   assert.equal(config.secretSidecarUrl.pathname, "/v1/");
   assert.equal(config.testRecipients, undefined);
+  assert.equal(config.invitationBatchSize, 10);
+  assert.equal(config.notificationBatchSize, 10);
+  const budgets = loadInvitationMailerConfig({
+    ...base,
+    INVITATION_EMAIL_PROVIDER_URL: "https://email.internal/v1/send",
+    INVITATION_MAILER_INVITATION_BATCH_SIZE: "3",
+    INVITATION_MAILER_NOTIFICATION_BATCH_SIZE: "17",
+  });
+  assert.equal(budgets.invitationBatchSize, 3);
+  assert.equal(budgets.notificationBatchSize, 17);
   const mailFence = "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST";
   const email = ["fixture_2718", "example.test"].join("@");
   const withFence = value => loadInvitationMailerConfig({
