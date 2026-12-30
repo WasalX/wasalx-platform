@@ -111,10 +111,8 @@ export function runMigrationNumberCheck(event, base) {
       });
       checkNumbers(added, migrationsInTree("FETCH_HEAD"));
     }
-  } else if (event === "merge_group") {
-    checkNumbers(migrationsInTree("HEAD"), new Map());
   } else {
-    throw new Error("Expected a pull request base or a merge group.");
+    throw new Error("Expected a pull request base.");
   }
 }
 

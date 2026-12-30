@@ -1,0 +1,58 @@
+name: Prepare pinned source hooks
+description: Restore, install, and prefetch the repository's pinned pre-commit and pipx hook tools.
+inputs:
+  save:
+    description: Save the prepared hook environments in the hosted cache.
+    default: "false"
+outputs:
+  cache-hit:
+    description: Whether the source-hook cache was restored exactly.
+    value: ${{ steps.source-hooks-cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve source hook runtime versions
+      id: source-hook-runtime
+      shell: bash
+      run: |
+        node_version=$(node --version)
+        python_version=$(python3 -c 'import platform; print(platform.python_version())')
+        ruby_version=$(ruby -e 'print RUBY_VERSION')
+        printf 'versions=node-%s-python-%s-ruby-%s\n' \
+          "$node_version" "$python_version" "$ruby_version" >> "$GITHUB_OUTPUT"
+    - name: Restore source hook environments
+      id: source-hooks-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/pre-commit
+          .git/source-hook-pipx
+        key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
+    - name: Install source hook environments
+      if: steps.source-hooks-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PIPX_HOME: ${{ github.workspace }}/.git/source-hook-pipx
+      run: pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit install-hooks
+    - name: Prepare pinned source-hook tools
+      shell: bash
+      run: |
+        pins=$(ruby -ryaml -e '
+          hooks = YAML.safe_load_file(".pre-commit-config.yaml", aliases: true).fetch("repos").flat_map { |repo| repo.fetch("hooks") }
+          java = hooks.select { |hook| hook.fetch("entry", nil) == "bash .github/run-source-style-java.sh" }
+          abort "Missing Java source-hook pins" if java.empty?
+          java.each { |hook| puts hook.fetch("args").first(2).join("\t") }
+        ')
+        while IFS=$'\t' read -r url digest; do
+          bash .github/run-source-style-java.sh "$url" "$digest" --prefetch
+        done <<< "$pins"
+        bash .github/run-source-style-shellcheck.sh --prefetch
+        bash .github/run-source-style-shfmt.sh --prefetch
+        bash .github/run-source-style-freemarker.sh --prefetch
+    - if: inputs.save == 'true' && steps.source-hooks-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/pre-commit
+          .git/source-hook-pipx
+        key: ${{ steps.source-hooks-cache.outputs.cache-primary-key }}

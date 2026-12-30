@@ -4,6 +4,7 @@
   "defaultMs": 255,
   "firstShardSetupMs": 4000,
   "filesMs": {
+    "tests/review-gate.test.mjs": 255,
     "tests/account-availability.test.ts": 59,
     "tests/admin-bridge-fixture.test.mjs": 45,
     "tests/admin-splitting-performance.test.mjs": 79,
