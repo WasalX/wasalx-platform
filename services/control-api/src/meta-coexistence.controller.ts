@@ -2,6 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, ForbiddenExce
 import type { PoolClient } from "pg";
 import type { MetaCoexistenceConsentRequest, MetaCoexistenceContactView, MetaCoexistenceMessageView, MetaCoexistencePage, MetaCoexistenceSummary } from "@wasalx/core/meta-coexistence-contract";
 import { DatabaseService } from "./database.service.js";
+import { appendAudit, auditRequestMetadata } from "./audit.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import type { AuthenticatedRequest } from "./types.js";
@@ -93,10 +94,20 @@ export class MetaCoexistenceController {
     if (!process.env.PORTAL_PUBLIC_ORIGIN || request.headers.origin !== process.env.PORTAL_PUBLIC_ORIGIN) throw new ForbiddenException("Invalid origin");
     await this.read(request, id, async (client, contextId) => {
       await requirePrivilegedAuthentication(client, request.principal, "stopping Business app capture");
+      const before = (await client.query<{ consent_history: boolean; consent_contacts: boolean; consent_echoes: boolean; revision: string }>(
+        "SELECT consent_history,consent_contacts,consent_echoes,revision FROM meta_coexistence_contexts WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+        [request.principal.tenantId, contextId],
+      )).rows[0];
       const changed = await client.query(`UPDATE meta_coexistence_contexts SET consent_history=false,consent_contacts=false,consent_echoes=false,
         hold_reason='STOPPED',revision=revision+1,updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND revision=$3`,
       [request.principal.tenantId, contextId, body.expectedRevision]);
       if (changed.rowCount !== 1) throw new ConflictException("Capture changed. Refresh its status.");
+      await appendAudit(client, request.principal, {
+        action: "meta.coexistence.consent_changed", targetType: "meta_coexistence_context", targetId: contextId,
+        requestId: String(request.id), metadata: auditRequestMetadata(request, "meta_coexistence"),
+        previousValue: before ? { history: before.consent_history, contacts: before.consent_contacts, echoes: before.consent_echoes, revision: Number(before.revision) } : null,
+        newValue: { history: false, contacts: false, echoes: false, revision: Number(before?.revision ?? body.expectedRevision) + 1, holdReason: "STOPPED" },
+      });
     });
     return this.summary(request, id);
   }

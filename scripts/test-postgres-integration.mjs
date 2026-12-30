@@ -109,6 +109,7 @@ import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../test
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
 import { verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
 import { verifyPolicyResolver } from "../tests/policy-resolver-postgres.mjs";
+import { verifyAuditChains } from "../tests/audit-chain-postgres.mjs";
 
 const { shard, report, scenarios, workerDatabase } = parsePostgresShardArgs(process.argv.slice(2));
 const workerMode = workerDatabase !== undefined;
@@ -6289,6 +6290,10 @@ if (shouldRun("platformOperatorAudit")) {
     verifyPlatformOperatorAudit(adminUrl, platformOperationsUrl.toString()),
   );
   console.log(JSON.stringify({ platformOperatorAudit: result }));
+}
+if (shouldRun("auditChains")) {
+  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl));
+  console.log(JSON.stringify({ auditChains: result }));
 }
 if (!workerMode) {
   latestTemplateDb = await createLatestTemplateDatabase();

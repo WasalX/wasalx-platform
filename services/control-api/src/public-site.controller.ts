@@ -30,6 +30,7 @@ import {
 import { SecretProvisioningService } from "./secret-provisioning.service.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
+import type { FastifyRequest } from "fastify";
 
 const PURGE_INTERVAL_MS = 3_600_000;
 
@@ -95,15 +96,17 @@ export class PublicSiteController implements OnModuleInit, OnModuleDestroy {
   @Post("access-requests")
   @HttpCode(202)
   @Header("Cache-Control", "no-store")
-  async requestAccess(@Body() body: unknown) {
-    const parsed = parseAccessRequest(body);
+  async requestAccess(@Req() request: FastifyRequest | unknown, @Body() body?: unknown) {
+    const input = body === undefined ? request : body;
+    const requestId = request && typeof request === "object" && "id" in request ? String(request.id) : "public-access-request";
+    const parsed = parseAccessRequest(input);
     if (!parsed.ok)
       throw new BadRequestException({
         code: "ACCESS_REQUEST_INVALID",
         fields: parsed.invalid,
       });
     try {
-      await this.database.submitAccessRequest(parsed.request);
+      await this.database.submitAccessRequest(parsed.request, { requestId, traceId: requestId });
     } catch (error) {
       if (errorCode(error) === "54000")
         throw new HttpException({ code: "ACCESS_REQUEST_LIMIT" }, 429);
