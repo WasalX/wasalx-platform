@@ -264,7 +264,7 @@ export function Connections({
                 </button>
                 {loadError ? (
                   <p className={styles.loadError} role="alert">
-                    {t("tenant.connections.loadError")}
+                    {t("common.errors.generic")}
                   </p>
                 ) : null}
               </div>
