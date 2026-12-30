@@ -6327,7 +6327,7 @@ if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await r
 if(shouldRun("groupMemberRoutingBulk"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("groupMemberRoutingBulk",()=>verifyGroupMemberRoutingBulk(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Group member routing bulk PostgreSQL failed",error)}
 if (shouldRun("policyResolver")) {
   try {
-    const result = await runRegisteredScenario("policyResolver", () => verifyPolicyResolver(adminUrl, appUrl));
+    const result = await runRegisteredScenario("policyResolver", () => verifyPolicyResolver(adminUrl, appUrl, platformOperationsUrl.toString()));
     console.log(JSON.stringify({ policyResolver: result }));
   } catch (error) {
     metaLifecycleFailures.push(error);

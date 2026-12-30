@@ -55,13 +55,13 @@ CREATE POLICY policy_definitions_visible ON public.policy_definitions
 ALTER TABLE public.policy_configuration_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.policy_configuration_versions FORCE ROW LEVEL SECURITY;
 CREATE POLICY policy_configuration_versions_visible ON public.policy_configuration_versions
-  USING (tenant_id IS NULL OR tenant_id=app.current_tenant_id())
-  WITH CHECK (tenant_id IS NULL OR tenant_id=app.current_tenant_id());
+  USING (tenant_id IS NULL OR tenant_id=NULLIF(current_setting('app.tenant_id',true),'')::uuid)
+  WITH CHECK (tenant_id IS NULL OR tenant_id=NULLIF(current_setting('app.tenant_id',true),'')::uuid);
 ALTER TABLE public.policy_configuration_heads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.policy_configuration_heads FORCE ROW LEVEL SECURITY;
 CREATE POLICY policy_configuration_heads_visible ON public.policy_configuration_heads
-  USING (tenant_id IS NULL OR tenant_id=app.current_tenant_id())
-  WITH CHECK (tenant_id IS NULL OR tenant_id=app.current_tenant_id());
+  USING (tenant_id IS NULL OR tenant_id=NULLIF(current_setting('app.tenant_id',true),'')::uuid)
+  WITH CHECK (tenant_id IS NULL OR tenant_id=NULLIF(current_setting('app.tenant_id',true),'')::uuid);
 
 CREATE OR REPLACE FUNCTION app.validate_policy_value(policy_key_value text, value_value jsonb)
 RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=on AS $$
@@ -184,6 +184,10 @@ BEGIN
   END IF;
   IF scope_type_value='SYSTEM' AND (scope_id_value IS NOT NULL OR tenant_id_value IS NOT NULL) THEN RAISE EXCEPTION 'SYSTEM scope has no ID' USING ERRCODE='22023'; END IF;
   IF scope_type_value='PLAN' AND (scope_id_value IS NULL OR tenant_id_value IS NOT NULL) THEN RAISE EXCEPTION 'PLAN scope requires a global ID' USING ERRCODE='22023'; END IF;
+  IF scope_type_value IN ('SYSTEM','PLAN')
+     AND NOT pg_has_role(session_user,'wasalx_platform_operations_client','MEMBER') THEN
+    RAISE EXCEPTION 'Global policy writes require platform authority' USING ERRCODE='42501';
+  END IF;
   IF scope_type_value='TENANT' AND (scope_id_value IS NULL OR tenant_id_value IS NULL OR scope_id_value<>tenant_id_value) THEN RAISE EXCEPTION 'TENANT scope requires its tenant ID' USING ERRCODE='22023'; END IF;
   IF scope_type_value IN ('TEAM','MAILBOX','USER') AND (scope_id_value IS NULL OR tenant_id_value IS NULL) THEN RAISE EXCEPTION 'Tenant scope requires an ID' USING ERRCODE='22023'; END IF;
   IF scope_type_value IN ('TENANT','TEAM','MAILBOX','USER')
@@ -234,7 +238,7 @@ GRANT EXECUTE ON FUNCTION app.validate_policy_value(text,jsonb),app.validate_pol
 REVOKE ALL ON FUNCTION app.resolve_policy_configuration(text,uuid,uuid,uuid,uuid,uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.save_policy_configuration(text,text,uuid,uuid,jsonb,bigint,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.resolve_policy_configuration(text,uuid,uuid,uuid,uuid,uuid) TO wasalx_app,wasalx_tenant_admin_writer;
-GRANT EXECUTE ON FUNCTION app.save_policy_configuration(text,text,uuid,uuid,jsonb,bigint,text,text) TO wasalx_app,wasalx_tenant_admin_writer;
+GRANT EXECUTE ON FUNCTION app.save_policy_configuration(text,text,uuid,uuid,jsonb,bigint,text,text) TO wasalx_app,wasalx_tenant_admin_writer,wasalx_platform_operations_client;
 
 REVOKE ALL ON public.policy_definitions,public.policy_configuration_versions,public.policy_configuration_heads
   FROM PUBLIC,wasalx_app,wasalx_tenant_admin_writer;

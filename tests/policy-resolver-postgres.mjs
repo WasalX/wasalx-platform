@@ -27,7 +27,7 @@ async function withTenant(client, tenantId, work) {
   }
 }
 
-export async function verifyPolicyResolver(adminUrl, appUrl) {
+export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
   const admin = new Client({
     connectionString: adminUrl,
     statement_timeout: 15000,
@@ -36,8 +36,13 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
     connectionString: appUrl,
     statement_timeout: 15000,
   });
+  const platform = new Client({
+    connectionString: platformUrl,
+    statement_timeout: 15000,
+  });
   await admin.connect();
   await app.connect();
+  await platform.connect();
   const tenantId = randomUUID();
   const otherTenantId = randomUUID();
   const planId = randomUUID();
@@ -95,19 +100,44 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
         }),
       ],
     );
-    await withTenant(app, tenantId, async () => {
-      assert.equal(
-        (
-          await write("SYSTEM", null, null, {
-            nested: { shared: "system", system: true },
-          })
-        ).rows[0].version,
-        "1",
+    const platformWrite = (scope, id, value, expected = 0) =>
+      platform.query(
+        "SELECT * FROM app.save_policy_configuration($1,$2,$3,NULL,$4::jsonb,$5,$6,$7)",
+        [
+          policyKey,
+          scope,
+          id,
+          JSON.stringify(value),
+          expected,
+          "platform-fixture",
+          randomUUID(),
+        ],
       );
-      assert.equal(
-        (await write("PLAN", planId, null, { nested: { plan: true } })).rows[0]
-          .version,
-        "1",
+    assert.equal(
+      (
+        await platformWrite("SYSTEM", null, {
+          nested: { shared: "system", system: true },
+        })
+      ).rows[0].version,
+      "1",
+      "platform scope may write SYSTEM policy",
+    );
+    assert.equal(
+      (await platformWrite("PLAN", planId, { nested: { plan: true } })).rows[0]
+        .version,
+      "1",
+      "platform scope may write PLAN policy",
+    );
+    await withTenant(app, tenantId, async () => {
+      await expectFailure(
+        app,
+        () => write("SYSTEM", null, null, { nested: { blocked: true } }),
+        "42501",
+      );
+      await expectFailure(
+        app,
+        () => write("PLAN", planId, null, { nested: { blocked: true } }),
+        "42501",
       );
       assert.equal(
         (
@@ -274,6 +304,7 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
     return { tenantId, policyKey };
   } finally {
     await app.end();
+    await platform.end();
     // Audit rows are append-only and intentionally retain this synthetic tenant in the isolated test database.
     await admin.end();
   }
