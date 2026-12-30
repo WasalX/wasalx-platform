@@ -296,7 +296,6 @@
       "types": "./dist/platform-settings.d.ts",
       "default": "./dist/platform-settings.js"
     }
-    }
   },
   "files": [
     "dist",
