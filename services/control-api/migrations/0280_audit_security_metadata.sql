@@ -37,4 +37,6 @@ ALTER TABLE public.platform_operations_audit_events
 
 CREATE INDEX audit_events_trace_id_idx ON public.audit_events (tenant_id, trace_id) WHERE trace_id IS NOT NULL;
 CREATE INDEX platform_operations_audit_trace_id_idx ON public.platform_operations_audit_events (trace_id) WHERE trace_id IS NOT NULL;
+GRANT USAGE ON SCHEMA public TO wasalx_platform_operations_client;
 GRANT INSERT ON public.platform_operations_audit_events TO wasalx_app;
+GRANT INSERT ON public.platform_operations_audit_events TO wasalx_platform_operations_client;
