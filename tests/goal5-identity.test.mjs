@@ -71,10 +71,32 @@ test("SAML adapter validates the certificate and keeps verified-domain and step-
 });
 
 test("SAML certificate input accepts PEM line breaks and canonicalizes one-line API values", async () => {
-  const service = new IdentityProvidersService({ enabled: true, admin: async () => new Response(null, { status: 404 }) });
-  const oneLine = "-----BEGIN CERTIFICATE----- MIIB\n -----END CERTIFICATE-----";
-  assert.equal(service.discoverSaml("https://idp.example.test/entity", "https://idp.example.test/sso", oneLine)?.signingCertificate, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----");
-  assert.equal(providerInput({ name: "Acme", protocol: "saml", samlEntityId: "https://idp.example.test/entity", samlSsoUrl: "https://idp.example.test/sso", samlCertificate: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----", expectedVersion: 0 }).samlCertificate, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----");
+  const service = new IdentityProvidersService({
+    enabled: true,
+    admin: async () => new Response(null, { status: 404 }),
+  });
+  const oneLine =
+    "-----BEGIN CERTIFICATE----- MIIB\n -----END CERTIFICATE-----";
+  assert.equal(
+    service.discoverSaml(
+      "https://idp.example.test/entity",
+      "https://idp.example.test/sso",
+      oneLine,
+    )?.signingCertificate,
+    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+  );
+  assert.equal(
+    providerInput({
+      name: "Acme",
+      protocol: "saml",
+      samlEntityId: "https://idp.example.test/entity",
+      samlSsoUrl: "https://idp.example.test/sso",
+      samlCertificate:
+        "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+      expectedVersion: 0,
+    }).samlCertificate,
+    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+  );
 });
 
 test("final offboarding disables the identity before revoking all sessions", async () => {
@@ -264,7 +286,8 @@ test("membership deletion is committed before remote offboarding runs", async ()
         deleted = true;
         return { rows: [] };
       }
-      if (sql.includes("INSERT INTO identity_offboarding_jobs")) return { rows: [] };
+      if (sql.includes("INSERT INTO identity_offboarding_jobs"))
+        return { rows: [] };
       if (sql.includes("INSERT INTO audit_events")) return { rows: [] };
       throw new Error(`unexpected query: ${sql}`);
     },
@@ -287,20 +310,89 @@ test("membership deletion is committed before remote offboarding runs", async ()
 });
 
 test("a failed membership transaction cannot trigger remote offboarding", async () => {
-  const request = { id: "failed-transaction", principal: { subject: "owner", userId: "10000000-0000-4000-8000-000000000001", tenantId: "20000000-0000-4000-8000-000000000002", email: "owner@example.test", displayName: "Owner", role: "tenant_owner", authenticatedAt: Math.floor(Date.now() / 1000), authenticationMethods: ["mfa"] } };
-  const target = { id: "30000000-0000-4000-8000-000000000003", user_id: "40000000-0000-4000-8000-000000000004", oidc_subject: "target-subject", email: "target@example.test", display_name: "Target", role: "agent", state: "ACTIVE", version: 1, whatsapp_numbers: [] };
-  const client = { query: async (sql) => { if (sql.includes("lock_tenant_membership_writes") || sql.includes("lock_identity_membership_writes")) return { rows: [] }; if (sql.includes("SELECT EXISTS") && sql.includes("person.oidc_subject")) return { rows: [{ active: false }] }; if (sql.startsWith("SELECT privileged_reauth_minutes")) return { rows: [{ privileged_reauth_minutes: 15 }] }; if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] }; if (sql.includes("FOR UPDATE OF m")) return { rows: [target] }; if (sql.startsWith("DELETE FROM tenant_memberships")) throw new Error("database commit failed"); throw new Error(`unexpected query: ${sql}`); } };
+  const request = {
+    id: "failed-transaction",
+    principal: {
+      subject: "owner",
+      userId: "10000000-0000-4000-8000-000000000001",
+      tenantId: "20000000-0000-4000-8000-000000000002",
+      email: "owner@example.test",
+      displayName: "Owner",
+      role: "tenant_owner",
+      authenticatedAt: Math.floor(Date.now() / 1000),
+      authenticationMethods: ["mfa"],
+    },
+  };
+  const target = {
+    id: "30000000-0000-4000-8000-000000000003",
+    user_id: "40000000-0000-4000-8000-000000000004",
+    oidc_subject: "target-subject",
+    email: "target@example.test",
+    display_name: "Target",
+    role: "agent",
+    state: "ACTIVE",
+    version: 1,
+    whatsapp_numbers: [],
+  };
+  const client = {
+    query: async (sql) => {
+      if (
+        sql.includes("lock_tenant_membership_writes") ||
+        sql.includes("lock_identity_membership_writes")
+      )
+        return { rows: [] };
+      if (sql.includes("SELECT EXISTS") && sql.includes("person.oidc_subject"))
+        return { rows: [{ active: false }] };
+      if (sql.startsWith("SELECT privileged_reauth_minutes"))
+        return { rows: [{ privileged_reauth_minutes: 15 }] };
+      if (sql.includes("WHERE tenant_id=$1 AND user_id=$2"))
+        return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
+      if (sql.includes("FOR UPDATE OF m")) return { rows: [target] };
+      if (sql.startsWith("DELETE FROM tenant_memberships"))
+        throw new Error("database commit failed");
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  };
   const remoteCalls = [];
-  const controller = new TenantAdministrationController({ withTenant: async (_tenant, operation) => operation(client) }, {}, {}, { wake() {} }, { wake() {} }, { enabled: true, offboard: async () => remoteCalls.push("offboard") });
-  await assert.rejects(() => controller.removeMember(request, target.id, { expectedVersion: 1 }), /database commit failed/u);
+  const controller = new TenantAdministrationController(
+    { withTenant: async (_tenant, operation) => operation(client) },
+    {},
+    {},
+    { wake() {} },
+    { wake() {} },
+    { enabled: true, offboard: async () => remoteCalls.push("offboard") },
+  );
+  await assert.rejects(
+    () => controller.removeMember(request, target.id, { expectedVersion: 1 }),
+    /database commit failed/u,
+  );
   assert.deepEqual(remoteCalls, []);
 });
 
 test("offboarding worker retries remote failures", async () => {
-  const database = { claimIdentityOffboarding: async () => [{ subject: "target-subject", user_id: "user", attempts: 1 }], hasActiveMembership: async () => false, completeIdentityOffboarding: async () => { throw new Error("unexpected"); }, failIdentityOffboarding: async (subject, code) => { database.failure = { subject, code }; } };
-  const worker = new IdentityOffboardingService(database, { enabled: true, offboard: async () => { throw Object.assign(new Error("remote down"), { code: "REMOTE_DOWN" }); } });
+  const database = {
+    claimIdentityOffboarding: async () => [
+      { subject: "target-subject", user_id: "user", attempts: 1 },
+    ],
+    hasActiveMembership: async () => false,
+    completeIdentityOffboarding: async () => {
+      throw new Error("unexpected");
+    },
+    failIdentityOffboarding: async (subject, code) => {
+      database.failure = { subject, code };
+    },
+  };
+  const worker = new IdentityOffboardingService(database, {
+    enabled: true,
+    offboard: async () => {
+      throw Object.assign(new Error("remote down"), { code: "REMOTE_DOWN" });
+    },
+  });
   await worker.tick();
-  assert.deepEqual(database.failure, { subject: "target-subject", code: "REMOTE_DOWN" });
+  assert.deepEqual(database.failure, {
+    subject: "target-subject",
+    code: "REMOTE_DOWN",
+  });
 });
 
 test("identity membership serialization is shared by invitation inserts and offboarding", async () => {
