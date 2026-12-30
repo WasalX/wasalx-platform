@@ -7,7 +7,6 @@ import {assertMetaCredentialProof} from "../../../packages/core/src/meta-account
 import {MetaDirectEffectNotAttempted,assertMetaDirectAccountProof,MetaDirectIdentityError,parseMetaDirectRecipientSnapshot} from "../../../packages/core/src/meta-direct-identity.js";
 import { renderNumberedChoices, renderOutboundText } from "../../../packages/core/src/outbound-text.js";
 import type { AgentReplySignalInput, MessagingProviderAdapter } from "../../../packages/connectors/src/types.js";
-import type { ChannelCapabilities } from "../../../packages/core/src/messaging-contract.js";
 import { Buffer } from "node:buffer";
 import timers from "node:timers/promises";
 import { MetaGroupsAdapter, assertMetaTestOutboundAllowed } from "../../../packages/connectors/src/meta.js";
