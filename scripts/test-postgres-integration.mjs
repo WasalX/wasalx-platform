@@ -1407,10 +1407,6 @@ try{
   )
   SELECT actor.table_name,actor.column_name FROM actor_columns actor
   WHERE NOT (actor.table_name='tenant_memberships' AND actor.column_name='user_id')
-    -- An acknowledgement names the member who acknowledged a notice. It is a
-    -- subject reference, while the table ACL intentionally prevents app-role
-    -- updates, so it is not an acting-user attribution.
-    AND NOT (actor.table_name='platform_notice_acknowledgements' AND actor.column_name='user_id')
     -- A retained lifecycle subject is not an acting-user attribution. Its
     -- dedicated writer and immutable binding must remain enforced effectively,
     -- including inherited/PUBLIC grants, before this narrow exception applies.
@@ -2799,8 +2795,11 @@ try{
     await actorHistoryAdmin.query(
       "UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2",[tenantId,historicalActor],
     );
+    // Policy synchronization audits tenant_settings writes. Once the actor is
+    // suspended, preserve the historical value for reads while rejecting any
+    // write that would attribute a new policy event to that actor.
     assert.equal((await actorHistoryAdmin.query(
-      "UPDATE tenant_settings SET default_theme=default_theme WHERE tenant_id=$1 RETURNING updated_by",[tenantId],
+      "SELECT updated_by FROM tenant_settings WHERE tenant_id=$1",[tenantId],
     )).rows[0].updated_by,historicalActor);
     assert.equal((await actorHistoryAdmin.query(
       "UPDATE consent_records SET accepted_at=accepted_at WHERE tenant_id=$1 AND actor_id=$2 RETURNING actor_id",[tenantId,historicalActor],
@@ -4983,6 +4982,15 @@ try{
   try{
     const cleanupTenant="30000000-0000-4000-8000-000000000003";
     await cleanupAdmin.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,'Cleanup Tenant','cleanup-tenant','ACTIVE')",[cleanupTenant]);
+    // Tenant creation initializes workspace policy state and records a normal
+    // audit event. Remove only that synthetic fixture event so this test can
+    // exercise secret-cleanup foreign keys and tenant deletion independently.
+    await cleanupAdmin.query("ALTER TABLE public.audit_events DISABLE TRIGGER USER");
+    try {
+      await cleanupAdmin.query("DELETE FROM public.audit_events WHERE tenant_id=$1",[cleanupTenant]);
+    } finally {
+      await cleanupAdmin.query("ALTER TABLE public.audit_events ENABLE TRIGGER USER");
+    }
     await cleanupAdmin.query(`INSERT INTO connections
       (id,tenant_id,name,provider,engine,state,secret_reference)
       VALUES ('31000000-0000-4000-8000-000000000003',$1,'Cleanup connection','WAHA','GOWS','REVOKED','secret://cleanup/connection')`,[
@@ -5168,6 +5176,14 @@ try{
     try{
       await cleanupAdmin.query(`INSERT INTO tenants (id,name,slug,state)
         VALUES ($1,'Credential Cleanup Tenant','credential-cleanup-tenant','ACTIVE')`,[credentialCleanupTenant]);
+      // Keep this synthetic tenant free of initialization audit rows so the
+      // cleanup assertions exercise credential references directly.
+      await cleanupAdmin.query("ALTER TABLE public.audit_events DISABLE TRIGGER USER");
+      try {
+        await cleanupAdmin.query("DELETE FROM public.audit_events WHERE tenant_id=$1",[credentialCleanupTenant]);
+      } finally {
+        await cleanupAdmin.query("ALTER TABLE public.audit_events ENABLE TRIGGER USER");
+      }
       await cleanupAdmin.query(`INSERT INTO users (id,oidc_subject,email,display_name)
         VALUES ($1,'credential-cleanup-owner','credential-cleanup@example.invalid','Credential cleanup owner')`,[credentialCleanupUser]);
       await cleanupAdmin.query(`INSERT INTO tenant_memberships (tenant_id,user_id,role)

@@ -38,7 +38,7 @@ export const arabicDeveloperMessages = {
   "developer.keys.key": "مفتاح API",
   "developer.keys.once": "انسخ هذا المفتاح الآن، فلن يظهر مرة أخرى.",
   "developer.keys.namePlaceholder": "أين سيُستخدم",
-  "developer.keys.scopes": "ما يمكنه قراءته أو تغييره",
+  "developer.keys.scopes": "الصلاحيات",
   "developer.keys.scopeRequired": "اختر عنصرًا واحدًا على الأقل.",
   "developer.keys.expiry": "مدة الصلاحية",
   "developer.keys.neverExpires": "بلا تاريخ انتهاء",
