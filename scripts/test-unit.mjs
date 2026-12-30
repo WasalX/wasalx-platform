@@ -68,6 +68,7 @@ export const unitFiles = [
   "tests/people-roles.test.ts",
   "tests/platform-settings.test.mjs",
   "tests/platform-status.test.mjs",
+  "tests/policy-resolver.test.mjs",
   "tests/team-email-setup.test.mjs",
   "tests/bot-list-model.test.mjs",
   "tests/operator-input.test.mjs",
