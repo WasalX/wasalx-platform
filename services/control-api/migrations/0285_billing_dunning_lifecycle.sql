@@ -183,8 +183,6 @@ BEGIN
     lifecycle_state=EXCLUDED.lifecycle_state,grace_deadline=NULL,anchor_at=EXCLUDED.anchor_at,period_index=0,current_period_start=EXCLUDED.current_period_start,
     current_period_end=EXCLUDED.current_period_end,cancel_at_period_end=false,revision=s.revision+1,lifecycle_revision=s.lifecycle_revision+1,updated_at=now();
   IF trial_days_value=0 THEN PERFORM app.issue_billing_invoice(tenant_value,version_value,start_value,end_value); END IF;
-  PERFORM app.refresh_subscription_standing(tenant_value);
-  PERFORM app.refresh_billing_lifecycle(tenant_value);
 END $$;
 
 CREATE OR REPLACE FUNCTION app.refresh_subscription_standing(tenant_value uuid) RETURNS void
@@ -231,7 +229,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION app.advance_billing_periods(batch_size integer DEFAULT 50) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
-DECLARE s public.tenant_subscriptions;plan_value uuid;start_value timestamptz;end_value timestamptz;anchor_value timestamptz;index_value integer;length_value interval;changed integer:=0;overdue uuid;
+DECLARE s public.tenant_subscriptions;plan_value uuid;start_value timestamptz;end_value timestamptz;anchor_value timestamptz;index_value integer;length_value interval;changed integer:=0;overdue uuid;before_state text;before_lifecycle text;before_revision bigint;after_state text;after_lifecycle text;after_revision bigint;
 BEGIN
   IF batch_size NOT BETWEEN 1 AND 500 THEN RAISE EXCEPTION 'invalid batch' USING ERRCODE='22023'; END IF;
   FOR s IN SELECT sub.* FROM public.tenant_subscriptions sub JOIN public.tenants t ON t.id=sub.tenant_id WHERE sub.state<>'CANCELLED' AND sub.current_period_end<=now() AND t.state<>'DELETING' ORDER BY sub.current_period_end LIMIT batch_size FOR UPDATE OF sub SKIP LOCKED LOOP
@@ -250,7 +248,13 @@ BEGIN
   FOR overdue IN SELECT sub.tenant_id FROM public.tenant_subscriptions sub
     WHERE sub.state<>'CANCELLED' AND sub.lifecycle_state IN ('TRIAL','ACTIVE','PAST_DUE','GRACE','READ_ONLY','SUSPENDED','RECOVERED')
     LIMIT batch_size FOR UPDATE OF sub SKIP LOCKED LOOP
-    PERFORM app.refresh_subscription_standing(overdue); PERFORM app.refresh_billing_lifecycle(overdue); changed:=changed+1;
+    SELECT state,lifecycle_state,revision INTO before_state,before_lifecycle,before_revision
+      FROM public.tenant_subscriptions WHERE tenant_id=overdue;
+    PERFORM app.refresh_subscription_standing(overdue); PERFORM app.refresh_billing_lifecycle(overdue);
+    SELECT state,lifecycle_state,revision INTO after_state,after_lifecycle,after_revision
+      FROM public.tenant_subscriptions WHERE tenant_id=overdue;
+    IF before_state IS DISTINCT FROM after_state OR before_lifecycle IS DISTINCT FROM after_lifecycle
+      OR before_revision IS DISTINCT FROM after_revision THEN changed:=changed+1; END IF;
   END LOOP;
   RETURN changed+app.clear_closed_billing(batch_size);
 END $$;

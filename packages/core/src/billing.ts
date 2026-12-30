@@ -104,7 +104,14 @@ export type BillingProfile = {
 export type BillingAccount = {
   subscription: {
     state: "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELLED";
-    lifecycleState: "TRIAL" | "ACTIVE" | "PAST_DUE" | "GRACE" | "READ_ONLY" | "SUSPENDED" | "RECOVERED";
+    lifecycleState:
+      | "TRIAL"
+      | "ACTIVE"
+      | "PAST_DUE"
+      | "GRACE"
+      | "READ_ONLY"
+      | "SUSPENDED"
+      | "RECOVERED";
     plan: BillingPlan;
     nextPlan: BillingPlan | null;
     periodStart: string;

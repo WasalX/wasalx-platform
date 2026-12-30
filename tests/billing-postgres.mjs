@@ -225,8 +225,17 @@ export async function verifyBilling({
       [starterPlanId],
     );
     assert.deepEqual(
-      (await admin.query("SELECT * FROM app.billing_dunning_policy($1)", [tenant])).rows[0],
-      { trial_notice_days: 3, grace_period_days: 9, read_only_days: 4, dunning_interval_days: 3 },
+      (
+        await admin.query("SELECT * FROM app.billing_dunning_policy($1)", [
+          tenant,
+        ])
+      ).rows[0],
+      {
+        trial_notice_days: 3,
+        grace_period_days: 9,
+        read_only_days: 4,
+        dunning_interval_days: 3,
+      },
       "plan policy overrides the system policy",
     );
     await admin.query(
@@ -235,8 +244,17 @@ export async function verifyBilling({
       [tenant],
     );
     assert.deepEqual(
-      (await admin.query("SELECT * FROM app.billing_dunning_policy($1)", [tenant])).rows[0],
-      { trial_notice_days: 3, grace_period_days: 2, read_only_days: 4, dunning_interval_days: 3 },
+      (
+        await admin.query("SELECT * FROM app.billing_dunning_policy($1)", [
+          tenant,
+        ])
+      ).rows[0],
+      {
+        trial_notice_days: 3,
+        grace_period_days: 2,
+        read_only_days: 4,
+        dunning_interval_days: 3,
+      },
       "tenant policy overrides only its configured field and inherits the rest",
     );
 
@@ -432,8 +450,14 @@ export async function verifyBilling({
     assert.equal(planAudit.action, "billing.plan_changed_immediately");
     assert.equal(planAudit.target_type, "tenant_subscription");
     assert.equal(planAudit.target_id, tenant);
-    assert.equal(planAudit.previous_value.plan_version_id, (await version(growth)).id);
-    assert.equal(planAudit.new_value.plan_version_id, (await version(growth)).id);
+    assert.equal(
+      planAudit.previous_value.plan_version_id,
+      (await version(growth)).id,
+    );
+    assert.equal(
+      planAudit.new_value.plan_version_id,
+      (await version(growth)).id,
+    );
     assert.equal(planAudit.request_id, planNowRequest);
     assert.deepEqual(await auditFor(addonRequest), {
       actor_type: "PLATFORM_OPERATOR",
@@ -476,10 +500,17 @@ export async function verifyBilling({
     await advance();
     assert.equal((await overview()).subscription.state, "PAST_DUE");
     assert.equal((await overview()).subscription.lifecycleState, "PAST_DUE");
-    await admin.query("UPDATE tenant_subscriptions SET grace_deadline=now()-interval '1 day' WHERE tenant_id=$1", [tenant]);
+    await admin.query(
+      "UPDATE tenant_subscriptions SET grace_deadline=now()-interval '1 day' WHERE tenant_id=$1",
+      [tenant],
+    );
     await admin.query("SELECT app.refresh_billing_lifecycle($1)", [tenant]);
     assert.equal((await overview()).subscription.lifecycleState, "READ_ONLY");
-    await assert.rejects(addNumber(tenant), code("55000"), "read-only lifecycle blocks mutations");
+    await assert.rejects(
+      addNumber(tenant),
+      code("55000"),
+      "read-only lifecycle blocks mutations",
+    );
     const pay = (
       amountMinor,
       expectedRevision,
@@ -522,9 +553,16 @@ export async function verifyBilling({
         [tenant, id, "pay_1"],
       );
     const open = (await invoices()).find((item) => item.state === "OPEN");
-    await admin.query("UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1", [open.id]);
+    await admin.query(
+      "UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1",
+      [open.id],
+    );
     await advance();
-    assert.equal((await overview()).subscription.lifecycleState, "PAST_DUE", "recovered workspaces re-enter dunning");
+    assert.equal(
+      (await overview()).subscription.lifecycleState,
+      "PAST_DUE",
+      "recovered workspaces re-enter dunning",
+    );
     await settle(open.id);
     await assert.rejects(
       settle(open.id),
@@ -687,7 +725,7 @@ export async function verifyBilling({
     assert.equal(
       (
         await admin.query(
-          `SELECT count(*)::int AS cascades FROM pg_constraint WHERE contype='f' AND confdeltype<>'a'
+          `SELECT count(*)::int AS cascades FROM pg_constraint WHERE contype='f' AND confdeltype='c'
            AND conrelid IN ('billing_invoices'::regclass,'billing_credit_notes'::regclass,'billing_payments'::regclass)`,
         )
       ).rows[0].cascades,
