@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  postgresScenarioSelection,
+  shouldRunDevInstall,
+} from "../scripts/ci-selection.mjs";
+import { unitFilesNeedRubyOrAddon } from "../scripts/affected-unit-tests.mjs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const change = (file) => ({ status: "M", file });
+
+test("DEV install selection stays off ordinary application and test changes", () => {
+  assert.equal(shouldRunDevInstall([change("app/page.tsx")]), false);
+  assert.equal(
+    shouldRunDevInstall([change("services/control-api/src/users.ts")]),
+    false,
+  );
+  assert.equal(shouldRunDevInstall([change("tests/users.test.mjs")]), false);
+  assert.equal(
+    shouldRunDevInstall([change("scripts/dev-install/test_pull_agent.py")]),
+    true,
+  );
+  assert.equal(
+    shouldRunDevInstall([change("infra/docker/full/portal/entrypoint.sh")]),
+    true,
+  );
+  assert.equal(shouldRunDevInstall([], true), true);
+});
+
+test("affected PostgreSQL selection uses a fail-closed migration core and deterministic hints", () => {
+  assert.deepEqual(
+    postgresScenarioSelection([
+      change("services/control-api/migrations/0042_add_rls.sql"),
+    ]),
+    [
+      "migrations",
+      "sharedCore",
+      "tenantIsolation",
+      "nativeRouting",
+      "nativeMembership",
+    ],
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
+      change("services/control-api/src/native-routing.repository.ts"),
+    ]),
+    ["clientRouting", "nativeRouting"],
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
+      change("services/control-api/src/http.controller.ts"),
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
+      change("services/connector-worker/src/worker.ts"),
+    ]),
+    [],
+  );
+});
+
+test("unit Ruby and add-on setup follows selected unit files", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-selection-ruby-"));
+  try {
+    mkdirSync(join(cwd, "tests"), { recursive: true });
+    writeFileSync(
+      join(cwd, "tests/pure.test.mjs"),
+      "import test from 'node:test';",
+    );
+    writeFileSync(
+      join(cwd, "tests/zammad.test.mjs"),
+      "execFileSync('ruby', ['fixture.rb']);",
+    );
+    assert.equal(unitFilesNeedRubyOrAddon(["tests/pure.test.mjs"], cwd), false);
+    assert.equal(
+      unitFilesNeedRubyOrAddon(["tests/zammad.test.mjs"], cwd),
+      true,
+    );
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("Wave 2A workflow contracts keep docs, image, and Ready PR gates explicit", () => {
+  const workflow = readFileSync(
+    new URL("../.github/workflows/ci.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    workflow,
+    /types: \[opened, synchronize, reopened, ready_for_review\]/u,
+  );
+  assert.match(workflow, /dev-install-dryrun:\n {4}needs: changes/u);
+  assert.match(workflow, /uses: \.\/\.github\/actions\/ci-pnpm/u);
+  assert.match(workflow, /\*\*\/\.dockerignore/u);
+  assert.match(workflow, /infra\/docker\/full\/\*\*/u);
+  assert.match(workflow, /postgres-pr-integration:/u);
+  assert.match(workflow, /!github\.event\.pull_request\.draft/u);
+  assert.match(workflow, /steps\.selection\.outputs\.integration/u);
+  const portal = workflow.slice(
+    workflow.indexOf("  portal-http:"),
+    workflow.indexOf("  portal-browser-build:"),
+  );
+  assert.doesNotMatch(portal, /build-portal-twice\.sh/u);
+  assert.match(portal, /pnpm run build/u);
+});

@@ -2,6 +2,7 @@ import "../tests/helpers/operator-input-fixtures.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { validateUnitAddonInputs } from "./fetch-zammad-addon.mjs";
 import { ciRuntime } from "./release/ci-browser-runtime.mjs";
@@ -567,6 +568,18 @@ export const unitFiles = [
 export const { unitAllowlist } = JSON.parse(
   readFileSync(new URL("./hosted-ci-config.json", import.meta.url)),
 );
+const unitRubyOrAddonInput =
+  /["'\x60]ruby["'\x60]\s*,\s*(?:\[|["'\x60]-)|\bruby\s+-|\.zammad-addon|zammad-package|build\/zammad|["'\x60][\w./-]+\.rb["'\x60]/u;
+
+export function unitFilesNeedRubyOrAddon(files, cwd = process.cwd()) {
+  return files.some((file) => {
+    try {
+      return unitRubyOrAddonInput.test(readFileSync(join(cwd, file), "utf8"));
+    } catch {
+      return true;
+    }
+  });
+}
 const localUnitFiles = [
   ...unitFiles,
   ...Object.keys(unitAllowlist).filter(
@@ -579,10 +592,12 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   try {
-    validateUnitAddonInputs();
-    console.log(
-      `Unit Ruby prerequisite: ${unitRubyPrerequisite()} (minitest available)`,
-    );
+    if (unitFilesNeedRubyOrAddon(localUnitFiles)) {
+      validateUnitAddonInputs();
+      console.log(
+        `Unit Ruby prerequisite: ${unitRubyPrerequisite()} (minitest available)`,
+      );
+    }
     // Bound file workers on the shared runner; suites also spawn Ruby/Python children.
     const result = spawnSync(
       process.execPath,
