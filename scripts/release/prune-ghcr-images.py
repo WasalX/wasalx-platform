@@ -35,11 +35,16 @@ def _pages(raw: str | bytes, subject: str) -> list[dict]:
     except (TypeError, json.JSONDecodeError) as error:
         raise ValueError(f"Invalid GitHub API response for {subject}") from error
     require(
-        isinstance(value, list) and value and all(isinstance(page, list) for page in value),
+        isinstance(value, list)
+        and value
+        and all(isinstance(page, list) for page in value),
         f"Incomplete GitHub API pagination for {subject}",
     )
     result = [item for page in value for item in page]
-    require(all(isinstance(item, dict) for item in result), f"Invalid GitHub API rows for {subject}")
+    require(
+        all(isinstance(item, dict) for item in result),
+        f"Invalid GitHub API rows for {subject}",
+    )
     return result
 
 
@@ -62,7 +67,9 @@ def catalog_images() -> list[str]:
     require(
         isinstance(rows, list)
         and len(rows) == 21
-        and all(isinstance(row, dict) and isinstance(row.get("image"), str) for row in rows),
+        and all(
+            isinstance(row, dict) and isinstance(row.get("image"), str) for row in rows
+        ),
         "Invalid image catalog",
     )
     images = [row["image"] for row in rows]
@@ -88,12 +95,17 @@ def version_tags(version: dict) -> list[str]:
     metadata = version.get("metadata")
     container = metadata.get("container") if isinstance(metadata, dict) else None
     tags = container.get("tags") if isinstance(container, dict) else None
-    require(isinstance(tags, list) and all(isinstance(tag, str) for tag in tags), "Invalid GHCR tag metadata")
+    require(
+        isinstance(tags, list) and all(isinstance(tag, str) for tag in tags),
+        "Invalid GHCR tag metadata",
+    )
     return tags
 
 
 def protected_tag(tag: str, releases: set[str]) -> bool:
-    return tag in PROTECTED_TAGS or tag.startswith(("v", "buildcache")) or tag in releases
+    return (
+        tag in PROTECTED_TAGS or tag.startswith(("v", "buildcache")) or tag in releases
+    )
 
 
 def plan_prune(
@@ -111,7 +123,9 @@ def plan_prune(
     for version in versions:
         require(isinstance(version, dict), "Invalid GHCR version")
         version_id = version.get("id")
-        require(isinstance(version_id, int) and version_id > 0, "Invalid GHCR version ID")
+        require(
+            isinstance(version_id, int) and version_id > 0, "Invalid GHCR version ID"
+        )
         created = parse_time(version.get("created_at", ""))
         tags = version_tags(version)
         normalized.append(
@@ -153,7 +167,11 @@ def plan_prune(
                 if (match := REFERRER_TAG.fullmatch(tag))
             ]
             if parents and all(
-                any(parent == candidate["digest"] and candidate["id"] in stale_parent_ids for candidate in normalized)
+                any(
+                    parent == candidate["digest"]
+                    and candidate["id"] in stale_parent_ids
+                    for candidate in normalized
+                )
                 for parent in parents
             ):
                 delete, reason = True, "stale referrer for deleted commit image"
@@ -161,7 +179,15 @@ def plan_prune(
                 reason = "referrer parent is retained or unavailable"
             else:
                 reason = "unidentified or non-commit version"
-        decisions.append({"id": row["id"], "digest": row["digest"], "tags": row["tags"], "delete": delete, "reason": reason})
+        decisions.append(
+            {
+                "id": row["id"],
+                "digest": row["digest"],
+                "tags": row["tags"],
+                "delete": delete,
+                "reason": reason,
+            }
+        )
     return decisions
 
 
@@ -174,7 +200,9 @@ def release_protection() -> tuple[set[str], set[str]]:
         require(isinstance(tag, str) and tag, "Invalid GitHub release tag")
         tags.add(tag)
         release_id = release.get("id")
-        require(isinstance(release_id, int) and release_id > 0, "Invalid GitHub release ID")
+        require(
+            isinstance(release_id, int) and release_id > 0, "Invalid GitHub release ID"
+        )
         assets = paginated(
             f"repos/{REPOSITORY}/releases/{release_id}/assets?per_page=100",
             f"assets for release {release_id}",
@@ -184,7 +212,10 @@ def release_protection() -> tuple[set[str], set[str]]:
             if asset.get("name") != "images-manifest.json":
                 continue
             asset_id = asset.get("id")
-            require(isinstance(asset_id, int) and asset_id > 0, "Invalid release manifest asset ID")
+            require(
+                isinstance(asset_id, int) and asset_id > 0,
+                "Invalid release manifest asset ID",
+            )
             raw = gh_api(
                 [
                     f"repos/{REPOSITORY}/releases/assets/{asset_id}",
@@ -217,9 +248,16 @@ def recent_manifest_digests(now: datetime) -> set[str]:
     )
     valid = []
     for run in runs:
-        run_id, head_sha, created = run.get("id"), run.get("head_sha"), run.get("created_at")
+        run_id, head_sha, created = (
+            run.get("id"),
+            run.get("head_sha"),
+            run.get("created_at"),
+        )
         require(isinstance(run_id, int) and run_id > 0, "Invalid main run ID")
-        require(isinstance(head_sha, str) and COMMIT_TAG.fullmatch(head_sha), "Invalid main run SHA")
+        require(
+            isinstance(head_sha, str) and COMMIT_TAG.fullmatch(head_sha),
+            "Invalid main run SHA",
+        )
         valid.append((parse_time(created), run_id, head_sha))
     valid.sort(reverse=True)
     # Re-runs of one commit must not consume one of the twenty distinct
@@ -230,7 +268,9 @@ def recent_manifest_digests(now: datetime) -> set[str]:
     valid = list(unique.values())
     valid.sort(reverse=True)
     cutoff = now - timedelta(days=RETENTION_DAYS)
-    selected = valid[:RECENT_MANIFESTS] + [row for row in valid[RECENT_MANIFESTS:] if row[0] >= cutoff]
+    selected = valid[:RECENT_MANIFESTS] + [
+        row for row in valid[RECENT_MANIFESTS:] if row[0] >= cutoff
+    ]
     selected = {(run_id, head_sha) for _, run_id, head_sha in selected}
     protected = set()
     for run_id, head_sha in selected:
@@ -238,18 +278,33 @@ def recent_manifest_digests(now: datetime) -> set[str]:
             f"repos/{REPOSITORY}/actions/runs/{run_id}/artifacts?name=images-manifest&per_page=100",
             f"images-manifest artifacts for run {run_id}",
         )
-        candidates = [artifact for artifact in artifacts if artifact.get("expired") is False]
-        require(len(candidates) == 1, f"Expected one retained manifest artifact for run {run_id}")
+        candidates = [
+            artifact for artifact in artifacts if artifact.get("expired") is False
+        ]
+        require(
+            len(candidates) == 1,
+            f"Expected one retained manifest artifact for run {run_id}",
+        )
         artifact_id = candidates[0].get("id")
-        require(isinstance(artifact_id, int) and artifact_id > 0, "Invalid manifest artifact ID")
-        raw_zip = gh_api([f"repos/{REPOSITORY}/actions/artifacts/{artifact_id}/zip"], binary=True)
+        require(
+            isinstance(artifact_id, int) and artifact_id > 0,
+            "Invalid manifest artifact ID",
+        )
+        raw_zip = gh_api(
+            [f"repos/{REPOSITORY}/actions/artifacts/{artifact_id}/zip"], binary=True
+        )
         try:
             with zipfile.ZipFile(io.BytesIO(raw_zip)) as archive:
                 names = archive.namelist()
-                require(names == ["images-manifest.json"], "Unexpected manifest artifact members")
+                require(
+                    names == ["images-manifest.json"],
+                    "Unexpected manifest artifact members",
+                )
                 manifest = json.loads(archive.read(names[0]))
         except (OSError, json.JSONDecodeError, zipfile.BadZipFile) as error:
-            raise ValueError(f"Invalid images-manifest artifact for run {run_id}") from error
+            raise ValueError(
+                f"Invalid images-manifest artifact for run {run_id}"
+            ) from error
         require(
             manifest.get("schemaVersion") == 1
             and manifest.get("repository") == REPOSITORY
@@ -260,10 +315,16 @@ def recent_manifest_digests(now: datetime) -> set[str]:
             f"Invalid publication manifest for run {run_id}",
         )
         for image, row in manifest["images"].items():
-            require(isinstance(image, str) and isinstance(row, dict), "Invalid manifest image row")
+            require(
+                isinstance(image, str) and isinstance(row, dict),
+                "Invalid manifest image row",
+            )
             digest = row.get("digest")
             require(DIGEST.fullmatch(digest or ""), "Invalid manifest image digest")
-            require(row.get("pullReference") == f"ghcr.io/wasalx/{image}@{digest}", "Invalid manifest pull reference")
+            require(
+                row.get("pullReference") == f"ghcr.io/wasalx/{image}@{digest}",
+                "Invalid manifest pull reference",
+            )
             protected.add(digest)
     return protected
 
@@ -278,9 +339,12 @@ def prune(*, dry_run: bool, now: datetime | None = None) -> int:
             f"repos/{REPOSITORY}/packages/container/{image}/versions?per_page=100",
             f"GHCR versions for {image}",
         )
-        decisions.extend((image, decision) for decision in plan_prune(
-            versions, protected_digests=protected, release_tags=releases, now=now
-        ))
+        decisions.extend(
+            (image, decision)
+            for decision in plan_prune(
+                versions, protected_digests=protected, release_tags=releases, now=now
+            )
+        )
     for image, decision in decisions:
         print(json.dumps({"image": image, **decision}, sort_keys=True))
         if decision["delete"] and not dry_run:
@@ -333,9 +397,14 @@ def main(argv: list[str] | None = None) -> int:
         now = parse_time(args.now) if args.now else None
         count = prune(dry_run=args.dry_run, now=now)
     except (RuntimeError, ValueError) as error:
-        print(f"::error::GHCR retention stopped without deleting versions: {error}", file=sys.stderr)
+        print(
+            f"::error::GHCR retention stopped without deleting versions: {error}",
+            file=sys.stderr,
+        )
         return 1
-    print(f"GHCR retention {'planned' if args.dry_run else 'deleted'} {count} stale version(s).")
+    print(
+        f"GHCR retention {'planned' if args.dry_run else 'deleted'} {count} stale version(s)."
+    )
     return 0
 
 
