@@ -82,6 +82,9 @@ const operatorSpecs = [
   "platform-worker-conflict.spec.ts",
 ];
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
+// Different spec files use isolated browser contexts and fixture-backed API data. Keep each file serial while
+// allowing independent files to consume two CI workers. Local runs stay single-worker for predictable debugging.
+const applicationWorkers = process.env.CI ? 2 : 1;
 
 // Playwright assigns whole spec groups in project order. English owner runs
 // start with desktop so the measured large group lands on shard 1. Arabic
@@ -110,7 +113,7 @@ export default defineConfig({
   fullyParallel: false,
   forbidOnly: true,
   retries: 0,
-  workers: 1,
+  workers: applicationWorkers,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   reporter: [
