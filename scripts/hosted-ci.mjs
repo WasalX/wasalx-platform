@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { matchesGlob, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { unitFiles } from "./test-unit.mjs";
+import { unitFiles, unitFilesNeedRubyOrAddon } from "./test-unit.mjs";
 import { validateUnitAddonInputs } from "./fetch-zammad-addon.mjs";
 
 const config = JSON.parse(
@@ -238,12 +238,17 @@ export async function collectFile(file, timeout = 45_000) {
 async function main() {
   const [mode, shard, total] = process.argv.slice(2);
   assert(["unit", "collection"].includes(mode), "Expected unit or collection");
-  if (mode === "unit") validateUnitAddonInputs();
-  const tracked = execFileSync("git", ["ls-files", "-z", "tests"], {
-    encoding: "utf8",
-  })
-    .split("\0")
-    .filter(Boolean);
+  let tracked;
+  try {
+    tracked = execFileSync("git", ["ls-files", "-z", "tests"], {
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter(Boolean);
+  } catch (error) {
+    if (mode === "unit") validateUnitAddonInputs();
+    throw error;
+  }
   const files =
     mode === "collection" ? collectionFiles(tracked) : inventory(tracked);
   assert(
@@ -256,6 +261,7 @@ async function main() {
         ? (await import("./affected-unit-tests.mjs")).selectUnitFiles(unitFiles)
         : { files: unitFiles, reason: "full suite for this event" };
     assert(candidates.length > 0, "Empty unit selection");
+    if (unitFilesNeedRubyOrAddon(candidates)) validateUnitAddonInputs();
     const selected = shardFiles(candidates, Number(shard), Number(total));
     const summary = `Unit shard ${shard}/${total}: ${selected.length} files (${candidates.length} of ${unitFiles.length} selected, ${reason})`;
     console.log(summary);

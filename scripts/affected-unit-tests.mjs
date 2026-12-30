@@ -22,6 +22,29 @@ const extensions = [
 
 const inventoryFile = "scripts/test-unit.mjs";
 const inventoryList = /export const unitFiles = \[[^\]]*\];/u;
+const rubyLaunch = /["'\x60]ruby["'\x60]\s*,\s*(?:\[|["'\x60]-)|\bruby\s+-/u;
+const addonInput =
+  /["'\x60](?:\.\.?\/)*(?:\.zammad-addon|zammad-package|build\/zammad)[/"'\x60]/u;
+const rubyScriptInput = /["'\x60][\w./-]+\.rb["'\x60]/u;
+
+export function unitFilesNeedRubyOrAddon(files, cwd = process.cwd()) {
+  return files.some((file) => {
+    let contents;
+    try {
+      contents = readFileSync(join(cwd, file), "utf8");
+    } catch {
+      // A non-checkout caller cannot prove that a selected test is pure Node.
+      // Keep the prerequisite fail-closed and let the add-on validator report
+      // the actionable missing input.
+      return true;
+    }
+    return (
+      rubyLaunch.test(contents) ||
+      addonInput.test(contents) ||
+      rubyScriptInput.test(contents)
+    );
+  });
+}
 // Every unit worker loads this module before its test file.
 const preload = "tests/helpers/operator-input-fixtures.mjs";
 // These name loaders and folders in patterns, or list files only in a repository

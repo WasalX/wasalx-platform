@@ -274,6 +274,103 @@ export class PlatformBillingController {
     return this.run(() => this.billing.catalog());
   }
 
+  @Get("tenants/:tenantId/addons")
+  addons(@Param("tenantId") tenantId: string) {
+    return this.run(() =>
+      this.billing.addons(parsed(() => billingId(tenantId))),
+    );
+  }
+
+  @Post("tenants/:tenantId/addons/:addonId")
+  @RequiresPlatform("costs:manage")
+  addonOverride(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+    @Param("addonId") addonId: string,
+    @Body() body: unknown,
+  ) {
+    const value = parsed(() => body as Record<string, unknown>);
+    const priceMinor =
+      value.priceMinor == null ? null : Number(value.priceMinor);
+    const quota = value.quota == null ? null : Number(value.quota);
+    if (
+      (priceMinor !== null &&
+        (!Number.isSafeInteger(priceMinor) || priceMinor < 0)) ||
+      (quota !== null && (!Number.isSafeInteger(quota) || quota < 0)) ||
+      (value.term !== null &&
+        value.term !== undefined &&
+        !["MONTH", "YEAR", "ONE_TIME"].includes(String(value.term)))
+    )
+      throw new BadRequestException("The add-on override is invalid");
+    return this.run(() =>
+      this.billing.addonOverride(
+        {
+          tenantId: parsed(() => billingId(tenantId)),
+          addonId: parsed(() => billingId(addonId)),
+          priceMinor,
+          quota,
+          term: value.term == null ? null : String(value.term),
+          expectedRevision: Number(value.expectedRevision ?? 0),
+        },
+        actor(request),
+      ),
+    );
+  }
+
+  @Get("revenue")
+  revenue(
+    @Req() request: PlatformOperatorRequest,
+    @Query("cursor") cursor?: string,
+    @Query("limit") limit?: string,
+  ) {
+    return this.run(() =>
+      this.billing.revenue(
+        cursor ? parsed(() => billingId(cursor)) : null,
+        listLimit(limit),
+        actor(request),
+      ),
+    );
+  }
+
+  @Post("adjustments")
+  @RequiresPlatform("costs:manage")
+  adjustment(
+    @Req() request: PlatformOperatorRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Body() body: unknown,
+  ) {
+    if (!key || key.trim() !== key || key.length > 255)
+      throw new BadRequestException("A valid idempotency key is required");
+    const input = parsed(() => {
+      const value = body as Record<string, unknown>;
+      const tenantId = billingId(value.tenantId);
+      const amountMinor = Number(value.amountMinor);
+      if (
+        !Number.isSafeInteger(amountMinor) ||
+        amountMinor <= 0 ||
+        !["CREDIT", "DEBIT"].includes(String(value.kind)) ||
+        !["SAR", "USD"].includes(String(value.currency)) ||
+        typeof value.reason !== "string" ||
+        value.reason.length < 1 ||
+        value.reason.length > 240
+      )
+        throw new Error("invalid");
+      return {
+        tenantId,
+        invoiceId: value.invoiceId ? billingId(value.invoiceId) : null,
+        metaCostStatementId: value.metaCostStatementId
+          ? billingId(value.metaCostStatementId)
+          : null,
+        kind: String(value.kind),
+        amountMinor,
+        currency: String(value.currency),
+        reason: value.reason,
+        idempotencyKey: key,
+      };
+    });
+    return this.run(() => this.billing.adjustment(input, actor(request)));
+  }
+
   @Get("invoices")
   invoices(
     @Req() request: PlatformOperatorRequest,
@@ -419,8 +516,27 @@ export class PlatformBillingController {
     @Param("tenantId") tenantId: string,
     @Body() body: unknown,
   ) {
-    return this.command(request, key, "SET_SUBSCRIPTION", tenantId, () =>
-      parseBillingSubscription(body),
+    const input = parsed(() => parseBillingSubscription(body));
+    if (input.when === "NOW") {
+      if (!key || key.trim() !== key || key.length > 255)
+        throw new BadRequestException("A valid idempotency key is required");
+      return this.run(() =>
+        this.billing.planNow(
+          parsed(() => billingId(tenantId)),
+          input.planVersionId,
+          input.expectedRevision,
+          input.trialDays,
+          key as string,
+          actor(request),
+        ),
+      );
+    }
+    return this.command(
+      request,
+      key,
+      "SET_SUBSCRIPTION",
+      tenantId,
+      () => input,
     );
   }
 

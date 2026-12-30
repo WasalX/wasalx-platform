@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { WahaAdapter } from "../services/connector-worker/dist/packages/connectors/src/waha.js";
 import { renderOutboundText } from "../packages/core/dist/outbound-text.js";
-import { groupWorkspaceMediaCapabilities } from "../packages/core/dist/provider-media-capabilities.js";
+import { groupWorkspaceMediaCapabilities, PROVIDER_CAPABILITY_MATRIX } from "../packages/core/dist/provider-media-capabilities.js";
 import { signServiceJwt } from "../services/connector-worker/dist/packages/core/src/service-auth.js";
 import { DefaultBotMediaUploadPipeline, DefaultOutboundMediaPipeline, MediaRuntimeError, S3MediaStorage } from "../services/connector-worker/dist/services/connector-worker/src/media-runtime.js";
 import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
@@ -19,6 +19,17 @@ const serviceSecret="outbound-media-service-secret-at-least-32-bytes";
 const serviceSecretReference=`secret://tenants/${tenantId}/zammad/service`;
 const png=Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0]);
 const wahaAssignment={providerBaseUrl:"http://waha-gows.internal:3000/",wahaWorkerId:"30000000-0000-4000-8000-000000000001",wahaAssignmentFencingToken:7,wahaAssignmentLeaseExpiresAt:"2026-08-09T23:59:59.000Z"};
+
+test("provider capability metadata is explicit and provider-specific", () => {
+  assert.deepEqual(Object.keys(PROVIDER_CAPABILITY_MATRIX).sort(), ["META", "WAHA"]);
+  assert.equal(PROVIDER_CAPABILITY_MATRIX.META.combinedReadAndTyping, "supported");
+  assert.equal(PROVIDER_CAPABILITY_MATRIX.WAHA.combinedReadAndTyping, "unsupported");
+  for (const provider of ["META", "WAHA"]) {
+    assert.equal(PROVIDER_CAPABILITY_MATRIX[provider].readSignals, "supported");
+    assert.equal(PROVIDER_CAPABILITY_MATRIX[provider].typingSignals, "supported");
+    assert.ok(PROVIDER_CAPABILITY_MATRIX[provider].media.accepted.length > 0);
+  }
+});
 
 test("outbound text handles breaks, malformed tags, and one layer of entities", () => {
   const render = text => renderOutboundText({ text, contentType: "text/html" });

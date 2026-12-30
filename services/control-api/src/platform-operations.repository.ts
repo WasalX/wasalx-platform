@@ -5,6 +5,7 @@ import type { PlatformRole } from "@wasalx/core/platform-permissions";
 import type { PlatformOperatorIdentity, PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 import type { ProductReleaseInput } from "@wasalx/core/product-release";
 import type {MetaRoutingOperatorDto,MetaRoutingReviewResult} from '@wasalx/core/meta-routing-contract';
+import type { PlatformSecurityAuditInput } from "./audit.js";
 
 export type PublicSiteSave = {
   kind: PublicSiteKind;
@@ -70,6 +71,16 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
 
   isConfigured() {
     return Boolean(this.pool);
+  }
+
+  async recordPlatformSecurityAudit(input: PlatformSecurityAuditInput) {
+    await this.requiredPool().query(`INSERT INTO public.platform_operations_audit_events
+      (operator_subject,action,target_type,target_id,safe_metadata,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [
+      input.actorId, input.action, input.targetType ?? "security", input.targetId ?? "platform", input.newValue ?? {}, input.requestId,
+      input.metadata.traceId, input.metadata.clientIp, input.metadata.userAgent, input.metadata.outcome, input.metadata.failureCode,
+      input.metadata.eventSource, input.metadata.impersonatorSubject,
+    ]);
   }
 
   async metaManagedApprovalContext(tenantId:string,accountId:string,operator:PlatformOperatorPrincipal,requestId:string):Promise<{appId:string;phoneNumberId:string;bindingId:string;bindingRevision:number;authorityRevision:number;proofSha256:string}>{

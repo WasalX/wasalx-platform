@@ -2,6 +2,7 @@ import "../tests/helpers/operator-input-fixtures.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { validateUnitAddonInputs } from "./fetch-zammad-addon.mjs";
 import { ciRuntime } from "./release/ci-browser-runtime.mjs";
@@ -54,6 +55,7 @@ export const unitFiles = [
   "tests/frontend-perf-core.test.mjs",
   "tests/mobile-rtl-perf-governance.test.mjs",
   "tests/billing-api.test.mjs",
+  "tests/billing-addons-api.test.mjs",
   "tests/developer-access.test.mjs",
   "tests/developer-portal.test.mjs",
   "tests/channel-state.test.mjs",
@@ -73,10 +75,12 @@ export const unitFiles = [
   "tests/operator-cost-period.test.mjs",
   "tests/automation-library.test.mjs",
   "tests/no-agent-instruction-files.test.mjs",
+  "tests/ci-selection-wave2.test.mjs",
   "tests/installer-hosted-images.test.mjs",
   "tests/application-e2e-harness.test.mjs",
   "tests/direct-derived-reload.test.mjs",
   "tests/control-api-rate-limit.test.mjs",
+  "tests/audit-security.test.mjs",
   "tests/control-api-secret-cache.test.mjs",
   "tests/tenant-drain-service.test.mjs",
   "tests/handoff-articles.test.mjs",
@@ -338,6 +342,7 @@ export const unitFiles = [
   "tests/disaster-recovery.test.mjs",
   "tests/live-contract-harness.test.mjs",
   "tests/connector-worker.test.mjs",
+  "tests/custom-http.test.mjs",
   "tests/inbound-worker-concurrency.test.mjs",
   "tests/connector-worker-pool-options.test.mjs",
   "tests/message-mutation-pipeline.test.mjs",
@@ -458,6 +463,7 @@ export const unitFiles = [
   "tests/hosted-ci-e2e-ownership-ar.test.mjs",
   "tests/hosted-ci-e2e-ownership-en.test.mjs",
   "tests/hosted-ci-nightly-deploy.test.mjs",
+  "tests/release-ghcr-retention.test.mjs",
   "tests/hosted-ci-security-browser.test.mjs",
   "tests/hosted-ci-sharding.test.mjs",
   "tests/affected-unit-tests.test.mjs",
@@ -569,6 +575,18 @@ export const unitFiles = [
 export const { unitAllowlist } = JSON.parse(
   readFileSync(new URL("./hosted-ci-config.json", import.meta.url)),
 );
+const unitRubyOrAddonInput =
+  /["'\x60]ruby["'\x60]\s*,\s*(?:\[|["'\x60]-)|\bruby\s+-|\.zammad-addon|zammad-package|build\/zammad|["'\x60][\w./-]+\.rb["'\x60]/u;
+
+export function unitFilesNeedRubyOrAddon(files, cwd = process.cwd()) {
+  return files.some((file) => {
+    try {
+      return unitRubyOrAddonInput.test(readFileSync(join(cwd, file), "utf8"));
+    } catch {
+      return true;
+    }
+  });
+}
 const localUnitFiles = [
   ...unitFiles,
   ...Object.keys(unitAllowlist).filter(
@@ -581,10 +599,12 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   try {
-    validateUnitAddonInputs();
-    console.log(
-      `Unit Ruby prerequisite: ${unitRubyPrerequisite()} (minitest available)`,
-    );
+    if (unitFilesNeedRubyOrAddon(localUnitFiles)) {
+      validateUnitAddonInputs();
+      console.log(
+        `Unit Ruby prerequisite: ${unitRubyPrerequisite()} (minitest available)`,
+      );
+    }
     // Bound file workers on the shared runner; suites also spawn Ruby/Python children.
     const result = spawnSync(
       process.execPath,

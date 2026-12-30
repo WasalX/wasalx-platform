@@ -180,12 +180,13 @@ jobs:
     timeout-minutes: 16
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       packages: write
       id-token: write
     strategy:
       fail-fast: false
-      max-parallel: 21
+      max-parallel: 10
       matrix:
         image:
           - portal
@@ -255,13 +256,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - if: steps.image.outputs.pending == 'false'
         uses: ./.github/actions/cosign
-      - name: Build without cache imports, export layers and inspect
+      - name: Build with BuildKit cache acceleration and inspect
         if: steps.image.outputs.pending == 'false'
         env:
           PUBLIC_CONTACT_EMAIL: ${{ matrix.image == 'portal' && vars.PUBLIC_CONTACT_EMAIL || '' }}
         run: >-
           bash scripts/release/with-publication-deadline.sh
-          python3 scripts/release/images-by-digest.py build --cache write --image "$IMAGE" --output "records/$IMAGE.json"
+          python3 scripts/release/images-by-digest.py build --cache read-write --image "$IMAGE" --output "records/$IMAGE.json"
       - name: Verify foundation PostgreSQL compatibility
         if: matrix.image == 'foundation-postgres' && steps.image.outputs.pending == 'false'
         run: |

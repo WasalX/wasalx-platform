@@ -26,7 +26,7 @@ on:
       job:
         description: Scheduled job group to run
         type: choice
-        options: [nightly, restore, cache-seed, all]
+        options: [nightly, restore, cache-seed, retention, all]
         default: nightly
       commit:
         description: Exact published main commit SHA (optional)
@@ -34,6 +34,10 @@ on:
         required: false
       full_nightly:
         description: Run the full nightly suite, including Docker smoke
+        type: boolean
+        default: false
+      retention_dry_run:
+        description: Plan GHCR retention without deleting versions
         type: boolean
         default: false
 
@@ -53,6 +57,31 @@ env:
   PRE_COMMIT_VERSION: "4.6.2"
 
 jobs:
+  prune-ghcr-images:
+    if: >-
+      github.repository == 'WasalX/wasalx-platform' &&
+      ((github.event_name == 'schedule' && github.event.schedule == '43 3 * * 0') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.job == 'retention' || inputs.job == 'all')))
+    name: Prune stale GHCR commit images
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prune only unprotected stale commit versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          if [[ "${{ inputs.retention_dry_run }}" == true ]]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/release/prune-ghcr-images.py "${args[@]}"
+
   nightly-guard:
     if: >-
       github.repository == 'WasalX/wasalx-platform' &&
