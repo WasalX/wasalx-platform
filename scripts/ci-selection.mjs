@@ -1102,6 +1102,19 @@ export function selectionRecord(event, base, cwd = process.cwd()) {
   };
 }
 
+export function selectionOutput(plan) {
+  return {
+    ...plan.lanes,
+    full: plan.full,
+    checks: plan.checks,
+    devInstall: plan.devInstall ?? plan.full,
+    "dev-install": plan.devInstall ?? plan.full,
+    integration: plan.integration ?? false,
+    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
+    reason: plan.reason.replace(/[\r\n]/gu, " "),
+  };
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href &&
@@ -1120,17 +1133,7 @@ if (
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
   const plan = planSelection(process.env.GITHUB_EVENT_NAME, process.env.BASE);
-  const reason = plan.reason.replace(/[\r\n]/gu, " ");
-  const output = {
-    full: plan.full,
-    checks: plan.checks,
-    devInstall: plan.devInstall ?? plan.full,
-    "dev-install": plan.devInstall ?? plan.full,
-    integration: plan.integration ?? false,
-    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
-    reason,
-    ...plan.lanes,
-  };
+  const output = selectionOutput(plan);
   appendFileSync(
     process.env.GITHUB_OUTPUT,
     Object.entries(output)
@@ -1139,6 +1142,6 @@ if (
   );
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `Test selection: ${reason}.\n`,
+    `Test selection: ${output.reason}.\n`,
   );
 }
