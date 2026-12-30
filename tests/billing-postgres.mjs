@@ -301,11 +301,23 @@ export async function verifyBilling({
       [await reports(tenant), await reports(foreign)],
       [false, true],
     );
-    const setting = (value) =>
-      platform.query(
-        "SELECT app.operator_set_tenant_feature('reports',$1,$2,$3,'billing-test')",
-        [tenant, value, actor],
-      );
+    let featureVersion = 0;
+    const setting = async (value) => {
+      const result = (
+        await platform.query(
+          "SELECT app.operator_set_tenant_feature('reports',$1,$2,$3,$4,$5) AS result",
+          [
+            tenant,
+            value,
+            featureVersion,
+            actor,
+            `billing-feature-${featureVersion}`,
+          ],
+        )
+      ).rows[0].result;
+      featureVersion = result.version;
+      return result;
+    };
     await setting(true);
     assert.equal(await reports(tenant), true);
     await setting(null);
@@ -507,7 +519,7 @@ export async function verifyBilling({
     const lifecycleGroup = randomUUID();
     const lifecycleDelivery = randomUUID();
     await admin.query(
-      "INSERT INTO users(id,oidc_subject,display_name,email) VALUES($1,$1,'Synthetic lifecycle user',$1||'@example.test')",
+      "INSERT INTO users(id,oidc_subject,display_name,email) VALUES($1::uuid,$1::text,'Synthetic lifecycle user',$1::text||'@example.test')",
       [lifecycleUser],
     );
     await admin.query(
@@ -516,17 +528,18 @@ export async function verifyBilling({
     );
     await admin.query(
       `INSERT INTO zammad_instances(tenant_id,base_url,version,state,database_reference,search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)
-       VALUES($1,'https://zammad.example.invalid','fixture','WORKING','db-'||$1,'search-'||$1,'storage-'||$1,
-         'secret://tenants/'||$1||'/zammad/service','secret://tenants/'||$1||'/zammad/privacy')`,
+       VALUES($1::uuid,'https://zammad.example.invalid','fixture','WORKING','db-'||$1::text,'search-'||$1::text,'storage-'||$1::text,
+         'secret://tenants/'||$1::text||'/zammad/service','secret://tenants/'||$1::text||'/zammad/privacy')`,
       [tenant],
     );
     await admin.query(
       "UPDATE tenant_settings SET group_workspace_enabled=true WHERE tenant_id=$1",
       [tenant],
     );
+    await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenant]);
     await admin.query(
       `INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
-       VALUES($1,$2,'Lifecycle claim','META','CLOUD_API','WORKING','secret://'||$2||'/connections/'||$1||'/meta')`,
+       VALUES($1::uuid,$2::uuid,'Lifecycle claim','META','CLOUD_API','WORKING','secret://'||$2::text||'/connections/'||$1::text||'/meta')`,
       [lifecycleConnection, tenant],
     );
     await admin.query(
@@ -547,8 +560,8 @@ export async function verifyBilling({
     await admin.query(
       `INSERT INTO delivery_outbox(id,tenant_id,connection_id,group_workspace_group_id,message_body,content_type,idempotency_key,state,
          delivery_origin,batch_id,batch_sequence,batch_part_count,available_at,created_at)
-       VALUES($1,$2,$3,$4,'Synthetic lifecycle delivery','text/plain',$5,'QUEUED','GROUP_WORKSPACE',$6,0,1,now(),now())`,
-      [lifecycleDelivery, tenant, lifecycleConnection, lifecycleGroup, `lifecycle-${lifecycleDelivery}`, randomUUID()],
+       VALUES($1,$2,$3,$4,'Synthetic lifecycle delivery','text/plain',$5,'QUEUED','GROUP_WORKSPACE',NULL,0,1,now(),now())`,
+      [lifecycleDelivery, tenant, lifecycleConnection, lifecycleGroup, `lifecycle-${lifecycleDelivery}`],
     );
     assert.equal(
       await asTenant(
