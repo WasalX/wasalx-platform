@@ -79,6 +79,7 @@ export const unitFiles = [
   "tests/application-e2e-harness.test.mjs",
   "tests/direct-derived-reload.test.mjs",
   "tests/control-api-rate-limit.test.mjs",
+  "tests/audit-security.test.mjs",
   "tests/control-api-secret-cache.test.mjs",
   "tests/tenant-drain-service.test.mjs",
   "tests/handoff-articles.test.mjs",

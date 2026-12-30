@@ -8,7 +8,7 @@ import { DatabaseService } from "./database.service.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
 
 export type ZammadClaims={tenantId:string;instanceId:string;subject:string;userId?:string;groupIds:string[];groupAdmin:boolean;membershipRevision?:number;expiresAt?:number};
-export type ZammadServiceRequest={method?:string;url?:string;rawBody?:Uint8Array;headers?:Record<string,string|string[]|undefined>};
+export type ZammadServiceRequest={id?:string|number;ip?:string;method?:string;url?:string;rawBody?:Uint8Array;headers?:Record<string,string|string[]|undefined>};
 @Injectable()
 export class ServiceAuthService{
   constructor(private readonly database:DatabaseService,private readonly secrets:ZammadServiceSecretService){}
