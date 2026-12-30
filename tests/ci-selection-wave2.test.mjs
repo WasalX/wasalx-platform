@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   postgresScenarioSelection,
+  selectionOutputs,
   shouldRunDevInstall,
 } from "../scripts/ci-selection.mjs";
 import { unitFilesNeedRubyOrAddon } from "../scripts/affected-unit-tests.mjs";
@@ -111,6 +112,19 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
     ]),
     [],
   );
+});
+
+test("generic integration lane cannot override affected PostgreSQL selection", () => {
+  const output = selectionOutputs({
+    full: false,
+    checks: true,
+    lanes: { integration: true },
+    integration: false,
+    postgresScenarios: [],
+    reason: "verified diff and dependency graph",
+  });
+  assert.equal(output.integration, false);
+  assert.equal(output.postgresScenarios, "");
 });
 
 test("unit Ruby and add-on setup follows selected unit files", () => {
