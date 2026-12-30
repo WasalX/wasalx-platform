@@ -104,13 +104,14 @@ export class DeliveryProcessor{
     }
     if(!secret.accessToken)throw new Error("Meta access token is missing");
     const accessToken=secret.accessToken;
+    const appId=job.metaCredentialContext?.appId??this.providerConfig.metaAppId??"";
     const assertProof=()=>{
       if(!job.metaCredentialContext)throw new ProviderError("Meta credential context is unavailable.",false,"META_CREDENTIAL_CONTEXT_CHANGED",undefined,true);
       try{
-        assertMetaCredentialProof(job.metaCredentialContext.proof,{appId:this.providerConfig.metaAppId??"",accessToken});
+        assertMetaCredentialProof(job.metaCredentialContext.proof,{appId,accessToken});
         if(job.recipientType==="DIRECT"&&parseMetaDirectRecipientSnapshot(job.metaDirectRecipientSnapshot).claim==="ALIAS_VERIFIED"){
           assertMetaDirectAccountProof(job.metaCredentialContext.proof,{...job.metaCredentialContext,tenantId:job.tenantId,connectionId:job.connectionId,
-            secretReference:job.connectionSecretReference,appId:this.providerConfig.metaAppId??"",accessToken});
+            secretReference:job.connectionSecretReference,appId,accessToken});
         }
       }
       catch{throw new ProviderError("Meta credential proof is invalid or expired.",false,"META_CREDENTIAL_PROOF_INVALID",undefined,true);}

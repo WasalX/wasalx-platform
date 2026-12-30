@@ -19,12 +19,14 @@ import {lockTicketCommand,assertTicketCommandBarrier,ticketCommandDisposition} f
 import { resolveMetaDirectMessage, assertMetaDirectIdentityCurrent, holdMetaIdentityChange,applyMetaIdentityTransition } from './meta-direct-identity.js';
 import type { MetaIdentityChange } from '../../../packages/core/src/meta-direct-identity.js';
 import { projectCoexistence } from "./meta-coexistence-repository.js";
+import { coexistenceSubjectDigest } from "../../../packages/core/src/meta-coexistence.js";
 import { applyMetaPassiveRouting } from './meta-routing.js';
+import { metaAppIdFromProof } from './meta-app-id.js';
 
 type InboundRow={id:string;tenant_id:string;connection_id:string;provider:"WAHA"|"META";engine:"GOWS"|"NOWEB"|"CLOUD_API";provider_event_id:string;event_type:string;payload:Record<string,unknown>;attempts:number;received_at:string|Date;meta_webhook_app_id:string|null};
 type MetaCredentialRow={provider_session_id:string;opaque_session_id:string;meta_waba_id:string|null;meta_account_proof:unknown;meta_lifecycle:unknown;meta_lifecycle_present:boolean};
 type ContextRow=MetaCredentialRow&{participant_phone:string|null;binding_id:string;external_group_id:string;group_name:string;connection_name:string;connection_phone:string|null;zammad_group_id:string;default_priority:InboundContext["defaultPriority"];assignment_mode:InboundContext["assignmentMode"];fixed_owner_id:string|null;sla_policy_id:string|null;business_hours_mode:InboundContext["businessHoursMode"];business_hours_calendar_id:string|null;after_hours_zammad_group_id:string|null;after_hours_acknowledgement_template:string|null;acknowledgement_template:string;group_disclosure_enabled:boolean;group_disclosure_message:string|null;max_identifiers:number;agent_prefix:string;media_enabled:boolean;retention_days:number;rule_set_id:string;rule_version:number;zammad_base_url:string;zammad_secret_reference:string;connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;rule_id:string|null;rule_name:string|null;matcher_type:InboundRule["matcherType"]|null;pattern:string|null;matcher_options:Record<string,unknown>|null;priority:number|null;enabled:boolean|null;client_routing_version_id:string|null;client_routing_definition:unknown|null};
-type DirectContextRow=MetaCredentialRow&{assignment_id:string;zammad_group_id:string;connection_name:string;connection_phone:string|null;participant_name:string|null;participant_phone:string|null;zammad_base_url:string;zammad_secret_reference:string;connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;media_days:number;client_routing_version_id:string|null;client_routing_definition:unknown|null};
+type DirectContextRow=MetaCredentialRow&{assignment_id:string;zammad_group_id:string;connection_name:string;connection_phone:string|null;participant_name:string|null;participant_phone:string|null;zammad_base_url:string;zammad_secret_reference:string;connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;media_days:number;business_hours_mode:DirectBotContext["businessHoursMode"];business_hours_calendar_id:string|null;after_hours_acknowledgement_template:string|null;after_hours_reply_period_minutes:number;client_routing_version_id:string|null;client_routing_definition:unknown|null};
 type WorkspaceMediaRow=MetaCredentialRow&{connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;media_days:number};
 type DirectConversationRow={human_ownership_epoch:string|number;human_pause_started_at:string|Date|null;customer_control:CustomerControlSnapshot|null;zammad_customer_id:number|null;fencing_token:string|number;id:string;flow_version_id:string;state:"BOT"|"ACTION_PENDING"|"HANDOFF_PENDING"|"HUMAN"|"RESOLVED";current_node_id:string;step_count:number;variables:Record<string,string>;zammad_ticket_id:string;zammad_ticket_number:string;last_activity_at:string|Date;client_routing_version_id:string|null;client_route_status:string|null;client_id:string|null;client_route_matched_by:string|null;routing_definition:unknown|null};
 type DirectChoicePromptRow={no_further_attempts?:boolean;external_message_id:string|null;state:string;created_at:string|Date;bot_content:Record<string,unknown>|null;content_redacted_at:string|Date|null};
@@ -32,7 +34,10 @@ type CorrelationRow={id:string;zammad_ticket_id:string;zammad_ticket_number:stri
 type TicketIdentity={id:string;number:string;articleId?:string;feedbackQueued?:boolean;afterHoursAcknowledgementTemplate?:string};
 type ProviderStatusRow={connection_state:string;provider_session_id:string;opaque_session_id:string;provider_state:string|null;provider_state_data:Record<string,unknown>|null;last_provider_status_at:string|Date|null;waha_worker_id:string|null};
 type WahaIdentityContextRow={provider_session_id:string;opaque_session_id:string;waha_worker_id:string;base_url:string;secret_reference:string};
-function metaCredentialContext(row:MetaCredentialRow){return{providerSessionId:row.provider_session_id,phoneNumberId:row.opaque_session_id,wabaId:row.meta_waba_id,proof:row.meta_account_proof,...(row.meta_lifecycle_present?{lifecycle:row.meta_lifecycle}:{})}}
+function metaCredentialContext(row:MetaCredentialRow){
+  const appId=metaAppIdFromProof(row.meta_account_proof);
+  return{providerSessionId:row.provider_session_id,phoneNumberId:row.opaque_session_id,wabaId:row.meta_waba_id,appId,proof:row.meta_account_proof,...(row.meta_lifecycle_present?{lifecycle:row.meta_lifecycle}:{})}
+}
 type DeliveryReceiptRow={id:string;state:string;zammad_ticket_id:string;content_redacted_at?:string|Date|null;meta_direct_recipient?:unknown};
 type MutationTargetRow={id:string;external_message_id:string;provider_metadata:Record<string,unknown>};
 type GroupActionDefinitionRow={id:string;action_revision_id:string;action_key:string;revision:number|string;kind:"HTTP_JSON"|"NOTION_CREATE_PAGE";endpoint_url:string;http_method:"GET"|"POST";auth_scheme:"NONE"|"BEARER";secret_reference:string|null;headers:Record<string,string>;response_mapping:Record<string,string>;timeout_ms:number;max_response_bytes:number};
@@ -468,6 +473,8 @@ export class InboundRepository{
              provider_session.provider_state_data->'metaLifecycle' AS meta_lifecycle,provider_session.provider_state_data ? 'metaLifecycle' AS meta_lifecycle_present,
              provider_session.waha_worker_id,provider_session.assignment_fencing_token,
              provider_session.assignment_lease_expires_at,retention.media_days,
+             assignment.business_hours_mode,assignment.business_hours_calendar_id,
+             assignment.after_hours_acknowledgement_template,assignment.after_hours_reply_period_minutes,
              inbox.governing_client_routing_version_id AS client_routing_version_id,
              routing.definition AS client_routing_definition
         FROM bot_assignments assignment
@@ -505,7 +512,7 @@ export class InboundRepository{
          ))
          AND (connection.provider='META' OR worker.waha_worker_id IS NOT NULL)`,[event.tenantId,event.connectionId,externalChatId??null,event.id,participantIdentifier??null])).rows[0];
     if(!row)throw new Error("Direct bot dependencies are temporarily unavailable");const route=pinnedClientRoute(row.client_routing_version_id,row.client_routing_definition,{identifier:event.provider==="meta"?verifiedMetaPhone?.replace(/^\+/u,""):participantIdentifier,identifierNamespace:"whatsapp",entryGroupId:row.zammad_group_id});
-    return{assignmentId:row.assignment_id,assignmentZammadGroup:row.zammad_group_id,connectionName:row.connection_name,...(row.connection_phone?{connectionPhone:row.connection_phone}:{}),...(row.participant_name?{participantName:row.participant_name}:{}),...(row.participant_phone?{participantPhone:row.participant_phone}:{}),zammadGroup:route?.zammadGroupId??row.zammad_group_id,...(route?.ownerId?{ownerId:route.ownerId}:{}),zammadBaseUrl:row.zammad_base_url,zammadSecretReference:row.zammad_secret_reference,connectionSecretReference:row.connection_secret_reference,providerBaseUrl:row.provider_base_url??undefined,providerSessionId:row.opaque_session_id,...(event.provider==="meta"?{metaCredentialContext:metaCredentialContext(row)}:{}),wahaWorkerId:row.waha_worker_id??undefined,wahaAssignmentFencingToken:row.assignment_fencing_token==null?undefined:Number(row.assignment_fencing_token),wahaAssignmentLeaseExpiresAt:row.assignment_lease_expires_at==null?undefined:new Date(row.assignment_lease_expires_at).toISOString(),mediaEnabled:true,retentionDays:row.media_days,...(route?{clientRoute:route.decision}:{})};
+    return{assignmentId:row.assignment_id,assignmentZammadGroup:row.zammad_group_id,connectionName:row.connection_name,...(row.connection_phone?{connectionPhone:row.connection_phone}:{}),...(row.participant_name?{participantName:row.participant_name}:{}),...(row.participant_phone?{participantPhone:row.participant_phone}:{}),zammadGroup:route?.zammadGroupId??row.zammad_group_id,...(route?.ownerId?{ownerId:route.ownerId}:{}),businessHoursMode:row.business_hours_mode,businessHoursCalendarId:row.business_hours_calendar_id,afterHoursAcknowledgementTemplate:row.after_hours_acknowledgement_template??undefined,afterHoursReplyPeriodMinutes:Number(row.after_hours_reply_period_minutes),zammadBaseUrl:row.zammad_base_url,zammadSecretReference:row.zammad_secret_reference,connectionSecretReference:row.connection_secret_reference,providerBaseUrl:row.provider_base_url??undefined,providerSessionId:row.opaque_session_id,...(event.provider==="meta"?{metaCredentialContext:metaCredentialContext(row)}:{}),wahaWorkerId:row.waha_worker_id??undefined,wahaAssignmentFencingToken:row.assignment_fencing_token==null?undefined:Number(row.assignment_fencing_token),wahaAssignmentLeaseExpiresAt:row.assignment_lease_expires_at==null?undefined:new Date(row.assignment_lease_expires_at).toISOString(),mediaEnabled:true,retentionDays:row.media_days,...(route?{clientRoute:route.decision}:{})};
   })}
 
   async currentMetaCredentialProof(event:InboundEvent,secretReference:string,expected:NonNullable<InboundMediaContext["metaCredentialContext"]>){return this.tenant(event.tenantId,async client=>{
@@ -520,7 +527,7 @@ export class InboundRepository{
          AND COALESCE(session.provider_state_data->'metaAccountProof','null'::jsonb)=$7::jsonb
          AND EXISTS (SELECT 1 FROM app.meta_lifecycle_guard(connection.id,session.id,session.opaque_session_id,session.provider_state_data->>'wabaId',$8::text,$9::bigint) guard
                        WHERE guard.revision_matches AND NOT guard.blocked AND NOT guard.unresolved_hold)`,
-      [event.tenantId,event.connectionId,secretReference,expected.providerSessionId,expected.phoneNumberId,expected.wabaId,JSON.stringify(expected.proof??null),event.metaWebhookAppId??process.env.META_APP_ID??"",lifecycle?.revision??0])).rows[0];
+      [event.tenantId,event.connectionId,secretReference,expected.providerSessionId,expected.phoneNumberId,expected.wabaId,JSON.stringify(expected.proof??null),expected.appId,lifecycle?.revision??0])).rows[0];
     if(!row)throw new Error("Meta credential context changed before media retrieval");
     return row.meta_account_proof;
   })}
@@ -1028,6 +1035,7 @@ export class InboundRepository{
       create:(correlationKey:string,reference:string)=>Promise<TicketIdentity>;
       append:(ticketId:string)=>Promise<string|undefined>;
     },
+    afterHoursReply?: { text: string; periodMinutes: number },
   ){
     return this.tenant(event.tenantId,async client=>{
       const routeKey=`${event.tenantId}:${context.assignmentId}:${message.chatId}`;
@@ -1162,6 +1170,42 @@ export class InboundRepository{
       }else{
         inboundArticleId=await actions.append(conversation.zammad_ticket_id);
       }
+      if(event.provider==='meta'&&!message.fromMe)await client.query('SELECT app.seal_meta_direct_native_anchor($1)',[event.id]);
+      let queuedAfterHours=false;
+      if(afterHoursReply&& !message.fromMe && assignment.state==='ACTIVE' && conversation.state==='BOT'){
+        const periodMs=afterHoursReply.periodMinutes*60_000;
+        const instant=Date.parse(message.timestamp);
+        if(Number.isFinite(instant)&&periodMs>0){
+          const windowStart=Math.floor(instant/periodMs)*periodMs;
+          const idempotencyKey=`after-hours:${context.assignmentId}:${message.chatId}:${windowStart}`;
+          let coexistenceReply=false;
+          const appId=context.metaCredentialContext?.appId;
+          const phoneId=context.metaCredentialContext?.phoneNumberId;
+          const subject=message.senderPhone??context.participantPhone;
+          if(event.provider==='meta'&&appId&&phoneId&&subject){
+            const digest=coexistenceSubjectDigest(event.tenantId,appId,phoneId,subject.replace(/^\+/u,''));
+            coexistenceReply=(await client.query(`SELECT 1 FROM meta_coexistence_messages message
+              JOIN meta_coexistence_contexts context ON context.tenant_id=message.tenant_id AND context.id=message.context_id
+             WHERE message.tenant_id=$1 AND context.connection_id=$2 AND context.app_id=$3 AND context.phone_id=$4
+               AND message.subject_digest=$5 AND message.direction='OUTBOUND'
+               AND message.provider_timestamp>=to_timestamp($6/1000.0) LIMIT 1`,[
+              event.tenantId,event.connectionId,appId,phoneId,digest,instant,
+            ])).rowCount===1;
+          }
+          if(!coexistenceReply){
+            const created=(await client.query(`INSERT INTO delivery_outbox
+              (tenant_id,connection_id,bot_conversation_id,external_chat_id,zammad_ticket_id,zammad_article_id,
+               message_body,content_type,idempotency_key,state,bot_content,direct_origin,created_at,meta_routing_source_event_id)
+              VALUES ($1,$2,$3,$4,$5,NULL,$6,'text/plain',$7,'QUEUED',$8,'BOT',transaction_timestamp(),$9)
+              ON CONFLICT (tenant_id,idempotency_key) DO NOTHING RETURNING id`,[
+              event.tenantId,event.connectionId,conversation.id,message.chatId,conversation.zammad_ticket_id,
+              afterHoursReply.text,idempotencyKey,JSON.stringify({type:'after_hours_reply',periodMinutes:afterHoursReply.periodMinutes}),
+              event.provider==='meta'?event.id:null,
+            ])).rowCount===1;
+            queuedAfterHours=created;
+          }
+        }
+      }
       await client.query(`INSERT INTO message_links
         (tenant_id,connection_id,external_message_id,zammad_ticket_id,zammad_article_id,direction,quoted_external_message_id)
         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (connection_id,external_message_id,zammad_ticket_id)
@@ -1169,7 +1213,6 @@ export class InboundRepository{
         event.tenantId,event.connectionId,message.messageId,conversation.zammad_ticket_id,inboundArticleId??null,
         message.fromMe?"MANUAL_DEVICE":"INBOUND",message.quotedMessageId??null,
       ]);
-      if(event.provider==='meta'&&!message.fromMe)await client.query('SELECT app.seal_meta_direct_native_anchor($1)',[event.id]);
       const eventKind=message.input.type==="choice"?"CHOICE":message.input.type==="location"?"LOCATION":message.input.type==="flow_response"?"FLOW_RESPONSE":message.input.type==="reaction"?"REACTION":"MESSAGE";
       let neutralControlInput=false;
       if(inspected&&pinnedFlow){
@@ -1282,7 +1325,7 @@ export class InboundRepository{
         WHERE tenant_id=$7 AND id=$8`,[
         state,advanced.currentNodeId,advanced.steps,variables,message.messageId,message.timestamp,event.tenantId,conversation.id,
       ]);
-      return{duplicate:false,queued,state,ignored:false};
+      return{duplicate:false,queued:queued||queuedAfterHours,state,ignored:false};
     });
   }
 

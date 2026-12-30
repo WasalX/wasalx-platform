@@ -194,6 +194,20 @@ test("validates flow input before opening a transaction and accepts supported Me
   assert.equal(transactions, 2);
 });
 
+test("validates direct after-hours assignment settings before storage", async () => {
+  const service = new BotFlowsService({ withTenant: async () => assert.fail("invalid settings must not open a transaction") });
+  const base = { connectionId: "43000000-0000-4000-8000-000000000001", familyId, zammadGroupId: "2" };
+  assert.throws(() => service.assign(principal, "after-hours-calendar-required", "request", {
+    ...base, businessHoursMode: "ZAMMAD_CALENDAR",
+  }), /calendar is required/u);
+  assert.throws(() => service.assign(principal, "after-hours-mode-required", "request", {
+    ...base, afterHoursAcknowledgementTemplate: "We are closed.",
+  }), /require a Zammad calendar/u);
+  assert.throws(() => service.assign(principal, "after-hours-invalid-period", "request", {
+    ...base, businessHoursMode: "ZAMMAD_CALENDAR", businessHoursCalendarId: "calendar-1", afterHoursReplyPeriodMinutes: 0,
+  }), /After-hours reply period is invalid/u);
+});
+
 test("body template drafts reach the existing immutable create and clone boundary",async()=>{
   let transactions=0;
   const service=new BotFlowsService({withTenant:async()=>{transactions++;return{admitted:true}}});
@@ -861,7 +875,7 @@ test("reassigning a direct flow preserves omitted attribution and returns the sa
       if(sql.includes("app.assign_bot_flow")){assert.deepEqual(values,[connectionId,familyId,"2",versionId,userId]);return{rows:[{assignment_id:assignmentId,flow_version_id:versionId,revision:8}]};}
       if(sql.includes("UPDATE bot_assignments")){
         assert.match(sql,/agent_prefix=COALESCE\(\$1,agent_prefix\),agent_identity_placement=COALESCE\(\$2,agent_identity_placement\)/u);
-        assert.deepEqual(values,[scenario.input.agentPrefix??null,scenario.input.agentIdentityPlacement??null,tenantId,assignmentId]);
+        assert.deepEqual(values,[scenario.input.agentPrefix??null,scenario.input.agentIdentityPlacement??null,"ALWAYS",null,null,1440,tenantId,assignmentId]);
         saved.agent_prefix=values[0]??saved.agent_prefix;saved.agent_identity_placement=values[1]??saved.agent_identity_placement;
         return{rows:[saved]};
       }
@@ -872,7 +886,9 @@ test("reassigning a direct flow preserves omitted attribution and returns the sa
     const service=new BotFlowsService({withTenant:async(_tenant,callback)=>callback(client)});
     const input={connectionId,familyId,zammadGroupId:"2",...scenario.input};
     const result=await service.assign(principal,"reassign-preserve-attribution","request-reassign",input);
-    assert.deepEqual(result,{assignmentId,flowVersionId:versionId,...input,agentPrefix:saved.agent_prefix,agentIdentityPlacement:saved.agent_identity_placement,revision:8,duplicate:false});
+    assert.deepEqual(result,{assignmentId,flowVersionId:versionId,...input,businessHoursMode:"ALWAYS",businessHoursCalendarId:undefined,
+      afterHoursAcknowledgementTemplate:undefined,afterHoursReplyPeriodMinutes:1440,
+      agentPrefix:saved.agent_prefix,agentIdentityPlacement:saved.agent_identity_placement,revision:8,duplicate:false});
     assert.ok(audited);
     assert.deepEqual(await service.assign(principal,"reassign-preserve-attribution","request-replay",input),{...result,duplicate:true});
     const differentAttribution=Object.keys(scenario.input).length?{connectionId,familyId,zammadGroupId:"2"}:{...input,agentPrefix:"Agent:",agentIdentityPlacement:"HEADER"};
