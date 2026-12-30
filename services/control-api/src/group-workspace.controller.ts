@@ -10,7 +10,7 @@ import {
   GROUP_WORKSPACE_MAX_ATTACHMENTS, GROUP_WORKSPACE_MAX_TOTAL_BYTES,
   groupWorkspaceMediaCapabilities, providerOutboundMediaRule,
 } from "@wasalx/core/provider-media-capabilities";
-import { appendAudit } from "./audit.js";
+import { appendAudit, auditRequestMetadata } from "./audit.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
@@ -1306,11 +1306,16 @@ export class ZammadGroupWorkspaceController{
         RETURNING last_message_id`,[
         claims.tenantId,claims.instanceId,claims.userId,groupId,messageId,
       ]);
-      if(advanced.rows.length)await client.query(`INSERT INTO audit_events
-          (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
-          VALUES ($1,'ZAMMAD_USER',$2,'group_workspace.read','whatsapp_group',$3,$4,$5)`,[
-          claims.tenantId,claims.userId,groupId,{message_id:messageId},crypto.randomUUID(),
+      if(advanced.rows.length){
+        const metadata=auditRequestMetadata(request,"zammad_group_workspace");
+        await client.query(`INSERT INTO audit_events
+          (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id,
+           trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
+          VALUES ($1,'ZAMMAD_USER',$2,'group_workspace.read','whatsapp_group',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[
+          claims.tenantId,claims.userId,groupId,{message_id:messageId},metadata.traceId,metadata.traceId,metadata.clientIp,metadata.userAgent,
+          "SUCCESS",null,metadata.eventSource,null,
         ]);
+      }
       return{read:true};
     });
   }
@@ -1403,11 +1408,16 @@ export class ZammadGroupWorkspaceController{
         deliveryOrigin:"GROUP_WORKSPACE",directOrigin:null,
         attachments:attachments.map((attachment) => ({ ...attachment, uploadCacheId: attachment.uploadCacheId.toLowerCase() })),mentions});
       if(!prior)await recordGroupWorkspaceOperation(client,binding,fingerprint,created.id);
-      if(!created.duplicate)await client.query(`INSERT INTO audit_events
-          (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
-          VALUES ($1,'ZAMMAD_USER',$2,'group_workspace.message_queued','whatsapp_group',$3,$4,$5)`,[
-          claims.tenantId,claims.userId,groupId,{delivery_id:created.id,quoted_message:replyToMessageId!==null,attachment_count:attachments.length,mention_count:mentions.length},`zammad-group-send:${key}`,
+      if(!created.duplicate){
+        const metadata=auditRequestMetadata(request,"zammad_group_workspace");
+        await client.query(`INSERT INTO audit_events
+          (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id,
+           trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
+          VALUES ($1,'ZAMMAD_USER',$2,'group_workspace.message_queued','whatsapp_group',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[
+          claims.tenantId,claims.userId,groupId,{delivery_id:created.id,quoted_message:replyToMessageId!==null,attachment_count:attachments.length,mention_count:mentions.length},metadata.traceId,metadata.traceId,metadata.clientIp,metadata.userAgent,
+          "SUCCESS",null,metadata.eventSource,null,
         ]);
+      }
       const visible=message||!attachments.length||created.media_filename?created:await visibleGroupWorkspaceDelivery(client,claims.tenantId,created);
       return{...visible,duplicate:created.duplicate,sender_phone:route.phone_e164};
     });
@@ -1457,11 +1467,16 @@ export class ZammadGroupWorkspaceController{
         idempotencyKey:key,requestSha256,legacyRequestSha256:legacySha256,agentDisplayName:null,agentPrefixSnapshot:"Agent:",agentIdentityPlacementSnapshot:"OFF",
         deliveryOrigin:"GROUP_WORKSPACE",directOrigin:null,attachments:[],mentions:[]});
       if(!prior)await recordGroupWorkspaceOperation(client,binding,requestSha256,created.id);
-      if(!created.duplicate)await client.query(`INSERT INTO audit_events
-          (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
-          VALUES ($1,'ZAMMAD_USER',$2,$3,'normalized_message',$4,$5,$6)`,[
-        claims.tenantId,claims.userId,removed?"group_workspace.reaction_removal_queued":"group_workspace.reaction_queued",messageId,{delivery_id:created.id,group_id:groupId},`zammad-group-reaction:${key}`,
-      ]);
+      if(!created.duplicate){
+        const metadata=auditRequestMetadata(request,"zammad_group_workspace");
+        await client.query(`INSERT INTO audit_events
+          (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id,
+           trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
+          VALUES ($1,'ZAMMAD_USER',$2,$3,'normalized_message',$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[
+          claims.tenantId,claims.userId,removed?"group_workspace.reaction_removal_queued":"group_workspace.reaction_queued",messageId,{delivery_id:created.id,group_id:groupId},metadata.traceId,metadata.traceId,metadata.clientIp,metadata.userAgent,
+          "SUCCESS",null,metadata.eventSource,null,
+        ]);
+      }
       return{id:created.id,state:created.state,duplicate:created.duplicate};
     });
     await this.drain.wake(claims.tenantId);return result;

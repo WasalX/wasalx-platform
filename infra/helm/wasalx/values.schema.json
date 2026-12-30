@@ -646,7 +646,7 @@
         "livenessPath": { "type": "string", "pattern": "^/" },
         "readinessPath": { "type": "string", "pattern": "^/" },
         "resources": { "type": "object" },
-        "autoscaling": { "type": "object", "required": ["enabled", "minReplicas", "maxReplicas", "targetCPUUtilizationPercentage"] }
+        "autoscaling": { "type": "object", "additionalProperties": false, "required": ["enabled", "minReplicas", "maxReplicas", "targetCPUUtilizationPercentage"], "properties": { "enabled": { "type": "boolean" }, "minReplicas": { "type": "integer", "minimum": 1, "maximum": 50 }, "maxReplicas": { "type": "integer", "minimum": 1, "maximum": 100 }, "targetCPUUtilizationPercentage": { "type": "integer", "minimum": 30, "maximum": 90 } } }
       }
     }
   },

@@ -57,11 +57,11 @@ import {
 
 function runGateJqBatch(script, cases) {
   const match = script.match(
-    /jq -er --arg event "\$EVENT" --arg tier3 "\$TIER3" --arg maintenance "\$MAINTENANCE" '([\s\S]+?)' <<< "\$REQUIRED_JOBS"/u,
+    /jq -er --arg event "\$EVENT" --arg tier3 "\$TIER3" --arg maintenance "\$MAINTENANCE" --arg draft "\$DRAFT" '([\s\S]+?)' <<< "\$REQUIRED_JOBS"/u,
   );
   assert(match, "ci-gate must embed its jq verification program");
   const program = match[1];
-  const batchProgram = `map(. as $c | $c.event as $event | $c.tier3 as $tier3 | ($c.maintenance // "false") as $maintenance | try ($c.needs | (${program}) | {ok: true, value: .}) catch {ok: false, error: .})`;
+  const batchProgram = `map(. as $c | $c.event as $event | $c.tier3 as $tier3 | ($c.maintenance // "false") as $maintenance | ($c.draft // "false") as $draft | try ($c.needs | (${program}) | {ok: true, value: .}) catch {ok: false, error: .})`;
   const result = spawnSync("jq", ["-c", batchProgram], {
     input: JSON.stringify(cases),
     encoding: "utf8",
@@ -955,6 +955,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const inlineAuxiliaryJobs = new Set([
     "zammad-source-checks",
     "zammad-database-upgrade",
+    "postgres-pr-integration",
   ]);
   const measuredJobs = {
     ...Object.fromEntries(
@@ -974,6 +975,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     assert.equal(timing.jobs[id].workflow, scheduledWorkflow, id);
   const requiredTimings = Object.keys(measuredJobs);
   const retiredTimings = new Set([
+    "postgres-pr-integration",
     "pr-images",
     "pr-image-results",
     "privacy",
@@ -1746,7 +1748,10 @@ test("Tier 1 and Tier 3 fail closed on every required result", async (t) => {
     ],
   );
   assert.equal(checks["continue-on-error"], undefined);
-  assert.equal(lint.if, "matrix.mode == 'lint'");
+  assert.equal(
+    lint.if,
+    "matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'",
+  );
   assert.equal(lint["continue-on-error"], undefined);
   const injectedLint = await runWorkflowScriptAsync(
     `
@@ -1781,6 +1786,8 @@ ${lint.run}`,
     "portal-http": "true",
     infra: "true",
     "dev-install": "true",
+    integration: "true",
+    "postgres-scenarios": "migrations,sharedCore",
     clamav: "false",
     "pr-images": "false",
     reason: "verified diff and dependency graph",
@@ -1802,6 +1809,7 @@ ${lint.run}`,
     runWorkflowScriptAsync(prelude + run, {
       EVENT: event,
       TIER3: "false",
+      DRAFT: event === "pull_request" ? "false" : "",
       REQUIRED_JOBS: JSON.stringify(needs),
       GITHUB_STEP_SUMMARY: summaryFile,
       ...env,
@@ -1827,6 +1835,7 @@ ${lint.run}`,
     "portal-http": "false",
     infra: "false",
     "dev-install": "false",
+    integration: "false",
   };
   const optionalSummary = nextSummary();
   const [optionalOutcome, prOutcome] = await Promise.all([
@@ -2173,6 +2182,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
   const inapplicable = [
     "dependency-review",
     "portal-http",
+    "postgres-pr-integration",
     "test-coverage",
     "publish",
   ];
@@ -2324,6 +2334,7 @@ test("ci-gate requires unit coverage on maintenance-only dispatches and leaves o
     "portal-http": "false",
     infra: "false",
     "dev-install": "false",
+    integration: "false",
     clamav: "false",
     "pr-images": "false",
     reason: "fixture",
@@ -2360,7 +2371,12 @@ test("ci-gate requires unit coverage on maintenance-only dispatches and leaves o
     },
     {
       name: "pull request",
-      env: { EVENT: "pull_request", TIER3: "false", MAINTENANCE: "false" },
+      env: {
+        EVENT: "pull_request",
+        TIER3: "false",
+        MAINTENANCE: "false",
+        DRAFT: "false",
+      },
       needs: pr,
       status: 0,
       output: "Tier 1 checks passed (PR selection: fixture).\n",
@@ -2774,7 +2790,10 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
   const {
     runs: { steps: imageSteps },
   } = actions[imageAction];
-  assert.equal(imageSteps.some((step) => step.id === "layers"), false);
+  assert.equal(
+    imageSteps.some((step) => step.id === "layers"),
+    false,
+  );
   assert.equal(
     imageSteps.some((step) => step.uses?.startsWith("actions/cache/")),
     false,
@@ -2782,7 +2801,10 @@ test("main pushes gate publication while scheduled.yml runs UI coverage and cach
   const build = imageSteps.find(
     (step) => step.name === "Build the full-profile Zammad image",
   );
-  assert.match(build.run, /type=registry,ref=ghcr\.io\/wasalx\/buildcache:zammad-compat/u);
+  assert.match(
+    build.run,
+    /type=registry,ref=ghcr\.io\/wasalx\/buildcache:zammad-compat/u,
+  );
   assert.match(build.run, /compression=zstd/u);
   assert.match(build.run, /ignore-error=true/u);
   assert.match(build.run, /COMMIT_SHA: commit, WASALX_CANDIDATE_TREE: tree/u);
@@ -2901,12 +2923,14 @@ test("Tier 1 PR portal HTTP job builds and checks bundle budget and security hea
   assert.deepEqual(
     portalHttp.steps.filter((step) => step.run).map((step) => step.run),
     [
-      "bash .github/build-portal-twice.sh",
+      "pnpm run build",
       "node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs",
     ],
   );
   for (const step of portalHttp.steps) {
-    assert.equal(step.if, undefined);
+    if (step.run === "pnpm run build")
+      assert.equal(step.if, "github.event_name == 'pull_request'");
+    else assert.equal(step.if, undefined);
     assert.equal(step["continue-on-error"], undefined);
   }
   assert(gate.needs.includes("portal-http"));

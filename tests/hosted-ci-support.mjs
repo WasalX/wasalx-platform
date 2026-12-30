@@ -32,7 +32,7 @@ const selectedPrJobs = [
   "infra-validate",
   "dev-install-dryrun",
 ];
-const prOnlySelectedJobs = ["portal-http"];
+const prOnlySelectedJobs = ["portal-http", "postgres-pr-integration"];
 const fullSuiteJobs = [
   "storybook",
   "integration",

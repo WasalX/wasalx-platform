@@ -36,6 +36,12 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 
 ## Request limits
 
+The invitation mailer uses separate bounded claim budgets for invitations and
+staff notifications. Set `INVITATION_MAILER_INVITATION_BATCH_SIZE` and
+`INVITATION_MAILER_NOTIFICATION_BATCH_SIZE` independently when one workload
+needs different throughput. Both default to `INVITATION_MAILER_BATCH_SIZE` and
+remain capped at 100 jobs per drain.
+
 The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL user needs access to that prefix. If Redis is unavailable, each replica counts on its own. A limited request gets `429` with the `RATE_LIMITED` code and a `Retry-After` header.
 
 - **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each of its API keys.

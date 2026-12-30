@@ -276,7 +276,7 @@ portal:
   livenessPath: /api/health
   readinessPath: /api/health
   resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: "1", memory: 1Gi } }
-  autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 70 }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 65 }
 api:
   image: wasalx/control-api:dev
   zammadHealthCheckIntervalSeconds: null
@@ -302,7 +302,7 @@ api:
   livenessPath: /health/live
   readinessPath: /health/ready
   resources: { requests: { cpu: 200m, memory: 256Mi }, limits: { cpu: "2", memory: 1Gi } }
-  autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 70 }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 65 }
 worker:
   image: wasalx/connector-worker:dev
   # This Secret must contain S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY in
@@ -319,7 +319,7 @@ worker:
   livenessPath: /livez
   readinessPath: /readyz
   resources: { requests: { cpu: 200m, memory: 256Mi }, limits: { cpu: "2", memory: 1Gi } }
-  autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 20, targetCPUUtilizationPercentage: 70 }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 20, targetCPUUtilizationPercentage: 65 }
 invitationMailer:
   image: wasalx/invitation-mailer:dev
   # This worker Secret must provide the discovery-capable, mailer-only
@@ -336,7 +336,7 @@ invitationMailer:
   livenessPath: /livez
   readinessPath: /readyz
   resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { cpu: "1", memory: 512Mi } }
-  autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 70 }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 65 }
 identityPolicyActivator:
   image: wasalx/identity-policy-activator:dev
   # This Secret must provide IDENTITY_POLICY_DATABASE_URL and the attestation
@@ -347,7 +347,7 @@ identityPolicyActivator:
   livenessPath: /livez
   readinessPath: /readyz
   resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { cpu: "1", memory: 512Mi } }
-  autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 70 }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 65 }
 migration:
   image: wasalx/control-api:dev
   secretName: wasalx-migration-secrets
