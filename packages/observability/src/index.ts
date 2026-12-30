@@ -1,5 +1,6 @@
 import {
   context,
+  createContextKey,
   metrics,
   propagation,
   SpanKind,
@@ -49,6 +50,7 @@ const jwtLike = /\beyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2,4}(?![\w-])/gu;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const requestIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const traceParentPattern = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/iu;
+const requestIdContextKey = createContextKey("wasalx.request_id");
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type Provider = "waha" | "meta" | "unknown";
@@ -236,7 +238,7 @@ export function currentTraceCarrier(requestId?: string | null): TraceCarrier {
   return {
     traceparent: carrier.traceparent,
     ...(carrier.tracestate ? { tracestate: carrier.tracestate.slice(0, 512) } : {}),
-    requestId: safeRequestId(requestId),
+    requestId: safeRequestId(requestId ?? activeRequestId()),
   };
 }
 
@@ -251,8 +253,9 @@ export function traceCarrierHeaders(requestId?: string | null) {
 
 /** Inject a child carrier while preserving the incoming W3C parent. */
 export function traceCarrierHeadersFrom(carrier: Partial<TraceCarrier> | Record<string, unknown>, requestId?: string | null) {
-  const parent = extractTraceCarrier(carrier);
-  const headers = context.with(parent, () => traceCarrierHeaders(requestId ?? (typeof carrier.requestId === "string" ? carrier.requestId : undefined)));
+  const inheritedRequestId = requestId ?? (typeof carrier.requestId === "string" ? carrier.requestId : undefined);
+  const parent = withRequestId(extractTraceCarrier(carrier), inheritedRequestId);
+  const headers = context.with(parent, () => traceCarrierHeaders(requestIdFrom(parent)));
   const incomingTrace = typeof carrier.traceparent === "string" ? traceParentPattern.exec(carrier.traceparent) : null;
   if (incomingTrace && (!parseTraceParent(headers.traceparent) || parseTraceParent(headers.traceparent)?.traceId !== incomingTrace[1])) {
     headers.traceparent = `00-${incomingTrace[1]}-${randomHex(8)}-${incomingTrace[3]}`;
@@ -282,7 +285,12 @@ export async function withSpan<T>(
   },
   operation: (span: Span) => Promise<T>,
 ): Promise<T> {
-  const parent = options.carrier ? extractTraceCarrier(options.carrier) : context.active();
+  const parent = options.carrier
+    ? withRequestId(
+      extractTraceCarrier(options.carrier),
+      typeof options.carrier.requestId === "string" ? options.carrier.requestId : undefined,
+    )
+    : withRequestId(context.active());
   return context.with(parent, () => instrumentationTracer().startActiveSpan(
     boundedSpanName(name),
     { kind: options.kind ?? SpanKind.INTERNAL, attributes: safeTraceAttributes(options.attributes) },
@@ -300,6 +308,20 @@ export async function withSpan<T>(
       }
     },
   ));
+}
+
+function activeRequestId() {
+  const value = context.active().getValue(requestIdContextKey);
+  return typeof value === "string" ? value : undefined;
+}
+
+function withRequestId(parent: Context, requestId?: string | null) {
+  return parent.setValue(requestIdContextKey, safeRequestId(requestId ?? requestIdFrom(parent)));
+}
+
+function requestIdFrom(parent: Context) {
+  const value = parent.getValue(requestIdContextKey);
+  return typeof value === "string" ? value : undefined;
 }
 
 export function recordMetric(name: MetricName, value = 1, attributes: MetricAttributes = {}) {
