@@ -162,24 +162,6 @@ export class PublicApiController {
         "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
         [`customer-api:group-note:${tenantId}:${key}`],
       );
-      const group = (
-        await client.query(
-          `SELECT 1
-             FROM whatsapp_groups group_record
-             JOIN tenant_settings tenant
-               ON tenant.tenant_id=group_record.tenant_id
-             JOIN group_workspace_settings workspace
-               ON workspace.tenant_id=group_record.tenant_id
-              AND workspace.whatsapp_group_id=group_record.id
-            WHERE group_record.tenant_id=$1
-              AND group_record.id=$2
-              AND tenant.group_workspace_enabled
-              AND workspace.capture_enabled
-            FOR SHARE OF group_record,workspace`,
-          [tenantId, groupId.toLowerCase()],
-        )
-      ).rows[0];
-      if (!group) throw new NotFoundException("Group was not found");
       const existing = (
         await client.query<{
           id: string;
@@ -207,6 +189,24 @@ export class PublicApiController {
           duplicate: true,
         };
       }
+      const group = (
+        await client.query(
+          `SELECT 1
+             FROM whatsapp_groups group_record
+             JOIN tenant_settings tenant
+               ON tenant.tenant_id=group_record.tenant_id
+             JOIN group_workspace_settings workspace
+               ON workspace.tenant_id=group_record.tenant_id
+              AND workspace.whatsapp_group_id=group_record.id
+            WHERE group_record.tenant_id=$1
+              AND group_record.id=$2
+              AND tenant.group_workspace_enabled
+              AND workspace.capture_enabled
+            FOR SHARE OF group_record,workspace`,
+          [tenantId, groupId.toLowerCase()],
+        )
+      ).rows[0];
+      if (!group) throw new NotFoundException("Group was not found");
       const created = (
         await client.query<{
           id: string;

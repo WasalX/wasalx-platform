@@ -438,6 +438,33 @@ export async function verifyDeveloperAccess({
     assert.equal(replay.status, 201);
     assert.equal(replay.body.id, note.body.id);
     assert.equal(replay.body.duplicate, true);
+    await withFixtureTenant(admin, one.tenant, async () => {
+      await admin.query(
+        `UPDATE group_workspace_settings
+            SET capture_enabled=false
+          WHERE tenant_id=$1 AND whatsapp_group_id=$2`,
+        [one.tenant, records.group],
+      );
+    });
+    const replayAfterCaptureDisabled = await call(
+      "POST",
+      `/api/v1/groups/${records.group}/notes`,
+      { text: "A private integration note" },
+      noteHeaders,
+    );
+    assert.deepEqual(
+      {
+        status: replayAfterCaptureDisabled.status,
+        body: replayAfterCaptureDisabled.body,
+        apiVersion: replayAfterCaptureDisabled.headers["x-api-version"],
+      },
+      {
+        status: replay.status,
+        body: replay.body,
+        apiVersion: replay.headers["x-api-version"],
+      },
+      "A committed note replays exactly after capture is disabled",
+    );
     assert.equal(
       (
         await call(
@@ -458,7 +485,10 @@ export async function verifyDeveloperAccess({
     assert.equal(noteAudit.length, 1);
     assert.equal(noteAudit[0].actor_type, "API_KEY");
     assert.deepEqual(noteAudit[0].new_value, { note_id: note.body.id });
-    assert.doesNotMatch(JSON.stringify(noteAudit[0].new_value), /customer-note-1/u);
+    assert.doesNotMatch(
+      JSON.stringify(noteAudit[0].new_value),
+      /customer-note-1/u,
+    );
     const firstPage = await asKey(full, "/api/v1/audit-events?limit=1");
     const secondPage = await asKey(
       full,
