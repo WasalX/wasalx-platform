@@ -92,9 +92,19 @@ CREATE TRIGGER platform_operations_audit_append_only BEFORE UPDATE OR DELETE ON 
 
 CREATE OR REPLACE FUNCTION app.verify_audit_chain(tenant_value uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, app, pg_temp SET row_security = off AS $$
-DECLARE event record; expected bigint:=0; prior char(64); actual text;
+DECLARE
+  event record;
+  expected bigint:=0;
+  prior char(64);
+  actual text;
+  request_tenant text := NULLIF(current_setting('app.tenant_id', true), '');
 BEGIN
-  FOR event IN SELECT * FROM public.audit_events WHERE tenant_id=tenant_value ORDER BY chain_seq LOOP
+  IF request_tenant IS NULL OR request_tenant !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    OR tenant_value IS NULL OR tenant_value::text <> lower(request_tenant) THEN
+    RAISE EXCEPTION 'Audit chain verification requires the authenticated tenant context'
+      USING ERRCODE = '42501';
+  END IF;
+  FOR event IN SELECT * FROM public.audit_events WHERE tenant_id=request_tenant::uuid ORDER BY chain_seq LOOP
     expected:=expected+1;
     actual:=encode(digest(jsonb_build_array(event.id::text,event.tenant_id::text,event.chain_seq,event.prev_hash,event.actor_type,event.actor_id,
       event.action,event.target_type,event.target_id,event.previous_value,event.new_value,event.request_id,event.created_at,event.trace_id,
@@ -151,5 +161,21 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- Keep the six-argument public API as a compatibility shim. It delegates to the
+-- audited implementation with synthetic request and trace IDs, so old clients
+-- cannot submit an unaudited request or reach tenant-scoped data.
+CREATE OR REPLACE FUNCTION app.submit_access_request(
+  name_value text, email_value text, organization_value text, team_size_value text, message_value text, locale_value text
+) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, app, pg_temp SET row_security = off AS $$
+DECLARE compatibility_id text := 'legacy-access-request-' || gen_random_uuid()::text;
+BEGIN
+  PERFORM app.submit_access_request(
+    name_value, email_value, organization_value, team_size_value, message_value, locale_value,
+    compatibility_id, compatibility_id, 'SUCCESS'
+  );
+END;
+$$;
 REVOKE ALL ON FUNCTION app.submit_access_request(text,text,text,text,text,text,text,text,text) FROM PUBLIC,wasalx_app,wasalx_connector_worker,wasalx_platform_operations_client;
-GRANT EXECUTE ON FUNCTION app.submit_access_request(text,text,text,text,text,text,text,text,text) TO wasalx_app;
+REVOKE ALL ON FUNCTION app.submit_access_request(text,text,text,text,text,text) FROM PUBLIC,wasalx_connector_worker,wasalx_platform_operations_client;
+GRANT EXECUTE ON FUNCTION app.submit_access_request(text,text,text,text,text,text,text,text,text), app.submit_access_request(text,text,text,text,text,text) TO wasalx_app;
