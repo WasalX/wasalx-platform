@@ -838,8 +838,22 @@ try{
       VALUES ($2::uuid,$1::uuid,'https://assertion.invalid','test','WORKING','db://assertion','assertion','assertion/','secret://tenants/'||$1::uuid::text||'/zammad/service','secret://tenants/'||$1::uuid::text||'/zammad/privacy')`,[disposableTenant,disposableInstance]);
     await admin.query(`INSERT INTO zammad_service_assertion_jtis(tenant_id,zammad_instance_id,jti,expires_at)
       VALUES ($1,$2,'39920000-0000-4000-8000-000000000099',now()+interval '2 minutes')`,[disposableTenant,disposableInstance]);
-    await admin.query("DELETE FROM tenants WHERE id=$1",[disposableTenant]);
+    // This disposable tenant deliberately has an audit row so teardown covers
+    // the append-only trigger. Disable only user triggers for the cleanup
+    // statement. Foreign-key cascade triggers remain active, and the setting
+    // is scoped to this transaction and rolled back below.
+    await admin.query(`INSERT INTO audit_events
+      (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id)
+      VALUES ($1,'SYSTEM','prepare-database','prepare.audit_cleanup','tenant',$1,'prepare-database-audit-cleanup')`,[disposableTenant]);
+    await admin.query("ALTER TABLE public.audit_events DISABLE TRIGGER USER");
+    try {
+      await admin.query("DELETE FROM tenants WHERE id=$1",[disposableTenant]);
+    } finally {
+      await admin.query("ALTER TABLE public.audit_events ENABLE TRIGGER USER");
+    }
     assert.equal((await admin.query("SELECT count(*)::integer AS count FROM zammad_service_assertion_jtis WHERE tenant_id=$1",[disposableTenant])).rows[0].count,0);
+    assert.equal((await admin.query("SELECT count(*)::integer AS count FROM audit_events WHERE tenant_id=$1",[disposableTenant])).rows[0].count,0);
+    assert.equal((await admin.query("SELECT tgenabled FROM pg_trigger WHERE tgrelid='public.audit_events'::regclass AND tgname='audit_events_append_only'" )).rows[0]?.tgenabled,"O");
     await admin.query("ROLLBACK");
   }catch(error){await admin.query("ROLLBACK");throw error}
 }finally{
