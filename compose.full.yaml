@@ -1084,8 +1084,12 @@ services:
       retries: 5
     command:
       - --config.file=/etc/alertmanager/alertmanager.yaml
+      - --config.expand-env
       - --storage.path=/alertmanager
       - --web.listen-address=0.0.0.0:9093
+    environment:
+      ALERTMANAGER_DEFAULT_RECEIVER: ${ALERTMANAGER_DEFAULT_RECEIVER:-local-operations}
+      ALERTMANAGER_WEBHOOK_URL: ${ALERTMANAGER_WEBHOOK_URL:-http://alertmanager:9093/-/ready}
     volumes:
       - ./infra/docker/full/alertmanager/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
       - alertmanager-data:/alertmanager
@@ -1114,7 +1118,6 @@ services:
     volumes:
       - ./infra/docker/full/prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
       - ./infra/docker/full/prometheus/alerts.yaml:/etc/prometheus/rules/alerts.yaml:ro
-      - ./infra/docker/full/prometheus/recording-rules.yaml:/etc/prometheus/rules/recording-rules.yaml:ro
       - prometheus-data:/prometheus
     ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
     depends_on:

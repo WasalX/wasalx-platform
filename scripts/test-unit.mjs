@@ -326,6 +326,7 @@ export const unitFiles = [
   "tests/outbound-media.test.mjs",
   "tests/observability.test.ts",
   "tests/observability-runtime.test.mjs",
+  "tests/monitoring-alerts.test.mjs",
   "tests/schema-contract.test.ts",
   "tests/connection-operations-schema.test.ts",
   "tests/provider-status-fencing.test.mjs",
