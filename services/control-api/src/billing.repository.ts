@@ -83,17 +83,19 @@ export class BillingRepository {
     tenantId: string,
     planVersionId: string,
     expectedRevision: number,
+    trialDays: number,
     idempotencyKey: string,
     actor: Actor,
   ) {
     return this.operations.jsonFunction(
-      "SELECT app.operator_billing_plan_now($1,$2,$3,$4,$5,$6,$7) AS result",
+      "SELECT app.operator_billing_plan_now($1,$2,$3,$4,$5,$6,$7,$8) AS result",
       [
         tenantId,
         planVersionId,
         expectedRevision,
+        trialDays,
         idempotencyKey,
-        operationHash({ tenantId, planVersionId, expectedRevision }),
+        operationHash({ tenantId, planVersionId, expectedRevision, trialDays }),
         actor.subject,
         actor.requestId,
       ],

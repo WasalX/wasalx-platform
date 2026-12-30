@@ -525,6 +525,7 @@ export class PlatformBillingController {
           parsed(() => billingId(tenantId)),
           input.planVersionId,
           input.expectedRevision,
+          input.trialDays,
           key as string,
           actor(request),
         ),
