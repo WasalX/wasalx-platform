@@ -3,12 +3,16 @@ import { Pool, type PoolClient } from "pg";
 import { ProviderError, type ProviderRequest, type ProviderResponse } from "./types.js";
 
 export type Claim = { kind: "CLAIMED"; token: string } | { kind: "REPLAY"; response: ProviderResponse };
+export type RollbackTask = { input: ProviderRequest; claimToken: string };
 
 export interface ProviderStore {
   claim(input: ProviderRequest): Promise<Claim>;
   complete(input: ProviderRequest, claimToken: string, response: ProviderResponse): Promise<void>;
   release(input: ProviderRequest, claimToken: string, code: string): Promise<void>;
   fail(input: ProviderRequest, claimToken: string, code: string, rollbackPending: boolean): Promise<void>;
+  claimRollbackPending(limit: number): Promise<RollbackTask[]>;
+  completeRollback(input: ProviderRequest, claimToken: string): Promise<void>;
+  failRollback(input: ProviderRequest, claimToken: string, code: string): Promise<void>;
   rollbackIfAuthoritative(
     input: ProviderRequest,
     claimToken: string,
@@ -79,6 +83,61 @@ export class PostgresProviderStore implements ProviderStore {
   async fail(input: ProviderRequest, claimToken: string, code: string, rollbackPending: boolean) {
     await this.transition(input, claimToken, rollbackPending ? "ROLLBACK_PENDING" : "FAILED", code);
   }
+  async claimRollbackPending(limit: number) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 25) throw new Error("Invalid rollback claim limit");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const rows = await client.query<{ request_json: ProviderRequest; claim_token: string }>(
+        `WITH candidates AS (SELECT operation_id,tenant_id,idempotency_key FROM workspace_provider.operations
+          WHERE state='ROLLBACK_PENDING' AND rollback_attempts<rollback_max_attempts
+            AND (claim_token IS NULL OR claim_expires_at<clock_timestamp())
+          ORDER BY updated_at,tenant_id LIMIT $1 FOR UPDATE SKIP LOCKED), claimed AS (
+          UPDATE workspace_provider.operations operation SET claim_token=gen_random_uuid(),claim_expires_at=clock_timestamp()+interval '30 seconds',rollback_attempts=rollback_attempts+1,updated_at=clock_timestamp()
+          FROM candidates WHERE operation.tenant_id=candidates.tenant_id AND operation.idempotency_key=candidates.idempotency_key
+          RETURNING operation.request_json,operation.claim_token)
+        SELECT request_json,claim_token FROM claimed`, [limit],
+      );
+      await client.query("COMMIT");
+      return rows.rows.map((row) => ({ input: row.request_json, claimToken: row.claim_token }));
+    } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+  }
+
+  async completeRollback(input: ProviderRequest, claimToken: string) {
+    await this.transitionRollback(input, claimToken, "ROLLED_BACK", "REPLAY_ROLLED_BACK");
+  }
+
+  async failRollback(input: ProviderRequest, claimToken: string, code: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT highest_fencing_token FROM workspace_provider.tenants WHERE tenant_id=$1 FOR UPDATE", [input.tenant_id]);
+      const updated = await client.query(
+        `UPDATE workspace_provider.operations SET state=CASE WHEN rollback_attempts>=rollback_max_attempts THEN 'FAILED' ELSE 'ROLLBACK_PENDING' END,
+          error_code=$4,claim_token=NULL,claim_expires_at=NULL,updated_at=clock_timestamp()
+         WHERE tenant_id=$1 AND idempotency_key=$2 AND claim_token=$3 AND fencing_token=$5`,
+        [input.tenant_id, input.idempotency_key, claimToken, code, input.fencing_token],
+      );
+      if (updated.rowCount === 1) await this.appendAudit(client, input, "REPLAY_ROLLBACK_FAILED", { state: updated.rowCount === 1 ? "ROLLBACK_PENDING" : "FAILED", code });
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+  }
+
+  private async transitionRollback(input: ProviderRequest, claimToken: string, state: string, event: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT highest_fencing_token FROM workspace_provider.tenants WHERE tenant_id=$1 FOR UPDATE", [input.tenant_id]);
+      const updated = await client.query(
+        "UPDATE workspace_provider.operations SET state=$4,claim_token=NULL,claim_expires_at=NULL,updated_at=clock_timestamp() WHERE tenant_id=$1 AND idempotency_key=$2 AND claim_token=$3 AND fencing_token=$5",
+        [input.tenant_id, input.idempotency_key, claimToken, state, input.fencing_token],
+      );
+      if (updated.rowCount !== 1) throw new ProviderError(409, "CLAIM_LOST", "The provider operation lease was lost.");
+      await this.appendAudit(client, input, event, { state });
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+  }
+
   async rollbackIfAuthoritative(
     input: ProviderRequest,
     claimToken: string,

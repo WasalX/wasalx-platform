@@ -11,6 +11,7 @@ const config = loadWorkspaceProviderConfig();
 const store = new PostgresProviderStore(config.databaseUrl);
 const gateway = new KubernetesProviderGateway(config);
 const service = new WorkspaceProviderService(store, gateway);
+service.startRollbackReplay();
 const [cert, key] = await Promise.all([readFile(config.tlsCertFile), readFile(config.tlsKeyFile)]);
 const server = createServer({ cert, key, minVersion: "TLSv1.2" }, createWorkspaceProviderHandler(service, new FileBearerAuthenticator(config.tokenFile)));
 server.requestTimeout = 20_000;
@@ -20,6 +21,7 @@ server.listen(config.port, "0.0.0.0");
 
 async function shutdown() {
   server.close();
+  service.stopRollbackReplay();
   await store.close();
 }
 process.once("SIGTERM", () => void shutdown());

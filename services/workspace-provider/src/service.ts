@@ -4,7 +4,50 @@ import { ProviderError, type ProviderRequest, type ProviderResponse } from "./ty
 import { observeDuration, recordMetric, recordStructuredLog, safeErrorCode, withSpan } from "@wasalx/observability";
 
 export class WorkspaceProviderService {
+  private replayTimer?: ReturnType<typeof setInterval>;
+  private replaying?: Promise<number>;
   constructor(private readonly store: ProviderStore, private readonly gateway: ProviderGateway) {}
+
+  startRollbackReplay(intervalMs = 10_000, claimLimit = 5) {
+    if (this.replayTimer) return;
+    if (!Number.isInteger(intervalMs) || intervalMs < 1_000 || intervalMs > 60_000) throw new Error("Invalid rollback replay interval");
+    if (!Number.isInteger(claimLimit) || claimLimit < 1 || claimLimit > 25) throw new Error("Invalid rollback replay claim limit");
+    this.replayTimer = setInterval(() => void this.replayRollbackOnce(claimLimit), intervalMs);
+    this.replayTimer.unref?.();
+    void this.replayRollbackOnce(claimLimit);
+  }
+
+  stopRollbackReplay() {
+    if (this.replayTimer) clearInterval(this.replayTimer);
+    this.replayTimer = undefined;
+  }
+
+  async replayRollbackOnce(claimLimit = 5) {
+    if (this.replaying) return this.replaying;
+    this.replaying = this.replayRollback(claimLimit).finally(() => { this.replaying = undefined; });
+    return this.replaying;
+  }
+
+  private async replayRollback(claimLimit: number) {
+    const tasks = await this.store.claimRollbackPending(claimLimit);
+    for (const task of tasks) {
+      try {
+        // Keep the tenant fence lock while the destructive provider call runs.
+        // A newer operation can therefore supersede this replay without an
+        // older rollback deleting its resources afterward.
+        const rolledBack = await this.store.rollbackIfAuthoritative(
+          task.input,
+          task.claimToken,
+          () => this.gateway.rollback(task.input),
+        );
+        if (!rolledBack) continue;
+      } catch (error) {
+        const code = error instanceof ProviderError ? error.code : "ROLLBACK_UNAVAILABLE";
+        await this.store.failRollback(task.input, task.claimToken, code);
+      }
+    }
+    return tasks.length;
+  }
 
   async execute(input: ProviderRequest): Promise<ProviderResponse> {
     const startedAt = Date.now();
