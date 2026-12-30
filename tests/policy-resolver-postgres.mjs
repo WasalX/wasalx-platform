@@ -196,13 +196,18 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
         "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE tenant_id=$1",
         [tenantId],
       );
-      assert.equal(hidden.rows[0].count, 0, "cross-tenant policy rows are hidden by RLS");
+      assert.equal(
+        hidden.rows[0].count,
+        0,
+        "cross-tenant policy rows are hidden by RLS",
+      );
       await expectFailure(
         app,
-        () => app.query(
-          "SELECT * FROM app.resolve_policy_configuration($1,NULL,$2,NULL,NULL,NULL)",
-          [policyKey, tenantId],
-        ),
+        () =>
+          app.query(
+            "SELECT * FROM app.resolve_policy_configuration($1,NULL,$2,NULL,NULL,NULL)",
+            [policyKey, tenantId],
+          ),
         "42501",
       );
       await expectFailure(
@@ -212,10 +217,11 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
       );
       await expectFailure(
         app,
-        () => app.query(
-          "DELETE FROM policy_configuration_versions WHERE tenant_id=$1",
-          [tenantId],
-        ),
+        () =>
+          app.query(
+            "DELETE FROM policy_configuration_versions WHERE tenant_id=$1",
+            [tenantId],
+          ),
         "42501",
       );
     });
@@ -223,14 +229,19 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
       "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE tenant_id=$1",
       [tenantId],
     );
-    assert.equal(retained.rows[0].count, 5, "cross-tenant delete did not remove policy rows");
+    assert.equal(
+      retained.rows[0].count,
+      5,
+      "cross-tenant delete did not remove policy rows",
+    );
     await withTenant(app, tenantId, async () => {
       await expectFailure(
         app,
-        () => app.query(
-          "DELETE FROM policy_configuration_versions WHERE tenant_id=$1",
-          [tenantId],
-        ),
+        () =>
+          app.query(
+            "DELETE FROM policy_configuration_versions WHERE tenant_id=$1",
+            [tenantId],
+          ),
         "42501",
       );
     });
