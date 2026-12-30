@@ -100,7 +100,7 @@ export class InboundProcessor {
     private readonly actionTransport?:BotActionTransport,
     private readonly appId=process.env.META_APP_ID,
     options?: InboundProcessorOptions,
-    private readonly adapters: MessagingAdapterRegistry = createInboundAdapterRegistry(),
+    private readonly adapters?: MessagingAdapterRegistry,
   ) {
     this.claimLimit = boundedIntegerOption(options?.claimLimit, process.env.INBOUND_CLAIM_LIMIT, DEFAULT_CLAIM_LIMIT, 1, 100);
     this.maxBatches = boundedIntegerOption(options?.maxBatches, process.env.INBOUND_MAX_BATCHES, DEFAULT_MAX_BATCHES, 1, 20);
@@ -191,7 +191,7 @@ export class InboundProcessor {
         return false;
       }
       let receiptRejection: WahaReceiptRejection | undefined;
-      const receipts = await normalizeReceipts(this.adapters,event, (reason) => { receiptRejection = reason; });
+      const receipts = await normalizeReceipts(this.adapterRegistry(),event, (reason) => { receiptRejection = reason; });
       if (receipts.length > 0) {
         if(receipts.length>100)throw new InboundValidationError("Receipt event exceeds the safe item limit");
         // A single provider webhook can carry several receipt records. Commit
@@ -270,7 +270,7 @@ export class InboundProcessor {
         return false;
       }
 
-      const mutation = await normalizeMutation(this.adapters,event);
+      const mutation = await normalizeMutation(this.adapterRegistry(),event);
       if (mutation) {
         if (mutation.fromApi) {
           await this.repository.complete(event, leaseId, "IGNORED", true, "PROVIDER_API_MUTATION");
@@ -325,14 +325,14 @@ export class InboundProcessor {
       }
 
       if(event.provider==="meta"&&event.eventType==="messages"){
-        const change=await this.adapters.require("meta")
+        const change=await this.adapterRegistry().require("meta")
           .normalizeIdentityChangeWebhook(event.connectionId,event.payload);
         if(change){
           await this.repository.applyMetaIdentityTransition(event,leaseId,change.change,appId);
           return false;
         }
       }
-      let direct=await normalizeDirect(this.adapters,event);
+      let direct=await normalizeDirect(this.adapterRegistry(),event);
       if(direct){
         if(direct.fromApi){
           await this.repository.complete(event,leaseId,"IGNORED",true,"PROVIDER_API_DIRECT_MESSAGE");
@@ -448,7 +448,7 @@ export class InboundProcessor {
 
       const message = event.eventType === "quarantine.reprocess"
         ? quarantineReprocessMessage(event)
-        : await normalize(this.adapters,event);
+        : await normalize(this.adapterRegistry(),event);
       if (!message) {
         const reason = receiptRejection ? `UNSUPPORTED_WAHA_RECEIPT_${receiptRejection}` : "UNSUPPORTED_EVENT_PAYLOAD";
         await this.repository.complete(event, leaseId, "IGNORED", true, reason);
@@ -1117,6 +1117,10 @@ export class InboundProcessor {
       });
     });
   }
+
+  private adapterRegistry() {
+    return this.adapters ?? getInboundAdapterRegistry();
+  }
 }
 
 class AsyncSemaphore {
@@ -1485,6 +1489,11 @@ function asRules(context: InboundContext): TriggerRule[] {
 }
 
 const EMPTY_HEADERS = new Headers();
+let inboundAdapterRegistry: MessagingAdapterRegistry | undefined;
+
+function getInboundAdapterRegistry() {
+  return (inboundAdapterRegistry ??= createInboundAdapterRegistry());
+}
 
 function createInboundAdapterRegistry() {
   const registry = new MessagingAdapterRegistry();

@@ -14,7 +14,7 @@ import { MetaGroupsAdapter, assertMetaTestOutboundAllowed } from "../../../packa
 import { parseWahaTestRecipientAllowlist } from "../../../packages/core/src/waha-test-recipient-scope.js";
 import { ProviderError } from "../../../packages/connectors/src/types.js";
 import { WahaAdapter, assertWahaTestOutboundAllowed } from "../../../packages/connectors/src/waha.js";
-import { MessagingAdapterRegistry, META_CHANNEL_CAPABILITIES, WAHA_CHANNEL_CAPABILITIES } from "../../../packages/connectors/src/messaging-adapter-registry.js";
+import { MessagingAdapterRegistry, META_CHANNEL_CAPABILITIES, WAHA_CHANNEL_CAPABILITIES, type RegisteredMessagingAdapter } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import {
   backoffMs,
   botHandoffMaxAttemptsFromEnvironment,
@@ -42,7 +42,7 @@ import {
 const GROUP_REACTION_CONTENT_TYPE="application/vnd.wasalx.whatsapp-reaction";
 const AGENT_REPLY_SIGNAL_TIMEOUT_MS = 2_000;
 const AGENT_REPLY_SIGNAL_MAX_ATTEMPTS = 3;
-type RuntimeMessagingAdapter = MessagingProviderAdapter & { capabilities: ChannelCapabilities };
+type RuntimeMessagingAdapter = MessagingProviderAdapter & Pick<RegisteredMessagingAdapter, "capabilities" | "delegate">;
 
 export class DeliveryProcessor{
   private readonly repository:OutboxRepository;private readonly secrets:SecretResolver;private readonly providerConfig:{wahaBaseUrl?:string;metaGraphVersion:string;metaAppId?:string};private readonly retryPolicy:Required<DeliveryRetryPolicy>;private readonly outboundMedia?:OutboundMediaPipeline;private readonly mediaSlots:AsyncSemaphore;
@@ -235,9 +235,9 @@ export class DeliveryProcessor{
         }
         const mediaInput={filename:prepared.filename,mimeType:prepared.mimeType,bytes:prepared.bytes,providerMediaId:job.media.providerMediaId};
         sendInput={...sendInput,media:mediaInput};
-        if(adapter.prepareMedia&&!mediaInput.providerMediaId){
+        if(adapter.delegate.prepareMedia&&!mediaInput.providerMediaId){
           if(!await persistMediaState(()=>this.repository.renewDeliveryLease(job,leaseId),"Delivery lease could not be renewed before provider media upload"))return false;
-          const providerMedia=await adapter.prepareMedia(sendInput);
+          const providerMedia=await adapter.prepareMedia!(sendInput);
           try{
             await this.repository.linkProviderMedia(job,leaseId,providerMedia.providerMediaId);
           }catch{
