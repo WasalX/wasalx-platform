@@ -9,6 +9,9 @@ const operatorLedgers = [
   "platform_metering_operator_requests",
   "platform_support_operator_requests",
   "provisioning_operator_requests",
+  // Notices are operator-authored and exposed to tenants through scoped
+  // functions, so tenant services must not receive direct table access.
+  "platform_notices",
 ];
 
 /** Runs after the other scenarios in its shard, so the sweep covers the rows they left behind. */
