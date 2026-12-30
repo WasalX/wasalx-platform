@@ -19,7 +19,7 @@ export const englishDeveloperMessages = {
   "developer.event.webhook.test": "Test event",
   "developer.problem.failed": "That didn’t work. Try again.",
   "developer.problem.unknown":
-    "No answer came back, so the change may have been made. Close this and check the list before you try again.",
+    "No answer came back. Close this and check the list before trying again.",
   "developer.problem.API_KEY_LIMIT":
     "This workspace has as many active keys as it can. Revoke one first.",
   "developer.problem.API_KEY_NON_EXPIRING_DISABLED":

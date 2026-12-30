@@ -75,6 +75,7 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
   if (action === "connection.reauth_requested") return t("tenant.audit.action.connectionReauthentication");
   if (action === "connection.meta_number_released") return t("tenant.audit.action.metaNumberReleased");
   if (action === "delivery.retry_scheduled") return t("tenant.audit.action.deliveryRetryScheduled");
+  if (action === "developer.api_key_rotated") return `${t("developer.keys.rotate")} ${t("developer.keys.key")}`;
   if (action === "bot_action.qualification_queued") return t("tenant.audit.action.pluginActionTested");
   const knownAction = ({
     "bot_action.created": "tenant.audit.action.pluginActionCreated",
@@ -156,7 +157,6 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.client_routing.created",
     "auditLog.action.client_routing.activated",
     "auditLog.action.developer.api_key_created",
-    "auditLog.action.developer.api_key_rotated",
     "auditLog.action.developer.api_key_revoked",
     "auditLog.action.developer.webhook_created",
     "auditLog.action.developer.webhook_updated",

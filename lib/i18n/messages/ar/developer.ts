@@ -37,7 +37,7 @@ export const arabicDeveloperMessages = {
     "هذا الحدث في انتظار الإرسال، أو لم يعد في السجل.",
   "developer.keys.new": "مفتاح API جديد",
   "developer.keys.create": "إنشاء المفتاح",
-  "developer.keys.rotate": "تدوير المفتاح",
+  "developer.keys.rotate": "تدوير",
   "developer.keys.created": "مفتاح API الجديد",
   "developer.keys.key": "مفتاح API",
   "developer.keys.once": "انسخ هذا المفتاح الآن، فلن يظهر مرة أخرى.",
