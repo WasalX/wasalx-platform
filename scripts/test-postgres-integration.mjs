@@ -958,6 +958,17 @@ try{
           AND user_id='10100000-0000-4000-8000-000000000001'`,
       [otherTenantNoticeId,tenantNoticeId],
     )),
+    error => error.code === "42501",
+    "app cannot update notice acknowledgements",
+  );
+  await assert.rejects(
+    () => fixtureAdmin.query(
+      `UPDATE platform_notice_acknowledgements
+          SET notice_id=$1
+        WHERE notice_id=$2 AND tenant_id='10000000-0000-4000-8000-000000000001'
+          AND user_id='10100000-0000-4000-8000-000000000001'`,
+      [otherTenantNoticeId,tenantNoticeId],
+    ),
     error => error.code === "23514" && /tenant mismatch/u.test(error.message),
     "acknowledgement updates cannot cross notice tenants",
   );
