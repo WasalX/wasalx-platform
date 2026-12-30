@@ -147,7 +147,9 @@ export async function verifyOmnichannelMessagingPrivacy(adminUrl, appUrl) {
     await admin.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [
       jobId,
     ]);
-    await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantId]);
+    await admin.query("SELECT set_config('app.tenant_id',$1,false)", [
+      tenantId,
+    ]);
     const held = await admin.query(
       `SELECT app.messaging_privacy_hold_active($1,'MESSAGING_MESSAGE',$2) AS active,
               scope_sha256=encode(digest(convert_to(scope_type,'UTF8')||decode('00','hex')||convert_to(scope_value,'UTF8'),'sha256'),'hex') AS canonical
@@ -220,7 +222,9 @@ export async function verifyOmnichannelMessagingPrivacy(adminUrl, appUrl) {
   } finally {
     await app.query("ROLLBACK").catch(() => {});
     await admin.query("SET session_replication_role = replica");
-    await admin.query("DELETE FROM tenants WHERE id=ANY($1::uuid[])", [[tenantId, otherTenantId]]);
+    await admin.query("DELETE FROM tenants WHERE id=ANY($1::uuid[])", [
+      [tenantId, otherTenantId],
+    ]);
     await Promise.all([admin.end(), app.end()]);
   }
 }

@@ -264,7 +264,7 @@ BEGIN
      WHERE hold.tenant_id=tenant_value
        AND hold.state='ACTIVE'
        AND (hold.expires_at IS NULL OR hold.expires_at>=clock_timestamp())
-  );
+  ));
 END;
 $$;
 
