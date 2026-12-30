@@ -179,7 +179,7 @@ export async function verifyMetaLifecycleConsumers(adminUrl,workerConfig,appUrl)
    assert.equal(birth.claim,'LEGACY_UNATTRIBUTED','Lifecycle setup retains its actual unenrolled billing birth');
    await admin.query('COMMIT');
    return{leaseId,attemptId:attempt.id,job:{id,tenantId,connectionId,groupWorkspaceGroupId:groupId,groupId:'synthetic-group',recipientType:'GROUP',text:'Canonical lifecycle receipt',contentType:'text/plain',idempotencyKey:`lifecycle-receipt-${id}`,attempts:1,metaBillingSnapshot:birth,
-     provider:'meta',sessionId:phoneNumberId,connectionSecretReference:snapshot.secret_reference,metaCredentialContext:{providerSessionId,phoneNumberId,wabaId,proof:snapshot.provider_state_data.metaAccountProof,lifecycle:snapshot.provider_state_data.metaLifecycle},
+     provider:'meta',sessionId:phoneNumberId,connectionSecretReference:snapshot.secret_reference,metaCredentialContext:{appId,providerSessionId,phoneNumberId,wabaId,proof:snapshot.provider_state_data.metaAccountProof,lifecycle:snapshot.provider_state_data.metaLifecycle},
      zammadBaseUrl:'https://zammad.invalid',zammadSecretReference:'secret://synthetic-zammad'}};
    }catch(error){await admin.query('ROLLBACK');throw error;}
  };
