@@ -2,8 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const migration = name => readFile(new URL(`../services/control-api/migrations/${name}`, import.meta.url), "utf8");
-const source = name => readFile(new URL(`../services/control-api/src/${name}`, import.meta.url), "utf8");
+const migration = (name) =>
+  readFile(
+    new URL(`../services/control-api/migrations/${name}`, import.meta.url),
+    "utf8",
+  );
+const source = (name) =>
+  readFile(
+    new URL(`../services/control-api/src/${name}`, import.meta.url),
+    "utf8",
+  );
 
 test("neutral route resolution fails closed on token collisions and excludes paused legacy routes", async () => {
   const sql = await migration("0294_messaging_webhook_route_resolver.sql");
@@ -35,8 +43,14 @@ test("neutral ingress binds every supported Meta phone-number shape", async () =
 });
 
 test("worker capability parsing records a per-delivery terminal error", async () => {
-  const repository = await readFile(new URL("../services/connector-worker/src/repository.ts", import.meta.url), "utf8");
-  const processor = await readFile(new URL("../services/connector-worker/src/processor.ts", import.meta.url), "utf8");
+  const repository = await readFile(
+    new URL("../services/connector-worker/src/repository.ts", import.meta.url),
+    "utf8",
+  );
+  const processor = await readFile(
+    new URL("../services/connector-worker/src/processor.ts", import.meta.url),
+    "utf8",
+  );
   assert.match(repository, /deliveryCapabilityFields/u);
   assert.match(processor, /capabilitySnapshotError/u);
   assert.match(processor, /CAPABILITY_SNAPSHOT_INVALID/u);
