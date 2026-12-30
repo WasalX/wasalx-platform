@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { isMigrationFilename, migrationKind } from "../scripts/release/migration-format.mjs";
 
-const migration = /^(services\/[^/]+\/migrations)\/(\d{4})_[a-z0-9_]+\.sql$/u;
+const migration = /^(services\/[^/]+\/migrations)\/([^/]+)$/u;
 const numberLabel = (number) => String(number).padStart(4, "0");
 
 function gitPaths(args) {
@@ -38,13 +39,17 @@ function migrationsByDirectory(paths) {
   const directories = new Map();
   for (const path of paths) {
     const match = migration.exec(path);
-    if (!match) continue;
-    const [, directory, prefix] = match;
-    const number = Number(prefix);
-    if (!directories.has(directory)) directories.set(directory, new Map());
-    const numbers = directories.get(directory);
-    if (!numbers.has(number)) numbers.set(number, []);
-    numbers.get(number).push(path);
+    if (!match || !isMigrationFilename(match[2])) continue;
+    const [, directory, file] = match;
+    const kind = migrationKind(file);
+    if (!directories.has(directory)) directories.set(directory, { legacy: new Map(), timestamps: [] });
+    const bucket = directories.get(directory);
+    if (kind === "timestamp") bucket.timestamps.push(path);
+    else {
+      const number = Number(file.slice(0, 4));
+      if (!bucket.legacy.has(number)) bucket.legacy.set(number, []);
+      bucket.legacy.get(number).push(path);
+    }
   }
   return directories;
 }
@@ -56,35 +61,21 @@ function migrationsInTree(ref) {
 
 function checkNumbers(candidate, main) {
   const errors = [];
-  for (const [directory, numbers] of candidate) {
-    const existing = main.get(directory) ?? new Map();
-    let expected = Math.max(0, ...existing.keys()) + 1;
-    const sorted = [...numbers.keys()].sort((left, right) => left - right);
+  for (const [directory, candidateBucket] of candidate) {
+    const existing = main.get(directory) ?? { legacy: new Map(), timestamps: [] };
+    if (candidateBucket.legacy.size > 0 && existing.timestamps.length > 0) errors.push(`${[...candidateBucket.legacy.values()][0][0]} uses a legacy migration number after timestamp migrations already exist.`);
+    let expected = Math.max(0, ...existing.legacy.keys()) + 1;
+    const sorted = [...candidateBucket.legacy.keys()].sort((left, right) => left - right);
     for (const number of sorted) {
       const label = numberLabel(number);
-      const paths = numbers.get(number);
-      const seen = [...(existing.get(number) ?? [])];
-      for (const path of paths) {
-        for (const other of seen) {
-          errors.push(
-            `${path} and ${other} both use migration number ${label}.`,
-          );
-        }
-        seen.push(path);
-      }
-      if (number !== expected) {
-        const next = numberLabel(expected);
-        errors.push(
-          `${paths[0]} has migration number ${label}. Expected ${next}.`,
-        );
-      }
+      const paths = candidateBucket.legacy.get(number);
+      const seen = [...(existing.legacy.get(number) ?? [])];
+      for (const path of paths) for (const other of seen) errors.push(`${path} and ${other} both use migration number ${label}.`);
+      if (number !== expected) errors.push(`${paths[0]} has migration number ${label}. Expected ${numberLabel(expected)}.`);
       expected = Math.max(expected, number + 1);
     }
   }
-  if (errors.length > 0) {
-    console.error(errors.join("\n"));
-    process.exitCode = 1;
-  }
+  if (errors.length > 0) { console.error(errors.join("\n")); process.exitCode = 1; }
 }
 
 export function runMigrationNumberCheck(event, base) {

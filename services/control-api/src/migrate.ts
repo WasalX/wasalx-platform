@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { Client } from "pg";
+import { isMigrationFilename } from "../../../scripts/release/migration-format.mjs";
 
 const lockId = 8_724_591_307;
 const commercialGoBoundary = "0133_commercial_go_boundaries.sql";
@@ -177,7 +178,7 @@ export async function migrate(migrationsPath: string) {
   const connectionString = process.env.DATABASE_ADMIN_URL ?? process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_ADMIN_URL or DATABASE_URL is required");
   const directory = resolve(migrationsPath);
-  const files = (await readdir(directory)).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file)).sort();
+  const files = (await readdir(directory)).filter(isMigrationFilename).sort();
   if (files.length === 0) throw new Error(`No migrations were found in ${directory}`);
   const migrations = await Promise.all(files.map(async (name) => {
     const sql = await readFile(resolve(directory, name), "utf8");

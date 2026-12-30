@@ -13,6 +13,7 @@ import { parseEnv } from "node:util";
 import { gzipSync } from "node:zlib";
 import { readHostedInventory } from "../release/installer-hosted-images.mjs";
 import { assertHostedMigrationLedger } from "../release/installer-stages.mjs";
+import { isMigrationFilename, readMigrationReviewsSync } from "../release/migration-format.mjs";
 import {
   activeServiceNames,
   candidateIdForService,
@@ -636,7 +637,7 @@ export function render(model, { repository, catalog, smoke }) {
 function migrations() {
   const folder = "services/control-api/migrations";
   const rows = readdirSync(folder)
-    .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/u.test(name))
+    .filter(isMigrationFilename)
     .sort()
     .map((name) => ({
       name,
@@ -894,7 +895,7 @@ if (action) {
           result = assertHostedMigrationLedger(
             migrations(),
             args.ledger,
-            json("scripts/release/migration-reviewed.json"),
+            readMigrationReviewsSync(process.cwd()),
           );
           result = { pending: result };
         } catch (error) {
