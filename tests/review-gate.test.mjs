@@ -288,16 +288,18 @@ test("dismissed and pending reviews are rejected even from administrators", asyn
   }
 });
 
-test("pagination follows GitHub Link headers for files, comments, and reviews", async () => {
+test("pagination follows trusted same-origin Link headers", async () => {
   const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
   try {
+    process.env.GITHUB_API_URL = "https://api.example.test/api/v3";
     globalThis.fetch = async (url) => {
       const page = new URL(url).searchParams.get("page");
       const body = page === "1" ? [{ id: 1 }] : [{ id: 2 }];
       const headers = new Headers(
         page === "1"
           ? {
-              link: '<https://api.example.test/items?per_page=100&page=2>; rel="next"',
+              link: '<https://api.example.test/api/v3/items?per_page=100&page=2>; rel="next"',
             }
           : {},
       );
@@ -305,11 +307,104 @@ test("pagination follows GitHub Link headers for files, comments, and reviews", 
     };
     for (const endpoint of ["files", "comments", "reviews"])
       assert.deepEqual(
-        await githubPages(`https://api.example.test/${endpoint}`, "token"),
+        await githubPages(
+          `https://api.example.test/api/v3/${endpoint}`,
+          "token",
+        ),
         [{ id: 1 }, { id: 2 }],
       );
   } finally {
     globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
+});
+
+test("pagination rejects cross-origin Link headers before fetching them", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  let fetchCount = 0;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async () => {
+      fetchCount += 1;
+      return new Response(JSON.stringify([{ id: 1 }]), {
+        status: 200,
+        headers: {
+          link: '<https://evil.example/comments?page=2>; rel="next"',
+        },
+      });
+    };
+    await assert.rejects(
+      githubPages("https://api.example.test/comments", "token"),
+      (error) => {
+        assert.match(error.message, /trusted URL validation/u);
+        assert.doesNotMatch(error.message, /evil\.example/u);
+        return true;
+      },
+    );
+    assert.equal(fetchCount, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
+});
+
+test("pagination rejects repeated Link URLs without looping", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  let fetchCount = 0;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async (url) => {
+      fetchCount += 1;
+      const page = new URL(url).searchParams.get("page");
+      const nextPage = page === "1" ? "2" : "1";
+      return new Response(JSON.stringify([{ id: page }]), {
+        status: 200,
+        headers: {
+          link: `<https://api.example.test/comments?per_page=100&page=${nextPage}>; rel="next"`,
+        },
+      });
+    };
+    await assert.rejects(
+      githubPages("https://api.example.test/comments", "token"),
+      /repeated a page URL/u,
+    );
+    assert.equal(fetchCount, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
+});
+
+test("pagination enforces the maximum page limit", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  let fetchCount = 0;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async (url) => {
+      fetchCount += 1;
+      const page = Number(new URL(url).searchParams.get("page"));
+      return new Response(JSON.stringify([{ id: page }]), {
+        status: 200,
+        headers: {
+          link: `<https://api.example.test/comments?per_page=100&page=${page + 1}>; rel="next"`,
+        },
+      });
+    };
+    await assert.rejects(
+      githubPages("https://api.example.test/comments", "token"),
+      /maximum page limit/u,
+    );
+    assert.equal(fetchCount, 50);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
   }
 });
 

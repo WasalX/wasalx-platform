@@ -13,6 +13,7 @@ const TRUSTED_AUTHOR_ASSOCIATIONS = new Set([
   "MEMBER",
   "COLLABORATOR",
 ]);
+const MAX_PAGINATION_PAGES = 50;
 
 export function isBotLogin(login) {
   return typeof login === "string" && BOT_PATTERN.test(login);
@@ -107,7 +108,7 @@ function hasVerdictForSha(body, accepted) {
   return false;
 }
 
-export function githubApiUrl(path) {
+function githubApiBase() {
   const configured = process.env.GITHUB_API_URL;
   if (!configured)
     throw new Error("GITHUB_API_URL is required for GitHub API requests.");
@@ -126,6 +127,11 @@ export function githubApiUrl(path) {
   ) {
     throw new Error("GITHUB_API_URL failed secure URL validation.");
   }
+  return base;
+}
+
+export function githubApiUrl(path) {
+  const base = githubApiBase();
   return new URL(
     path.replace(/^\/+/, ""),
     `${base.toString().replace(/\/$/u, "")}/`,
@@ -156,13 +162,46 @@ async function githubJson(url, token) {
   return response.json();
 }
 
+function hasTrustedApiPath(url, base) {
+  const basePath = base.pathname.replace(/\/+$/u, "") || "/";
+  return basePath === "/"
+    ? url.pathname.startsWith("/")
+    : url.pathname === basePath || url.pathname.startsWith(`${basePath}/`);
+}
+
+function validatePaginationUrl(candidate, base, { requireHttps = true } = {}) {
+  if (
+    (requireHttps && candidate.protocol !== "https:") ||
+    candidate.protocol !== base.protocol ||
+    candidate.origin !== base.origin ||
+    candidate.username ||
+    candidate.password ||
+    !hasTrustedApiPath(candidate, base)
+  ) {
+    throw new Error(
+      "GitHub API pagination link failed trusted URL validation.",
+    );
+  }
+}
+
 async function githubPages(url, token) {
   const entries = [];
+  const base = githubApiBase();
   let page = 1;
   let nextUrl = new URL(url);
+  validatePaginationUrl(nextUrl, base, { requireHttps: false });
   nextUrl.searchParams.set("per_page", "100");
   nextUrl.searchParams.set("page", String(page));
+  const visited = new Set();
+  let pagesFetched = 0;
   while (nextUrl) {
+    if (pagesFetched >= MAX_PAGINATION_PAGES)
+      throw new Error("GitHub API pagination exceeded the maximum page limit.");
+    const fetchedUrl = nextUrl.toString();
+    if (visited.has(fetchedUrl))
+      throw new Error("GitHub API pagination repeated a page URL.");
+    visited.add(fetchedUrl);
+    pagesFetched += 1;
     const response = await fetch(nextUrl, {
       headers: {
         Accept: "application/vnd.github+json",
@@ -177,13 +216,32 @@ async function githubPages(url, token) {
       throw new Error("GitHub API returned a non-list review response.");
     entries.push(...rows);
     const link = response.headers?.get?.("link") ?? "";
-    const nextLink = link
+    const nextLinks = link
       .split(",")
       .map((part) => part.trim())
-      .find((part) => /;\s*rel="next"/iu.test(part));
-    const nextMatch = nextLink?.match(/^<([^>]+)>/u);
-    if (nextMatch) {
-      nextUrl = new URL(nextMatch[1]);
+      .filter((part) => /;\s*rel="next"/iu.test(part));
+    if (nextLinks.length > 0) {
+      const candidates = nextLinks.map((part) => {
+        const match = part.match(/^<([^>]+)>/u);
+        if (!match) {
+          throw new Error(
+            "GitHub API pagination link failed trusted URL validation.",
+          );
+        }
+        let candidate;
+        try {
+          candidate = new URL(match[1]);
+        } catch {
+          throw new Error(
+            "GitHub API pagination link failed trusted URL validation.",
+          );
+        }
+        validatePaginationUrl(candidate, base);
+        return candidate;
+      });
+      nextUrl = candidates[0];
+      if (visited.has(nextUrl.toString()))
+        throw new Error("GitHub API pagination repeated a page URL.");
       continue;
     }
     if (rows.length < 100) break;
