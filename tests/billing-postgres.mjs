@@ -500,12 +500,104 @@ export async function verifyBilling({
     await advance();
     assert.equal((await overview()).subscription.state, "PAST_DUE");
     assert.equal((await overview()).subscription.lifecycleState, "PAST_DUE");
+    // Seed work before the lifecycle closes. Existing rows must be fenced at
+    // both ordinary workspace updates and the outbound claim/send boundary.
+    const lifecycleUser = randomUUID();
+    const lifecycleConnection = randomUUID();
+    const lifecycleGroup = randomUUID();
+    const lifecycleDelivery = randomUUID();
+    await admin.query(
+      "INSERT INTO users(id,oidc_subject,display_name,email) VALUES($1,$1,'Synthetic lifecycle user',$1||'@example.test')",
+      [lifecycleUser],
+    );
+    await admin.query(
+      "INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'tenant_owner','ACTIVE')",
+      [tenant, lifecycleUser],
+    );
+    await admin.query(
+      `INSERT INTO zammad_instances(tenant_id,base_url,version,state,database_reference,search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)
+       VALUES($1,'https://zammad.example.invalid','fixture','WORKING','db-'||$1,'search-'||$1,'storage-'||$1,
+         'secret://tenants/'||$1||'/zammad/service','secret://tenants/'||$1||'/zammad/privacy')`,
+      [tenant],
+    );
+    await admin.query(
+      "UPDATE tenant_settings SET group_workspace_enabled=true WHERE tenant_id=$1",
+      [tenant],
+    );
+    await admin.query(
+      `INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
+       VALUES($1,$2,'Lifecycle claim','META','CLOUD_API','WORKING','secret://'||$2||'/connections/'||$1||'/meta')`,
+      [lifecycleConnection, tenant],
+    );
+    await admin.query(
+      `INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference)
+       VALUES($1,$2,$3,'WORKING',$4)`,
+      [tenant, lifecycleConnection, `lifecycle-${lifecycleConnection}`, `storage://${lifecycleConnection}`],
+    );
+    await admin.query(
+      `INSERT INTO whatsapp_groups(id,tenant_id,connection_id,external_group_id,display_name)
+       VALUES($1,$2,$3,$4,'Lifecycle claim group')`,
+      [lifecycleGroup, tenant, lifecycleConnection, `lifecycle-${lifecycleGroup}@g.us`],
+    );
+    await admin.query(
+      `INSERT INTO group_workspace_settings(tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by)
+       VALUES($1,$2,true,now(),90,'RESTRICTED',$3)`,
+      [tenant, lifecycleGroup, lifecycleUser],
+    );
+    await admin.query(
+      `INSERT INTO delivery_outbox(id,tenant_id,connection_id,group_workspace_group_id,message_body,content_type,idempotency_key,state,
+         delivery_origin,batch_id,batch_sequence,batch_part_count,available_at,created_at)
+       VALUES($1,$2,$3,$4,'Synthetic lifecycle delivery','text/plain',$5,'QUEUED','GROUP_WORKSPACE',$6,0,1,now(),now())`,
+      [lifecycleDelivery, tenant, lifecycleConnection, lifecycleGroup, `lifecycle-${lifecycleDelivery}`, randomUUID()],
+    );
+    assert.equal(
+      await asTenant(
+        tenant,
+        "SELECT count(*)::int AS result FROM app.claim_delivery_jobs($1,1)",
+        [randomUUID()],
+      ),
+      1,
+      "active lifecycle still permits delivery claims",
+    );
+    await admin.query(
+      "UPDATE delivery_outbox SET state='QUEUED',lease_id=NULL,lease_expires_at=NULL,attempts=0 WHERE id=$1",
+      [lifecycleDelivery],
+    );
     await admin.query(
       "UPDATE tenant_subscriptions SET grace_deadline=now()-interval '1 day' WHERE tenant_id=$1",
       [tenant],
     );
     await admin.query("SELECT app.refresh_billing_lifecycle($1)", [tenant]);
     assert.equal((await overview()).subscription.lifecycleState, "READ_ONLY");
+    await assert.rejects(
+      asTenant(tenant, "UPDATE connections SET name=name WHERE id=$1", [lifecycleConnection]),
+      code("55000"),
+      "read-only lifecycle blocks ordinary connection updates",
+    );
+    await assert.rejects(
+      asTenant(tenant, "SELECT id FROM app.claim_delivery_jobs($1,1)", [randomUUID()]),
+      code("55000"),
+      "read-only lifecycle blocks claims of queued deliveries",
+    );
+    await assert.rejects(
+      asTenant(tenant, "UPDATE delivery_outbox SET state='SENDING' WHERE id=$1", [lifecycleDelivery]),
+      code("55000"),
+      "read-only lifecycle blocks the send transition",
+    );
+    assert.equal(
+      (await admin.query("SELECT state FROM delivery_outbox WHERE id=$1", [lifecycleDelivery])).rows[0].state,
+      "QUEUED",
+      "a blocked claim leaves the queued delivery untouched",
+    );
+    await admin.query(
+      "UPDATE tenant_subscriptions SET lifecycle_state='SUSPENDED',lifecycle_revision=lifecycle_revision+1 WHERE tenant_id=$1",
+      [tenant],
+    );
+    await assert.rejects(
+      asTenant(tenant, "SELECT id FROM app.claim_delivery_jobs($1,1)", [randomUUID()]),
+      code("55000"),
+      "suspended lifecycle also blocks queued delivery claims",
+    );
     await assert.rejects(
       addNumber(tenant),
       code("55000"),

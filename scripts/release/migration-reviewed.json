@@ -283,5 +283,6 @@
   {"file": "0282_billing_addons_revenue.sql", "sha256": "3a2f7133f6ad1f7b8629bc56996986b852e6c364e0d8a95493dfd3313f48ebc2", "destructive": false},
   {"file": "0283_hierarchical_policy_configuration.sql", "sha256": "34d7601518f5f62a448aa4202b107327b78dc9065bee9e73c96d09965e8f5991", "destructive": false},
   {"file": "0284_audit_hash_chains.sql", "sha256": "69af1f2ebb8178363c951e03bd24220a33df6ea2abe0c357ef7d012c2b631db3", "destructive": false},
-  {"file": "0285_billing_dunning_lifecycle.sql", "sha256": "5e759432caaf5bd8671c9e3c7424143827ecf7cd1f689eaa1b574f539b723585", "destructive": false}
+  {"file": "0285_billing_dunning_lifecycle.sql", "sha256": "5e759432caaf5bd8671c9e3c7424143827ecf7cd1f689eaa1b574f539b723585", "destructive": false},
+  {"file": "0286_billing_lifecycle_mutation_boundaries.sql", "sha256": "5a08ced94eb7195f1e846b89120ed25f1e565761b28a9d354f923dbb031efeb2", "destructive": false}
 ]
