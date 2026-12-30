@@ -1,8 +1,13 @@
 import { isControlPlaneBackend } from "./backend.ts";
 import { readBoundedJson } from "./bounded-json.ts";
-import type { PublicStatus } from "../packages/core/src/platform-status.ts";
+import {
+  parsePublicStatus,
+  type PublicStatus,
+} from "../packages/core/src/platform-status.ts";
 
 export const SERVICE_NAMES = ["workspace", "signIn", "messaging"] as const;
+/** The status projection contains database-bounded 2,000-character body fields. */
+export const PUBLIC_STATUS_MAX_BYTES = 262_144;
 export type ServiceName = (typeof SERVICE_NAMES)[number];
 export type ServiceState = "operational" | "degraded" | "outage" | "unknown";
 export type ServiceStatus = {
@@ -73,6 +78,14 @@ export async function checkServiceStatus(
 const CACHE_MS = 30_000;
 let cached: { expires: number; result: Promise<ServiceStatus> } | undefined;
 
+export async function readPublicStatusPayload(
+  response: Response,
+): Promise<Record<string, unknown>> {
+  const value = await readBoundedJson<unknown>(response, PUBLIC_STATUS_MAX_BYTES);
+  parsePublicStatus(value);
+  return value as Record<string, unknown>;
+}
+
 /** Shares one set of checks between visitors for 30 seconds, so the public page cannot add load to a struggling service. */
 export function readServiceStatus(): Promise<ServiceStatus> {
   const now = Date.now();
@@ -108,7 +121,7 @@ async function load(): Promise<ServiceStatus> {
         },
       );
       return response.ok
-        ? readBoundedJson<Record<string, unknown>>(response, 1_024)
+        ? readPublicStatusPayload(response)
         : null;
     },
     signIn: async () => {

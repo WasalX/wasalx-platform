@@ -58,7 +58,7 @@ CREATE TABLE public.platform_notice_acknowledgements (
   notice_id uuid NOT NULL REFERENCES public.platform_notices(id) ON DELETE CASCADE,
   tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
   user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  acknowledged_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (notice_id,user_id),
+  acknowledged_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (notice_id,tenant_id,user_id),
   FOREIGN KEY (tenant_id,user_id) REFERENCES public.tenant_memberships(tenant_id,user_id) ON DELETE CASCADE
 );
 ALTER TABLE public.platform_notice_acknowledgements ENABLE ROW LEVEL SECURITY;
@@ -88,7 +88,7 @@ BEGIN
   END IF;
   WITH rows AS (
     SELECT notice.*,ack.acknowledged_at FROM platform_notices notice
-    LEFT JOIN platform_notice_acknowledgements ack ON ack.notice_id=notice.id AND ack.user_id=user_value
+    LEFT JOIN platform_notice_acknowledgements ack ON ack.notice_id=notice.id AND ack.tenant_id=tenant_value AND ack.user_id=user_value
     WHERE (notice.scope='GLOBAL' OR notice.tenant_id=tenant_value) AND notice.starts_at<=now()
       AND (notice.ends_at IS NULL OR notice.ends_at>now()) AND (notice.auto_clear_at IS NULL OR notice.auto_clear_at>now())
       AND (cursor_value IS NULL OR (notice.starts_at,notice.id)<(SELECT starts_at,id FROM platform_notices WHERE id=cursor_value))
@@ -105,7 +105,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM tenant_memberships WHERE tenant_id=tenant_value AND user_id=user_value AND state='ACTIVE') THEN RAISE EXCEPTION 'status notice user is not a workspace member' USING ERRCODE='42501'; END IF;
   IF NOT EXISTS (SELECT 1 FROM platform_notices WHERE id=notice_value AND acknowledgement_required AND (scope='GLOBAL' OR tenant_id=tenant_value)) THEN RAISE EXCEPTION 'status notice is unavailable' USING ERRCODE='P0002'; END IF;
   INSERT INTO platform_notice_acknowledgements(notice_id,tenant_id,user_id) VALUES(notice_value,tenant_value,user_value)
-  ON CONFLICT(notice_id,user_id) DO UPDATE SET acknowledged_at=EXCLUDED.acknowledged_at RETURNING acknowledged_at INTO saved;
+  ON CONFLICT(notice_id,tenant_id,user_id) DO UPDATE SET acknowledged_at=EXCLUDED.acknowledged_at RETURNING acknowledged_at INTO saved;
   INSERT INTO audit_events(tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
     VALUES(tenant_value,'USER',user_value::text,'platform_notice.acknowledged','platform_notice',notice_value::text,jsonb_build_object('acknowledgedAt',saved), 'status-notice');
   RETURN jsonb_build_object('id',notice_value,'acknowledgedAt',saved);

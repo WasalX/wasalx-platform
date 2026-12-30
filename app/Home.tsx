@@ -62,6 +62,7 @@ type HomeProps = {
   canReadCases: boolean;
   canReadReview: boolean;
   canManageTeam: boolean;
+  csrfToken?: string;
   /** Absent for people who cannot answer conversations. */
   availability?: WorkspaceExecutor;
 };
@@ -87,6 +88,7 @@ function areHomeOverviewPropsEqual(
     prev.canReadCases === next.canReadCases &&
     prev.canReadReview === next.canReadReview &&
     prev.canManageTeam === next.canManageTeam &&
+    prev.csrfToken === next.csrfToken &&
     prev.workspaceHealth === next.workspaceHealth &&
     Object.is(prev.availability, next.availability)
   );
@@ -116,6 +118,7 @@ export const HomeScreen = memo(function HomeScreen({
   numbers,
   onConnect,
   onReload,
+  csrfToken,
 }: HomeProps & { numbers: HomeNumbers; onReload: () => void }) {
   const { t, locale } = useI18n();
   const items = useMemo(() => {
@@ -159,7 +162,7 @@ export const HomeScreen = memo(function HomeScreen({
 
   return (
     <div className={canReadCases && !agent ? styles.home : styles.narrow}>
-      <PlatformNoticeBanner />
+      <PlatformNoticeBanner csrfToken={csrfToken} />
       {canReadCases ? null : (
         <div className={styles.notice}>
           <MarketingIcon name="info" />

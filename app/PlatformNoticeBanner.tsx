@@ -6,7 +6,14 @@ import { Button } from "./design-system/primitives";
 import type { StatusNotice } from "../packages/core/src/platform-status.ts";
 import styles from "./Home.module.css";
 
-export function PlatformNoticeBanner() {
+export function statusAcknowledgementHeaders(csrfToken?: string): HeadersInit {
+  return {
+    "content-type": "application/json",
+    ...(csrfToken ? { "x-wasalx-csrf": csrfToken } : {}),
+  };
+}
+
+export function PlatformNoticeBanner({ csrfToken }: { csrfToken?: string }) {
   const { locale } = useI18n();
   const [notices, setNotices] = useState<StatusNotice[]>([]);
   useEffect(() => {
@@ -32,7 +39,7 @@ export function PlatformNoticeBanner() {
           onClick={() => {
             void fetch("/api/status", {
               method: "POST",
-              headers: { "content-type": "application/json" },
+              headers: statusAcknowledgementHeaders(csrfToken),
               body: JSON.stringify({ id: notice.id }),
               cache: "no-store",
             }).then((response) => {

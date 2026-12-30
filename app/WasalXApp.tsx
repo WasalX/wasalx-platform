@@ -1385,6 +1385,7 @@ function TenantWasalXApp({
                   canReadCases={can(role, "ticket:read")}
                   canReadReview={canReadReview}
                   canManageTeam={canReadTeam && canManageTeam}
+                  csrfToken={user.csrfToken}
                   availability={canAnswer ? executeAvailability : undefined}
                   workspaceHealth={workspaceHealth}
                 />
