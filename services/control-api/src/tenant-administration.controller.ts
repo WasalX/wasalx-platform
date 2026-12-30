@@ -93,6 +93,7 @@ type InvitationRow = {
   created_at: string;
   updated_at: string;
   teams?: InvitedTeam[];
+  teams_result?: { state: "APPLIED" | "PARTIAL"; requested_team_ids: string[]; applied_team_ids: string[]; missing_team_ids: string[] } | null;
   delivery_state?: string | null;
   delivery_attempts?: number | null;
   delivery_error_code?: string | null;
@@ -267,7 +268,7 @@ export class TenantAdministrationController {
           SELECT invitation.id,invitation.email,invitation.display_name,invitation.role,
                   CASE WHEN invitation.state='PENDING' AND invitation.expires_at<=now()
                     THEN 'EXPIRED' ELSE invitation.state END AS state,
-                  invitation.expires_at,invitation.version,invitation.created_at,invitation.updated_at,invitation.teams,
+                  invitation.expires_at,invitation.version,invitation.created_at,invitation.updated_at,invitation.teams,invitation.teams_result,
                   delivery.state AS delivery_state,delivery.attempts AS delivery_attempts,
                   delivery.error_code AS delivery_error_code,delivery.safe_error AS delivery_error,
                   delivery.updated_at AS delivery_updated_at

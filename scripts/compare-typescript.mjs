@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -56,7 +57,14 @@ function listProjectFiles(cli, libraryDirectory) {
 
 function build(version) {
   const start = performance.now();
-  execFileSync(pnpm, buildArgs, { stdio: "inherit", windowsHide: true });
+  execFileSync(pnpm, buildArgs, {
+    stdio: "inherit",
+    windowsHide: true,
+    env: {
+      ...process.env,
+      WASALX_TYPESCRIPT_COMPILER: version === legacy.version ? "legacy" : "native",
+    },
+  });
   report(`TypeScript ${version} build:services wall time: ${((performance.now() - start) / 1000).toFixed(3)} s`);
 }
 
@@ -76,20 +84,11 @@ function emitManifest(directories) {
 
 function compareEmit(outputs, legacyEmit) {
   for (const directory of outputs.filter(existsSync)) rmSync(directory, { recursive: true });
-  // Swap the shared CLI entry in this checkout. The package API and workspace build commands stay intact.
-  const backup = `${legacyCli}.original`;
-  assert(!existsSync(backup), "Compiler CLI backup already exists");
-  renameSync(legacyCli, backup);
   try {
-    writeFileSync(legacyCli, `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(nativeCli).href)});\n`, { flag: "wx", mode: 0o755 });
-    assert.equal(execFileSync(process.execPath, [legacyCli, "--version"], { encoding: "utf8" }).trim(), `Version ${native.version}`);
     build(native.version);
   } catch (error) {
     report("Service emit: TypeScript 7 build failed. Byte comparison and unit suite are unavailable.");
     throw error;
-  } finally {
-    rmSync(legacyCli, { force: true });
-    renameSync(backup, legacyCli);
   }
   const nativeEmit = emitManifest(outputs);
   const files = new Set([...Object.keys(legacyEmit), ...Object.keys(nativeEmit)]);
@@ -143,7 +142,7 @@ const project = legacy.getParsedCommandLineOfConfigFile("tsconfig.json", {}, {
   ...legacy.sys, onUnRecoverableConfigFileDiagnostic: diagnostic => assert.fail(diagnostic.messageText),
 });
 const seedArgs = ["-p", fixture, ...(project.options.noUnusedLocals ? ["--noUnusedLocals"] : [])];
-const timingDirectory = mkdtempSync(join(tools, "typecheck-"));
+const timingDirectory = mkdtempSync(join(tmpdir(), "wasalx-typescript-comparison-"));
 const timings = [];
 const seeds = [];
 for (const [version, cli] of [[legacy.version, legacyCli], [native.version, nativeCli]]) {
@@ -152,6 +151,7 @@ for (const [version, cli] of [[legacy.version, legacyCli], [native.version, nati
   report(`TypeScript ${version} typecheck wall time: ${result.seconds} s (${result.diagnostics.length} diagnostics)`);
   seeds.push(compile(cli, seedArgs).diagnostics);
 }
+rmSync(timingDirectory, { recursive: true, force: true });
 console.log(`TS_COMPARISON_TIMINGS ${JSON.stringify({
   sha, tree, checkout: process.env.COMPARISON_TREE, run: process.env.GITHUB_RUN_ID,
   attempt: process.env.GITHUB_RUN_ATTEMPT, ts5: timings[0].seconds, ts7: timings[1].seconds,

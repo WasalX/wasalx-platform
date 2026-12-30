@@ -160,7 +160,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.13.1"
+          node-version: "24.22.3"
           package-manager-cache: false
       - name: Run Docker smoke with disposable keys
         env:
@@ -386,8 +386,12 @@ jobs:
             patches/**
             .npmrc
             tsconfig.json
+            tsconfig*.json
             services/*/tsconfig*.json
             packages/*/tsconfig*.json
+            packages/**
+            services/**
+            lib/domain.ts
             scripts/build-services.mjs
             .gitattributes
           SEED_ZAMMAD_CACHE_INPUTS: |
@@ -404,8 +408,12 @@ jobs:
             patches/**
             .npmrc
             tsconfig.json
+            tsconfig*.json
             services/*/tsconfig*.json
             packages/*/tsconfig*.json
+            packages/**
+            services/**
+            lib/domain.ts
             scripts/build-services.mjs
             .gitattributes
             compose.full.yaml
@@ -457,6 +465,9 @@ jobs:
       needs.seed-selection.outputs.seed-caches == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    concurrency:
+      group: seed-caches
+      cancel-in-progress: false
     env:
       ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
       ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
@@ -495,7 +506,7 @@ jobs:
           key: ${{ steps.workflow-tool-cache.outputs.cache-primary-key }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.13.1"
+          node-version: "24.22.3"
           package-manager-cache: false
       # A cold hook install must finish before the service cache uses the remaining job budget.
       - name: Resolve source hook runtime versions
@@ -548,7 +559,7 @@ jobs:
         id: eslint-cache
         with:
           path: .git/hosted-eslint-cache
-          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-v1
           restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
       - name: Populate ESLint cache
         run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
@@ -570,6 +581,7 @@ jobs:
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - uses: ./.github/actions/ci-chromium
         with:
+          variant: browser
           seed: "true"
 
   seed-zammad-cache:
@@ -580,6 +592,12 @@ jobs:
       needs.seed-selection.outputs.seed-zammad-cache == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    concurrency:
+      group: seed-zammad-cache
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -600,6 +618,12 @@ jobs:
       - uses: ./.github/actions/ci-buildx
         with:
           seed: "true"
+      - name: Log in to the fixture registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.22.3"
@@ -804,7 +828,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.13.1"
+          node-version: "24.22.3"
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
       - name: Map UI screen coverage

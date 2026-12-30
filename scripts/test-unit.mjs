@@ -434,6 +434,7 @@ export const unitFiles = [
   "tests/ci-postgres-runtime.test.mjs",
   "tests/ci-postgres-runtime-bindings.test.mjs",
   "tests/ci-postgres-runtime-cancel.test.mjs",
+  "tests/postgres-template-runner.test.mjs",
   "tests/client-routing-availability.test.ts",
   "tests/csv-export-portal.test.mjs",
   "tests/dev-install-probe.test.mjs",

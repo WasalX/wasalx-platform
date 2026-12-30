@@ -1079,6 +1079,7 @@ export const arabicTenantMessages = {
     "جارٍ تسليم الدعوة. انتظر اكتمالها قبل تغيير الدعوة.",
   "tenant.team.invitations.expires": "تنتهي",
   "tenant.team.invitations.restrictedBody": "يرى المالكون والمسؤولون الدعوات ويديرونها.",
+  "tenant.team.invitations.partialTeams": "تعذر الوصول إلى بعض الفرق المحددة. أعدها في نظام الدعم لإعادة المحاولة. معرّفات الفرق المفقودة: {teams}",
   "tenant.team.notice.resent": "دعوة جديدة إلى {email} في طريقها.",
   "tenant.team.notice.revoked": "أُلغيت دعوة {email}.",
   "tenant.team.notice.scheduled": "حُفظت الدعوة. تظهر كمرسلة بعد تأكيد وصول البريد.",

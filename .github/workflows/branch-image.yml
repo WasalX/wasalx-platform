@@ -313,7 +313,7 @@ jobs:
         run: python3 scripts/release/images-by-digest.py assemble --records records --output images-manifest.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.13.1'
+          node-version: '24.22.3'
           package-manager-cache: false
       - name: Render and admit the DEV candidate model
         run: |
