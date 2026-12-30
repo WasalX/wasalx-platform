@@ -46,7 +46,7 @@ DO $$ DECLARE t text; BEGIN
 END $$;
 
 CREATE OR REPLACE FUNCTION app.operator_billing_catalog() RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
   SELECT (SELECT jsonb_build_object('settings',jsonb_build_object('sellerName',b.seller_name,'sellerTaxNumber',b.seller_tax_number,
     'sellerRegistrationNumber',b.seller_registration_number,'sarPerUsd',b.sar_per_usd,'sellerAddress',b.seller_address,
     'paymentInstructionsEn',b.payment_instructions_en,'paymentInstructionsAr',b.payment_instructions_ar,'taxBasisPoints',b.tax_basis_points,
@@ -59,27 +59,29 @@ $$;
 
 -- Immediate changes create a signed ledger entry for the unused current-period value.
 CREATE FUNCTION app.operator_billing_plan_now(tenant_value uuid,version_value uuid,expected_revision bigint,request_key text,request_hash text,actor_value text,request_value text) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
-DECLARE s public.tenant_subscriptions; old_price bigint; new_price bigint; credit bigint; adjustment bigint; adjustment_kind text; remaining numeric; existing public.billing_operator_requests; response_value jsonb;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+DECLARE s public.tenant_subscriptions; old_price bigint; new_price bigint; old_currency text; new_currency text; old_interval text; new_interval text; credit bigint; adjustment bigint; adjustment_kind text; remaining numeric; existing public.billing_operator_requests; response_value jsonb;
 BEGIN
   INSERT INTO public.billing_operator_requests(idempotency_key,request_sha256,operator_subject,tenant_id) VALUES(request_key,request_hash,actor_value,tenant_value) ON CONFLICT DO NOTHING;
-  IF NOT FOUND THEN SELECT response INTO response_value FROM public.billing_operator_requests WHERE idempotency_key=request_key; RETURN response_value||'{"duplicate":true}'::jsonb; END IF;
+  IF NOT FOUND THEN SELECT * INTO existing FROM public.billing_operator_requests WHERE idempotency_key=request_key; IF existing.request_sha256<>request_hash OR existing.operator_subject<>actor_value OR existing.tenant_id<>tenant_value THEN RAISE EXCEPTION 'idempotency key reused' USING ERRCODE='23505'; END IF; RETURN existing.response||'{"duplicate":true}'::jsonb; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('billing-subscription:'||tenant_value,0));
   SELECT * INTO s FROM public.tenant_subscriptions WHERE tenant_id=tenant_value FOR UPDATE;
-  IF s.tenant_id IS NULL OR s.revision<>expected_revision THEN RAISE EXCEPTION 'subscription changed' USING ERRCODE='40001'; END IF;
-  SELECT price_minor INTO old_price FROM public.billing_plan_versions WHERE id=s.plan_version_id;
-  SELECT price_minor INTO new_price FROM public.billing_plan_versions v JOIN public.billing_plans p ON p.id=v.plan_id WHERE v.id=version_value AND p.state='ACTIVE';
+  IF s.tenant_id IS NOT NULL AND s.revision<>expected_revision THEN RAISE EXCEPTION 'subscription changed' USING ERRCODE='40001'; END IF;
+  IF s.tenant_id IS NULL THEN PERFORM app.start_subscription(tenant_value,version_value,0); response_value:=app.billing_tenant_json(tenant_value)||jsonb_build_object('prorationCreditMinor',0,'prorationAdjustmentMinor',0); UPDATE public.billing_operator_requests SET response=response_value WHERE idempotency_key=request_key; RETURN response_value; END IF;
+  SELECT price_minor,currency,billing_interval INTO old_price,old_currency,old_interval FROM public.billing_plan_versions WHERE id=s.plan_version_id;
+  SELECT price_minor,currency,billing_interval INTO new_price,new_currency,new_interval FROM public.billing_plan_versions v JOIN public.billing_plans p ON p.id=v.plan_id WHERE v.id=version_value AND p.state='ACTIVE';
   IF new_price IS NULL THEN RAISE EXCEPTION 'plan is not available' USING ERRCODE='P0002'; END IF;
+  IF old_currency<>new_currency OR old_interval<>new_interval THEN RAISE EXCEPTION 'immediate plan change requires matching currency and interval' USING ERRCODE='22023'; END IF;
   remaining:=GREATEST(EXTRACT(EPOCH FROM (s.current_period_end-now())) / NULLIF(EXTRACT(EPOCH FROM (s.current_period_end-s.current_period_start)),0),0);
   adjustment:=round((old_price-new_price)*remaining); credit:=GREATEST(adjustment,0); adjustment_kind:=CASE WHEN adjustment>=0 THEN 'CREDIT' ELSE 'DEBIT' END;
   UPDATE public.tenant_subscriptions SET plan_version_id=version_value,next_plan_version_id=NULL,revision=revision+1,updated_at=now() WHERE tenant_id=tenant_value;
   IF adjustment<>0 THEN INSERT INTO public.billing_adjustment_ledger(tenant_id,kind,amount_minor,currency,reason,actor_subject) SELECT tenant_value,adjustment_kind,abs(adjustment),v.currency,'Prorated immediate plan change',actor_value FROM public.billing_plan_versions v WHERE v.id=s.plan_version_id; END IF;
   INSERT INTO public.platform_operations_audit_events(operator_subject,action,target_type,target_id,safe_metadata,request_id) VALUES(actor_value,'billing.plan_changed_immediately','tenant_subscription',tenant_value::text,jsonb_build_object('old_plan_version_id',s.plan_version_id,'new_plan_version_id',version_value,'credit_minor',credit),request_value);
-  response_value:=app.billing_tenant_json(tenant_value)||jsonb_build_object('prorationCreditMinor',credit,'prorationAdjustmentMinor',adjustment); UPDATE public.billing_operator_requests SET response=jsonb_build_object('targetId',tenant_value,'duplicate',false) WHERE idempotency_key=request_key; RETURN response_value;
+  response_value:=app.billing_tenant_json(tenant_value)||jsonb_build_object('prorationCreditMinor',credit,'prorationAdjustmentMinor',adjustment); UPDATE public.billing_operator_requests SET response=response_value WHERE idempotency_key=request_key; RETURN response_value;
 END $$;
 
 CREATE FUNCTION app.operator_billing_addon_override(tenant_value uuid,addon_value uuid,price_value bigint,quota_value bigint,term_value text,expected_revision bigint,actor_value text,request_value text) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
 DECLARE result jsonb;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.billing_addons WHERE id=addon_value AND state='ACTIVE') THEN RAISE EXCEPTION 'add-on not found' USING ERRCODE='P0002'; END IF;
@@ -91,35 +93,35 @@ BEGIN
 END $$;
 
 CREATE FUNCTION app.operator_billing_addons(tenant_value uuid) RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
   SELECT COALESCE(jsonb_agg(jsonb_build_object('id',a.id,'key',a.addon_key,'nameEn',a.name_en,'nameAr',a.name_ar,
     'priceMinor',COALESCE(o.price_minor,a.unit_price_minor),'quota',COALESCE(o.quota,a.quota),'term',COALESCE(o.term,a.term),'currency',a.currency,'overrideRevision',o.revision) ORDER BY a.addon_key),'[]'::jsonb)
   FROM public.billing_addons a LEFT JOIN public.tenant_billing_addon_overrides o ON o.tenant_id=tenant_value AND o.addon_id=a.id WHERE a.state='ACTIVE'
 $$;
 
 CREATE FUNCTION app.operator_billing_revenue(cursor_value uuid,limit_value integer,actor_value text,request_value text) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
 DECLARE result jsonb;
 BEGIN
   INSERT INTO public.platform_operations_audit_events(operator_subject,action,target_type,target_id,safe_metadata,request_id) VALUES(actor_value,'billing.revenue_inspected','billing_revenue','platform',jsonb_build_object('limit',limit_value),request_value);
   WITH rows AS (SELECT i.id,i.tenant_id,t.name AS tenant_name,i.currency,i.total_minor-i.paid_minor AS due_minor,i.due_at,
     CASE WHEN i.due_at<=now() THEN 'PAST_DUE' ELSE 'OPEN' END AS state,
     CASE WHEN i.due_at<=now() THEN 'Contact payer' ELSE 'Monitor' END AS next_action
-    FROM public.billing_invoices i JOIN public.tenants t ON t.id=i.tenant_id WHERE i.state='OPEN' AND (cursor_value IS NULL OR (i.due_at,i.id)<(SELECT due_at,id FROM public.billing_invoices WHERE id=cursor_value)) ORDER BY i.due_at,i.id LIMIT LEAST(GREATEST(limit_value,1),200)+1), shown AS (SELECT * FROM rows LIMIT LEAST(GREATEST(limit_value,1),200))
-  SELECT jsonb_build_object('mrrMinor',COALESCE((SELECT sum(v.price_minor) FROM public.tenant_subscriptions s JOIN public.billing_plan_versions v ON v.id=s.plan_version_id WHERE s.state<>'CANCELLED' AND v.billing_interval='MONTH'),0),
-    'arrMinor',COALESCE((SELECT sum(CASE WHEN v.billing_interval='YEAR' THEN v.price_minor ELSE v.price_minor*12 END) FROM public.tenant_subscriptions s JOIN public.billing_plan_versions v ON v.id=s.plan_version_id WHERE s.state<>'CANCELLED'),0),
-    'arAging',jsonb_build_object('current',COALESCE((SELECT sum(i.total_minor-i.paid_minor) FROM public.billing_invoices i WHERE i.state='OPEN' AND i.due_at>now()),0),'pastDue',COALESCE((SELECT sum(i.total_minor-i.paid_minor) FROM public.billing_invoices i WHERE i.state='OPEN' AND i.due_at<=now()),0)),
+    FROM public.billing_invoices i JOIN public.tenants t ON t.id=i.tenant_id WHERE i.state='OPEN' AND (cursor_value IS NULL OR (i.due_at,i.id)>(SELECT due_at,id FROM public.billing_invoices WHERE id=cursor_value)) ORDER BY i.due_at,i.id LIMIT LEAST(GREATEST(limit_value,1),200)+1), shown AS (SELECT * FROM rows LIMIT LEAST(GREATEST(limit_value,1),200))
+  SELECT jsonb_build_object('mrrMinor',jsonb_build_object('SAR',COALESCE((SELECT sum(v.price_minor) FROM public.tenant_subscriptions s JOIN public.billing_plan_versions v ON v.id=s.plan_version_id WHERE s.state<>'CANCELLED' AND v.billing_interval='MONTH' AND v.currency='SAR'),0),'USD',COALESCE((SELECT sum(v.price_minor) FROM public.tenant_subscriptions s JOIN public.billing_plan_versions v ON v.id=s.plan_version_id WHERE s.state<>'CANCELLED' AND v.billing_interval='MONTH' AND v.currency='USD'),0)),
+    'arrMinor',jsonb_build_object('SAR',COALESCE((SELECT sum(CASE WHEN v.billing_interval='YEAR' THEN v.price_minor ELSE v.price_minor*12 END) FROM public.tenant_subscriptions s JOIN public.billing_plan_versions v ON v.id=s.plan_version_id WHERE s.state<>'CANCELLED' AND v.currency='SAR'),0),'USD',COALESCE((SELECT sum(CASE WHEN v.billing_interval='YEAR' THEN v.price_minor ELSE v.price_minor*12 END) FROM public.tenant_subscriptions s JOIN public.billing_plan_versions v ON v.id=s.plan_version_id WHERE s.state<>'CANCELLED' AND v.currency='USD'),0)),
+    'arAging',jsonb_build_object('current',jsonb_build_object('SAR',COALESCE((SELECT sum(i.total_minor-i.paid_minor) FROM public.billing_invoices i WHERE i.state='OPEN' AND i.due_at>now() AND i.currency='SAR'),0),'USD',COALESCE((SELECT sum(i.total_minor-i.paid_minor) FROM public.billing_invoices i WHERE i.state='OPEN' AND i.due_at>now() AND i.currency='USD'),0)),'pastDue',jsonb_build_object('SAR',COALESCE((SELECT sum(i.total_minor-i.paid_minor) FROM public.billing_invoices i WHERE i.state='OPEN' AND i.due_at<=now() AND i.currency='SAR'),0),'USD',COALESCE((SELECT sum(i.total_minor-i.paid_minor) FROM public.billing_invoices i WHERE i.state='OPEN' AND i.due_at<=now() AND i.currency='USD'),0))),
     'delinquency',COALESCE((SELECT jsonb_agg(jsonb_build_object('invoiceId',d.id,'tenantId',d.tenant_id,'tenantName',d.tenant_name,'currency',d.currency,'dueMinor',d.due_minor,'dueAt',d.due_at,'nextAction',d.next_action,'suspensionState',(SELECT sub.state FROM public.tenant_subscriptions sub WHERE sub.tenant_id=d.tenant_id)) ORDER BY d.due_at,d.id) FROM shown d),'[]'::jsonb),
     'nextCursor',CASE WHEN (SELECT count(*) FROM rows)>(SELECT count(*) FROM shown) THEN (SELECT id FROM shown ORDER BY due_at DESC,id DESC LIMIT 1) END) INTO result;
   RETURN result;
 END $$;
 
 CREATE FUNCTION app.operator_billing_adjustment(tenant_value uuid,invoice_value uuid,statement_value uuid,kind_value text,amount_value bigint,currency_value text,reason_value text,actor_value text,request_key text,request_hash text,request_value text) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
 DECLARE result jsonb; adjustment_id uuid; existing public.billing_operator_requests;
 BEGIN
   INSERT INTO public.billing_operator_requests(idempotency_key,request_sha256,operator_subject,tenant_id) VALUES(request_key,request_hash,actor_value,tenant_value) ON CONFLICT DO NOTHING;
-  IF NOT FOUND THEN SELECT response INTO result FROM public.billing_operator_requests WHERE idempotency_key=request_key; RETURN result||'{"duplicate":true}'::jsonb; END IF;
+  IF NOT FOUND THEN SELECT * INTO existing FROM public.billing_operator_requests WHERE idempotency_key=request_key; IF existing.request_sha256<>request_hash OR existing.operator_subject<>actor_value OR existing.tenant_id<>tenant_value THEN RAISE EXCEPTION 'idempotency key reused' USING ERRCODE='23505'; END IF; RETURN existing.response||'{"duplicate":true}'::jsonb; END IF;
   IF kind_value NOT IN ('CREDIT','DEBIT') OR amount_value<=0 THEN RAISE EXCEPTION 'invalid adjustment' USING ERRCODE='22023'; END IF;
   IF invoice_value IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.billing_invoices WHERE tenant_id=tenant_value AND id=invoice_value) THEN RAISE EXCEPTION 'invoice not found' USING ERRCODE='P0002'; END IF;
   INSERT INTO public.billing_adjustment_ledger(tenant_id,invoice_id,meta_cost_statement_id,kind,amount_minor,currency,reason,actor_subject) VALUES(tenant_value,invoice_value,statement_value,kind_value,amount_value,currency_value,reason_value,actor_value) RETURNING id INTO adjustment_id;

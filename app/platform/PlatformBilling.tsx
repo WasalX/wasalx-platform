@@ -67,9 +67,12 @@ const PlatformZatca = lazy(async () => ({
 type Operator = { csrfToken: string };
 type Account = BillingAccount & { tenantId: string; tenantName: string };
 type Revenue = {
-  mrrMinor: number;
-  arrMinor: number;
-  arAging: { current: number; pastDue: number };
+  mrrMinor: { SAR: number; USD: number };
+  arrMinor: { SAR: number; USD: number };
+  arAging: {
+    current: { SAR: number; USD: number };
+    pastDue: { SAR: number; USD: number };
+  };
   delinquency: {
     invoiceId: string;
     tenantId: string;
@@ -430,13 +433,25 @@ function RevenuePanel({
       <Panel title={t("operatorBilling.revenue.title")}>
         <dl>
           <dt>MRR</dt>
-          <dd>{money(revenue.mrrMinor, "SAR", locale)}</dd>
+          <dd>
+            {money(revenue.mrrMinor.SAR, "SAR", locale)} ·{" "}
+            {money(revenue.mrrMinor.USD, "USD", locale)}
+          </dd>
           <dt>ARR</dt>
-          <dd>{money(revenue.arrMinor, "SAR", locale)}</dd>
+          <dd>
+            {money(revenue.arrMinor.SAR, "SAR", locale)} ·{" "}
+            {money(revenue.arrMinor.USD, "USD", locale)}
+          </dd>
           <dt>{t("operatorBilling.revenue.current")}</dt>
-          <dd>{money(revenue.arAging.current, "SAR", locale)}</dd>
+          <dd>
+            {money(revenue.arAging.current.SAR, "SAR", locale)} ·{" "}
+            {money(revenue.arAging.current.USD, "USD", locale)}
+          </dd>
           <dt>{t("operatorBilling.revenue.pastDue")}</dt>
-          <dd>{money(revenue.arAging.pastDue, "SAR", locale)}</dd>
+          <dd>
+            {money(revenue.arAging.pastDue.SAR, "SAR", locale)} ·{" "}
+            {money(revenue.arAging.pastDue.USD, "USD", locale)}
+          </dd>
         </dl>
       </Panel>
       <Panel title={t("operatorBilling.revenue.delinquency")}>
