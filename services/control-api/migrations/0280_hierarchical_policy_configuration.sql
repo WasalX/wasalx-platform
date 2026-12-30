@@ -109,7 +109,11 @@ CREATE TRIGGER policy_configuration_version_validate
 
 CREATE OR REPLACE FUNCTION app.reject_policy_version_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN RAISE EXCEPTION 'policy configuration versions are append-only' USING ERRCODE='42501'; END $$;
+BEGIN
+  -- Tenant deletion cascades are the privacy boundary for tenant-scoped history.
+  IF TG_OP='DELETE' AND pg_trigger_depth()>0 THEN RETURN OLD; END IF;
+  RAISE EXCEPTION 'policy configuration versions are append-only' USING ERRCODE='42501';
+END $$;
 CREATE TRIGGER policy_configuration_version_append_only
   BEFORE UPDATE OR DELETE ON public.policy_configuration_versions
   FOR EACH ROW EXECUTE FUNCTION app.reject_policy_version_mutation();
