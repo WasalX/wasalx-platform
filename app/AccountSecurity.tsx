@@ -463,7 +463,7 @@ export function AccountSecurity({
                     loading={historyBusy}
                     onClick={() => void loadHistory(history.next_cursor!)}
                   >
-                    {t("platform.deletion.more")}
+                    {t("account.loadMore")}
                   </Button>
                 ) : null}
               </Card>
@@ -474,3 +474,5 @@ export function AccountSecurity({
     </>
   );
 }
+
+export default AccountSecurity;

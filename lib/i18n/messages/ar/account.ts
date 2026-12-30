@@ -47,6 +47,7 @@ export const arabicAccountMessages = {
   "account.signOutDevice": "تسجيل خروج الجهاز على العنوان {address}",
   "account.signOutOthers": "تسجيل خروج كل الأجهزة الأخرى",
   "account.deviceSignedOut": "تم تسجيل الخروج.",
+  "account.loadMore": "عرض المزيد",
   "auditLog.action.account.name_changed": "غيّر اسمه",
   "auditLog.action.account.offboarded": "انتهى وصوله بعد مغادرة آخر مساحة عمل",
   "auditLog.action.account.sessions_ended": "سجّل خروج أجهزة أخرى",

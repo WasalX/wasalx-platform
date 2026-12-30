@@ -51,6 +51,7 @@ export const englishAccountMessages = {
   "account.signOutDevice": "Sign out the device at {address}",
   "account.signOutOthers": "Sign out all others",
   "account.deviceSignedOut": "Signed out.",
+  "account.loadMore": "Load more",
   "auditLog.action.account.name_changed": "changed their name",
   "auditLog.action.account.offboarded":
     "lost access after leaving their last workspace",

@@ -287,8 +287,12 @@ export function CompanySignIn({
                     }))
                   }
                 >
-                  <option value="oidc">OpenID Connect</option>
-                  <option value="saml">SAML 2.0</option>
+                  <option value="oidc">
+                    {t("tenant.settings.identity.protocolOidc")}
+                  </option>
+                  <option value="saml">
+                    {t("tenant.settings.identity.protocolSaml")}
+                  </option>
                 </select>
               </label>
               {field("name", "tenant.settings.identity.provider", {

@@ -1078,6 +1078,8 @@ export const englishTenantMessages = {
   "companySignIn.error.reauthenticate":
     "Confirm it is you, then make the change again.",
   "tenant.settings.identity.provider": "Provider",
+  "tenant.settings.identity.protocolOidc": "OpenID Connect",
+  "tenant.settings.identity.protocolSaml": "SAML 2.0",
   "tenant.settings.identity.providerPlaceholder": "e.g. Microsoft Entra ID",
   "tenant.settings.identity.issuer": "Address",
   "tenant.settings.identity.issuerPlaceholder": "https://identity.example.com",

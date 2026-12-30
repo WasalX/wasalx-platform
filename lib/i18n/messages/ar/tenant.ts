@@ -1034,6 +1034,8 @@ export const arabicTenantMessages = {
   "companySignIn.error.domainTaken": "تستخدم مساحة عمل أخرى هذا النطاق.",
   "companySignIn.error.reauthenticate": "أكّد هويتك، ثم أعد التغيير.",
   "tenant.settings.identity.provider": "المزوّد",
+  "tenant.settings.identity.protocolOidc": "OpenID Connect",
+  "tenant.settings.identity.protocolSaml": "SAML 2.0",
   "tenant.settings.identity.providerPlaceholder": "مثال: Microsoft Entra ID",
   "tenant.settings.identity.issuer": "العنوان",
   "tenant.settings.identity.issuerPlaceholder": "https://identity.example.com",
