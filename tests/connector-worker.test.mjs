@@ -21,7 +21,7 @@ import { signServiceJwt, ServiceAuthenticationError } from "../services/connecto
 import { DeliveryProcessor as ProductionDeliveryProcessor } from "../services/connector-worker/dist/services/connector-worker/src/processor.js";
 import { InboundProcessor as ProductionInboundProcessor } from "../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
-import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
+import { OutboxRepository, metaAppIdFromProof } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
 import { isBotActionSecretReference, SecretResolutionError, SidecarSecretResolver } from "../services/connector-worker/dist/services/connector-worker/src/secrets.js";
 import { verifyDrainJob } from "../services/connector-worker/dist/services/connector-worker/src/tenant-job.js";
 
@@ -50,6 +50,19 @@ test("inbound Meta workers use the admitted app ID and retain the fallback for o
   }, {}, undefined, undefined, undefined, "10001");
   await processor.drainTenant("synthetic");
   assert.deepEqual(apps, ["10002", "10003", "10001"]);
+});
+
+test("outbound Meta routing derives each app ID from its admitted proof and fails closed",()=>{
+  const previous=process.env.META_APP_ID;
+  process.env.META_APP_ID="10001";
+  try {
+    assert.equal(metaAppIdFromProof({credentialMetadata:{appId:"10002"}}),"10002");
+    assert.equal(metaAppIdFromProof({credentialMetadata:{appId:"10003"}}),"10003");
+    assert.equal(metaAppIdFromProof({credentialMetadata:{appId:"not-an-app"}}),"");
+    assert.equal(metaAppIdFromProof(null),"");
+  } finally {
+    if(previous===undefined)delete process.env.META_APP_ID;else process.env.META_APP_ID=previous;
+  }
 });
 
 test("second-app Meta direct messages and media use the admitted app ID", async t => {
@@ -1383,7 +1396,7 @@ function routingDeliveryFixture(sql,params,delivery,allowed=true){
   assert.match(sql,/delivery\.created_at>=ownership\.epoch_started_at/u);
   return{rows:allowed===null?[]:[{allowed}],rowCount:allowed===null?0:1};
 }
-function metaContext(proof=null){return{providerSessionId:"70000000-0000-4000-8000-000000000001",phoneNumberId:"123456789",wabaId:"987654321",proof};}
+function metaContext(proof=null){return{providerSessionId:"70000000-0000-4000-8000-000000000001",phoneNumberId:"123456789",wabaId:"987654321",appId:proof?.credentialMetadata?.appId??"123450987",proof};}
 function metadataProof(token,overrides={}){
   const proof={schemaVersion:1,claim:"PHONE_ACCOUNT_RELATION_VERIFIED",tenantId:"tenant-a",connectionId:"meta-connection",
     secretReference:"secret://meta",providerSessionId:"70000000-0000-4000-8000-000000000001",phoneNumberId:"123456789",wabaId:"987654321",
