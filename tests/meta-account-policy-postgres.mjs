@@ -1,3 +1,4 @@
+import { isMigrationFilename } from "../scripts/release/migration-format.mjs";
 import {withFixtureTenant} from './meta-routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
@@ -455,7 +456,7 @@ export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,r
   await maintenance.connect();
   await maintenance.query(templateDatabase?`CREATE DATABASE "${database}" TEMPLATE "${templateDatabase}"`:`CREATE DATABASE "${database}"`);
   created=true;
-  const source=new URL('../services/control-api/migrations/',import.meta.url),files=(await readdir(source)).filter(name=>/^\d{4}_[a-z0-9_]+\.sql$/u.test(name)).sort();
+  const source=new URL('../services/control-api/migrations/',import.meta.url),files=(await readdir(source)).filter(isMigrationFilename).sort();
   const prefix=files.filter(file=>file<'0170_meta_account_policy.sql');assert.equal(prefix.length,169);
   assert(files.every((file,index)=>Number(file.slice(0,4))===index+1),'Only actual contiguous integrated migration bytes');
   await Promise.all(prefix.map(async f=>writeFile(resolve(directory,f),await readFile(new URL(f,source)))));

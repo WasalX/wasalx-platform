@@ -899,7 +899,7 @@ if (action) {
           );
           result = { pending: result };
         } catch (error) {
-          if (error.code !== "ERR_ASSERTION") throw error;
+          if (error?.code !== "ERR_ASSERTION") throw error;
           result = { refused: true };
         }
       } else if (action === "host-env")

@@ -3,13 +3,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
 import { loadMigrationDatabaseUrl } from "./config.js";
+import { isMigrationFilename } from "@wasalx/core/migration-format";
 
 const client = new Client({ connectionString: loadMigrationDatabaseUrl(), application_name: "wasalx-workspace-provider-migration", statement_timeout: 60_000 });
 await client.connect();
 try {
   const directory = join(dirname(fileURLToPath(import.meta.url)), "../migrations");
   const migrations = (await readdir(directory))
-    .filter((entry) => /^\d{4}_[a-z0-9_]+\.sql$/u.test(entry))
+    .filter(isMigrationFilename)
     .sort();
   if (migrations.length === 0) throw new Error("Workspace provider migrations are missing");
   await client.query("SELECT pg_advisory_lock(hashtext('wasalx-workspace-provider-migrations'))");

@@ -15,7 +15,7 @@ import { sha256, preserveReplacement, readBoundArtifacts, writeArtifactState,
 import { produceRollbackSafety, readOptionalState, recordReplacementAfter } from "./installer-rollback-state.mjs";
 import { enterComposeStageLock as enterStageLock, composeStageLockConflict } from "./compose-stage-lock.mjs";
 import { assertLocalRegistry, hostedIssuer, localRegistryReference, readHostedInventory, verifyHostedImages, verifyStagedImage } from "./installer-hosted-images.mjs";
-import { isMigrationFilename, migrationFilenamePatternSource, mergeMigrationReviews, migrationPolicy, parseMigrationReviewManifest } from "./migration-format.mjs";
+import { isMigrationFilename, isMigrationReviewFilename, migrationFilenamePatternSource, mergeMigrationReviews, migrationPolicy, parseMigrationReviewManifest } from "./migration-format.mjs";
 
 const repository = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const bufferedExecFile = promisify(execFile);
@@ -188,14 +188,58 @@ export async function verifyMigrationInputs(context, imageId) {
   if (context.requireCompleteMigrationLedger) assert.deepEqual(ledger,
     packaged.map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })), "DEV migration ledger is not the complete exact candidate");
   if (context.target) {
-    let manifestEntries = [];
-    let manifestError;
-    try { manifestEntries = parseMigrationReviewManifest(await execute("git", ["show", `${context.candidateSha}:scripts/release/migration-reviewed.json`], context.environment)); }
-    catch (error) { manifestError = error; }
-    const sidecarPaths = (await execute("git", ["ls-tree", "-r", "--name-only", context.candidateSha, "--", "scripts/release/migration-reviews"], context.environment)).split("\n").map((path) => path.trim()).filter((path) => path && path.endsWith(".sql.json"));
-    const sidecars = await Promise.all(sidecarPaths.map(async (path) => ({ path, raw: await execute("git", ["show", `${context.candidateSha}:${path}`], context.environment) })));
-    if (manifestError && sidecars.length === 0) throw manifestError;
-    return assertHostedMigrationLedger(packaged, ledger, { manifestEntries, sidecars });
+    const manifestEntries = parseMigrationReviewManifest(
+      await execute(
+        "git",
+        [
+          "show",
+          `${context.candidateSha}:scripts/release/migration-reviewed.json`,
+        ],
+        context.environment,
+      ),
+    );
+    const sidecarPaths = (
+      await execute(
+        "git",
+        [
+          "ls-tree",
+          "-r",
+          "--name-only",
+          context.candidateSha,
+          "--",
+          "scripts/release/migration-reviews",
+        ],
+        context.environment,
+      )
+    )
+      .split("\n")
+      .map((path) => path.trim())
+      .filter((path) => path.startsWith("scripts/release/migration-reviews/"));
+    for (const path of sidecarPaths) {
+      const relativePath = path.slice(
+        "scripts/release/migration-reviews/".length,
+      );
+      assert.ok(
+        path.startsWith("scripts/release/migration-reviews/") &&
+          !relativePath.includes("/") &&
+          isMigrationReviewFilename(relativePath),
+        `unexpected migration review sidecar: ${path}`,
+      );
+    }
+    const sidecars = await Promise.all(
+      sidecarPaths.map(async (path) => ({
+        path,
+        raw: await execute(
+          "git",
+          ["show", `${context.candidateSha}:${path}`],
+          context.environment,
+        ),
+      })),
+    );
+    return assertHostedMigrationLedger(packaged, ledger, {
+      manifestEntries,
+      sidecars,
+    });
   }
   // Check historical bytes, not clean-install/boundary policy (owned by migrate.ts).
   for (const row of ledger.filter(({ name }) => isMigrationFilename(name))) {
@@ -205,13 +249,46 @@ export async function verifyMigrationInputs(context, imageId) {
 }
 
 export function assertHostedMigrationLedger(migrations, ledger, reviewed) {
-  assert.ok(Array.isArray(ledger) && ledger.length > 0, "target migration revision is missing");
-  assert.deepEqual(ledger, migrations.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })), "target migration ledger is not an exact candidate prefix");
-  const reviewOptions = Array.isArray(reviewed) ? { manifestEntries: reviewed } : reviewed;
+  assert.ok(
+    Array.isArray(ledger) && ledger.length > 0,
+    "target migration revision is missing",
+  );
+  const candidateByName = new Map(
+    migrations.map((migration) => [migration.name, migration]),
+  );
+  const appliedLegacy = ledger
+    .filter(({ name }) => name.startsWith("0"))
+    .map(({ name }) => name);
+  const candidateLegacy = migrations
+    .filter(({ name }) => name.startsWith("0"))
+    .map(({ name }) => name);
+  assert.deepEqual(
+    appliedLegacy,
+    candidateLegacy.slice(0, appliedLegacy.length),
+    "target migration ledger is not an exact candidate prefix",
+  );
+  for (const row of ledger) {
+    const candidate = candidateByName.get(row.name);
+    assert.ok(
+      candidate && candidate.checksum_sha256 === row.checksum_sha256,
+      "target migration ledger is not an exact candidate prefix",
+    );
+  }
+  const reviewOptions = Array.isArray(reviewed)
+    ? { manifestEntries: reviewed }
+    : reviewed;
   let entries;
-  try { entries = mergeMigrationReviews(migrations, reviewOptions); }
-  catch (error) { assert.fail(migrationReviewFailure(error)); }
-  const policy = migrationPolicy(migrations, entries, ledger);
+  try {
+    entries = mergeMigrationReviews(migrations, reviewOptions);
+  } catch (error) {
+    assert.fail(migrationReviewFailure(error));
+  }
+  let policy;
+  try {
+    policy = migrationPolicy(migrations, entries, ledger);
+  } catch (error) {
+    assert.fail(migrationReviewFailure(error));
+  }
   assert.ok(!policy.destructive, "pending migration is destructive");
   return policy.pending;
 }

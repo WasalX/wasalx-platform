@@ -29,7 +29,7 @@ function sidecar(file, sha256 = "b".repeat(64), destructive = false) {
 test("migration filenames support legacy and UTC timestamp formats with legacy-first ordering", () => {
   assert.equal(isMigrationFilename(legacy), true);
   assert.equal(isMigrationFilename(timestamp), true);
-  assert.equal(isMigrationFilename("1234_invalid_transition.sql"), false);
+  assert.equal(isMigrationFilename("12345_invalid_transition.sql"), false);
   assert.equal(isMigrationFilename("202612300930_add_foo.sql"), false);
   assert.deepEqual([legacy, timestamp].sort(), [legacy, timestamp]);
 });
@@ -116,5 +116,79 @@ test("migration policy preserves the wasalx-ops native-guard shape and rejects d
         [migrations[0]],
       ),
     /flagged destructive in reviewed migration ledger/u,
+  );
+});
+
+test("timestamp migrations use checksum-verified set difference after parallel merges", () => {
+  const parallel = [
+    { name: "20261230090000_a.sql", checksum_sha256: "c".repeat(64) },
+    { name: "20261230093000_b.sql", checksum_sha256: "d".repeat(64) },
+  ];
+  const reviews = mergeMigrationReviews(parallel, {
+    manifestEntries: parallel.map(({ name, checksum_sha256 }) => ({
+      file: name,
+      sha256: checksum_sha256,
+      destructive: name.endsWith("_b.sql"),
+    })),
+  });
+  const applied = [
+    { name: parallel[1].name, checksum_sha256: parallel[1].checksum_sha256 },
+  ];
+  assert.deepEqual(migrationPolicy(parallel, reviews, applied), {
+    reviewed: true,
+    destructive: false,
+    ledger: applied,
+    pending: 1,
+  });
+  assert.throws(
+    () =>
+      migrationPolicy(parallel, reviews, [
+        { ...applied[0], checksum_sha256: "e".repeat(64) },
+      ]),
+    /checksum mismatch/u,
+  );
+  assert.throws(
+    () =>
+      migrationPolicy(parallel, reviews, [
+        { name: "20261230080000_missing.sql", checksum_sha256: "d".repeat(64) },
+      ]),
+    /missing from candidate/u,
+  );
+});
+
+test("migration review sidecars reject traversal, nested entries, and empty checksums", () => {
+  assert.throws(
+    () =>
+      mergeMigrationReviews(migrations, {
+        manifestEntries: [manifest[0]],
+        sidecars: [
+          {
+            path: "scripts/release/migration-reviews/../20261230093000_add_foo_a1b2.sql.json",
+            value: sidecar(timestamp).value,
+          },
+        ],
+      }),
+    /invalid sidecar filename or path/u,
+  );
+  assert.throws(
+    () =>
+      mergeMigrationReviews(migrations, {
+        manifestEntries: [manifest[0]],
+        sidecars: [
+          {
+            path: "scripts/release/migration-reviews/nested/20261230093000_add_foo_a1b2.sql.json",
+            value: sidecar(timestamp).value,
+          },
+        ],
+      }),
+    /invalid sidecar filename or path/u,
+  );
+  assert.throws(
+    () =>
+      mergeMigrationReviews(migrations, {
+        manifestEntries: [manifest[0]],
+        sidecars: [sidecar(timestamp, "")],
+      }),
+    /SHA-256/u,
   );
 });

@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { Client } from "pg";
-import { isMigrationFilename } from "../../../scripts/release/migration-format.mjs";
+import { isMigrationFilename, migrationKind } from "@wasalx/core/migration-format";
 
 const lockId = 8_724_591_307;
 const commercialGoBoundary = "0133_commercial_go_boundaries.sql";
@@ -135,23 +135,48 @@ async function assertCommercialGoDatabaseIsClean(
   );
   const marker = applied.rows.find(({ name }) => name === cleanInstallMarker);
   const realApplied = applied.rows.filter(({ name }) => name !== cleanInstallMarker);
-  const exactPrefix = realApplied.every((row, index) => {
-    const expected = migrations[index];
-    return expected?.name === row.name && expected.checksum === row.checksum_sha256;
-  });
-  if (!exactPrefix || realApplied.length > migrations.length) rejectCommercialGoUpgrade();
+  const candidates = new Map(
+    migrations.map((migration) => [migration.name, migration]),
+  );
+  const appliedNames = new Set<string>();
+  for (const row of realApplied) {
+    const candidate = candidates.get(row.name);
+    if (
+      !candidate ||
+      appliedNames.has(row.name) ||
+      candidate.checksum !== row.checksum_sha256
+    ) {
+      rejectCommercialGoUpgrade();
+    }
+    appliedNames.add(row.name);
+  }
+  const legacyMigrations = migrations.filter(
+    ({ name }) => migrationKind(name) === "legacy",
+  );
+  const appliedLegacy = legacyMigrations.filter(({ name }) =>
+    appliedNames.has(name),
+  );
+  if (
+    appliedLegacy.some(
+      (migration, index) => migration.name !== legacyMigrations[index]?.name,
+    )
+  ) {
+    rejectCommercialGoUpgrade();
+  }
+  const appliedLegacyCount = appliedLegacy.length;
   if (marker) {
     if (
       marker.checksum_sha256 !== manifestChecksum ||
-      realApplied.length > boundaryIndex ||
+      appliedLegacyCount > boundaryIndex ||
       realApplied.some(({ name }) => name === commercialGoBoundary) ||
-      Boolean(tenantRelation) !== (realApplied.length > 0)
-    ) rejectCommercialGoUpgrade();
+      Boolean(tenantRelation) !== realApplied.length > 0
+    )
+      rejectCommercialGoUpgrade();
     if (!tenantRelation) return;
   } else {
     if (!tenantRelation) rejectCommercialGoUpgrade();
     if (realApplied.some(({ name }) => name === commercialGoBoundary)) return;
-    if (realApplied.length !== boundaryIndex) rejectCommercialGoUpgrade();
+    if (appliedLegacyCount !== boundaryIndex) rejectCommercialGoUpgrade();
   }
   const tenants = await client.query<{ count: string }>("SELECT count(*)::text AS count FROM public.tenants");
   if (tenants.rows[0]?.count !== "0") rejectCommercialGoUpgrade();

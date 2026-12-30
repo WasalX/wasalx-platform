@@ -1,7 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { isMigrationFilename, migrationKind } from "../scripts/release/migration-format.mjs";
+const migrationFilenamePattern = /^(?:[0-9]{4}|20[0-9]{12})_[a-z0-9_]+\.sql$/u;
+const isMigrationFilename = (name) =>
+  typeof name === "string" && migrationFilenamePattern.test(name);
+const migrationKind = (name) =>
+  !isMigrationFilename(name)
+    ? null
+    : name.startsWith("20")
+      ? "timestamp"
+      : "legacy";
 
 const migration = /^(services\/[^/]+\/migrations)\/([^/]+)$/u;
 const numberLabel = (number) => String(number).padStart(4, "0");
@@ -25,11 +33,9 @@ export function migrationFetchArguments(isShallow) {
 }
 
 function repositoryIsShallow() {
-  const state = execFileSync(
-    "git",
-    ["rev-parse", "--is-shallow-repository"],
-    { encoding: "utf8" },
-  ).trim();
+  const state = execFileSync("git", ["rev-parse", "--is-shallow-repository"], {
+    encoding: "utf8",
+  }).trim();
   if (state === "true") return true;
   if (state === "false") return false;
   throw new Error(`Unexpected shallow-repository state: ${state}`);
@@ -39,10 +45,25 @@ function migrationsByDirectory(paths) {
   const directories = new Map();
   for (const path of paths) {
     const match = migration.exec(path);
-    if (!match || !isMigrationFilename(match[2])) continue;
+    if (!match) continue;
     const [, directory, file] = match;
+    if (!isMigrationFilename(file)) {
+      if (!directories.has(directory))
+        directories.set(directory, {
+          legacy: new Map(),
+          timestamps: [],
+          invalid: [],
+        });
+      directories.get(directory).invalid.push(path);
+      continue;
+    }
     const kind = migrationKind(file);
-    if (!directories.has(directory)) directories.set(directory, { legacy: new Map(), timestamps: [] });
+    if (!directories.has(directory))
+      directories.set(directory, {
+        legacy: new Map(),
+        timestamps: [],
+        invalid: [],
+      });
     const bucket = directories.get(directory);
     if (kind === "timestamp") bucket.timestamps.push(path);
     else {
@@ -62,20 +83,47 @@ function migrationsInTree(ref) {
 function checkNumbers(candidate, main) {
   const errors = [];
   for (const [directory, candidateBucket] of candidate) {
-    const existing = main.get(directory) ?? { legacy: new Map(), timestamps: [] };
-    if (candidateBucket.legacy.size > 0 && existing.timestamps.length > 0) errors.push(`${[...candidateBucket.legacy.values()][0][0]} uses a legacy migration number after timestamp migrations already exist.`);
+    const existing = main.get(directory) ?? {
+      legacy: new Map(),
+      timestamps: [],
+      invalid: [],
+    };
+    for (const path of candidateBucket.invalid)
+      errors.push(`${path} has an invalid migration filename.`);
+    for (const path of candidateBucket.timestamps) {
+      if (
+        existing.timestamps.some(
+          (other) => other.split("/").at(-1) === path.split("/").at(-1),
+        )
+      )
+        errors.push(`${path} duplicates an existing timestamp migration.`);
+    }
     let expected = Math.max(0, ...existing.legacy.keys()) + 1;
-    const sorted = [...candidateBucket.legacy.keys()].sort((left, right) => left - right);
+    const sorted = [...candidateBucket.legacy.keys()].sort(
+      (left, right) => left - right,
+    );
     for (const number of sorted) {
       const label = numberLabel(number);
       const paths = candidateBucket.legacy.get(number);
       const seen = [...(existing.legacy.get(number) ?? [])];
-      for (const path of paths) for (const other of seen) errors.push(`${path} and ${other} both use migration number ${label}.`);
-      if (number !== expected) errors.push(`${paths[0]} has migration number ${label}. Expected ${numberLabel(expected)}.`);
+      for (const path of paths) {
+        for (const other of seen)
+          errors.push(
+            `${path} and ${other} both use migration number ${label}.`,
+          );
+        seen.push(path);
+      }
+      if (number !== expected)
+        errors.push(
+          `${paths[0]} has migration number ${label}. Expected ${numberLabel(expected)}.`,
+        );
       expected = Math.max(expected, number + 1);
     }
   }
-  if (errors.length > 0) { console.error(errors.join("\n")); process.exitCode = 1; }
+  if (errors.length > 0) {
+    console.error(errors.join("\n"));
+    process.exitCode = 1;
+  }
 }
 
 export function runMigrationNumberCheck(event, base) {
@@ -107,6 +155,9 @@ export function runMigrationNumberCheck(event, base) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === resolve(process.argv[1])
+) {
   runMigrationNumberCheck(...process.argv.slice(2));
 }
