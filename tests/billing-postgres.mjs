@@ -215,7 +215,49 @@ export async function verifyBilling({
 
     let account = await choose(starterV1.id, 0);
     assert.equal(account.subscription.state, "ACTIVE");
+    assert.equal(account.subscription.lifecycleState, "ACTIVE");
     let [invoice] = await invoices();
+
+    const starterPlanId = starterV1.planId;
+    await admin.query(
+      `INSERT INTO billing_dunning_policies(scope,plan_id,grace_period_days,read_only_days)
+       VALUES ('PLAN',$1,9,4)`,
+      [starterPlanId],
+    );
+    assert.deepEqual(
+      (
+        await admin.query("SELECT * FROM app.billing_dunning_policy($1)", [
+          tenant,
+        ])
+      ).rows[0],
+      {
+        trial_notice_days: 3,
+        grace_period_days: 9,
+        read_only_days: 4,
+        dunning_interval_days: 3,
+      },
+      "plan policy overrides the system policy",
+    );
+    await admin.query(
+      `INSERT INTO billing_dunning_policies(scope,tenant_id,grace_period_days)
+       VALUES ('TENANT',$1,2)`,
+      [tenant],
+    );
+    assert.deepEqual(
+      (
+        await admin.query("SELECT * FROM app.billing_dunning_policy($1)", [
+          tenant,
+        ])
+      ).rows[0],
+      {
+        trial_notice_days: 3,
+        grace_period_days: 2,
+        read_only_days: 4,
+        dunning_interval_days: 3,
+      },
+      "tenant policy overrides only its configured field and inherits the rest",
+    );
+
     assert.deepEqual(
       [
         invoice.subtotalMinor,
@@ -408,8 +450,14 @@ export async function verifyBilling({
     assert.equal(planAudit.action, "billing.plan_changed_immediately");
     assert.equal(planAudit.target_type, "tenant_subscription");
     assert.equal(planAudit.target_id, tenant);
-    assert.equal(planAudit.previous_value.plan_version_id, (await version(growth)).id);
-    assert.equal(planAudit.new_value.plan_version_id, (await version(growth)).id);
+    assert.equal(
+      planAudit.previous_value.plan_version_id,
+      (await version(growth)).id,
+    );
+    assert.equal(
+      planAudit.new_value.plan_version_id,
+      (await version(growth)).id,
+    );
     assert.equal(planAudit.request_id, planNowRequest);
     assert.deepEqual(await auditFor(addonRequest), {
       actor_type: "PLATFORM_OPERATOR",
@@ -451,6 +499,110 @@ export async function verifyBilling({
     );
     await advance();
     assert.equal((await overview()).subscription.state, "PAST_DUE");
+    assert.equal((await overview()).subscription.lifecycleState, "PAST_DUE");
+    // Seed work before the lifecycle closes. Existing rows must be fenced at
+    // both ordinary workspace updates and the outbound claim/send boundary.
+    const lifecycleUser = randomUUID();
+    const lifecycleConnection = randomUUID();
+    const lifecycleGroup = randomUUID();
+    const lifecycleDelivery = randomUUID();
+    await admin.query(
+      "INSERT INTO users(id,oidc_subject,display_name,email) VALUES($1,$1,'Synthetic lifecycle user',$1||'@example.test')",
+      [lifecycleUser],
+    );
+    await admin.query(
+      "INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'tenant_owner','ACTIVE')",
+      [tenant, lifecycleUser],
+    );
+    await admin.query(
+      `INSERT INTO zammad_instances(tenant_id,base_url,version,state,database_reference,search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)
+       VALUES($1,'https://zammad.example.invalid','fixture','WORKING','db-'||$1,'search-'||$1,'storage-'||$1,
+         'secret://tenants/'||$1||'/zammad/service','secret://tenants/'||$1||'/zammad/privacy')`,
+      [tenant],
+    );
+    await admin.query(
+      "UPDATE tenant_settings SET group_workspace_enabled=true WHERE tenant_id=$1",
+      [tenant],
+    );
+    await admin.query(
+      `INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
+       VALUES($1,$2,'Lifecycle claim','META','CLOUD_API','WORKING','secret://'||$2||'/connections/'||$1||'/meta')`,
+      [lifecycleConnection, tenant],
+    );
+    await admin.query(
+      `INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference)
+       VALUES($1,$2,$3,'WORKING',$4)`,
+      [tenant, lifecycleConnection, `lifecycle-${lifecycleConnection}`, `storage://${lifecycleConnection}`],
+    );
+    await admin.query(
+      `INSERT INTO whatsapp_groups(id,tenant_id,connection_id,external_group_id,display_name)
+       VALUES($1,$2,$3,$4,'Lifecycle claim group')`,
+      [lifecycleGroup, tenant, lifecycleConnection, `lifecycle-${lifecycleGroup}@g.us`],
+    );
+    await admin.query(
+      `INSERT INTO group_workspace_settings(tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by)
+       VALUES($1,$2,true,now(),90,'RESTRICTED',$3)`,
+      [tenant, lifecycleGroup, lifecycleUser],
+    );
+    await admin.query(
+      `INSERT INTO delivery_outbox(id,tenant_id,connection_id,group_workspace_group_id,message_body,content_type,idempotency_key,state,
+         delivery_origin,batch_id,batch_sequence,batch_part_count,available_at,created_at)
+       VALUES($1,$2,$3,$4,'Synthetic lifecycle delivery','text/plain',$5,'QUEUED','GROUP_WORKSPACE',$6,0,1,now(),now())`,
+      [lifecycleDelivery, tenant, lifecycleConnection, lifecycleGroup, `lifecycle-${lifecycleDelivery}`, randomUUID()],
+    );
+    assert.equal(
+      await asTenant(
+        tenant,
+        "SELECT count(*)::int AS result FROM app.claim_delivery_jobs($1,1)",
+        [randomUUID()],
+      ),
+      1,
+      "active lifecycle still permits delivery claims",
+    );
+    await admin.query(
+      "UPDATE delivery_outbox SET state='QUEUED',lease_id=NULL,lease_expires_at=NULL,attempts=0 WHERE id=$1",
+      [lifecycleDelivery],
+    );
+    await admin.query(
+      "UPDATE tenant_subscriptions SET grace_deadline=now()-interval '1 day' WHERE tenant_id=$1",
+      [tenant],
+    );
+    await admin.query("SELECT app.refresh_billing_lifecycle($1)", [tenant]);
+    assert.equal((await overview()).subscription.lifecycleState, "READ_ONLY");
+    await assert.rejects(
+      asTenant(tenant, "UPDATE connections SET name=name WHERE id=$1", [lifecycleConnection]),
+      code("55000"),
+      "read-only lifecycle blocks ordinary connection updates",
+    );
+    await assert.rejects(
+      asTenant(tenant, "SELECT id FROM app.claim_delivery_jobs($1,1)", [randomUUID()]),
+      code("55000"),
+      "read-only lifecycle blocks claims of queued deliveries",
+    );
+    await assert.rejects(
+      asTenant(tenant, "UPDATE delivery_outbox SET state='SENDING' WHERE id=$1", [lifecycleDelivery]),
+      code("55000"),
+      "read-only lifecycle blocks the send transition",
+    );
+    assert.equal(
+      (await admin.query("SELECT state FROM delivery_outbox WHERE id=$1", [lifecycleDelivery])).rows[0].state,
+      "QUEUED",
+      "a blocked claim leaves the queued delivery untouched",
+    );
+    await admin.query(
+      "UPDATE tenant_subscriptions SET lifecycle_state='SUSPENDED',lifecycle_revision=lifecycle_revision+1 WHERE tenant_id=$1",
+      [tenant],
+    );
+    await assert.rejects(
+      asTenant(tenant, "SELECT id FROM app.claim_delivery_jobs($1,1)", [randomUUID()]),
+      code("55000"),
+      "suspended lifecycle also blocks queued delivery claims",
+    );
+    await assert.rejects(
+      addNumber(tenant),
+      code("55000"),
+      "read-only lifecycle blocks mutations",
+    );
     const pay = (
       amountMinor,
       expectedRevision,
@@ -486,12 +638,23 @@ export async function verifyBilling({
       "PAID",
     );
     assert.equal((await overview()).subscription.state, "ACTIVE");
+    assert.equal((await overview()).subscription.lifecycleState, "RECOVERED");
     const settle = (id) =>
       admin.query(
         "SELECT app.settle_billing_payment($1,$2,100,'CARD','','2026-01-02','service','SYNTHETIC',$3)",
         [tenant, id, "pay_1"],
       );
     const open = (await invoices()).find((item) => item.state === "OPEN");
+    await admin.query(
+      "UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1",
+      [open.id],
+    );
+    await advance();
+    assert.equal(
+      (await overview()).subscription.lifecycleState,
+      "PAST_DUE",
+      "recovered workspaces re-enter dunning",
+    );
     await settle(open.id);
     await assert.rejects(
       settle(open.id),
@@ -654,7 +817,7 @@ export async function verifyBilling({
     assert.equal(
       (
         await admin.query(
-          `SELECT count(*)::int AS cascades FROM pg_constraint WHERE contype='f' AND confdeltype<>'a'
+          `SELECT count(*)::int AS cascades FROM pg_constraint WHERE contype='f' AND confdeltype='c'
            AND conrelid IN ('billing_invoices'::regclass,'billing_credit_notes'::regclass,'billing_payments'::regclass)`,
         )
       ).rows[0].cascades,

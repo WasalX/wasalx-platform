@@ -56,6 +56,7 @@ export function fixtureBillingOverview(): BillingOverview {
   return {
     subscription: {
       state: "ACTIVE",
+      lifecycleState: "ACTIVE",
       plan: starter,
       nextPlan: null,
       periodStart: "2026-07-01T00:00:00.000Z",
@@ -114,6 +115,7 @@ export function fixtureBillingOverview(): BillingOverview {
       revision: 1,
     },
     balances: [{ currency: "SAR", dueMinor: 22_885 }],
+    overdue: [],
     paymentInstructionsEn:
       "Transfer the amount to the account on your invoice and write the invoice number as the reference.",
     paymentInstructionsAr:
