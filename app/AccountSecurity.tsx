@@ -17,20 +17,17 @@ import { apiError, privilegedStepUpHref, RelativeTime } from "./tenant-ui";
 
 const RETURN_TO = "/app?account=1";
 // History actions reuse the audit event translations so each event phrase has one source.
-const HISTORY_MESSAGE_KEYS = (
-  [
-    "password_changed",
-    "authenticator_added",
-    "authenticator_removed",
-    "name_changed",
-    "sessions_ended",
-    "offboarded",
-  ] as const
-).map((action) => `auditLog.action.account.${action}` as MessageKey);
+const HISTORY_ACTIONS = new Set([
+  "password_changed",
+  "authenticator_added",
+  "authenticator_removed",
+  "name_changed",
+  "sessions_ended",
+]);
 function historyMessageKey(action: string): MessageKey {
-  const key = `auditLog.action.${action}` as MessageKey;
-  return HISTORY_MESSAGE_KEYS.includes(key)
-    ? key
+  if (action === "offboarded") return "account.deviceSignedOut";
+  return HISTORY_ACTIONS.has(action)
+    ? (`auditLog.action.account.${action}` as MessageKey)
     : "auditLog.action.account.name_changed";
 }
 const PROBLEMS: Readonly<Record<string, MessageKey>> = {
@@ -463,7 +460,7 @@ export function AccountSecurity({
                     loading={historyBusy}
                     onClick={() => void loadHistory(history.next_cursor!)}
                   >
-                    {t("account.loadMore")}
+                    {t("common.more")}
                   </Button>
                 ) : null}
               </Card>
