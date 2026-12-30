@@ -63,13 +63,24 @@ export class IdentityOffboardingService
         await this.accounts.offboard(job.subject);
         await this.database.completeIdentityOffboarding(job.subject);
       } catch (error) {
-        await this.database.failIdentityOffboarding(
+        const failure = await this.database.failIdentityOffboarding(
           job.subject,
           safeErrorCode(error),
         );
-        recordStructuredLog("error", "identity_offboarding.remote_failed", {
-          error_code: safeErrorCode(error),
-        });
+        const terminal = failure?.state === "FAILED_TERMINAL";
+        recordStructuredLog(
+          "error",
+          terminal
+            ? "identity_offboarding.terminal_failure"
+            : "identity_offboarding.remote_failed",
+          {
+            error_code: safeErrorCode(error),
+            attempts: failure?.attempts ?? job.attempts,
+            max_attempts: failure?.max_attempts ?? job.max_attempts,
+            terminal,
+            reason: terminal ? "MAX_ATTEMPTS_EXHAUSTED" : "REMOTE_FAILURE",
+          },
+        );
       }
     }
   }

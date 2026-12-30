@@ -28,6 +28,7 @@ import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
 import { IdentityAccountsService } from "./identity-accounts.service.js";
 import { IdentityOffboardingService } from "./identity-offboarding.service.js";
+import { identityOffboardingMaxAttemptsFromEnvironment } from "./identity-offboarding-policy.js";
 import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
@@ -47,6 +48,7 @@ import {
 } from "@wasalx/core/operator-field-rules";
 import { workspaceContactEmailValid, workspaceTimeZoneValid } from "@wasalx/core/workspace-profile";
 
+const IDENTITY_OFFBOARDING_MAX_ATTEMPTS = identityOffboardingMaxAttemptsFromEnvironment();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const THEMES = new Set(["LIGHT", "DARK", "SYSTEM"]);
 const LOCALES = new Set(["en", "ar"]);
@@ -929,12 +931,15 @@ async function offboardFinalIdentity(client: PoolClient, subject: string, member
 async function enqueueIdentityOffboarding(client: PoolClient, subject: string, userId: string, accounts: IdentityAccountsService | undefined) {
   if (!accounts?.enabled) return;
   await client.query(
-    `INSERT INTO identity_offboarding_jobs (subject,user_id) VALUES ($1,$2)
+    `INSERT INTO identity_offboarding_jobs (subject,user_id,max_attempts) VALUES ($1,$2,$3)
      ON CONFLICT (subject) DO UPDATE SET user_id=excluded.user_id,
-       state=CASE WHEN identity_offboarding_jobs.state='SUCCEEDED' THEN 'PENDING' ELSE identity_offboarding_jobs.state END,
-       available_at=CASE WHEN identity_offboarding_jobs.state='SUCCEEDED' THEN now() ELSE identity_offboarding_jobs.available_at END,
-       completed_at=CASE WHEN identity_offboarding_jobs.state='SUCCEEDED' THEN NULL ELSE identity_offboarding_jobs.completed_at END,
-       updated_at=now()`, [subject, userId]);
+       state=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN 'PENDING' ELSE identity_offboarding_jobs.state END,
+       attempts=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN 0 ELSE identity_offboarding_jobs.attempts END,
+       max_attempts=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN excluded.max_attempts ELSE identity_offboarding_jobs.max_attempts END,
+       available_at=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN now() ELSE identity_offboarding_jobs.available_at END,
+       completed_at=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN NULL ELSE identity_offboarding_jobs.completed_at END,
+       last_error_code=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN NULL ELSE identity_offboarding_jobs.last_error_code END,
+       updated_at=now()`, [subject, userId, IDENTITY_OFFBOARDING_MAX_ATTEMPTS]);
 }
 
 async function activeActorPrincipal(

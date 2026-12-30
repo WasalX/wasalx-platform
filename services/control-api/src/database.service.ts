@@ -176,18 +176,31 @@ export class DatabaseService implements OnModuleDestroy {
     return rows[0]?.active === true;
   }
   async claimIdentityOffboarding(limit = 20) {
-    const { rows } = await this.pool.query<{ subject: string; user_id: string; attempts: number }>(
-      `WITH next AS (
+    const { rows } = await this.pool.query<{
+      subject: string; user_id: string; attempts: number; max_attempts: number;
+    }>(
+      `WITH exhausted AS (
+         UPDATE identity_offboarding_jobs
+            SET state='FAILED_TERMINAL', lease_until=NULL,
+                completed_at=COALESCE(completed_at,now()),
+                last_error_code=COALESCE(last_error_code,'MAX_ATTEMPTS_EXHAUSTED'),
+                updated_at=now()
+          WHERE ((state IN ('PENDING','FAILED_RETRYABLE') AND available_at<=now())
+             OR (state='PROCESSING' AND lease_until<now()))
+            AND attempts>=max_attempts
+          RETURNING subject
+       ), next AS (
          SELECT subject FROM identity_offboarding_jobs
-          WHERE (state IN ('PENDING','FAILED_RETRYABLE') AND available_at<=now())
-             OR (state='PROCESSING' AND lease_until<now())
+          WHERE (((state IN ('PENDING','FAILED_RETRYABLE') AND available_at<=now())
+             OR (state='PROCESSING' AND lease_until<now()))
+            AND attempts<max_attempts)
           ORDER BY available_at,subject FOR UPDATE SKIP LOCKED LIMIT $1
        )
        UPDATE identity_offboarding_jobs job
           SET state='PROCESSING', attempts=job.attempts+1,
               lease_until=now()+interval '5 minutes', updated_at=now()
          FROM next WHERE job.subject=next.subject
-        RETURNING job.subject,job.user_id,job.attempts`, [limit]);
+        RETURNING job.subject,job.user_id,job.attempts,job.max_attempts`, [limit]);
     return rows;
   }
   async completeIdentityOffboarding(subject: string) {
@@ -197,7 +210,22 @@ export class DatabaseService implements OnModuleDestroy {
     await this.pool.query(`UPDATE identity_offboarding_jobs SET state='SUCCEEDED', lease_until=NULL, completed_at=now(), last_error_code='ACTIVE_MEMBERSHIP', updated_at=now() WHERE subject=$1 AND state='PROCESSING'`, [subject]);
   }
   async failIdentityOffboarding(subject: string, errorCode: string) {
-    await this.pool.query(`UPDATE identity_offboarding_jobs SET state='FAILED_RETRYABLE', lease_until=NULL, available_at=now()+make_interval(secs => LEAST(3600, GREATEST(30, attempts*30))), last_error_code=$2, updated_at=now() WHERE subject=$1 AND state='PROCESSING'`, [subject, errorCode.slice(0, 120)]);
+    const { rows } = await this.pool.query<{
+      state: 'FAILED_RETRYABLE' | 'FAILED_TERMINAL'; attempts: number;
+      max_attempts: number; last_error_code: string | null;
+    }>(
+      `UPDATE identity_offboarding_jobs
+          SET state=CASE WHEN attempts>=max_attempts THEN 'FAILED_TERMINAL' ELSE 'FAILED_RETRYABLE' END,
+              lease_until=NULL,
+              available_at=CASE WHEN attempts>=max_attempts THEN available_at
+                ELSE now()+make_interval(secs => LEAST(3600, GREATEST(30, attempts*30))) END,
+              completed_at=CASE WHEN attempts>=max_attempts THEN COALESCE(completed_at,now()) ELSE completed_at END,
+              last_error_code=$2, updated_at=now()
+        WHERE subject=$1 AND state='PROCESSING'
+        RETURNING state,attempts,max_attempts,last_error_code`,
+      [subject, errorCode.slice(0, 120)],
+    );
+    return rows[0] ?? null;
   }
   /** Which of these workspaces require this person to use company sign-in. */
   async companySignInRequired(subject: string, tenantIds: string[]) {
