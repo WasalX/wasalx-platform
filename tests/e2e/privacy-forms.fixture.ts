@@ -27,8 +27,8 @@ export function registerPrivacyFormJourneys(
         writes.push(request.postDataJSON());
     });
     const panel = await openSettingsSection(page, "privacy");
-    await panel.getByRole("button", { name: t("tenant.privacy.action.requestCorrection"), exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: t("tenant.privacy.requestDialog.correctionTitle"), exact: true });
+    await panel.getByRole("button", { name: t("people.roles.may.privacy:correction"), exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: t("people.roles.may.privacy:correction"), exact: true });
     await page.route(requestsPath, (route) => route.request().method() === "POST"
       ? route.fulfill({ status: 202, json: { id: "72000000-0000-4000-8000-000000000099", state: "QUEUED" } })
       : route.continue());

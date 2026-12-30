@@ -1284,7 +1284,6 @@ export const englishTenantMessages = {
   "tenant.privacy.action.releasing": "Releasing…",
   "tenant.privacy.action.reload": "Load the latest",
   "tenant.privacy.action.requestDeletion": "Delete someone’s data",
-  "tenant.privacy.action.requestCorrection": "Correct someone’s data",
   "tenant.privacy.action.requestExport": "Export someone’s data",
   "tenant.privacy.action.retry": "Try again",
   "tenant.privacy.action.retryRequest": "Try again",
@@ -1893,7 +1892,6 @@ export const englishTenantMessages = {
   "tenant.privacy.policy.mediaRetention": "Files",
   "tenant.privacy.policy.readOnly": "Only the owner can change this",
   "tenant.privacy.policy.resolvedDays": "Messages (days)",
-  "tenant.privacy.policy.requestDueDays": "Privacy requests (days)",
   "tenant.privacy.policy.resolvedHelp":
     "Counted from when the case closes.",
   "tenant.privacy.policy.resolvedRetention": "Messages",
@@ -1908,12 +1906,10 @@ export const englishTenantMessages = {
   "tenant.privacy.release.title": "Release this data?",
   "tenant.privacy.release.value": "Protected value",
   "tenant.privacy.request.delete": "Deletion",
-  "tenant.privacy.request.correctionFor": "Correction for",
   "tenant.privacy.request.export": "Export",
   "tenant.privacy.requestDialog.closeAria": "Close",
   "tenant.privacy.requestDialog.confirmationAria": "Type {phrase} to confirm",
   "tenant.privacy.requestDialog.deleteTitle": "Delete data",
-  "tenant.privacy.requestDialog.correctionTitle": "Correct data",
   "tenant.privacy.requestDialog.exportLimits": "Export limits",
   "tenant.privacy.requestDialog.exportLimitsBody":
     "Up to 250 cases, 5,000 messages and 50 MB. Each link works for five minutes at most.",
@@ -1928,7 +1924,6 @@ export const englishTenantMessages = {
   "tenant.privacy.requests.expires": "Expires",
   "tenant.privacy.requests.part": "File {number}",
   "tenant.privacy.requests.title": "Requests",
-  "tenant.privacy.requests.overdue": "Overdue",
   "tenant.privacy.retry.authRequired": "Sign in again first",
   "tenant.privacy.retry.authRequiredBody":
     "Sign in within the last five minutes. Protected data is checked again before anything is deleted.",

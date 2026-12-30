@@ -766,7 +766,7 @@ export function PrivacySettings({
       t("tenant.privacy.policy.unmatchedDiagnostics"),
     ],
     ["exportTtlHours", 1, 168, t("tenant.privacy.policy.exportLifetime")],
-    ["privacyRequestDueDays", 1, 90, t("tenant.privacy.policy.requestDueDays")],
+    ["privacyRequestDueDays", 1, 90, t("tenant.team.invite.expiry")],
   ] as const) {
     const number = Number(policyForm[field]);
     if (!Number.isInteger(number) || number < min || number > max)
@@ -1049,7 +1049,7 @@ export function PrivacySettings({
                 ref={policyFields}
               >
                 <EditorField
-                  label={t("tenant.privacy.policy.resolvedDays")}
+                  label={t("tenant.team.invite.expiry")}
                   help={t("tenant.privacy.policy.resolvedHelp")}
                   immediateError={policyErrors.resolvedCaseDays}
                 >
@@ -1121,7 +1121,7 @@ export function PrivacySettings({
                   />
                 </EditorField>
                 <EditorField
-                  label={t("tenant.privacy.policy.requestDueDays")}
+                  label={t("tenant.privacy.policy.resolvedDays")}
                   immediateError={policyErrors.privacyRequestDueDays}
                 >
                   <input required type="number" min={1} max={90} value={policyForm.privacyRequestDueDays}
@@ -1255,7 +1255,7 @@ export function PrivacySettings({
               ) : null}
               {role === "tenant_owner" || role === "tenant_admin" ? (
                 <Button onClick={() => openDialog(() => setRequestType("CORRECTION"))}>
-                  {t("tenant.privacy.action.requestCorrection")}
+                  {t("people.roles.may.privacy:correction")}
                 </Button>
               ) : null}
             </div>
@@ -1529,13 +1529,13 @@ const PrivacyRequestRow = memo(function PrivacyRequestRow({
   return (
     <li>
       <Row
-        lead={<IconTile icon={isExport ? "file" : isCorrection ? "file" : "trash"} />}
+        lead={<IconTile icon={isExport || isCorrection ? "file" : "trash"} />}
         title={
           <>
             {t(
               isExport
                 ? "security.privacy.exportFor"
-                : isCorrection ? "tenant.privacy.request.correctionFor" : "security.privacy.deleteFor",
+                : isCorrection ? "people.roles.may.privacy:correction" : "security.privacy.deleteFor",
             )}{" "}
             <bdi className="privacy-readback">{targetLabel}</bdi>
           </>
@@ -1544,7 +1544,7 @@ const PrivacyRequestRow = memo(function PrivacyRequestRow({
         detail={
           <>
             {kindLabel ? <>{kindLabel} · </> : null}
-            {request.overdue ? <>{t("tenant.privacy.requests.overdue")} · </> : null}
+            {request.overdue ? <>{t("billing.invoiceState.OVERDUE")} · </> : null}
             {request.export_part ? (
               <>
                 {t("tenant.privacy.requests.part", {
@@ -2788,7 +2788,7 @@ export function PrivacyRequestDialog({
               {t(
                 isExport
                   ? "tenant.privacy.requestDialog.exportTitle"
-                  : isCorrection ? "tenant.privacy.requestDialog.correctionTitle" : "tenant.privacy.requestDialog.deleteTitle",
+                  : isCorrection ? "people.roles.may.privacy:correction" : "tenant.privacy.requestDialog.deleteTitle",
               )}
             </h2>
           </div>

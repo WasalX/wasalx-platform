@@ -57,7 +57,8 @@ ALTER TABLE public.privacy_requests
   ADD CONSTRAINT privacy_requests_due_at_check CHECK (due_at>=received_at),
   ADD CONSTRAINT privacy_requests_request_disposition_check CHECK (
     (request_type='EXPORT' AND disposition='EXPORT_ONLY' AND scope_type<>'ZAMMAD_USER')
-    OR (request_type='DELETE' AND disposition IN ('DELETE_TICKETS','ZAMMAD_USER_DATA_PRIVACY'))
+    OR (request_type='DELETE' AND disposition='DELETE_TICKETS' AND scope_type<>'ZAMMAD_USER')
+    OR (request_type='DELETE' AND disposition='ZAMMAD_USER_DATA_PRIVACY' AND scope_type='ZAMMAD_USER')
     OR (request_type='CORRECTION' AND disposition='CORRECTION')
   );
 
