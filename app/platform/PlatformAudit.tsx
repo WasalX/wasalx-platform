@@ -17,6 +17,7 @@ type Event = {
   operator_name: string | null;
   is_self: boolean;
   action: string;
+  outcome: "SUCCESS" | "DENIED" | "FAILED";
   target_type: string;
   target_id: string;
   tenant_id: string | null;
@@ -24,10 +25,14 @@ type Event = {
   details: unknown;
   request_id: string;
 };
-type Page = { items: Event[]; next_cursor: string | null };
+type Page = { items: Event[]; next_cursor: string | null; truncated?: boolean };
 type Filters = {
   tenantId: string;
   operator: string;
+  action: string;
+  outcome: string;
+  targetType: string;
+  targetId: string;
   period: string;
   reads: boolean;
 };
@@ -106,12 +111,16 @@ const NAMED_ACTIONS = new Set([
 ]);
 
 function filterQuery(
-  { tenantId, operator, period, reads }: Filters,
+  { tenantId, operator, action, outcome, targetType, targetId, period, reads }: Filters,
   cursor?: string,
 ) {
   return new URLSearchParams({
     ...(tenantId ? { tenantId } : {}),
     ...(operator ? { operator } : {}),
+    ...(action ? { action } : {}),
+    ...(outcome ? { outcome } : {}),
+    ...(targetType ? { targetType } : {}),
+    ...(targetId ? { targetId } : {}),
     ...(period === "any"
       ? {}
       : {
@@ -136,6 +145,10 @@ export function PlatformAudit({
   const [filters, setFilters] = useState<Filters>({
     tenantId: "",
     operator: "",
+    action: "",
+    outcome: "",
+    targetType: "",
+    targetId: "",
     period: "any",
     reads: false,
   });
@@ -219,19 +232,19 @@ export function PlatformAudit({
     void load(next);
   }
 
-  async function exportCsv() {
+  async function exportAudit(format: "csv" | "json") {
     setExporting(true);
     setNotice(undefined);
     try {
       const query = filterQuery(filters);
       const url = URL.createObjectURL(
         await platformDownload(
-          `audit-events/export${query ? `?${query}` : ""}`,
+          `audit-events/export${query ? `?${query}&format=${format}` : `?format=${format}`}`,
         ),
       );
       const link = document.createElement("a");
       link.href = url;
-      link.download = `wasalx-platform-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.download = `wasalx-platform-audit-${new Date().toISOString().slice(0, 10)}.${format}`;
       document.documentElement.appendChild(link);
       link.click();
       link.remove();
@@ -272,6 +285,15 @@ export function PlatformAudit({
             </option>
           ))}
         </select>
+        <input aria-label={t("operatorAudit.actionFilter")} placeholder={t("operatorAudit.actionFilter")} value={filters.action} onChange={(event) => change({ action: event.target.value })} />
+        <select aria-label={t("operatorAudit.outcomeFilter")} value={filters.outcome} onChange={(event) => change({ outcome: event.target.value })}>
+          <option value="">{t("operatorAudit.allOutcomes")}</option>
+          <option value="SUCCESS">{t("operatorAudit.outcome.success")}</option>
+          <option value="DENIED">{t("operatorAudit.outcome.denied")}</option>
+          <option value="FAILED">{t("operatorAudit.outcome.failed")}</option>
+        </select>
+        <input aria-label={t("operatorAudit.targetTypeFilter")} placeholder={t("operatorAudit.targetTypeFilter")} value={filters.targetType} onChange={(event) => change({ targetType: event.target.value })} />
+        <input aria-label={t("operatorAudit.targetIdFilter")} placeholder={t("operatorAudit.targetIdFilter")} value={filters.targetId} onChange={(event) => change({ targetId: event.target.value })} />
         <select
           aria-label={t("operatorAudit.operator")}
           value={filters.operator}
@@ -307,9 +329,12 @@ export function PlatformAudit({
           type="button"
           className={styles.secondaryButton}
           disabled={exporting}
-          onClick={() => void exportCsv()}
+          onClick={() => void exportAudit("csv")}
         >
           {t(exporting ? "operatorAudit.exporting" : "operatorAudit.export")}
+        </button>
+        <button type="button" className={styles.secondaryButton} disabled={exporting} onClick={() => void exportAudit("json")}>
+          {t("operatorAudit.exportJson")}
         </button>
       </div>
       {notice ? (
@@ -358,6 +383,7 @@ export function PlatformAudit({
                           </bdi>
                         </dd>
                       </div>
+                      <div><dt>{t("operatorAudit.field.outcome")}</dt><dd><bdi dir="ltr">{event.outcome}</bdi></dd></div>
                       <div>
                         <dt>{t("operatorAudit.field.operator")}</dt>
                         <dd>
@@ -419,6 +445,7 @@ export function PlatformAudit({
             </button>
           </div>
         ) : null}
+        {page?.truncated && !page.next_cursor ? <p className={audit.loading} role="status">{t("operatorAudit.truncated")}</p> : null}
       </div>
     </section>
   );

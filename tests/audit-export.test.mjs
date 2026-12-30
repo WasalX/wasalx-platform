@@ -425,3 +425,35 @@ test("the operators' log validates filters before storage and exports redacted, 
   assert.match(csv, /\[REDACTED\]/u);
   assert.doesNotMatch(csv, /must-not-export/u);
 });
+
+test("tenant audit exact filters are server-side and JSON export reports redacted truncation", async () => {
+  const calls = [];
+  const row = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab", actor_type: "USER", actor_id: actorId, actor_display_name: "Auditor", action: "auth.denied", target_type: "authorization", target_id: "member-1", request_id: "request-1", created_at: "2026-08-01T00:00:00.000Z", outcome: "DENIED", previous_value: null, new_value: { token: "secret" } };
+  const controller = new AuditController({ withTenant: async (_tenant, run) => run({ query: async (sql, values) => { calls.push({ sql, values }); return sql.includes("INSERT INTO audit_events") ? { rows: [] } : { rows: [row, { ...row, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }] }; } }) });
+  const reply = { headers: new Map(), header(name, value) { this.headers.set(name, value); return this; }, send(value) { this.body = value; return this; } };
+  await controller.export(request, reply, "2026-08-01", "2026-08-02", "1", undefined, { action: "auth.denied", outcome: "DENIED", targetType: "authorization", format: "json" });
+  const query = calls.find(({ sql }) => sql.includes("FROM audit_events"));
+  assert.match(query.sql, /a\.action=\$5/u);
+  assert.match(query.sql, /a\.target_type=\$6/u);
+  assert.match(query.sql, /a\.outcome=\$7/u);
+  assert.deepEqual(query.values.slice(-3), ["auth.denied", "authorization", "DENIED"]);
+  assert.equal(reply.headers.get("content-type"), "application/json; charset=utf-8");
+  const body = JSON.parse(reply.body);
+  assert.equal(body.truncated, true);
+  assert.equal(body.items[0].new_value.token, "[REDACTED]");
+});
+
+test("platform audit forwards exact filters and supports audited JSON export", async () => {
+  const calls = [];
+  const row = { id: actorId, created_at: "2026-08-01T00:00:00.123456Z", operator_subject: "operator", operator_name: null, is_self: true, action: "auth.denied", target_type: "authorization", target_id: tenantId, tenant_id: tenantId, tenant_name: "Example", outcome: "DENIED", details: { password: "secret" }, request_id: "request" };
+  const controller = new PlatformAuditController({ audit: async (filter) => { calls.push(filter); return { items: [row], next_cursor: null, truncated: false }; } });
+  const operatorRequest = { id: "request", platformOperator: { subject: "operator" } };
+  const page = await controller.list(operatorRequest, { action: "auth.denied", outcome: "DENIED", targetType: "authorization", targetId: tenantId });
+  assert.equal(page.truncated, false);
+  assert.equal(calls[0].action, "auth.denied");
+  assert.equal(calls[0].outcome, "DENIED");
+  const reply = { headers: new Map(), header(name, value) { this.headers.set(name, value); return this; }, send(value) { this.body = value; return this; } };
+  await controller.export(operatorRequest, { format: "json", action: "auth.denied" }, reply);
+  assert.equal(reply.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(JSON.parse(reply.body).items[0].details.password, "[REDACTED]");
+});

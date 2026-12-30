@@ -1018,7 +1018,8 @@ export async function exportAuditCsv(input: {
   to: string;
   limit: number;
   targetId?: string;
-  filter?: Pick<AuditFilter, "area" | "actor">;
+  filter?: AuditFilter;
+  format?: "csv" | "json";
 }) {
   const session = await currentPortalSession();
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
@@ -1028,6 +1029,7 @@ export async function exportAuditCsv(input: {
     to: input.to,
     limit: String(input.limit),
     ...input.filter,
+    ...(input.format ? { format: input.format } : {}),
   });
   if (input.targetId !== undefined) query.set("targetId", input.targetId);
   const response = await fetch(`${base}/v1/audit-events/export?${query}`, {

@@ -22,8 +22,8 @@ const AUDIT_PERIODS = ["any", "7", "30", "90", "custom"] as const;
 const DAY = 86_400_000;
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
-type AuditView = { routine: boolean; area: "all" | AuditArea; actor: string; period: typeof AUDIT_PERIODS[number]; from: string; to: string };
-const DEFAULT_VIEW: AuditView = { routine: false, area: "all", actor: "all", period: "any", from: "", to: "" };
+type AuditView = { routine: boolean; area: "all" | AuditArea; actor: string; action: string; outcome: "" | "SUCCESS" | "DENIED" | "FAILED"; targetType: string; targetId: string; period: typeof AUDIT_PERIODS[number]; from: string; to: string };
+const DEFAULT_VIEW: AuditView = { routine: false, area: "all", actor: "all", action: "", outcome: "", targetType: "", targetId: "", period: "any", from: "", to: "" };
 
 const localDate = (date: Date) =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
@@ -40,6 +40,10 @@ function auditFilter(view: AuditView, now: number): AuditFilter {
   const filter: AuditFilter = {};
   if (view.area !== "all") filter.area = view.area;
   if (view.actor !== "all") filter.actor = view.actor;
+  if (view.action) filter.action = view.action;
+  if (view.outcome) filter.outcome = view.outcome;
+  if (view.targetType) filter.targetType = view.targetType;
+  if (view.targetId) filter.targetId = view.targetId;
   if (view.period === "custom") {
     if (view.from) filter.from = dayStart(view.from);
     if (view.to) filter.to = dayStart(view.to, 1);
@@ -56,6 +60,10 @@ function readAuditView(params: URLSearchParams): AuditView {
     routine: readUrlEnumParam(params, "filter", AUDIT_FILTERS, "relevant") === "all",
     area: readUrlEnumParam(params, "area", ["all", ...AUDIT_AREAS] as const, "all"),
     actor: isAuditActor(actor) ? actor : "all",
+    action: readUrlQueryParam(params, "action"),
+    outcome: (readUrlQueryParam(params, "outcome") as AuditView["outcome"]) || "",
+    targetType: readUrlQueryParam(params, "targetType"),
+    targetId: readUrlQueryParam(params, "targetId"),
     period,
     from,
     to: from && to && to < from ? "" : to,
@@ -244,6 +252,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
   const [from, setFrom] = useState(() => new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [limit, setLimit] = useState("5000");
+  const [exportFormat, setExportFormat] = useState<"csv" | "json">("csv");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -278,6 +287,10 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
           filter: next.routine ? "all" : null,
           area: next.area === "all" ? null : next.area,
           actor: next.actor === "all" ? null : next.actor,
+          action: next.action || null,
+          outcome: next.outcome || null,
+          targetType: next.targetType || null,
+          targetId: next.targetId || null,
           period: next.period === "any" ? null : next.period,
           from: next.from || null,
           to: next.to || null,
@@ -406,7 +419,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
     overscan: 8,
     headerRows: 0,
   });
-  const hasActiveFilters = Boolean(query.trim() || view.area !== "all" || view.actor !== "all" || view.period !== "any");
+  const hasActiveFilters = Boolean(query.trim() || view.area !== "all" || view.actor !== "all" || view.action || view.outcome || view.targetType || view.targetId || view.period !== "any");
   const currentDay = auditDay(now);
   const yesterday = auditDay(now - 86_400_000);
   const dayTitle = (row: RecordRow, day: string) =>
@@ -478,14 +491,19 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
         from: new Date(`${from}T00:00:00.000Z`).toISOString(),
         to: new Date(`${to}T23:59:59.999Z`).toISOString(),
         limit,
+        format: exportFormat,
         ...(view.area === "all" ? {} : { area: view.area }),
         ...(view.actor === "all" ? {} : { actor: view.actor }),
+        ...(view.action ? { action: view.action } : {}),
+        ...(view.outcome ? { outcome: view.outcome } : {}),
+        ...(view.targetType ? { targetType: view.targetType } : {}),
+        ...(view.targetId ? { targetId: view.targetId } : {}),
       });
       const response = await fetch(`/api/audit/export?${query}`, { cache: "no-store" });
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const blob = await response.blob();
       const disposition = response.headers.get("content-disposition");
-      const filename = disposition?.match(/filename="([A-Za-z0-9._-]+)"/u)?.[1] ?? `wasalx-audit-${from}-${to}.csv`;
+      const filename = disposition?.match(/filename="([A-Za-z0-9._-]+)"/u)?.[1] ?? `wasalx-audit-${from}-${to}.${exportFormat}`;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -524,6 +542,10 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
             {AUDIT_ACTOR_GROUPS.map((group) => <option key={group} value={group}>{t(`auditLog.actorGroup.${group}`)}</option>)}
           </select>
         </label>
+        <label className="filter-select"><span className="sr-only">{t("tenant.audit.actionFilter")}</span><input placeholder={t("tenant.audit.actionFilter")} value={view.action} onChange={(event) => changeView({ action: event.target.value })} /></label>
+        <label className="filter-select"><span className="sr-only">{t("tenant.audit.outcomeFilter")}</span><select value={view.outcome} onChange={(event) => changeView({ outcome: event.target.value as AuditView["outcome"] })}><option value="">{t("tenant.audit.allOutcomes")}</option><option value="SUCCESS">{t("tenant.audit.outcome.success")}</option><option value="DENIED">{t("tenant.audit.outcome.denied")}</option><option value="FAILED">{t("tenant.audit.outcome.failed")}</option></select></label>
+        <label className="filter-select"><span className="sr-only">{t("tenant.audit.targetTypeFilter")}</span><input placeholder={t("tenant.audit.targetTypeFilter")} value={view.targetType} onChange={(event) => changeView({ targetType: event.target.value })} /></label>
+        <label className="filter-select"><span className="sr-only">{t("tenant.audit.targetIdFilter")}</span><input placeholder={t("tenant.audit.targetIdFilter")} value={view.targetId} onChange={(event) => changeView({ targetId: event.target.value })} /></label>
         <label className="filter-select">
           <span className="sr-only">{t("auditLog.periodLabel")}</span>
           <select disabled={!scopeReady} value={view.period} onChange={(event) => {
@@ -577,7 +599,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
       {loadError ? <p className={styles.error} role="alert">{loadError}</p> : null}
       {canLoadOlder ? <div className={styles.more}><Button loading={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "tenant.audit.loadingOlder" : "tenant.audit.loadOlder")}</Button></div> : loadedOlder ? <p className={styles.end} role="status">{t("tenant.audit.allLoaded")}</p> : null}
     </section>
-    {canExport && exportOpen ? <ModalDialog close={() => setExportOpen(false)} className="modal-backdrop" aria-labelledby="audit-export-title"><form className="modal audit-export-dialog" onSubmit={exportCsv}><div className="modal-head"><div><h2 id="audit-export-title">{t("tenant.audit.export.title")}</h2><p>{t(view.area === "all" && view.actor === "all" ? "tenant.audit.export.body" : "auditLog.exportFiltered")}</p></div><button type="button" aria-label={t("tenant.audit.export.close")} onClick={() => setExportOpen(false)}>×</button></div>{exportError ? <div className="settings-feedback error" role="alert"><span aria-hidden="true">!</span><p>{exportError}</p></div> : null}<div className="audit-export-fields"><NativeDateField label={t("tenant.audit.export.from")} type="date" required value={from} max={to} onChange={(event) => setFrom(event.target.value)} /><NativeDateField label={t("tenant.audit.export.through")} type="date" required value={to} min={from} max={today} onChange={(event) => setTo(event.target.value)} /><label>{t("tenant.audit.export.maximumRows")}<select value={limit} onChange={(event) => setLimit(event.target.value)}><option value="1000">{formatNumber(1000,locale)}</option><option value="5000">{formatNumber(5000,locale)}</option><option value="10000">{formatNumber(10000,locale)}</option></select></label></div><div className="audit-export-note"><span aria-hidden="true"><MarketingIcon name="shield" /></span><p><b>{t("tenant.audit.export.audited")}</b><small>{t("tenant.audit.export.auditedBody")}</small></p></div><div className="modal-actions"><button type="button" className="button secondary" disabled={exporting} onClick={() => setExportOpen(false)}>{t("tenant.audit.actions.cancel")}</button><button className="button primary" disabled={exporting || !from || !to || from > to}>{t(exporting ? "tenant.audit.export.preparing" : "tenant.audit.export.download")}</button></div></form></ModalDialog> : null}
+    {canExport && exportOpen ? <ModalDialog close={() => setExportOpen(false)} className="modal-backdrop" aria-labelledby="audit-export-title"><form className="modal audit-export-dialog" onSubmit={exportCsv}><div className="modal-head"><div><h2 id="audit-export-title">{t("tenant.audit.export.title")}</h2><p>{t(view.area === "all" && view.actor === "all" ? "tenant.audit.export.body" : "auditLog.exportFiltered")}</p></div><button type="button" aria-label={t("tenant.audit.export.close")} onClick={() => setExportOpen(false)}>×</button></div>{exportError ? <div className="settings-feedback error" role="alert"><span aria-hidden="true">!</span><p>{exportError}</p></div> : null}<div className="audit-export-fields"><NativeDateField label={t("tenant.audit.export.from")} type="date" required value={from} max={to} onChange={(event) => setFrom(event.target.value)} /><NativeDateField label={t("tenant.audit.export.through")} type="date" required value={to} min={from} max={today} onChange={(event) => setTo(event.target.value)} /><label>{t("tenant.audit.export.maximumRows")}<select value={limit} onChange={(event) => setLimit(event.target.value)}><option value="1000">{formatNumber(1000,locale)}</option><option value="5000">{formatNumber(5000,locale)}</option><option value="10000">{formatNumber(10000,locale)}</option></select></label><label>{t("tenant.audit.export.format")}<select value={exportFormat} onChange={(event) => setExportFormat(event.target.value as "csv" | "json")}><option value="csv">{t("tenant.audit.export.csv")}</option><option value="json">{t("tenant.audit.export.json")}</option></select></label></div><div className="audit-export-note"><span aria-hidden="true"><MarketingIcon name="shield" /></span><p><b>{t("tenant.audit.export.audited")}</b><small>{t("tenant.audit.export.auditedBody")}</small></p></div><div className="modal-actions"><button type="button" className="button secondary" disabled={exporting} onClick={() => setExportOpen(false)}>{t("tenant.audit.actions.cancel")}</button><button className="button primary" disabled={exporting || !from || !to || from > to}>{t(exporting ? "tenant.audit.export.preparing" : "tenant.audit.export.download")}</button></div></form></ModalDialog> : null}
     </>
   );
 }

@@ -24,6 +24,10 @@ export type PlatformTenantFilter = {
 export type PlatformAuditFilter = {
   tenantId?: string;
   operator?: string;
+  action?: string;
+  outcome?: "SUCCESS" | "DENIED" | "FAILED";
+  targetType?: string;
+  targetId?: string;
   includeReads: boolean;
   from?: string;
   to?: string;
@@ -37,9 +41,10 @@ export type PlatformAuditPage = {
   items: Array<{
     id: string; created_at: string; operator_subject: string; operator_name: string | null; is_self: boolean;
     action: string; target_type: string; target_id: string; tenant_id: string | null; tenant_name: string | null;
-    details: unknown; request_id: string;
+    details: unknown; request_id: string; outcome: "SUCCESS" | "DENIED" | "FAILED";
   }>;
   next_cursor: { time: string; id: string } | null;
+  truncated?: boolean;
 };
 
 export type PlatformUsageWindow = {
@@ -260,10 +265,11 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
 
   async audit(filter: PlatformAuditFilter, operator: PlatformOperatorPrincipal, requestId: string) {
     return this.jsonFunction(
-      "SELECT app.operator_platform_audit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result",
-      [operator.subject, requestId, filter.tenantId ?? null, filter.operator ?? null, filter.includeReads,
-        filter.from ?? null, filter.to ?? null, filter.cursor?.time ?? null, filter.cursor?.id ?? null,
-        filter.limit, filter.exporting],
+      "SELECT app.operator_platform_audit_v2($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) AS result",
+      [operator.subject, requestId, filter.tenantId ?? null, filter.operator ?? null,
+        filter.action ?? null, filter.outcome ?? null, filter.targetType ?? null, filter.targetId ?? null,
+        filter.includeReads, filter.from ?? null, filter.to ?? null, filter.cursor?.time ?? null,
+        filter.cursor?.id ?? null, filter.limit, filter.exporting],
     ) as Promise<PlatformAuditPage>;
   }
   async verifyPlatformAuditChain() {
