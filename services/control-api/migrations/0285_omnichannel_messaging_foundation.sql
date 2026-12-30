@@ -115,6 +115,9 @@ CREATE TABLE public.messaging_connection_revisions (
   CONSTRAINT messaging_connection_revisions_connection_tenant_fk
     FOREIGN KEY (tenant_id,connection_id)
     REFERENCES public.messaging_connections(tenant_id,id) ON DELETE CASCADE,
+  CONSTRAINT messaging_connection_revisions_created_by_tenant_fk
+    FOREIGN KEY (tenant_id,created_by)
+    REFERENCES public.tenant_memberships(tenant_id,user_id) ON DELETE SET NULL (created_by),
   CONSTRAINT messaging_connection_revisions_activation_check CHECK (
     (state='ACTIVE' AND activated_at IS NOT NULL)
     OR (state IN ('DRAFT','RETIRED') AND activated_at IS NULL)

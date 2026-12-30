@@ -97,13 +97,18 @@ CREATE OR REPLACE FUNCTION app.messaging_privacy_hold_active(
   id_value uuid
 )
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path=pg_catalog,public,app,pg_temp
 SET row_security=off
 AS $$
-  WITH scoped_connections AS (
+BEGIN
+  IF tenant_value IS DISTINCT FROM app.current_tenant_id() THEN
+    RETURN false;
+  END IF;
+
+  RETURN (WITH scoped_connections AS (
     SELECT connection.id
       FROM public.messaging_connections connection
      WHERE connection.tenant_id=tenant_value
@@ -259,7 +264,8 @@ AS $$
      WHERE hold.tenant_id=tenant_value
        AND hold.state='ACTIVE'
        AND (hold.expires_at IS NULL OR hold.expires_at>=clock_timestamp())
-  )
+  );
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION app.guard_messaging_privacy_mutation()
