@@ -1,3 +1,5 @@
+import { channelCapabilitiesForProvider } from "./messaging-contract.js";
+
 export type BotFlowNode =
   | { id: string; type: "send_text"; text: string; next: string }
   | {
@@ -252,21 +254,18 @@ function ensureParsedBotFlow(definition: BotFlowDefinition): {
 export function directMessageCapabilities(
   provider: "waha" | "meta",
 ): DirectMessageCapabilities {
-  return provider === "meta"
-    ? {
-        choices: "BUTTONS",
-        location: true,
-        metaFlows: false,
-        templates: true,
-        customerServiceWindowSeconds: 24 * 60 * 60,
-      }
-    : {
-        choices: "NUMBERED_TEXT",
-        location: true,
-        metaFlows: false,
-        templates: false,
-        customerServiceWindowSeconds: null,
-      };
+  const capabilities = channelCapabilitiesForProvider(provider);
+  if (capabilities.choices === "NONE" || !capabilities.location)
+    throw new Error(
+      `Provider ${provider} lacks required direct-message capabilities`,
+    );
+  return {
+    choices: capabilities.choices,
+    location: true,
+    metaFlows: capabilities.flows,
+    templates: capabilities.templates,
+    customerServiceWindowSeconds: capabilities.customerServiceWindowSeconds,
+  };
 }
 
 export function resolveBotHandoff(

@@ -279,6 +279,10 @@
     "./http-pool": {
       "types": "./dist/http-pool.d.ts",
       "default": "./dist/http-pool.js"
+    },
+    "./messaging-contract": {
+      "types": "./dist/messaging-contract.d.ts",
+      "default": "./dist/messaging-contract.js"
     }
   },
   "files": [
@@ -290,7 +294,8 @@
   },
   "dependencies": {
     "re2-wasm": "1.0.2",
-    "undici": "7.30.2"
+    "undici": "7.30.2",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "typescript": "5.9.3"
