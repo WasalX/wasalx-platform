@@ -288,5 +288,6 @@
   {"file": "0287_policy_configuration_head_tenant_guard.sql", "sha256": "7f44c3fe1291a0ac7777360aaa7495048c092c55ac51a429b99346703c277e25", "destructive": false},
   {"file": "0288_omnichannel_messaging_foundation.sql", "sha256": "62b39dad826d0b899d1f5c757b25026fabb3468b62af0265a25ef80d56eb200e", "destructive": false},
   {"file": "0289_omnichannel_messaging_privacy.sql", "sha256": "7640fa2e06581c771e8828c015bab3c99d2239493acccf5d21a829f79ca2ce7b", "destructive": false},
-  {"file": "0290_direct_after_hours_and_meta_app_routing.sql", "sha256": "127a6c129444afea99f30534da9c1c36b08795ce0e04e0688e03f2f357de622f", "destructive": false}
+  {"file": "0290_direct_after_hours_and_meta_app_routing.sql", "sha256": "127a6c129444afea99f30534da9c1c36b08795ce0e04e0688e03f2f357de622f", "destructive": false},
+  {"file": "0291_zammad_generic_handoff.sql", "sha256": "2ee1de1abf0cf5a431795d77725d298ea8aca6dd88a19e467e4883b0e79367c5", "destructive": false} (feat: add generic Zammad handoff identity)
 ]
