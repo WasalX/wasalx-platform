@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { discoverUnitTests } from "./unit-test-discovery.mjs";
 
 const fullInput =
   /(?:^\.github\/|^patches\/|^scripts\/(?:ci-selection(?:\.test)?|check-changed)\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
@@ -836,7 +837,6 @@ export function shouldRunDevInstall(changes = [], full = false) {
   });
 }
 
-const unitTestList = /export const unitFiles = \[([^\]]*)\];/u;
 const testCode = /^(?:tests|scripts)\/.*\.(?:[cm]?[jt]sx?|py|sh)$/u;
 const directoryScan = /\b(?:readdir|opendir|glob)(?:Sync)?\s*\(/u;
 const trackedListing = /["'\x60]ls-(?:files|tree)["'\x60]([^\]]*)/gu;
@@ -930,11 +930,8 @@ function selectUnitTests(changed, graph, tracked, cwd) {
       return known.get(file);
     };
   };
-  const list = unitTestList.exec(read("scripts/test-unit.mjs"))?.[1];
-  const unitTests = new Set(
-    [...(list ?? "").matchAll(/"([^"]+)"/gu)].map(([, file]) => file),
-  );
-  if (!unitTests.size) return unproven("unit test list unavailable");
+  const unitTests = new Set(discoverUnitTests(cwd, tracked));
+  if (!unitTests.size) return unproven("unit test discovery unavailable");
   const listedBy = once((file) => [
     ...listedDirectories(file, read(file), graph.directories),
   ]);

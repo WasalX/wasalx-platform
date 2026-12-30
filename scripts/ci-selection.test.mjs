@@ -20,6 +20,7 @@ import {
   selectionRecord,
 } from "./ci-selection.mjs";
 import { planLocalChecks, runCheckChanged } from "./check-changed.mjs";
+import { discoverUnitTests } from "./unit-test-discovery.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -1109,17 +1110,7 @@ concurrentTest(
       });
     }
     await t.test("zero orphan unit tests and 100% shard coverage", () => {
-      const unitSource = readFileSync(
-        join(cwd, "scripts/test-unit.mjs"),
-        "utf8",
-      );
-      const unitArrayMatch = /export const unitFiles = (\[[\s\S]*?\]);/u.exec(
-        unitSource,
-      );
-      assert(unitArrayMatch, "scripts/test-unit.mjs must export unitFiles");
-      const unitFiles = [
-        ...unitArrayMatch[1].matchAll(/["']([^"']+)["']/gu),
-      ].map((match) => match[1]);
+      const unitFiles = discoverUnitTests(cwd, tracked);
       assert(unitFiles.length > 0, "unitFiles must be non-empty");
       const unitSet = new Set(unitFiles);
       assert.equal(
@@ -1466,24 +1457,12 @@ concurrentTest(
       assert.match(reason, /^added or deleted file/u);
     }
 
-    // Without a usable graph or test list, the whole unit suite runs.
-    const change = [{ status: "M", file: "lib/pad.ts" }];
-    const noGraph = planLocalChecks({
-      cwd,
-      changes: change,
-      tracked,
-      planner: (changes) => planner(changes),
-    });
-    assert.deepEqual(noGraph.commands, fullRun);
-    const listFile = join(cwd, "scripts/test-unit.mjs");
-    const list = readFileSync(listFile, "utf8");
-    for (const broken of ["export const unitFiles = [];", "", null]) {
-      if (broken === null) rmSync(listFile);
-      else writeFileSync(listFile, broken);
-      const { files, reason } = planner.unitTests(change);
-      assert.equal(files, null, reason);
-    }
-    writeFileSync(listFile, list);
+    // Discovery is independent of runner source text, so a runner edit remains fail-closed.
+    const { files: runnerFiles, reason: runnerReason } = planner.unitTests([
+      { status: "M", file: "scripts/test-unit.mjs" },
+    ]);
+    assert.equal(runnerFiles, null);
+    assert.match(runnerReason, /unit discovery runner changed/u);
 
     const pureTsTest = runDry(
       ["--json"],
