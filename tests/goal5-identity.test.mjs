@@ -122,38 +122,72 @@ test("membership removal only offboards after the last active workspace is gone"
   const request = {
     id: "offboard-request",
     principal: {
-      subject: "owner-subject", userId: "10000000-0000-4000-8000-000000000001",
-      tenantId: "20000000-0000-4000-8000-000000000002", email: "owner@example.test",
-      displayName: "Owner", role: "tenant_owner", authenticatedAt: Math.floor(Date.now() / 1000),
+      subject: "owner-subject",
+      userId: "10000000-0000-4000-8000-000000000001",
+      tenantId: "20000000-0000-4000-8000-000000000002",
+      email: "owner@example.test",
+      displayName: "Owner",
+      role: "tenant_owner",
+      authenticatedAt: Math.floor(Date.now() / 1000),
       authenticationMethods: ["mfa"],
     },
   };
   const target = {
-    id: "30000000-0000-4000-8000-000000000003", user_id: "40000000-0000-4000-8000-000000000004",
-    oidc_subject: "target-subject", email: "target@example.test", display_name: "Target",
-    role: "agent", state: "ACTIVE", version: 1, whatsapp_numbers: [],
+    id: "30000000-0000-4000-8000-000000000003",
+    user_id: "40000000-0000-4000-8000-000000000004",
+    oidc_subject: "target-subject",
+    email: "target@example.test",
+    display_name: "Target",
+    role: "agent",
+    state: "ACTIVE",
+    version: 1,
+    whatsapp_numbers: [],
   };
   const makeDatabase = (stillActive) => {
     const auditRows = [];
-    const client = { query: async (sql) => {
-      if (sql.includes("lock_tenant_membership_writes")) return { rows: [] };
-      if (sql.startsWith("SELECT privileged_reauth_minutes")) return { rows: [{ privileged_reauth_minutes: 15 }] };
-      if (sql.includes("WHERE tenant_id=$1 AND user_id=$2")) return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
-      if (sql.includes("FOR UPDATE OF m")) return { rows: [target] };
-      if (sql.startsWith("DELETE FROM tenant_memberships")) return { rows: [] };
-      if (sql.includes("INSERT INTO audit_events")) { auditRows.push(sql); return { rows: [] }; }
-      throw new Error(`unexpected query: ${sql}`);
-    } };
-    return { auditRows, withTenant: async (_tenant, operation) => operation(client), hasActiveMembership: async () => stillActive };
+    const client = {
+      query: async (sql) => {
+        if (sql.includes("lock_tenant_membership_writes")) return { rows: [] };
+        if (sql.startsWith("SELECT privileged_reauth_minutes"))
+          return { rows: [{ privileged_reauth_minutes: 15 }] };
+        if (sql.includes("WHERE tenant_id=$1 AND user_id=$2"))
+          return { rows: [{ role: "tenant_owner", state: "ACTIVE" }] };
+        if (sql.includes("FOR UPDATE OF m")) return { rows: [target] };
+        if (sql.startsWith("DELETE FROM tenant_memberships"))
+          return { rows: [] };
+        if (sql.includes("INSERT INTO audit_events")) {
+          auditRows.push(sql);
+          return { rows: [] };
+        }
+        throw new Error(`unexpected query: ${sql}`);
+      },
+    };
+    return {
+      auditRows,
+      withTenant: async (_tenant, operation) => operation(client),
+      hasActiveMembership: async () => stillActive,
+    };
   };
   for (const stillActive of [true, false]) {
     const database = makeDatabase(stillActive);
     const offboarded = [];
-    const controller = new TenantAdministrationController(database, {}, {}, { wake() {} }, { wake() {} }, {
-      enabled: true,
-      offboard: async (subject) => { offboarded.push(subject); },
-    });
-    assert.deepEqual(await controller.removeMember(request, target.id, { expectedVersion: 1 }), { id: target.id, removed: true });
+    const controller = new TenantAdministrationController(
+      database,
+      {},
+      {},
+      { wake() {} },
+      { wake() {} },
+      {
+        enabled: true,
+        offboard: async (subject) => {
+          offboarded.push(subject);
+        },
+      },
+    );
+    assert.deepEqual(
+      await controller.removeMember(request, target.id, { expectedVersion: 1 }),
+      { id: target.id, removed: true },
+    );
     assert.deepEqual(offboarded, stillActive ? [] : [target.oidc_subject]);
     assert.equal(database.auditRows.length, stillActive ? 1 : 2);
   }
