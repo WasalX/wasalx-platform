@@ -1043,6 +1043,24 @@ jobs:
                     with self.assertRaises(ValueError):
                         images.zammad_pin_contract()
 
+    def test_zammad_build_contract_matches_real_build_plan(self):
+        pin = json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
+        dockerfile = ROOT / "infra/docker/Dockerfile.zammad"
+        self.assertEqual(images.zammad_build_contract(dockerfile, pin), pin)
+        source = dockerfile.read_text(encoding="utf-8")
+        checks = {
+            '"$WASALX_ADDON_TARBALL_SHA256" /src': "source downloader",
+            "/tmp/zammad-packages/wasalx-${WASALX_PACKAGE_VERSION}.zpm": "package install",
+            'sha256sum --check --strict /tmp/wasalx.sha256': "package checksum",
+        }
+        for needle, label in checks.items():
+            with self.subTest(command=label):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "Dockerfile.zammad"
+                    path.write_text(source.replace(needle, "invalid", 1), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "source contract"):
+                        images.zammad_build_contract(path, pin)
+
     def test_main_publish_matrix_is_generated_from_catalog(self):
         workflow = (ROOT / ".github/workflows/branch-image.yml").read_text()
         self.assertIn("matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}", workflow)

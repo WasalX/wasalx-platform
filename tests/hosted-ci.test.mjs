@@ -1455,10 +1455,41 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
 
   const { publish } = timing.jobs;
   assert.equal(publish.workflow, ".github/workflows/branch-image.yml");
-  const release = parse(await read(publish.workflow)).jobs.publish;
+  const releaseWorkflow = parse(await read(publish.workflow));
+  const release = releaseWorkflow.jobs.publish;
+  const matrixJob = releaseWorkflow.jobs.matrix;
+  const queueJob = releaseWorkflow.jobs.queue;
+  assert.deepEqual(release.needs, ["queue", "matrix"]);
+  assert.equal(
+    release.strategy.matrix,
+    "${{ fromJSON(needs.matrix.outputs.matrix) }}",
+  );
+  const matrixStep = matrixJob.steps.find((step) => step.id === "matrix");
+  assert.match(matrixStep.run, /images-by-digest\.py matrix/u);
+  assert.match(matrixStep.run, /\.include \| length == 21/u);
+  const catalogImages = JSON.parse(
+    await read("scripts/release/product-images.json"),
+  ).map(({ image }) => image);
+  const produced = spawnSync(
+    "python3",
+    ["scripts/release/images-by-digest.py", "matrix"],
+    { cwd: repository, encoding: "utf8" },
+  );
+  assert.equal(produced.status, 0, produced.stderr);
+  assert.deepEqual(
+    JSON.parse(produced.stdout)
+      .include.map(({ image }) => image)
+      .sort(),
+    [...catalogImages].sort(),
+    "queue matrix producer must emit every catalog image exactly once",
+  );
+  assert.match(
+    queueJob.steps.find((step) => step.id === "source").run,
+    /GITHUB_SHA/u,
+  );
   assert.deepEqual(
     Object.keys(publish.image_legs).sort(),
-    [...release.strategy.matrix.image].sort(),
+    [...catalogImages].sort(),
   );
   const defaultPublishP95 = Math.max(
     ...Object.entries(publish.image_legs)

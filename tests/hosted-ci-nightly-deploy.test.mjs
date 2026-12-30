@@ -2656,13 +2656,15 @@ test("main publication admits only merged PR evidence and retries indexing lag",
   const gateJobs = [
     { name: "ci-gate", status: "completed", conclusion: "success" },
   ];
-  const list = (rows) =>
-    JSON.stringify({ total_count: rows.length, workflow_runs: rows });
-  const pages = (rows) => JSON.stringify([rows]);
+  const list = (rows, count = rows.length) =>
+    JSON.stringify({ total_count: count, workflow_runs: rows });
   const mock = String.raw`
 SECONDS=0
 timeout() { shift 2; "$@"; }
-sleep() { printf 'sleep %s\n' "$1" >> "$CALL_LOG"; }
+sleep() {
+  printf 'sleep %s\n' "$1" >> "$CALL_LOG"
+  SECONDS=$((SECONDS + $1 + FAKE_BACKOFF_OVERRUN))
+}
 gh() {
   local endpoint response count
   case "$*" in
@@ -2676,35 +2678,60 @@ gh() {
       endpoint=pr-jobs; response=$PR_JOBS ;;
     *) return 99 ;;
   esac
+  count=$(grep -Fxc -- "$endpoint" "$CALL_LOG" || true)
   printf '%s\n' "$endpoint" >> "$CALL_LOG"
+  if [[ "$endpoint" == "$FAILURE_ENDPOINT" ]] && (( count < FAILURE_COUNT )); then
+    printf '%s\n' "$FAILURE_DIAGNOSTIC" >&2
+    printf '%s\n' "$FAILURE_BODY"
+    return "$FAILURE_STATUS"
+  fi
   printf '%s\n' "$response"
 }
 `;
-  async function runAdmission(overrides = {}) {
+  async function runAdmission(overrides = {}, failureEnv = {}) {
     const id = Math.random().toString(16).slice(2);
     const summary = join(directory, `summary-${id}.md`);
     const calls = join(directory, `calls-${id}`);
     const source = overrides.pr ?? pr;
     const sourceRun = overrides.run ?? run;
+    const pagesForAttempt =
+      overrides.prPages !== undefined
+        ? overrides.prPages
+        : overrides.prs !== undefined
+          ? overrides.prs
+          : [[source]];
+    const runsForAttempt = overrides.prRuns ?? [sourceRun];
+    const firstPages = overrides.firstPages ?? pagesForAttempt;
+    const firstRuns = overrides.firstRuns ?? runsForAttempt;
+    const encodePages = (rows) =>
+      rows === null ? "" : JSON.stringify(rows.length === 0 ? [[]] : rows);
     await Promise.all([writeFile(summary, ""), writeFile(calls, "")]);
     const result = await runWorkflowScriptAsync(mock + script, {
       GITHUB_SHA: sha,
-      GITHUB_REPOSITORY: repo,
-      GITHUB_REF: "refs/heads/main",
-      GITHUB_EVENT_NAME: "push",
+      GITHUB_REPOSITORY: overrides.repository ?? repo,
+      GITHUB_REF: overrides.ref ?? "refs/heads/main",
+      GITHUB_EVENT_NAME: overrides.event ?? "push",
       GITHUB_STEP_SUMMARY: summary,
       PR_HEAD: sourceRun.head_sha,
-      PR_PAGES: pages(overrides.prPages ?? [source]),
-      PR_PAGES_FIRST: pages(overrides.firstPages ?? []),
-      PR_RUNS: list(overrides.prRuns ?? [sourceRun]),
-      PR_RUNS_FIRST: list(overrides.firstRuns ?? []),
+      PR_PAGES: encodePages(pagesForAttempt),
+      PR_PAGES_FIRST: encodePages(firstPages),
+      PR_RUNS: list(runsForAttempt, overrides.prRunCount),
+      PR_RUNS_FIRST: list(firstRuns, overrides.prRunCount),
       PR_JOBS: JSON.stringify([
         {
           jobs: overrides.prJobs ?? gateJobs,
-          total_count: (overrides.prJobs ?? gateJobs).length,
+          total_count:
+            overrides.prJobCount ?? (overrides.prJobs ?? gateJobs).length,
         },
       ]),
       CALL_LOG: calls,
+      FAILURE_ENDPOINT: "",
+      FAILURE_STATUS: "1",
+      FAILURE_COUNT: "0",
+      FAILURE_DIAGNOSTIC: "",
+      FAILURE_BODY: "",
+      FAKE_BACKOFF_OVERRUN: "0",
+      ...failureEnv,
     });
     return {
       ...result,
@@ -2712,7 +2739,7 @@ gh() {
       calls: (await readFile(calls, "utf8")).trim().split("\n").filter(Boolean),
     };
   }
-  const retried = await runAdmission();
+  const retried = await runAdmission({ firstPages: [], firstRuns: [] });
   assert.equal(retried.status, 0, retried.stderr);
   assert.match(retried.summary, /PR #1 ci-gate passed/u);
   assert.deepEqual(retried.calls, [
@@ -2728,14 +2755,14 @@ gh() {
 
   const deleted = await runAdmission({
     pr: { ...pr, head: { repo: null, ref: null, sha: head } },
-    firstPages: [pr],
+    firstPages: [[pr]],
     firstRuns: [run],
   });
   assert.equal(deleted.status, 0, deleted.stderr);
   assert.match(deleted.summary, /PR #1 ci-gate passed/u);
 
   const rejected = await runAdmission({
-    firstPages: [pr],
+    firstPages: [[pr]],
     firstRuns: [
       {
         ...run,
@@ -2755,6 +2782,287 @@ gh() {
   });
   assert.notEqual(rejected.status, 0);
   assert.equal(rejected.summary, "");
+
+  const prWorkflow = run.referenced_workflows[0];
+  const wrongPrRun = {
+    ...run,
+    referenced_workflows: [{ ...prWorkflow, ref: "refs/pull/2/merge" }],
+  };
+  const successfulPr = { prs: [[pr]], prRuns: [run] };
+  const prPassed = `PR #1 ci-gate passed for head ${head} merged as ${sha} in run 234 (attempt 3).\n`;
+  const failedGate = { ...gateJobs[0], conclusion: "failure" };
+  const pendingGate = {
+    ...gateJobs[0],
+    status: "in_progress",
+    conclusion: null,
+  };
+  const deletedPr = { ...pr, head: { ...pr.head, repo: null, ref: null } };
+  const admissionCases = [
+    ["merged PR qualifies", successfulPr, prPassed],
+    ["neither path has evidence", { prs: [[]] }],
+    [
+      "PR merged as a different commit",
+      { ...successfulPr, prs: [[{ ...pr, merge_commit_sha: head }]] },
+    ],
+    [
+      "PR to a non-main branch",
+      { ...successfulPr, prs: [[{ ...pr, base: { ...pr.base, ref: "dev" } }]] },
+    ],
+    [
+      "PR to another repository",
+      {
+        ...successfulPr,
+        prs: [
+          [
+            {
+              ...pr,
+              base: { ...pr.base, repo: { full_name: "example/fork" } },
+            },
+          ],
+        ],
+      },
+    ],
+    [
+      "closed PR without a merge",
+      { ...successfulPr, prs: [[{ ...pr, merged_at: null }]] },
+    ],
+    [
+      "non-closed PR with merge metadata",
+      { ...successfulPr, prs: [[{ ...pr, state: "open" }]], invalidPr: true },
+    ],
+    ["draft PR", { ...successfulPr, prs: [[{ ...pr, draft: true }]] }],
+    [
+      "PR head repository is null",
+      { ...successfulPr, pr: deletedPr, prs: [[deletedPr]] },
+      prPassed,
+    ],
+    [
+      "PR head repository name is empty",
+      {
+        ...successfulPr,
+        prs: [[{ ...pr, head: { ...pr.head, repo: { full_name: "" } } }]],
+        invalidPr: true,
+      },
+    ],
+    [
+      "PR head ref is not a string",
+      {
+        ...successfulPr,
+        prs: [[{ ...pr, head: { ...pr.head, ref: 1 } }]],
+        invalidPr: true,
+      },
+    ],
+    [
+      "PR number is not numeric in the API",
+      { ...successfulPr, prs: [[{ ...pr, number: "1" }]], invalidPr: true },
+    ],
+    [
+      "ambiguous merged PRs across pages",
+      { ...successfulPr, prs: [[pr], [{ ...pr, number: 2 }]] },
+    ],
+    [
+      "PR run of a different head",
+      { ...successfulPr, prRuns: [{ ...run, head_sha: sha }] },
+    ],
+    [
+      "PR run from a different base repository",
+      {
+        ...successfulPr,
+        prRuns: [{ ...run, repository: { full_name: "example/fork" } }],
+      },
+    ],
+    [
+      "PR run from a different head repository",
+      {
+        ...successfulPr,
+        prRuns: [{ ...run, head_repository: { full_name: "example/fork" } }],
+      },
+    ],
+    [
+      "PR run from a different head branch",
+      { ...successfulPr, prRuns: [{ ...run, head_branch: "another-feature" }] },
+    ],
+    [
+      "PR run for the same head on a different PR",
+      { ...successfulPr, prRuns: [wrongPrRun] },
+    ],
+    [
+      "newer wrong PR run cannot replace the matching run",
+      { ...successfulPr, prRuns: [run, { ...wrongPrRun, id: 235 }] },
+      prPassed,
+    ],
+    [
+      "PR run lacks reusable workflow evidence",
+      {
+        ...successfulPr,
+        prRuns: [{ ...run, referenced_workflows: undefined }],
+      },
+    ],
+    [
+      "PR run has malformed reusable workflow evidence",
+      {
+        ...successfulPr,
+        prRuns: [{ ...run, referenced_workflows: { 0: prWorkflow } }],
+      },
+    ],
+    [
+      "PR run references a noncanonical reusable workflow",
+      {
+        ...successfulPr,
+        prRuns: [
+          {
+            ...run,
+            referenced_workflows: [
+              {
+                ...prWorkflow,
+                path: prWorkflow.path.replace(repo, "example/fork"),
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    ["PR runs response is incomplete", { ...successfulPr, prRunCount: 101 }],
+    ["PR jobs response is incomplete", { ...successfulPr, prJobCount: 2 }],
+    [
+      "in-progress PR run with a passing gate",
+      { ...successfulPr, prRuns: [{ ...run, status: "in_progress" }] },
+      prPassed,
+    ],
+    [
+      "in-progress PR gate",
+      {
+        ...successfulPr,
+        prRuns: [{ ...run, status: "in_progress" }],
+        prJobs: [pendingGate],
+      },
+    ],
+    [
+      "failed latest PR gate with a passing previous attempt",
+      { ...successfulPr, prJobs: [failedGate] },
+    ],
+    ["missing PR gate", { ...successfulPr, prJobs: [] }],
+    [
+      "duplicate PR gates",
+      { ...successfulPr, prJobs: [gateJobs[0], gateJobs[0]] },
+    ],
+    ["PR lookup fails", { ...successfulPr, prs: null }],
+    [
+      "non-canonical execution repository",
+      { ...successfulPr, repository: "example/fork" },
+    ],
+    ["non-main push", { ...successfulPr, ref: "refs/heads/dev" }],
+    ["non-push event", { ...successfulPr, event: "workflow_dispatch" }],
+  ];
+  await mapWithConcurrency(
+    admissionCases,
+    8,
+    async ([label, overrides, expected = ""]) => {
+      const result = await runAdmission(overrides);
+      assert.equal(
+        result.status === 0,
+        expected !== "",
+        `${label}: ${result.stderr}`,
+      );
+      if (overrides.invalidPr)
+        assert.match(result.stderr, /Invalid merged main PR metadata/u, label);
+      assert.equal(result.summary, expected, label);
+    },
+  );
+
+  const serverError = "gh: Server Error (HTTP 502)";
+  const transportError =
+    'Get "https://api.github.com/example": net/http: TLS handshake timeout';
+  const prPath = ["associated-prs", "pr-runs", "pr-jobs"];
+  const retryBackoffs = [2, 4, 8, 16];
+  const retryCalls = (backoffs) => [
+    "associated-prs",
+    ...backoffs.flatMap((delay) => [`sleep ${delay}`, "associated-prs"]),
+  ];
+  const transientCases = [
+    ["associated-prs", serverError, successfulPr, prPath, prPassed],
+    ["pr-runs", transportError, successfulPr, prPath, prPassed],
+    ["pr-jobs", serverError, successfulPr, prPath, prPassed],
+  ];
+  await Promise.all(
+    transientCases.map(
+      async ([endpoint, diagnostic, overrides, path, expected]) => {
+        const result = await runAdmission(overrides, {
+          FAILURE_ENDPOINT: endpoint,
+          FAILURE_STATUS: "1",
+          FAILURE_COUNT: "1",
+          FAILURE_DIAGNOSTIC: diagnostic,
+          FAILURE_BODY: "synthetic failed response body",
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.summary, expected);
+        assert.deepEqual(
+          result.calls,
+          path.flatMap((call) =>
+            call === endpoint ? [call, "sleep 2", call] : [call],
+          ),
+        );
+        assert.doesNotMatch(
+          result.stdout + result.stderr,
+          /synthetic failed response body|Server Error|api\.github\.com/u,
+        );
+      },
+    ),
+  );
+
+  const exhausted = await runAdmission(successfulPr, {
+    FAILURE_ENDPOINT: "associated-prs",
+    FAILURE_STATUS: "1",
+    FAILURE_COUNT: "5",
+    FAILURE_DIAGNOSTIC: serverError,
+  });
+  assert.notEqual(exhausted.status, 0);
+  assert.equal(exhausted.summary, "");
+  assert.deepEqual(exhausted.calls, retryCalls(retryBackoffs));
+  assert.match(
+    exhausted.stderr,
+    /GitHub API attempt 5\/5 failed \(HTTP 502\)/u,
+  );
+
+  const deadline = await runAdmission(successfulPr, {
+    FAILURE_ENDPOINT: "associated-prs",
+    FAILURE_STATUS: "124",
+    FAILURE_COUNT: "5",
+    FAILURE_DIAGNOSTIC: "",
+    FAKE_BACKOFF_OVERRUN: "69",
+  });
+  assert.notEqual(deadline.status, 0);
+  assert.equal(deadline.summary, "");
+  assert.deepEqual(deadline.calls, [
+    "associated-prs",
+    "sleep 2",
+    "associated-prs",
+  ]);
+  assert.match(
+    deadline.stderr,
+    /GitHub API read stopped before the admission deadline/u,
+  );
+
+  for (const [label, status, diagnostic, backoffs, body] of [
+    ["five consecutive timeouts", "124", "", retryBackoffs, ""],
+    ["HTTP 403", "1", `gh: Forbidden (HTTP 403)\n${transportError}`, [], ""],
+    ["HTTP 404", "1", "gh: Not Found (HTTP 404)", [], ""],
+    ["HTTP 302", "1", "gh: Found (HTTP 302)", [], ""],
+    ["unknown CLI error", "1", "gh: invalid option", [], ""],
+    ["invalid JSON", "0", "", [], "{invalid"],
+    ["incomplete JSON evidence", "0", "", [], list([], 1)],
+  ]) {
+    const result = await runAdmission(successfulPr, {
+      FAILURE_ENDPOINT: "associated-prs",
+      FAILURE_STATUS: status,
+      FAILURE_COUNT: "5",
+      FAILURE_DIAGNOSTIC: diagnostic,
+      FAILURE_BODY: body,
+    });
+    assert.notEqual(result.status, 0, label);
+    assert.equal(result.summary, "", label);
+    assert.deepEqual(result.calls, retryCalls(backoffs), label);
+  }
 });
 
 test("main alias updates report independently and use the exact successful CI attempt's manifest", async (t) => {

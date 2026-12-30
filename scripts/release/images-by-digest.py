@@ -190,9 +190,7 @@ def addon_images(rows):
     return {row["image"] for row in rows if row.get("stagesAddon", False)}
 
 
-def zammad_pin_contract():
-    """Require every Docker add-on pin to come from zammad-addon.json."""
-    pin = json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
+def _validate_zammad_pin(pin):
     required = {
         "repository": r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+",
         "commit": r"[0-9a-f]{40}",
@@ -206,6 +204,14 @@ def zammad_pin_contract():
             isinstance(pin.get(field), str) and re.fullmatch(pattern, pin[field]),
             f"Invalid Zammad add-on pin field: {field}",
         )
+    return pin
+
+
+def zammad_pin_contract():
+    """Require every Docker add-on pin to come from zammad-addon.json."""
+    pin = _validate_zammad_pin(
+        json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
+    )
     dockerfile = (ROOT / "infra/docker/Dockerfile.zammad").read_text(encoding="utf-8")
     docker_fields = {
         "repository": "WASALX_ADDON_REPOSITORY",
@@ -220,6 +226,68 @@ def zammad_pin_contract():
             len(matches) == 1 and matches[0] == pin[field],
             f"Zammad Docker pin differs from zammad-addon.json: {field}",
         )
+    return pin
+
+
+def zammad_build_contract(dockerfile, pin=None):
+    """Validate the build-arg-driven Zammad source and package plan."""
+    if pin is None:
+        pin = zammad_pin_contract()
+    _validate_zammad_pin(pin)
+    text = Path(dockerfile).read_text(encoding="utf-8")
+    docker_fields = {
+        "repository": "WASALX_ADDON_REPOSITORY",
+        "commit": "WASALX_ADDON_COMMIT",
+        "tarballSha256": "WASALX_ADDON_TARBALL_SHA256",
+        "packageVersion": "WASALX_PACKAGE_VERSION",
+        "packageSha256": "WASALX_PACKAGE_SHA256",
+    }
+    for field, argument in docker_fields.items():
+        declarations = re.findall(
+            rf"^ARG {argument}(?:=([^\s]+))?$", text, re.MULTILINE
+        )
+        require(
+            declarations.count(pin[field]) == 1 and declarations.count("") >= 1,
+            f"Zammad Docker build argument differs from source contract: {field}",
+        )
+    normalized = [" ".join(line.split()) for line in instructions(text)]
+
+    source = (
+        "RUN sh /usr/local/bin/fetch-source-archive "
+        '"$WASALX_ADDON_REPOSITORY" "$WASALX_ADDON_COMMIT" '
+        '"$WASALX_ADDON_TARBALL_SHA256" /src'
+    )
+    require(
+        normalized.count(source) == 1,
+        "Zammad source downloader command differs from source contract",
+    )
+
+    package_copy = (
+        "COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/ "
+        "/tmp/zammad-packages/"
+    )
+    require(
+        normalized.count(package_copy) == 1,
+        "Zammad package copy command differs from source contract",
+    )
+    package_install = (
+        'RUN test -f "/tmp/zammad-packages/wasalx-${WASALX_PACKAGE_VERSION}.zpm" '
+        '&& install -m 0644 "/tmp/zammad-packages/wasalx-${WASALX_PACKAGE_VERSION}.zpm" '
+        "/tmp/wasalx.zpm && rm -rf /tmp/zammad-packages"
+    )
+    require(
+        normalized.count(package_install) == 1,
+        "Zammad package install command differs from source contract",
+    )
+    package_verify = (
+        'RUN test -n "${WASALX_PACKAGE_SHA256}" '
+        '&& echo "${WASALX_PACKAGE_SHA256} /tmp/wasalx.zpm" '
+        "> /tmp/wasalx.sha256 && sha256sum --check --strict /tmp/wasalx.sha256 "
+    )
+    require(
+        sum(line.startswith(package_verify) for line in normalized) == 1,
+        "Zammad package checksum command differs from source contract",
+    )
     return pin
 
 
@@ -1251,15 +1319,7 @@ def build(image, output, cache="off", *, ci=False):
                 ]
             )
             dockerfile = context / row["dockerfile"]
-            source = f"RUN sh /usr/local/bin/fetch-source-archive {pin['repository']} {pin['commit']} "
-            require(
-                sum(
-                    line.startswith(source)
-                    for line in instructions(dockerfile.read_text())
-                )
-                == 1,
-                "Zammad source pin differs from source contract",
-            )
+            zammad_build_contract(dockerfile, pin)
         if addon:
             dockerfile = context / row["dockerfile"]
             dockerfile.write_text(
