@@ -46,7 +46,7 @@ BEGIN
   SELECT notice.tenant_id INTO notice_tenant
     FROM public.platform_notices notice
    WHERE notice.id = NEW.notice_id
-   FOR SHARE;
+   FOR UPDATE;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'platform notice does not exist'
@@ -68,6 +68,14 @@ SET search_path = pg_catalog, public, pg_temp
 SET row_security = off
 AS $$
 BEGIN
+  -- BEFORE UPDATE triggers run before PostgreSQL takes the heap row lock. Take
+  -- the same notice lock as the acknowledgement trigger before checking child
+  -- rows, so an acknowledgement cannot commit between this check and update.
+  PERFORM notice.tenant_id
+    FROM public.platform_notices notice
+   WHERE notice.id = OLD.id
+   FOR UPDATE;
+
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
      AND EXISTS (
        SELECT 1
