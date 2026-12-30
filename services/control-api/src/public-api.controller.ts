@@ -175,7 +175,7 @@ export class PublicApiController {
               AND group_record.id=$2
               AND tenant.group_workspace_enabled
               AND workspace.capture_enabled
-            FOR SHARE OF group_record,tenant,workspace`,
+            FOR SHARE OF group_record,workspace`,
           [tenantId, groupId.toLowerCase()],
         )
       ).rows[0];

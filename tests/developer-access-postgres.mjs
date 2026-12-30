@@ -837,6 +837,7 @@ export async function verifyDeveloperAccess({
         "developer.api_key_revoked",
         "developer.webhook_created",
         "developer.webhook_secret_replaced",
+        "developer.webhook_test_queued",
         "developer.webhook_event_resent",
         "developer.webhook_updated",
         "developer.webhook_updated",

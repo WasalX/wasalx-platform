@@ -52,4 +52,5 @@ test("the established USER audit statement keeps action at parameter three", asy
   assert.equal(calls.length, 1);
   assert.match(calls[0][0], /VALUES \(\$1,'USER',\$2,\$3/u);
   assert.equal(calls[0][1][2], "delivery.retry_stopped");
+  assert.equal(calls[0][1].length, 15);
 });
