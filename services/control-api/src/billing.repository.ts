@@ -79,6 +79,101 @@ export class BillingRepository {
       [tenantId, invoiceId, actor.subject, actor.requestId],
     )) as unknown as BillingInvoice;
   }
+  planNow(
+    tenantId: string,
+    planVersionId: string,
+    expectedRevision: number,
+    trialDays: number,
+    idempotencyKey: string,
+    actor: Actor,
+  ) {
+    return this.operations.jsonFunction(
+      "SELECT app.operator_billing_plan_now($1,$2,$3,$4,$5,$6,$7,$8) AS result",
+      [
+        tenantId,
+        planVersionId,
+        expectedRevision,
+        trialDays,
+        idempotencyKey,
+        operationHash({ tenantId, planVersionId, expectedRevision, trialDays }),
+        actor.subject,
+        actor.requestId,
+      ],
+    );
+  }
+  async addons(tenantId: string) {
+    return this.operations.jsonFunction(
+      "SELECT app.operator_billing_addons($1) AS result",
+      [tenantId],
+    );
+  }
+  addonOverride(
+    input: {
+      tenantId: string;
+      addonId: string;
+      priceMinor: number | null;
+      quota: number | null;
+      term: string | null;
+      expectedRevision: number;
+    },
+    actor: Actor,
+  ) {
+    return this.operations.jsonFunction(
+      "SELECT app.operator_billing_addon_override($1,$2,$3,$4,$5,$6,$7,$8) AS result",
+      [
+        input.tenantId,
+        input.addonId,
+        input.priceMinor,
+        input.quota,
+        input.term,
+        input.expectedRevision,
+        actor.subject,
+        actor.requestId,
+      ],
+    );
+  }
+  async revenue(cursor: string | null, limit: number, actor: Actor) {
+    return (await this.operations.jsonFunction(
+      "SELECT app.operator_billing_revenue($1,$2,$3,$4) AS result",
+      [cursor, limit, actor.subject, actor.requestId],
+    )) as unknown as {
+      mrrMinor: number;
+      arrMinor: number;
+      arAging: { current: number; pastDue: number };
+      delinquency: unknown[];
+      nextCursor: string | null;
+    };
+  }
+  adjustment(
+    input: {
+      tenantId: string;
+      invoiceId?: string | null;
+      metaCostStatementId?: string | null;
+      kind: string;
+      amountMinor: number;
+      currency: string;
+      reason: string;
+      idempotencyKey: string;
+    },
+    actor: Actor,
+  ) {
+    return this.operations.jsonFunction(
+      "SELECT app.operator_billing_adjustment($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result",
+      [
+        input.tenantId,
+        input.invoiceId ?? null,
+        input.metaCostStatementId ?? null,
+        input.kind,
+        input.amountMinor,
+        input.currency,
+        input.reason,
+        actor.subject,
+        input.idempotencyKey,
+        operationHash(input),
+        actor.requestId,
+      ],
+    );
+  }
   /** Every ZATCA function answers with one JSON value. */
   async zatca<T>(call: ZatcaCall, values: unknown[] = []) {
     return (await this.operations.jsonFunction(

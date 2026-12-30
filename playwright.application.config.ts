@@ -21,15 +21,27 @@ if (!Number.isSafeInteger(port) || port < 1024 || port > 65_535) {
 // It never starts the fixture backend, grants a role, or creates a session.
 const platformPage = process.env.WASALX_E2E_PLATFORM_URL;
 const platformUrl = platformPage ? new URL(platformPage) : null;
-if (platformUrl && (platformUrl.username || platformUrl.password || !["http:", "https:"].includes(platformUrl.protocol))) {
-  throw new Error("WASALX_E2E_PLATFORM_URL must be an HTTP(S) page URL without credentials.");
+if (
+  platformUrl &&
+  (platformUrl.username ||
+    platformUrl.password ||
+    !["http:", "https:"].includes(platformUrl.protocol))
+) {
+  throw new Error(
+    "WASALX_E2E_PLATFORM_URL must be an HTTP(S) page URL without credentials.",
+  );
 }
 const baseURL = platformUrl?.origin ?? `http://localhost:${port}`;
 const browserPath = process.env.WASALX_E2E_BROWSER_PATH;
 const nodeBin = dirname(process.execPath);
-const artifactSuite = process.env.WASALX_E2E_LOCALES === "en" ? "application-en" : "application";
+const artifactSuite =
+  process.env.WASALX_E2E_LOCALES === "en" ? "application-en" : "application";
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
-const resultsDir = resolve(artifactRoot, "results", role);
+const subworker = process.env.WASALX_E2E_SUBWORKER_INDEX;
+const subworkerSuffix = subworker === undefined ? "" : `-worker-${subworker}`;
+const artifactRole =
+  subworker === undefined ? role : `${role}/worker-${subworker}`;
+const resultsDir = resolve(artifactRoot, "results", artifactRole);
 
 const englishApplicationSpecs = [
   "application.spec.ts",
@@ -57,13 +69,19 @@ const arabicApplicationSpecs = [
 
 const tenantSpecs = [
   ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
-  ...(role === "tenant_owner" ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
+  ...(role === "tenant_owner"
+    ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"]
+    : []),
   // An admin has every right these specs need; the owner jobs already carry the longest list.
-  ...(role === "tenant_owner" ? [] : ["workspace-setup.spec.ts", "message-templates.spec.ts"]),
+  ...(role === "tenant_owner"
+    ? []
+    : ["workspace-setup.spec.ts", "message-templates.spec.ts"]),
   ...(["tenant_admin", "auditor"].includes(role) ? ["billing.spec.ts"] : []),
   // Role-independent; the agent job has the spare time that the owner shards lack.
   ...(role === "agent" ? ["public-pages.spec.ts"] : []),
-  ...(["tenant_admin", "agent"].includes(role) ? ["accessibility.spec.ts"] : []),
+  ...(["tenant_admin", "agent"].includes(role)
+    ? ["accessibility.spec.ts"]
+    : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",
@@ -88,7 +106,9 @@ const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
 // retains the phone-first order that keeps its tablet work balanced.
 const firstProject =
   role === "tenant_owner" && process.env.PWTEST_SHARD_WEIGHTS
-    ? (language === "en" ? "desktop" : "mobile-390")
+    ? language === "en"
+      ? "desktop"
+      : "mobile-390"
     : "desktop";
 const tabletProject = {
   name: "tablet-820",
@@ -110,12 +130,20 @@ export default defineConfig({
   fullyParallel: false,
   forbidOnly: true,
   retries: 0,
+  // Each fixture server owns mutable process-global state. Parallelism belongs at the
+  // process pool, where every sub-worker gets a separate server and port.
   workers: 1,
   timeout: 45_000,
   expect: { timeout: 10_000 },
   reporter: [
     ["list"],
-    ["html", { outputFolder: resolve(artifactRoot, "report", role), open: "never" }],
+    [
+      "html",
+      {
+        outputFolder: resolve(artifactRoot, "report", artifactRole),
+        open: "never",
+      },
+    ],
     ["./scripts/release/browser-shard-reporter.mjs"],
     ["json", { outputFile: resolve(resultsDir, "report.json") }],
   ],
@@ -127,24 +155,35 @@ export default defineConfig({
     headless: true,
     launchOptions: browserPath ? { executablePath: browserPath } : {},
     locale: language === "ar" ? "ar-SA" : "en-US",
-    storageState: platformUrl ? process.env.WASALX_E2E_PLATFORM_STORAGE_STATE : {
-      cookies: [{
-        name: "wasalx_locale",
-        value: language,
-        domain: "localhost",
-        path: "/",
-        expires: -1,
-        httpOnly: true,
-        secure: false,
-        sameSite: "Lax",
-      }],
-      origins: [],
-    },
+    storageState: platformUrl
+      ? process.env.WASALX_E2E_PLATFORM_STORAGE_STATE
+      : {
+          cookies: [
+            {
+              name: "wasalx_locale",
+              value: language,
+              domain: "localhost",
+              path: "/",
+              expires: -1,
+              httpOnly: true,
+              secure: false,
+              sameSite: "Lax",
+            },
+          ],
+          origins: [],
+        },
     screenshot: "only-on-failure",
     timezoneId: "Asia/Riyadh",
-    trace: platformUrl && process.env.WASALX_E2E_OPERATOR_FAILURE_DIR
-      ? { mode: "retain-on-failure", attachments: false, screenshots: false, snapshots: false, sources: false }
-      : "retain-on-failure",
+    trace:
+      platformUrl && process.env.WASALX_E2E_OPERATOR_FAILURE_DIR
+        ? {
+            mode: "retain-on-failure",
+            attachments: false,
+            screenshots: false,
+            snapshots: false,
+            sources: false,
+          }
+        : "retain-on-failure",
   },
   projects: [
     {
@@ -171,22 +210,24 @@ export default defineConfig({
     (left, right) =>
       Number(right.name === firstProject) - Number(left.name === firstProject),
   ),
-  webServer: platformUrl ? undefined : {
-    command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
-    stdout: "pipe",
-    env: {
-      ...process.env,
-      PATH: `${nodeBin}${delimiter}${process.env.PATH ?? ""}`,
-      MINIFLARE_REGISTRY_PATH: `.wrangler/e2e-${language}-${role}-registry`,
-      WASALX_E2E_TEAM_SOCKET_PORT: String(port),
-      PORTAL_DATA_BACKEND: "fixture",
-      PORTAL_COOKIE_SECURE: "false",
-      PORTAL_FIXTURE_ROLE: role,
-      PORTAL_PUBLIC_ORIGIN: baseURL,
-      WRANGLER_LOG_PATH: `.wrangler/e2e-${language}-${role}.log`,
-    },
-    reuseExistingServer: process.env.WASALX_E2E_REUSE_SERVER === "1",
-    timeout: 120_000,
-    url: `${baseURL}/api/health`,
-  },
+  webServer: platformUrl
+    ? undefined
+    : {
+        command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
+        stdout: "pipe",
+        env: {
+          ...process.env,
+          PATH: `${nodeBin}${delimiter}${process.env.PATH ?? ""}`,
+          MINIFLARE_REGISTRY_PATH: `.wrangler/e2e-${language}-${role}${subworkerSuffix}-registry`,
+          WASALX_E2E_TEAM_SOCKET_PORT: String(port),
+          PORTAL_DATA_BACKEND: "fixture",
+          PORTAL_COOKIE_SECURE: "false",
+          PORTAL_FIXTURE_ROLE: role,
+          PORTAL_PUBLIC_ORIGIN: baseURL,
+          WRANGLER_LOG_PATH: `.wrangler/e2e-${language}-${role}${subworkerSuffix}.log`,
+        },
+        reuseExistingServer: process.env.WASALX_E2E_REUSE_SERVER === "1",
+        timeout: 120_000,
+        url: `${baseURL}/api/health`,
+      },
 });

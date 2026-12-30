@@ -2502,7 +2502,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
     group: "release-${{ github.sha }}",
     "cancel-in-progress": false,
   });
-  assert.equal(branch.publish.strategy["max-parallel"], 21);
+  assert.equal(branch.publish.strategy["max-parallel"], 10);
   assert.equal(branch.manifest.needs, "publish");
   assert.equal(branch.manifest.concurrency, undefined);
   assert.equal(branch.aliases, undefined);
@@ -2516,7 +2516,7 @@ test("main checks the rebuilt foundation PostgreSQL image before publishing it",
   const name = "Verify foundation PostgreSQL compatibility";
   const build = publish.steps.findIndex(
     (step) =>
-      step.name === "Build without cache imports, export layers and inspect",
+      step.name === "Build with BuildKit cache acceleration and inspect",
   );
   const compatibility = publish.steps.findIndex((step) => step.name === name);
   const push = publish.steps.findIndex(
@@ -2542,7 +2542,7 @@ test("Prometheus build and publication share one deadline", async (t) => {
   ).jobs;
   const build = publish.steps.find(
     (step) =>
-      step.name === "Build without cache imports, export layers and inspect",
+      step.name === "Build with BuildKit cache acceleration and inspect",
   );
   const push = publish.steps.find(
     (step) =>

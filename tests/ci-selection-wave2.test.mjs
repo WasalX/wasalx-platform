@@ -154,6 +154,23 @@ test("Wave 2A workflow contracts keep docs, image, and Ready PR gates explicit",
   assert.match(workflow, /postgres-pr-integration:/u);
   assert.match(workflow, /!github\.event\.pull_request\.draft/u);
   assert.match(workflow, /steps\.selection\.outputs\.integration/u);
+  const postgresPr = workflow.slice(
+    workflow.indexOf("  postgres-pr-integration:"),
+    workflow.indexOf(
+      "\n  portal-http:",
+      workflow.indexOf("  postgres-pr-integration:"),
+    ),
+  );
+  assert.match(
+    postgresPr,
+    /POSTGRES_SCENARIOS:\s*\$\{\{\s*needs\.changes\.outputs\[['"]postgres-scenarios['"]\]\s*\}\}/u,
+    "the affected PostgreSQL job must read the hyphenated job output with bracket notation",
+  );
+  assert.doesNotMatch(
+    postgresPr,
+    /needs\.changes\.outputs\.postgres-scenarios/u,
+    "dot notation cannot address the hyphenated PostgreSQL output",
+  );
   const portal = workflow.slice(
     workflow.indexOf("  portal-http:"),
     workflow.indexOf("  portal-browser-build:"),
