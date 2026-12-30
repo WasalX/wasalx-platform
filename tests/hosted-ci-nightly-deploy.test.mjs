@@ -2206,7 +2206,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.deepEqual(dryrun.needs, ["changes", "infra-validate"]);
   assert.equal(
     jobs.changes.outputs["dev-install"],
-    "${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.devInstall == 'false') && 'false' || 'true' }}",
+    "${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.dev-install == 'false') && 'false' || 'true' }}",
   );
   assert.equal(
     dryrun.if,

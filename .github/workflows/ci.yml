@@ -53,7 +53,7 @@ jobs:
       workflow-lint: ${{ (steps.selection.outputs.full == 'true') && 'true' || steps.workflow-lint.outputs.needed }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
-      dev-install: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.devInstall == 'false') && 'false' || 'true' }}
+      dev-install: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.dev-install == 'false') && 'false' || 'true' }}
       integration: ${{ steps.selection.outputs.integration }}
       postgres-scenarios: ${{ steps.selection.outputs.postgresScenarios }}
     steps:
