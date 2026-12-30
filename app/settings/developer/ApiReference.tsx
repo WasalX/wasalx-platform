@@ -5,6 +5,7 @@ import {
   API_DEFAULT_PAGE_SIZE,
   API_MAX_PAGE_SIZE,
   API_OPERATIONS,
+  API_WRITE_OPERATIONS,
   WEBHOOK_EVENT_TYPES,
 } from "../../../packages/core/src/developer-api.ts";
 import { Card, SectionHead, Tag } from "../../design-system/kit";
@@ -13,8 +14,7 @@ import { CopyButton } from "./developer-ui";
 import setup from "../ConversationSetup.module.css";
 import styles from "./Developer.module.css";
 
-/** The API only reads. */
-const METHOD = "GET";
+const READ_METHOD = "GET";
 const ERRORS = ["400", "401", "403", "429", "5xx"] as const;
 const VERIFY = `import { createHmac, timingSafeEqual } from "node:crypto";
 
@@ -88,9 +88,7 @@ export function ApiReference() {
           <details className={styles.operation} key={operation.id}>
             <summary>
               <span>{t(`developer.api.operation.${operation.id}`)}</span>
-              <code dir="ltr">
-                {METHOD} {operation.path}
-              </code>
+              <code dir="ltr">{READ_METHOD} {operation.path}</code>
             </summary>
             <p className={styles.permission}>
               {t("developer.api.permission")}{" "}
@@ -129,6 +127,22 @@ export function ApiReference() {
                 </tbody>
               </table>
             </div>
+          </details>
+        ))}
+      </Card>
+      <Card aria-labelledby="api-writes">
+        <SectionHead id="api-writes" title={t("developer.api.requests")} />
+        {API_WRITE_OPERATIONS.map((operation) => (
+          <details className={styles.operation} key={operation.id}>
+            <summary>
+              <code dir="ltr">
+                {operation.method.toUpperCase()} {operation.path}
+              </code>
+            </summary>
+            <p className={styles.permission}>
+              {t("developer.api.permission")}{" "}
+              <Tag icon="key">{operation.scope}</Tag>
+            </p>
           </details>
         ))}
       </Card>

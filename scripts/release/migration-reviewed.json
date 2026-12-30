@@ -299,5 +299,6 @@
   {"file": "0298_identity_membership_serialization.sql", "sha256": "c9654b254a4a1cf81fee7b4a50a10b7b2839ec5f6f7862d482c967e1a15288a0", "destructive": false},
   {"file": "0299_identity_offboarding_outbox.sql", "sha256": "66445c466f600d4786f2c40b76c5fcdc5e659cc61a24fc0c62d3539bfc690e80", "destructive": false},
   {"file": "0300_identity_offboarding_retry_policy.sql", "sha256": "38f408190e836d84e08bc79878ea3984cabc9469ab220161d2bb36fd4e75c396", "destructive": false},
-  {"file": "0301_identity_offboarding_claim_fence.sql", "sha256": "ab1a15c18be91c78d04bbaa83e69fbfa250857bd64c50a006a6f980acae49088", "destructive": false}
+  {"file": "0301_identity_offboarding_claim_fence.sql", "sha256": "ab1a15c18be91c78d04bbaa83e69fbfa250857bd64c50a006a6f980acae49088", "destructive": false},
+  {"file": "0302_platform_notices_rls.sql", "sha256": "536a9633b8136a3d1562f7bdb07844484064f503e8c59fc2c0444b0ff7cfe189", "destructive": false}
 ]
