@@ -124,15 +124,11 @@ test("a case listed once for several projects keeps one identity per project", (
   assert.equal(full[0], browserCaseId(context, titlePath.slice(1)));
 });
 
-test("application E2E keeps retries disabled and CI workers bounded", async () => {
+test("application E2E keeps retries disabled and shared fixture workers serial", async () => {
   const config = await read("playwright.application.config.ts");
-  assert.match(
-    config,
-    /const applicationWorkers = process\.env\.CI \? 2 : 1;/u,
-  );
   assert.match(config, /fullyParallel: false,/u);
   assert.match(config, /retries: 0,/u);
-  assert.match(config, /workers: applicationWorkers,/u);
+  assert.match(config, /workers: 1,/u);
 });
 
 test("runner ownership recognizes a bare sudo interpreter", () => {

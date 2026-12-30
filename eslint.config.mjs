@@ -101,6 +101,8 @@ const oxlintCoveredRules = {
   "@next/next/no-duplicate-head": "off",
   "@next/next/no-head-import-in-document": "off",
   "@next/next/no-script-component-in-head": "off",
+  "react-hooks/rules-of-hooks": "off",
+  "react-hooks/exhaustive-deps": "off",
 };
 
 const globStringLiteral = "Literal:not([regex])[value=/[*]/]";
@@ -126,7 +128,14 @@ const eslintConfig = defineConfig([
   {
     rules: {
       // Named scroll regions take focus so keyboard users can scroll them (ScrollRegion in app/tenant-ui.tsx).
-      "jsx-a11y/no-noninteractive-tabindex": ["error", { tags: [], roles: ["tabpanel", "region"], allowExpressionValues: true }],
+      "jsx-a11y/no-noninteractive-tabindex": [
+        "error",
+        {
+          tags: [],
+          roles: ["tabpanel", "region"],
+          allowExpressionValues: true,
+        },
+      ],
       // list-style:none can hide list semantics in Safari/VoiceOver, so styled lists keep role="list".
       "jsx-a11y/no-redundant-roles": ["error", { ul: ["list"], ol: ["list"] }],
     },
@@ -147,7 +156,9 @@ const eslintConfig = defineConfig([
     },
   },
   {
-    files: ["{app,components,lib,packages,services}/**/*.{js,mjs,cjs,ts,tsx,jsx,mts,cts}"],
+    files: [
+      "{app,components,lib,packages,services}/**/*.{js,mjs,cjs,ts,tsx,jsx,mts,cts}",
+    ],
     // The shared logger uses the console as a structured sink outside Node.
     ignores: ["packages/observability/src/index.ts"],
     rules: { "no-console": "error" },
@@ -162,39 +173,53 @@ const eslintConfig = defineConfig([
   {
     files: ["tests/**/*.{js,mjs,cjs,ts,tsx,jsx,mts,cts}"],
     rules: {
-      "no-restricted-imports": ["error", {
-        paths: ["timers/promises", "node:timers/promises"].map(name => ({
-          name, importNames: ["setTimeout"], message: "Wait for a condition or advance the test clock.",
-        })),
-      }],
-      "no-restricted-syntax": ["error",
+      "no-restricted-imports": [
+        "error",
         {
-          selector: "CallExpression:matches([callee.name='waitForTimeout'], [callee.property.name='waitForTimeout'], [callee.property.value='waitForTimeout'])",
+          paths: ["timers/promises", "node:timers/promises"].map((name) => ({
+            name,
+            importNames: ["setTimeout"],
+            message: "Wait for a condition or advance the test clock.",
+          })),
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression:matches([callee.name='waitForTimeout'], [callee.property.name='waitForTimeout'], [callee.property.value='waitForTimeout'])",
           message: "Wait for a browser assertion or event.",
         },
         {
-          selector: "NewExpression[callee.name='Promise'] CallExpression:matches([callee.name='setTimeout'], [callee.object.name=/^(globalThis|global|window)$/]:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout'])):not(:has(CallExpression[callee.name=/^(reject|fail)$/], CallExpression[callee.name='finish'] > Identifier.arguments[name='reject']))",
-          message: "Wait for a condition or advance the test clock. A rejecting deadline is allowed.",
+          selector:
+            "NewExpression[callee.name='Promise'] CallExpression:matches([callee.name='setTimeout'], [callee.object.name=/^(globalThis|global|window)$/]:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout'])):not(:has(CallExpression[callee.name=/^(reject|fail)$/], CallExpression[callee.name='finish'] > Identifier.arguments[name='reject']))",
+          message:
+            "Wait for a condition or advance the test clock. A rejecting deadline is allowed.",
         },
         {
-          selector: "CallExpression[callee.object.name='timers'][callee.property.name='setTimeout'], CallExpression[callee.object.callee.name='require'][callee.object.arguments.0.value=/^(node:)?timers\\/promises$/][callee.property.name='setTimeout']",
+          selector:
+            "CallExpression[callee.object.name='timers'][callee.property.name='setTimeout'], CallExpression[callee.object.callee.name='require'][callee.object.arguments.0.value=/^(node:)?timers\\/promises$/][callee.property.name='setTimeout']",
           message: "Wait for a condition or advance the test clock.",
         },
         {
-          selector: "CallExpression:matches([callee.name='toHaveURL'], [callee.computed=false][callee.property.name='toHaveURL'], [callee.property.value='toHaveURL'])"
-            + ` > .arguments:first-child:matches(${globStringLiteral}, TemplateLiteral:has(${globTemplateElement}), `
-            + `BinaryExpression[operator='+']:has(${globStringLiteral}, ${globTemplateElement}))`,
-          message: "String arguments to toHaveURL match literally. Use a regular expression or page.waitForURL(glob).",
+          selector:
+            "CallExpression:matches([callee.name='toHaveURL'], [callee.computed=false][callee.property.name='toHaveURL'], [callee.property.value='toHaveURL'])" +
+            ` > .arguments:first-child:matches(${globStringLiteral}, TemplateLiteral:has(${globTemplateElement}), ` +
+            `BinaryExpression[operator='+']:has(${globStringLiteral}, ${globTemplateElement}))`,
+          message:
+            "String arguments to toHaveURL match literally. Use a regular expression or page.waitForURL(glob).",
         },
         {
-          selector: `CallExpression:matches([callee.object.name=${pageName}], `
-            + "[callee.object.type='MemberExpression']:matches("
-            + `[callee.object.computed=false][callee.object.property.name=${pageName}], `
-            + `[callee.object.computed=true][callee.object.property.value=${pageName}]))`
-            + ":matches([callee.computed=false][callee.property.name=/^evaluate(Handle)?$/], [callee.computed=true][callee.property.value=/^evaluate(Handle)?$/])"
-            + " > :matches(ArrowFunctionExpression, FunctionExpression).arguments:first-child"
-            + " MemberExpression:matches([computed=false][property.name=/^(innerHTML|outerHTML|insertAdjacentHTML)$/], [computed=true][property.value=/^(innerHTML|outerHTML|insertAdjacentHTML)$/])",
-          message: "Use appendChild or other safe DOM APIs inside page.evaluate() and page.evaluateHandle().",
+          selector:
+            `CallExpression:matches([callee.object.name=${pageName}], ` +
+            "[callee.object.type='MemberExpression']:matches(" +
+            `[callee.object.computed=false][callee.object.property.name=${pageName}], ` +
+            `[callee.object.computed=true][callee.object.property.value=${pageName}]))` +
+            ":matches([callee.computed=false][callee.property.name=/^evaluate(Handle)?$/], [callee.computed=true][callee.property.value=/^evaluate(Handle)?$/])" +
+            " > :matches(ArrowFunctionExpression, FunctionExpression).arguments:first-child" +
+            " MemberExpression:matches([computed=false][property.name=/^(innerHTML|outerHTML|insertAdjacentHTML)$/], [computed=true][property.value=/^(innerHTML|outerHTML|insertAdjacentHTML)$/])",
+          message:
+            "Use appendChild or other safe DOM APIs inside page.evaluate() and page.evaluateHandle().",
         },
       ],
     },

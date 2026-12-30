@@ -154,6 +154,8 @@
     "react/no-render-return-value": [2],
     "react/no-string-refs": [2],
     "react/no-unsafe": [0],
+    "react/rules-of-hooks": [2],
+    "react/exhaustive-deps": [1],
     "nextjs/google-font-display": [1],
     "nextjs/google-font-preconnect": [1],
     "nextjs/next-script-for-ga": [1],
