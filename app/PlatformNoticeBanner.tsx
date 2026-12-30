@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { Button } from "./design-system/primitives";
-import { acknowledgeStatusNotice } from "../lib/control-plane-data";
 import type { StatusNotice } from "../packages/core/src/platform-status.ts";
 import styles from "./Home.module.css";
 
@@ -31,11 +30,17 @@ export function PlatformNoticeBanner() {
       {notice.acknowledgementRequired && !notice.acknowledgedAt ? (
         <Button
           onClick={() => {
-            void acknowledgeStatusNotice(notice.id).then(() =>
-              setNotices((current) =>
-                current.filter((item) => item.id !== notice.id),
-              ),
-            );
+            void fetch("/api/status", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ id: notice.id }),
+              cache: "no-store",
+            }).then((response) => {
+              if (response.ok)
+                setNotices((current) =>
+                  current.filter((item) => item.id !== notice.id),
+                );
+            });
           }}
         >
           {locale === "ar" ? "تم" : "Acknowledge"}

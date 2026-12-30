@@ -4,7 +4,6 @@ import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from ".
 import { LISTED_PROBLEMS, dashboardCovers, scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import type { AlertPreference, StoredAlertPage } from "./notifications.ts";
-import type { StatusNotice } from "../packages/core/src/platform-status.ts";
 import type { ProductRelease } from "../packages/core/src/product-release.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import type { DeveloperMethod } from "./developer-contract.ts";
@@ -922,9 +921,6 @@ export async function updateNotificationPreference(input: Record<string, unknown
     body: JSON.stringify(input),
   });
 }
-
-export async function getStatusNotices(cursor?: string | null) { return call<{ items: StatusNotice[]; nextCursor: string | null }>(await currentPortalSession(), `/v1/status/notices${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); }
-export async function acknowledgeStatusNotice(id: string) { return call<{ id: string; acknowledgedAt: string }>(await currentPortalSession(), "/v1/status/notices/acknowledge", { method: "POST", body: JSON.stringify({ id }) }); }
 
 /** During an upgrade the portal can run beside an API that does not store alerts yet. */
 async function storedAlerts<T>(path: string): Promise<T | null> {
