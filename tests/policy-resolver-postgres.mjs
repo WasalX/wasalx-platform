@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 
+async function expectFailure(client, operation, code) {
+  await client.query("SAVEPOINT policy_expected_failure");
+  try {
+    await assert.rejects(operation(), (error) => error.code === code);
+  } finally {
+    await client.query("ROLLBACK TO SAVEPOINT policy_expected_failure");
+    await client.query("RELEASE SAVEPOINT policy_expected_failure");
+  }
+}
+
 async function withTenant(client, tenantId, work) {
   await client.query("BEGIN");
   try {
@@ -147,20 +157,24 @@ export async function verifyPolicyResolver(adminUrl, appUrl) {
       });
       assert.equal(resolved.source_scope_type, "USER");
       assert.equal(Number(resolved.version), 1);
-      await assert.rejects(
-        write("USER", userId, tenantId, { source: "stale" }, 0),
-        (error) => error.code === "40001",
+      await expectFailure(
+        app,
+        () => write("USER", userId, tenantId, { source: "stale" }, 0),
+        "40001",
       );
-      await assert.rejects(
-        write("USER", userId, tenantId, { enabled: "yes" }, 1),
-        (error) => error.code === "22023",
+      await expectFailure(
+        app,
+        () => write("USER", userId, tenantId, { enabled: "yes" }, 1),
+        "22023",
       );
-      await assert.rejects(
-        app.query(
-          "UPDATE policy_configuration_versions SET value='{}'::jsonb WHERE policy_key=$1",
-          [policyKey],
-        ),
-        (error) => error.code === "42501",
+      await expectFailure(
+        app,
+        () =>
+          app.query(
+            "UPDATE policy_configuration_versions SET value='{}'::jsonb WHERE policy_key=$1",
+            [policyKey],
+          ),
+        "42501",
       );
       const visible = await app.query(
         "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE policy_key=$1",
