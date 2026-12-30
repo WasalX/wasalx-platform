@@ -1,5 +1,6 @@
-import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { resolveCompiler } from "./typescript-compiler.mjs";
 
 export const projects = [
   "packages/observability/tsconfig.json",
@@ -21,7 +22,8 @@ export const projectWaves = [
   [projects[3], projects[4], projects[5], projects[6], projects[7]],
 ];
 
-const tsc = fileURLToPath(import.meta.resolve("typescript/bin/tsc"));
+export const compiler = resolveCompiler();
+export const tsc = compiler.cli;
 const defaultConcurrency = 5;
 
 export function parseConcurrency(
@@ -42,14 +44,17 @@ export function parseConcurrency(
   return concurrency;
 }
 
-function runProject(project, flags = [], { spawnProcess = spawn } = {}) {
-  const child = spawnProcess(
-    process.execPath,
-    [tsc, "--project", project, ...flags],
-    {
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
+export function runProject(
+  project,
+  flags = [],
+  { spawnProcess = spawn, build = false } = {},
+) {
+  const command = build
+    ? [tsc, "--build", "--stopBuildOnErrors", ...flags, project]
+    : [tsc, "--project", project, ...flags];
+  const child = spawnProcess(process.execPath, command, {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8");
@@ -144,20 +149,36 @@ export async function buildServices({
   }
 }
 
-function runBuildMode(mode) {
-  const flags = mode === "--force" ? ["--force"] : [];
-  execFileSync(
-    process.execPath,
-    [
-      tsc,
-      "--build",
-      "--incremental",
-      "--stopBuildOnErrors",
-      ...flags,
-      ...projects,
-    ],
-    { stdio: "inherit" },
-  );
+export async function runBuildMode(
+  mode,
+  { waves = projectWaves, concurrency = parseConcurrency(), run, print } = {},
+) {
+  if (mode === "--build") {
+    await buildServices({
+      waves,
+      concurrency,
+      flags: ["--incremental"],
+      run:
+        run ??
+        ((project, projectFlags) =>
+          runProject(project, projectFlags, { build: true })),
+      print,
+    });
+    return;
+  }
+  if (mode === "--force") {
+    await buildServices({
+      waves,
+      concurrency,
+      run:
+        run ??
+        ((project) =>
+          runProject(project, ["--incremental", "--force"], { build: true })),
+      print,
+    });
+    return;
+  }
+  throw new Error(`Unsupported service build mode: ${mode}`);
 }
 
 const isMain =
@@ -166,7 +187,7 @@ if (isMain) {
   try {
     const mode = process.argv[2] ?? process.env.WASALX_SERVICE_BUILD_MODE;
     if (mode === "--force" || mode === "--build") {
-      runBuildMode(mode);
+      await runBuildMode(mode);
     } else {
       await buildServices({
         flags: mode === "--incremental" ? ["--incremental"] : [],
