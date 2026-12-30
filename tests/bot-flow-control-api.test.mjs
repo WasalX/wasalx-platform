@@ -180,13 +180,18 @@ test("creates a sealed flow once and replays the same idempotency result", async
   assert.equal(auditCount, 1);
 });
 
-test("validates flow input and current Meta capability before opening a database transaction", () => {
-  const service = new BotFlowsService({ withTenant: async () => assert.fail("database should not be reached") });
+test("validates flow input before opening a transaction and accepts supported Meta Flows", async () => {
+  let transactions = 0;
+  const service = new BotFlowsService({ withTenant: async () => {
+    transactions += 1;
+    throw new Error("database reached after valid Meta Flow");
+  } });
   assert.throws(() => service.create(principal, "bad", "request", { ...definition, start: "missing" }), /start node does not exist/);
-  for (const [index, blocked] of gatedDefinitions.filter(flow=>flow.nodes.some(node=>node.type==="whatsapp_flow")).entries()) {
-    assert.throws(() => service.create(principal, `blocked-create-${index}`, "request", blocked), /require current provider approval/);
-    assert.throws(() => service.clone(principal, versionId, `blocked-clone-${index}`, "request", blocked), /require current provider approval/);
+  for (const [index, supported] of gatedDefinitions.filter(flow=>flow.nodes.some(node=>node.type==="whatsapp_flow")).entries()) {
+    await assert.rejects(() => service.create(principal, `supported-create-${index}`, "request", supported), /database reached after valid Meta Flow/);
+    await assert.rejects(() => service.clone(principal, versionId, `supported-clone-${index}`, "request", supported), /database reached after valid Meta Flow/);
   }
+  assert.equal(transactions, 2);
 });
 
 test("body template drafts reach the existing immutable create and clone boundary",async()=>{
