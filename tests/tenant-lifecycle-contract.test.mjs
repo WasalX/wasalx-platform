@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 const migration = await readFile(
   new URL(
-    "../services/control-api/migrations/0295_tenant_lifecycle_closure.sql",
+    "../services/control-api/migrations/0296_tenant_lifecycle_closure.sql",
     import.meta.url,
   ),
   "utf8",
