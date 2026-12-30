@@ -1686,7 +1686,10 @@ test("the queue, both schedules and full dispatch select the full image matrix",
 
 test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(Object.keys(jobs).sort(), [...gateJobs, "review-gate", "ci-gate"].sort());
+  assert.deepEqual(
+    Object.keys(jobs).sort(),
+    [...gateJobs, "review-gate", "ci-gate"].sort(),
+  );
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
     if (id === "images") {
@@ -2133,7 +2136,9 @@ test("full dispatch selects the same Tier 3 suite without a diff", async () => {
   assert.match(clamavCheckout.uses, /^actions\/checkout@/u);
   assert.deepEqual(clamavCheckout.with, { "persist-credentials": false });
   assert.equal(jobs.codeql.steps[0].uses, "./.github/actions/codeql-analysis");
-  assert.deepEqual(jobs.codeql.steps[0].with, { language: "${{ matrix.language }}" });
+  assert.deepEqual(jobs.codeql.steps[0].with, {
+    language: "${{ matrix.language }}",
+  });
 });
 
 test("scheduled and manual Tier 3 gate every result of the full suite", async (t) => {
