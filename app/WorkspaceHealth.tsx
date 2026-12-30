@@ -62,8 +62,10 @@ export function WorkspaceHealth({ initial }: { initial?: TenantHealth }) {
         <div>
           <dt>{t("tenant.health.connections")}</dt>
           <dd>
-            {health?.connections?.working ?? 0}/
-            {health?.connections?.total ?? 0}
+            {health?.connections?.working == null ||
+            health?.connections?.total == null
+              ? "—"
+              : `${health.connections.working}/${health.connections.total}`}
           </dd>
         </div>
         <div>
@@ -76,11 +78,19 @@ export function WorkspaceHealth({ initial }: { initial?: TenantHealth }) {
         </div>
         <div>
           <dt>{t("tenant.health.deliveryQueue")}</dt>
-          <dd>{health?.deliveries?.queue_age_seconds ?? 0}s</dd>
+          <dd>
+            {health?.deliveries?.queue_age_seconds == null
+              ? "—"
+              : `${health.deliveries.queue_age_seconds}s`}
+          </dd>
         </div>
         <div>
           <dt>{t("tenant.health.inboxQueue")}</dt>
-          <dd>{health?.inbox?.queue_age_seconds ?? 0}s</dd>
+          <dd>
+            {health?.inbox?.queue_age_seconds == null
+              ? "—"
+              : `${health.inbox.queue_age_seconds}s`}
+          </dd>
         </div>
         <div>
           <dt>{t("tenant.health.helpDesk")}</dt>

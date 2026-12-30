@@ -94,6 +94,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [usage, setUsage] = useState<TenantUsage | null>(null);
   const [supportInspection, setSupportInspection] = useState<SupportInspection | null>(null);
   const [supportQueue, setSupportQueue] = useState<PlatformSupportQueue | null>(null);
+  const [loadingSupportQueue, setLoadingSupportQueue] = useState(false);
   const [health, setHealth] = useState<PlatformHealth | null>(null);
   const [loadingSupport, setLoadingSupport] = useState<string>();
   const [loadingUsage, setLoadingUsage] = useState<string>();
@@ -197,6 +198,22 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     try { await refresh(signal); }
     catch { if (!signal?.aborted) setFeedback(t("platform.feedback.refreshFailed")); }
   }, !signingOut && !busy && modal === null);
+
+  async function loadSupportQueue(cursor?: string, reset = false, signal?: AbortSignal) {
+    if (!can("support:manage")) return;
+    setLoadingSupportQueue(true);
+    try {
+      const query = new URLSearchParams({ limit: "50" });
+      if (cursor) query.set("cursor", cursor);
+      const next = await platformRequest<PlatformSupportQueue>(operator, `support-access?${query}`, { signal });
+      setSupportQueue((current) => reset || !current ? next : {
+        ...next,
+        items: [...current.items, ...next.items.filter((item) => !current.items.some((row) => row.id === item.id))],
+      });
+    } finally {
+      if (!signal?.aborted) setLoadingSupportQueue(false);
+    }
+  }
   useVisibleRefresh(async (signal) => {
     if (!supportInspection) return;
     try {
@@ -206,10 +223,17 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   useEffect(() => {
     if (view.place !== "health" && view.place !== "support") return;
     const controller = new AbortController();
-    void (async () => { try {
-      if (view.place === "health") setHealth(await platformRequest<PlatformHealth>(operator, "operations/health", { signal: controller.signal }));
-      if (view.place === "support" && can("support:manage")) setSupportQueue(await platformRequest<PlatformSupportQueue>(operator, "support-access?limit=50", { signal: controller.signal }));
-    } catch { if (!controller.signal.aborted) setFeedback(t("platform.feedback.failed")); } })();
+    void (async () => {
+      try {
+        if (view.place === "health") {
+          setHealth(await platformRequest<PlatformHealth>(operator, "operations/health", { signal: controller.signal }));
+        } else if (can("support:manage")) {
+          await loadSupportQueue(undefined, true, controller.signal);
+        }
+      } catch {
+        if (!controller.signal.aborted) setFeedback(t("platform.feedback.failed"));
+      }
+    })();
     return () => controller.abort();
   }, [view.place, operator, t]);
 
@@ -314,6 +338,9 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     setFeedback(t("platform.feedback.accepted"));
     try {
       await refresh();
+      if (path === "support-access" || path.startsWith("support-access/")) {
+        await loadSupportQueue(undefined, true);
+      }
     } catch {
       setFeedback(t("platform.feedback.acceptedRefreshFailed"));
     } finally {
@@ -416,15 +443,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             {view.place === "tenants" && !view.tenantId && can("workspaces:manage") ? (
               <button type="button" className={styles.primaryButton} onClick={() => setModal({ kind: "workspace" })}><MarketingIcon name="plus" />{t("platform.actions.newWorkspace")}</button>
             ) : null}
-            {view.place === "health" ? (
-            <section className={styles.stack} id="health" aria-label={t("operator.health.title")}>
-              <div className={styles.panel}>{!health ? <p className={styles.count} role="status">{t("platform.loading")}</p> : <ScrollRegion aria-label={t("operator.health.title")} className={styles.tableScroll}><table className="stacked-table"><thead><tr><th>{t("operator.health.service")}</th><th>{t("operator.health.status")}</th><th>{t("operator.health.queueDepth")}</th><th>{t("operator.health.oldest")}</th><th>{t("operator.health.failureRate")}</th><th>{t("operator.health.leaseAge")}</th><th>{t("operator.health.dlq")}</th></tr></thead><tbody>{health.services.map((service) => <tr key={service.service}><th scope="row"><bdi dir="ltr">{service.service}</bdi></th><td><Status value={service.status} /></td><td>{formatNumber(number(service.queue_depth), locale)}</td><td>{formatDuration(number(service.oldest_job_age_seconds), locale)}</td><td>{(number(service.failure_rate) * 100).toFixed(1)}%</td><td>{formatDuration(number(service.lease_age_seconds), locale)}</td><td>{formatNumber(number(service.dlq_count), locale)}</td></tr>)}</tbody></table></ScrollRegion>}</div>
-              {health?.degraded_connectors.length ? <div className={styles.panel}><h2>{t("operator.health.connectors")}</h2>{health.degraded_connectors.map((connector) => <p key={connector.connection_id}><bdi dir="ltr">{connector.connection_id}</bdi> · <Status value={connector.state} /> {connector.reason ?? ""}</p>)}</div> : null}
-              {health?.provisioning_failures.length ? <div className={styles.panel}><h2>{t("operator.health.provisioning")}</h2>{health.provisioning_failures.map((failure) => <p key={failure.tenant_id}><bdi dir="ltr">{failure.tenant_id}</bdi> · <Status value={failure.status} /> {failure.error_code ?? ""}</p>)}</div> : null}
-            </section>
-          ) : null}
-
-          {view.place === "support" ? (
+            {view.place === "support" ? (
               <button type="button" className={styles.primaryButton} onClick={() => setModal({ kind: "support" })}>{t("platform.support.newRequest")}</button>
             ) : null}
           </header>
@@ -532,6 +551,13 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   </article>)}
                 </section>
               ) : null)}
+              {supportQueue?.next_cursor ? (
+                <div className={styles.pagination}>
+                  <button type="button" className={styles.secondaryButton} disabled={loadingSupportQueue} onClick={() => void loadSupportQueue(supportQueue.next_cursor!)}>
+                    {t(loadingSupportQueue ? "platform.tenants.loadingMore" : "platform.tenants.loadMore")}
+                  </button>
+                </div>
+              ) : null}
               {!supportItems.length ? <div className={styles.panel}><EmptyNote icon="support" title={t("platform.support.empty")} /></div> : null}
             </section>
           ) : null}

@@ -69,7 +69,7 @@ BEGIN
   WITH queues AS (
     SELECT 'inbound'::text service,count(*) FILTER (WHERE status IN ('ACCEPTED','PROCESSING'))::bigint depth,
       COALESCE(extract(epoch FROM now()-min(received_at) FILTER (WHERE status IN ('ACCEPTED','PROCESSING'))),0)::bigint oldest_job_age_seconds,
-      0::bigint lease_age_seconds,count(*) FILTER (WHERE status IN ('FAILED','REJECTED'))::bigint failures,0::bigint total,
+      0::bigint lease_age_seconds,count(*) FILTER (WHERE status IN ('FAILED','REJECTED'))::bigint failures,count(*)::bigint total,
       0::bigint dlq_count FROM public.event_inbox
     UNION ALL SELECT 'delivery',count(*) FILTER (WHERE state IN ('QUEUED','SENDING','FAILED_RETRYABLE')),COALESCE(extract(epoch FROM now()-min(available_at) FILTER (WHERE state IN ('QUEUED','SENDING','FAILED_RETRYABLE'))),0)::bigint,
       COALESCE(extract(epoch FROM now()-min(updated_at) FILTER (WHERE lease_expires_at IS NOT NULL)),0)::bigint,
@@ -90,7 +90,7 @@ BEGIN
       'lease_age_seconds',lease_age_seconds,'dlq_count',dlq_count) ORDER BY service) value FROM queues
   ), connectors AS (
     SELECT COALESCE(jsonb_agg(jsonb_build_object('tenant_id',tenant_id,'connection_id',id,'state',state,'reason',action_reason) ORDER BY tenant_id,id),'[]'::jsonb) value
-      FROM public.connections WHERE state IN ('DEGRADED','ACTION_REQUIRED','FAILED');
+      FROM public.connections WHERE state IN ('DEGRADED','ACTION_REQUIRED','FAILED'))
   SELECT jsonb_build_object(
     'version','v1','observed_at',now(),'services',(SELECT value FROM matrix),
     'degraded_connectors',(SELECT value FROM connectors),
