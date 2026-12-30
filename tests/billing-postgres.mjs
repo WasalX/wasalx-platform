@@ -234,10 +234,10 @@ export async function verifyBilling({
        VALUES ('TENANT',$1,2)`,
       [tenant],
     );
-    assert.equal(
-      (await admin.query("SELECT grace_period_days FROM app.billing_dunning_policy($1)", [tenant])).rows[0].grace_period_days,
-      2,
-      "tenant policy overrides the plan policy",
+    assert.deepEqual(
+      (await admin.query("SELECT * FROM app.billing_dunning_policy($1)", [tenant])).rows[0],
+      { trial_notice_days: 3, grace_period_days: 2, read_only_days: 4, dunning_interval_days: 3 },
+      "tenant policy overrides only its configured field and inherits the rest",
     );
 
     assert.deepEqual(
@@ -522,6 +522,9 @@ export async function verifyBilling({
         [tenant, id, "pay_1"],
       );
     const open = (await invoices()).find((item) => item.state === "OPEN");
+    await admin.query("UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1", [open.id]);
+    await advance();
+    assert.equal((await overview()).subscription.lifecycleState, "PAST_DUE", "recovered workspaces re-enter dunning");
     await settle(open.id);
     await assert.rejects(
       settle(open.id),

@@ -6,10 +6,10 @@ CREATE TABLE public.billing_dunning_policies (
   scope text NOT NULL CHECK (scope IN ('SYSTEM','PLAN','TENANT')),
   plan_id uuid REFERENCES public.billing_plans(id) ON DELETE CASCADE,
   tenant_id uuid REFERENCES public.tenants(id) ON DELETE CASCADE,
-  trial_notice_days integer NOT NULL DEFAULT 3 CHECK (trial_notice_days BETWEEN 0 AND 365),
-  grace_period_days integer NOT NULL DEFAULT 7 CHECK (grace_period_days BETWEEN 0 AND 365),
-  read_only_days integer NOT NULL DEFAULT 7 CHECK (read_only_days BETWEEN 0 AND 365),
-  dunning_interval_days integer NOT NULL DEFAULT 3 CHECK (dunning_interval_days BETWEEN 1 AND 30),
+  trial_notice_days integer CHECK (trial_notice_days BETWEEN 0 AND 365),
+  grace_period_days integer CHECK (grace_period_days BETWEEN 0 AND 365),
+  read_only_days integer CHECK (read_only_days BETWEEN 0 AND 365),
+  dunning_interval_days integer CHECK (dunning_interval_days BETWEEN 1 AND 30),
   revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -20,15 +20,19 @@ CREATE TABLE public.billing_dunning_policies (
 CREATE UNIQUE INDEX billing_dunning_system_idx ON public.billing_dunning_policies (scope) WHERE scope='SYSTEM';
 CREATE UNIQUE INDEX billing_dunning_plan_idx ON public.billing_dunning_policies (plan_id) WHERE scope='PLAN';
 CREATE UNIQUE INDEX billing_dunning_tenant_idx ON public.billing_dunning_policies (tenant_id) WHERE scope='TENANT';
-INSERT INTO public.billing_dunning_policies (scope) VALUES ('SYSTEM');
+INSERT INTO public.billing_dunning_policies (scope,trial_notice_days,grace_period_days,read_only_days,dunning_interval_days) VALUES ('SYSTEM',3,7,7,3);
+ALTER TABLE public.billing_dunning_policies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.billing_dunning_policies FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON public.billing_dunning_policies USING (tenant_id = app.current_tenant_id()) WITH CHECK (tenant_id = app.current_tenant_id());
 REVOKE ALL ON public.billing_dunning_policies FROM PUBLIC,wasalx_app,wasalx_provisioner,wasalx_connector_worker;
 
 ALTER TABLE public.tenant_subscriptions
   ADD COLUMN lifecycle_state text NOT NULL DEFAULT 'ACTIVE'
     CHECK (lifecycle_state IN ('TRIAL','ACTIVE','PAST_DUE','GRACE','READ_ONLY','SUSPENDED','RECOVERED')),
   ADD COLUMN grace_deadline timestamptz,
-  ADD COLUMN lifecycle_revision bigint NOT NULL DEFAULT 1 CHECK (lifecycle_revision > 0);
-UPDATE public.tenant_subscriptions SET lifecycle_state=CASE WHEN state='TRIALING' THEN 'TRIAL' ELSE 'ACTIVE' END;
+  ADD COLUMN lifecycle_revision bigint NOT NULL DEFAULT 1 CHECK (lifecycle_revision > 0),
+  ADD COLUMN last_dunning_notified_at timestamptz;
+UPDATE public.tenant_subscriptions SET lifecycle_state=CASE WHEN state='TRIALING' THEN 'TRIAL' WHEN state='CANCELLED' THEN 'SUSPENDED' ELSE 'ACTIVE' END;
 CREATE INDEX tenant_subscriptions_lifecycle_idx ON public.tenant_subscriptions (lifecycle_state,current_period_end);
 
 CREATE OR REPLACE FUNCTION app.billing_dunning_policy(tenant_value uuid)
@@ -76,9 +80,40 @@ $$;
 DO $$
 DECLARE table_name text;
 BEGIN
-  FOREACH table_name IN ARRAY ARRAY['connections','group_bindings','rule_sets','whatsapp_groups','tenant_memberships','delivery_outbox'] LOOP
+  FOREACH table_name IN ARRAY ARRAY['connections','group_bindings','rule_sets','whatsapp_groups','tenant_memberships','delivery_outbox','tenant_invitations'] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS billing_lifecycle_guard ON public.%I',table_name);
-    EXECUTE format('CREATE TRIGGER billing_lifecycle_guard BEFORE INSERT OR UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION app.enforce_billing_lifecycle()',table_name);
+    EXECUTE format('CREATE TRIGGER billing_lifecycle_guard BEFORE INSERT ON public.%I FOR EACH ROW EXECUTE FUNCTION app.enforce_billing_lifecycle()',table_name);
+  END LOOP;
+  FOREACH table_name IN ARRAY ARRAY['group_bindings','rule_sets','whatsapp_groups'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS billing_lifecycle_update_guard ON public.%I',table_name);
+    EXECUTE format('CREATE TRIGGER billing_lifecycle_update_guard BEFORE UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION app.enforce_billing_lifecycle()',table_name);
+  END LOOP;
+END $$;
+
+CREATE OR REPLACE FUNCTION app.enforce_billing_retry() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
+BEGIN
+  PERFORM app.billing_lifecycle_guard(NEW.tenant_id,true);
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS billing_lifecycle_retry_guard ON public.delivery_outbox;
+CREATE TRIGGER billing_lifecycle_retry_guard BEFORE UPDATE OF state ON public.delivery_outbox
+  FOR EACH ROW WHEN (OLD.state='FAILED_TERMINAL' AND NEW.state='QUEUED') EXECUTE FUNCTION app.enforce_billing_retry();
+
+CREATE OR REPLACE FUNCTION app.enforce_billing_delete() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
+BEGIN
+  PERFORM app.billing_lifecycle_guard(OLD.tenant_id,false);
+  RETURN OLD;
+END;
+$$;
+DO $$
+DECLARE table_name text;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY['group_bindings','rule_sets','whatsapp_groups'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS billing_lifecycle_delete_guard ON public.%I',table_name);
+    EXECUTE format('CREATE TRIGGER billing_lifecycle_delete_guard BEFORE DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION app.enforce_billing_delete()',table_name);
   END LOOP;
 END $$;
 
@@ -97,7 +132,7 @@ BEGIN
   ELSIF subscription.lifecycle_state='TRIAL' AND subscription.current_period_end<=now() THEN
     next_state:='ACTIVE'; next_deadline:=NULL;
   ELSIF has_overdue THEN
-    IF subscription.lifecycle_state='ACTIVE' THEN
+    IF subscription.lifecycle_state IN ('ACTIVE','RECOVERED') THEN
       next_state:='PAST_DUE'; next_deadline:=now()+make_interval(days=>policy.grace_period_days);
     ELSIF subscription.lifecycle_state='PAST_DUE' AND subscription.grace_deadline>now() THEN
       next_state:='GRACE';
@@ -110,17 +145,24 @@ BEGIN
   IF next_state IS DISTINCT FROM subscription.lifecycle_state THEN
     UPDATE public.tenant_subscriptions SET lifecycle_state=next_state,grace_deadline=next_deadline,
       lifecycle_revision=lifecycle_revision+1,revision=revision+1,updated_at=now() WHERE tenant_id=tenant_value;
-    event_key:=tenant_value::text||':'||next_state||':'||subscription.lifecycle_revision::text;
-    PERFORM app.raise_billing_notification(tenant_value,'billing.dunning',event_key,jsonb_build_object('state',next_state));
+    event_key:=tenant_value::text||':billing-dunning';
+    IF next_state='RECOVERED' THEN
+      INSERT INTO public.notification_events (tenant_id,action,kind,dedupe_key) VALUES (tenant_value,'RESOLVE','billing.dunning',event_key);
+      UPDATE public.tenant_subscriptions SET last_dunning_notified_at=NULL WHERE tenant_id=tenant_value;
+    ELSIF next_state IN ('PAST_DUE','GRACE','READ_ONLY','SUSPENDED') THEN
+      PERFORM app.raise_billing_notification(tenant_value,'billing.dunning',event_key,jsonb_build_object('state',next_state));
+      UPDATE public.tenant_subscriptions SET last_dunning_notified_at=now() WHERE tenant_id=tenant_value;
+    END IF;
     INSERT INTO public.audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,previous_value,new_value,request_id)
       VALUES (tenant_value,'SYSTEM','billing','billing.lifecycle_changed','tenant_subscription',tenant_value::text,
         jsonb_build_object('lifecycleState',subscription.lifecycle_state),jsonb_build_object('lifecycleState',next_state),'billing-lifecycle');
   ELSIF subscription.lifecycle_state='TRIAL' AND subscription.current_period_end<=now()+make_interval(days=>policy.trial_notice_days) THEN
     PERFORM app.raise_billing_notification(tenant_value,'billing.trial_expiring',tenant_value::text||':'||subscription.current_period_end::text,
       jsonb_build_object('date',to_char(subscription.current_period_end AT TIME ZONE 'UTC','YYYY-MM-DD')));
-  ELSIF subscription.lifecycle_state IN ('PAST_DUE','GRACE','READ_ONLY') THEN
-    PERFORM app.raise_billing_notification(tenant_value,'billing.dunning',tenant_value::text||':'||subscription.lifecycle_state||':'||to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD'),
-      jsonb_build_object('state',subscription.lifecycle_state));
+  ELSIF subscription.lifecycle_state IN ('PAST_DUE','GRACE','READ_ONLY','SUSPENDED')
+    AND (subscription.last_dunning_notified_at IS NULL OR subscription.last_dunning_notified_at<=now()-make_interval(days=>policy.dunning_interval_days)) THEN
+    PERFORM app.raise_billing_notification(tenant_value,'billing.dunning',tenant_value::text||':billing-dunning',jsonb_build_object('state',subscription.lifecycle_state));
+    UPDATE public.tenant_subscriptions SET last_dunning_notified_at=now() WHERE tenant_id=tenant_value;
   ELSIF subscription.lifecycle_state='ACTIVE' AND subscription.current_period_end<=now()+make_interval(days=>policy.trial_notice_days) THEN
     PERFORM app.raise_billing_notification(tenant_value,'billing.renewal_upcoming',tenant_value::text||':'||subscription.current_period_end::text,
       jsonb_build_object('date',to_char(subscription.current_period_end AT TIME ZONE 'UTC','YYYY-MM-DD')));
@@ -194,22 +236,49 @@ BEGIN
   IF batch_size NOT BETWEEN 1 AND 500 THEN RAISE EXCEPTION 'invalid batch' USING ERRCODE='22023'; END IF;
   FOR s IN SELECT sub.* FROM public.tenant_subscriptions sub JOIN public.tenants t ON t.id=sub.tenant_id WHERE sub.state<>'CANCELLED' AND sub.current_period_end<=now() AND t.state<>'DELETING' ORDER BY sub.current_period_end LIMIT batch_size FOR UPDATE OF sub SKIP LOCKED LOOP
     changed:=changed+1;
-    IF s.cancel_at_period_end THEN UPDATE public.tenant_subscriptions SET state='CANCELLED',next_plan_version_id=NULL,cancel_at_period_end=false,lifecycle_state='SUSPENDED',revision=revision+1,lifecycle_revision=lifecycle_revision+1,updated_at=now() WHERE tenant_id=s.tenant_id; CONTINUE; END IF;
+    IF s.cancel_at_period_end THEN
+      UPDATE public.tenant_subscriptions SET state='CANCELLED',next_plan_version_id=NULL,cancel_at_period_end=false,lifecycle_state='SUSPENDED',revision=revision+1,lifecycle_revision=lifecycle_revision+1,updated_at=now() WHERE tenant_id=s.tenant_id;
+      INSERT INTO public.audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id) VALUES (s.tenant_id,'SYSTEM','billing','billing.subscription_ended','tenant_subscription',s.tenant_id::text,'{"state":"CANCELLED"}'::jsonb,'billing-period');
+      CONTINUE; END IF;
     plan_value:=COALESCE(s.next_plan_version_id,s.plan_version_id); length_value:=app.billing_period_length((SELECT billing_interval FROM public.billing_plan_versions WHERE id=plan_value)); start_value:=s.current_period_end;
     IF s.state='TRIALING' OR s.next_plan_version_id IS NOT NULL THEN anchor_value:=start_value;index_value:=0; ELSE anchor_value:=s.anchor_at;index_value:=s.period_index+1; END IF;
     end_value:=anchor_value+length_value*(index_value+1);
-    UPDATE public.tenant_subscriptions SET plan_version_id=plan_value,next_plan_version_id=NULL,anchor_at=anchor_value,period_index=index_value,current_period_start=start_value,current_period_end=end_value,state=CASE WHEN state='TRIALING' THEN 'ACTIVE' ELSE state END,lifecycle_state=CASE WHEN lifecycle_state='TRIAL' THEN 'ACTIVE' ELSE lifecycle_state END,grace_deadline=NULL,revision=revision+1,lifecycle_revision=lifecycle_revision+1,updated_at=now() WHERE tenant_id=s.tenant_id;
+    UPDATE public.tenant_subscriptions SET plan_version_id=plan_value,next_plan_version_id=NULL,anchor_at=anchor_value,period_index=index_value,current_period_start=start_value,current_period_end=end_value,state=CASE WHEN state='TRIALING' THEN 'ACTIVE' ELSE state END,lifecycle_state=CASE WHEN lifecycle_state='TRIAL' THEN 'ACTIVE' ELSE lifecycle_state END,grace_deadline=CASE WHEN lifecycle_state IN ('TRIAL','ACTIVE','RECOVERED') THEN NULL ELSE grace_deadline END,revision=revision+1,lifecycle_revision=lifecycle_revision+1,updated_at=now() WHERE tenant_id=s.tenant_id;
     PERFORM app.issue_billing_invoice(s.tenant_id,plan_value,start_value,end_value);
-    PERFORM app.raise_billing_notification(s.tenant_id,'billing.renewal_upcoming',s.tenant_id::text||':'||end_value::text,jsonb_build_object('date',to_char(end_value AT TIME ZONE 'UTC','YYYY-MM-DD')));
+    INSERT INTO public.audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,previous_value,new_value,request_id) VALUES (s.tenant_id,'SYSTEM','billing','billing.subscription_renewed','tenant_subscription',s.tenant_id::text,jsonb_build_object('plan_version_id',s.plan_version_id),jsonb_build_object('plan_version_id',plan_value,'period_end',end_value),'billing-period');
   END LOOP;
   FOR overdue IN SELECT sub.tenant_id FROM public.tenant_subscriptions sub
-    WHERE EXISTS (SELECT 1 FROM public.billing_invoices invoice WHERE invoice.tenant_id=sub.tenant_id AND invoice.state='OPEN' AND invoice.due_at<=now())
-      AND sub.state IN ('ACTIVE','PAST_DUE')
+    WHERE sub.state<>'CANCELLED' AND sub.lifecycle_state IN ('TRIAL','ACTIVE','PAST_DUE','GRACE','READ_ONLY','SUSPENDED','RECOVERED')
     LIMIT batch_size FOR UPDATE OF sub SKIP LOCKED LOOP
     PERFORM app.refresh_subscription_standing(overdue); PERFORM app.refresh_billing_lifecycle(overdue); changed:=changed+1;
   END LOOP;
   RETURN changed+app.clear_closed_billing(batch_size);
 END $$;
+
+CREATE OR REPLACE FUNCTION app.sync_billing_lifecycle_after_invoice() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+BEGIN
+  PERFORM app.refresh_subscription_standing(NEW.tenant_id);
+  PERFORM app.refresh_billing_lifecycle(NEW.tenant_id);
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS billing_invoice_lifecycle_sync ON public.billing_invoices;
+CREATE TRIGGER billing_invoice_lifecycle_sync AFTER UPDATE OF state ON public.billing_invoices
+  FOR EACH ROW WHEN (OLD.state IS DISTINCT FROM NEW.state) EXECUTE FUNCTION app.sync_billing_lifecycle_after_invoice();
+
+CREATE OR REPLACE FUNCTION app.sync_cancelled_billing_lifecycle() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+BEGIN
+  IF NEW.state='CANCELLED' AND NEW.lifecycle_state IS DISTINCT FROM 'SUSPENDED' THEN
+    UPDATE public.tenant_subscriptions SET lifecycle_state='SUSPENDED',grace_deadline=NULL,lifecycle_revision=lifecycle_revision+1 WHERE tenant_id=NEW.tenant_id;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS billing_subscription_cancel_lifecycle ON public.tenant_subscriptions;
+CREATE TRIGGER billing_subscription_cancel_lifecycle AFTER UPDATE OF state ON public.tenant_subscriptions
+  FOR EACH ROW WHEN (NEW.state='CANCELLED') EXECUTE FUNCTION app.sync_cancelled_billing_lifecycle();
 
 DO $$
 DECLARE signature text;
@@ -218,7 +287,7 @@ BEGIN
     EXECUTE format('REVOKE ALL ON FUNCTION app.%s FROM PUBLIC',signature);
   END LOOP;
 END $$;
-GRANT EXECUTE ON FUNCTION app.billing_dunning_policy(uuid),app.billing_lifecycle_guard(uuid,boolean) TO wasalx_app,wasalx_connector_worker,wasalx_platform_operations_client;
+GRANT EXECUTE ON FUNCTION app.billing_dunning_policy(uuid),app.billing_lifecycle_guard(uuid,boolean) TO wasalx_platform_operations_client;
 GRANT EXECUTE ON FUNCTION app.raise_billing_notification(uuid,text,text,jsonb),app.refresh_billing_lifecycle(uuid) TO wasalx_metering_ingest_client,wasalx_platform_operations_client;
 
 -- Payment completion is also a lifecycle recovery boundary. Keep this function in
