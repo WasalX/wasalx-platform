@@ -1315,6 +1315,15 @@ concurrentTest(
         "tests/rooted.test.mjs",
         "tests/zammad-integration-contract.test.ts",
       ])};`,
+      "scripts/hosted-ci-config.json": JSON.stringify({
+        unitAllowlist: {
+          "tests/other-runner.test.mjs": {
+            runner: "other-runner",
+            reason: "Runs in its dedicated runner.",
+          },
+        },
+        excludedPatterns: [],
+      }),
       "tests/zammad-integration-contract.test.ts":
         'import "../packages/zammad/src/client.ts";\nexport const zammad = true;',
       "tests/native-close-rails-scenario.rb": "require 'minitest/autorun'\n",
