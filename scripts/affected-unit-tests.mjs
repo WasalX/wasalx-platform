@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { join, posix } from "node:path";
 import ts from "typescript";
 import { isSelectionTest, readPrDiff } from "./ci-selection.mjs";
+import { discoverUnitTests } from "./unit-test-discovery.mjs";
 
 const moduleFile = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const scriptFile = /\.(?:rb|py|sh)$/u;
@@ -20,8 +20,10 @@ const extensions = [
   ...["/index.ts", "/index.tsx", "/index.js"],
 ];
 
-const inventoryFile = "scripts/test-unit.mjs";
-const inventoryList = /export const unitFiles = \[[^\]]*\];/u;
+const inventoryFiles = new Set([
+  "scripts/test-unit.mjs",
+  "scripts/unit-test-discovery.mjs",
+]);
 const rubyLaunch = /["'\x60]ruby["'\x60]\s*,\s*(?:\[|["'\x60]-)|\bruby\s+-/u;
 const addonInput =
   /["'\x60](?:\.\.?\/)*(?:\.zammad-addon|zammad-package|build\/zammad)[/"'\x60]/u;
@@ -322,11 +324,7 @@ export function buildUnitGraph(unitFiles, paths, read, changed = new Set()) {
   };
 
   for (const file of sources) {
-    // Importing the unit runner reads its test list and does not run it.
-    const contents =
-      file === inventoryFile
-        ? read(file).replace(inventoryList, "")
-        : read(file);
+    const contents = read(file);
     if (scriptFile.test(file)) {
       if (scansRepository(contents)) opaque.set(file, "repository scan");
       refer(file, contents);
@@ -418,6 +416,7 @@ export function selectUnitFiles(
   unitFiles,
   { event = process.env.GITHUB_EVENT_NAME, cwd = process.cwd() } = {},
 ) {
+  unitFiles ??= discoverUnitTests(cwd);
   const full = (reason) => ({ files: unitFiles, reason });
   if (event !== "pull_request") return full("full suite for this event");
   try {
@@ -434,25 +433,8 @@ export function selectUnitFiles(
     };
     for (const { status, file } of changes) {
       changed.add(file);
-      if (file === inventoryFile && status === "M") {
-        // A test list edit runs the added tests. Other runner edits run everything.
-        const base = execFileSync("git", ["show", `HEAD^1:${file}`], {
-          cwd,
-          encoding: "utf8",
-          windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        const listed = inventoryList.exec(base)?.[0];
-        if (
-          !listed ||
-          base.replace(inventoryList, "") !==
-            read(file).replace(inventoryList, "")
-        )
-          return full("the unit runner changed");
-        for (const test of unitFiles)
-          if (!listed.includes(JSON.stringify(test))) changed.add(test);
-        continue;
-      }
+      if (inventoryFiles.has(file))
+        return full("the unit discovery runner changed");
       const test = tests.has(file) || isSelectionTest(file);
       const source =
         sourcePath.test(file) &&

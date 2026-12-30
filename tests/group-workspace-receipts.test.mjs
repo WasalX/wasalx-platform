@@ -6,6 +6,7 @@ import { BadRequestException, ConflictException, NotFoundException, Unauthorized
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { canonicalGroupWorkspaceSubmissionKey, groupWorkspaceOperationKey } from "../services/control-api/dist/group-workspace-operation.js";
 import { parseMigrationSql } from "../services/control-api/dist/migrate.js";
+import { unitFiles } from "../scripts/test-unit.mjs";
 
 const tenantId="10000000-0000-4000-8000-000000000001",instanceId="11000000-0000-4000-8000-000000000001";
 const groupId="a3000000-0000-4000-8000-000000000001",messageId="b4000000-0000-4000-8000-000000000001";
@@ -247,9 +248,9 @@ test("media-only multipart replay preserves its visible media row and stable adm
 
 test("new receipts are append-only RLS metadata and are registered with the canonical gates",async()=>{
   const read=path=>readFile(new URL(`../${path}`,import.meta.url),"utf8");
-  const [sql,unit,e2e,postgres]=await Promise.all([read("services/control-api/migrations/0196_group_workspace_admission_receipts.sql"),read("scripts/test-unit.mjs"),read("tests/application-e2e-harness.test.mjs"),read("scripts/test-postgres-integration.mjs")]);
+  const [sql,e2e,postgres]=await Promise.all([read("services/control-api/migrations/0196_group_workspace_admission_receipts.sql"),read("tests/application-e2e-harness.test.mjs"),read("scripts/test-postgres-integration.mjs")]);
   assert.match(sql,/FORCE ROW LEVEL SECURITY/u);assert.match(sql,/GRANT SELECT,INSERT/u);assert.match(sql,/REVOKE UPDATE,DELETE,TRUNCATE/u);
   assert.doesNotMatch(sql,/REFERENCES (users|normalized_messages)|REFERENCES delivery_outbox[^\n]*ON DELETE CASCADE/u);
-  assert(unit.includes('"tests/application-e2e-harness.test.mjs"'));assert(e2e.includes('import "./group-workspace-receipts.test.mjs"'));
+  assert(unitFiles.includes("tests/application-e2e-harness.test.mjs"));assert(e2e.includes('import "./group-workspace-receipts.test.mjs"'));
   assert(postgres.includes('await verifyGroupWorkspaceReceipts(quoteAdmin,appUrl)'));
 });

@@ -16,7 +16,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { parse } from "yaml";
 import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
-import { unitFiles } from "../scripts/test-unit.mjs";
+import { discoverUnitTests } from "../scripts/unit-test-discovery.mjs";
 import { MAILBOX_FIXTURE_NODE_IMAGE } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
 import {
   zammadBuildConfig,
@@ -41,6 +41,8 @@ import {
   words,
   zammadBrowserSpec,
 } from "./hosted-ci-support.mjs";
+
+const unitFiles = discoverUnitTests(repository);
 
 test("nightly install is report-only, read-only and runs on schedule, dispatch and RC tags", async () => {
   const path = ".github/workflows/scheduled.yml";

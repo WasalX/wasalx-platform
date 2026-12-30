@@ -6,8 +6,9 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { parse } from "yaml";
 import { isTestFile } from "../scripts/hosted-ci.mjs";
+import { discoverUnitTests } from "../scripts/unit-test-discovery.mjs";
 import { isSelectionTest } from "../scripts/ci-selection.mjs";
-import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
+import { unitAllowlist } from "../scripts/test-unit.mjs";
 import {
   browserCaseId,
   browserContexts,
@@ -219,7 +220,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     }
   }
 
-  const units = new Set(unitFiles);
+  const units = new Set(discoverUnitTests(repository, tracked));
   const { scripts } = JSON.parse(await read("package.json"));
   const workflows = tracked.filter(
     (file) => file.startsWith(".github/workflows/") && /\.ya?ml$/u.test(file),

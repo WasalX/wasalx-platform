@@ -18,6 +18,7 @@ import {portalGowsReceiptStage} from '../scripts/release/simulation-portal-busin
 import {groupTextReceiptTestId} from '../scripts/release/simulation-gows-receipt-stage.mjs';
 import {observePortalUnreadWithHeldRead} from '../scripts/release/simulation-portal-group-history.mjs';
 import {observeUploadFile} from '../scripts/release/simulation-native-media-ui.mjs';
+import {unitFiles} from '../scripts/test-unit.mjs';
 
 const origin='https://portal.example',input={group_id:'group',request_token:'operation'},request=(operation,value=input,url=origin+'/api/inbox')=>({method:()=> 'POST',url:()=>url,postDataJSON:()=>({operation,input:value})});
 class ActionPage extends EventEmitter{
@@ -189,5 +190,5 @@ test('current stage source selects portal controls and retains private corrobora
   const source=readFileSync(new URL(`../scripts/release/${name}.mjs`,import.meta.url),'utf8');assert(!source.includes('/api/v1/'));assert(!source.includes('/desktop/'));assert(!source.includes('/mobile/'));assert(!source.includes('ensureNativeAgent('));
  }
  const ticket=readFileSync(new URL('../scripts/release/simulation-portal-group-ticket.mjs',import.meta.url),'utf8');assert(ticket.includes("operation:'GROUP_CREATE_TICKET'"));assert(ticket.includes('reconcileNativeTicketOutcome'));assert(ticket.includes('privateNativeRead'));assert(ticket.includes("name:'Show the original message'"));
- const inventory=readFileSync(new URL('../scripts/test-unit.mjs',import.meta.url),'utf8');assert.equal(inventory.split('"tests/simulation-portal-groups.test.mjs"').length-1,1);
+ assert(unitFiles.includes('tests/simulation-portal-groups.test.mjs'));
 });

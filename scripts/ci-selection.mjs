@@ -3,10 +3,19 @@ import {
   appendFileSync,
   lstatSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   statSync,
 } from "node:fs";
-import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import {
+  isAbsolute,
+  join,
+  matchesGlob,
+  posix,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fullInput =
@@ -836,8 +845,99 @@ export function shouldRunDevInstall(changes = [], full = false) {
   });
 }
 
-const unitTestList = /export const unitFiles = \[([^\]]*)\];/u;
 const testCode = /^(?:tests|scripts)\/.*\.(?:[cm]?[jt]sx?|py|sh)$/u;
+const unitTestPattern = /^tests\/.*\.test\.(?:mjs|cjs|js|ts|mts|cts|tsx)$/u;
+export const nonUnitTestFiles = new Set([
+  "tests/installer-dev-recreatability.test.mjs",
+  "tests/installer-nightly-grafana.test.mjs",
+  "tests/installer-preimage.test.mjs",
+  "tests/multitenant-e2e.test.mjs",
+  "tests/platform-invitation-e2e.test.mjs",
+  "tests/portal-security-headers.test.mjs",
+  "tests/postgres-load-recovery.test.mjs",
+  "tests/pull-verify.test.mjs",
+  "tests/rendered-html.test.mjs",
+  "tests/storybook-static-contract.test.mjs",
+  "tests/zammad-image-browser-compat.test.mjs",
+  "tests/zammad-sidebar-component-harness.test.mjs",
+]);
+const normalizeUnitTestPath = (file) =>
+  file.replaceAll("\\\\", "/").replace(/^\.\//u, "");
+
+function filesystemUnitTests(cwd) {
+  const root = join(cwd, "tests");
+  const files = [];
+  const walk = (directory) => {
+    let entries;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile())
+        files.push(normalizeUnitTestPath(relative(cwd, path)));
+    }
+  };
+  walk(root);
+  return files;
+}
+
+function trackedUnitTests(cwd) {
+  try {
+    return execFileSync("git", ["ls-files", "-z", "--", "tests"], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .split("\0")
+      .filter(Boolean)
+      .map(normalizeUnitTestPath);
+  } catch {
+    return filesystemUnitTests(cwd);
+  }
+}
+
+export function isUnitTestFile(file) {
+  const normalized = normalizeUnitTestPath(file);
+  return (
+    unitTestPattern.test(normalized) &&
+    !normalized.startsWith("tests/zammad-sidebar-component/") &&
+    !nonUnitTestFiles.has(normalized)
+  );
+}
+
+function unitRunnerExclusions(cwd) {
+  try {
+    const config = JSON.parse(
+      readFileSync(join(cwd, "scripts/hosted-ci-config.json"), "utf8"),
+    );
+    const excluded = new Set(Object.keys(config.unitAllowlist ?? {}));
+    for (const file of filesystemUnitTests(cwd))
+      if (
+        (config.excludedPatterns ?? []).some((pattern) =>
+          matchesGlob(file, pattern),
+        )
+      )
+        excluded.add(file);
+    return excluded;
+  } catch {
+    return new Set();
+  }
+}
+
+export function discoverUnitTests(cwd = process.cwd(), tracked) {
+  const candidates = tracked
+    ? [...tracked]
+    : [...new Set([...trackedUnitTests(cwd), ...filesystemUnitTests(cwd)])];
+  const runnerExclusions = unitRunnerExclusions(cwd);
+  return [...new Set(candidates.filter(isUnitTestFile))]
+    .filter((file) => !runnerExclusions.has(normalizeUnitTestPath(file)))
+    .sort((a, b) => a.localeCompare(b, "en"));
+}
 const directoryScan = /\b(?:readdir|opendir|glob)(?:Sync)?\s*\(/u;
 const trackedListing = /["'\x60]ls-(?:files|tree)["'\x60]([^\]]*)/gu;
 const quotedPath = /["'\x60]([\w./@-]+)["'\x60]/gu;
@@ -922,6 +1022,14 @@ function composedPaths(file, contents) {
 // that the graph cannot prove the answer, so the caller must run every test.
 function selectUnitTests(changed, graph, tracked, cwd) {
   const unproven = (reason) => ({ files: null, reason });
+  if (
+    changed.some(
+      (file) =>
+        file === "scripts/test-unit.mjs" ||
+        file === "scripts/unit-test-discovery.mjs",
+    )
+  )
+    return unproven("unit discovery runner changed");
   const read = (file) => readFileSync(join(cwd, file), "utf8");
   const once = (compute) => {
     const known = new Map();
@@ -930,11 +1038,8 @@ function selectUnitTests(changed, graph, tracked, cwd) {
       return known.get(file);
     };
   };
-  const list = unitTestList.exec(read("scripts/test-unit.mjs"))?.[1];
-  const unitTests = new Set(
-    [...(list ?? "").matchAll(/"([^"]+)"/gu)].map(([, file]) => file),
-  );
-  if (!unitTests.size) return unproven("unit test list unavailable");
+  const unitTests = new Set(discoverUnitTests(cwd, tracked));
+  if (!unitTests.size) return unproven("unit test discovery unavailable");
   const listedBy = once((file) => [
     ...listedDirectories(file, read(file), graph.directories),
   ]);
