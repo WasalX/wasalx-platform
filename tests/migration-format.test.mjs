@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   isMigrationFilename,
+  migrationKind,
   mergeMigrationReviews,
   migrationPolicy,
   parseMigrationReview,
@@ -33,9 +34,27 @@ function sidecar(file, sha256 = "b".repeat(64), destructive = false) {
 test("migration filenames support legacy and UTC timestamp formats with legacy-first ordering", () => {
   assert.equal(isMigrationFilename(legacy), true);
   assert.equal(isMigrationFilename(timestamp), true);
+  assert.equal(migrationKind("2000_probe.sql"), "legacy");
+  assert.equal(migrationKind("20261230093000_a.sql"), "timestamp");
   assert.equal(isMigrationFilename("12345_invalid_transition.sql"), false);
   assert.equal(isMigrationFilename("202612300930_add_foo.sql"), false);
   assert.deepEqual([legacy, timestamp].sort(), [legacy, timestamp]);
+});
+
+test("parallel timestamp migrations retain distinct IDs and legacy-first ordering", () => {
+  const names = [
+    "0289_legacy.sql",
+    "20261230090000_a.sql",
+    "20261230093000_b.sql",
+  ];
+  const ordered = names.filter(isMigrationFilename).sort();
+  const timestampIds = ordered
+    .filter((name) => migrationKind(name) === "timestamp")
+    .map((name) => name.split("_", 1)[0]);
+  assert.deepEqual(ordered, names);
+  assert.equal(new Set(timestampIds).size, timestampIds.length);
+  assert(timestampIds.every((id) => /^20[0-9]{12}$/u.test(id)));
+  assert(ordered.slice(1).every((name) => name > ordered[0]));
 });
 
 test("dual review loading rejects duplicate, malformed, mismatched, orphan and checksum-invalid sidecars", () => {

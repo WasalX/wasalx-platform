@@ -8,6 +8,7 @@ export const migrationFilenamePattern =
 export const migrationFilenamePatternSource = migrationFilenamePattern.source;
 export const migrationReviewFilenamePattern =
   /^(?:[0-9]{4}|20[0-9]{12})_[a-z0-9_]+\.sql\.json$/u;
+const timestampMigrationFilenamePattern = /^20[0-9]{12}_[a-z0-9_]+\.sql$/u;
 const checksumPattern = /^[0-9a-f]{64}$/u;
 
 export function isMigrationFilename(name) {
@@ -20,7 +21,7 @@ export function isMigrationReviewFilename(name) {
 
 export function migrationKind(name) {
   if (!isMigrationFilename(name)) return null;
-  return name.startsWith("20") ? "timestamp" : "legacy";
+  return timestampMigrationFilenamePattern.test(name) ? "timestamp" : "legacy";
 }
 
 export function sortMigrationNames(names) {

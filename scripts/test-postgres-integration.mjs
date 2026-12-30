@@ -251,7 +251,7 @@ assert.ok(migrationFiles.includes("0095_client_routing_sync_noop.sql"));
 assert.ok(migrationFiles.includes("0099_client_routing_oauth_expiry.sql"));
 assert.ok(migrationFiles.includes("0100_force_webhook_routes_rls.sql"));
 assert.ok(migrationFiles.includes("0070_tenant_referential_integrity.sql"));
-assert.equal(new Set(migrationFiles.map(file=>file.slice(0,4))).size,migrationFiles.length);
+assert.equal(new Set(migrationFiles.map(file=>file.split("_",1)[0])).size,migrationFiles.length);
 const tenantForeignKeys=[
   "case_correlations_group_binding_tenant_fk","case_corr_predecessor_tenant_fk","case_corr_replacement_tenant_fk",
   "case_detach_correlation_tenant_fk","delivery_attempts_delivery_tenant_fk","delivery_outbox_connection_tenant_fk",
