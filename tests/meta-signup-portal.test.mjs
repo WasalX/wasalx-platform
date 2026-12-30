@@ -28,7 +28,7 @@ const renewalTransportKey=Symbol.for('wasalx.test.signup-renewal-transport');
 const renewalHooks=registerHooks({resolve(specifier,context,nextResolve){
   if(context.parentURL?.includes('/app/api/connections/')){
     if(specifier==="next/server")return {url:'data:text/javascript,export const NextResponse=Response;',shortCircuit:true};
-    if(specifier.endsWith('/data'))return {url:'data:text/javascript,export function getDashboardData(){} export async function createConnection(...args){return globalThis[Symbol.for("wasalx.test.signup-renewal-transport")](...args);}',shortCircuit:true};
+    if(specifier.endsWith('/data'))return {url:'data:text/javascript,export function getDashboardData(){} export async function getConnectionsPage(){return {items:[],next_cursor:null};} export async function createConnection(...args){return globalThis[Symbol.for("wasalx.test.signup-renewal-transport")](...args);}',shortCircuit:true};
     if(specifier.endsWith('/request-auth'))return {url:'data:text/javascript,export async function authenticatePortalRequest(request,permission){if(permission!=="connection:write")throw Error("Wrong permission");return {displayName:"Operator"};}export function authErrorResponse(error){throw error;}',shortCircuit:true};
     if(specifier.endsWith('/backend'))return {url:'data:text/javascript,export function isControlPlaneBackend(){return true;}',shortCircuit:true};
     if(specifier.endsWith('/control-plane-data'))return {url:'data:text/javascript,export async function metaSignupPortalRequest(...args){return globalThis[Symbol.for("wasalx.test.signup-renewal-transport")](...args);}',shortCircuit:true};
