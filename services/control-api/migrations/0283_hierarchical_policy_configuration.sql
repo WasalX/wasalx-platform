@@ -50,18 +50,21 @@ CREATE INDEX policy_configuration_heads_tenant_idx
 
 ALTER TABLE public.policy_definitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.policy_definitions FORCE ROW LEVEL SECURITY;
-CREATE POLICY policy_definitions_visible ON public.policy_definitions USING (true);
+CREATE POLICY policy_definitions_visible ON public.policy_definitions
+  FOR SELECT USING (true);
 ALTER TABLE public.policy_configuration_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.policy_configuration_versions FORCE ROW LEVEL SECURITY;
 CREATE POLICY policy_configuration_versions_visible ON public.policy_configuration_versions
-  USING (tenant_id IS NULL OR tenant_id=app.current_tenant_id());
+  USING (tenant_id IS NULL OR tenant_id=app.current_tenant_id())
+  WITH CHECK (tenant_id IS NULL OR tenant_id=app.current_tenant_id());
 ALTER TABLE public.policy_configuration_heads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.policy_configuration_heads FORCE ROW LEVEL SECURITY;
 CREATE POLICY policy_configuration_heads_visible ON public.policy_configuration_heads
-  USING (tenant_id IS NULL OR tenant_id=app.current_tenant_id());
+  USING (tenant_id IS NULL OR tenant_id=app.current_tenant_id())
+  WITH CHECK (tenant_id IS NULL OR tenant_id=app.current_tenant_id());
 
 CREATE OR REPLACE FUNCTION app.validate_policy_value(policy_key_value text, value_value jsonb)
-RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=on AS $$
 DECLARE definition record; property record; required_key text; actual text; expected text;
 BEGIN
   SELECT * INTO definition FROM policy_definitions WHERE policy_key=policy_key_value;
@@ -98,7 +101,7 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE FUNCTION app.validate_policy_configuration_version()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=on AS $$
 BEGIN
   PERFORM app.validate_policy_value(NEW.policy_key,NEW.value);
   RETURN NEW;
@@ -109,7 +112,12 @@ CREATE TRIGGER policy_configuration_version_validate
 
 CREATE OR REPLACE FUNCTION app.reject_policy_version_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN RAISE EXCEPTION 'policy configuration versions are append-only' USING ERRCODE='42501'; END $$;
+BEGIN
+  -- A direct DELETE runs at depth 1. Only the FK cascade from tenant deletion
+  -- reaches this trigger at a deeper level and may remove tenant history.
+  IF TG_OP='DELETE' AND pg_trigger_depth()>1 THEN RETURN OLD; END IF;
+  RAISE EXCEPTION 'policy configuration versions are append-only' USING ERRCODE='42501';
+END $$;
 CREATE TRIGGER policy_configuration_version_append_only
   BEFORE UPDATE OR DELETE ON public.policy_configuration_versions
   FOR EACH ROW EXECUTE FUNCTION app.reject_policy_version_mutation();
@@ -133,9 +141,12 @@ CREATE OR REPLACE FUNCTION app.resolve_policy_configuration(
   team_id_value uuid, mailbox_id_value uuid, user_id_value uuid
 )
 RETURNS TABLE(value jsonb, source_scope_type text, source_scope_id uuid, version bigint)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=public,pg_temp AS $$
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=on AS $$
 DECLARE definition_value jsonb; merged jsonb; row record; last_scope text; last_id uuid; last_version bigint;
 BEGIN
+  IF tenant_id_value IS DISTINCT FROM app.current_tenant_id() THEN
+    RAISE EXCEPTION 'Tenant context does not match requested policy tenant' USING ERRCODE='42501';
+  END IF;
   SELECT default_value INTO definition_value FROM policy_definitions WHERE policy_key=policy_key_value;
   IF NOT FOUND THEN RAISE EXCEPTION 'Unknown policy key: %', policy_key_value USING ERRCODE='22023'; END IF;
   merged := definition_value;
@@ -162,8 +173,8 @@ CREATE OR REPLACE FUNCTION app.save_policy_configuration(
   value_value jsonb, expected_version_value bigint, actor_id_value text, request_id_value text
 )
 RETURNS TABLE(version bigint, value jsonb)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
-DECLARE current_version bigint := 0; new_id uuid := gen_random_uuid(); resolved_tenant uuid;
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=on AS $$
+DECLARE current_version bigint := 0; new_id uuid := gen_random_uuid();
 BEGIN
   IF scope_type_value NOT IN ('SYSTEM','PLAN','TENANT','TEAM','MAILBOX','USER') THEN
     RAISE EXCEPTION 'Invalid policy scope' USING ERRCODE='22023';
@@ -175,6 +186,10 @@ BEGIN
   IF scope_type_value='PLAN' AND (scope_id_value IS NULL OR tenant_id_value IS NOT NULL) THEN RAISE EXCEPTION 'PLAN scope requires a global ID' USING ERRCODE='22023'; END IF;
   IF scope_type_value='TENANT' AND (scope_id_value IS NULL OR tenant_id_value IS NULL OR scope_id_value<>tenant_id_value) THEN RAISE EXCEPTION 'TENANT scope requires its tenant ID' USING ERRCODE='22023'; END IF;
   IF scope_type_value IN ('TEAM','MAILBOX','USER') AND (scope_id_value IS NULL OR tenant_id_value IS NULL) THEN RAISE EXCEPTION 'Tenant scope requires an ID' USING ERRCODE='22023'; END IF;
+  IF scope_type_value IN ('TENANT','TEAM','MAILBOX','USER')
+     AND tenant_id_value IS DISTINCT FROM app.current_tenant_id() THEN
+    RAISE EXCEPTION 'Tenant context does not match requested policy tenant' USING ERRCODE='42501';
+  END IF;
   PERFORM app.validate_policy_value(policy_key_value,value_value);
   PERFORM pg_advisory_xact_lock(hashtextextended(policy_key_value || ':' || scope_type_value || ':' || COALESCE(scope_id_value::text,''),0));
   SELECT h.version INTO current_version FROM policy_configuration_heads h
@@ -196,17 +211,38 @@ BEGIN
   version := expected_version_value+1; value := value_value; RETURN NEXT;
 END $$;
 
-ALTER FUNCTION app.validate_policy_value(text,jsonb) OWNER TO wasalx_tenant_admin_writer;
-ALTER FUNCTION app.validate_policy_configuration_version() OWNER TO wasalx_tenant_admin_writer;
-ALTER FUNCTION app.jsonb_deep_merge(jsonb,jsonb) OWNER TO wasalx_tenant_admin_writer;
-ALTER FUNCTION app.resolve_policy_configuration(text,uuid,uuid,uuid,uuid,uuid) OWNER TO wasalx_tenant_admin_writer;
-ALTER FUNCTION app.save_policy_configuration(text,text,uuid,uuid,jsonb,bigint,text,text) OWNER TO wasalx_tenant_admin_writer;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='wasalx_policy_writer') THEN
+    CREATE ROLE wasalx_policy_writer NOLOGIN NOBYPASSRLS;
+  ELSE
+    ALTER ROLE wasalx_policy_writer NOLOGIN NOBYPASSRLS;
+  END IF;
+END
+$$;
+
+ALTER FUNCTION app.validate_policy_value(text,jsonb) OWNER TO wasalx_policy_writer;
+ALTER FUNCTION app.validate_policy_configuration_version() OWNER TO wasalx_policy_writer;
+ALTER FUNCTION app.jsonb_deep_merge(jsonb,jsonb) OWNER TO wasalx_policy_writer;
+ALTER FUNCTION app.resolve_policy_configuration(text,uuid,uuid,uuid,uuid,uuid) OWNER TO wasalx_policy_writer;
+ALTER FUNCTION app.save_policy_configuration(text,text,uuid,uuid,jsonb,bigint,text,text) OWNER TO wasalx_policy_writer;
+REVOKE ALL ON FUNCTION app.validate_policy_value(text,jsonb) FROM PUBLIC,wasalx_app,wasalx_tenant_admin_writer;
+REVOKE ALL ON FUNCTION app.validate_policy_configuration_version() FROM PUBLIC,wasalx_app,wasalx_tenant_admin_writer;
+REVOKE ALL ON FUNCTION app.jsonb_deep_merge(jsonb,jsonb) FROM PUBLIC,wasalx_app,wasalx_tenant_admin_writer;
+REVOKE ALL ON FUNCTION app.reject_policy_version_mutation() FROM PUBLIC,wasalx_app,wasalx_tenant_admin_writer;
+GRANT EXECUTE ON FUNCTION app.validate_policy_value(text,jsonb),app.validate_policy_configuration_version(),app.jsonb_deep_merge(jsonb,jsonb),app.reject_policy_version_mutation() TO wasalx_policy_writer;
+REVOKE ALL ON FUNCTION app.resolve_policy_configuration(text,uuid,uuid,uuid,uuid,uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION app.save_policy_configuration(text,text,uuid,uuid,jsonb,bigint,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.resolve_policy_configuration(text,uuid,uuid,uuid,uuid,uuid) TO wasalx_app;
+GRANT EXECUTE ON FUNCTION app.resolve_policy_configuration(text,uuid,uuid,uuid,uuid,uuid) TO wasalx_app,wasalx_tenant_admin_writer;
 GRANT EXECUTE ON FUNCTION app.save_policy_configuration(text,text,uuid,uuid,jsonb,bigint,text,text) TO wasalx_app,wasalx_tenant_admin_writer;
+
+REVOKE ALL ON public.policy_definitions,public.policy_configuration_versions,public.policy_configuration_heads
+  FROM PUBLIC,wasalx_app,wasalx_tenant_admin_writer;
 GRANT SELECT ON public.policy_definitions,public.policy_configuration_versions,public.policy_configuration_heads TO wasalx_app;
-GRANT SELECT,INSERT,UPDATE ON public.policy_configuration_versions,public.policy_configuration_heads,public.policy_definitions TO wasalx_tenant_admin_writer;
-GRANT INSERT ON public.platform_operations_audit_events TO wasalx_tenant_admin_writer;
+GRANT USAGE ON SCHEMA public,app TO wasalx_policy_writer;
+GRANT SELECT ON public.policy_definitions TO wasalx_policy_writer;
+GRANT SELECT,INSERT,UPDATE ON public.policy_configuration_versions,public.policy_configuration_heads TO wasalx_policy_writer;
+GRANT INSERT ON public.audit_events,public.platform_operations_audit_events TO wasalx_policy_writer;
 
 INSERT INTO policy_definitions(policy_key,value_schema,default_value) VALUES
  ('workspace.settings','{"type":"object","additionalProperties":false,"properties":{"accent_color":{"type":"string"},"default_theme":{"type":"string"},"group_disclosure_enabled":{"type":"boolean"},"group_disclosure_message":{"type":"string"},"mfa_required_roles":{"type":"array"},"session_timeout_minutes":{"type":"integer"},"privileged_reauth_minutes":{"type":"integer"},"support_access_requires_approval":{"type":"boolean"},"security_policy_state":{"type":"string"},"policy_verified_at":{"type":"string","nullable":true},"policy_verification_evidence_sha256":{"type":"string","nullable":true},"default_locale":{"type":"string","nullable":true},"time_zone":{"type":"string","nullable":true},"contact_email":{"type":"string","nullable":true}}}', '{}'),
@@ -233,9 +269,11 @@ FROM policy_configuration_versions v WHERE v.request_id='policy-compatibility-mi
 ON CONFLICT DO NOTHING;
 
 CREATE OR REPLACE FUNCTION app.sync_tenant_settings_policy()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=on AS $$
 DECLARE request_value text := COALESCE(NULLIF(current_setting('app.request_id',true),''),'tenant-settings-compatibility');
+DECLARE saved_tenant text := current_setting('app.tenant_id',true);
 BEGIN
+  PERFORM set_config('app.tenant_id',NEW.tenant_id::text,true);
   PERFORM app.save_policy_configuration('workspace.settings','TENANT',NEW.tenant_id,NEW.tenant_id,
     jsonb_build_object('accent_color',NEW.accent_color,'default_theme',NEW.default_theme,
       'group_disclosure_enabled',NEW.group_disclosure_enabled,'group_disclosure_message',NEW.group_disclosure_message,
@@ -246,9 +284,15 @@ BEGIN
       'time_zone',NEW.time_zone,'contact_email',NEW.contact_email),
     COALESCE((SELECT version FROM policy_configuration_heads WHERE policy_key='workspace.settings' AND scope_type='TENANT' AND scope_id=NEW.tenant_id),0),
     COALESCE(NEW.updated_by::text,'SYSTEM'),request_value);
+  PERFORM set_config('app.tenant_id',COALESCE(saved_tenant,''),true);
   RETURN NEW;
+EXCEPTION WHEN OTHERS THEN
+  PERFORM set_config('app.tenant_id',COALESCE(saved_tenant,''),true);
+  RAISE;
 END $$;
-ALTER FUNCTION app.sync_tenant_settings_policy() OWNER TO wasalx_tenant_admin_writer;
+ALTER FUNCTION app.sync_tenant_settings_policy() OWNER TO wasalx_policy_writer;
+REVOKE ALL ON FUNCTION app.sync_tenant_settings_policy() FROM PUBLIC,wasalx_app,wasalx_tenant_admin_writer;
+GRANT EXECUTE ON FUNCTION app.sync_tenant_settings_policy() TO wasalx_policy_writer;
 CREATE TRIGGER tenant_settings_policy_sync AFTER INSERT OR UPDATE ON public.tenant_settings
 FOR EACH ROW EXECUTE FUNCTION app.sync_tenant_settings_policy();
 
