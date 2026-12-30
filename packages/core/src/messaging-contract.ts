@@ -139,10 +139,11 @@ export interface MessagingAdapter {
 
 /** The single capability projection used by bot-flow validation and adapters. */
 export function channelCapabilitiesForProvider(
-  provider: "waha" | "meta",
+  provider: string,
 ): ChannelCapabilities {
-  return provider === "meta"
-    ? {
+  switch (provider) {
+    case "meta":
+      return {
         text: true,
         media: true,
         location: true,
@@ -153,8 +154,9 @@ export function channelCapabilitiesForProvider(
         groups: true,
         direct: true,
         customerServiceWindowSeconds: 86_400,
-      }
-    : {
+      };
+    case "waha":
+      return {
         text: true,
         media: true,
         location: true,
@@ -166,4 +168,7 @@ export function channelCapabilitiesForProvider(
         direct: true,
         customerServiceWindowSeconds: null,
       };
+    default:
+      throw new Error(`Unsupported messaging provider: ${provider}`);
+  }
 }
