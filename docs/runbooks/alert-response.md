@@ -144,3 +144,39 @@ For `WasalXCollectorExportFailure`, check collector readiness, exporter error lo
 After an authorized monitoring update, check that Prometheus loaded the expected rule files. The Helm chart renders a `PrometheusRule` for the standard profile and a ConfigMap for assisted alpha. For assisted alpha, also check that Prometheus loads the ConfigMap's rules file. Set `observability.prometheusRule.runbookBaseUrl` to the published runbook page when overriding the default, and preserve the headings used by the rule links. [Helm values](../../infra/helm/wasalx/values.yaml)
 
 Confirm the configured Alertmanager route reaches WasalX Delivery. The checked-in Compose receiver provides local grouping only. In an authorized non-production environment, use a synthetic alert through the same route to verify notification delivery, the runbook link, and recovery. Record the results with the deployment evidence. [Compose receiver](../../infra/docker/full/alertmanager/alertmanager.yaml) [Deployment records](../../DELIVERY.md#deploys)
+
+## Webhook SLO burn rate
+
+For `WasalXWebhookSLOBurnRateHigh`, compare the 5-minute and 1-hour error-ratio recordings with the 30-minute and 6-hour recordings. Identify whether rejection rates are isolated to one provider or affect all tenants, then inspect signature, route, and dependency errors. Restore accepted-event flow and verify both windows fall below the burn thresholds before resolving.
+
+## Ticket operation SLO burn rate
+
+For `WasalXTicketOperationSLOBurnRateHigh`, inspect the ticket-operation result counters and Zammad readiness by operation type. Correlate failures with database saturation, authentication, and recent connector changes. Stop repeated retries when the dependency is unavailable, correct the failing boundary, and verify the short and long windows recover.
+
+## Provider send SLO burn rate
+
+For `WasalXProviderSendSLOBurnRateHigh`, compare failed and succeeded provider-send counters by provider and result code. Reconcile unknown outcomes before retrying and check provider health, credentials, and rate limits. Confirm successful sends and both burn-rate windows recover.
+
+## Prometheus dead man switch
+
+`WasalXPrometheusDeadManSwitch` is expected to fire continuously so the notification path can prove Prometheus is evaluating rules. If the receiver does not observe it, check Prometheus readiness, rule-load errors, Alertmanager connectivity, and the configured receiver. Send a synthetic resolved alert after restoring the path.
+
+## Certificate expiring soon
+
+For `WasalXCertificateExpiringSoon`, identify the certificate series and expiry timestamp without copying certificate material into logs or tickets. Follow the owning provider's rotation procedure, verify the replacement chain and trust store, then confirm the exported expiry is beyond 30 days.
+
+## Backup observation failed
+
+For `WasalXBackupObservationFailed`, inspect the latest backup manifest and its object-protection observation using the control-plane backup restore runbook. Check provider API evidence, versioning, encryption, and lifecycle retention. Do not delete or overwrite artifacts while the observation is unresolved. Re-run the authorized observation and retain its redacted evidence.
+
+## Backup stale
+
+For `WasalXBackupStale`, compare `wasalx_backup_last_success_timestamp_seconds` with the current UTC time and inspect the backup job's safe error code. Restore the scheduled job, database access, or object-store path through the approved recovery procedure. Prove a fresh manifest and a restorable artifact before resolving the alert. [Backup and restore runbook](control-plane-backup-restore.md)
+
+## Notification delivery failure
+
+For `WasalXNotificationDeliveryFailure`, inspect failure result codes and the notification job IDs. Check the configured provider, bounded retry state, and idempotency key handling. Correct the provider or configuration boundary, then verify a synthetic notification is delivered without duplicating an existing job.
+
+## Notification queue stalled
+
+For `WasalXNotificationQueueStalled`, compare queue age with claimed, retrying, and failed notification counts. Check worker readiness, lease expiry, and provider latency. Recover the worker or dependency, allow the existing idempotent jobs to drain, and verify queue age returns below five minutes.
