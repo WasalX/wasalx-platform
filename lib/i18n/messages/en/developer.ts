@@ -47,6 +47,7 @@ export const englishDeveloperMessages = {
   "developer.keys.scopeRequired": "Choose at least one.",
   "developer.keys.expiry": "Works for",
   "developer.keys.rateLimitLabel": "Req/m",
+  "developer.keys.rateLimitPlaceholder": "Optional",
   "developer.keys.neverExpires": "No end date",
   "developer.keys.expires": "Ends {date}",
   "developer.keys.used": "Last used {date}",

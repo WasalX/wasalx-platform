@@ -46,6 +46,7 @@ export const arabicDeveloperMessages = {
   "developer.keys.scopeRequired": "اختر عنصرًا واحدًا على الأقل.",
   "developer.keys.expiry": "مدة الصلاحية",
   "developer.keys.rateLimitLabel": "طلب/د",
+  "developer.keys.rateLimitPlaceholder": "اختياري",
   "developer.keys.neverExpires": "بلا تاريخ انتهاء",
   "developer.keys.expires": "ينتهي {date}",
   "developer.keys.used": "آخر استخدام {date}",

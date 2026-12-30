@@ -353,7 +353,7 @@ function KeyEditor({
                     min="1"
                     max="100000"
                     onChange={(event) => setRateLimit(event.target.value)}
-                    placeholder="—"
+                    placeholder={t("developer.keys.rateLimitPlaceholder")}
                     type="number"
                     value={rateLimit}
                   />
