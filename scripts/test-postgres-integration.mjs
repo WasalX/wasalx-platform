@@ -734,13 +734,29 @@ try{
     app.valid_group_mentions(ARRAY['12025550102@c.us','12025550102@c.us']::text[]) AS duplicate,
     app.valid_group_mentions(ARRAY['12025550112@invalid']::text[]) AS invalid`);
   assert.deepEqual(mentionValidation.rows,[{valid:true,lid:true,duplicate:false,invalid:false}]);
+  // A nullable target tenant_id represents a cross-tenant platform row, such as
+  // a GLOBAL platform notice. Only tenant-required parent rows need a composite
+  // tenant FK, so keep this invariant aligned with the schema's nullability.
+  const nullableTenantForeignKeys=await admin.query(`SELECT source.relname AS source_table,constraint_record.conname,target.relname AS target_table
+    FROM pg_constraint constraint_record
+    JOIN pg_class source ON source.oid=constraint_record.conrelid
+    JOIN pg_class target ON target.oid=constraint_record.confrelid
+    JOIN pg_attribute source_tenant ON source_tenant.attrelid=constraint_record.conrelid AND source_tenant.attname='tenant_id' AND NOT source_tenant.attisdropped
+    JOIN pg_attribute target_tenant ON target_tenant.attrelid=constraint_record.confrelid AND target_tenant.attname='tenant_id' AND NOT target_tenant.attisdropped
+    WHERE constraint_record.contype='f' AND source_tenant.attnotnull AND NOT target_tenant.attnotnull
+      AND NOT (source_tenant.attnum=ANY(constraint_record.conkey))
+    ORDER BY source.relname,constraint_record.conname`);
+  assert.deepEqual(nullableTenantForeignKeys.rows,[
+    {source_table:'platform_notice_acknowledgements',conname:'platform_notice_acknowledgements_notice_id_fkey',target_table:'platform_notices'},
+  ],'nullable tenant parents must be limited to the intentional global-notice relationship');
   const unscopedTenantForeignKeys=await admin.query(`SELECT source.relname AS source_table,constraint_record.conname,target.relname AS target_table
     FROM pg_constraint constraint_record
     JOIN pg_class source ON source.oid=constraint_record.conrelid
     JOIN pg_class target ON target.oid=constraint_record.confrelid
     JOIN pg_attribute source_tenant ON source_tenant.attrelid=constraint_record.conrelid AND source_tenant.attname='tenant_id' AND NOT source_tenant.attisdropped
     JOIN pg_attribute target_tenant ON target_tenant.attrelid=constraint_record.confrelid AND target_tenant.attname='tenant_id' AND NOT target_tenant.attisdropped
-    WHERE constraint_record.contype='f' AND NOT (source_tenant.attnum=ANY(constraint_record.conkey))
+    WHERE constraint_record.contype='f' AND source_tenant.attnotnull AND target_tenant.attnotnull
+      AND NOT (source_tenant.attnum=ANY(constraint_record.conkey))
     ORDER BY source.relname,constraint_record.conname`);
   assert.deepEqual(unscopedTenantForeignKeys.rows,[]);
   const validatedTenantForeignKeys=await admin.query(`SELECT conname,convalidated FROM pg_constraint WHERE conname=ANY($1::text[]) ORDER BY conname`,[tenantForeignKeys]);
