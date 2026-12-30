@@ -36,6 +36,7 @@ type Config = Pick<
   | "sender"
   | "templateId"
   | "testRecipients"
+  | "invitationBatchSize"
 > &
   Partial<Pick<InvitationMailerConfig, "concurrency">>;
 
@@ -61,7 +62,7 @@ export class InvitationMailerProcessor {
     const mayStart = startWindow(signal);
     const jobs = await this.store.claim(
       this.config.workerId,
-      this.config.batchSize,
+      this.config.invitationBatchSize ?? this.config.batchSize,
     );
     const outcomes = await mapBounded(
       jobs,

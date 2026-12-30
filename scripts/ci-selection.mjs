@@ -8,6 +8,35 @@ const fullInput =
 const documentation = /^docs\/.*\.md$/u;
 const pureTypeScriptFile = /\.(?:[cm]?ts|tsx)$/u;
 const rubyOrZammadFile = /\.rb$|(?:^|\/)test-unit\.mjs$|zammad|ruby/iu;
+// These inputs have dedicated Tier 1 lanes. Keep them out of the generic
+// graph fallback so a migration or DEV harness edit does not silently promote
+// an otherwise narrow PR to the full suite.
+const devInstallPath = /^scripts\/dev-install\//u;
+const postgresMigrationPath = /^services\/[^/]+\/migrations\//u;
+const controlApiDatabasePath = /^services\/control-api\/src\//u;
+// The shared core package is imported by the database-backed control API. A
+// core runtime edit can change persistence or tenant-boundary behavior even
+// when its filename has no database hint, so PostgreSQL coverage stays
+// fail-closed for the whole package.
+const coreDatabasePath = /^packages\/core\/src\//u;
+const devInstallConfigPath =
+  /^(?:scripts\/test-docker-stack\.sh|tests\/installer-dev-recreatability\.test\.mjs|scripts\/dev-install\/|infra\/docker\/|compose(?:\.[^/]+)?|\.env(?:\.[^/]+)?|Dockerfile(?:\.[^/]+)?$|services\/[^/]+\/migrations\/)/u;
+const postgresCoreScenarios = [
+  "migrations",
+  "sharedCore",
+  "tenantIsolation",
+  "nativeRouting",
+  "nativeMembership",
+];
+const postgresScenarioHints = [
+  [/routing/iu, ["nativeRouting", "clientRouting"]],
+  [/membership/iu, ["nativeMembership"]],
+  [/billing|cost/iu, ["billing", "metaCostStatements"]],
+  [/notification/iu, ["notifications"]],
+  [/developer/iu, ["developerAccess"]],
+  [/product.?release/iu, ["productReleases"]],
+  [/privacy|retention|deletion/iu, ["privacyTargetLookup", "metaDeletion"]],
+];
 const moduleExtensions = [
   "",
   ".js",
@@ -698,7 +727,12 @@ function reach(seeds, { dependencies, directories, owned, tests }, built) {
   return reached;
 }
 
-const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
+const full = (reason) => ({
+  full: true,
+  checks: true,
+  lanes: {},
+  reason,
+});
 
 const zammadTestEntries = [
   "tests/zammad-image-browser-compat.test.mjs",
@@ -740,6 +774,47 @@ export function requiresRubyToolchain(selection, changes = []) {
     return (
       pureTypeScriptFile.test(normalized) && !rubyOrZammadFile.test(normalized)
     );
+  });
+}
+
+export function postgresScenarioSelection(changes = []) {
+  const files = changes.map((entry) =>
+    typeof entry === "string" ? entry : entry?.file,
+  );
+  const relevant = files.filter((file) => typeof file === "string");
+  if (
+    !relevant.some(
+      (file) =>
+        postgresMigrationPath.test(file) ||
+        controlApiDatabasePath.test(file) ||
+        coreDatabasePath.test(file),
+    )
+  )
+    return [];
+  // Migration files and shared database/RLS primitives can affect every
+  // tenant boundary. Run a small, deterministic core set in that case.
+  if (relevant.some((file) => postgresMigrationPath.test(file)))
+    return [...postgresCoreScenarios];
+  const selected = new Set();
+  for (const file of relevant) {
+    let matched = false;
+    for (const [pattern, scenarios] of postgresScenarioHints) {
+      if (!pattern.test(file)) continue;
+      matched = true;
+      for (const scenario of scenarios) selected.add(scenario);
+    }
+    // An unrecognised control-api database edit is unsafe to narrow. The core
+    // set remains the fail-closed fallback for new repository/RLS surfaces.
+    if (!matched) return [...postgresCoreScenarios];
+  }
+  return selected.size ? [...selected].sort() : [...postgresCoreScenarios];
+}
+
+export function shouldRunDevInstall(changes = [], full = false) {
+  if (full) return true;
+  return changes.some((entry) => {
+    const file = typeof entry === "string" ? entry : entry?.file;
+    return typeof file === "string" && devInstallConfigPath.test(file);
   });
 }
 
@@ -916,7 +991,12 @@ export function createSelectionPlanner(tracked, cwd) {
       const graphed =
         status === "M" ||
         ((status === "A" || status === "D") && graphedPath.test(file));
-      if (fullInput.test(file) || !graphed) {
+      const dedicatedLane =
+        status === "M" &&
+        (devInstallPath.test(file) ||
+          postgresMigrationPath.test(file) ||
+          controlApiDatabasePath.test(file));
+      if (fullInput.test(file) || (!graphed && !dedicatedLane)) {
         return full(`shared or structural input changed (${file})`);
       }
     }
@@ -930,10 +1010,14 @@ export function createSelectionPlanner(tracked, cwd) {
     const unmapped = files.find(
       (file) =>
         !documentation.test(file) &&
+        !devInstallPath.test(file) &&
+        !postgresMigrationPath.test(file) &&
+        !controlApiDatabasePath.test(file) &&
         !checkInputs.has(file) &&
         !jobInputs.some(([, inputs]) => inputs.has(file)),
     );
     if (unmapped) return full(`unmapped input (${unmapped})`);
+    const postgresScenarios = postgresScenarioSelection(changes);
     return {
       full: false,
       // The checks matrix guards path names, so every added or deleted path runs it.
@@ -944,6 +1028,12 @@ export function createSelectionPlanner(tracked, cwd) {
       lanes: Object.fromEntries(
         jobInputs.map(([job, inputs]) => [job, selects(inputs)]),
       ),
+      // DEV install is intentionally a path contract, rather than a broad
+      // dependency-graph guess. Full plans still run it through the workflow
+      // output fallback below.
+      devInstall: shouldRunDevInstall(changes),
+      integration: postgresScenarios.length > 0,
+      postgresScenarios,
       reason: "verified diff and dependency graph",
     };
   };
@@ -1005,6 +1095,9 @@ export function selectionRecord(event, base, cwd = process.cwd()) {
     full: plan.full,
     checks: plan.checks,
     lanes: plan.lanes,
+    devInstall: plan.devInstall ?? plan.full,
+    integration: plan.integration ?? false,
+    postgresScenarios: plan.postgresScenarios ?? [],
     reason: plan.reason.replace(/[\r\n]/gu, " "),
   };
 }
@@ -1031,6 +1124,10 @@ if (
   const output = {
     full: plan.full,
     checks: plan.checks,
+    devInstall: plan.devInstall ?? plan.full,
+    "dev-install": plan.devInstall ?? plan.full,
+    integration: plan.integration ?? false,
+    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
     reason,
     ...plan.lanes,
   };

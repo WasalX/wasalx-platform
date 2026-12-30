@@ -2252,9 +2252,10 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
     "opened",
     "synchronize",
     "reopened",
+    "ready_for_review",
   ]);
   assert(gate.needs.includes("installer-portal"));
-  assert.equal(jobs.checks.needs, undefined);
+  assert.equal(jobs.checks.needs, "changes");
   assert.equal(
     jobs.checks.if,
     "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || " +

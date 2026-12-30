@@ -118,10 +118,17 @@ export class PostgresInvitationMailerStore implements InvitationMailerStore, Not
       : (await this.pool.query<{ tenant_id: string }>(discoverySql, [batchSize]))
           .rows.map((row) => row.tenant_id);
     const jobs: T[] = [];
-    for (const tenantId of tenantIds) {
-      const remaining = batchSize - jobs.length;
-      if (remaining < 1) break;
-      jobs.push(...await claim(tenantId, remaining));
+    const perTenantCap = fairTenantBatchCap(batchSize, tenantIds.length);
+    for (let round = 0; jobs.length < batchSize && tenantIds.length > 0; round += 1) {
+      let progress = false;
+      for (const tenantId of tenantIds) {
+        const remaining = batchSize - jobs.length;
+        if (remaining < 1) break;
+        const claimed = await claim(tenantId, Math.min(perTenantCap, remaining));
+        jobs.push(...claimed);
+        progress ||= claimed.length > 0;
+      }
+      if (!progress || round >= batchSize) break;
     }
     return jobs;
   }
@@ -204,6 +211,12 @@ export class PostgresInvitationMailerStore implements InvitationMailerStore, Not
       throw new Error("Invitation mailer tenant scope mismatch");
     }
   }
+}
+
+export function fairTenantBatchCap(batchSize: number, tenantCount: number) {
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1) throw new Error("batchSize must be positive");
+  if (!Number.isSafeInteger(tenantCount) || tenantCount < 1) return batchSize;
+  return Math.max(1, Math.ceil(batchSize / tenantCount));
 }
 
 export function invitationExpiry(value: unknown) {

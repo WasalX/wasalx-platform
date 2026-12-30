@@ -1755,12 +1755,15 @@ test("source style checks additions, rename destinations, and modified Java, Fre
     jobs.checks.steps[0].with["fetch-depth"],
     /\(github\.event_name == 'pull_request' \|\| matrix\.mode == 'lint'\) && '2' \|\| '1'/u,
   );
-  assert.equal(step.if, "matrix.mode == 'lint'");
+  assert.equal(
+    step.if,
+    "matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'",
+  );
   assert.equal(
     step.env.STYLE_BASE,
     "${{ github.event_name == 'pull_request' && 'HEAD^1' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}",
   );
-  assert.equal(jobs.checks.needs, undefined);
+  assert.equal(jobs.checks.needs, "changes");
   const hooks = parse(await read(".pre-commit-config.yaml")).repos.find(
     ({ repo }) => repo === "local",
   ).hooks;
@@ -1947,8 +1950,13 @@ test("source hook environments use the same runtime-specific key and save only o
   const seedRuntime = runtime(seedEntries, seedRestore);
   assert.match(env.PRE_COMMIT_VERSION, /^\d+\.\d+\.\d+$/u);
   assert.equal(lintRuntime.step.run, seedRuntime.step.run);
-  assert.deepEqual(effectiveConditions(lintRuntime), ["matrix.mode == 'lint'"]);
-  assert.equal(lintRestore.if, "matrix.mode == 'lint'");
+  assert.deepEqual(effectiveConditions(lintRuntime), [
+    "matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'",
+  ]);
+  assert.equal(
+    lintRestore.if,
+    "matrix.mode == 'lint' && steps.self-gate.outputs.run_checks == 'true'",
+  );
   assert.match(lintRestore.uses, /^actions\/cache\/restore@/u);
   assert.equal(lintRestore.uses, seedRestore.uses);
   assert.deepEqual(lintRestore.with, seedRestore.with);

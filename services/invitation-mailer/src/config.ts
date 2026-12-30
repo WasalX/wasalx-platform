@@ -9,6 +9,8 @@ export type InvitationMailerConfig = {
   workerId: string;
   pollIntervalMs: number;
   batchSize: number;
+  invitationBatchSize: number;
+  notificationBatchSize: number;
   maxAttempts: number;
   concurrency: number;
   smtpMaxConnections: number;
@@ -97,6 +99,22 @@ export function loadInvitationMailerConfig(
       1,
       100,
       "INVITATION_MAILER_BATCH_SIZE",
+    ),
+    invitationBatchSize: integer(
+      environment.INVITATION_MAILER_INVITATION_BATCH_SIZE ??
+        environment.INVITATION_MAILER_BATCH_SIZE,
+      10,
+      1,
+      100,
+      "INVITATION_MAILER_INVITATION_BATCH_SIZE",
+    ),
+    notificationBatchSize: integer(
+      environment.INVITATION_MAILER_NOTIFICATION_BATCH_SIZE ??
+        environment.INVITATION_MAILER_BATCH_SIZE,
+      10,
+      1,
+      100,
+      "INVITATION_MAILER_NOTIFICATION_BATCH_SIZE",
     ),
     maxAttempts: integer(
       environment.INVITATION_MAILER_MAX_ATTEMPTS,
