@@ -1064,6 +1064,20 @@ export function planSelection(event, base, cwd = process.cwd()) {
   }
 }
 
+export function selectionOutputs(plan) {
+  const reason = plan.reason.replace(/[\r\n]/gu, " ");
+  return {
+    full: plan.full,
+    checks: plan.checks,
+    ...plan.lanes,
+    devInstall: plan.devInstall ?? plan.full,
+    "dev-install": plan.devInstall ?? plan.full,
+    integration: plan.integration ?? false,
+    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
+    reason,
+  };
+}
+
 // ci-gate compares this record, made by the base copy of this file, with the
 // candidate plan. Keep this module self-contained (Node built-ins only) so the
 // base copy runs unchanged from a temporary path.
@@ -1120,17 +1134,7 @@ if (
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
   const plan = planSelection(process.env.GITHUB_EVENT_NAME, process.env.BASE);
-  const reason = plan.reason.replace(/[\r\n]/gu, " ");
-  const output = {
-    full: plan.full,
-    checks: plan.checks,
-    devInstall: plan.devInstall ?? plan.full,
-    "dev-install": plan.devInstall ?? plan.full,
-    integration: plan.integration ?? false,
-    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
-    reason,
-    ...plan.lanes,
-  };
+  const output = selectionOutputs(plan);
   appendFileSync(
     process.env.GITHUB_OUTPUT,
     Object.entries(output)
@@ -1139,6 +1143,6 @@ if (
   );
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `Test selection: ${reason}.\n`,
+    `Test selection: ${output.reason}.\n`,
   );
 }
