@@ -6,6 +6,11 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import {
+  isPlatformSettingKey,
+  parsePlatformSetting,
+  type PlatformSettingKey,
+} from "@wasalx/core/platform-settings";
+import {
   PRODUCT_FEATURES,
   productFeatureDefault,
   type ProductFeature,
@@ -124,6 +129,7 @@ export class PlatformSettingsService {
     key: ProductFeature,
     tenantId: string,
     enabled: boolean | null,
+    expectedVersion: number,
     actor: Actor,
   ) {
     return this.execute(() =>
@@ -131,6 +137,36 @@ export class PlatformSettingsService {
         key,
         tenantId,
         enabled,
+        expectedVersion,
+        actor.operator,
+        actor.requestId,
+      ),
+    );
+  }
+
+  platformSettings() {
+    return this.execute(() => this.repository.platformSettings());
+  }
+
+  setPlatformSetting(
+    key: string,
+    value: unknown,
+    expectedVersion: number,
+    actor: Actor,
+  ) {
+    if (!isPlatformSettingKey(key))
+      throw new NotFoundException("The platform setting was not found");
+    const parsed = parsePlatformSetting(key, value);
+    if ("problem" in parsed)
+      throw new BadRequestException({
+        code: "PLATFORM_SETTING_INVALID",
+        message: parsed.problem,
+      });
+    return this.execute(() =>
+      this.repository.setPlatformSetting(
+        key as PlatformSettingKey,
+        parsed.value,
+        expectedVersion,
         actor.operator,
         actor.requestId,
       ),
@@ -233,6 +269,11 @@ export class PlatformSettingsService {
         });
       if (code === "P0002")
         throw new NotFoundException("The workspace was not found");
+      if (code === "22023")
+        throw new BadRequestException({
+          code: "PLATFORM_SETTING_INVALID",
+          message: "The platform setting is invalid",
+        });
       throw new ServiceUnavailableException(
         "Platform settings are temporarily unavailable",
       );

@@ -379,8 +379,14 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   setFeatureMode(key: string, mode: string, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
     return this.jsonFunction("SELECT app.operator_set_feature_mode($1,$2,$3,$4,$5) AS result", [key, mode, expectedVersion, operator.subject, requestId]);
   }
-  setTenantFeature(key: string, tenantId: string, enabled: boolean | null, operator: PlatformOperatorPrincipal, requestId: string) {
-    return this.jsonFunction("SELECT app.operator_set_tenant_feature($1,$2,$3,$4,$5) AS result", [key, tenantId, enabled, operator.subject, requestId]);
+  setTenantFeature(key: string, tenantId: string, enabled: boolean | null, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_tenant_feature($1,$2,$3,$4,$5,$6) AS result", [key, tenantId, enabled, expectedVersion, operator.subject, requestId]);
+  }
+  platformSettings() {
+    return this.jsonFunction("SELECT app.operator_list_platform_settings() AS result", []);
+  }
+  setPlatformSetting(key: string, value: unknown, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_platform_setting($1,$2::jsonb,$3,$4,$5) AS result", [key, JSON.stringify(value), expectedVersion, operator.subject, requestId]);
   }
   metaWebhookApps() {
     return this.jsonFunction("SELECT app.operator_list_meta_webhook_apps() AS result", []);

@@ -10,6 +10,10 @@ import {
 } from "react";
 import { formatDateTime, formatNumber } from "../../lib/i18n/format.ts";
 import { platformRequest } from "../../lib/platform-client";
+import {
+  type PlatformSettingKey,
+  type PlatformSettingValues,
+} from "@wasalx/core/platform-settings";
 import { IconTile, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
@@ -28,7 +32,18 @@ type Feature = {
   workspacesOn: number;
   workspacesOff: number;
 };
-type Workspace = { tenantId: string; name: string; override: boolean | null };
+type Workspace = {
+  tenantId: string;
+  name: string;
+  override: boolean | null;
+  version: number;
+};
+type RegistrySetting = {
+  key: PlatformSettingKey;
+  value: PlatformSettingValues[PlatformSettingKey];
+  version: number;
+  updatedAt: string;
+};
 type Change = {
   id: string;
   at: string;
@@ -66,9 +81,219 @@ function failure(error: unknown) {
 export function PlatformSettings({ operator }: { operator: Operator }) {
   return (
     <div className={styles.stack} id="settings">
+      <PlatformRegistry operator={operator} />
       <FeatureSettings operator={operator} />
       <MetaAppSettings operator={operator} />
     </div>
+  );
+}
+
+const REGISTRY_FIELDS: Record<
+  PlatformSettingKey,
+  Array<{
+    key: string;
+    type: "text" | "number" | "checkbox" | "provider";
+  }>
+> = {
+  maintenance_mode: [
+    { key: "enabled", type: "checkbox" },
+    { key: "messageEn", type: "text" },
+    { key: "messageAr", type: "text" },
+  ],
+  retention: [
+    { key: "resolvedCaseDays", type: "number" },
+    { key: "mediaDays", type: "number" },
+    { key: "groupHistoryDays", type: "number" },
+  ],
+  provider_defaults: [
+    { key: "inbound", type: "provider" },
+    { key: "outbound", type: "provider" },
+  ],
+  notification_defaults: [
+    { key: "inApp", type: "checkbox" },
+    { key: "email", type: "checkbox" },
+  ],
+  guardrails: [
+    { key: "maxOutboundPerMinute", type: "number" },
+    { key: "maxAutomationDepth", type: "number" },
+    { key: "requireApproval", type: "checkbox" },
+  ],
+};
+
+function PlatformRegistry({ operator }: { operator: Operator }) {
+  const { t } = useI18n();
+  const { data, failed, reload } = useList<{ items: RegistrySetting[] }>(
+    operator,
+    "settings/registry",
+  );
+  const [open, setOpen] = useState<PlatformSettingKey>();
+  const [message, setMessage] = useState<string>();
+  return (
+    <section className={styles.panel} aria-labelledby="platform-registry-title">
+      <div className={styles.panelHeader}>
+        <div>
+          <h2 id="platform-registry-title">
+            {t("platformSettings.registry.title")}
+          </h2>
+          <p>{t("platformSettings.registry.help")}</p>
+        </div>
+      </div>
+      <ListState loading={!data} failed={failed} retry={() => void reload()} />
+      {message ? (
+        <p className={tools.loading} role="status">
+          {message}
+        </p>
+      ) : null}
+      <div className={`${tools.list} ${tools.inset}`}>
+        {data?.items.map((setting) => {
+          const expanded = open === setting.key;
+          return (
+            <div key={setting.key} className={settings.row}>
+              <article>
+                <span className={tools.text}>
+                  <b>{t(`platformSettings.registry.${setting.key}.title`)}</b>
+                  <small>
+                    {t(`platformSettings.registry.${setting.key}.help`)}
+                  </small>
+                </span>
+                <span className={tools.end}>
+                  <Tag hue="violet">v{setting.version}</Tag>
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    aria-expanded={expanded}
+                    onClick={() => setOpen(expanded ? undefined : setting.key)}
+                  >
+                    {t(
+                      expanded
+                        ? "platformSettings.close"
+                        : "platformSettings.change",
+                    )}
+                  </button>
+                </span>
+              </article>
+              {expanded ? (
+                <RegistryForm
+                  operator={operator}
+                  setting={setting}
+                  done={async () => {
+                    setMessage(t("platformSettings.saved"));
+                    setOpen(undefined);
+                    await reload();
+                  }}
+                />
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function RegistryForm({
+  operator,
+  setting,
+  done,
+}: {
+  operator: Operator;
+  setting: RegistrySetting;
+  done: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [value, setValue] = useState<Record<string, unknown>>({
+    ...setting.value,
+  });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(false);
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setProblem(false);
+    try {
+      await platformRequest(operator, `settings/registry/${setting.key}`, {
+        method: "PUT",
+        body: { value, expectedVersion: setting.version },
+      });
+      await done();
+    } catch {
+      setProblem(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form
+      className={`${tools.detail} ${settings.detail}`}
+      onSubmit={(event) => void save(event)}
+    >
+      {REGISTRY_FIELDS[setting.key].map((field) => {
+        const id = `platform-${setting.key}-${field.key}`;
+        const label = t(`platformSettings.registry.field.${field.key}`);
+        if (field.type === "checkbox")
+          return (
+            <label key={field.key} className={settings.check} htmlFor={id}>
+              <input
+                id={id}
+                type="checkbox"
+                checked={value[field.key] === true}
+                disabled={busy}
+                onChange={(event) =>
+                  setValue({ ...value, [field.key]: event.target.checked })
+                }
+              />
+              {label}
+            </label>
+          );
+        if (field.type === "provider")
+          return (
+            <label key={field.key} htmlFor={id}>
+              {label}
+              <select
+                id={id}
+                value={String(value[field.key] ?? "")}
+                disabled={busy}
+                onChange={(event) =>
+                  setValue({ ...value, [field.key]: event.target.value })
+                }
+              >
+                <option value="WAHA">WAHA</option>
+                <option value="META">Meta</option>
+              </select>
+            </label>
+          );
+        return (
+          <label key={field.key} htmlFor={id}>
+            {label}
+            <input
+              id={id}
+              type={field.type}
+              value={String(value[field.key] ?? "")}
+              disabled={busy}
+              onChange={(event) =>
+                setValue({
+                  ...value,
+                  [field.key]:
+                    field.type === "number"
+                      ? Number(event.target.value)
+                      : event.target.value,
+                })
+              }
+            />
+          </label>
+        );
+      })}
+      <div className={settings.actions}>
+        <button type="submit" className={styles.primaryButton} disabled={busy}>
+          {t("platformSettings.save")}
+        </button>
+      </div>
+      {problem ? (
+        <p className={tools.problem} role="alert">
+          {t("platformSettings.saveFailed")}
+        </p>
+      ) : null}
+    </form>
   );
 }
 
@@ -333,8 +558,11 @@ function FeatureDetail({
         path={path}
         busy={busy}
         changes={changes}
-        change={(tenantId, enabled) =>
-          save(`${path}/workspaces/${tenantId}`, { enabled })
+        change={(tenantId, enabled, version) =>
+          save(`${path}/workspaces/${tenantId}`, {
+            enabled,
+            expectedVersion: version,
+          })
         }
       />
       <FeatureHistory
@@ -358,7 +586,11 @@ function FeatureWorkspaces({
   path: string;
   busy: boolean;
   changes: number;
-  change: (tenantId: string, enabled: boolean | null) => Promise<void>;
+  change: (
+    tenantId: string,
+    enabled: boolean | null,
+    version: number,
+  ) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -436,7 +668,11 @@ const FeatureWorkspaceRow = memo(function FeatureWorkspaceRow({
 }: {
   workspace: Workspace;
   busy: boolean;
-  change: (tenantId: string, enabled: boolean | null) => Promise<void>;
+  change: (
+    tenantId: string,
+    enabled: boolean | null,
+    version: number,
+  ) => Promise<void>;
 }) {
   const { t } = useI18n();
   return (
@@ -462,6 +698,7 @@ const FeatureWorkspaceRow = memo(function FeatureWorkspaceRow({
             event.target.value === "follow"
               ? null
               : event.target.value === "on",
+            workspace.version,
           )
         }
       >
