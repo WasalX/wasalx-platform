@@ -280,5 +280,5 @@
   {"file": "0279_invitation_team_results_and_release_rls.sql", "sha256": "2607a534c7936e17e93ed7ee8870d52bd9dfefb2dccca1dab2e1f092592d96d5", "destructive": false},
   {"file": "0280_platform_status_and_notices.sql", "sha256": "37dc1da2fa77896172dd739c1841b6f871c819e33c2f97c8071aa3f861528301", "destructive": false},
   {"file": "0281_omnichannel_messaging_foundation.sql", "sha256": "94b94b84129bb24e21ed32befb1b5b663806419a9d4977a9f474bcfba078e944", "destructive": false},
-  {"file": "0282_omnichannel_messaging_privacy.sql", "sha256": "42de035ca3c37b008ef07126492f5fca859540ebe4940721f71ef946c658bef9", "destructive": false}
+  {"file": "0282_omnichannel_messaging_privacy.sql", "sha256": "547ae9fb49f3092f6d28cdb121c5c7ef6e1157df506cf3d1c973e9c4069b6d9a", "destructive": false}
 ]

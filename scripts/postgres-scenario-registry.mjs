@@ -63,6 +63,7 @@ export const postgresScenarioGroups = [
     "workspaceClosure",
     "platformSettings",
     "platformStatus",
+    "omnichannelMessagingPrivacy",
     "productReleases",
     "groupChatReads",
   ],

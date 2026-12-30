@@ -93,6 +93,7 @@ $$;
 
 CREATE OR REPLACE FUNCTION app.messaging_privacy_hold_active(
   tenant_value uuid,
+  kind_value text,
   id_value uuid
 )
 RETURNS boolean
@@ -102,16 +103,162 @@ SECURITY DEFINER
 SET search_path=pg_catalog,public,app,pg_temp
 SET row_security=off
 AS $$
+  WITH scoped_connections AS (
+    SELECT connection.id
+      FROM public.messaging_connections connection
+     WHERE connection.tenant_id=tenant_value
+       AND (
+         (kind_value='MESSAGING_CONNECTION' AND connection.id=id_value)
+         OR (kind_value='MESSAGING_CHANNEL_TYPE' AND connection.channel_type_id=id_value)
+         OR (kind_value='MESSAGING_PROVIDER_ADAPTER' AND connection.provider_adapter_id=id_value)
+       )
+    UNION
+    SELECT revision.connection_id
+      FROM public.messaging_connection_revisions revision
+     WHERE revision.tenant_id=tenant_value
+       AND kind_value='MESSAGING_CONNECTION_REVISION'
+       AND revision.id=id_value
+    UNION
+    SELECT route.connection_id
+      FROM public.messaging_webhook_routes route
+     WHERE route.tenant_id=tenant_value
+       AND kind_value='MESSAGING_WEBHOOK_ROUTE'
+       AND route.id=id_value
+  ),
+  scoped_conversations AS (
+    SELECT conversation.id
+      FROM public.messaging_conversations conversation
+     WHERE conversation.tenant_id=tenant_value
+       AND (
+         (kind_value='MESSAGING_CONVERSATION' AND conversation.id=id_value)
+         OR conversation.connection_id IN (SELECT id FROM scoped_connections)
+       )
+    UNION
+    SELECT conversation.id
+      FROM public.messaging_conversations conversation
+     WHERE conversation.tenant_id=tenant_value
+       AND kind_value='MESSAGING_PARTICIPANT_ADDRESS'
+       AND conversation.id=(
+         SELECT address.conversation_id
+           FROM public.messaging_participant_addresses address
+          WHERE address.tenant_id=tenant_value AND address.id=id_value
+       )
+    UNION
+    SELECT message.conversation_id
+      FROM public.messaging_messages message
+     WHERE message.tenant_id=tenant_value
+       AND kind_value='MESSAGING_MESSAGE'
+       AND message.id=id_value
+    UNION
+    SELECT message.conversation_id
+      FROM public.messaging_messages message
+      JOIN public.messaging_receipts receipt
+        ON receipt.tenant_id=message.tenant_id AND receipt.message_id=message.id
+     WHERE message.tenant_id=tenant_value
+       AND kind_value='MESSAGING_RECEIPT'
+       AND receipt.id=id_value
+  ),
+  scoped_messages AS (
+    SELECT message.id, message.tenant_id, message.conversation_id, message.sender_address_id,
+           message.legacy_normalized_message_id
+      FROM public.messaging_messages message
+     WHERE message.tenant_id=tenant_value
+       AND (
+         (kind_value='MESSAGING_MESSAGE' AND message.id=id_value)
+         OR message.conversation_id IN (SELECT id FROM scoped_conversations)
+       )
+  ),
+  scope_values(scope_type,scope_value) AS (
+    SELECT 'TENANT',tenant_value::text
+    UNION ALL
+    SELECT scope.scope_type,id_value::text
+      FROM unnest(ARRAY[
+        'ZAMMAD_TICKET','REFERENCE','PARTICIPANT','GROUP_BINDING',
+        'WHATSAPP_GROUP','ZAMMAD_USER'
+      ]::text[]) AS scope(scope_type)
+    UNION
+    SELECT 'REFERENCE',conversation.external_conversation_id
+      FROM public.messaging_conversations conversation
+     WHERE conversation.tenant_id=tenant_value
+       AND conversation.id IN (SELECT id FROM scoped_conversations)
+    UNION
+    SELECT 'WHATSAPP_GROUP',conversation.legacy_whatsapp_group_id::text
+      FROM public.messaging_conversations conversation
+     WHERE conversation.tenant_id=tenant_value
+       AND conversation.id IN (SELECT id FROM scoped_conversations)
+       AND conversation.legacy_whatsapp_group_id IS NOT NULL
+    UNION
+    SELECT 'GROUP_BINDING',binding.id::text
+      FROM public.group_bindings binding
+     WHERE binding.tenant_id=tenant_value
+       AND binding.whatsapp_group_id IN (
+         SELECT conversation.legacy_whatsapp_group_id
+           FROM public.messaging_conversations conversation
+          WHERE conversation.tenant_id=tenant_value
+            AND conversation.id IN (SELECT id FROM scoped_conversations)
+            AND conversation.legacy_whatsapp_group_id IS NOT NULL
+       )
+    UNION
+    SELECT 'PARTICIPANT',address.address_value
+      FROM public.messaging_participant_addresses address
+     WHERE address.tenant_id=tenant_value
+       AND (
+         (kind_value='MESSAGING_PARTICIPANT_ADDRESS' AND address.id=id_value)
+         OR address.conversation_id IN (SELECT id FROM scoped_conversations)
+       )
+    UNION
+    SELECT 'ZAMMAD_TICKET',link.zammad_ticket_id
+      FROM public.message_links link
+      JOIN scoped_messages message
+        ON message.tenant_id=link.tenant_id
+       AND message.legacy_normalized_message_id IS NOT NULL
+      JOIN public.normalized_messages normalized
+        ON normalized.tenant_id=message.tenant_id
+       AND normalized.id=message.legacy_normalized_message_id
+       AND normalized.connection_id=link.connection_id
+       AND normalized.external_message_id=link.external_message_id
+     WHERE link.tenant_id=tenant_value
+    UNION
+    SELECT 'REFERENCE',correlation.normalized_reference
+      FROM public.message_links link
+      JOIN scoped_messages message
+        ON message.tenant_id=link.tenant_id
+       AND message.legacy_normalized_message_id IS NOT NULL
+      JOIN public.normalized_messages normalized
+        ON normalized.tenant_id=message.tenant_id
+       AND normalized.id=message.legacy_normalized_message_id
+       AND normalized.connection_id=link.connection_id
+       AND normalized.external_message_id=link.external_message_id
+      JOIN public.case_correlations correlation
+        ON correlation.tenant_id=link.tenant_id
+       AND correlation.zammad_ticket_id=link.zammad_ticket_id
+     WHERE link.tenant_id=tenant_value
+    UNION
+    SELECT 'PARTICIPANT',normalized.external_participant_id
+      FROM scoped_messages message
+      JOIN public.normalized_messages normalized
+        ON normalized.tenant_id=message.tenant_id
+       AND normalized.id=message.legacy_normalized_message_id
+     WHERE normalized.external_participant_id IS NOT NULL
+    UNION
+    SELECT 'ZAMMAD_USER',normalized.provider_metadata->>'zammad_customer_id'
+      FROM scoped_messages message
+      JOIN public.normalized_messages normalized
+        ON normalized.tenant_id=message.tenant_id
+       AND normalized.id=message.legacy_normalized_message_id
+     WHERE normalized.provider_metadata->>'zammad_customer_id' IS NOT NULL
+  )
   SELECT EXISTS (
     SELECT 1
       FROM public.privacy_legal_holds hold
+      JOIN scope_values scope
+        ON scope.scope_type=hold.scope_type
+       AND hold.scope_sha256=encode(digest(
+         convert_to(scope.scope_type,'UTF8') || decode('00','hex') ||
+         convert_to(scope.scope_value,'UTF8'),'sha256'),'hex')
      WHERE hold.tenant_id=tenant_value
        AND hold.state='ACTIVE'
        AND (hold.expires_at IS NULL OR hold.expires_at>=clock_timestamp())
-       AND (
-         hold.scope_type='TENANT'
-         OR hold.scope_sha256=encode(digest(id_value::text,'sha256'),'hex')
-       )
   )
 $$;
 
@@ -159,7 +306,7 @@ BEGIN
     RAISE EXCEPTION 'messaging privacy mutation requires an admitted privacy target'
       USING ERRCODE='42501';
   END IF;
-  IF app.messaging_privacy_hold_active(tenant_value,row_id) THEN
+  IF app.messaging_privacy_hold_active(tenant_value,kind_value,row_id) THEN
     RAISE EXCEPTION 'messaging privacy mutation is blocked by a legal hold'
       USING ERRCODE='55000';
   END IF;
@@ -211,6 +358,10 @@ BEGIN
     IF NULLIF(current_setting('app.tenant_id',true),'') IS NULL THEN RETURN OLD; END IF;
     IF NOT app.messaging_privacy_target_authorized('MESSAGING_CONNECTION_REVISION',OLD.id) THEN
       RAISE EXCEPTION 'connection revisions are immutable' USING ERRCODE='42501';
+    END IF;
+    IF app.messaging_privacy_hold_active(OLD.tenant_id,'MESSAGING_CONNECTION_REVISION',OLD.id) THEN
+      RAISE EXCEPTION 'connection revision mutation is blocked by a legal hold'
+        USING ERRCODE='55000';
     END IF;
     RETURN OLD;
   END IF;
@@ -274,6 +425,10 @@ BEGIN
        OR NOT app.messaging_privacy_target_authorized('MESSAGING_MESSAGE',OLD.id) THEN
       RAISE EXCEPTION 'message content redaction requires an admitted privacy target'
         USING ERRCODE='42501';
+    END IF;
+    IF app.messaging_privacy_hold_active(OLD.tenant_id,'MESSAGING_MESSAGE',OLD.id) THEN
+      RAISE EXCEPTION 'message content redaction is blocked by a legal hold'
+        USING ERRCODE='55000';
     END IF;
   END IF;
   RETURN NEW;
@@ -355,9 +510,9 @@ END
 $$;
 
 REVOKE ALL ON FUNCTION app.messaging_privacy_target_authorized(text,uuid),
-  app.messaging_privacy_hold_active(uuid,uuid),app.guard_messaging_privacy_mutation(),
+  app.messaging_privacy_hold_active(uuid,text,uuid),app.guard_messaging_privacy_mutation(),
   app.audit_messaging_change(),app.preserve_messaging_revision(),
   app.enforce_messaging_version(),app.preserve_messaging_message(),
   app.preserve_messaging_receipt() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.messaging_privacy_target_authorized(text,uuid),
-  app.messaging_privacy_hold_active(uuid,uuid) TO wasalx_app,wasalx_connector_worker;
+  app.messaging_privacy_hold_active(uuid,text,uuid) TO wasalx_app,wasalx_connector_worker;
