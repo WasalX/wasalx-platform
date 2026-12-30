@@ -1121,19 +1121,6 @@ export function selectionRecord(event, base, cwd = process.cwd()) {
   };
 }
 
-export function selectionOutput(plan) {
-  return {
-    ...plan.lanes,
-    full: plan.full,
-    checks: plan.checks,
-    devInstall: plan.devInstall ?? plan.full,
-    "dev-install": plan.devInstall ?? plan.full,
-    integration: plan.integration ?? false,
-    postgresScenarios: (plan.postgresScenarios ?? []).join(","),
-    reason: plan.reason.replace(/[\r\n]/gu, " "),
-  };
-}
-
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href &&
