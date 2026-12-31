@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { ContractTestPaymentGateway } from "../packages/core/dist/billing-gateway.js";
+import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
 
 const code = (expected) => (error) => error.code === expected;
@@ -658,123 +659,7 @@ export async function verifyBilling({
         [tenant, id, "pay_1"],
       );
     const open = (await invoices()).find((item) => item.state === "OPEN");
-    const checkoutInput = {
-      invoiceId: open.id,
-      provider: "SYNTHETIC",
-      providerSessionId: "synthetic-session-1",
-      idempotencyKey: "synthetic-checkout-1",
-      state: "PENDING",
-      checkoutUrl: "https://payments.invalid/checkout/synthetic-checkout-1",
-    };
-    const checkout = await asTenant(
-      tenant,
-      "SELECT app.create_billing_checkout_session($1::jsonb) AS result",
-      [JSON.stringify(checkoutInput)],
-    );
-    assert.equal(checkout.state, "PENDING");
-    assert.equal(
-      (
-        await asTenant(
-          tenant,
-          "SELECT app.create_billing_checkout_session($1::jsonb) AS result",
-          [JSON.stringify(checkoutInput)],
-        )
-      ).duplicate,
-      true,
-      "checkout creation is idempotent",
-    );
-    await assert.rejects(
-      asTenant(
-        tenant,
-        "SELECT app.create_billing_checkout_session($1::jsonb) AS result",
-        [JSON.stringify({ ...checkoutInput, provider: "OTHER" })],
-      ),
-      code("23505"),
-      "a checkout idempotency key cannot change its provider",
-    );
-    assert.equal(
-      (
-        await asTenant(
-          tenant,
-          "SELECT app.transition_billing_checkout_session($1,$2,$3) AS result",
-          [checkout.id, "COMPLETED", checkout.revision],
-        )
-      ).state,
-      "COMPLETED",
-    );
-    const paymentMethod = await asTenant(
-      tenant,
-      "SELECT app.save_billing_payment_method($1::jsonb) AS result",
-      [
-        JSON.stringify({
-          provider: "SYNTHETIC",
-          providerMethodId: "method-1",
-          method: "CARD",
-          label: "Synthetic card",
-        }),
-      ],
-    );
-    assert.equal(paymentMethod.state, "PENDING");
-    assert.equal(
-      (
-        await asTenant(
-          tenant,
-          "SELECT app.transition_billing_payment_method($1,$2,$3) AS result",
-          [paymentMethod.id, "READY", paymentMethod.revision],
-        )
-      ).state,
-      "READY",
-    );
-    const webhook = (
-      await platform.query(
-        "SELECT app.record_billing_payment_webhook($1,$2,$3,$4,$5,$6::jsonb) AS result",
-        [
-          tenant,
-          "SYNTHETIC",
-          "event-1",
-          "sha256=synthetic-signature",
-          "a".repeat(64),
-          JSON.stringify({ kind: "PAYMENT_SETTLED", invoiceId: open.id }),
-        ],
-      )
-    ).rows[0].result;
-    assert.equal(webhook.state, "RECEIVED");
-    assert.equal(
-      (
-        await platform.query(
-          "SELECT app.record_billing_payment_webhook($1,$2,$3,$4,$5,$6::jsonb) AS result",
-          [
-            tenant,
-            "SYNTHETIC",
-            "event-1",
-            "sha256=synthetic-signature",
-            "a".repeat(64),
-            JSON.stringify({ kind: "PAYMENT_SETTLED", invoiceId: open.id }),
-          ],
-        )
-      ).rows[0].result.duplicate,
-      true,
-      "webhook event IDs are deduplicated",
-    );
-    await assert.rejects(
-      platform.query(
-        "SELECT app.record_billing_payment_webhook($1,$2,$3,$4,$5,$6::jsonb) AS result",
-        [
-          tenant,
-          "SYNTHETIC",
-          "event-1",
-          "sha256=synthetic-signature",
-          "b".repeat(64),
-          JSON.stringify({ kind: "PAYMENT_SETTLED" }),
-        ],
-      ),
-      code("23505"),
-      "a webhook event ID cannot change its payload",
-    );
-    await platform.query(
-      "SELECT app.settle_billing_gateway_payment($1,$2,1,'CARD','SYNTHETIC','gateway-payment-1','',CURRENT_DATE,'gateway-test')",
-      [tenant, open.id],
-    );
+    await verifyGateway({admin,adminUrl,app,platform,tenant,foreign,open});
     await admin.query(
       "UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1",
       [open.id],
@@ -1080,18 +965,6 @@ export async function verifyBilling({
       ),
       code("42501"),
     );
-    const paymentId = (
-      await admin.query(
-        "SELECT id FROM billing_payments WHERE provider='SYNTHETIC' AND provider_payment_id='gateway-payment-1'",
-      )
-    ).rows[0].id;
-    const refundId = (
-      await platform.query(
-        "SELECT app.refund_billing_payment($1,$2,1,'SYNTHETIC','refund-1','Synthetic test') AS id",
-        [tenant, paymentId],
-      )
-    ).rows[0].id;
-    assert.ok(refundId);
     await assert.rejects(
       app.query("SELECT app.tenant_billing_invoices(NULL,50)"),
       code("42501"),
@@ -1123,6 +996,129 @@ export async function verifyBilling({
     await Promise.all(
       [admin, app, clock, platform].map((client) => client.end()),
     );
+  }
+}
+
+async function verifyGateway({admin,adminUrl,app,platform,tenant,foreign,open}) {
+  const adapter = new ContractTestPaymentGateway();
+  const url = new URL(adminUrl);
+  url.username = "gateway_" + randomUUID().replaceAll("-", "");
+  url.password = randomUUID();
+  const login = url.username;
+  const client = new Client({connectionString:url.href,options:"-c role=wasalx_billing_gateway_client"});
+  await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${url.password}' IN ROLE wasalx_billing_gateway_client`);
+  try {
+    await client.connect();
+    const run = async (sql, values, context = tenant, connection = client) => {
+      await connection.query("BEGIN");
+      try {
+        if (context) await connection.query("SELECT set_config('app.tenant_id',$1,true)",[context]);
+        const result = await connection.query(`SELECT app.${sql} AS result`,values);
+        await connection.query("COMMIT");
+        return result.rows[0].result;
+      } catch (error) {
+        await connection.query("ROLLBACK");
+        throw error;
+      }
+    };
+    const provider = adapter.provider;
+    const checkoutKey = randomUUID();
+    const input = {invoiceId:open.id,idempotencyKey:checkoutKey,amountMinor:open.totalMinor-open.paidMinor,currency:open.currency};
+    const checkout = {...input,...await adapter.createCheckoutSession({...input,tenantId:tenant})};
+    const create = "create_billing_checkout_session($1,$2)";
+    const request = randomUUID();
+    await assert.rejects(run(create,[checkout,request]),code("42501"),"membership alone grants no tenant");
+    await admin.query("INSERT INTO billing_gateway_grants(tenant_id,login_role,provider) VALUES($1,$2::regrole,$3)",[tenant,login,provider]);
+    for (const table of ["billing_gateway_grants","billing_gateway_requests","billing_checkout_sessions","billing_payment_methods","billing_payment_webhooks","billing_payment_refunds"]) {
+      await assert.rejects(client.query(`SELECT 1 FROM ${table}`),code("42501"));
+      assert.equal((await admin.query("SELECT relrowsecurity AND relforcerowsecurity AS forced FROM pg_class WHERE oid=$1::regclass",[table])).rows[0].forced,true);
+    }
+    await assert.rejects(run(create,[checkout,request],tenant,app),code("42501"));
+    await assert.rejects(run(create,[checkout,null]),code("42501"));
+    await assert.rejects(run(create,[{...checkout,provider:"OTHER"},request]),code("42501"));
+    await assert.rejects(run(create,[{...checkout,tenantId:foreign},request]),code("42501"));
+    const session = await run(create,[checkout,request]);
+    assert.equal(session.state,"PENDING");
+    assert.equal((await run(create,[checkout,randomUUID()])).duplicate,true);
+    await assert.rejects(run(create,[{...checkout,providerSessionId:"changed"},randomUUID()]),code("23505"));
+    await admin.query("INSERT INTO billing_gateway_grants(tenant_id,login_role,provider) VALUES($1,$2::regrole,'OTHER')",[tenant,login]);
+    await assert.rejects(run(create,[{...checkout,provider:"OTHER",providerSessionId:"second"},randomUUID()]),code("23505"),"a checkout key cannot switch providers");
+    const complete = "transition_billing_checkout_session($1,'COMPLETED',$2,$3)";
+    const transition = [session.id,session.revision,randomUUID()];
+    assert.equal((await run(complete,transition)).state,"COMPLETED");
+    assert.equal((await run(complete,transition)).revision,2);
+    await assert.rejects(run(complete,[session.id,1,randomUUID()]),code("40001"));
+
+    const save = "save_billing_payment_method($1,$2)";
+    const methodInput = {provider,providerMethodId:"method-1",method:"CARD",label:"Synthetic card"};
+    const method = await run(save,[methodInput,randomUUID()]);
+    assert.equal(method.state,"PENDING");
+    const ready = "transition_billing_payment_method($1,'READY',$2,$3)";
+    assert.equal((await run(ready,[method.id,method.revision,randomUUID()])).state,"READY");
+
+    const signed = adapter.signWebhook({kind:"PAYMENT_SETTLED",eventId:"event-1",invoiceId:open.id,providerPaymentId:"gateway-payment-1",amountMinor:1,currency:open.currency,occurredAt:"2026-01-02T00:00:00Z"});
+    const event = adapter.verifyWebhook(signed.payload,signed.signature);
+    const webhook = "record_billing_payment_webhook($1,$2,$3,$4,$5,$6,$7)";
+    const payload = [tenant,provider,event.eventId,signed.signature,createHash("sha256").update(signed.payload).digest("hex"),event,randomUUID()];
+    const other = payload.with(0,foreign);
+    await assert.rejects(run(webhook,other,foreign,platform),code("42501"),"operations cannot write an arbitrary tenant webhook");
+    await assert.rejects(run(webhook,payload,null),code("42501"),"missing context");
+    await assert.rejects(run(webhook,other),code("42501"),"explicit tenant mismatch");
+    await assert.rejects(run(webhook,other,foreign),code("42501"),"spoofed tenant setting");
+    await assert.rejects(run(webhook,payload.with(1,"UNGRANTED")),code("42501"));
+    // A rolled-back write must leave neither a receipt nor either audit entry.
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT set_config('app.tenant_id',$1,true)",[tenant]);
+      await client.query(`SELECT app.${webhook}`,payload);
+    } finally {
+      await client.query("ROLLBACK");
+    }
+    assert.equal((await run(webhook,payload)).duplicate,false);
+    assert.equal((await run(webhook,payload)).state,"RECEIVED");
+    assert.equal((await run(webhook,payload)).duplicate,true);
+    const retry = payload.with(6,randomUUID());
+    assert.equal((await run(webhook,retry)).duplicate,true);
+    await assert.rejects(run(webhook,retry.with(2,"another-event")),code("23505"));
+    await assert.rejects(run(webhook,payload.with(5,{...event,amountMinor:2}).with(6,randomUUID())),code("23505"));
+
+    const settle = "settle_billing_gateway_payment($1,$2,$3,'CARD',$4,$5,'','2026-01-02',$6,$7)";
+    const payment = [tenant,event.invoiceId,event.amountMinor,provider,event.providerPaymentId,login,randomUUID()];
+    await assert.rejects(run(settle,payment.with(5,"spoofed")),code("42501"));
+    await assert.rejects(run(settle,payment.with(0,foreign),foreign),code("42501"));
+    await assert.rejects(run(settle,payment,tenant,platform),code("42501"));
+    await run(settle,payment);
+    await run(settle,payment.with(6,randomUUID()));
+    await assert.rejects(run(settle,payment.with(2,2)),code("23505"));
+    const {rows} = await admin.query("SELECT id,recorded_by FROM billing_payments WHERE tenant_id=$1 AND provider=$2 AND provider_payment_id=$3",[tenant,provider,event.providerPaymentId]);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].recorded_by,login);
+    const refund = "refund_billing_payment($1,$2,$3,$4,$5,$6,$7,$8)";
+    const reason = "Synthetic refund";
+    const result = await adapter.refund({tenantId:tenant,paymentId:rows[0].id,amountMinor:1,reason,idempotencyKey:"refund-1"});
+    const args = [tenant,rows[0].id,1,provider,result.providerRefundId,reason,result.state,randomUUID()];
+    await assert.rejects(run(refund,args.with(0,foreign),foreign),code("42501"));
+    await assert.rejects(run(refund,args,tenant,platform),code("42501"));
+    const id = await run(refund,args);
+    assert.ok(id);
+    assert.equal(await run(refund,args.with(7,randomUUID())),id);
+    await assert.rejects(run(refund,args.with(5,"changed")),code("23505"));
+    await assert.rejects(run(refund,args.with(4,"refund-2").with(7,randomUUID())),code("22023"));
+
+    const expected = ["billing.checkout_created","billing.checkout_transitioned","billing.payment_method_saved","billing.payment_method_transitioned","billing.webhook_received","billing.gateway_payment_settled","billing.payment_refunded"].sort();
+    const tenantAudit = (await admin.query("SELECT action,target_id,target_type,request_id,tenant_id,actor_type,new_value,previous_value FROM audit_events WHERE actor_id=$1 ORDER BY action",[login])).rows;
+    const platformAudit = (await admin.query("SELECT action,target_id,target_type,request_id,safe_metadata FROM platform_operations_audit_events WHERE operator_subject=$1 ORDER BY action",[login])).rows;
+    assert.deepEqual(tenantAudit.map(row=>row.action).sort(),expected);
+    assert.deepEqual(platformAudit,tenantAudit.map(({tenant_id,actor_type,new_value,previous_value,...common})=>{
+      assert.deepEqual([tenant_id,actor_type,new_value,previous_value],[tenant,"SERVICE",{},null]);
+      return {...common,safe_metadata:{tenant_id:tenant}};
+    }));
+    assert.equal(new Set(tenantAudit.map(row=>row.request_id)).size,expected.length);
+    await admin.query("DELETE FROM billing_gateway_grants WHERE tenant_id=$1 AND login_role=$2::regrole",[tenant,login]);
+    await assert.rejects(run(webhook,payload),code("42501"),"replay rechecks permissions");
+  } finally {
+    await client.end();
+    await admin.query(`DROP ROLE ${login}`);
   }
 }
 

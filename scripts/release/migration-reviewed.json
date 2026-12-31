@@ -304,5 +304,5 @@
   {"file": "0303_zatca_conformance_gate.sql", "sha256": "581843ec3e19b9588d619968ac0919b1365120d71f212ee6533d5e82125fee53", "destructive": false},
   {"file": "0304_zatca_conformance_freshness.sql", "sha256": "2330ed5c7c69b9695ca293f76bdf884d1accf4e9d2cf0c923531810f719d9a7f", "destructive": false},
   {"file": "0305_privacy_request_lifecycle.sql", "sha256": "a5ffab60e2791056b0ace70e048b68a88a07e56a8a109cc4cf8eeb878b69b6b7", "destructive": false},
-  {"file": "0306_billing_gateway.sql", "sha256": "9de873c0827ada3de48b28c1f9454eddb805f2d849df2db74f79c73229e857eb", "destructive": false}
+  {"file": "0306_billing_gateway.sql", "sha256": "94b767a1d35f18218d60d2a6a2ad4ac266b32880f5909d11fe570cc867a8227f", "destructive": false}
 ]
