@@ -6,14 +6,18 @@ import {
   Delete,
   Get,
   NotFoundException,
+  Optional,
   Param,
   Put,
+  Query,
   Req,
 } from "@nestjs/common";
 import { personNameProblem } from "@wasalx/core/operator-field-rules";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { IdentityAccountsService } from "./identity-accounts.service.js";
+import { SignInHistoryService } from "./sign-in-history.service.js";
+import { listCursor, listLimit } from "./list-pagination.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import type { AuthenticatedRequest } from "./types.js";
@@ -24,6 +28,7 @@ export class OwnAccountController {
   constructor(
     private readonly database: DatabaseService,
     private readonly accounts: IdentityAccountsService,
+    @Optional() private readonly history?: SignInHistoryService,
   ) {}
 
   @Get()
@@ -66,6 +71,22 @@ export class OwnAccountController {
             right.last_active_at.localeCompare(left.last_active_at),
         ),
     };
+  }
+
+  @Get("sign-in-history")
+  @Requires("account:own")
+  async signInHistory(
+    @Req() request: AuthenticatedRequest,
+    @Query("cursor") cursorValue?: string,
+    @Query("limit") limitValue?: string,
+  ) {
+    if (!this.history) return { events: [], next_cursor: null };
+    return this.history.page(
+      request.principal.tenantId,
+      request.principal.userId,
+      listCursor(cursorValue),
+      listLimit(limitValue),
+    );
   }
 
   @Put("name")

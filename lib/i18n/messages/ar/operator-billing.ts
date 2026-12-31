@@ -158,4 +158,6 @@ export const arabicOperatorBillingMessages = {
     "تعذّر الوصول إلى الهيئة. حاول مرة أخرى برمز جديد.",
   "operatorBilling.zatca.error.ZATCA_SELLER_INCOMPLETE":
     "احفظ أولًا اسم البائع ورقمه الضريبي ورقم السجل وعنوانه الكامل.",
+  "operatorBilling.zatca.error.ZATCA_CONFORMANCE_REQUIRED":
+    "شغّل اختبارات المطابقة الاصطناعية لزاتكا قبل التفعيل في الإنتاج.",
 } as const satisfies MessageDictionary;

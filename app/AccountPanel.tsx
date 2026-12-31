@@ -1,9 +1,8 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import styles from "./AccountPanel.module.css";
 import { AlertPreferences } from "./AlertPreferences";
-import { AccountSecurity } from "./AccountSecurity";
 import { AvailabilityRow } from "./AvailabilityRow";
 import { Avatar, Card, SectionHead } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
@@ -12,6 +11,12 @@ import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { setSlashShortcut, useSlashShortcut } from "./slash-shortcut";
 
 export type ThemeChoice = "system" | "light" | "dark";
+
+const AccountSecurity = lazy(() =>
+  import("./AccountSecurity").then(({ AccountSecurity: component }) => ({
+    default: component,
+  })),
+);
 
 // The shell loads both at once, only when the account page opens.
 export { WorkspaceSwitcher } from "./WorkspaceSwitcher";
@@ -100,10 +105,12 @@ export function AccountPanel(props: {
         ) : null}
       </Card>
       <AlertPreferences mutationHeaders={props.mutationHeaders} />
-      <AccountSecurity
-        mutationHeaders={props.mutationHeaders}
-        onRenamed={props.onRenamed}
-      />
+      <Suspense fallback={null}>
+        <AccountSecurity
+          mutationHeaders={props.mutationHeaders}
+          onRenamed={props.onRenamed}
+        />
+      </Suspense>
       <Card aria-labelledby="account-workspaces" className={styles.workspaces}>
         <SectionHead id="account-workspaces" title={t("account.workspaces")} />
         {props.workspace}

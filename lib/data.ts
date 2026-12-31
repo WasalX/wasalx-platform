@@ -691,7 +691,7 @@ function auditTargetFilter(targetId: string | undefined) {
   };
 }
 
-export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string;filter?:AuditFilter}){
+export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string;filter?:AuditFilter;format?:"csv"|"json"}){
   if(controlPlaneMode)return(await controlPlane()).exportAuditCsv(input);
   const target = auditTargetFilter(input.targetId);
   const source=fixtureMode
@@ -701,7 +701,11 @@ export async function exportAuditCsv(input:{from:string;to:string;limit:number;t
       TENANT_ID,input.from,input.to,...target.values,
     );
   const rows=(await source).filter(row=>matchesAuditFilter(row,input.filter??{})).slice(0,input.limit);
-  return{body:auditCsv(rows),filename:`wasalx-audit-${input.from.slice(0,10)}-${input.to.slice(0,10)}.csv`};
+  const format = input.format ?? "csv";
+  const body = format === "json"
+    ? JSON.stringify({items: rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, redactAuditValue(value)]))), truncated: false})
+    : auditCsv(rows);
+  return{body,filename:`wasalx-audit-${input.from.slice(0,10)}-${input.to.slice(0,10)}.${format}`,contentType:format === "json" ? "application/json; charset=utf-8" : "text/csv; charset=utf-8"};
 }
 
 export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude",targetId?:string,filter:AuditFilter={}){

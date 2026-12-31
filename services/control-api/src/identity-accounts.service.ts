@@ -166,6 +166,35 @@ export class IdentityAccountsService implements OnModuleDestroy {
     await this.remove(`/sessions/${encodeURIComponent(id)}`);
   }
 
+  /** Disables an identity and revokes every session after its final workspace membership ends. */
+  async offboard(subject: string) {
+    const path = userPath(subject);
+    const found = await this.admin("GET", path);
+    if (found.status === 404) {
+      await found.body?.cancel();
+      return false;
+    }
+    if (found.status !== 200) {
+      discardBody(found);
+      throw unavailable(`offboard_read_${found.status}`);
+    }
+    const user = await boundedJson(found);
+    if (!user || typeof user !== "object")
+      throw unavailable("offboard_read_invalid");
+    const disabled = await this.admin("PUT", path, {
+      ...(user as Record<string, unknown>),
+      enabled: false,
+    });
+    await disabled.body?.cancel();
+    if (disabled.status !== 204 && disabled.status !== 404)
+      throw unavailable(`offboard_disable_${disabled.status}`);
+    const logout = await this.admin("POST", `${path}/logout`);
+    await logout.body?.cancel();
+    if (logout.status !== 204 && logout.status !== 404)
+      throw unavailable(`offboard_logout_${logout.status}`);
+    return true;
+  }
+
   async removeCredential(subject: string, id: string) {
     await this.remove(
       `${userPath(subject)}/credentials/${encodeURIComponent(id)}`,

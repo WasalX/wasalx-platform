@@ -1015,8 +1015,6 @@ export const englishTenantMessages = {
   "tenant.settings.general.disclosureMessage": "Message",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · If you change the text, each group gets the new one once, with its next case confirmation. Turning a group on does not send it.",
-  "companySignIn.intro":
-    "Let people sign in with your company account, such as Microsoft Entra ID or Google Workspace.",
   "companySignIn.unavailable":
     "Company sign-in is not set up on this installation yet. Ask WasalX support to turn it on.",
   "companySignIn.ready": "Ready",
@@ -1859,14 +1857,14 @@ export const englishTenantMessages = {
   "tenant.audit.export.notice": "Audit log from {from} to {to} downloaded.",
   "tenant.audit.export.dismissLabel": "Dismiss export confirmation",
   "tenant.audit.export.title": "Export the audit log",
-  "tenant.audit.export.body": "Passwords, keys and message text are left out.",
+  "tenant.audit.export.body": "Passwords, keys and messages are left out.",
   "tenant.audit.export.close": "Close audit export",
   "tenant.audit.export.from": "From (UTC)",
   "tenant.audit.export.through": "Through (UTC)",
   "tenant.audit.export.maximumRows": "Maximum rows",
   "tenant.audit.export.audited": "This export is recorded",
   "tenant.audit.export.auditedBody":
-    "Your name, the dates and the number of rows are added to the audit log.",
+    "Added to the audit log.",
   "tenant.audit.export.preparing": "Preparing…",
   "tenant.audit.export.download": "Download CSV",
   "tenant.audit.actions.dismiss": "Dismiss",

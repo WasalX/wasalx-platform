@@ -17,6 +17,7 @@ import {
   Req,
   SetMetadata,
   UnauthorizedException,
+  Optional,
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -25,6 +26,9 @@ import { AuthService } from "./auth.service.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
+import { IdentityAccountsService } from "./identity-accounts.service.js";
+import { IdentityOffboardingService } from "./identity-offboarding.service.js";
+import { identityOffboardingMaxAttemptsFromEnvironment } from "./identity-offboarding-policy.js";
 import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
@@ -44,6 +48,7 @@ import {
 } from "@wasalx/core/operator-field-rules";
 import { workspaceContactEmailValid, workspaceTimeZoneValid } from "@wasalx/core/workspace-profile";
 
+const IDENTITY_OFFBOARDING_MAX_ATTEMPTS = identityOffboardingMaxAttemptsFromEnvironment();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const THEMES = new Set(["LIGHT", "DARK", "SYSTEM"]);
 const LOCALES = new Set(["en", "ar"]);
@@ -77,6 +82,7 @@ type MemberRow = {
   version: string | number;
   created_at: string;
   updated_at: string;
+  oidc_subject?: string;
 };
 
 /** A support team an invited person joins, by its help desk ID. */
@@ -115,6 +121,8 @@ export class TenantAdministrationController {
     private readonly auth: AuthService,
     private readonly nativeMembership: NativeMembershipService,
     private readonly helpDeskTimeZone: HelpDeskTimeZoneService,
+    @Optional() private readonly accounts?: IdentityAccountsService,
+    @Optional() private readonly offboarding?: IdentityOffboardingService,
   ) {}
 
   @Get("settings/workspace")
@@ -630,6 +638,7 @@ export class TenantAdministrationController {
         const livePrincipal = await activeActorPrincipal(client, request.principal);
         const previous = await memberForUpdate(client, request.principal.tenantId, id);
         if (!previous) throw new NotFoundException("Team member not found");
+        if (previous.oidc_subject) await lockIdentityMembershipWrites(client, previous.oidc_subject);
         const changesAccess = role !== previous.role || state !== previous.state;
         const numberOnlySelfUpdate = previous.user_id === livePrincipal.userId
           && !changesAccess && body.whatsappNumbers !== undefined;
@@ -640,6 +649,9 @@ export class TenantAdministrationController {
         if (Number(previous.version) !== expectedVersion) {
           throw new ConflictException("The membership changed; reload before saving");
         }
+        const offboarded = state === "SUSPENDED" && previous.state === "ACTIVE" && previous.oidc_subject
+          ? await offboardFinalIdentity(client, previous.oidc_subject, id, this.accounts)
+          : false;
         const updated = (await client.query<MemberRow>(
           `UPDATE tenant_memberships
               SET role=$3,state=$4,version=version+1,updated_by=$5,updated_at=now(),
@@ -650,6 +662,7 @@ export class TenantAdministrationController {
               (SELECT display_name FROM users WHERE id=user_id) AS display_name`,
           [request.principal.tenantId, id, role, state, livePrincipal.userId, body.whatsappNumbers !== undefined, whatsappNumbers ?? []],
         )).rows[0]!;
+        if (offboarded) await enqueueIdentityOffboarding(client, previous.oidc_subject!, previous.user_id, this.accounts);
         await appendAudit(client, livePrincipal, {
           action: "team.membership_updated",
           targetType: "tenant_membership",
@@ -658,10 +671,17 @@ export class TenantAdministrationController {
           previousValue: { user_id: previous.user_id, role: previous.role, state: previous.state, version: Number(previous.version), whatsapp_numbers_registered: (previous.whatsapp_numbers ?? []).length },
           newValue: { user_id: updated.user_id, role: updated.role, state: updated.state, version: Number(updated.version), whatsapp_numbers_registered: updated.whatsapp_numbers.length, whatsapp_numbers_changed: JSON.stringify(previous.whatsapp_numbers ?? []) !== JSON.stringify(updated.whatsapp_numbers) },
         });
-        return { ...updated, version: Number(updated.version), is_current_user: updated.user_id === livePrincipal.userId };
+        if (offboarded) await appendAudit(client, livePrincipal, {
+          action: "account.offboarded", targetType: "user", targetId: previous.user_id,
+          requestId: String(request.id), newValue: { reason: "final_workspace_membership_suspended" },
+        });
+        return { ...updated, version: Number(updated.version), is_current_user: updated.user_id === livePrincipal.userId, oidc_subject: previous.oidc_subject };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
-      return result;
+      this.offboarding?.wake();
+      const { oidc_subject, ...publicResult } = result;
+      void oidc_subject;
+      return publicResult;
     } catch (error) {
       if (lastOwnerError(error)) throw new ConflictException("Every workspace must retain at least one active owner");
       throw error;
@@ -678,17 +698,22 @@ export class TenantAdministrationController {
     assertUuid(id, "Membership ID");
     const expectedVersion = positiveInteger(body.expectedVersion, "Membership version");
     try {
-      const result = await this.database.withTenant(request.principal.tenantId, async (client) => {
+      await this.database.withTenant(request.principal.tenantId, async (client) => {
         await lockTenantMembershipWrites(client, request.principal.tenantId);
         const livePrincipal = await activeActorPrincipal(client, request.principal);
         const previous = await memberForUpdate(client, request.principal.tenantId, id);
         if (!previous) throw new NotFoundException("Team member not found");
+        if (previous.oidc_subject) await lockIdentityMembershipWrites(client, previous.oidc_subject);
         assertCanManageMember(livePrincipal, previous);
         await requirePrivilegedAuthentication(client, livePrincipal, "removing a team member");
         if (Number(previous.version) !== expectedVersion) {
           throw new ConflictException("The membership changed; reload before removing it");
         }
+        const offboarded = previous.state === "ACTIVE" && previous.oidc_subject
+          ? await offboardFinalIdentity(client, previous.oidc_subject, id, this.accounts)
+          : false;
         await client.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND id=$2", [request.principal.tenantId, id]);
+        if (offboarded) await enqueueIdentityOffboarding(client, previous.oidc_subject!, previous.user_id, this.accounts);
         await appendAudit(client, livePrincipal, {
           action: "team.membership_removed",
           targetType: "tenant_membership",
@@ -697,15 +722,21 @@ export class TenantAdministrationController {
           previousValue: { user_id: previous.user_id, email: previous.email, role: previous.role, state: previous.state },
           newValue: { state: "REMOVED" },
         });
-        return { id, removed: true };
+        if (offboarded) await appendAudit(client, livePrincipal, {
+          action: "account.offboarded", targetType: "user", targetId: previous.user_id,
+          requestId: String(request.id), newValue: { reason: "final_workspace_membership_lost" },
+        });
+        return { id, removed: true, user_id: previous.user_id, oidc_subject: previous.oidc_subject };
       });
       this.nativeMembership?.wake(request.principal.tenantId);
-      return result;
+      this.offboarding?.wake();
+      return { id, removed: true };
     } catch (error) {
       if (lastOwnerError(error)) throw new ConflictException("Every workspace must retain at least one active owner");
       throw error;
     }
   }
+
 
   @Post("invitations/accept")
   @SetMetadata(PUBLIC_ROUTE, true)
@@ -883,6 +914,34 @@ async function lockTenantMembershipWrites(client: PoolClient, tenantId: string) 
   await client.query("SELECT app.lock_tenant_membership_writes($1)", [tenantId]);
 }
 
+async function lockIdentityMembershipWrites(client: PoolClient, subject: string) {
+  await client.query("SELECT app.lock_identity_membership_writes($1)", [subject]);
+}
+
+async function offboardFinalIdentity(client: PoolClient, subject: string, membershipId: string, accounts: IdentityAccountsService | undefined) {
+  if (!accounts?.enabled) return false;
+  const otherActive = (await client.query<{ active: boolean }>(`SELECT EXISTS (
+       SELECT 1 FROM tenant_memberships membership JOIN users person ON person.id=membership.user_id
+       WHERE person.oidc_subject=$1 AND membership.state='ACTIVE' AND membership.id<>$2
+     ) AS active`, [subject, membershipId])).rows[0]?.active === true;
+  if (otherActive) return false;
+  return true;
+}
+
+async function enqueueIdentityOffboarding(client: PoolClient, subject: string, userId: string, accounts: IdentityAccountsService | undefined) {
+  if (!accounts?.enabled) return;
+  await client.query(
+    `INSERT INTO identity_offboarding_jobs (subject,user_id,max_attempts) VALUES ($1,$2,$3)
+     ON CONFLICT (subject) DO UPDATE SET user_id=excluded.user_id,
+       state=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN 'PENDING' ELSE identity_offboarding_jobs.state END,
+       attempts=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN 0 ELSE identity_offboarding_jobs.attempts END,
+       max_attempts=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN excluded.max_attempts ELSE identity_offboarding_jobs.max_attempts END,
+       available_at=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN now() ELSE identity_offboarding_jobs.available_at END,
+       completed_at=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN NULL ELSE identity_offboarding_jobs.completed_at END,
+       last_error_code=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN NULL ELSE identity_offboarding_jobs.last_error_code END,
+       updated_at=now()`, [subject, userId, IDENTITY_OFFBOARDING_MAX_ATTEMPTS]);
+}
+
 async function activeActorPrincipal(
   client: PoolClient,
   principal: AuthenticatedRequest["principal"],
@@ -899,7 +958,7 @@ async function activeActorPrincipal(
 
 async function memberForUpdate(client: PoolClient, tenantId: string, id: string) {
   return (await client.query<MemberRow>(
-    `SELECT m.id,m.user_id,u.email,u.display_name,m.role,m.state,m.version,m.whatsapp_numbers,m.created_at,m.updated_at
+    `SELECT m.id,m.user_id,u.email,u.display_name,u.oidc_subject,m.role,m.state,m.version,m.whatsapp_numbers,m.created_at,m.updated_at
        FROM tenant_memberships m JOIN users u ON u.id=m.user_id
       WHERE m.tenant_id=$1 AND m.id=$2 FOR UPDATE OF m`,
     [tenantId, id],

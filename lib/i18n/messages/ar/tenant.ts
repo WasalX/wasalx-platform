@@ -974,8 +974,6 @@ export const arabicTenantMessages = {
   "tenant.settings.general.disclosureMessage": "الرسالة",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · إذا غيّرت النص، تصل الصيغة الجديدة إلى كل مجموعة مرة واحدة مع تأكيد الحالة التالية. لا يرسله تشغيل المجموعة.",
-  "companySignIn.intro":
-    "اسمح للأشخاص بتسجيل الدخول بحساب شركتك، مثل Microsoft Entra ID أو Google Workspace.",
   "companySignIn.unavailable":
     "تسجيل الدخول عبر الشركة غير مُعدّ في هذا النظام بعد. اطلب من دعم WasalX تفعيله.",
   "companySignIn.ready": "جاهز",
@@ -1792,7 +1790,7 @@ export const arabicTenantMessages = {
   "tenant.audit.export.maximumRows": "الحد الأقصى للصفوف",
   "tenant.audit.export.audited": "يُسجَّل هذا التصدير",
   "tenant.audit.export.auditedBody":
-    "يُضاف اسمك والتواريخ وعدد الصفوف إلى سجل التدقيق.",
+    "أُضيف إلى سجل التدقيق.",
   "tenant.audit.export.preparing": "جارٍ التجهيز…",
   "tenant.audit.export.download": "تنزيل CSV",
   "tenant.audit.actions.dismiss": "تجاهل",

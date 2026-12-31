@@ -6,11 +6,15 @@ export type CompanySignInSettings = {
   /** The current session came through this company sign-in, which proves it works. */
   signed_in_with_it: boolean;
   provider: {
+    protocol: "oidc" | "saml";
     name: string;
     issuer: string;
     client_id: string;
     required: boolean;
     version: number;
+    saml_entity_id?: string | null;
+    saml_sso_url?: string | null;
+    saml_certificate?: string | null;
   } | null;
   domains: Array<{
     domain: string;

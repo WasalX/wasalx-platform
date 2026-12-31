@@ -63,13 +63,18 @@ test("demo audit list and CSV match UUID targets before limiting and preserve op
 
   for (const [input, expected] of [[uuid.toLowerCase(), [uuid]], [opaque, [opaque]], [opaque.toLowerCase(), []]]) {
     assert.deepEqual((await getAuditEvents(undefined, "include", input)).map(({ target }) => target), expected);
-    const { body } = await exportAuditCsv({ from, to, limit: 1, targetId: input });
+    const { body, contentType } = await exportAuditCsv({ from, to, limit: 1, targetId: input });
+    assert.equal(contentType, "text/csv; charset=utf-8");
     assert.deepEqual(
       body.trim().split("\r\n").slice(1).map((row) => row.split(",")[3]),
       expected.map((target) => `"${target}"`),
     );
   }
   assert.deepEqual((await getAuditEvents(undefined, "include", longOpaque)).map(({ target }) => target), [longOpaque]);
+  const json = await exportAuditCsv({ from, to, limit: 1, targetId: uuid, format: "json" });
+  assert.equal(json.contentType, "application/json; charset=utf-8");
+  assert.match(json.filename, /\.json$/u);
+  assert.deepEqual(JSON.parse(json.body).items.map(({ target }) => target), [uuid]);
 });
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
@@ -398,6 +403,30 @@ test("audit filters combine by area, person and time, and the export records wha
     await assert.rejects(controller.list(request, undefined, undefined, undefined, undefined, invalid), BadRequestException, JSON.stringify(invalid));
 });
 
+test("tenant audit export metadata reconstructs every filter and requested format", async () => {
+  const calls = [];
+  const controller = new AuditController({ withTenant: async (_tenant, run) => run({ query: async (sql, values) => { calls.push({ sql, values }); return { rows: [] }; } }) });
+  const from = "2026-08-01T00:00:00.000Z";
+  const to = "2026-08-02T00:00:00.000Z";
+  const filter = { area: "connection", actor: actorId, action: "connection.updated", outcome: "FAILED", targetType: "connection", targetId: "connection-1", format: "json" };
+  await controller.export(request, { header() { return this; }, send() { return this; } }, from, to, "10", filter.targetId, filter);
+  const metadata = calls.find(({ sql }) => sql.includes("INSERT INTO audit_events")).values[6];
+  assert.deepEqual(metadata, { from, to, area: filter.area, actor: filter.actor, action: filter.action, outcome: filter.outcome, targetType: filter.targetType, targetId: filter.targetId, format: filter.format, requested_limit: 10, exported_rows: 0, redaction_policy: "SECRET_AND_MESSAGE_FIELDS" });
+});
+
+test("platform audit CSV includes the event outcome column and value", () => {
+  const csv = platformAuditCsv([{ id: actorId, created_at: "2026-08-01T00:00:00.123456Z", operator_subject: "operator", operator_name: null, is_self: false, action: "auth.denied", outcome: "DENIED", target_type: "authorization", target_id: tenantId, tenant_id: tenantId, tenant_name: null, details: null, request_id: "request" }]);
+  const [header, row] = csv.replace(/^\uFEFF/u, "").trimEnd().split("\r\n");
+  assert.match(header, /"outcome"/u);
+  assert.match(row, /"auth\.denied","DENIED","authorization"/u);
+});
+
+test("tenant audit BFF selects JSON response headers and validates the format", async () => {
+  const source = await readFile(new URL("../app/api/audit/export/route.ts", import.meta.url), "utf8");
+  assert.match(source, /result\.contentType \?\? \(input\.format === "json" \? "application\/json; charset=utf-8" : "text\/csv; charset=utf-8"\)/u);
+  assert.match(source, /format !== "csv" && format !== "json"/u);
+});
+
 test("the operators' log validates filters before storage and exports redacted, spreadsheet-safe rows", async () => {
   const calls = [];
   const row = {
@@ -424,4 +453,36 @@ test("the operators' log validates filters before storage and exports redacted, 
   assert.match(csv, /'=operator/u);
   assert.match(csv, /\[REDACTED\]/u);
   assert.doesNotMatch(csv, /must-not-export/u);
+});
+
+test("tenant audit exact filters are server-side and JSON export reports redacted truncation", async () => {
+  const calls = [];
+  const row = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab", actor_type: "USER", actor_id: actorId, actor_display_name: "Auditor", action: "auth.denied", target_type: "authorization", target_id: "member-1", request_id: "request-1", created_at: "2026-08-01T00:00:00.000Z", outcome: "DENIED", previous_value: null, new_value: { token: "secret" } };
+  const controller = new AuditController({ withTenant: async (_tenant, run) => run({ query: async (sql, values) => { calls.push({ sql, values }); return sql.includes("INSERT INTO audit_events") ? { rows: [] } : { rows: [row, { ...row, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }] }; } }) });
+  const reply = { headers: new Map(), header(name, value) { this.headers.set(name, value); return this; }, send(value) { this.body = value; return this; } };
+  await controller.export(request, reply, "2026-08-01", "2026-08-02", "1", undefined, { action: "auth.denied", outcome: "DENIED", targetType: "authorization", format: "json" });
+  const query = calls.find(({ sql }) => sql.includes("FROM audit_events"));
+  assert.match(query.sql, /a\.action=\$5/u);
+  assert.match(query.sql, /a\.target_type=\$6/u);
+  assert.match(query.sql, /a\.outcome=\$7/u);
+  assert.deepEqual(query.values.slice(-3), ["auth.denied", "authorization", "DENIED"]);
+  assert.equal(reply.headers.get("content-type"), "application/json; charset=utf-8");
+  const body = JSON.parse(reply.body);
+  assert.equal(body.truncated, true);
+  assert.equal(body.items[0].new_value.token, "[REDACTED]");
+});
+
+test("platform audit forwards exact filters and supports audited JSON export", async () => {
+  const calls = [];
+  const row = { id: actorId, created_at: "2026-08-01T00:00:00.123456Z", operator_subject: "operator", operator_name: null, is_self: true, action: "auth.denied", target_type: "authorization", target_id: tenantId, tenant_id: tenantId, tenant_name: "Example", outcome: "DENIED", details: { password: "secret" }, request_id: "request" };
+  const controller = new PlatformAuditController({ audit: async (filter) => { calls.push(filter); return { items: [row], next_cursor: null, truncated: false }; } });
+  const operatorRequest = { id: "request", platformOperator: { subject: "operator" } };
+  const page = await controller.list(operatorRequest, { action: "auth.denied", outcome: "DENIED", targetType: "authorization", targetId: tenantId });
+  assert.equal(page.truncated, false);
+  assert.equal(calls[0].action, "auth.denied");
+  assert.equal(calls[0].outcome, "DENIED");
+  const reply = { headers: new Map(), header(name, value) { this.headers.set(name, value); return this; }, send(value) { this.body = value; return this; } };
+  await controller.export(operatorRequest, { format: "json", action: "auth.denied" }, reply);
+  assert.equal(reply.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(JSON.parse(reply.body).items[0].details.password, "[REDACTED]");
 });

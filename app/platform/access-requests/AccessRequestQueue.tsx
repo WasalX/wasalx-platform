@@ -25,7 +25,8 @@ type Page = { items: AccessRequest[]; next_cursor: string | null };
 type View = "open" | "closed";
 
 const tones = {
-  NEW: "warning",
+  PENDING: "warning",
+  APPROVING: "warning",
   CONTACTED: "neutral",
   ACCEPTED: "success",
   DECLINED: "neutral",
@@ -40,6 +41,7 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string>();
   const [deleting, setDeleting] = useState<string>();
+  const decisionKeys = useRef(new Map<string, string>());
   const heading = useRef<HTMLHeadingElement>(null);
 
   const fetchPage = useCallback(
@@ -142,6 +144,33 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function decide(request: AccessRequest, decision: "approve" | "decline") {
+    setBusy(true);
+    setFeedback(undefined);
+    const key = decisionKeys.current.get(`${request.id}:${decision}`) ?? crypto.randomUUID();
+    decisionKeys.current.set(`${request.id}:${decision}`, key);
+    try {
+      let body: Record<string, unknown> = { expectedVersion: request.version };
+      if (decision === "approve") {
+        const options = await platformRequest<{ regions: string[]; resourceProfiles: string[]; zammadVersions: string[] }>(operator, "tenants/deployment-options");
+        body = {
+          ...body,
+          slug: request.organization.normalize("NFKD").replace(/[^a-z0-9]+/giu, "-").replace(/^-|-$/gu, "").toLowerCase().slice(0, 63) || `workspace-${request.id.slice(0, 8)}`,
+          retentionDays: 90,
+          deployment: { region: options.regions[0], resourceProfile: options.resourceProfiles[0], zammadVersion: options.zammadVersions[0] },
+        };
+      }
+      await platformRequest(operator, `access-requests/${request.id}/${decision}`, { method: "POST", body, idempotencyKey: key });
+      decisionKeys.current.delete(`${request.id}:${decision}`);
+      setPage((current) => current && { ...current, items: current.items.filter((item) => item.id !== request.id) });
+      heading.current?.focus();
+    } catch (error) {
+      const conflict = error instanceof Error && "status" in error && (error.status === 409 || error.status === 404);
+      if (conflict) await reload();
+      setFeedback(t(conflict ? "public.queue.conflict" : "public.queue.changeFailed"));
+    } finally { setBusy(false); }
   }
 
   const actionButton = (
@@ -271,15 +300,13 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
                 </InlineConfirmation>
               ) : (
                 <div className="wx-card-actions">
-                  {request.state === "NEW"
+                  {request.state === "PENDING"
                     ? actionButton(request, "CONTACTED")
                     : null}
-                  {view === "open"
-                    ? [
-                        actionButton(request, "ACCEPTED"),
-                        actionButton(request, "DECLINED"),
-                      ]
-                    : null}
+                  {view === "open" && (request.state === "PENDING" || request.state === "CONTACTED") ? <>
+                    <Button disabled={busy} {...busyButton(busy)} onClick={() => void decide(request, "approve")} aria-label={t("public.queue.actionFor", { action: t("public.queue.action.APPROVE"), organization: request.organization })}>{t("public.queue.action.APPROVE")}</Button>
+                    <Button disabled={busy} {...busyButton(busy)} onClick={() => void decide(request, "decline")} aria-label={t("public.queue.actionFor", { action: t("public.queue.action.DECLINE"), organization: request.organization })}>{t("public.queue.action.DECLINE")}</Button>
+                  </> : null}
                   <Button
                     variant="danger"
                     disabled={busy}

@@ -9,6 +9,10 @@ import {
 export type AuditFilter = {
   area?: AuditArea;
   actor?: string;
+  action?: string;
+  outcome?: "SUCCESS" | "DENIED" | "FAILED";
+  targetType?: string;
+  targetId?: string;
   from?: string;
   to?: string;
 };
@@ -35,6 +39,22 @@ export function parseAuditFilter(
   if (actor !== null) {
     if (!isAuditActor(actor)) throw new Error("Audit actor is invalid");
     filter.actor = actor.toLowerCase();
+  }
+  const exactText = (key: "action" | "targetType" | "targetId") => {
+    const value = query.get(key);
+    if (value === null) return;
+    if (!value || value.length > 255 || /[\p{Cc}\p{Cf}]/u.test(value))
+      throw new Error(`Audit ${key} is invalid`);
+    filter[key] = value;
+  };
+  exactText("action");
+  exactText("targetType");
+  exactText("targetId");
+  const outcome = query.get("outcome");
+  if (outcome !== null) {
+    if (!["SUCCESS", "DENIED", "FAILED"].includes(outcome))
+      throw new Error("Audit outcome is invalid");
+    filter.outcome = outcome as AuditFilter["outcome"];
   }
   if (!dates) return filter;
   for (const key of ["from", "to"] as const) {
@@ -68,6 +88,10 @@ export function matchesAuditFilter(
   return (
     (!filter.area || auditArea(row.action) === filter.area) &&
     (!filter.actor || actorMatches(row, filter.actor)) &&
+    (!filter.action || String(row.action ?? "") === filter.action) &&
+    (!filter.outcome || String(row.outcome ?? "SUCCESS") === filter.outcome) &&
+    (!filter.targetType || String(row.target_type ?? "") === filter.targetType) &&
+    (!filter.targetId || String(row.target_id ?? row.target ?? "") === filter.targetId) &&
     (!filter.from || time >= Date.parse(filter.from)) &&
     (!filter.to || time < Date.parse(filter.to))
   );

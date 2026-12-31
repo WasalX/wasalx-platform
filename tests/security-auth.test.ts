@@ -191,7 +191,7 @@ test("verified OIDC assurance is propagated and every existing privileged operat
   assert.match(privacyPrincipal, /current\.current_role !== principal\.role[\s\S]*can\(current\.current_role, permission\)[\s\S]*await requirePrivilegedAuthentication\(client, principal, action\)/);
   assert.match(privacyPrincipal, /\[principal\.userId,principal\.subject,principal\.email,principal\.role\]/);
   const privacyAdmission = files[2]!.split("private async privacyAdmission(")[1]!.split("private async savePrivacyAdmission(")[0]!;
-  assert.match(privacyAdmission, /kind === "HOLD" \? "privacy:hold:write" : kind === "DELETE" \? "privacy:delete" : "privacy:export"/);
+  assert.match(privacyAdmission, /kind === "HOLD" \? "privacy:hold:write" : kind === "DELETE" \? "privacy:delete" : kind === "CORRECTION" \? "privacy:correction" : "privacy:export"/);
   const admission = privacyAdmission.indexOf("await this.requirePrivacyPrincipal(");
   assert.ok(privacyAdmission.indexOf("pg_advisory_xact_lock") >= 0 && privacyAdmission.indexOf("bot-flow:") >= 0);
   assert.ok(privacyAdmission.indexOf("pg_advisory_xact_lock") < admission && privacyAdmission.indexOf("bot-flow:") < admission, "current identity and fresh MFA must follow both lock waits");

@@ -3,6 +3,8 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { CompanySignInSettings } from "../../lib/company-sign-in.ts";
 import type { MessageKey } from "../../lib/i18n/messages/index.ts";
+import { arabicCompanySignInLabels } from "../../lib/i18n/messages/ar/company-sign-in.ts";
+import { englishCompanySignInLabels } from "../../lib/i18n/messages/en/company-sign-in.ts";
 import { Card, Row, SectionHead, Tag } from "../design-system/kit";
 import { Button } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
@@ -25,6 +27,7 @@ const PROBLEMS: Readonly<Record<string, MessageKey>> = {
   REAUTHENTICATION_REQUIRED: "companySignIn.error.reauthenticate",
 };
 type Problem = { message: string; reauthenticate: boolean };
+type FieldLabel = MessageKey | { text: string };
 
 /** The workspace's own sign-in provider. Every change saves by itself, apart from the settings form. */
 export function CompanySignIn({
@@ -34,13 +37,18 @@ export function CompanySignIn({
   editable: boolean;
   mutationHeaders: Record<string, string>;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const technicalLabels =
+    locale === "ar" ? arabicCompanySignInLabels : englishCompanySignInLabels;
   const [settings, setSettings] = useState<CompanySignInSettings>();
   const [form, setForm] = useState({
+    protocol: "oidc" as "oidc" | "saml",
     name: "",
     issuer: "",
     clientId: "",
     clientSecret: "",
+    samlSsoUrl: "",
+    samlCertificate: "",
   });
   const [domain, setDomain] = useState("");
   const [busy, setBusy] = useState<string>();
@@ -51,10 +59,13 @@ export function CompanySignIn({
   const show = useCallback((next: CompanySignInSettings) => {
     setSettings(next);
     setForm({
+      protocol: next.provider?.protocol ?? "oidc",
       name: next.provider?.name ?? "",
-      issuer: next.provider?.issuer ?? "",
+      issuer: next.provider?.saml_entity_id ?? next.provider?.issuer ?? "",
       clientId: next.provider?.client_id ?? "",
       clientSecret: "",
+      samlSsoUrl: next.provider?.saml_sso_url ?? "",
+      samlCertificate: "",
     });
   }, []);
   const fail = useCallback(
@@ -147,10 +158,13 @@ export function CompanySignIn({
   const verified = settings?.domains.some((entry) => entry.verified) ?? false;
   const canEdit = editable && Boolean(settings?.available);
   const unchanged =
+    form.protocol === (provider?.protocol ?? "oidc") &&
     form.name === (provider?.name ?? "") &&
-    form.issuer === (provider?.issuer ?? "") &&
+    form.issuer === (provider?.saml_entity_id ?? provider?.issuer ?? "") &&
     form.clientId === (provider?.client_id ?? "") &&
-    !form.clientSecret;
+    !form.clientSecret &&
+    form.samlSsoUrl === (provider?.saml_sso_url ?? "") &&
+    !form.samlCertificate;
   const save = (event: FormEvent) => {
     event.preventDefault();
     void change(
@@ -158,8 +172,21 @@ export function CompanySignIn({
       "",
       "PUT",
       {
-        ...form,
-        clientSecret: form.clientSecret || undefined,
+        protocol: form.protocol,
+        name: form.name,
+        ...(form.protocol === "saml"
+          ? {
+              samlEntityId: form.issuer,
+              samlSsoUrl: form.samlSsoUrl,
+              samlCertificate: form.samlCertificate,
+            }
+          : {
+              issuer: form.issuer,
+              clientId: form.clientId,
+              clientSecret: form.clientSecret || undefined,
+            }),
+        clientSecret:
+          form.protocol === "oidc" ? form.clientSecret || undefined : undefined,
         expectedVersion: provider?.version ?? 0,
       },
       t("companySignIn.saved"),
@@ -171,24 +198,40 @@ export function CompanySignIn({
   };
   const field = (
     name: keyof typeof form,
-    label: MessageKey,
+    label: FieldLabel,
     input: { placeholder?: string; type?: string; dir?: "auto" | "ltr" } = {},
   ) => (
     <label htmlFor={`company-${name}`}>
-      {t(label)}
-      <input
-        id={`company-${name}`}
-        dir="ltr"
-        maxLength={name === "clientSecret" ? 1_024 : 500}
-        autoComplete="off"
-        spellCheck={false}
-        value={form[name]}
-        readOnly={!canEdit}
-        onChange={(event) =>
-          setForm((current) => ({ ...current, [name]: event.target.value }))
-        }
-        {...input}
-      />
+      {typeof label === "string" ? t(label) : label.text}
+      {name === "samlCertificate" ? (
+        <textarea
+          id={`company-${name}`}
+          dir="ltr"
+          maxLength={8_192}
+          autoComplete="off"
+          spellCheck={false}
+          rows={6}
+          value={form[name]}
+          readOnly={!canEdit}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, [name]: event.target.value }))
+          }
+        />
+      ) : (
+        <input
+          id={`company-${name}`}
+          dir="ltr"
+          maxLength={name === "clientSecret" ? 1_024 : 500}
+          autoComplete="off"
+          spellCheck={false}
+          value={form[name]}
+          readOnly={!canEdit}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, [name]: event.target.value }))
+          }
+          {...input}
+        />
+      )}
     </label>
   );
 
@@ -212,11 +255,9 @@ export function CompanySignIn({
         }
       />
       <p className={styles.note}>
-        {t(
-          settings && !settings.available
-            ? "companySignIn.unavailable"
-            : "companySignIn.intro",
-        )}
+        {settings && !settings.available
+          ? t("companySignIn.unavailable")
+          : technicalLabels.intro}
       </p>
       {problem ? (
         <div
@@ -246,6 +287,23 @@ export function CompanySignIn({
         <>
           <form className={styles.form} onSubmit={save}>
             <div className={`settings-fields ${styles.fields}`}>
+              <label htmlFor="company-protocol">
+                {t("tenant.settings.identity.provider")}
+                <select
+                  id="company-protocol"
+                  value={form.protocol}
+                  disabled={!canEdit}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      protocol: event.target.value as "oidc" | "saml",
+                    }))
+                  }
+                >
+                  <option value="oidc">{technicalLabels.oidc}</option>
+                  <option value="saml">{technicalLabels.saml}</option>
+                </select>
+              </label>
               {field("name", "tenant.settings.identity.provider", {
                 dir: "auto",
                 placeholder: t("tenant.settings.identity.providerPlaceholder"),
@@ -253,11 +311,26 @@ export function CompanySignIn({
               {field("issuer", "tenant.settings.identity.issuer", {
                 placeholder: t("tenant.settings.identity.issuerPlaceholder"),
               })}
-              {field("clientId", "companySignIn.clientId")}
-              {field("clientSecret", "companySignIn.clientSecret", {
-                type: "password",
-                placeholder: provider ? t("companySignIn.secretSaved") : "",
-              })}
+              {form.protocol === "saml" ? (
+                <>
+                  {field("samlSsoUrl", { text: technicalLabels.sso })}
+                  {field(
+                    "samlCertificate",
+                    { text: technicalLabels.cert },
+                    {
+                      dir: "ltr",
+                    },
+                  )}
+                </>
+              ) : (
+                <>
+                  {field("clientId", "companySignIn.clientId")}
+                  {field("clientSecret", "companySignIn.clientSecret", {
+                    type: "password",
+                    placeholder: provider ? t("companySignIn.secretSaved") : "",
+                  })}
+                </>
+              )}
             </div>
             <div className={styles.fact}>
               <span>
@@ -290,7 +363,9 @@ export function CompanySignIn({
                     unchanged ||
                     !form.name.trim() ||
                     !form.issuer.trim() ||
-                    !form.clientId.trim()
+                    (form.protocol === "oidc" && !form.clientId.trim()) ||
+                    (form.protocol === "saml" &&
+                      (!form.samlSsoUrl.trim() || !form.samlCertificate.trim()))
                   }
                 >
                   {t("tenant.settings.actions.save")}

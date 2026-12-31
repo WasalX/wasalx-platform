@@ -3,6 +3,10 @@ import test from "node:test";
 import {
   API_KEY_SCOPES,
   API_OPERATIONS,
+  API_ROUTES,
+  API_VERSION,
+  API_WRITE_OPERATIONS,
+  isApiRoute,
   openApiDocument,
   parseWebhookUrl,
   WEBHOOK_EVENT_TYPES,
@@ -187,13 +191,12 @@ test("redirects, errors and missing secrets are failures with a safe code", asyn
   );
 });
 
-test("API permissions are read-only staff permissions and every one opens a route", () => {
+test("API permissions are staff permissions and every published route is scoped", () => {
   for (const scope of API_KEY_SCOPES) {
     assert.ok(tenantPermissions.includes(scope));
-    assert.match(scope, /:read$/u);
   }
   assert.deepEqual(
-    new Set(API_OPERATIONS.map((operation) => operation.scope)),
+    new Set(API_ROUTES.map((operation) => operation.scope)),
     new Set(API_KEY_SCOPES),
   );
   assert.equal(can("tenant_admin", "developer:write"), true);
@@ -205,8 +208,27 @@ test("the OpenAPI file lists every route and event", () => {
   const document = openApiDocument("https://portal.example.invalid");
   assert.deepEqual(
     Object.keys(document.paths),
-    API_OPERATIONS.map((operation) => operation.path),
+    API_ROUTES.map((operation) => operation.path),
   );
+  assert.equal(document.openapi, "3.1.0");
+  assert.equal(document.info.version, API_VERSION);
+  assert.ok(document.paths[API_WRITE_OPERATIONS[0].path].post);
+  assert.ok(
+    document.paths[API_OPERATIONS[0].path].get.responses[200].headers[
+      "X-API-Version"
+    ],
+  );
+  assert.ok(document.components.headers.Deprecation);
+  assert.ok(document.components.headers.Sunset);
+  assert.equal(isApiRoute("GET", "/api/v1/groups"), true);
+  assert.equal(
+    isApiRoute(
+      "POST",
+      "/api/v1/groups/10000000-0000-4000-8000-000000000001/notes",
+    ),
+    true,
+  );
+  assert.equal(isApiRoute("GET", "/api/v1/groups/example/notes"), false);
   assert.deepEqual(Object.keys(document.webhooks), [...WEBHOOK_EVENT_TYPES]);
   assert.doesNotThrow(() => JSON.stringify(document));
 });

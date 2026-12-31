@@ -1472,7 +1472,7 @@ export class ZammadGroupWorkspaceController{
         await client.query(`INSERT INTO audit_events
           (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id,
            trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
-          VALUES ($1,'ZAMMAD_USER',$2,$3,'normalized_message',$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[
+          VALUES ($1,'ZAMMAD_USER',$2,$3,'normalized_message',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,[
           claims.tenantId,claims.userId,removed?"group_workspace.reaction_removal_queued":"group_workspace.reaction_queued",messageId,{delivery_id:created.id,group_id:groupId},metadata.traceId,metadata.traceId,metadata.clientIp,metadata.userAgent,
           "SUCCESS",null,metadata.eventSource,null,
         ]);

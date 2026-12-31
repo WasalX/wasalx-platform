@@ -11,7 +11,7 @@ export const ACCESS_REQUEST_LIMITS = {
   organization: 160,
   message: 2_000,
 } as const;
-export type AccessRequestState = "NEW" | "CONTACTED" | "ACCEPTED" | "DECLINED";
+export type AccessRequestState = "PENDING" | "CONTACTED" | "APPROVING" | "ACCEPTED" | "DECLINED";
 export type AccessRequestInput = {
   fullName: string;
   email: string;

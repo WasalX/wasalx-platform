@@ -14,7 +14,7 @@ const source = (name) =>
   );
 
 test("neutral route resolution fails closed on token collisions and excludes paused legacy routes", async () => {
-  const sql = await migration("0294_messaging_webhook_route_resolver.sql");
+  const sql = await migration("20261231120000_messaging_webhook_route_resolver.sql");
   assert.match(sql, /WITH candidates AS \(/u);
   assert.match(sql, /count\(\*\) FROM candidates\)=1/u);
   assert.match(sql, /count\(\*\) FROM matches\)=1/u);
@@ -23,7 +23,7 @@ test("neutral route resolution fails closed on token collisions and excludes pau
 });
 
 test("capability snapshots have database validation and update immutability", async () => {
-  const sql = await migration("0295_delivery_capability_snapshot.sql");
+  const sql = await migration("20261231120001_delivery_capability_snapshot.sql");
   assert.match(sql, /delivery_outbox_messaging_capability_snapshot_check/u);
   assert.match(sql, /delivery_outbox_capability_snapshot_immutable/u);
   assert.match(sql, /delivery capability snapshots are immutable/u);

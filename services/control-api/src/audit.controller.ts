@@ -32,6 +32,7 @@ type AuditRow = {
   new_value: unknown;
   request_id: string;
   created_at: string | Date;
+  outcome?: "SUCCESS" | "DENIED" | "FAILED";
 };
 
 // Steps through the action roots that exist, using the area index.
@@ -67,7 +68,7 @@ function auditPageSql(where: string, limit: string, namedRoots?: string) {
         FROM (SELECT DISTINCT actor_id FROM page) actors
     )
     SELECT page.id,page.actor_type,page.actor_id,names.display_name AS actor_display_name,page.action,
-      page.target_type,page.target_id,page.previous_value,page.new_value,page.request_id,page.created_at
+      page.target_type,page.target_id,page.previous_value,page.new_value,page.request_id,page.created_at,page.outcome
       FROM page JOIN names ON names.actor_id=page.actor_id
      ORDER BY page.created_at DESC,page.id DESC`;
 }
@@ -251,6 +252,7 @@ export class AuditController {
       );
     }
     const targetId = auditTargetId(rawTargetId);
+    const format = auditExportFormat(query.format);
     const values: unknown[] = [
       request.principal.tenantId,
       fromValue,
@@ -268,7 +270,7 @@ export class AuditController {
               `a.tenant_id=$1 AND a.created_at>=$2 AND a.created_at<$3
              ${targetId === undefined ? "" : auditTargetFilter(targetId)}
              ${conditions}`,
-              "$4",
+              "$4 + 1",
               namedRoots,
             ),
             values,
@@ -282,23 +284,32 @@ export class AuditController {
           newValue: {
             from: fromValue,
             to: toValue,
-            ...(query.area === undefined ? {} : { area: query.area }),
-            ...(query.actor === undefined ? {} : { actor: query.actor }),
+            area: query.area ?? null,
+            actor: query.actor ?? null,
+            action: query.action ?? null,
+            outcome: query.outcome ?? null,
+            targetType: query.targetType ?? null,
+            targetId: targetId ?? null,
+            format,
             requested_limit: limit,
-            exported_rows: exported.length,
+            exported_rows: Math.min(exported.length, limit),
             redaction_policy: "SECRET_AND_MESSAGE_FIELDS",
           },
         });
         return exported;
       },
     );
-    const body = auditCsv(rows);
+    const truncated = rows.length > limit;
+    const visibleRows = rows.slice(0, limit);
+    const body = format === "json"
+      ? JSON.stringify({ items: visibleRows.map(projectAuditRow), truncated })
+      : auditCsv(visibleRows);
     reply
       .header("cache-control", "private, no-store")
-      .header("content-type", "text/csv; charset=utf-8")
+      .header("content-type", format === "json" ? "application/json; charset=utf-8" : "text/csv; charset=utf-8")
       .header(
         "content-disposition",
-        `attachment; filename="wasalx-audit-${fromValue.slice(0, 10)}-${toValue.slice(0, 10)}.csv"`,
+        `attachment; filename="wasalx-audit-${fromValue.slice(0, 10)}-${toValue.slice(0, 10)}.${format}"`,
       )
       .header("x-content-type-options", "nosniff")
       .send(body);
@@ -431,7 +442,29 @@ function auditFilters(query: Record<string, unknown>, values: unknown[]) {
         : `AND a.actor_type='USER' AND a.actor_id=$${values.push(uuid(actor, "actor"))}`,
     );
   }
+  for (const [key, column] of [["action", "action"], ["targetType", "target_type"]] as const) {
+    if (query[key] === undefined) continue;
+    const value = exactAuditText(query[key], `Audit ${key}`);
+    conditions.push(`AND a.${column}=$${values.push(value)}`);
+  }
+  if (query.outcome !== undefined) {
+    if (query.outcome !== "SUCCESS" && query.outcome !== "DENIED" && query.outcome !== "FAILED")
+      throw new BadRequestException("Audit outcome is invalid");
+    conditions.push(`AND a.outcome=$${values.push(query.outcome)}`);
+  }
   return { conditions: conditions.join(" "), namedRoots };
+}
+
+function exactAuditText(value: unknown, label: string) {
+  if (typeof value !== "string" || !value || value.length > 255 || hasControlCharacters(value))
+    throw new BadRequestException(`${label} is invalid`);
+  return value;
+}
+
+function auditExportFormat(value: unknown): "csv" | "json" {
+  if (value === undefined || value === "csv") return "csv";
+  if (value === "json") return "json";
+  throw new BadRequestException("Audit export format is invalid");
 }
 
 export function isoTimestamp(value: unknown, label: string) {

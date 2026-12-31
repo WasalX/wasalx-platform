@@ -39,7 +39,7 @@ export const englishDeveloperMessages = {
   "developer.keys.key": "API key",
   "developer.keys.once": "Copy this key now. It won’t be shown again.",
   "developer.keys.namePlaceholder": "Where it will be used",
-  "developer.keys.scopes": "What it can read",
+  "developer.keys.scopes": "Access rights",
   "developer.keys.scopeRequired": "Choose at least one.",
   "developer.keys.expiry": "Works for",
   "developer.keys.neverExpires": "No end date",

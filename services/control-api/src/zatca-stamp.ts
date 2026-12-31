@@ -7,11 +7,12 @@ import {
   type EInvoiceDocument,
 } from "./billing-einvoice.js";
 import { signingKey, type SigningCertificate } from "./zatca-certificate.js";
+import { canonicalizeXml, parseZatcaXml } from "./zatca-xml.js";
 
 /** One signed file, and the hash that the next file in the chain names. */
 export type StampedDocument = { xml: string; hash: string };
 
-const sha256 = (value: string) => createHash("sha256").update(value, "utf8");
+const sha256 = (value: string | Buffer) => createHash("sha256").update(value);
 const DIGEST = `Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"`;
 
 /**
@@ -26,16 +27,15 @@ export function stampEInvoice(
   now: Date,
 ): StampedDocument {
   const unsigned = eInvoiceXml(document, chain);
-  const digest = sha256(unsigned.slice(unsigned.indexOf("<Invoice"))).digest();
+  const digest = sha256(canonicalizeXml(parseZatcaXml(unsigned))).digest();
   const hash = digest.toString("base64");
-  const signature = sign("sha256", digest, signingKey(storedKey)).toString(
-    "base64",
-  );
   const signedAt = saudiTime(now);
   const properties = signedProperties(
     certificate,
     `${signedAt.date}T${signedAt.time}`,
   );
+  const propertiesDigest = "PROPERTY_DIGEST";
+  const placeholder = "A".repeat(96);
   const extensions = [
     "<ext:UBLExtensions><ext:UBLExtension>",
     "<ext:ExtensionURI>urn:oasis:names:specification:ubl:dsig:enveloped:xades</ext:ExtensionURI>",
@@ -60,9 +60,9 @@ export function stampEInvoice(
     `<ds:Transform Algorithm="http://www.w3.org/2006/12/xml-c14n11"></ds:Transform></ds:Transforms>`,
     `<ds:DigestMethod ${DIGEST}></ds:DigestMethod><ds:DigestValue>${hash}</ds:DigestValue></ds:Reference>`,
     `<ds:Reference Type="http://www.w3.org/2000/09/xmldsig#SignatureProperties" URI="#xadesSignedProperties">`,
-    `<ds:DigestMethod ${DIGEST}></ds:DigestMethod><ds:DigestValue>${propertiesHash(properties)}</ds:DigestValue></ds:Reference>`,
+    `<ds:DigestMethod ${DIGEST}></ds:DigestMethod><ds:DigestValue>${propertiesDigest}</ds:DigestValue></ds:Reference>`,
     "</ds:SignedInfo>",
-    `<ds:SignatureValue>${signature}</ds:SignatureValue>`,
+    `<ds:SignatureValue>${placeholder}</ds:SignatureValue>`,
     `<ds:KeyInfo><ds:X509Data><ds:X509Certificate>${certificate.base64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>`,
     `<ds:Object><xades:QualifyingProperties xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" Target="signature">`,
     properties,
@@ -71,12 +71,59 @@ export function stampEInvoice(
     "</ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions>",
   ].join("");
   // Tags 6 to 8: the hash, its signature and the public key.
+  const placeholderSignature = Buffer.from(placeholder);
+  const placeholderQr = taxQrContent(document, [
+    Buffer.from(hash),
+    placeholderSignature,
+    certificate.publicKey,
+  ]);
+  let unsignedStamped = eInvoiceXml(document, chain, {
+    extensions,
+    qr: placeholderQr,
+  });
+  const unsignedRoot = parseZatcaXml(unsignedStamped);
+  const all = (
+    node: ReturnType<typeof parseZatcaXml>,
+  ): ReturnType<typeof parseZatcaXml>[] => [
+    node,
+    ...node.children.flatMap(all),
+  ];
+  const propertiesNode = all(unsignedRoot).find(
+    (item) => item.prefix === "xades" && item.localName === "SignedProperties",
+  );
+  if (!propertiesNode)
+    throw new Error("ZATCA SignedProperties was not generated");
+  const actualPropertiesDigest = sha256(canonicalizeXml(propertiesNode)).digest(
+    "base64",
+  );
+  unsignedStamped = unsignedStamped.replace(
+    propertiesDigest,
+    actualPropertiesDigest,
+  );
+  const signedInfo = all(parseZatcaXml(unsignedStamped)).find(
+    (item) => item.prefix === "ds" && item.localName === "SignedInfo",
+  );
+  if (!signedInfo) throw new Error("ZATCA SignedInfo was not generated");
+  const signature = sign(
+    "sha256",
+    Buffer.from(canonicalizeXml(signedInfo)),
+    signingKey(storedKey),
+  ).toString("base64");
   const qr = taxQrContent(document, [
     Buffer.from(hash),
     Buffer.from(signature),
     certificate.publicKey,
   ]);
-  return { xml: eInvoiceXml(document, chain, { extensions, qr }), hash };
+  const finalExtensions = extensions
+    .replace(propertiesDigest, actualPropertiesDigest)
+    .replace(placeholder, signature);
+  return {
+    xml: eInvoiceXml(document, chain, {
+      extensions: finalExtensions,
+      qr,
+    }),
+    hash,
+  };
 }
 
 /** ZATCA's samples lay this element out like this, and its spaces and line breaks are part of the hash. */
@@ -110,19 +157,6 @@ function signedProperties(certificate: SigningCertificate, signedAt: string) {
   ].join("\n");
 }
 /** The element is hashed on its own, so it names the namespaces it inherits. */
-function propertiesHash(properties: string) {
-  const alone = properties
-    .replace(
-      "<xades:SignedProperties ",
-      `<xades:SignedProperties xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" `,
-    )
-    .replace(
-      /<ds:(\w+)/gu,
-      `<ds:$1 xmlns:ds="http://www.w3.org/2000/09/xmldsig#"`,
-    );
-  return Buffer.from(sha256(alone).digest("hex")).toString("base64");
-}
-
 /** ZATCA's own QR code, from the file it cleared. */
 export function clearedQr(xml: string) {
   return (
