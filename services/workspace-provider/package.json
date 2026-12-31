@@ -11,7 +11,8 @@
   },
   "dependencies": {
     "@wasalx/observability": "workspace:*",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "@wasalx/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

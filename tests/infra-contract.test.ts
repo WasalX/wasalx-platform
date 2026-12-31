@@ -9,6 +9,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { wasalxTimeZone } from "../packages/core/src/display-time-zone.ts";
+import { unitFiles } from "../scripts/test-unit.mjs";
 
 const read = (path: string) =>
   readFile(new URL(`../${path}`, import.meta.url), "utf8");
@@ -108,7 +109,7 @@ test("production ingress defaults to the chart services and still honors an oper
 test("control API image includes the shared domain matcher dependency", async () => {
   const dockerfile = await read("Dockerfile.control-api");
   assert.match(dockerfile, /COPY lib\/domain\.ts lib\/literal-matcher\.ts \.\/lib\//);
-  assert.match(await read("scripts/test-unit.mjs"), /"tests\/literal-matcher\.test\.ts"/);
+  assert(unitFiles.includes("tests/literal-matcher.test.ts"));
 });
 
 test("release assets use one bounded mirror attempt and reject corrupt bytes before fallback", async () => {

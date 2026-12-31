@@ -54,7 +54,8 @@ export function useSave(save: Save) {
     if (
       code !== "ZATCA_REFUSED" &&
       code !== "ZATCA_UNREACHABLE" &&
-      code !== "ZATCA_SELLER_INCOMPLETE"
+      code !== "ZATCA_SELLER_INCOMPLETE" &&
+      code !== "ZATCA_CONFORMANCE_REQUIRED"
     )
       return null;
     return [

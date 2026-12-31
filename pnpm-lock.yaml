@@ -49,6 +49,9 @@ importers:
       '@vitejs/plugin-rsc':
         specifier: 0.5.41
         version: 0.5.41(react-dom@19.3.1(react@19.3.1))(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.109.2(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.35)))(react@19.3.1)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.3)(tsx@4.23.15)(yaml@2.9.1))
+      '@wasalx/core':
+        specifier: workspace:*
+        version: link:packages/core
       '@wasalx/observability':
         specifier: workspace:*
         version: link:packages/observability
@@ -412,6 +415,9 @@ importers:
 
   services/workspace-provider:
     dependencies:
+      '@wasalx/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@wasalx/observability':
         specifier: workspace:*
         version: link:../../packages/observability

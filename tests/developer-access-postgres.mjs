@@ -10,6 +10,7 @@ import {
 import { FastifyAdapter } from "../services/control-api/node_modules/@nestjs/platform-fastify/index.js";
 import {
   API_OPERATIONS,
+  API_ROUTES,
   WEBHOOK_ALERT_FAILURES,
   WEBHOOK_EVENT_TYPES,
   WEBHOOK_RETRY_SECONDS,
@@ -342,7 +343,7 @@ export async function verifyDeveloperAccess({
 
     // Every published route answers with exactly its published fields.
     const allScopes = [
-      ...new Set(API_OPERATIONS.map((operation) => operation.scope)),
+      ...new Set(API_ROUTES.map((operation) => operation.scope)),
     ];
     const full = (
       await asStaff("POST", "api-keys", {
@@ -371,6 +372,123 @@ export async function verifyDeveloperAccess({
           operation.path,
         );
     }
+    const noteHeaders = {
+      authorization: `Bearer ${full}`,
+      "idempotency-key": "customer-note-1",
+    };
+    const disabledNote = await call(
+      "POST",
+      `/api/v1/groups/${records.group}/notes`,
+      { text: "Workspace history is disabled" },
+      {
+        authorization: `Bearer ${full}`,
+        "idempotency-key": "customer-note-disabled",
+      },
+    );
+    assert.equal(disabledNote.status, 404);
+    await withFixtureTenant(admin, one.tenant, async () => {
+      await admin.query(
+        "UPDATE tenant_settings SET group_workspace_enabled=true WHERE tenant_id=$1",
+        [one.tenant],
+      );
+      await admin.query(
+        `INSERT INTO group_workspace_settings
+          (tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by)
+         VALUES ($1,$2,true,now(),90,'RESTRICTED',$3)`,
+        [one.tenant, records.group, one.user],
+      );
+    });
+    assert.equal(
+      (
+        await call(
+          "POST",
+          `/api/v1/groups/${records.group}/notes`,
+          { text: "Not allowed" },
+          {
+            authorization: `Bearer ${key}`,
+            "idempotency-key": "customer-note-denied",
+          },
+        )
+      ).status,
+      403,
+    );
+    const note = await call(
+      "POST",
+      `/api/v1/groups/${records.group}/notes`,
+      { text: "A private integration note" },
+      noteHeaders,
+    );
+    assert.equal(note.status, 201);
+    assert.equal(note.headers["x-api-version"], "1");
+    assert.equal(note.body.group_id, records.group);
+    assert.equal(note.body.duplicate, false);
+    const storedNote = (
+      await admin.query(
+        "SELECT body FROM group_notes WHERE tenant_id=$1 AND id=$2",
+        [one.tenant, note.body.id],
+      )
+    ).rows[0];
+    assert.equal(storedNote.body, "A private integration note");
+    const replay = await call(
+      "POST",
+      `/api/v1/groups/${records.group}/notes`,
+      { text: "A private integration note" },
+      noteHeaders,
+    );
+    assert.equal(replay.status, 201);
+    assert.equal(replay.body.id, note.body.id);
+    assert.equal(replay.body.duplicate, true);
+    await withFixtureTenant(admin, one.tenant, async () => {
+      await admin.query(
+        `UPDATE group_workspace_settings
+            SET capture_enabled=false
+          WHERE tenant_id=$1 AND whatsapp_group_id=$2`,
+        [one.tenant, records.group],
+      );
+    });
+    const replayAfterCaptureDisabled = await call(
+      "POST",
+      `/api/v1/groups/${records.group}/notes`,
+      { text: "A private integration note" },
+      noteHeaders,
+    );
+    assert.deepEqual(
+      {
+        status: replayAfterCaptureDisabled.status,
+        body: replayAfterCaptureDisabled.body,
+        apiVersion: replayAfterCaptureDisabled.headers["x-api-version"],
+      },
+      {
+        status: replay.status,
+        body: replay.body,
+        apiVersion: replay.headers["x-api-version"],
+      },
+      "A committed note replays exactly after capture is disabled",
+    );
+    assert.equal(
+      (
+        await call(
+          "POST",
+          `/api/v1/groups/${records.group}/notes`,
+          { text: "A different note" },
+          noteHeaders,
+        )
+      ).status,
+      409,
+    );
+    const noteAudit = (
+      await admin.query(
+        "SELECT actor_type,actor_id,action,target_id,new_value FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='customer_api.group_note_added'",
+        [one.tenant, records.group],
+      )
+    ).rows;
+    assert.equal(noteAudit.length, 1);
+    assert.equal(noteAudit[0].actor_type, "API_KEY");
+    assert.deepEqual(noteAudit[0].new_value, { note_id: note.body.id });
+    assert.doesNotMatch(
+      JSON.stringify(noteAudit[0].new_value),
+      /customer-note-1/u,
+    );
     const firstPage = await asKey(full, "/api/v1/audit-events?limit=1");
     const secondPage = await asKey(
       full,
@@ -749,6 +867,7 @@ export async function verifyDeveloperAccess({
         "developer.api_key_revoked",
         "developer.webhook_created",
         "developer.webhook_secret_replaced",
+        "developer.webhook_test_queued",
         "developer.webhook_event_resent",
         "developer.webhook_updated",
         "developer.webhook_updated",

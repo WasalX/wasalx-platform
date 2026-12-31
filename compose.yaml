@@ -192,6 +192,7 @@ services:
       NOTION_OAUTH_CLIENT_SECRET_REFERENCE: ${NOTION_OAUTH_CLIENT_SECRET_REFERENCE:-}
       ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS:
       BOT_HANDOFF_MAX_ATTEMPTS:
+      IDENTITY_OFFBOARDING_MAX_ATTEMPTS: ${IDENTITY_OFFBOARDING_MAX_ATTEMPTS:-8}
     depends_on:
       migrate: { condition: service_completed_successfully }
       runtime-role-bootstrap: { condition: service_completed_successfully }

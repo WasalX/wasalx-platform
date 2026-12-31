@@ -17,6 +17,40 @@ export const englishPlatformSettingsMessages = {
   "platformSettings.changed":
     "Someone else changed this. The latest setting is shown.",
   "platformSettings.more": "Show more",
+  "platformSettings.registry.title": "Platform settings",
+  "platformSettings.registry.help":
+    "Manage typed defaults with a versioned audit trail.",
+  "platformSettings.registry.maintenance_mode.title": "Maintenance mode",
+  "platformSettings.registry.maintenance_mode.help":
+    "Show a controlled maintenance state to affected workspaces.",
+  "platformSettings.registry.retention.title": "Retention",
+  "platformSettings.registry.retention.help":
+    "Set the platform defaults for retained workspace records.",
+  "platformSettings.registry.provider_defaults.title": "Provider defaults",
+  "platformSettings.registry.provider_defaults.help":
+    "Choose the default inbound and outbound transport adapters.",
+  "platformSettings.registry.notification_defaults.title":
+    "Notification defaults",
+  "platformSettings.registry.notification_defaults.help":
+    "Set the default channels for new workspace members.",
+  "platformSettings.registry.guardrails.title": "Guardrails",
+  "platformSettings.registry.guardrails.help":
+    "Bound outbound and automation activity before it reaches production paths.",
+  "platformSettings.registry.field.enabled": "Enabled",
+  "platformSettings.registry.field.messageEn": "English message",
+  "platformSettings.registry.field.messageAr": "Arabic message",
+  "platformSettings.registry.field.resolvedCaseDays": "Resolved case days",
+  "platformSettings.registry.field.mediaDays": "Media days",
+  "platformSettings.registry.field.groupHistoryDays": "Group history days",
+  "platformSettings.registry.field.inbound": "Inbound provider",
+  "platformSettings.registry.field.outbound": "Outbound provider",
+  "platformSettings.registry.field.inApp": "In-app alerts",
+  "platformSettings.registry.field.email": "Email alerts",
+  "platformSettings.registry.field.maxOutboundPerMinute":
+    "Maximum outbound messages per minute",
+  "platformSettings.registry.field.maxAutomationDepth":
+    "Maximum automation depth",
+  "platformSettings.registry.field.requireApproval": "Require approval",
   "platformSettings.feature.meta.guided-signup.help":
     "Connect a number by signing in with Meta.",
   "platformSettings.feature.meta.coexistence.help":

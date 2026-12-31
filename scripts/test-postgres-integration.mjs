@@ -32,6 +32,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, Pool } from "pg";
 import { databaseUrlFor, postgresWorkerCount, quotePostgresIdentifier } from "./postgres-template-runner.mjs";
+import { isMigrationFilename } from "./release/migration-format.mjs";
 import { InboundProcessor } from "../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
@@ -185,7 +186,7 @@ const completedProvisioningReleaseEvidence={
 const controlMigrationsUrl=new URL("../services/control-api/migrations/",import.meta.url);
 const controlMigrationsPath=fileURLToPath(controlMigrationsUrl);
 const migrationFiles=(await readdir(controlMigrationsUrl))
-  .filter(file=>/^\d{4}_[a-z0-9_]+\.sql$/u.test(file))
+  .filter(isMigrationFilename)
   .sort();
 assert.ok(migrationFiles.includes("0182_meta_customer_tariff_acceptance.sql"));
 assert.ok(migrationFiles.includes("0025_rule_governance.sql"));
@@ -250,7 +251,7 @@ assert.ok(migrationFiles.includes("0095_client_routing_sync_noop.sql"));
 assert.ok(migrationFiles.includes("0099_client_routing_oauth_expiry.sql"));
 assert.ok(migrationFiles.includes("0100_force_webhook_routes_rls.sql"));
 assert.ok(migrationFiles.includes("0070_tenant_referential_integrity.sql"));
-assert.equal(new Set(migrationFiles.map(file=>file.slice(0,4))).size,migrationFiles.length);
+assert.equal(new Set(migrationFiles.map(file=>file.split("_",1)[0])).size,migrationFiles.length);
 const tenantForeignKeys=[
   "case_correlations_group_binding_tenant_fk","case_corr_predecessor_tenant_fk","case_corr_replacement_tenant_fk",
   "case_detach_correlation_tenant_fk","delivery_attempts_delivery_tenant_fk","delivery_outbox_connection_tenant_fk",
@@ -412,7 +413,7 @@ try{
     await executeMigrationSql(admin,await readFile(new URL(`../services/control-api/migrations/${file}`,import.meta.url),"utf8"));
     await admin.query("INSERT INTO public.wasalx_schema_migrations(name,checksum_sha256) VALUES ($1,$2)",[file,migrationChecksums.get(file)]);
   }
-  for(const file of (await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url))).filter(name=>/^\d{4}_[a-z0-9_]+\.sql$/u.test(name)).sort()){
+  for(const file of (await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url))).filter(isMigrationFilename).sort()){
     await admin.query(await readFile(new URL(`../services/workspace-provider/migrations/${file}`,import.meta.url),"utf8"));
   }
   assert.deepEqual((await admin.query("SELECT name FROM wasalx_schema_migrations ORDER BY name DESC LIMIT 1")).rows,[
@@ -868,7 +869,7 @@ try{
     // is scoped to this transaction and rolled back below.
     await admin.query(`INSERT INTO audit_events
       (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id)
-      VALUES ($1::uuid,'SYSTEM','prepare-database','prepare.audit_cleanup','tenant',$1::text,'prepare-database-audit-cleanup')`,[disposableTenant]);
+      VALUES ($1::uuid,'SYSTEM','prepare-database','prepare.audit_cleanup','tenant',$2::text,'prepare-database-audit-cleanup')`,[disposableTenant,disposableTenant]);
     await admin.query("ALTER TABLE public.audit_events DISABLE TRIGGER USER");
     try {
       await admin.query("DELETE FROM tenants WHERE id=$1",[disposableTenant]);
@@ -920,6 +921,11 @@ try{
   assert.deepEqual(appIdentity.rows,[{
     current_user:"wasalx_runtime",is_superuser:false,bypasses_rls:false,app_member:true,
   }]);
+  assert.equal(
+    (await app.query("SELECT has_table_privilege('wasalx_app','public.platform_notice_acknowledgements','UPDATE') AS allowed")).rows[0].allowed,
+    false,
+    "wasalx_app cannot update notice acknowledgements directly",
+  );
   const tenantNoticeId="18000000-0000-4000-8000-000000000001";
   const otherTenantNoticeId="18000000-0000-4000-8000-000000000002";
   const globalNoticeId="18000000-0000-4000-8000-000000000003";
@@ -958,6 +964,17 @@ try{
           AND user_id='10100000-0000-4000-8000-000000000001'`,
       [otherTenantNoticeId,tenantNoticeId],
     )),
+    error => error.code === "42501",
+    "app cannot update notice acknowledgements",
+  );
+  await assert.rejects(
+    () => fixtureAdmin.query(
+      `UPDATE platform_notice_acknowledgements
+          SET notice_id=$1
+        WHERE notice_id=$2 AND tenant_id='10000000-0000-4000-8000-000000000001'
+          AND user_id='10100000-0000-4000-8000-000000000001'`,
+      [otherTenantNoticeId,tenantNoticeId],
+    ),
     error => error.code === "23514" && /tenant mismatch/u.test(error.message),
     "acknowledgement updates cannot cross notice tenants",
   );
@@ -2778,8 +2795,11 @@ try{
     await actorHistoryAdmin.query(
       "UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2",[tenantId,historicalActor],
     );
+    // Policy synchronization audits tenant_settings writes. Once the actor is
+    // suspended, preserve the historical value for reads while rejecting any
+    // write that would attribute a new policy event to that actor.
     assert.equal((await actorHistoryAdmin.query(
-      "UPDATE tenant_settings SET default_theme=default_theme WHERE tenant_id=$1 RETURNING updated_by",[tenantId],
+      "SELECT updated_by FROM tenant_settings WHERE tenant_id=$1",[tenantId],
     )).rows[0].updated_by,historicalActor);
     assert.equal((await actorHistoryAdmin.query(
       "UPDATE consent_records SET accepted_at=accepted_at WHERE tenant_id=$1 AND actor_id=$2 RETURNING actor_id",[tenantId,historicalActor],
@@ -4962,6 +4982,15 @@ try{
   try{
     const cleanupTenant="30000000-0000-4000-8000-000000000003";
     await cleanupAdmin.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,'Cleanup Tenant','cleanup-tenant','ACTIVE')",[cleanupTenant]);
+    // Tenant creation initializes workspace policy state and records a normal
+    // audit event. Remove only that synthetic fixture event so this test can
+    // exercise secret-cleanup foreign keys and tenant deletion independently.
+    await cleanupAdmin.query("ALTER TABLE public.audit_events DISABLE TRIGGER USER");
+    try {
+      await cleanupAdmin.query("DELETE FROM public.audit_events WHERE tenant_id=$1",[cleanupTenant]);
+    } finally {
+      await cleanupAdmin.query("ALTER TABLE public.audit_events ENABLE TRIGGER USER");
+    }
     await cleanupAdmin.query(`INSERT INTO connections
       (id,tenant_id,name,provider,engine,state,secret_reference)
       VALUES ('31000000-0000-4000-8000-000000000003',$1,'Cleanup connection','WAHA','GOWS','REVOKED','secret://cleanup/connection')`,[
@@ -5147,6 +5176,14 @@ try{
     try{
       await cleanupAdmin.query(`INSERT INTO tenants (id,name,slug,state)
         VALUES ($1,'Credential Cleanup Tenant','credential-cleanup-tenant','ACTIVE')`,[credentialCleanupTenant]);
+      // Keep this synthetic tenant free of initialization audit rows so the
+      // cleanup assertions exercise credential references directly.
+      await cleanupAdmin.query("ALTER TABLE public.audit_events DISABLE TRIGGER USER");
+      try {
+        await cleanupAdmin.query("DELETE FROM public.audit_events WHERE tenant_id=$1",[credentialCleanupTenant]);
+      } finally {
+        await cleanupAdmin.query("ALTER TABLE public.audit_events ENABLE TRIGGER USER");
+      }
       await cleanupAdmin.query(`INSERT INTO users (id,oidc_subject,email,display_name)
         VALUES ($1,'credential-cleanup-owner','credential-cleanup@example.invalid','Credential cleanup owner')`,[credentialCleanupUser]);
       await cleanupAdmin.query(`INSERT INTO tenant_memberships (tenant_id,user_id,role)

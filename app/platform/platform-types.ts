@@ -48,10 +48,20 @@ export type PlatformOverview = {
   >;
 };
 
+export type PlatformHealth = {
+  version: "v1";
+  observed_at: string;
+  services: Array<{ service: string; status: string; queue_depth: number | string; oldest_job_age_seconds: number | string; failure_rate: number | string; lease_age_seconds: number | string; dlq_count: number | string }>;
+  degraded_connectors: Array<{ tenant_id: string; connection_id: string; state: string; reason?: string | null }>;
+  provisioning_failures: Array<{ tenant_id: string; status: string; error_code?: string | null; updated_at: string }>;
+  remediation_links: Array<{ key: string; href: string }>;
+};
+
 export type PlatformSupportAccessRequest = {
   id: string;
   tenant_id: string;
   tenant_name?: string;
+  assigned_operator_subject?: string | null;
   state: string;
   scope: string;
   reason: string;
@@ -63,6 +73,8 @@ export type PlatformSupportAccessRequest = {
   revoked_at?: string;
   version: number | string;
 };
+
+export type PlatformSupportQueue = { items: Array<PlatformSupportAccessRequest & { tenant_name: string }>; next_cursor?: string | null };
 
 export type PlatformSupportOverview = {
   support_access: { id: string; scope: string; access_expires_at: string };

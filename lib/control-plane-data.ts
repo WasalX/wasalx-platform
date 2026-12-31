@@ -234,6 +234,11 @@ export function getWorkspacePresentation(session: PortalSession, timeoutMs?: num
   return call<WorkspacePresentation>(session, "/v1/workspace/presentation", {}, undefined, timeoutMs);
 }
 
+export async function getTenantHealth() {
+  const session = await currentPortalSession();
+  return call<Row>(session, "/v1/health");
+}
+
 export async function getDashboardData(scope: DashboardScope = "full") {
   const session = await currentPortalSession();
   const auditAllowed =
@@ -941,6 +946,7 @@ async function storedAlerts<T>(path: string): Promise<T | null> {
 
 export async function ownAccount(change: OwnAccountChange) {
   const { path, ...request } = ownAccountRequest(change);
+  if (change.action === "history") return call<{ events: Array<{ id: string; action: string; created_at: string }>; next_cursor: string | null }>(await currentPortalSession(), path, request);
   const result = await call<OwnAccount>(await currentPortalSession(), path, request);
   if (change.action === "rename") await renameCurrentSession(result.name);
   return result;
@@ -1013,7 +1019,8 @@ export async function exportAuditCsv(input: {
   to: string;
   limit: number;
   targetId?: string;
-  filter?: Pick<AuditFilter, "area" | "actor">;
+  filter?: AuditFilter;
+  format?: "csv" | "json";
 }) {
   const session = await currentPortalSession();
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
@@ -1023,13 +1030,14 @@ export async function exportAuditCsv(input: {
     to: input.to,
     limit: String(input.limit),
     ...input.filter,
+    ...(input.format ? { format: input.format } : {}),
   });
   if (input.targetId !== undefined) query.set("targetId", input.targetId);
   const response = await fetch(`${base}/v1/audit-events/export?${query}`, {
     headers: {
       authorization: `Bearer ${session.accessToken}`,
       "x-wasalx-tenant-id": session.tenantId,
-      accept: "text/csv",
+      accept: input.format === "json" ? "application/json" : "text/csv",
       ...traceCarrierHeaders(),
     },
     cache: "no-store",
@@ -1039,10 +1047,14 @@ export async function exportAuditCsv(input: {
   if (!response.ok) {
     throw new ControlPlaneError("Audit export failed", response.status);
   }
-  const body = decodeCsv(await response.arrayBuffer());
+  const contentType = response.headers.get("content-type") ?? "";
+  const expectedContentType = input.format === "json" ? "application/json" : "text/csv";
+  if (!contentType.startsWith(expectedContentType)) throw new Error("The audit export is unavailable");
+  const body = decodeCsv(await response.arrayBuffer(), input.format === "json");
   return {
     body,
-    filename: auditFilename(response.headers.get("content-disposition"), input),
+    filename: auditFilename(response.headers.get("content-disposition"), input, input.format),
+    contentType: response.headers.get("content-type") ?? `${expectedContentType}; charset=utf-8`,
   };
 }
 
@@ -1189,13 +1201,19 @@ export async function getPrivacyRequest(id: string) {
 }
 
 export async function createPrivacyRequest(
-  input: { requestType: "EXPORT" | "DELETE"; scopeType: string; scopeValue?: string; confirmation?: string },
+  input: { requestType: "EXPORT" | "DELETE" | "CORRECTION"; scopeType: string; scopeValue?: string; confirmation?: string },
   idempotencyKey: string,
 ) {
   return call<Row>(await currentPortalSession(), "/v1/privacy/requests", {
     method: "POST",
     headers: { "idempotency-key": idempotencyKey },
     body: JSON.stringify(input),
+  });
+}
+
+export async function extendPrivacyRequest(id: string, input: { extensionDays: number; reason: string }, idempotencyKey: string) {
+  return call<Row>(await currentPortalSession(), `/v1/privacy/requests/${encodeURIComponent(id)}/extend`, {
+    method: "POST", headers: { "idempotency-key": idempotencyKey }, body: JSON.stringify(input),
   });
 }
 
@@ -1315,9 +1333,10 @@ async function call<T>(
 function auditFilename(
   disposition: string | null,
   input: { from: string; to: string },
+  format: "csv" | "json" = "csv",
 ) {
   const match = disposition?.match(/filename="([A-Za-z0-9._-]+)"/u);
-  return match?.[1] ?? `wasalx-audit-${input.from.slice(0, 10)}-${input.to.slice(0, 10)}.csv`;
+  return match?.[1] ?? `wasalx-audit-${input.from.slice(0, 10)}-${input.to.slice(0, 10)}.${format}`;
 }
 
 export async function metaTemplatePreparationPortalRequest(

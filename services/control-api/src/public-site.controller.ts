@@ -1,4 +1,5 @@
 import { parseAccessRequest } from "@wasalx/core/access-request";
+import { isWorkspaceSize } from "@wasalx/core/workspace-sizes";
 import { recordStructuredLog } from "@wasalx/observability";
 import {
   BadRequestException,
@@ -6,6 +7,7 @@ import {
   Controller,
   Get,
   Header,
+  Headers,
   HttpCode,
   HttpException,
   OnModuleDestroy,
@@ -29,6 +31,7 @@ import {
 } from "./platform-operator-auth.js";
 import { SecretProvisioningService } from "./secret-provisioning.service.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
+import { AccessRequestLifecycleService } from "./access-request-lifecycle.service.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
 import type { FastifyRequest } from "fastify";
 
@@ -123,7 +126,7 @@ export class PublicSiteController implements OnModuleInit, OnModuleDestroy {
 @PlatformOperatorOnly()
 @UseGuards(PlatformOperatorGuard)
 export class AccessRequestReviewController {
-  constructor(private readonly operations: PlatformOperationsService) {}
+  constructor(private readonly operations: PlatformOperationsService, private readonly lifecycle: AccessRequestLifecycleService) {}
 
   @Get()
   @RequiresPlatform("workspaces:manage")
@@ -185,6 +188,24 @@ export class AccessRequestReviewController {
     );
   }
 
+  @Post(":id/approve")
+  @RequiresPlatform("workspaces:manage")
+  approve(@Req() request: PlatformOperatorRequest, @Param("id") id: string, @Headers("idempotency-key") key: string | undefined, @Body() body: unknown) {
+    const input = approvalBody(body);
+    return this.lifecycle.approve(requireId(id), input, {
+      idempotencyKey: requireIdempotencyKey(key), operator: request.platformOperator, requestId: String(request.id),
+    });
+  }
+
+  @Post(":id/decline")
+  @RequiresPlatform("workspaces:manage")
+  decline(@Req() request: PlatformOperatorRequest, @Param("id") id: string, @Headers("idempotency-key") key: string | undefined, @Body() body: unknown) {
+    const input = decisionVersion(body);
+    return this.lifecycle.decline(requireId(id), input, {
+      idempotencyKey: requireIdempotencyKey(key), operator: request.platformOperator, requestId: String(request.id),
+    });
+  }
+
   @Post(":id/delete")
   @RequiresPlatform("workspaces:manage")
   @HttpCode(200)
@@ -195,6 +216,30 @@ export class AccessRequestReviewController {
       String(request.id),
     );
   }
+}
+
+function decisionVersion(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 1 || !Number.isSafeInteger((value as Record<string, unknown>).expectedVersion) || Number((value as Record<string, unknown>).expectedVersion) < 1) throw new BadRequestException("Access request version is invalid");
+  return Number((value as Record<string, unknown>).expectedVersion);
+}
+function approvalBody(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new BadRequestException("Provisioning details are required");
+  const body = value as Record<string, unknown>;
+  const deployment = body.deployment;
+  if (!deployment || typeof deployment !== "object" || Array.isArray(deployment)) throw new BadRequestException("Deployment details are required");
+  const d = deployment as Record<string, unknown>;
+  const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
+  const retentionDays = Number(body.retentionDays ?? 90);
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(slug) || !Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) throw new BadRequestException("Workspace defaults are invalid");
+  const region = typeof d.region === "string" ? d.region : "";
+  const resourceProfile = typeof d.resourceProfile === "string" ? d.resourceProfile : "";
+  const zammadVersion = typeof d.zammadVersion === "string" ? d.zammadVersion : "";
+  if (!region || !isWorkspaceSize(resourceProfile) || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(zammadVersion)) throw new BadRequestException("Deployment details are invalid");
+  return { expectedVersion: decisionVersion({ expectedVersion: body.expectedVersion }), slug, retentionDays, deployment: { region, resourceProfile, zammadVersion } };
+}
+function requireIdempotencyKey(value: string | undefined) {
+  if (!value || value.length > 255 || value.trim() !== value || /[\p{Cc}\p{Cf}]/u.test(value)) throw new BadRequestException("A valid Idempotency-Key header is required");
+  return value;
 }
 
 function requireId(value: string) {

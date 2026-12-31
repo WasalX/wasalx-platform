@@ -1,24 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  X509Certificate,
-  createHash,
-  createPublicKey,
-  randomUUID,
-  verify,
-} from "node:crypto";
+import { X509Certificate, createPublicKey, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeZatcaQr } from "../../services/control-api/dist/zatca-conformance.js";
+import {
+  decodeBase64,
+  parseZatcaXml,
+  verifyXmlSignature,
+} from "../../services/control-api/dist/zatca-xml.js";
 
 const FIRST_HASH =
   "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ==";
-const PARTS = [
-  /<ext:UBLExtensions>.*?<\/ext:UBLExtensions>/su,
-  /<cac:AdditionalDocumentReference><cbc:ID>QR<\/cbc:ID>.*?<\/cac:AdditionalDocumentReference>/su,
-  /<cac:Signature>.*?<\/cac:Signature>/su,
-];
 const one = (xml, pattern) => pattern.exec(xml)?.[1];
 
 /**
@@ -40,6 +35,8 @@ export async function startZatcaService() {
     received: [],
     /** Answers to give to the next documents, as { answer, counted }; a counted one takes its place in the chain. */
     next: [],
+    /** Synthetic credentials issued by this stand-in, for protocol regression tests. */
+    credentials: [],
     url: "",
     close: async () => {
       server.closeAllConnections();
@@ -53,7 +50,7 @@ export async function startZatcaService() {
     await writeFile(path(`${id}.csr`), Buffer.from(request, "base64"));
     openssl("req", "-in", path(`${id}.csr`), "-noout", "-verify");
     openssl(
-      ...["x509", "-req", "-days", "2", "-in", path(`${id}.csr`)],
+      ...["x509", "-req", "-days", "30", "-in", path(`${id}.csr`)],
       ...["-CA", path("ca.pem"), "-CAkey", path("ca.key"), "-CAcreateserial"],
       ...["-out", path(`${id}.pem`), "-outform", "DER"],
     );
@@ -61,6 +58,7 @@ export async function startZatcaService() {
     const token = Buffer.from(certificate.toString("base64")).toString(
       "base64",
     );
+    service.credentials.push({ token, secret: id, chain });
     accounts.set(`${token}:${id}`, {
       certificate,
       request,
@@ -73,19 +71,21 @@ export async function startZatcaService() {
   };
   const check = (account, body, route) => {
     const xml = Buffer.from(body.invoice, "base64").toString("utf8");
-    let bare = xml.slice(xml.indexOf("<Invoice"));
-    for (const part of PARTS) {
-      assert.match(bare, part);
-      bare = bare.replace(part, "");
-    }
-    const digest = createHash("sha256").update(bare).digest();
-    assert.equal(body.invoiceHash, digest.toString("base64"), "hash");
+    const root = parseZatcaXml(xml);
     const key = new X509Certificate(account.certificate).publicKey;
-    const signature = Buffer.from(
-      one(xml, /<ds:SignatureValue>(.*?)</u),
+    const qr = Buffer.from(
+      one(
+        xml,
+        /<cac:AdditionalDocumentReference><cbc:ID>QR<\/cbc:ID>.*?<cbc:EmbeddedDocumentBinaryObject[^>]*>(.*?)</su,
+      ),
       "base64",
     );
-    assert.ok(verify("sha256", digest, key, signature), "signature");
+    const tags = decodeZatcaQr(qr.toString("base64"));
+    const signature = decodeBase64(
+      tags[6].value.toString("utf8"),
+      "ZATCA QR signature",
+    );
+    verifyXmlSignature(root, body.invoiceHash, signature, tags[7].value);
     assert.equal(
       one(xml, /<ds:X509Certificate>(.*?)</u),
       account.certificate.toString("base64"),
@@ -107,26 +107,32 @@ export async function startZatcaService() {
     );
     account.counter = counter;
     account.hash = body.invoiceHash;
-    const qr = Buffer.from(
-      one(reference("QR"), /<cbc:EmbeddedDocumentBinaryObject[^>]*>(.*?)</u),
-      "base64",
+    assert.equal(tags[5].value.toString(), body.invoiceHash, "QR tag 6");
+    assert.equal(
+      tags[6].value.toString("utf8"),
+      signature.toString("base64"),
+      "QR tag 7",
     );
-    const tags = [];
-    for (let at = 0; at < qr.length; at += 2 + qr[at + 1])
-      tags.push(qr.subarray(at + 2, at + 2 + qr[at + 1]));
-    assert.equal(tags[5].toString(), body.invoiceHash, "QR tag 6");
-    assert.equal(tags[6].toString(), signature.toString("base64"), "QR tag 7");
     assert.ok(
-      createPublicKey({ key: tags[7], type: "spki", format: "der" }).equals(
-        key,
-      ),
+      createPublicKey({
+        key: tags[7].value,
+        type: "spki",
+        format: "der",
+      }).equals(key),
       "QR tag 8",
     );
     const type = one(xml, /<cbc:InvoiceTypeCode[^>]*>(\d+)</u);
     assert.equal(one(xml, /<cbc:UUID>([0-9a-f-]{36})</u), body.uuid);
     account.types.add(type);
     service.received.push({
-      ...{ path: route, counter, uuid: body.uuid, type, xml },
+      ...{
+        path: route,
+        counter,
+        uuid: body.uuid,
+        type,
+        xml,
+        hash: body.invoiceHash,
+      },
     });
   };
   const answer = async (request, body) => {

@@ -30,6 +30,7 @@ export type MetaCredentialContext = {
   providerSessionId: string;
   phoneNumberId: string;
   wabaId: string | null;
+  appId: string;
   proof: unknown;
   lifecycle?: unknown;
 };
@@ -316,6 +317,10 @@ export type DirectBotContext = {
   participantName?: string;
   participantPhone?: string;
   zammadGroup: string;
+  businessHoursMode: "ALWAYS" | "ZAMMAD_CALENDAR";
+  businessHoursCalendarId: string | null;
+  afterHoursAcknowledgementTemplate?: string;
+  afterHoursReplyPeriodMinutes: number;
   ownerId?: string;
   zammadBaseUrl: string;
   zammadSecretReference: string;

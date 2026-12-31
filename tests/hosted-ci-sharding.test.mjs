@@ -29,7 +29,7 @@ import {
   unitAddonSources,
   validateUnitAddonInputs,
 } from "../scripts/fetch-zammad-addon.mjs";
-import { unitFiles } from "../scripts/test-unit.mjs";
+import { discoverUnitTests } from "../scripts/unit-test-discovery.mjs";
 import reportTimings from "../scripts/hosted-ci-timing-reporter.mjs";
 import {
   parsePostgresShardArgs,
@@ -37,6 +37,8 @@ import {
   verifyPostgresReports,
 } from "../scripts/postgres-scenario-registry.mjs";
 import { fullDispatch, read, repository } from "./hosted-ci-support.mjs";
+
+const unitFiles = discoverUnitTests(repository);
 
 test("timing reporter emits unit timings only and no test quarantine file exists", async () => {
   await assert.rejects(stat(join(repository, "scripts/test-quarantine.json")), {
@@ -796,6 +798,11 @@ test("unit runners fail before launching tests when a staged add-on input is mis
   await Promise.all(
     unitAddonSources.filter((file) => file !== missingFixture).map(stage),
   );
+  await mkdir(join(directory, "tests"), { recursive: true });
+  await writeFile(
+    join(directory, "tests/addon-input.test.mjs"),
+    'readFile(".zammad-addon/pin.json"); readFile("build/zammad/fixture.zpm");\n',
+  );
   const options = {
     cwd: directory,
     encoding: "utf8",
@@ -827,7 +834,7 @@ test("hosted unit coverage writes both reports to a new nested directory", async
   const directory = await mkdtemp(join(tmpdir(), "hosted-unit-coverage-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const coverageDir = join(directory, "reports", "unit");
-  const [fixture] = shardFiles(unitFiles, 1, unitFiles.length);
+  const fixture = "tests/hosted-ci.test.mjs";
   const source = "app/coverage-fixture.mjs";
   const files = [
     ...unitAddonSources.map((file) => [file, "fixture"]),
@@ -880,7 +887,7 @@ test("covers a source module", () => assert.equal(covered, true));
       join(repository, "scripts/hosted-ci.mjs"),
       "unit",
       "1",
-      String(unitFiles.length),
+      "1",
     ],
     options,
   );

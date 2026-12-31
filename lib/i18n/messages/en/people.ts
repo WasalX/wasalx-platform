@@ -126,6 +126,7 @@ export const englishPeopleMessages = {
   "people.roles.may.privacy:hold:write": "Protect data from deletion",
   "people.roles.may.privacy:export": "Export personal data",
   "people.roles.may.privacy:delete": "Delete personal data",
+  "people.roles.may.privacy:correction": "Fix",
   "people.roles.may.support:read": "See support access requests",
   "people.roles.may.support:approve": "Allow or end support access",
 } as const;

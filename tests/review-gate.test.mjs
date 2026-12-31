@@ -6,7 +6,9 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   criticalPaths,
+  collaboratorPermissionLookup,
   evaluateReviewGate,
+  githubPages,
   githubApiUrl,
   hasMatchingVerdict,
   isBotLogin,
@@ -228,6 +230,212 @@ test("non-critical PRs pass without a verdict and critical PRs require one", asy
     ).ok,
     true,
   );
+});
+
+test("private organization members are accepted through repository permission lookup", async () => {
+  for (const permission of ["admin", "maintain", "write"]) {
+    const result = await evaluateReviewGate({
+      event: event(),
+      changedFiles: [".github/workflows/ci.yml"],
+      reviewEntries: [
+        {
+          author_association: "NONE",
+          user: { login: "maintainer" },
+          body: `VERDICT: GO (${head.slice(0, 7)})`,
+        },
+      ],
+      permissionLookup: async () => permission,
+    });
+    assert.equal(result.ok, true, permission);
+  }
+});
+
+test("external verdict authors fail closed when permission is insufficient or unavailable", async () => {
+  for (const permission of ["read", "none", null]) {
+    const result = await evaluateReviewGate({
+      event: event(),
+      changedFiles: [".github/workflows/ci.yml"],
+      reviewEntries: [
+        {
+          author_association: "CONTRIBUTOR",
+          user: { login: "external" },
+          body: `VERDICT: GO (${head})`,
+        },
+      ],
+      permissionLookup: async () => permission,
+    });
+    assert.equal(result.ok, false, permission);
+    assert.match(result.diagnostics[0], /permission/u);
+  }
+});
+
+test("dismissed and pending reviews are rejected even from administrators", async () => {
+  for (const state of ["DISMISSED", "PENDING"]) {
+    const result = await evaluateReviewGate({
+      event: event(),
+      changedFiles: [".github/workflows/ci.yml"],
+      reviewEntries: [
+        {
+          author_association: "OWNER",
+          user: { login: "owner" },
+          state,
+          body: `VERDICT: GO (${head})`,
+        },
+      ],
+    });
+    assert.equal(result.ok, false, state);
+    assert.match(result.diagnostics[0], /dismissed or pending/u);
+  }
+});
+
+test("pagination follows trusted same-origin Link headers", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test/api/v3";
+    globalThis.fetch = async (url) => {
+      const page = new URL(url).searchParams.get("page");
+      const body = page === "1" ? [{ id: 1 }] : [{ id: 2 }];
+      const headers = new Headers(
+        page === "1"
+          ? {
+              link: '<https://api.example.test/api/v3/items?per_page=100&page=2>; rel="next"',
+            }
+          : {},
+      );
+      return new Response(JSON.stringify(body), { status: 200, headers });
+    };
+    for (const endpoint of ["files", "comments", "reviews"])
+      assert.deepEqual(
+        await githubPages(
+          `https://api.example.test/api/v3/${endpoint}`,
+          "token",
+        ),
+        [{ id: 1 }, { id: 2 }],
+      );
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
+});
+
+test("pagination rejects cross-origin Link headers before fetching them", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  let fetchCount = 0;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async () => {
+      fetchCount += 1;
+      return new Response(JSON.stringify([{ id: 1 }]), {
+        status: 200,
+        headers: {
+          link: '<https://evil.example/comments?page=2>; rel="next"',
+        },
+      });
+    };
+    await assert.rejects(
+      githubPages("https://api.example.test/comments", "token"),
+      (error) => {
+        assert.match(error.message, /trusted URL validation/u);
+        assert.doesNotMatch(error.message, /evil\.example/u);
+        return true;
+      },
+    );
+    assert.equal(fetchCount, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
+});
+
+test("pagination rejects repeated Link URLs without looping", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  let fetchCount = 0;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async (url) => {
+      fetchCount += 1;
+      const page = new URL(url).searchParams.get("page");
+      const nextPage = page === "1" ? "2" : "1";
+      return new Response(JSON.stringify([{ id: page }]), {
+        status: 200,
+        headers: {
+          link: `<https://api.example.test/comments?per_page=100&page=${nextPage}>; rel="next"`,
+        },
+      });
+    };
+    await assert.rejects(
+      githubPages("https://api.example.test/comments", "token"),
+      /repeated a page URL/u,
+    );
+    assert.equal(fetchCount, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
+});
+
+test("pagination enforces the maximum page limit", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  let fetchCount = 0;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async (url) => {
+      fetchCount += 1;
+      const page = Number(new URL(url).searchParams.get("page"));
+      return new Response(JSON.stringify([{ id: page }]), {
+        status: 200,
+        headers: {
+          link: `<https://api.example.test/comments?per_page=100&page=${page + 1}>; rel="next"`,
+        },
+      });
+    };
+    await assert.rejects(
+      githubPages("https://api.example.test/comments", "token"),
+      /maximum page limit/u,
+    );
+    assert.equal(fetchCount, 50);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
+});
+
+test("collaborator permission lookup caches each login and fails closed on API errors", async () => {
+  const previousFetch = globalThis.fetch;
+  const requested = [];
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async (url) => {
+      requested.push(String(url));
+      if (String(url).endsWith("/trusted/permission"))
+        return new Response(JSON.stringify({ permission: "write" }), {
+          status: 200,
+        });
+      return new Response("", { status: 403 });
+    };
+    const lookup = collaboratorPermissionLookup({
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+    });
+    assert.equal(await lookup("trusted"), "write");
+    assert.equal(await lookup("trusted"), "write");
+    assert.equal(await lookup("external"), null);
+    assert.equal(await lookup("external"), null);
+    assert.equal(requested.length, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
+  }
 });
 
 test("the CLI entrypoint awaits evaluation before handling failures", () => {

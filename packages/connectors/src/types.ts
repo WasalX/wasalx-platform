@@ -35,12 +35,16 @@ export type ProviderMessage = {
   participantId: string;
   participantName?: string;
   participantPhone?: string;
-  eventKind?: "MESSAGE" | "REACTION";
+  eventKind?: "MESSAGE" | "REACTION" | "CHOICE" | "EDITED" | "DELETED";
   text: string;
   quotedMessageId?: string;
   fromApi: boolean;
   fromMe?: boolean;
   timestamp: string;
+  threadId?: string;
+  reaction?: { emoji: string; removed: boolean };
+  choice?: { id: string; label?: string };
+  chatType?: "DIRECT" | "GROUP" | "CHANNEL" | "SUPERGROUP" | "FORUM";
   media?: {
     type: "image" | "video" | "audio" | "document";
     url?: string;
@@ -130,6 +134,8 @@ export type ProviderReceipt = {
 };
 
 export type SendMessage = {
+  /** Optional tenant evidence used by adapters that require connection scope. */
+  tenantId?: string;
   connectionId: string;
   groupId: string;
   text: string;

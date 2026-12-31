@@ -33,7 +33,10 @@ import {
 import { appendAudit } from "./audit.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
-import { IdentityProvidersService } from "./identity-providers.service.js";
+import {
+  IdentityProvidersService,
+  normalizePemCertificate,
+} from "./identity-providers.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import type { AuthenticatedRequest } from "./types.js";
@@ -46,6 +49,10 @@ type ProviderRow = {
   client_id: string;
   required: boolean;
   version: number | string;
+  protocol: "oidc" | "saml";
+  saml_entity_id: string | null;
+  saml_sso_url: string | null;
+  saml_certificate: string | null;
 };
 type DomainRow = {
   domain: string;
@@ -94,6 +101,10 @@ export class CompanySignInController {
       issuer?: unknown;
       clientId?: unknown;
       clientSecret?: unknown;
+      protocol?: unknown;
+      samlEntityId?: unknown;
+      samlSsoUrl?: unknown;
+      samlCertificate?: unknown;
       expectedVersion?: unknown;
     },
   ) {
@@ -101,7 +112,14 @@ export class CompanySignInController {
     if (!this.providers.enabled) throw unavailableHere();
     // Checked before the slow request, and again on the change itself.
     await this.change(request, async () => undefined);
-    const metadata = await this.providers.discover(input.issuer);
+    const metadata =
+      input.protocol === "saml"
+        ? this.providers.discoverSaml(
+            input.samlEntityId,
+            input.samlSsoUrl,
+            input.samlCertificate,
+          )
+        : await this.providers.discover(input.issuer);
     if (!metadata)
       throw new UnprocessableEntityException({
         code: "COMPANY_SIGN_IN_ADDRESS_INVALID",
@@ -111,8 +129,11 @@ export class CompanySignInController {
       const previous = await providerForUpdate(client);
       if (Number(previous?.version ?? 0) !== input.expectedVersion)
         throw changed();
-      const sameProvider = previous?.issuer === metadata.issuer;
+      const sameProvider =
+        previous?.protocol === input.protocol &&
+        previous?.issuer === metadata.issuer;
       if (
+        input.protocol === "oidc" &&
         !input.clientSecret &&
         !(sameProvider && previous.client_id === input.clientId)
       )
@@ -121,19 +142,26 @@ export class CompanySignInController {
           message: "Enter the client secret",
         });
       const saved = await client.query(
-        `INSERT INTO tenant_sign_in_providers (tenant_id,name,issuer,client_id,updated_by)
-         VALUES ($1,$2,$3,$4,$5)
+        `INSERT INTO tenant_sign_in_providers
+           (tenant_id,name,issuer,client_id,protocol,saml_entity_id,saml_sso_url,saml_certificate,updated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
          ON CONFLICT (tenant_id) DO UPDATE
            SET name=excluded.name,issuer=excluded.issuer,client_id=excluded.client_id,
-               required=tenant_sign_in_providers.required AND $6,
+               protocol=excluded.protocol,saml_entity_id=excluded.saml_entity_id,
+               saml_sso_url=excluded.saml_sso_url,saml_certificate=excluded.saml_certificate,
+               required=tenant_sign_in_providers.required AND $10,
                version=tenant_sign_in_providers.version+1,
                updated_by=excluded.updated_by,updated_at=now()
-         WHERE tenant_sign_in_providers.version=$7`,
+         WHERE tenant_sign_in_providers.version=$11`,
         [
           tenantId,
           input.name,
           metadata.issuer,
           input.clientId,
+          input.protocol,
+          input.protocol === "saml" ? input.samlEntityId : null,
+          input.protocol === "saml" ? input.samlSsoUrl : null,
+          input.protocol === "saml" ? input.samlCertificate : null,
           request.principal.userId,
           sameProvider,
           input.expectedVersion,
@@ -143,12 +171,14 @@ export class CompanySignInController {
       await audit(client, request, "settings.company_sign_in_saved", tenantId, {
         name: input.name,
         issuer: metadata.issuer,
+        protocol: input.protocol,
         secret_changed: Boolean(input.clientSecret),
       });
       const alias = companySignInAlias(tenantId);
       // Accounts are linked by the old provider's user IDs, which mean nothing at a new one.
       if (previous && !sameProvider) await this.providers.remove(alias);
       await this.providers.save({
+        protocol: input.protocol,
         alias,
         name: input.name,
         clientId: input.clientId,
@@ -357,7 +387,7 @@ export class CompanySignInController {
     const { tenantId } = request.principal;
     const provider = (
       await client.query<ProviderRow>(
-        "SELECT name,issuer,client_id,required,version FROM tenant_sign_in_providers WHERE tenant_id=$1",
+        "SELECT name,issuer,client_id,required,version,protocol,saml_entity_id,saml_sso_url,saml_certificate FROM tenant_sign_in_providers WHERE tenant_id=$1",
         [tenantId],
       )
     ).rows[0];
@@ -417,7 +447,7 @@ function signedInWithCompany({ principal }: AuthenticatedRequest) {
 async function providerForUpdate(client: PoolClient) {
   return (
     await client.query<ProviderRow>(
-      `SELECT name,issuer,client_id,required,version FROM tenant_sign_in_providers
+      `SELECT name,issuer,client_id,required,version,protocol,saml_entity_id,saml_sso_url,saml_certificate FROM tenant_sign_in_providers
         WHERE tenant_id=app.current_tenant_id() FOR UPDATE`,
     )
   ).rows[0];
@@ -482,11 +512,15 @@ function requiredDomain(value: unknown) {
   return domain;
 }
 
-function providerInput(body: {
+export function providerInput(body: {
   name?: unknown;
   issuer?: unknown;
   clientId?: unknown;
   clientSecret?: unknown;
+  protocol?: unknown;
+  samlEntityId?: unknown;
+  samlSsoUrl?: unknown;
+  samlCertificate?: unknown;
   expectedVersion?: unknown;
 }) {
   const text = (value: unknown, maximum: number) => {
@@ -498,12 +532,48 @@ function providerInput(body: {
       : null;
   };
   const name = text(body.name, 100);
+  const protocol = body.protocol === undefined ? "oidc" : body.protocol;
+  const expectedVersion = body.expectedVersion;
+  if (
+    !name ||
+    (protocol !== "oidc" && protocol !== "saml") ||
+    !Number.isSafeInteger(expectedVersion) ||
+    Number(expectedVersion) < 0
+  )
+    throw new BadRequestException({
+      code: "COMPANY_SIGN_IN_INVALID",
+      message: "Enter valid company sign-in settings",
+    });
+  if (protocol === "saml") {
+    const entityId = httpsIssuer(text(body.samlEntityId ?? body.issuer, 500));
+    const ssoUrl = httpsIssuer(text(body.samlSsoUrl, 500));
+    // PEM deliberately contains line breaks. Normalize it before the generic
+    // control-character rule so textarea and one-line API submissions share
+    // the same canonical certificate sent to Keycloak.
+    const certificate = normalizePemCertificate(body.samlCertificate);
+    if (!entityId || !ssoUrl || !certificate)
+      throw new BadRequestException({
+        code: "COMPANY_SIGN_IN_INVALID",
+        message: "Enter a SAML entity, SSO URL and signing certificate",
+      });
+    return {
+      name,
+      protocol: "saml" as const,
+      issuer: entityId,
+      clientId: text(body.clientId, 255) ?? entityId,
+      clientSecret: undefined,
+      samlEntityId: entityId,
+      samlSsoUrl: ssoUrl,
+      samlCertificate: certificate,
+      expectedVersion: Number(expectedVersion),
+    };
+  }
   const clientId = text(body.clientId, 255);
   const issuer = httpsIssuer(text(body.issuer, 500));
   const clientSecret = body.clientSecret
     ? text(body.clientSecret, 1_024)
     : undefined;
-  if (!name || !clientId || /\s/u.test(clientId) || clientSecret === null)
+  if (!clientId || /\s/u.test(clientId) || clientSecret === null)
     throw new BadRequestException({
       code: "COMPANY_SIGN_IN_INVALID",
       message: "Enter a name, a client ID and a client secret",
@@ -513,14 +583,15 @@ function providerInput(body: {
       code: "COMPANY_SIGN_IN_ADDRESS_INVALID",
       message: "Enter the provider's HTTPS address",
     });
-  const { expectedVersion } = body;
-  if (!Number.isSafeInteger(expectedVersion) || Number(expectedVersion) < 0)
-    throw new BadRequestException("The version is invalid");
   return {
     name,
+    protocol: "oidc" as const,
     clientId,
     issuer,
     clientSecret,
+    samlEntityId: null,
+    samlSsoUrl: null,
+    samlCertificate: null,
     expectedVersion: Number(expectedVersion),
   };
 }

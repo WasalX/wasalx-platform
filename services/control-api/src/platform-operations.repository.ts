@@ -24,6 +24,10 @@ export type PlatformTenantFilter = {
 export type PlatformAuditFilter = {
   tenantId?: string;
   operator?: string;
+  action?: string;
+  outcome?: "SUCCESS" | "DENIED" | "FAILED";
+  targetType?: string;
+  targetId?: string;
   includeReads: boolean;
   from?: string;
   to?: string;
@@ -37,9 +41,10 @@ export type PlatformAuditPage = {
   items: Array<{
     id: string; created_at: string; operator_subject: string; operator_name: string | null; is_self: boolean;
     action: string; target_type: string; target_id: string; tenant_id: string | null; tenant_name: string | null;
-    details: unknown; request_id: string;
+    details: unknown; request_id: string; outcome: "SUCCESS" | "DENIED" | "FAILED";
   }>;
   next_cursor: { time: string; id: string } | null;
+  truncated?: boolean;
 };
 
 export type PlatformUsageWindow = {
@@ -224,6 +229,22 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return this.jsonFunction("SELECT app.operator_delete_release($1,$2,$3,$4) AS result",
       [id, expectedVersion, operator.subject, requestId]);
   }
+  async accessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_get_access_request($1,$2,$3) AS result",[id,operator.subject,requestId]);
+  }
+  async beginAccessRequestApproval(id:string,expectedVersion:number,key:string,hash:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_begin_access_request_approval($1,$2,$3,$4,$5,$6) AS result",[id,expectedVersion,key,hash,operator.subject,requestId]);
+  }
+  async completeAccessRequestApproval(id:string,key:string,tenantId:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_complete_access_request_approval($1,$2,$3,$4,$5) AS result",[id,key,tenantId,operator.subject,requestId]);
+  }
+  async resetAccessRequestApproval(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_reset_access_request_approval($1,$2,$3,$4,$5) AS result",[id,expectedVersion,key,operator.subject,requestId]);
+  }
+  async declineAccessRequest(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_decline_access_request($1,$2,$3,$4,$5) AS result",[id,expectedVersion,key,operator.subject,requestId]);
+  }
+
   async accessRequests(filter:{open:boolean;cursorTime:string|null;cursorId:string|null},operator:PlatformOperatorPrincipal,requestId:string) {
     return this.jsonFunction("SELECT app.operator_list_access_requests($1,$2,$3,$4,$5) AS result",[operator.subject,requestId,filter.open,filter.cursorTime,filter.cursorId]);
   }
@@ -247,6 +268,10 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return this.jsonFunction("SELECT app.operator_save_public_site($1,$2,$3::jsonb,$4::date,$5,$6) AS result",[input.kind,input.expectedVersion,JSON.stringify(input.content),input.effectiveFrom,operator.subject,requestId]);
   }
 
+  async health(operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_platform_health($1,$2) AS result", [operator.subject, requestId]);
+  }
+
   async overview(operator: PlatformOperatorPrincipal, requestId: string) {
     return this.jsonFunction(
       "SELECT app.operator_platform_operations_overview($1,$2) AS result",
@@ -256,10 +281,11 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
 
   async audit(filter: PlatformAuditFilter, operator: PlatformOperatorPrincipal, requestId: string) {
     return this.jsonFunction(
-      "SELECT app.operator_platform_audit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result",
-      [operator.subject, requestId, filter.tenantId ?? null, filter.operator ?? null, filter.includeReads,
-        filter.from ?? null, filter.to ?? null, filter.cursor?.time ?? null, filter.cursor?.id ?? null,
-        filter.limit, filter.exporting],
+      "SELECT app.operator_platform_audit_v2($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) AS result",
+      [operator.subject, requestId, filter.tenantId ?? null, filter.operator ?? null,
+        filter.action ?? null, filter.outcome ?? null, filter.targetType ?? null, filter.targetId ?? null,
+        filter.includeReads, filter.from ?? null, filter.to ?? null, filter.cursor?.time ?? null,
+        filter.cursor?.id ?? null, filter.limit, filter.exporting],
     ) as Promise<PlatformAuditPage>;
   }
   async verifyPlatformAuditChain() {
@@ -375,8 +401,14 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   setFeatureMode(key: string, mode: string, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
     return this.jsonFunction("SELECT app.operator_set_feature_mode($1,$2,$3,$4,$5) AS result", [key, mode, expectedVersion, operator.subject, requestId]);
   }
-  setTenantFeature(key: string, tenantId: string, enabled: boolean | null, operator: PlatformOperatorPrincipal, requestId: string) {
-    return this.jsonFunction("SELECT app.operator_set_tenant_feature($1,$2,$3,$4,$5) AS result", [key, tenantId, enabled, operator.subject, requestId]);
+  setTenantFeature(key: string, tenantId: string, enabled: boolean | null, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_tenant_feature($1,$2,$3,$4,$5,$6) AS result", [key, tenantId, enabled, expectedVersion, operator.subject, requestId]);
+  }
+  platformSettings() {
+    return this.jsonFunction("SELECT app.operator_list_platform_settings() AS result", []);
+  }
+  setPlatformSetting(key: string, value: unknown, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_platform_setting($1,$2::jsonb,$3,$4,$5) AS result", [key, JSON.stringify(value), expectedVersion, operator.subject, requestId]);
   }
   metaWebhookApps() {
     return this.jsonFunction("SELECT app.operator_list_meta_webhook_apps() AS result", []);

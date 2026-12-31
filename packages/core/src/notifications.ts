@@ -261,6 +261,27 @@ export const notificationKinds = {
       },
     },
   },
+  "workspace.upgrade_required": {
+    category: "workspace",
+    permission: "settings:read",
+    emailPermission: null,
+    view: "settings",
+    tab: "platform",
+    label: {
+      en: "A workspace setting needs review",
+      ar: "إعداد مساحة العمل يحتاج إلى مراجعة",
+    },
+    text: {
+      en: {
+        title: "A workspace setting needs review",
+        body: "A platform update made a saved draft out of date. Open settings to review and save it.",
+      },
+      ar: {
+        title: "يحتاج إعداد مساحة العمل إلى مراجعة",
+        body: "جعل تحديث المنصة مسودة محفوظة قديمة. افتح الإعدادات لمراجعتها وحفظها.",
+      },
+    },
+  },
 } as const satisfies Record<string, NotificationKindDefinition>;
 
 export type NotificationKind = keyof typeof notificationKinds;

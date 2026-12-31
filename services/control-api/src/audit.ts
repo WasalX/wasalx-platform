@@ -76,7 +76,7 @@ export async function appendAudit(client:PoolClient,principal:Principal,input:Au
     await client.query(`INSERT INTO audit_events
       (tenant_id,actor_type,actor_id,action,target_type,target_id,previous_value,new_value,request_id,
        trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
-      VALUES ($1,'USER',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,[
+      VALUES ($1,'USER',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,[
       principal.tenantId,principal.userId,input.action,input.targetType,input.targetId,input.previousValue??null,input.newValue??null,input.requestId,
       metadata.traceId,metadata.clientIp,metadata.userAgent,metadata.outcome,metadata.failureCode,metadata.eventSource,metadata.impersonatorSubject,
     ]);
