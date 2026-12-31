@@ -58,13 +58,11 @@ A customer with no known country, or with a Saudi VAT number, pays the normal ra
 
 ## Connecting a payment service
 
-`billing_settings.payment_provider` names the service; `MANUAL` means an operator records each payment. The provider-neutral contract lives in `packages/core/src/billing-gateway.ts`. It keeps provider keys, checkout creation, signed webhook verification, settlement and refund behavior behind one adapter boundary. `ManualPaymentGateway` is the safe default. External adapters are registered by the control API and keep their credentials in the secret store.
+`MANUAL` remains the only built-in billing setting. [PaymentGateway](../packages/core/src/billing-gateway.ts) defines the adapter contract. The synthetic adapter uses `payments.invalid` for tests. No external payment service is enabled by [migration 0306](../services/control-api/migrations/0306_billing_gateway.sql).
 
-1. Register the provider adapter and expose its validated key in the billing settings UI. Do not put provider credentials or tenant-specific IDs in code.
-2. Create a `billing_checkout_sessions` row with an idempotency key. The checkout state machine only permits forward terminal transitions. Payment methods use the same fail-closed revision fence in `billing_payment_methods`.
-3. Verify the provider's signature before inserting the event into `billing_payment_webhooks` through `app.record_billing_payment_webhook`. `(provider,event_id)` is the dedupe key, and the table has forced RLS.
-4. For a settled event call `app.settle_billing_gateway_payment` with the provider's payment ID. A refund adapter records its result through `app.refund_billing_payment`, which rejects refunds above the original payment amount. Replays are safe because payment and webhook identifiers are unique.
+1. Keep credentials in the secret store. Supply the registered provider keys to `parseBillingSettings` and expose only those keys in billing settings.
+2. Use a dedicated database login in `wasalx_billing_gateway_client`. An administrator must grant that login each tenant and provider pair in `billing_gateway_grants`. In each transaction set `app.tenant_id` locally. The database checks the authenticated login (`session_user`) and grant on every call, including retries.
+3. Call `app.create_billing_checkout_session` for the open invoice balance and `app.save_billing_payment_method` for payment methods. Pass the current revision to `app.transition_billing_checkout_session` and `app.transition_billing_payment_method`.
+4. Verify the signature over the original webhook bytes in the adapter before calling `app.record_billing_payment_webhook`. For confirmed payments, call `app.settle_billing_gateway_payment` with the provider payment ID and the authenticated login as recorder. Record refund results with `app.refund_billing_payment`. Pending and completed refunds together cannot exceed the payment.
 
-The contract test double in `packages/core/src/billing-gateway.ts` is deterministic and uses only synthetic `payments.invalid` URLs. It is used by unit and PostgreSQL integration tests, so provider adapters can be checked without live credentials.
-
-Plans, invoices and pages stay as they are.
+Pass a request UUID as the final argument to each write. Reuse it with identical inputs on retry. Checkout keys and provider event, payment and refund IDs also deduplicate retries with a new request UUID. Conflicting reuse fails. Each new write records matching tenant and platform audit entries in the same transaction. The entries identify the login, action, target and request without copying payment details, signatures or payloads.

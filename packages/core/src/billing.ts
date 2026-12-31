@@ -14,8 +14,8 @@ export const BILLING_INVOICE_STATES = [
   "VOID",
 ] as const;
 /**
- * Payment services an operator can choose. MANUAL records payments by hand. Adding a service means
- * adding its key here and an adapter that calls app.settle_billing_payment for each confirmed payment.
+ * Default payment services. Installations with registered gateway adapters pass their
+ * allowed provider keys to parseBillingSettings and use app.settle_billing_gateway_payment.
  */
 export const BILLING_PAYMENT_PROVIDERS = ["MANUAL"] as const;
 export type { PaymentGateway, BillingProvider } from "./billing-gateway.js";
