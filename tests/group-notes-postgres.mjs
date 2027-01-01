@@ -187,9 +187,10 @@ export async function verifyGroupNotes(adminUrl) {
         .sort(),
       [
         ["audit_events", 1],
+        ["audit_target_events", 1],
         ["group_notes", 1],
       ],
-      "A note adds itself and its audit entry, and no message, delivery, job or event",
+      "A note adds only itself, one audit entry and its target lookup row, with no message, delivery, job or other event",
     );
     assert.deepEqual(
       await chats(),
@@ -198,15 +199,37 @@ export async function verifyGroupNotes(adminUrl) {
     );
     const audit = await rows(
       here.tenantId,
-      "SELECT actor_id,target_id,new_value FROM audit_events WHERE action='group_workspace.note_added'",
+      `SELECT a.tenant_id,a.actor_id,a.target_type,a.target_id,a.new_value,
+              p.id IS NOT NULL AS projected
+         FROM audit_events a
+         LEFT JOIN audit_target_events p
+           USING (tenant_id,chain_seq,id,action,actor_id,target_type,target_id,new_value)
+        WHERE a.action='group_workspace.note_added'`,
     );
     assert.deepEqual(audit, [
       {
+        tenant_id: here.tenantId,
         actor_id: here.writer,
+        target_type: "whatsapp_group",
         target_id: here.groupId,
         new_value: { note_id: token },
+        projected: true,
       },
     ]);
+    assert.deepEqual(
+      await rows(
+        here.tenantId,
+        "SELECT id,whatsapp_group_id,author_user_id,body FROM group_notes",
+      ),
+      [
+        {
+          id: token,
+          whatsapp_group_id: here.groupId,
+          author_user_id: here.writer,
+          body: note.text,
+        },
+      ],
+    );
 
     // One request is one note: another text, group or writer cannot reuse it.
     await refused(write({ request_token: token, text: "Changed" }), 409);
