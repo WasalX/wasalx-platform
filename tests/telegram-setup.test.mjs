@@ -13,6 +13,8 @@ const token = "1234567890:synthetic_token-NeverLog";
 const origin = "https://ingress.example";
 const base = origin + "/webhooks/channels/telegram/";
 const routeToken = "fixture_".repeat(5);
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const routeTokenHash = digest(routeToken);
 const route = base + routeToken;
 const user = {
   id: 1234567890,
@@ -62,7 +64,13 @@ function fixture() {
       claims.push(request);
       held = true;
       try {
-        await work({ ...request, routeToken });
+        await work(
+          request.operation === "register"
+            ? Object.defineProperty({ ...request }, "routeToken", {
+                value: routeToken,
+              })
+            : { ...request, routeTokenHash },
+        );
       } finally {
         held = false;
       }
@@ -102,7 +110,7 @@ function redacted(code, outcomeKnown = true) {
     assert.equal(error.outcomeKnown, outcomeKnown);
     assert.doesNotMatch(
       error.stack + JSON.stringify(error),
-      /NeverLog|https?:|secret:|fixture_|192\.0\.2\.1/u,
+      /NeverLog|https?:|secret:|fixture_|192\.0\.2\.1|[a-f0-9]{64}/u,
     );
     return true;
   };
@@ -152,6 +160,10 @@ test("register uses the issued route, verified scoped secret and protected Teleg
   }
   assert.ok(calls.slice(1).every((c) => c.held));
   const { hmacKey } = stored.get(staged.secretReference);
+  assert.deepEqual(stored.get(staged.secretReference), {
+    accessToken: token,
+    hmacKey,
+  });
   assert.deepEqual(calls.at(-1).body, {
     url: route,
     secret_token: hmacKey,
@@ -285,6 +297,8 @@ test("absent, stale, mismatched or malformed claims fail before resolution or we
     { routeToken: route },
     { routeToken: "tiny" },
     { routeToken: routeToken + "?bad" },
+    { routeTokenHash },
+    { routeToken: undefined, routeTokenHash },
     { previousRouteTokenHash: "bad" },
   ]) {
     deps.withBotClaim = (request, work) =>
@@ -303,6 +317,52 @@ test("absent, stale, mismatched or malformed claims fail before resolution or we
   );
   assert.equal(reads.length, 0);
   assert.equal(calls.length, 1);
+});
+
+test("health and revoke require a current digest-only claim before reading credentials", async () => {
+  const { stage, setup, deps, reads, calls } = fixture();
+  const staged = await stage();
+  const otherRevision = await stage();
+  for (const operation of ["health", "revoke"]) {
+    for (const fields of [
+      {},
+      { routeToken },
+      { routeToken, routeTokenHash },
+      { routeTokenHash, previousRouteTokenHash: routeTokenHash },
+      { routeTokenHash: routeTokenHash.toUpperCase() },
+      { routeTokenHash: routeTokenHash.slice(1) },
+      { routeTokenHash: routeTokenHash + "\n" },
+      { routeTokenHash: null },
+      { routeTokenHash, tenantId: other },
+      { routeTokenHash, connectionId: other },
+      { routeTokenHash, secretReference: otherRevision.secretReference },
+      {
+        routeTokenHash,
+        operation: operation === "health" ? "revoke" : "health",
+      },
+    ]) {
+      deps.withBotClaim = (request, work) => work({ ...request, ...fields });
+      await assert.rejects(
+        setup[operation](scope, staged),
+        redacted("CLAIM_REQUIRED"),
+      );
+    }
+    deps.withBotClaim = (request, work) =>
+      work(
+        Object.defineProperty({ ...request, routeTokenHash }, "routeToken", {
+          value: routeToken,
+        }),
+      );
+    await assert.rejects(
+      setup[operation](scope, staged),
+      redacted("CLAIM_REQUIRED"),
+    );
+  }
+  assert.equal(reads.length, 0);
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["getMe", "getMe"],
+  );
 });
 
 test("only a configured public HTTPS origin and allowed Telegram webhook ports can receive updates", async () => {
@@ -437,6 +497,41 @@ test("registration and removal require ok:true and literal true, preserve secret
   }
 });
 
+test("digest ownership requires an exact origin, Telegram path and valid opaque token", async () => {
+  const { setup, stage, deps, replies, calls } = fixture();
+  const staged = await stage();
+  for (const [url, hashedToken] of [
+    [route.replace("https:", "http:"), routeToken],
+    [route.replace(origin, origin + ".other.example"), routeToken],
+    [route.replace(origin, origin + ":8443"), routeToken],
+    [route.replace("/telegram/", "/meta/"), routeToken],
+    [route.replace("/telegram/", "/other/../telegram/"), routeToken],
+    [route + "?bad", routeToken],
+    [route + "#bad", routeToken],
+    [base + "other_".repeat(7), routeToken],
+    [base + routeTokenHash, routeToken],
+    ...[
+      "",
+      "x".repeat(31),
+      "x".repeat(257),
+      routeToken + "/extra",
+      routeToken + "?bad",
+      routeToken + "#bad",
+      routeToken + "%2F",
+    ].map((invalid) => [base + invalid, invalid]),
+  ]) {
+    replies.getWebhookInfo = { ...info, url };
+    deps.withBotClaim = (request, work) =>
+      work({ ...request, routeTokenHash: digest(hashedToken) });
+    assert.equal((await setup.health(scope, staged)).route, "OTHER");
+    await assert.rejects(
+      setup.revoke(scope, staged),
+      redacted("WEBHOOK_CONFLICT"),
+    );
+  }
+  assert.ok(calls.every((c) => ["getMe", "getWebhookInfo"].includes(c.method)));
+});
+
 test("rotate only from an owned previous route, never delete first or replace a foreign webhook", async () => {
   const { setup, stage, replies, stored, calls, deps } = fixture();
   const previous = await stage();
@@ -447,9 +542,13 @@ test("rotate only from an owned previous route, never delete first or replace a 
     setup.register(scope, next),
     redacted("WEBHOOK_CONFLICT"),
   );
-  const previousRouteTokenHash = createHash("sha256").update(old).digest("hex");
+  const previousRouteTokenHash = digest(old);
   deps.withBotClaim = (request, work) =>
-    work({ ...request, routeToken, previousRouteTokenHash });
+    work(
+      request.operation === "register"
+        ? { ...request, routeToken, previousRouteTokenHash }
+        : { ...request, routeTokenHash },
+    );
   for (const url of [
     "https://other.example/webhooks/channels/telegram/" + old,
     base + old + "x",
@@ -468,8 +567,9 @@ test("rotate only from an owned previous route, never delete first or replace a 
   replies.getWebhookInfo = { ...info, url: base + old };
   await assert.rejects(setup.revoke(scope, next), redacted("WEBHOOK_CONFLICT"));
   assert.ok(calls.every((c) => ["getMe", "getWebhookInfo"].includes(c.method)));
-  await setup.register(scope, next);
+  assert.deepEqual(await setup.register(scope, next), { registered: true });
   assert.equal(calls.at(-1).method, "setWebhook");
+  assert.equal(calls.at(-1).body.url, route);
   assert.equal(
     calls.at(-1).body.secret_token,
     stored.get(next.secretReference).hmacKey,

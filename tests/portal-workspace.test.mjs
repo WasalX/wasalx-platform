@@ -209,7 +209,7 @@ test("delegation binds exact principal, purpose, method, path and serialized req
 
 test("the conversation list is a staff read that forwards its filters unchanged", async t => {
   const { instance } = controller(t);
-  const input = { view: "waiting", kind: "group", query: "هدى", limit: 20 };
+  const input = { view: "waiting", kind: "group", channel: "WHATSAPP", query: "هدى", limit: 20, cursor: "next" };
   const page = { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } };
   const native = t.mock.method(globalThis, "fetch", async (_url, options) => {
     const envelope = JSON.parse(options.body);

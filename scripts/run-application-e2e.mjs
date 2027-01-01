@@ -37,10 +37,12 @@ import {
   browserReportPath,
   browserShard,
   browserShardArguments,
+  listedBrowserCases,
+  validateBrowserPartition,
 } from "./release/browser-shards.mjs";
 browserShard(process.env.WASALX_E2E_SHARD);
 const { applicationSpecs } = await import("./application-e2e-specs.mjs");
-const { partitionSpecFiles, runRoleSuites, validateRoleSuites } =
+const { shardWorkerArguments, runRoleSuites, validateRoleSuites } =
   await import("./application-e2e-pool.mjs");
 const { chromium } = await import("@playwright/test");
 
@@ -123,7 +125,7 @@ if (!browserPath) {
 
 const nodeBin = dirname(process.execPath);
 let failed = false;
-const discoveredSpecs = new Map();
+const shardPlans = new Map();
 
 const spawnResult = (command, args, options) =>
   new Promise((resolvePromise, rejectPromise) => {
@@ -132,7 +134,7 @@ const spawnResult = (command, args, options) =>
     child.on("exit", (code, signal) => resolvePromise({ code, signal }));
   });
 
-const discoverShardSpecs = async (locale, role, port, shardArguments) => {
+const discoverShardPlan = async (locale, role, port, shardArguments) => {
   const result = await new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(
       process.execPath,
@@ -167,7 +169,7 @@ const discoverShardSpecs = async (locale, role, port, shardArguments) => {
       stderr += chunk;
     });
     child.on("error", rejectPromise);
-    child.on("exit", (code, signal) =>
+    child.on("close", (code, signal) =>
       resolvePromise({ code, signal, stdout, stderr }),
     );
   });
@@ -185,27 +187,12 @@ const discoverShardSpecs = async (locale, role, port, shardArguments) => {
       { cause: error },
     );
   }
-  const files = new Set();
-  const visit = (suite) => {
-    for (const spec of suite.specs ?? [])
-      if (spec.file) {
-        const normalized = spec.file.replaceAll("\\", "/");
-        files.add(
-          normalized.includes("/tests/e2e/")
-            ? normalized.split("/tests/e2e/").at(-1)
-            : normalized.replace(/^tests\/e2e\//u, ""),
-        );
-      }
-    for (const child of suite.suites ?? []) visit(child);
-  };
-  for (const suite of report.suites ?? []) visit(suite);
-  const allowed = new Set(applicationSpecs(locale, role));
-  const selected = [...files].filter((file) => allowed.has(file));
-  if (!selected.length)
-    throw new Error(
-      `Application E2E shard discovery selected no specs for ${locale}/${role}`,
-    );
-  return selected;
+  const cases = listedBrowserCases(
+    report,
+    { locale, role },
+    { includeTitlePath: true },
+  );
+  return { cases, workers: shardWorkerArguments(cases, processWorkers) };
 };
 
 const mergeSubworkerReports = async (locale, role) => {
@@ -229,6 +216,10 @@ const mergeSubworkerReports = async (locale, role) => {
     startedAt: reports.map((report) => report.startedAt).sort()[0],
     cases: reports.flatMap((report) => report.cases),
   };
+  if (merged.status === "passed") {
+    const plan = await shardPlans.get(`${locale}/${role}`);
+    validateBrowserPartition(plan.cases, reports);
+  }
   await writeFile(canonical, JSON.stringify(merged) + "\n");
 };
 
@@ -270,24 +261,22 @@ await runRoleSuites(
       WASALX_E2E_LOCALE: locale,
       WASALX_E2E_ROLE: role,
     });
-    const key = `${locale}/${role}`;
-    if (!discoveredSpecs.has(key)) {
-      discoveredSpecs.set(
-        key,
-        processWorkers === 1
-          ? Promise.resolve(applicationSpecs(locale, role))
-          : discoverShardSpecs(locale, role, port, shardArguments),
-      );
+    let selectionArguments;
+    if (processWorkers === 1) {
+      selectionArguments = [
+        ...shardArguments,
+        ...applicationSpecs(locale, role).map((spec) => `tests/e2e/${spec}`),
+      ];
+    } else {
+      const key = `${locale}/${role}`;
+      if (!shardPlans.has(key))
+        shardPlans.set(
+          key,
+          discoverShardPlan(locale, role, port, shardArguments),
+        );
+      const plan = await shardPlans.get(key);
+      selectionArguments = plan.workers[workerIndex];
     }
-    const selectedSpecs = await discoveredSpecs.get(key);
-    const specPartitions =
-      processWorkers === 1
-        ? [selectedSpecs]
-        : partitionSpecFiles(selectedSpecs, processWorkers);
-    const specArguments = specPartitions[workerIndex].map(
-      (spec) => `tests/e2e/${spec}`,
-    );
-    const selectionArguments = processWorkers === 1 ? shardArguments : [];
     process.stdout.write(
       `\n=== WasalX application E2E · ${locale} · ${role} ===\n`,
     );
@@ -299,7 +288,6 @@ await runRoleSuites(
         "--config",
         "playwright.application.config.ts",
         ...selectionArguments,
-        ...specArguments,
       ],
       {
         env: {

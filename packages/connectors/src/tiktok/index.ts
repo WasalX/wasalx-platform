@@ -1,9 +1,9 @@
+import { providerCapabilities } from "../../../core/src/messaging-providers.js";
 import { z } from "zod";
 import { withMessageApi } from "./transport.js";
 import { prepareImage, ingestMedia, inboundMedia } from "./media.js";
 import {
   CanonicalMessageSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessage,
   type CanonicalMessagingAdapter,
 } from "../../../core/src/messaging-contract.js";
@@ -13,7 +13,6 @@ import {
   eligible,
   replyContent,
   reservation,
-  windowSeconds,
   type ReplyRequest,
   type ReplyReservation,
 } from "./reply.js";
@@ -78,24 +77,8 @@ export function validateTikTokConfig(input: unknown) {
   return parsed.data;
 }
 
-export const TIKTOK_CHANNEL_CAPABILITIES = Object.freeze(
-  ChannelCapabilitiesSchema.parse({
-    text: true,
-    media: true,
-    location: false,
-    choices: "BUTTONS",
-    templates: true,
-    flows: false,
-    reactions: false,
-    groups: false,
-    direct: true,
-    authModes: ["OAUTH2"],
-    userInitiatedOnly: true,
-    regionalAvailability: "REGIONAL_RESTRICTED",
-    customerServiceWindowSeconds: windowSeconds,
-  }),
-);
-Object.freeze(TIKTOK_CHANNEL_CAPABILITIES.authModes);
+export const TIKTOK_CHANNEL_CAPABILITIES = providerCapabilities.tiktok;
+
 export function createTikTokAdapter(config: TikTokConfig) {
   return new TikTokAdapter(config);
 }

@@ -168,12 +168,14 @@ export function channelBadgeFor(channel: string) {
 export function availableInboxChannels(
   rows: readonly Conversation[],
   selected?: string | null,
+  known: readonly Channel[] = [],
 ) {
   return [
     ...new Set([
       ...CHANNEL_CATALOG.filter((entry) => entry.capabilities).map(
         (entry) => entry.channel,
       ),
+      ...known,
       ...rows.map(resolveConversationChannel),
       ...(selected ? [channelBadgeFor(selected).channel] : []),
     ]),
