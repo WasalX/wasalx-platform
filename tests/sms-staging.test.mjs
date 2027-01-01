@@ -214,6 +214,7 @@ test("rejects unsupported modes, injected settings and unsafe credentials before
     ...[
       [twilio, { sender: "12025550123" }],
       [twilio, { accountSid: "AC" }],
+      [twilio, { stageId }],
       [twilio, { signing: { ...signing, algorithm: "NONE" } }],
       [twilio, { statusCallbackUrl: "https://example.org" }],
       [twilio, { inboundUrl: "https://example.org" }],
