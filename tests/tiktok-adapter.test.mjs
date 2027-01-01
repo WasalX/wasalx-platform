@@ -2,14 +2,21 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
-import { TikTokAdapter } from "../services/connector-worker/dist/packages/connectors/src/tiktok/index.js";
+import {
+  createTikTokAdapter,
+  validateTikTokConfig,
+  TIKTOK_CHANNEL_CAPABILITIES,
+} from "../services/connector-worker/dist/packages/connectors/src/tiktok/index.js";
 
 const now = 1701090882000;
-const account = {
+const binding = {
   tenantId: "tenant",
   connectionId: "connection",
   appId: "app",
   businessId: "shop",
+};
+const account = {
+  ...binding,
   signupRegion: "REST_OF_WORLD",
   ownerOver18: true,
   hasAdvancedAccess: true,
@@ -46,7 +53,7 @@ const reservation = (request) => ({
 function setup(overrides = {}) {
   const calls = [];
   const adapter = new MessagingAdapterRegistry().registerCanonicalAdapter(
-    new TikTokAdapter({
+    createTikTokAdapter({
       account,
       now: () => now,
       reserveReply: async (request) => reservation(request),
@@ -97,6 +104,7 @@ function sign(raw, t = now / 1000) {
 
 test("registered adapter authenticates exact bytes and maps the peer, account and millisecond instant", async () => {
   const { adapter } = setup();
+  assert.deepEqual(adapter.capabilities, TIKTOK_CHANNEL_CAPABILITIES);
   assert.equal(adapter.provider, "tiktok");
   assert.equal(adapter.channelType, "TIKTOK");
   assert.equal(
@@ -197,9 +205,15 @@ test("maps provider media IDs without URLs, Q&A cards and answer identifiers", a
 });
 
 test("unapproved accounts and missing permissions fail closed, including extra US reviews", () => {
+  assert.throws(
+    () => validateTikTokConfig({ account }),
+    /authorization required/,
+  );
   for (const invalid of [
     { scope: "message.list.send" },
     { appSecret: "" },
+    { appSecret: "secret://synthetic/app" },
+    { accessToken: "secret://synthetic/access" },
     { ownerOver18: false },
     { hasAdvancedAccess: false },
     { businessMessagingApproved: false },
@@ -215,14 +229,13 @@ test("unapproved accounts and missing permissions fail closed, including extra U
       () => setup({ account: { ...account, ...invalid } }),
       /authorization required/,
     );
-  setup({
-    account: {
-      ...account,
-      signupRegion: "US",
-      usReviewPassed: true,
-      usdsAddendumSigned: true,
-    },
-  });
+  const approved = {
+    ...account,
+    signupRegion: "US",
+    usReviewPassed: true,
+    usdsAddendumSigned: true,
+  };
+  setup({ account: approved });
 });
 
 const media = (attachment) => ({
@@ -330,10 +343,7 @@ test("reservation sees only the scoped target and asset, never secrets or messag
     { code: "TIKTOK_REPLY_DENIED" },
   );
   assert.deepEqual(observed, {
-    tenantId: "tenant",
-    connectionId: "connection",
-    appId: "app",
-    businessId: "shop",
+    ...binding,
     conversationId: "room+1=",
     peerId: "peer",
     messageId: "local",

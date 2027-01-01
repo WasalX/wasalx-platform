@@ -33,7 +33,8 @@ const secret = z
   .string()
   .min(1)
   .max(4096)
-  .regex(/^[\x21-\x7e]+$/u);
+  .regex(/^[\x21-\x7e]+$/u)
+  .refine((value) => !value.toLowerCase().startsWith("secret://"));
 const account = binding
   .extend({
     appSecret: secret,
@@ -62,50 +63,59 @@ const success = z.object({
   code: z.literal(0),
   data: z.object({ message: z.object({ message_id: identifier }) }),
 });
-export type TikTokConfig = {
-  account: z.input<typeof account>;
-  reserveReply: (
-    request: Readonly<ReplyRequest>,
-    signal: AbortSignal,
-  ) => Promise<ReplyReservation | null>;
-  transport: typeof fetch;
-  now?: () => number;
-};
+type ReserveReply = (
+  request: Readonly<ReplyRequest>,
+  signal: AbortSignal,
+) => Promise<ReplyReservation | null>;
+const callable = (value: unknown) => typeof value === "function";
+const configSchema = z.strictObject({
+  account,
+  reserveReply: z.custom<ReserveReply>(callable),
+  transport: z.custom<typeof fetch>(callable),
+  now: z.custom<() => number>(callable).optional(),
+});
+export type TikTokConfig = z.input<typeof configSchema>;
+export function validateTikTokConfig(input: unknown) {
+  const parsed = configSchema.safeParse(input);
+  if (!parsed.success)
+    throw new TypeError("TikTok Business Messaging authorization required");
+  return parsed.data;
+}
+
+export const TIKTOK_CHANNEL_CAPABILITIES = Object.freeze(
+  ChannelCapabilitiesSchema.parse({
+    text: true,
+    media: true,
+    location: false,
+    choices: "BUTTONS",
+    templates: true,
+    flows: false,
+    reactions: false,
+    groups: false,
+    direct: true,
+    authModes: ["OAUTH2"],
+    userInitiatedOnly: true,
+    regionalAvailability: "REGIONAL_RESTRICTED",
+    customerServiceWindowSeconds: windowSeconds,
+  }),
+);
+Object.freeze(TIKTOK_CHANNEL_CAPABILITIES.authModes);
+export function createTikTokAdapter(config: TikTokConfig) {
+  return new TikTokAdapter(config);
+}
 
 export class TikTokAdapter implements CanonicalMessagingAdapter {
   readonly provider = "tiktok";
   readonly channelType = "TIKTOK";
-  readonly capabilities = Object.freeze(
-    ChannelCapabilitiesSchema.parse({
-      text: true,
-      media: true,
-      location: false,
-      choices: "BUTTONS",
-      templates: true,
-      flows: false,
-      reactions: false,
-      groups: false,
-      direct: true,
-      authModes: ["OAUTH2"],
-      userInitiatedOnly: true,
-      regionalAvailability: "REGIONAL_RESTRICTED",
-      customerServiceWindowSeconds: windowSeconds,
-    }),
-  );
+  readonly capabilities = TIKTOK_CHANNEL_CAPABILITIES;
   readonly #account: z.output<typeof account>;
   readonly #reserve: TikTokConfig["reserveReply"];
   readonly #transport: typeof fetch;
   readonly #now: () => number;
 
-  constructor(config: TikTokConfig) {
-    const parsed = account.safeParse(config.account);
-    if (
-      !parsed.success ||
-      typeof config.transport !== "function" ||
-      typeof config.reserveReply !== "function"
-    )
-      throw new TypeError("TikTok Business Messaging authorization required");
-    this.#account = parsed.data;
+  constructor(input: TikTokConfig) {
+    const config = validateTikTokConfig(input);
+    this.#account = config.account;
     this.#reserve = config.reserveReply;
     this.#transport = config.transport;
     this.#now = config.now ?? Date.now;
