@@ -14,7 +14,11 @@ const ALERT_PAGE = 100;
 const MEMBERSHIP_PAGE = 25;
 
 /** Workspaces whose background work always fails must not hold up the others. */
-export async function verifyFailingWorkspaces({ adminUrl, appUrl }) {
+export async function verifyFailingWorkspaces({
+  adminUrl,
+  appUrl,
+  legacyTenant,
+}) {
   const admin = new Client({ connectionString: adminUrl });
   await admin.connect();
   const previousUrl = process.env.DATABASE_URL;
@@ -25,7 +29,7 @@ export async function verifyFailingWorkspaces({ adminUrl, appUrl }) {
   else process.env.DATABASE_URL = previousUrl;
   try {
     const memberships = await verifyMemberships(admin, databases[0]);
-    const alerts = await verifyAlerts(admin, adminUrl, databases);
+    const alerts = await verifyAlerts(admin, adminUrl, databases, legacyTenant);
     return { memberships, alerts };
   } finally {
     await Promise.allSettled(
@@ -33,6 +37,13 @@ export async function verifyFailingWorkspaces({ adminUrl, appUrl }) {
     );
     await admin.end();
   }
+}
+
+// An upgraded workspace can have no audit history. A new one always has a
+// settings audit, so deleting it cannot exercise a successful FK cascade.
+export async function seedLegacyRetryWorkspace(admin) {
+  const [id] = await createWorkspaces(admin, 1);
+  return id;
 }
 
 /** One owner in each new workspace. */
@@ -165,7 +176,7 @@ async function verifyMemberships(admin, database) {
   }
 }
 
-async function verifyAlerts(admin, adminUrl, databases) {
+async function verifyAlerts(admin, adminUrl, databases, legacyTenant) {
   const [database] = databases;
   const [first, second] = databases.map(
     (instance) => new NotificationDispatchService(instance),
@@ -375,7 +386,8 @@ async function verifyAlerts(admin, adminUrl, databases) {
 
     // More failing workspaces than fit in two pages, all due again every time: each still gets
     // its turn, and so does a healthy one that arrived last.
-    const crowd = await createWorkspaces(admin, 2 * ALERT_PAGE + 20);
+    const crowd = await createWorkspaces(admin, 2 * ALERT_PAGE + 19);
+    crowd.push(legacyTenant);
     const [last] = await createWorkspaces(admin, 1);
     await breakWorkspaces(crowd);
     await queue(crowd, "2 hours");
@@ -388,7 +400,7 @@ async function verifyAlerts(admin, adminUrl, databases) {
     assert.equal((await retries(crowd)).length, crowd.length);
 
     // One workspace cannot see another's back-off, and it leaves with the workspace.
-    const [owner, other] = crowd;
+    const [owner] = crowd;
     const visible = await database.withTenant(owner, (client) =>
       client.query("SELECT tenant_id FROM notification_dispatch_retries"),
     );
@@ -402,9 +414,22 @@ async function verifyAlerts(admin, adminUrl, databases) {
       ),
       { code: "42501" },
     );
-    await repair([other]);
-    await admin.query("DELETE FROM tenants WHERE id=$1", [other]);
-    assert.deepEqual(await retries([other]), []);
+    const retained = await retries([owner]);
+    await assert.rejects(
+      admin.query("DELETE FROM tenants WHERE id=$1", [owner]),
+      {
+        code: "42501",
+        message: "audit events are append-only",
+      },
+    );
+    assert.deepEqual(await retries([owner]), retained);
+
+    await repair([legacyTenant]);
+    const deleted = await admin.query("DELETE FROM tenants WHERE id=$1", [
+      legacyTenant,
+    ]);
+    assert.equal(deleted.rowCount, 1);
+    assert.deepEqual(await retries([legacyTenant]), []);
 
     await repair(crowd);
     for (let round = 0; round < 4 && (await pending()).length; round += 1)
