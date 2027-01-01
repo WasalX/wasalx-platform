@@ -433,7 +433,7 @@ async function verifyCredentialStages(
     );
     assert.deepEqual(
       writes.map((w) => w.deadline),
-      [locked.deadline, locked.deadline],
+      [locked.deadline.toISOString(), locked.deadline.toISOString()],
     );
     assert.equal(await state(stageId), "READY");
     await assert.rejects(store(binding), status(409));
@@ -600,6 +600,7 @@ async function verifyCredentialStages(
     assert.deepEqual(observed[0], observed[1]);
     assert.equal(observed[0].state, "WRITING");
     const lost = observed[0].id;
+    assert.equal(await state(lost), "WRITING");
     await assert.rejects(adopt(partial, lost, assert.fail), status(409));
     await expire(lost);
     const [abandoned] = await claimCleanup();

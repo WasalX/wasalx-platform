@@ -44,9 +44,9 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
   const service = new SecretProvisioningService();
   t.after(() => service.onModuleDestroy());
   const requests = [];
-  const deadline = new Date("2027-01-01T05:59:00.000Z");
-  t.mock.timers.enable({ apis: ["Date"], now: deadline.getTime() - 100 });
-  const statuses = [204, 400, 404, 409, 503, 200, 202];
+  const deadline = "2027-01-01T05:59:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(deadline) - 100 });
+  const statuses = [204, 400, 404, 409, 503, 200, 202, 409];
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     requests.push([
       url.pathname,
@@ -54,11 +54,21 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
       opts.headers.authorization,
       JSON.parse(opts.body),
     ]);
+    // Last dispatch stalls beyond cleanup eligibility after the local check.
+    if (requests.length === statuses.length) t.mock.timers.tick(60_101);
     const status = statuses[requests.length - 1];
     return new Response(status === 204 ? null : token, { status });
   });
   const reference = `secret://${randomUUID()}/connections/${randomUUID()}/telegram/${randomUUID()}`;
   const value = { ...primary, hmacKey: "a".repeat(43) };
+  for (const invalid of [
+    deadline.replace(".000", ""),
+    new Date().toISOString(),
+  ])
+    await assert.rejects(
+      service.storeMessagingCredential(reference, value, invalid),
+      /window closed/,
+    );
   await service.storeMessagingCredential(reference, value, deadline);
   await assert.rejects(
     service.storeMessagingCredential(
@@ -78,7 +88,7 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
             : "SECRET_SIDECAR_REQUEST_REJECTED") &&
         !JSON.stringify(error).includes(token),
     );
-  t.mock.timers.tick(100);
+  assert.ok(Date.now() > Date.parse(deadline) + 60_000);
   await assert.rejects(
     service.storeMessagingCredential(reference, primary, deadline),
     /window closed/,
@@ -92,7 +102,7 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
       {
         reference,
         value: status === 204 ? value : primary,
-        writeBefore: deadline.toISOString(),
+        writeBefore: deadline,
       },
     ]),
   );

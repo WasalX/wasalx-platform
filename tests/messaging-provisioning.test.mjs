@@ -532,7 +532,7 @@ test("only committed reservation metadata reaches SQL, each field gets its own s
     stored,
     Object.values(values).map((value, i) => ({
       commits: 1,
-      writeBefore: deadline,
+      writeBefore: deadline.toISOString(),
       ref: `secret://${owner.tenantId}/connections/${custom.connectionId}/custom_http/${ids[i]}`,
       value,
     })),

@@ -107,7 +107,7 @@ async function lockStage(
   const refs = Object.freeze(
     Object.fromEntries(row.fields.map((field, i) => [field, paths[i]])),
   );
-  return { refs, writeBefore: row.write_before };
+  return { refs, writeBefore: row.write_before.toISOString() };
 }
 
 /** Internal only. Supply verified provider material after reserveMessagingConnection.
