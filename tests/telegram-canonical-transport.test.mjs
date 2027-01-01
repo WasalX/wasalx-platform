@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import { createTelegramAdapter } from "../services/connector-worker/dist/packages/connectors/src/telegram/index.js";
 import {
@@ -372,6 +373,23 @@ test("unsupported or unsafe requests never reach Telegram", async () => {
   }
   assert.equal(calls.length, 0);
 });
+
+for (const status of [200, 421]) {
+  test(`native fetch dispatches a Telegram message once on HTTP ${status}`, async (t) => {
+    const { calls, reply } = mockPoolDispatcher(
+      t,
+      "telegram-api",
+      "https://api.telegram.org",
+    );
+    const path = `/bot${token}/sendMessage`;
+    reply(path, status, { ok: true, result: { message_id: 13 } });
+    const sent = register({ fetchImpl: fetch }).send();
+    if (status === 421)
+      await assert.rejects(sent, { retryable: false, outcomeKnown: false });
+    else assert.equal((await sent).externalId, "13");
+    assert.deepEqual(calls, [["POST", path]]);
+  });
+}
 
 test("endpoint restrictions precede secret lookup and transport errors never disclose credentials or trigger retries", async () => {
   const baseUrl = "https://example.test";

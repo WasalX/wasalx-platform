@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import {
+  fetchOnceWithPool,
   fetchWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
@@ -541,7 +542,8 @@ export class TelegramAdapter
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let parsed = false;
     try {
-      const response = await fetchWithPool(
+      const request = mutation ? fetchOnceWithPool : fetchWithPool;
+      const response = await request(
         endpoint,
         {
           method: "POST",
