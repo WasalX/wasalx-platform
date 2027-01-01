@@ -1,4 +1,5 @@
 import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
+import { verifyChannelPublication } from "./channel-oauth-publication-postgres.mjs";
 import { verifyChannelRefresh } from "./channel-oauth-refresh-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -315,6 +316,8 @@ export async function verifyMessagingProvisioning(
       ]);
     }
 
+    const initial = await claim(owner, await stage(owner, "tiktok"));
+    await verifyChannelPublication(db, owner, other, initial);
     await verifyChannelRefresh(db, owner, other, async () =>
       claim(owner, await stage(owner, "tiktok")),
     );
