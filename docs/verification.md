@@ -137,6 +137,12 @@ PostgreSQL integration also checks the audit filters, people list and paging for
 
 The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks that direct reads expose only the current workspace’s policy heads and versions. The resolver merges active system and plan defaults for that workspace. The [foreign key check](../tests/support/tenant-foreign-keys.mjs) verifies that each tenant key matches its parent tenant or has the specific trigger guards required for global policies and notices.
 
+## Canonical message persistence
+
+The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.mjs) runs in the `sharedCore` direct-message transaction. It checks exact WAHA and Meta identifiers through replay, tenant isolation, the active revision and provider binding, the group capture start time, retention, legal holds and replay. Run `node --test tests/canonical-message-persistence.test.mjs` for the provider projections alone.
+
+Verified generic ingress calls [persistCanonicalMessage](../services/connector-worker/src/canonical-message-persistence.ts) with the tenant, connection and active revision from the trusted binding. Keep the call in the tenant transaction and start downstream work only when `inserted` is true. Mapped WhatsApp messages use the same persistence path after legacy admission. Group history requires capture at the provider timestamp.
+
 ## PostgreSQL scale and query-plan checks
 
 The [PostgreSQL scale scenario](../tests/database-scale-postgres.mjs) (seeded by [database-scale-seed-postgres.mjs](../tests/database-scale-seed-postgres.mjs) and registered as `databaseScale` in shard 4 of [postgres-scenario-registry.mjs](../scripts/postgres-scenario-registry.mjs)) creates and migrates an isolated temporary database on the same PostgreSQL server (dropped in `finally` so earlier shard tests and dead tuples cannot perturb query plans or the main test database), loads a deterministic multi-tenant dataset using set-based `INSERT ... SELECT generate_series` with fixed identifiers and timestamps, and calls the real control API controllers, repositories and `DatabaseService` methods under the application (`wasalx_app`) and connector-worker (`wasalx_connector_worker`) roles with row-level security active.
