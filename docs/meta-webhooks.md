@@ -52,3 +52,25 @@ comes from the server configuration. The console stores sidecar references only.
 Before it switches an app on, it checks that the sidecar can resolve both
 references. Without a file, `/webhooks/meta` keeps using the single-app
 environment configuration, and saved apps use `/webhooks/meta/apps/<appId>`.
+
+## Instagram and Messenger grant publication
+
+After OAuth verification, the account claim owner passes the reserved connection,
+verified binding and adapter settings to `createMetaSocialActivation(issueRoute)`
+on its existing tenant transaction. The callback issues the shared webhook
+route on that client and returns `true` on success. Propagate errors through
+the transaction and discard any one-time registration on rollback. Release
+the registration only after the claim owner commits adoption.
+
+The active revision owns the grant proof. It includes the app, account and
+optional Page IDs, provider and login mode, Graph version, credential rotation
+reference, catalog and connection versions, and issue and expiry times in UTC
+epoch seconds. Only Page OAuth allows an absent expiry. The proof follows the
+revision's retention, legal holds and deletion. The audit records the actor,
+request and internal identifiers without account IDs or credential references.
+
+`createMetaSocialGrantLoader(client)` reads the proof under the worker's tenant
+transaction. A changed connection version invalidates the grant even if the
+connection later returns to working state. The registry still needs a separate
+authorization check at dispatch. These helpers do not enable an endpoint or
+start traffic.

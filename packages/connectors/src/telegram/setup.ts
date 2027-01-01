@@ -230,9 +230,9 @@ function diagnostics(
 
 /** Provider operations only. The shared lifecycle owns activation, retirement and cleanup. */
 export class TelegramBotSetup {
-  private readonly origin: URL;
+  private readonly bot: ClaimedBot;
   constructor(private readonly deps: TelegramSetupDependencies) {
-    this.origin = publicOrigin(deps.webhookOrigin);
+    this.bot = new ClaimedBot(deps);
   }
 
   async stage(context: Scope, botToken: string): Promise<TelegramInstallation> {
@@ -271,20 +271,39 @@ export class TelegramBotSetup {
   }
 
   async register(scope: Scope, staged: TelegramInstallation) {
-    await this.run(scope, staged, "register");
+    await this.bot.run(scope, staged, "register");
     return { registered: true } as const;
   }
 
   async health(scope: Scope, staged: TelegramInstallation) {
-    return this.run(scope, staged, "health");
+    return this.bot.run(scope, staged, "health");
   }
 
   async revoke(scope: Scope, staged: TelegramInstallation) {
-    await this.run(scope, staged, "revoke");
+    await this.bot.run(scope, staged, "revoke");
     return { revoked: true } as const;
   }
+}
 
-  private async run(
+/** Runtime probes use the same claim and transport without provisioning privileges. */
+type HealthDependencies = Transport &
+  Pick<TelegramSetupDependencies, "webhookOrigin" | "secrets" | "withBotClaim">;
+
+export function telegramBotHealth(
+  deps: HealthDependencies,
+  scope: Scope,
+  staged: TelegramInstallation,
+) {
+  return new ClaimedBot(deps).run(scope, staged, "health");
+}
+
+class ClaimedBot {
+  private readonly origin: URL;
+  constructor(private readonly deps: HealthDependencies) {
+    this.origin = publicOrigin(deps.webhookOrigin);
+  }
+
+  async run(
     context: Scope,
     input: TelegramInstallation,
     operation: ClaimRequest["operation"],
