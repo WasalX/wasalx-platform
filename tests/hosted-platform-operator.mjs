@@ -38,7 +38,7 @@ const standardCases = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion.fixture.ts", 1],
-  ["platform-operations.spec.ts", 14],
+  ["platform-operations.spec.ts", 15],
   ["platform-releases.spec.ts", 1],
   ["platform-worker-conflict.spec.ts", 1],
 ]);
@@ -392,7 +392,14 @@ if (
         );
 
         phase = "billing revenue fixture";
-        await seedBillingRevenue(resources.admin);
+        await resources.admin.query("BEGIN");
+        try {
+          await seedBillingRevenue(resources.admin);
+          await resources.admin.query("COMMIT");
+        } catch (error) {
+          await resources.admin.query("ROLLBACK");
+          throw error;
+        }
         phase = "registered cases";
         await withSignedPublicDeletionClock(
           resources.admin,
