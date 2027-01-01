@@ -83,7 +83,7 @@ export async function verifyMetaPrimaryDelivery({admin,db,pool,controller,reques
    delivery=await enqueue();assert.equal(delivery.meta_routing_epoch,'0');assert.equal(delivery.meta_routing_source_event_id,id);
    const reference=(await c.query('SELECT secret_reference FROM connections WHERE id=$1',[connectionId])).rows[0].secret_reference;
    job={id:delivery.id,tenantId,connectionId,botConversationId:conversation,groupId:canonical,provider:'meta',recipientType:'DIRECT',connectionSecretReference:reference,
-    metaCredentialContext:{...asset,proof:session.provider_state_data.metaAccountProof},metaDirectRecipientSnapshot:delivery.meta_direct_recipient};
+    metaCredentialContext:{...asset,appId,proof:session.provider_state_data.metaAccountProof},metaDirectRecipientSnapshot:delivery.meta_direct_recipient};
    assert.equal(await repository.metaDeliveryContextCurrent(c,job),true);
    await assertMetaDirectEffectCurrent(c,{tenantId,connectionId,conversationId:conversation,appId,sourceEventIds:[id]});
    for(const [sources,application,binding,sid,peer] of [[[randomUUID()],appId,runtime,sessionId,participant],[[id],'999',runtime,sessionId,participant],[[id],appId,{...runtime,graphVersion:'v25.0'},sessionId,participant],[[id],appId,runtime,randomUUID(),participant],[[id],appId,runtime,sessionId,randomUUID()]])
