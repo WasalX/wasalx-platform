@@ -49,9 +49,15 @@ const AUDIT_ROOTS = `roots AS (
  * One page of events, newest first. Each actor's name is resolved once per page, not once per event.
  * `namedRoots` is the parameter that holds the roots to leave out, for the workspace area only.
  */
-function auditPageSql(where: string, limit: string, namedRoots?: string) {
-  const events = (condition = "") => `SELECT a.* FROM audit_events a
-      WHERE ${where} ${condition}
+function auditPageSql(
+  where: string,
+  limit: string,
+  namedRoots?: string,
+  targetId?: string,
+) {
+  const { source, filter } = auditTargetLookup(targetId);
+  const events = (condition = "") => `SELECT a.* FROM ${source} a
+      WHERE ${where} ${filter} ${condition}
       ORDER BY a.created_at DESC,a.id DESC LIMIT ${limit}`;
   const page =
     namedRoots === undefined
@@ -77,13 +83,17 @@ const AUDIT_TARGET_LOOKUP_MAX_BYTES = 2048;
 const AUDIT_LIST_DEFAULT_LIMIT = 100;
 const AUDIT_LIST_MAX_LIMIT = 100;
 
-function auditTargetFilter(targetId: string, parameter = "$5") {
+function auditTargetLookup(targetId?: string) {
+  if (targetId === undefined) return { source: "audit_events", filter: "" };
+  const exact = 'AND app.audit_target_lookup_key(a.target_id) COLLATE "C" = app.audit_target_lookup_key($5)';
   if (Buffer.byteLength(targetId, "utf8") <= AUDIT_TARGET_LOOKUP_MAX_BYTES) {
-    return `AND app.audit_target_lookup_key(a.target_id) COLLATE "C" = app.audit_target_lookup_key(${parameter})
-      AND octet_length(app.audit_target_lookup_key(a.target_id)) <= ${AUDIT_TARGET_LOOKUP_MAX_BYTES}`;
+    return { source: "audit_target_events", filter: exact };
   }
-  return `AND app.audit_target_hash(a.target_id) = app.audit_target_hash(${parameter})
-    AND app.audit_target_lookup_key(a.target_id) COLLATE "C" = app.audit_target_lookup_key(${parameter})`;
+  // Oversized opaque IDs stay on the original log's fixed-width hash index.
+  return {
+    source: "audit_events",
+    filter: `AND app.audit_target_hash(a.target_id) = app.audit_target_hash($5) ${exact}`,
+  };
 }
 
 // The cursor's own row keeps the microseconds that its JSON timestamp loses. Without them, the
@@ -195,10 +205,10 @@ export class AuditController {
            AND COALESCE(a.new_value->>'exportObjects','0')='0'
            AND COALESCE(a.new_value->>'unmatchedDiagnostics','0')='0'
          ))
-         ${targetId === undefined ? "" : auditTargetFilter(targetId)}
          ${range} ${conditions}`,
         String(limit),
         namedRoots,
+        targetId,
       ),
       values,
     );
@@ -268,10 +278,10 @@ export class AuditController {
           await client.query<AuditRow>(
             auditPageSql(
               `a.tenant_id=$1 AND a.created_at>=$2 AND a.created_at<$3
-             ${targetId === undefined ? "" : auditTargetFilter(targetId)}
              ${conditions}`,
               "$4 + 1",
               namedRoots,
+              targetId,
             ),
             values,
           )

@@ -44,6 +44,8 @@ Owners and administrators with `privacy:correction` can extend an open request b
 
 Audit history is append-only. New audit entries in the control database store UUID target IDs in lowercase. The optional `targetId` query parameter on `/api/audit` and `/api/audit/export` filters within the signed-in tenant before the page or export limit applies. Matching a UUID ignores case, including in historical entries. Other target IDs use exact spelling. Exports retain the original spelling of historical entries.
 
+For target IDs up to 2,048 UTF-8 bytes, `audit_target_events` holds the fields needed for list and export reads. PostgreSQL copies them in the same transaction as the audit entry. The copy has forced tenant row security, is read-only to the application, and follows the source entry’s lifetime. The original log remains the source for chain verification and oversized target lookups.
+
 The audit page and its export can also be limited by area, person or kind of actor, and date. The control API applies every filter inside the signed-in tenant. Areas come from the first part of the action name, listed once in [audit-areas.ts](../packages/core/src/audit-areas.ts). An export records the area, actor and dates it was limited to.
 
 Platform operators have their own log in the platform console. It lists what operators did, including the actions that are recorded only in the affected workspace's log, and never lists activity by workspace members. Opening or exporting it adds an entry to the same log. Record workspace changes with `appendAudit` in the same transaction as the change, and operator changes in `platform_operations_audit_events`. Never put secrets, message text, phone numbers or customer names in either.
