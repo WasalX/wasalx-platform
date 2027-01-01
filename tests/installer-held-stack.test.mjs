@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess, { spawnSync } from "node:child_process";
-import fsPromises, { mkdtemp, readFile, rm } from "node:fs/promises";
+import fsPromises, { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import { join, resolve } from "node:path";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { parse } from "yaml";
 import { activeServiceNames, projectStack, devFreshHeldPlan, devHeldServices, devPreservedServices, devContainerPreimage, devValueDigest, assertInstallHostname, devReviewAuthConfiguration, rehearsalImageSource, stackVerificationDiagnostic, verifyStack } from "../scripts/release/installer-stack.mjs";
-import { executeStage, run, stageFailureReason } from "../scripts/release/installer-stages.mjs";
+import { assertRepositoryBindMountsReadable, executeStage, run, stageFailureReason } from "../scripts/release/installer-stages.mjs";
 import { repositoryDigestMatches } from "../scripts/installer-evidence.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -639,4 +639,89 @@ test("fresh held simulator smoke writes a project-scoped receipt with hold evide
   const mailer = receipt.services.find(row => row.service === "invitation-mailer");
   assert.equal(mailer.restartPolicy, "unless-stopped");
   assert.equal(mailer.maximumRetryCount, 0);
+});
+
+test("bind-mount preflight accepts tracked in-repo file symlinks and rejects unsafe targets", async t => {
+  await assertRepositoryBindMountsReadable({
+    repository: repositoryRoot,
+    composeArguments: ["compose"],
+    environment: process.env,
+    command: async () => JSON.stringify({
+      services: {
+        prometheus: {
+          volumes: [
+            { type: "bind", source: "./infra/docker/full/prometheus/prometheus.yaml" },
+            { type: "bind", source: "./infra/docker/full/prometheus/alerts.yaml" },
+          ],
+        },
+      },
+    }),
+  });
+
+  const scratch = await mkdtemp(join(os.tmpdir(), "wasalx-bind-mounts-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const repo = join(scratch, "repo");
+  const outsideFile = join(scratch, "outside.yaml");
+  await mkdir(repo, { mode: 0o755 });
+  await chmod(scratch, 0o755);
+  await writeFile(outsideFile, "outside: true\n", { mode: 0o644 });
+
+  const git = (...args) => {
+    const output = spawnSync(
+      "git",
+      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args],
+      { cwd: repo, encoding: "utf8", windowsHide: true },
+    );
+    assert.equal(output.status, 0, output.stderr);
+  };
+  git("init", "--quiet", "--template=");
+
+  await mkdir(join(repo, "shared/rules"), { recursive: true, mode: 0o755 });
+  await mkdir(join(repo, "compose/prom"), { recursive: true, mode: 0o755 });
+  await mkdir(join(repo, "compose/dir"), { recursive: true, mode: 0o755 });
+  await writeFile(join(repo, "shared/rules/alerts.yaml"), "groups: []\n", { mode: 0o644 });
+  await writeFile(join(repo, "shared/rules/run.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(join(repo, "shared/rules/untracked.yaml"), "untracked: true\n", { mode: 0o644 });
+  await symlink("../../shared/rules/alerts.yaml", join(repo, "compose/prom/alerts.yaml"));
+  await symlink("../../shared/rules/run.sh", join(repo, "compose/prom/run.sh"));
+  await symlink("../../shared/rules/untracked.yaml", join(repo, "compose/prom/untracked-link.yaml"));
+  await symlink("../../../outside.yaml", join(repo, "compose/prom/escape-link.yaml"));
+  await symlink("../../shared/rules", join(repo, "compose/prom/dir-link"));
+  await symlink("../../shared/rules/alerts.yaml", join(repo, "compose/dir/escaping-file.yaml"));
+  git(
+    "add",
+    "--",
+    "shared/rules/alerts.yaml",
+    "shared/rules/run.sh",
+    "compose/prom/alerts.yaml",
+    "compose/prom/run.sh",
+    "compose/prom/untracked-link.yaml",
+    "compose/prom/escape-link.yaml",
+    "compose/prom/dir-link",
+    "compose/dir/escaping-file.yaml",
+  );
+  git("commit", "--quiet", "-m", "Fixture bind mounts");
+
+  const checkMount = (source) => assertRepositoryBindMountsReadable({
+    repository: repo,
+    composeArguments: ["compose"],
+    environment: process.env,
+    command: async () => JSON.stringify({ services: { app: { volumes: [{ type: "bind", source }] } } }),
+  });
+
+  await checkMount("./compose/prom/alerts.yaml");
+  await checkMount("./compose/prom/run.sh");
+
+  await chmod(join(repo, "shared/rules/alerts.yaml"), 0o600);
+  await assert.rejects(checkMount("./compose/prom/alerts.yaml"), /repository bind-mount readability refusal/u);
+  await chmod(join(repo, "shared/rules/alerts.yaml"), 0o644);
+
+  await chmod(join(repo, "shared/rules"), 0o700);
+  await assert.rejects(checkMount("./compose/prom/alerts.yaml"), /repository bind-mount readability refusal/u);
+  await chmod(join(repo, "shared/rules"), 0o755);
+
+  await assert.rejects(checkMount("./compose/prom/escape-link.yaml"), /bind-mount symlink target escapes repository/u);
+  await assert.rejects(checkMount("./compose/prom/untracked-link.yaml"), /bind-mount symlink target is absent from Git index/u);
+  await assert.rejects(checkMount("./compose/prom/dir-link"), /unsupported bind-mount symlink directory/u);
+  await assert.rejects(checkMount("./compose/dir"), /directory bind-mount symlink escapes mounted directory/u);
 });

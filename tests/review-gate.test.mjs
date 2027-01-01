@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   criticalPaths,
   collaboratorPermissionLookup,
@@ -441,15 +442,38 @@ test("collaborator permission lookup caches each login and fails closed on API e
 test("the CLI entrypoint awaits evaluation before handling failures", () => {
   const directory = mkdtempSync(join(tmpdir(), "review-gate-"));
   try {
-    const repository = process.cwd();
-    const headSha = spawnSync("git", ["rev-parse", "HEAD"], {
-      encoding: "utf8",
-      cwd: repository,
-    }).stdout.trim();
-    const baseSha = spawnSync("git", ["rev-parse", `${headSha}^`], {
-      encoding: "utf8",
-      cwd: repository,
-    }).stdout.trim();
+    const repository = join(directory, "repo");
+    mkdirSync(repository);
+    const git = (...args) => {
+      const output = spawnSync(
+        "git",
+        [
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=fixture@example.invalid",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        {
+          encoding: "utf8",
+          cwd: repository,
+          windowsHide: true,
+        },
+      );
+      assert.equal(output.status, 0, output.stderr);
+      return output.stdout.trim();
+    };
+    git("init", "--quiet", "--template=");
+    writeFileSync(join(repository, "README.md"), "base\n");
+    git("add", "--", "README.md");
+    git("commit", "--quiet", "-m", "Base commit");
+    const baseSha = git("rev-parse", "HEAD");
+    writeFileSync(join(repository, "README.md"), "head\n");
+    git("add", "--", "README.md");
+    git("commit", "--quiet", "-m", "Head commit");
+    const headSha = git("rev-parse", "HEAD");
     const eventPath = join(directory, "event.json");
     writeFileSync(
       eventPath,
@@ -462,10 +486,18 @@ test("the CLI entrypoint awaits evaluation before handling failures", () => {
         }),
       ),
     );
-    const result = spawnSync(process.execPath, [".github/review-gate.mjs"], {
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith("GITHUB_")),
+    );
+    env.GITHUB_EVENT_PATH = eventPath;
+    const scriptPath = fileURLToPath(
+      new URL("../.github/review-gate.mjs", import.meta.url),
+    );
+    const result = spawnSync(process.execPath, [scriptPath], {
       cwd: repository,
       encoding: "utf8",
-      env: { ...process.env, GITHUB_EVENT_PATH: eventPath },
+      env,
+      windowsHide: true,
     });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /PR body must contain/u);
