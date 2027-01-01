@@ -356,6 +356,8 @@ test("webhook signing is independent of outbound credentials and requires the ac
     inbound: { ...signed.inbound, hmacAlgorithm: "SHA512" },
   };
   const { adapter } = await fixture(definition);
+  const wrongKey = headers(raw, now / 1000, secret, "sha512");
+  assert.equal(await adapter.verifyWebhook(raw, wrongKey), false);
   const signature = headers(raw, now / 1000, webhookKey, "sha512");
   assert.deepEqual(await adapter.normalizeWebhookEvents(raw, signature), [
     { type: "MESSAGE", message },
