@@ -7,9 +7,24 @@ const body = {
   expectedVersion: 1,
   allowedOrigins: ["https://shop.example.test"],
   allowAnonymous: true,
+  publicBrand: { name: "Public shop" },
 };
 const request = { principal: { role: "tenant_admin" }, id: "setup" };
 const status = (code) => (error) => error.getStatus?.() === code;
+
+test("new installations require an explicit public name before reservation in either visitor mode", async () => {
+  const controller = new WebChatActivationController({}, {});
+  for (const allowAnonymous of [false, true]) {
+    const setup = { ...body, allowAnonymous };
+    delete setup.publicBrand;
+    await assert.rejects(controller.activate(request, setup), status(400));
+    for (const publicBrand of [{ welcome: "Welcome" }, { name: "  " }, null])
+      await assert.rejects(
+        controller.activate(request, { ...setup, publicBrand }),
+        status(400),
+      );
+  }
+});
 
 test("activation accepts only an explicit visitor policy and a staged connection", async () => {
   const controller = new WebChatActivationController({}, {});

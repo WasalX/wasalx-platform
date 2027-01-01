@@ -27,10 +27,13 @@ import { SecretProvisioningService } from "./secret-provisioning.service.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { WebhookSecretService } from "./webhook-secret.service.js";
 
-const activation = webChatSessionPolicy.safeExtend({
-  connectionId: ReserveMessagingConnection.shape.connectionId,
-  expectedVersion: ReserveMessagingConnection.shape.expectedVersion,
-});
+// Existing sessions may lack branding. New frames require a public name.
+const activation = webChatSessionPolicy
+  .required({ publicBrand: true })
+  .safeExtend({
+    connectionId: ReserveMessagingConnection.shape.connectionId,
+    expectedVersion: ReserveMessagingConnection.shape.expectedVersion,
+  });
 
 // The site's server and secret administrator share a fresh key for this
 // staged connection. The browser cannot select its path or supply material.

@@ -188,7 +188,7 @@ export async function verifyWebChatActivation({
   siteKey = signingKey;
   const signed = await stage(owner, "web-chat");
   const second = await activate(owner, signed, {
-    publicBrand: undefined,
+    publicBrand: { name: "  متجر  " },
     allowAnonymous: false,
     sessionTtlSeconds: 600,
   });
@@ -216,6 +216,7 @@ export async function verifyWebChatActivation({
         configuration: {
           allowedOrigins: policy.allowedOrigins,
           allowAnonymous: false,
+          publicBrand: { name: "متجر" },
           sessionTtlSeconds: 600,
         },
       },
