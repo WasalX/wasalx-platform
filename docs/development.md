@@ -75,6 +75,14 @@ Workspace owners and admins with `connection:write` can POST `{"url":"<outbound 
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
+## Internal Instagram and Messenger setup
+
+After one-use state consumption, the server's `reserve(attempt)` calls `reserveMessagingConnection` with the authenticated principal, request ID, provider, connection ID and expected version. Pass its receipt and the frozen attempt to [reserveMetaSocialSetup(deps, attempt, receipt)](../services/control-api/src/meta-social-setup.ts). Supply the tenant database, actor, request ID, registered app secret lookup, provisioning and credential services. The returned reservation implements [the OAuth callback contract](../services/control-api/src/meta-social-oauth-callback.ts). Public setup stays disabled.
+
+A committed claim serializes subscription changes across both providers for an app and Page. Instagram Login and Page-linked Instagram compete for the same app and Instagram account. Messenger can share a Page with one linked Instagram connection in the same workspace after adoption. Before a Page POST the setup commits `WRITING`. Only a confirmed success restores `CLAIMED`. Timeout, crash and expiry retain exclusive ownership until positive reconciliation. Never replay or release an uncertain write based on a timer or a single read. Abort never unsubscribes the Page.
+
+Supply [createMetaSocialActivation(issueRoute)](../services/control-api/src/meta-social-activation.ts) as `activate(client, receipt, binding, settings)`. It publishes the active revision, exact reference and verified binding under the held connection and claim locks. The route issuer must use the same SQL client. The [active-grant loader](../services/connector-worker/src/meta-social-grants.ts) verifies ownership and expiry independently. State storage, verified disconnect and dispatch remain separate.
+
 ## Instagram and Messenger worker bindings
 
 [The registry factory](../services/connector-worker/src/meta-social-registry.ts) takes a locked canonical route and resolves its active OAuth grant independently. Supply the grant projection with expiry in Unix seconds, the app verification secret resolver, the worker secret resolver and a transactional `authorizeAndSend`. The latter must check conversation and comment ownership, reserve each delivery ID and request hash, and reconcile uncertain sends before retry. For Messenger the grant's Page is the account itself. Only linked Instagram settings include a separate Page ID.
