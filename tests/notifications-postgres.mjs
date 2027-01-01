@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { auditIdentity, settingsAudit } from "./support/tenant-audit.mjs";
 import { randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
@@ -132,6 +133,56 @@ export async function verifyNotifications(
     assert.deepEqual(await emails(), [
       { state: "PENDING", user_id: owner.userId, kind: "connection.attention" },
     ]);
+    // The connector worker samples before any mailer runs, without access to jobs.
+    await denied(worker.query("SELECT state FROM notification_emails"));
+    const queueMetrics = async (client) =>
+      (
+        await client.query(
+          `SELECT * FROM app.observability_runtime_metrics()
+          WHERE dimension='notification_email' ORDER BY metric`,
+        )
+      ).rows;
+    const expectedQueue = (age, depth) => [
+      {
+        metric: "queue_age_seconds",
+        dimension: "notification_email",
+        value: age,
+      },
+      { metric: "queue_depth", dimension: "notification_email", value: depth },
+    ];
+    assert.deepEqual(await queueMetrics(worker), expectedQueue(0, 0));
+    // now() is fixed throughout the transaction. Roll back to the original delayed job.
+    await admin.query("BEGIN");
+    try {
+      await admin.query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
+      for (const [state, due, lease, age, depth] of [
+        ["PENDING", -301, null, 301, 1],
+        ["FAILED_RETRYABLE", 60, null, 0, 0],
+        ["FAILED_RETRYABLE", -420, null, 420, 1],
+        ["SENDING", -600, 30, 0, 0],
+        ["SENDING", -600, -330, 330, 1],
+        ["FAILED_TERMINAL", -600, null, 0, 0],
+        ["CANCELLED", -600, null, 0, 0],
+      ]) {
+        await admin.query(
+          `UPDATE notification_emails
+              SET state=$2,available_at=now()+make_interval(secs=>$3),
+                  lease_id=CASE WHEN $2='SENDING' THEN gen_random_uuid() END,
+                  lease_expires_at=now()+make_interval(secs=>$4)
+            WHERE tenant_id=$1`,
+          [tenant, state, due, lease],
+        );
+        await admin.query("SET LOCAL ROLE wasalx_connector_worker");
+        assert.deepEqual(
+          await queueMetrics(admin),
+          expectedQueue(age, depth),
+          state,
+        );
+        await admin.query("RESET ROLE");
+      }
+    } finally {
+      await admin.query("ROLLBACK");
+    }
     const sent = [];
     const mailer = new NotificationMailerProcessor(
       {
@@ -163,6 +214,7 @@ export async function verifyNotifications(
       /https:\/\/portal\.invalid\/app\?view=connections/u,
     );
     assert.equal((await emails())[0].state, "SENT");
+    assert.deepEqual(await queueMetrics(worker), expectedQueue(0, 0));
 
     // Recovery closes the alert. A second outage soon after waits out the hour.
     await setConnection("WORKING");
@@ -180,14 +232,19 @@ export async function verifyNotifications(
     assert.deepEqual(wait.rows, [{ throttled: true }]);
 
     // Reading an alert in the portal cancels its waiting email, for that person only.
-    await controller.read(request(owner), {
-      throughId: (await list(owner)).items[0].id,
+    const throughId = (await list(owner)).items[0].id;
+    // The selector includes the resolved alert as well as the new outage.
+    assert.deepEqual(await controller.read(request(owner), { throughId }), {
+      updated: 2,
     });
     assert.equal((await list(owner)).unread, 0);
     assert.equal((await list(agent)).unread, 1);
-    await controller.read(request(outsider), {
-      ids: [(await list(agent)).items[0].id],
-    });
+    assert.deepEqual(
+      await controller.read(request(outsider), {
+        ids: [(await list(agent)).items[0].id],
+      }),
+      { updated: 0 },
+    );
     assert.equal((await list(agent)).unread, 1);
     await makeDue();
     await mailer.drainOnce();
@@ -218,7 +275,10 @@ export async function verifyNotifications(
     await dispatcher.dispatchTenant(tenant);
     const [counted] = (await list(agent)).items;
     assert.equal(counted.occurrences, 2);
-    await controller.read(request(agent), { ids: [counted.id] });
+    assert.deepEqual(
+      await controller.read(request(agent), { ids: [counted.id] }),
+      { updated: 1 },
+    );
     await workerRaise();
     await dispatcher.dispatchTenant(tenant);
     const [again] = (await list(agent)).items;
@@ -262,17 +322,73 @@ export async function verifyNotifications(
       }),
       /invalid/u,
     );
-    const audits = await admin.query(
-      "SELECT action,actor_id,new_value FROM audit_events WHERE tenant_id=$1 AND action LIKE 'notification.%'",
-      [tenant],
-    );
-    assert.deepEqual(audits.rows, [
+    const audits = async (tenantId) =>
+      (
+        await admin.query(
+          "SELECT * FROM audit_events WHERE tenant_id=$1 ORDER BY chain_seq",
+          [tenantId],
+        )
+      ).rows;
+    const actor = (person) => ({
+      tenant_id: person.tenantId,
+      actor_type: "USER",
+      actor_id: person.userId,
+      request_id: request(person).id,
+      outcome: "SUCCESS",
+    });
+    const readAudit = (person, id) => ({
+      ...actor(person),
+      action: "notification.read",
+      target_type: "notification",
+      target_id: id,
+    });
+    const local = await audits(tenant);
+    assert.deepEqual(local.map(auditIdentity), [
+      settingsAudit(tenant),
+      readAudit(owner, throughId),
+      readAudit(agent, "batch"),
       {
+        ...actor(agent),
         action: "notification.preference_updated",
-        actor_id: agent.userId,
-        new_value: choice,
+        target_type: "user",
+        target_id: agent.userId,
       },
     ]);
+    assert.deepEqual(local[1].previous_value, {
+      readAt: null,
+      selector: throughId,
+    });
+    assert.deepEqual(local[1].new_value, { readAt: "set", count: 2 });
+    assert.deepEqual(local[2].previous_value, {
+      readAt: null,
+      selector: "ids",
+    });
+    assert.deepEqual(local[2].new_value, { readAt: "set", count: 1 });
+    assert.deepEqual(local[3].previous_value, {
+      kind: choice.kind,
+      inApp: true,
+      email: false,
+    });
+    assert.deepEqual(local[3].new_value, choice);
+    const remote = await audits(foreign);
+    assert.deepEqual(remote.map(auditIdentity), [
+      settingsAudit(foreign),
+      readAudit(outsider, "batch"),
+    ]);
+    assert.deepEqual(remote[1].previous_value, {
+      readAt: null,
+      selector: "ids",
+    });
+    assert.deepEqual(remote[1].new_value, { readAt: "set", count: 0 });
+    assert.deepEqual(
+      (
+        await admin.query(
+          "SELECT kind,in_app,email FROM notification_preferences WHERE tenant_id=$1 AND user_id=$2",
+          [tenant, agent.userId],
+        )
+      ).rows,
+      [{ kind: choice.kind, in_app: false, email: true }],
+    );
     await workerRaise();
     await dispatcher.dispatchTenant(tenant);
     assert.equal(

@@ -84,7 +84,7 @@ tests:
               summary: A privacy or retention job failure could not be saved.
               runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#privacy-failure-persistence
 
-  - name: certificate expiry, backup, and notification alerts have exact thresholds
+  - name: certificate expiry and backup alerts have exact thresholds
     interval: 1m
     input_series:
       - series: wasalx_certificate_expiry_timestamp_seconds
@@ -93,10 +93,6 @@ tests:
         values: 1+0x20
       - series: wasalx_backup_last_success_timestamp_seconds
         values: -100000+0x30
-      - series: wasalx_notification_delivery_total{result="failed"}
-        values: 0 1+0x20
-      - series: wasalx_notification_queue_age_seconds
-        values: 301+0x20
     alert_rule_test:
       - alertname: WasalXCertificateExpiringSoon
         eval_time: 15m
@@ -119,20 +115,90 @@ tests:
             exp_annotations:
               summary: No successful control-plane backup has been observed within the recovery objective.
               runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#backup-stale
+  - name: first terminal notification failure has no zero sample before it
+    interval: 1m
+    input_series:
+      - series: wasalx_notification_email_total{component="notification_mailer",outcome="terminal",reason="email_provider_unavailable"}
+        values: _ 1+0x20
+    alert_rule_test:
       - alertname: WasalXNotificationDeliveryFailure
-        eval_time: 10m
+        eval_time: 5m
+        exp_alerts: []
+      - alertname: WasalXNotificationDeliveryFailure
+        eval_time: 6m
         exp_alerts:
           - exp_labels: { severity: critical, owner: operations }
             exp_annotations:
               summary: A notification delivery failed in the last 15 minutes.
               runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#notification-delivery-failure
+      - alertname: WasalXNotificationDeliveryFailure
+        eval_time: 17m
+        exp_alerts: []
+  - name: retryable provider failures increase an established series
+    interval: 1m
+    input_series:
+      - series: wasalx_notification_email_total{component="notification_mailer",outcome="retrying",reason="email_provider_unavailable"}
+        values: 1+0x20 2+0x15
+    alert_rule_test:
+      - alertname: WasalXNotificationDeliveryFailure
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: WasalXNotificationDeliveryFailure
+        eval_time: 26m
+        exp_alerts:
+          - exp_labels: { severity: critical, owner: operations }
+            exp_annotations:
+              summary: A notification delivery failed in the last 15 minutes.
+              runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#notification-delivery-failure
+  - name: successful stale and deliberately deferred jobs do not page
+    interval: 1m
+    input_series:
+      - series: wasalx_notification_email_total{component="notification_mailer",outcome="sent",reason="none"}
+        values: 0+1x15
+      - series: wasalx_notification_email_total{component="notification_mailer",outcome="stale",reason="none"}
+        values: 0+1x15
+      - series: wasalx_notification_email_total{component="notification_mailer",outcome="retrying",reason="email_delivery_deferred"}
+        values: 0+1x15
+      - series: wasalx_work_queue_age_seconds{queue="privacy"}
+        values: 900+0x15
+      - series: wasalx_work_queue_age_seconds{queue="notification_email"}
+        values: 300+0x15
+    alert_rule_test:
+      - alertname: WasalXNotificationDeliveryFailure
+        eval_time: 15m
+        exp_alerts: []
+      - alertname: WasalXNotificationQueueStalled
+        eval_time: 15m
+        exp_alerts: []
+      - alertname: WasalXDurableWorkQueueStalled
+        eval_time: 15m
+        exp_alerts:
+          - exp_labels: { severity: warning, owner: platform }
+            exp_annotations:
+              summary: A durable work queue is not draining within the pilot target.
+              runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#durable-work-queue-stalled
+  - name: notification backlog without a running mailer warns only after the hold and clears on drain
+    interval: 1m
+    input_series:
+      - series: wasalx_work_queue_age_seconds{queue="notification_email"}
+        values: 300 301+60x10 0
+    alert_rule_test:
       - alertname: WasalXNotificationQueueStalled
         eval_time: 10m
+        exp_alerts: []
+      - alertname: WasalXNotificationQueueStalled
+        eval_time: 11m
         exp_alerts:
           - exp_labels: { severity: warning, owner: operations }
             exp_annotations:
               summary: A notification has waited more than five minutes for delivery.
               runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#notification-queue-stalled
+      - alertname: WasalXNotificationQueueStalled
+        eval_time: 12m
+        exp_alerts: []
+      - alertname: WasalXDurableWorkQueueStalled
+        eval_time: 11m
+        exp_alerts: []
   - name: burn-rate alerts require both short and long windows
     interval: 1m
     input_series:
