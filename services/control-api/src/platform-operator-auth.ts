@@ -174,7 +174,7 @@ export class PlatformOperatorGuard implements CanActivate {
       ) ?? (request.method === "GET" ? "platform:read" : undefined);
     if (!permission || !permissions.includes(permission)) {
       recordAuthorizationAnomaly("service_api", "permission_denied");
-      await this.recordDenied(request, "operator.permission_denied");
+      await this.recordDenied(request, "operator.permission_denied", identity);
       throw new ForbiddenException(
         permission
           ? `Missing permission ${permission}`
@@ -184,10 +184,15 @@ export class PlatformOperatorGuard implements CanActivate {
     return true;
   }
 
-  private recordDenied(request: PlatformOperatorRequest, action: string) {
+  private recordDenied(
+    request: PlatformOperatorRequest,
+    ...[action, identity]:
+      | ["operator.tenant_header_forbidden" | "operator.claims_rejected"]
+      | ["operator.permission_denied", PlatformOperatorIdentity]
+  ) {
     return recordPlatformSecurityEventBestEffort(this.operations, request, {
       actorType: "PLATFORM_OPERATOR",
-      actorId: "anonymous",
+      actorId: identity?.subject ?? "anonymous",
       action,
       targetType: "platform_operator",
       targetId: "unknown",
