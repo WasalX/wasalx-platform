@@ -6,6 +6,7 @@ import {
   confirmMessagingProviderIdentity as confirm,
 } from "../services/control-api/dist/messaging-provider-identity.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+import { accountIdentity } from "./messaging-account-fixture.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 
 const bind = { action: "BIND" };
@@ -349,6 +350,134 @@ export async function verifyMessagingProviderIdentity(
         (await peer((c) => reserve(c, binding, identity, bind))).status,
         "STARTED",
       );
+    for (const [provider, id, appId, otherId] of [
+      ["x", "9876543210987654321", null, "9876543210987654322"],
+      ["tiktok", "Open_One", "789123456", "open_One"],
+    ]) {
+      const [owner] = await seed(admin, first.tenantId, provider);
+      const [rival, separate, alternate] = await seed(
+        admin,
+        second.tenantId,
+        provider,
+        3,
+      );
+      const verified = accountIdentity(owner, provider, id, appId);
+      const competitor = accountIdentity(rival, provider, id, appId);
+      const contend = () => peer((c) => reserve(c, rival, competitor, bind));
+      await assert.rejects(attempt(owner, competitor), denied);
+      await assert.rejects(attempt(owner, slack), denied);
+      await assert.rejects(
+        attempt(owner, { ...verified, registration: undefined }),
+        denied,
+      );
+
+      // Distinct registrations for the same account contend on the global
+      // key even before either tenant has received provider confirmation.
+      let waiting;
+      const claim = await own(async (c) => {
+        const result = await reserve(c, owner, verified, bind);
+        assert.equal(result.status, "STARTED");
+        waiting = contend().then(
+          (value) => ({ value }),
+          (error) => ({ error }),
+        );
+        await waitForBlock(
+          admin,
+          app,
+          other,
+          "Competing account must wait for commit",
+        );
+        return result;
+      });
+      denied((await waiting).error);
+      assert.deepEqual(await attempt(owner, verified), {
+        ...claim,
+        status: "PENDING",
+      });
+      const mismatch = accountIdentity(owner, provider, otherId, appId);
+      await assert.rejects(
+        own((c) => confirm(c, owner, mismatch, bind, claim.claimId)),
+        denied,
+      );
+      await assert.rejects(
+        peer((c) => confirm(c, rival, competitor, bind, claim.claimId)),
+        denied,
+      );
+      const distinct = accountIdentity(separate, provider, otherId, appId);
+      assert.equal(
+        (await peer((c) => reserve(c, separate, distinct, bind))).status,
+        "STARTED",
+      );
+      if (provider === "tiktok") {
+        const differentApp = "789123457";
+        const wrongScope = accountIdentity(owner, provider, id, differentApp);
+        await assert.rejects(
+          own((c) => confirm(c, owner, wrongScope, bind, claim.claimId)),
+          denied,
+        );
+        const unrelated = accountIdentity(
+          alternate,
+          provider,
+          id,
+          differentApp,
+        );
+        assert.equal(
+          (await peer((c) => reserve(c, alternate, unrelated, bind))).status,
+          "STARTED",
+        );
+      }
+      assert.deepEqual(
+        await own((c) => confirm(c, owner, verified, bind, claim.claimId)),
+        { ...claim, status: "CONFIRMED" },
+      );
+      const live = await advance(admin, owner, "WORKING", true);
+      const suspended = await advance(admin, live, "PAUSED");
+      const removal = unbind(claim.claimId);
+      await assert.rejects(attempt(live, verified, removal), denied);
+      await assert.rejects(attempt(suspended, mismatch, removal), denied);
+      await assert.rejects(contend(), denied);
+      const releasing = await attempt(suspended, verified, removal);
+      assert.equal(releasing.status, "STARTED");
+      await assert.rejects(contend(), denied);
+      await assert.rejects(
+        own((c) => confirm(c, suspended, verified, removal, claim.claimId)),
+        denied,
+      );
+      const released = await own((c) =>
+        confirm(c, suspended, verified, removal, releasing.claimId),
+      );
+      assert.deepEqual(released, { ...releasing, status: "CONFIRMED" });
+      const acquired = await contend();
+      assert.equal(acquired.status, "STARTED");
+      assert.notEqual(acquired.claimId, claim.claimId);
+      assert.deepEqual(await attempt(suspended, verified, removal), released);
+      assert.deepEqual(await contend(), { ...acquired, status: "PENDING" });
+      const fence = await admin.query(
+        "SELECT identity_digest,confirmed FROM messaging_provider_identities WHERE id=$1",
+        [owner.connectionId],
+      );
+      assert.deepEqual(fence.rows, [
+        { identity_digest: null, confirmed: true },
+      ]);
+      const events = await admin.query(
+        "SELECT previous_value,new_value FROM audit_events WHERE target_type='messaging_provider_identities' AND target_id=$1",
+        [owner.connectionId],
+      );
+      assert.equal(events.rowCount, 4);
+      for (const event of events.rows) {
+        assert.deepEqual(
+          event.previous_value,
+          event.new_value.operation === "INSERT" ? null : event.new_value,
+        );
+        assert.deepEqual(Object.keys(event.new_value).sort(), [
+          "operation",
+          "table",
+        ]);
+        assert.equal(event.new_value.table, "messaging_provider_identities");
+        assert.ok(["INSERT", "UPDATE"].includes(event.new_value.operation));
+      }
+    }
+
     const ordinary = await seed(admin, first.tenantId, "custom_http", 2);
     assert.equal(ordinary.length, 2);
     await assert.rejects(attempt(ordinary[0], telegram), denied);

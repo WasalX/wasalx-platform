@@ -26,8 +26,8 @@ export type MetaSocialOAuthContext = Readonly<
     pageId?: string;
   }
 >;
-type Attempt = MetaSocialOAuthContext & { readonly stateHash: string };
-type Settings = Pick<
+export type Attempt = MetaSocialOAuthContext & { readonly stateHash: string };
+export type Settings = Pick<
   MetaSocialOAuthContext,
   | "tenantId"
   | "connectionId"
@@ -37,7 +37,7 @@ type Settings = Pick<
   | "pageId"
 > & { readonly secretRef: string };
 
-type Reservation = {
+export type Reservation = {
   // Fence and durably track each staged reference before the secret write.
   secrets: MetaSocialSecrets;
   // Hold account ownership and serialize by (app, Page or direct account)
