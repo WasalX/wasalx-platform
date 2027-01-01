@@ -10,6 +10,7 @@ import {
   unifonicProvider,
   type decodeUnifonicDlr,
 } from "../../../packages/connectors/src/sms/unifonic.js";
+import type { UnifonicSmsDependencies } from "../../../packages/connectors/src/sms/unifonic-adapter.js";
 import type { VonageSmsDependencies } from "../../../packages/connectors/src/sms/vonage-adapter.js";
 import { vonageId } from "../../../packages/connectors/src/sms/vonage-webhook.js";
 import {
@@ -411,5 +412,78 @@ export function createSmsWebhookStore(
       return apply(client, stored, externalId, status, receivedAt, receipt);
     });
   }
-  return { persistWebhook, resolveDelivery, persistReceipt };
+
+  // Bind accountId from the same active revision used to authenticate the
+  // header. Locking the delivery serializes conflicting terminal reports
+  // even when they carry different dedupe keys or reference an old attempt.
+  function persistUnifonicWebhook(
+    accountId: string,
+  ): UnifonicSmsDependencies["persistWebhook"] {
+    return async (input, normalize) => {
+      checkScope(route, input);
+      if (
+        provider !== unifonicProvider ||
+        input.provider !== provider ||
+        !accountId ||
+        input.accountId !== accountId
+      )
+        invalid();
+      return run(async (client) => {
+        const { externalMessageId } = input;
+        const stored = await lockSubmission(client, route, externalMessageId);
+        const { submission, messageId, state } = stored;
+        if (
+          submission.recipient !== input.recipient ||
+          submission.outcome !== "ACCEPTED" ||
+          submission.partIds.length !== 1 ||
+          (state !== "SENT" &&
+            state !== "DELIVERED" &&
+            state !== "FAILED_TERMINAL")
+        )
+          invalid();
+        const status = stored.failed
+          ? "FAILED"
+          : state === "DELIVERED" ||
+              stored.deliveredPartIds.includes(externalMessageId)
+            ? "DELIVERED"
+            : "SENT";
+        const events = normalize({
+          tenantId,
+          connectionId,
+          accountId,
+          provider,
+          externalMessageId,
+          recipient: submission.recipient,
+          messageId,
+          status,
+        });
+        if (status !== "SENT") return false;
+        const [event] = events;
+        if (events.length !== 1 || event.type !== "RECEIPT") invalid();
+        const receipt = CanonicalReceiptSchema.safeParse(event.receipt).data;
+        if (
+          !receipt ||
+          receipt.provider !== provider ||
+          receipt.messageId !== messageId ||
+          receipt.externalMessageId !== externalMessageId ||
+          (receipt.status !== "DELIVERED" && receipt.status !== "FAILED")
+        )
+          invalid();
+        return apply(
+          client,
+          stored,
+          externalMessageId,
+          receipt.status,
+          receipt.receivedAt,
+          receipt,
+        );
+      });
+    };
+  }
+  return {
+    persistWebhook,
+    resolveDelivery,
+    persistReceipt,
+    persistUnifonicWebhook,
+  };
 }

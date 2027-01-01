@@ -257,19 +257,6 @@ function fixture(provider, options = {}) {
           tx.effects.push("automation");
           return result();
         }
-        if (sql.includes("SELECT d.id,d.state")) {
-          assert.match(sql, /FOR UPDATE OF d/u);
-          assert.deepEqual(args.slice(0, 5), [
-            scope.tenantId,
-            scope.connectionId,
-            externalId,
-            scope.revisionId,
-            provider,
-          ]);
-          return args[5] === customer
-            ? result({ id: id(10), state: tx.delivery })
-            : result();
-        }
         if (sql.includes("FROM sms_delivery_parts p")) {
           assert.deepEqual(args, [
             scope.tenantId,
@@ -278,22 +265,27 @@ function fixture(provider, options = {}) {
             scope.revisionId,
             provider,
           ]);
+          assert.match(sql, /FOR UPDATE OF delivery/u);
+          if (options.missing) return result();
           return result({
             id: id(10),
-            state: tx.delivery,
+            attempt: id(11),
+            state: options.delivery ?? tx.delivery,
             external_message_id: externalId,
             recipient: customer,
             sender,
-            outcome: "ACCEPTED",
+            outcome: options.outcome ?? "ACCEPTED",
             error_codes: [],
           });
         }
-        if (sql.includes("SELECT external_id,status"))
+        if (sql.includes("SELECT external_id,status")) {
+          assert.deepEqual(args, [scope.tenantId, id(11)]);
           return result({ external_id: externalId, status: null });
+        }
         if (sql.includes("UPDATE sms_delivery_parts")) {
           assert.deepEqual(args.slice(0, 3), [
             scope.tenantId,
-            id(10),
+            id(11),
             externalId,
           ]);
           tx.effects.push("part");
@@ -579,5 +571,22 @@ test("classic Twilio and dedicated signing keys never substitute for one another
     const denied = fixture("twilio-sms", options);
     await assert.rejects(denied.submit(request));
     assert.deepEqual(denied.calls, ["credential"]);
+  }
+});
+
+test("Unifonic rolls back missing, superseded or unconfirmed attempts without a transition", async () => {
+  for (const options of [
+    { missing: true },
+    { delivery: "OUTCOME_UNKNOWN" },
+    { outcome: "PARTIAL" },
+    { outcome: "UNKNOWN" },
+    { stale: true },
+  ]) {
+    const f = fixture("unifonic-sms", options);
+    await assert.rejects(f.submit(unifonic()), {
+      code: "SMS_STORAGE_UNAVAILABLE",
+      retryable: true,
+    });
+    assert.deepEqual(f.read().effects, []);
   }
 });

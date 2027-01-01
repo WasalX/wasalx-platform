@@ -305,6 +305,32 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     await assert.rejects(dlr(sender), /binding/);
     assert.equal(await dlr(recipient), true);
     assert.equal(await dlr(recipient), false);
+    const persistDlr = store(unifonic).persistUnifonicWebhook("test-account");
+    const callback = {
+      ...unifonic,
+      externalMessageId,
+      recipient,
+      accountId: "test-account",
+      dedupeKey: "a".repeat(64),
+    };
+    await assert.rejects(
+      persistDlr({ ...callback, accountId: "different" }, assert.fail),
+      /binding/,
+    );
+    await assert.rejects(
+      persistDlr({ ...callback, recipient: sender }, assert.fail),
+      /binding/,
+    );
+    let previous;
+    assert.equal(
+      await persistDlr(callback, (stored) => {
+        previous = stored;
+        return [];
+      }),
+      false,
+    );
+    assert.equal(previous.messageId, unifonicId);
+    assert.equal(previous.status, "DELIVERED");
     assert.equal(await status(unifonicId), "DELIVERED");
     // Changing the canonical address cannot redirect a receipt or participant export.
     await withFixtureTenant(admin, tenantId, () =>

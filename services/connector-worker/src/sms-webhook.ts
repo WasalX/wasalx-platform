@@ -10,7 +10,6 @@ import {
 import {
   createUnifonicSmsAdapter,
   unifonicSmsBinding,
-  type UnifonicSmsDependencies,
 } from "../../../packages/connectors/src/sms/unifonic-adapter.js";
 import { unifonicProvider } from "../../../packages/connectors/src/sms/unifonic.js";
 import {
@@ -143,70 +142,6 @@ async function loadBinding(
   };
 }
 
-// Lock the same outbox row as the receipt store. Recheck source ownership,
-// recipient, privacy and the actual transition in persistReceipt before commit.
-function unifonicPersistence(
-  transaction: Transaction,
-  route: Route,
-  accountId: string,
-  token: string,
-): UnifonicSmsDependencies["persistWebhook"] {
-  return (lookup, normalize) =>
-    transaction(async (client) => {
-      const { tenantId, connectionId, revisionId, provider } = route;
-      const { recipient, externalMessageId, dedupeKey } = lookup;
-      if (
-        lookup.tenantId !== tenantId ||
-        lookup.connectionId !== connectionId ||
-        lookup.accountId !== accountId ||
-        lookup.provider !== provider
-      )
-        denied();
-      // Terminal replays can return before the store's write fence.
-      await lockRoute(client, route, token);
-      const { rows } = await client.query<{ id: string; state: string }>(
-        `SELECT d.id,d.state FROM sms_delivery_parts p
-         JOIN sms_submissions s ON s.tenant_id=p.tenant_id AND s.connection_id=p.connection_id AND s.id=p.delivery_id
-         JOIN delivery_outbox d ON d.tenant_id=s.tenant_id AND d.messaging_connection_id=s.connection_id AND d.id=s.id
-        WHERE p.tenant_id=$1 AND p.connection_id=$2 AND p.external_id=$3
-          AND s.revision_id=$4 AND s.provider=$5 AND s.recipient_binding=app.sms_recipient_binding(s.id,$6)
-          AND s.outcome='ACCEPTED' AND d.external_message_id=p.external_id
-        FOR UPDATE OF d`,
-        [
-          tenantId,
-          connectionId,
-          externalMessageId,
-          revisionId,
-          provider,
-          recipient,
-        ],
-      );
-      if (rows.length !== 1) denied();
-      const { id: messageId, state } = rows[0];
-      const status = state === "FAILED_TERMINAL" ? "FAILED" : state;
-      if (status !== "SENT" && status !== "DELIVERED" && status !== "FAILED")
-        denied();
-      const [event] = normalize({
-        tenantId,
-        connectionId,
-        accountId,
-        provider,
-        recipient,
-        externalMessageId,
-        messageId,
-        status,
-      });
-      if (!event) return false;
-      if (event.type !== "RECEIPT") denied();
-      const store = createSmsWebhookStore((run) => run(client), route, denied);
-      return store.persistReceipt({
-        receipt: event.receipt,
-        recipient,
-        dedupeKey,
-      });
-    });
-}
-
 /** Pass the server-resolved active route plus request ID, and a READ COMMITTED
  * tenant transaction that commits before resolving. Adapter events stay
  * private because normalization itself can perform admission. */
@@ -328,12 +263,7 @@ export async function admitSmsWebhook(
             ...input,
             webhookSecret: callbackKey,
           }),
-          persistWebhook: unifonicPersistence(
-            transaction,
-            route,
-            settings.accountId,
-            token,
-          ),
+          persistWebhook: store.persistUnifonicWebhook(settings.accountId),
         },
       ),
     );
