@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { parsePublicStatus } from "../packages/core/src/platform-status.ts";
 import { pollFor } from "./support/poll-for.mjs";
 
 const tenantA = "10000000-0000-4000-8000-0000000000a1";
@@ -240,6 +241,23 @@ export async function verifyPlatformStatus(adminUrl, appUrl) {
        ) VALUES ($1,'TENANT',$2,'Synthetic tenant notice','إشعار مساحة تجريبي',
          'Synthetic tenant notice','إشعار مساحة تجريبي',now(),true,'synthetic-status')`,
       [tenantNoticeId, tenantA],
+    );
+
+    const { rows } = await app.query(
+      "SELECT app.public_status_overview() AS overview",
+    );
+    const { notices } = parsePublicStatus(rows[0].overview);
+    const published = notices.find((notice) => notice.id === noticeId);
+    assert.equal(published?.scope, "GLOBAL");
+    assert.equal(published.tenantId, null);
+    assert.equal(published.acknowledgedAt, null);
+    assert.deepEqual(published.title, {
+      en: "Synthetic status notice",
+      ar: "إشعار حالة تجريبي",
+    });
+    assert.equal(
+      notices.some((notice) => notice.id === tenantNoticeId),
+      false,
     );
 
     await acknowledge(tenantA);

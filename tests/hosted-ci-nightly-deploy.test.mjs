@@ -3764,12 +3764,16 @@ test("CI checks service migration numbers against current main and the combined 
   git("remote", "add", "origin", ".");
   await mkdir(join(directory, ".github"));
   await writeFile(join(directory, guard), await read(guard));
+  const format = "packages/core/src/migration-format.mjs";
+  await mkdir(join(directory, posix.dirname(format)), { recursive: true });
+  await writeFile(join(directory, format), await read(format));
   await add(migration("0001_initial"));
   commit("original main");
   const base = git("rev-parse", "HEAD").trim();
   git("switch", "-qc", "proposal");
   const proposed = [migration("0002_proposed"), migration("0003_followup")];
   for (const path of proposed) await add(path);
+  await add(migration("20270101024500_proposed"));
   await add("services/worker/migrations/0001_initial.sql");
   commit("add proposed migrations");
   const run = (EVENT) =>
@@ -3780,6 +3784,7 @@ test("CI checks service migration numbers against current main and the combined 
   git("switch", "-q", "main");
   const landed = [migration("0002_landed"), migration("0003_landed")];
   for (const path of landed) await add(path);
+  await add(migration("20270101024500_landed"));
   commit("advance main");
   git("switch", "-q", "proposal");
   const collision = run("pull_request");
@@ -3806,6 +3811,20 @@ test("CI checks service migration numbers against current main and the combined 
   commit("close the gap");
   const distinct = run("pull_request");
   assert.equal(distinct.status, 0, distinct.stderr);
+
+  await add(migration("20270101024500_landed"));
+  await add(migration("2000_still_legacy"));
+  commit("duplicate a full timestamp ID and skip legacy numbers");
+  const invalid = run("pull_request");
+  assert.equal(invalid.status, 1);
+  assert.match(
+    invalid.stderr,
+    /20270101024500_landed\.sql duplicates an existing timestamp migration/u,
+  );
+  assert.match(
+    invalid.stderr,
+    /2000_still_legacy\.sql has migration number 2000\. Expected 0006/u,
+  );
 
   const removedMergeGroup = run("merge_group");
   assert.equal(removedMergeGroup.status, 1);
