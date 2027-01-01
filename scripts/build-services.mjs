@@ -16,8 +16,12 @@ export const projects = [
   "services/workspace-configurator/tsconfig.json",
 ];
 
-// Generate package and adapter declarations before compiling their consumers.
-export const projectWaves = [projects.slice(0, 4), projects.slice(4)];
+// The adapter registry imports observability. The API imports the adapter.
+export const projectWaves = [
+  projects.slice(0, 3),
+  projects.slice(3, 4),
+  projects.slice(4),
+];
 
 export const compiler = resolveCompiler();
 export const tsc = compiler.cli;
