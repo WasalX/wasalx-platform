@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { DurableWorkScheduler } from "../services/connector-worker/dist/services/connector-worker/src/durable-scheduler.js";
 import { DurableSchedulerRepository } from "../services/connector-worker/dist/services/connector-worker/src/durable-scheduler-repository.js";
+import type { DurableSchedulerRepository as SchedulerSource } from "../services/connector-worker/src/durable-scheduler-repository.ts";
 import { verifyDrainJob } from "../services/connector-worker/dist/services/connector-worker/src/tenant-job.js";
 
 const migrationUrl = new URL(
@@ -273,6 +274,41 @@ test("independent discovery reads start before the group sync chain finishes", a
   finishSync();
   assert.deepEqual(await due, []);
   assert.equal(started.length, 4);
+});
+
+test("only a configured registry adds canonical wakes and they share each tenant's delivery job", async () => {
+  const legacy = tenantNumber(1);
+  const neutral = tenantNumber(2);
+  const mixed = tenantNumber(3);
+  const limits: unknown[] = [];
+  const database = {
+    async query(sql: string, values: unknown[]) {
+      if (sql.includes("list_due_canonical_delivery_tenants")) {
+        limits.push(values[0]);
+        return { rows: [legacy, neutral, mixed].map(tenant_id => ({ tenant_id })) };
+      }
+      if (sql.includes("scan_meta")) {
+        const ready = [{ tenantId: mixed, eventId: eventNumber(1) }];
+        return { rows: [{ page: { nextCursor: eventNumber(1), examined: 1, ready } }] };
+      }
+      return { rows: sql.includes("list_due_worker") ? [{ tenant_id: legacy, work_type: "delivery" }] : [] };
+    },
+  } as never;
+  const legacyJob = { tenantId: legacy, workType: "delivery" };
+  const mixedJob = { tenantId: mixed, workType: "delivery", metaTransitionEventIds: [eventNumber(1)] };
+  assert.deepEqual(await new DurableSchedulerRepository(database).dueWork(7), [legacyJob, mixedJob]);
+  assert.deepEqual(limits, []);
+  const registryFactory: (
+    scope: { signal: AbortSignal },
+    context: { client: object },
+  ) => Promise<never> = async () =>
+    assert.fail("discovery invoked a transport factory");
+  const scheduler = new DurableSchedulerRepository(
+    database,
+    registryFactory satisfies ConstructorParameters<typeof SchedulerSource>[1],
+  );
+  assert.deepEqual(await scheduler.dueWork(7), [legacyJob, { tenantId: neutral, workType: "delivery" }, mixedJob]);
+  assert.deepEqual(limits, [7]);
 });
 
 test("merging transition events keeps the exact order and content of the linear merge", async () => {
