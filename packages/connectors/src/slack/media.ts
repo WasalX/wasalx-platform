@@ -3,8 +3,8 @@ import { z } from "zod";
 import {
   cancelResponseBody,
   createOutboundHttpPool,
+  fetchOnceWithPool,
   readBoundedBytes,
-  type PooledRequestInit,
 } from "../../../core/src/http-pool.js";
 import {
   maximumMediaBytes,
@@ -89,7 +89,7 @@ function reservation(value: unknown) {
 async function upload(
   url: URL,
   bytes: Uint8Array<ArrayBuffer>,
-  { resolveDns, fetchImpl = fetch, timeoutMs }: UploadTransport,
+  { resolveDns, fetchImpl, timeoutMs }: UploadTransport,
 ) {
   // Use the same public-address policy as the API and pin the validated
   // answers to this connection so the upload cannot re-resolve its host.
@@ -107,16 +107,14 @@ async function upload(
     },
   });
   try {
-    const init: PooledRequestInit = {
-      dispatcher,
+    const init: RequestInit = {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
       body: bytes,
-      redirect: "error",
       credentials: "omit",
       signal: AbortSignal.timeout(timeoutMs),
     };
-    const response = await fetchImpl(url, init);
+    const response = await fetchOnceWithPool(url, init, dispatcher, fetchImpl);
     if (response.status !== 200 || response.redirected) {
       cancelResponseBody(response);
       throw unverifiedUpload();
