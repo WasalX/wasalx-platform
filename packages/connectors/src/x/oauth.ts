@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
   cancelResponseBody,
-  fetchWithPool,
+  fetchOnceWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
   UTF8_FATAL_DECODER,
@@ -227,11 +227,10 @@ export function createXOAuth({
   ) {
     let response;
     try {
-      response = await fetchWithPool(
+      response = await fetchOnceWithPool(
         endpoint,
         {
           ...init,
-          redirect: "error",
           signal: AbortSignal.timeout(10_000),
         },
         getSharedOutboundHttpPool("x"),

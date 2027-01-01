@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   cancelResponseBody,
-  fetchWithPool,
+  fetchOnceWithPool,
   getSharedOutboundHttpPool,
 } from "../../../core/src/http-pool.js";
 import { ProviderError } from "../types.js";
@@ -93,9 +93,9 @@ function bindTransport(
     });
     if (json !== undefined) headers.set("content-type", "application/json");
     signal.throwIfAborted();
-    const response = await fetchWithPool(
+    const response = await fetchOnceWithPool(
       `https://api.x.com${path}`,
-      { method, headers, body: json, redirect: "error", signal },
+      { method, headers, body: json, signal },
       getSharedOutboundHttpPool("x"),
       fetchImpl,
     );

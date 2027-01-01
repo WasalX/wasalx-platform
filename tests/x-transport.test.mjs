@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { mockXDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import {
   createAuthenticatedXAdapter,
   createAuthenticatedXMedia,
@@ -143,7 +144,8 @@ function wire(...responses) {
       equal(url, endpoint);
       equal(init.method, method);
       equal(init.redirect, "error");
-      equal(init.dispatcher, getSharedOutboundHttpPool("x"));
+      assert.notEqual(init.dispatcher, getSharedOutboundHttpPool("x"));
+      equal(typeof init.dispatcher.dispatch, "function");
       ok(init.signal instanceof AbortSignal);
       equal(reads[i][1], init.signal);
       deepEqual(reads[i][0], grant);
@@ -489,3 +491,53 @@ test("neither a mutable factory input nor a resolver can replace the pinned revi
   equal(received, "rev");
   equal(fetchImpl.mock.callCount(), 0);
 });
+
+for (const misdirected of [false, true]) {
+  const status = misdirected ? 421 : 201;
+  test(`native fetch dispatches a JSON DM once on HTTP ${status}`, async (t) => {
+    const { calls, reply } = mockXDispatcher(t);
+    const path = "/2/dm_conversations/with/22/messages";
+    reply(path, status, {
+      data: { dm_event_id: "91", dm_conversation_id: "10-22" },
+    });
+    const read = t.mock.fn(resolveAccess);
+    const result = adapter(
+      options(undefined, { resolveAccess: read }),
+    ).sendCanonicalMessage(message);
+    if (misdirected) await rejects(result, unknown);
+    else equal((await result).externalId, "91");
+    deepEqual(calls, [["POST", path]]);
+    equal(read.mock.callCount(), 1);
+  });
+
+  const finalizeStatus = misdirected ? 421 : 200;
+  test(`native fetch dispatches bodyless finalize once on HTTP ${finalizeStatus}`, async (t) => {
+    const { calls, reply } = mockXDispatcher(t);
+    const init = "/2/media/upload/initialize";
+    const append = "/2/media/upload/44/append";
+    const finalize = "/2/media/upload/44/finalize";
+    reply(init, 200, { data: receipt });
+    reply(append, 200, { data: { expires_at: now / 1000 + 45 } });
+    reply(finalize, finalizeStatus, {
+      data: {
+        ...receipt,
+        processing_info: { state: "succeeded" },
+      },
+    });
+    const read = t.mock.fn(resolveAccess);
+    const media = createAuthenticatedXMedia(
+      dispatch,
+      options(undefined, { resolveAccess: read }),
+    );
+    const bytes = Buffer.from("0000ftypmp42");
+    const result = media.upload(asset(bytes, "video/mp4"), bytes);
+    if (misdirected) await rejects(result, mediaUnknown);
+    else equal((await result).state, "ready");
+    deepEqual(calls, [
+      ["POST", init],
+      ["POST", append],
+      ["POST", finalize],
+    ]);
+    equal(read.mock.callCount(), 3);
+  });
+}
