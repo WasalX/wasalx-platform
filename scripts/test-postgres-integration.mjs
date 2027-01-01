@@ -1,3 +1,4 @@
+import { verifyWorkspaceStorageRetry } from "../tests/workspace-storage-retry-postgres.mjs";
 import { verifyTenantForeignKeys } from "../tests/support/tenant-foreign-keys.mjs";
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
@@ -80,6 +81,7 @@ import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-
 import { verifyMessageTemplates } from "../tests/message-templates-postgres.mjs";
 import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
+import { verifyDunningUpgrade } from "../tests/billing-dunning-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
@@ -622,6 +624,8 @@ try{
       await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
     }
     await migrate(protectedPrefix);
+    await verifyDunningUpgrade(admin, await readFile(
+      new URL("20270101043551_billing_dunning_progress.sql", controlMigrationsUrl), "utf8"));
     await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
       () => migrate(controlMigrationsPath));
     await verifyHealthUpgrade(appUrl);
@@ -760,6 +764,7 @@ try{
     app.valid_group_mentions(ARRAY['12025550112@invalid']::text[]) AS invalid`);
   assert.deepEqual(mentionValidation.rows,[{valid:true,lid:true,duplicate:false,invalid:false}]);
   await verifyTenantForeignKeys(admin);
+  await verifyWorkspaceStorageRetry(admin, provisioningRelease);
   const validatedTenantForeignKeys=await admin.query(`SELECT conname,convalidated FROM pg_constraint WHERE conname=ANY($1::text[]) ORDER BY conname`,[tenantForeignKeys]);
   assert.equal(validatedTenantForeignKeys.rowCount,27);
   assert.ok(validatedTenantForeignKeys.rows.every(row=>row.convalidated));

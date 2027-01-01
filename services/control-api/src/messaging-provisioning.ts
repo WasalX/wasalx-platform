@@ -36,13 +36,21 @@ async function authorize(
   actor: Principal,
   requestId: string,
 ) {
-  const current = await client.query<{ role: string | null; id: string }>(
-    `SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role, id
-       FROM tenant_memberships WHERE tenant_id=$5 AND user_id=$1`,
-    [actor.userId, actor.subject, actor.email, actor.role, actor.tenantId],
+  const current = await client.query<{ role: string | null }>(
+    "SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role",
+    [actor.userId, actor.subject, actor.email, actor.role],
   );
-  const membership = current.rows[0];
-  if (membership?.role !== actor.role) throw new ForbiddenException();
+  if (current.rows[0]?.role !== actor.role) throw new ForbiddenException();
+
+  // The volatile lock function can see a replacement newer than its calling
+  // statement's snapshot. Read the ID in a fresh snapshot under its row lock.
+  const memberships = await client.query<{ id: string }>(
+    `SELECT id FROM tenant_memberships
+      WHERE tenant_id=$1 AND user_id=$2 AND role=$3 AND state='ACTIVE'`,
+    [actor.tenantId, actor.userId, actor.role],
+  );
+  const membership = memberships.rows[0];
+  if (!membership) throw new ForbiddenException();
   await requirePrivilegedAuthentication(
     client,
     actor,
