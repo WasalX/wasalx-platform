@@ -1,8 +1,14 @@
 import {
+  CanonicalMessageSchema,
+  CanonicalMessagingEventsSchema,
+  type CanonicalMessage,
+  type CanonicalMessagingAdapter,
+  type CanonicalMessagingEvent,
   ChannelCapabilitiesSchema,
   ChannelTypeSchema,
   channelCapabilitiesForProvider,
   type ChannelCapabilities,
+  type ChannelCapabilitiesInput,
   type ChannelType,
   type MessagingAdapter,
 } from "../../core/src/messaging-contract.js";
@@ -36,9 +42,18 @@ import type {
 export type MessagingAdapterRegistration = {
   provider: string;
   channelType: ChannelType;
-  capabilities: ChannelCapabilities;
+  capabilities: ChannelCapabilitiesInput;
   adapter: MessagingProviderAdapter;
 };
+
+export type CanonicalMessagingAdapterRegistration =
+  | CanonicalMessagingAdapter
+  | {
+      provider: string;
+      channelType: ChannelType;
+      capabilities: ChannelCapabilitiesInput;
+      adapter: CanonicalMessagingAdapter;
+    };
 
 export const WAHA_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
   channelCapabilitiesForProvider("waha"),
@@ -54,11 +69,21 @@ export class RegisteredMessagingAdapter implements MessagingAdapter {
   readonly channelType: ChannelType;
   readonly capabilities: ChannelCapabilities;
   readonly delegate: MessagingProviderAdapter;
+  readonly canonicalDelegate?: CanonicalMessagingAdapter;
 
-  constructor(registration: MessagingAdapterRegistration) {
+  constructor(
+    registration:
+      MessagingAdapterRegistration | CanonicalMessagingAdapterRegistration,
+  ) {
     if (!registration || typeof registration !== "object") {
       throw new TypeError("Messaging adapter registration is required");
     }
+    const implementation =
+      "adapter" in registration ? registration.adapter : registration;
+    const canonicalImplementation =
+      implementation as Partial<CanonicalMessagingAdapter>;
+    const legacyImplementation =
+      implementation as Partial<MessagingProviderAdapter>;
     const provider = registration.provider.trim();
     if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(provider)) {
       throw new TypeError("Messaging adapter provider is invalid");
@@ -68,13 +93,19 @@ export class RegisteredMessagingAdapter implements MessagingAdapter {
     this.capabilities = ChannelCapabilitiesSchema.parse(
       registration.capabilities,
     );
-    if (
-      !registration.adapter ||
-      typeof registration.adapter.send !== "function"
-    ) {
+    const isCanonical =
+      typeof canonicalImplementation.verifyWebhook === "function" &&
+      typeof canonicalImplementation.normalizeWebhookEvents === "function" &&
+      typeof canonicalImplementation.sendCanonicalMessage === "function";
+    const isLegacy =
+      typeof legacyImplementation.getState === "function" &&
+      typeof legacyImplementation.send === "function";
+    if (!isCanonical && !isLegacy) {
       throw new TypeError("Messaging adapter implementation is invalid");
     }
-    this.delegate = registration.adapter;
+    this.delegate = implementation as MessagingProviderAdapter;
+    if (isCanonical)
+      this.canonicalDelegate = implementation as CanonicalMessagingAdapter;
   }
 
   getState(connectionId: string): Promise<unknown> {
@@ -147,7 +178,52 @@ export class RegisteredMessagingAdapter implements MessagingAdapter {
     return this.delegate.agentReplySignals?.(input) ?? [];
   }
   send(input: SendMessage) {
+    if (!this.delegate?.send) {
+      return Promise.reject(
+        new Error("Canonical messaging adapters do not support legacy send"),
+      );
+    }
     return this.delegate.send(input);
+  }
+
+  verifyWebhook(payload: unknown, headers: Headers): Promise<boolean> {
+    if (!this.canonicalDelegate)
+      return Promise.reject(
+        new Error("Canonical webhook verification is unsupported"),
+      );
+    return this.canonicalDelegate
+      .verifyWebhook(payload, headers)
+      .then((result) => {
+        if (typeof result !== "boolean")
+          throw new TypeError(
+            "Canonical webhook verification must return a boolean",
+          );
+        return result;
+      });
+  }
+
+  normalizeWebhookEvents(
+    payload: unknown,
+    headers: Headers,
+  ): Promise<readonly CanonicalMessagingEvent[]> {
+    if (!this.canonicalDelegate)
+      return Promise.reject(
+        new Error("Canonical webhook normalization is unsupported"),
+      );
+    return this.canonicalDelegate
+      .normalizeWebhookEvents(payload, headers)
+      .then((events) => CanonicalMessagingEventsSchema.parse(events));
+  }
+
+  sendCanonicalMessage(message: CanonicalMessage): Promise<CanonicalMessage> {
+    if (!this.canonicalDelegate)
+      return Promise.reject(
+        new Error("Canonical message sending is unsupported"),
+      );
+    const validated = CanonicalMessageSchema.parse(message);
+    return this.canonicalDelegate
+      .sendCanonicalMessage(validated)
+      .then((result) => CanonicalMessageSchema.parse(result));
   }
 }
 
@@ -165,6 +241,29 @@ export class MessagingAdapterRegistry {
       registration instanceof RegisteredMessagingAdapter
         ? registration
         : new RegisteredMessagingAdapter(registration);
+    if (this.adapters.has(adapter.provider)) {
+      throw new Error(
+        `Messaging adapter is already registered: ${adapter.provider}`,
+      );
+    }
+    this.adapters.set(adapter.provider, adapter);
+    return adapter;
+  }
+
+  registerCanonicalAdapter(
+    registration: CanonicalMessagingAdapterRegistration,
+  ): RegisteredMessagingAdapter {
+    const adapter = new RegisteredMessagingAdapter(registration);
+    if (!adapter.canonicalDelegate)
+      throw new TypeError(
+        "Canonical messaging adapter implementation is invalid",
+      );
+    return this.registerUnique(adapter);
+  }
+
+  private registerUnique(
+    adapter: RegisteredMessagingAdapter,
+  ): RegisteredMessagingAdapter {
     if (this.adapters.has(adapter.provider)) {
       throw new Error(
         `Messaging adapter is already registered: ${adapter.provider}`,
@@ -212,14 +311,39 @@ export class MessagingAdapterRegistry {
     });
   }
 
-  get(provider: string): RegisteredMessagingAdapter | undefined {
-    return this.adapters.get(provider);
+  get(
+    provider: string,
+    channelType?: ChannelType,
+  ): RegisteredMessagingAdapter | undefined {
+    const adapter = this.adapters.get(provider);
+    if (!adapter || (channelType && adapter.channelType !== channelType))
+      return undefined;
+    return adapter;
   }
 
-  require(provider: string): RegisteredMessagingAdapter {
+  getCanonical(provider: string): RegisteredMessagingAdapter | undefined {
     const adapter = this.get(provider);
+    return adapter?.canonicalDelegate ? adapter : undefined;
+  }
+
+  lookup(
+    provider: string,
+    channelType?: ChannelType,
+  ): RegisteredMessagingAdapter | undefined {
+    return this.get(provider, channelType);
+  }
+
+  require(
+    provider: string,
+    channelType?: ChannelType,
+  ): RegisteredMessagingAdapter {
+    const adapter = this.get(provider, channelType);
     if (!adapter)
-      throw new Error(`Messaging adapter is not registered: ${provider}`);
+      throw new Error(
+        `Messaging adapter is not registered: ${provider}${
+          channelType ? `/${channelType}` : ""
+        }`,
+      );
     return adapter;
   }
 
@@ -232,4 +356,15 @@ export function registerMessagingAdapter(
   registration: MessagingAdapterRegistration,
 ): RegisteredMessagingAdapter {
   return new RegisteredMessagingAdapter(registration);
+}
+
+export function registerCanonicalAdapter(
+  registration: CanonicalMessagingAdapterRegistration,
+): RegisteredMessagingAdapter {
+  const adapter = new RegisteredMessagingAdapter(registration);
+  if (!adapter.canonicalDelegate)
+    throw new TypeError(
+      "Canonical messaging adapter implementation is invalid",
+    );
+  return adapter;
 }
