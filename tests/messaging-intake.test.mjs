@@ -1,6 +1,7 @@
 import { deepEqual, equal, fail, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { scopedId } from "../services/control-api/dist/adapters/connectors/src/web-chat/session.js";
 import {
   admitVisitorMessage,
   admitZammadMessage,
@@ -16,11 +17,12 @@ const widget = {
   routeHash: "a".repeat(64),
 };
 const live = { ...widget, revisionId: scope.revisionId };
+const visitorAddress = "anonymous:" + "a".repeat(64);
 const visitor = {
   ...scope,
   route: widget,
-  visitorAddress: "anonymous:" + "a".repeat(64),
-  conversationId: "conversation",
+  visitorAddress,
+  conversationId: scopedId(scope, "conversation", visitorAddress),
   origin: "https://example.invalid",
   tokenHash: "f".repeat(64),
 };
@@ -57,6 +59,8 @@ test("visitor and Zammad identities reject unbound messages before opening a tra
     admitVisitorMessage(db, visitor, input, async () => live);
   for (const change of [
     { sender: phone },
+    { sender: { ...message.sender, value: "verified:" + "a".repeat(64) } },
+    { webChat: { sessionId: "untrusted" } },
     { recipients: [phone] },
     { conversationId: "other" },
     { text: " " },
@@ -67,6 +71,23 @@ test("visitor and Zammad identities reject unbound messages before opening a tra
     { tenantId: "other" },
   ])
     await rejects(call({ ...message, ...change }), /intake unavailable/u);
+  // A caller changing both copies must not be able to select another thread.
+  for (const change of [{ tenantId: "other" }, { connectionId: "other" }]) {
+    const conversationId = scopedId(
+      { ...scope, ...change },
+      "conversation",
+      visitorAddress,
+    );
+    await rejects(
+      admitVisitorMessage(
+        db,
+        { ...visitor, conversationId },
+        { ...message, conversationId },
+        async () => live,
+      ),
+      /intake unavailable/u,
+    );
+  }
   await rejects(email(db, "other"), /intake unavailable/u);
 });
 
@@ -117,7 +138,7 @@ test("stale widget routes, missing sessions and unbound tickets cannot reach per
       visitor.visitorAddress,
       widget.connectionVersion,
     ],
-    ["tenant", "instance", "12", "conversation", 1],
+    ["tenant", "instance", "12", visitor.conversationId, 1],
   ]);
 });
 
@@ -170,6 +191,48 @@ function fixture({ stale = false, replay = false, failStop = false } = {}) {
     admit(client, route, { ...sms, ...change }, { enqueueAutomation });
   return { client, submit, events };
 }
+
+test("overlapping sessions keep separate replay and insert markers for one visitor", async () => {
+  const keys = new Map([
+    [visitor.tokenHash, "71fa3f45-a7d9-4877-a68b-b207a11d9392"],
+    ["b".repeat(64), "29ab4a13-d5ef-4433-8dd7-00fc13a2a42d"],
+  ]);
+  const validUntil = new Date("2026-12-01T00:05:00Z");
+  const submit = async ([tokenHash, sessionId]) => {
+    const { client } = fixture();
+    const evidence = [];
+    const db = {
+      withTenant: (_, run) =>
+        run({
+          async query(sql, args) {
+            if (sql.includes("FROM web_chat_sessions"))
+              return { rows: [{ id: keys.get(args[4]), validUntil }] };
+            if (sql.includes("FROM messaging_connections c"))
+              equal(args[11], validUntil);
+            if (sql.includes("AS matches")) evidence.push(args[14]);
+            if (sql.includes("INSERT INTO messaging_messages"))
+              evidence.push(args[12]);
+            return client.query(sql, args);
+          },
+        }),
+    };
+    const forged = { sessionId: "untrusted", visibility: "PUBLIC" };
+    const result = await admitVisitorMessage(
+      db,
+      { ...visitor, tokenHash, ...forged },
+      { ...message, metadata: { webChat: forged } },
+      async () => live,
+    );
+    deepEqual(result, {
+      conversationId: "thread",
+      messageId: "id",
+      inserted: true,
+    });
+    const expected = { webChat: { sessionId } };
+    deepEqual(JSON.parse(JSON.stringify(evidence)), [expected, expected]);
+  };
+  await Promise.all(Array.from(keys, submit));
+});
 
 test("STOP uses the authenticated sender in the insert transaction and suppresses automation", async () => {
   const stopArgs = [

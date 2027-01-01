@@ -135,3 +135,22 @@ test("unmapped rows do no work, conflicts and malformed canonical input fail bef
   };
   await rejects(generic({}, other), /scope mismatch/u);
 });
+
+test("a caller-supplied session UUID cannot authorize web chat persistence", async () => {
+  const client = { query: () => fail("unexpected query") };
+  const binding = {
+    ...mapping,
+    tenantId: "tenant",
+    channelType: "WEB_CHAT",
+    provider: "web-chat",
+    webChat: { sessionId: "82ac33d4-9cda-4771-a204-60846e644e07" },
+  };
+  const message = {
+    ...whatsAppMessage(source, source.text, "row"),
+    provider: binding.provider,
+  };
+  await rejects(
+    persistCanonical(client, binding, message),
+    /intake unavailable/u,
+  );
+});
