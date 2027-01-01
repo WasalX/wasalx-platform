@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { PrivacyRepository } from "../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js";
 import {
@@ -7,6 +7,7 @@ import {
   smsSendingAllowed,
 } from "../services/connector-worker/dist/services/connector-worker/src/sms-suppression.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+import { pollFor } from "./support/poll-for.mjs";
 
 const recipient = "+12025550124";
 const another = "+12025550125";
@@ -282,13 +283,73 @@ export async function verifySmsSuppression({
       (await worker.query("SELECT id FROM sms_suppressions")).rows,
       [],
     );
-    await recordSmsOptOut(worker, {
-      ...input,
-      tenantId: otherTenantId,
-      connectionId: otherConnection,
-    });
   });
+  // Hold the first key until an unrelated recipient's digest lookup has
+  // acquired its snapshot. A second snapshot would see the new suppression
+  // and incorrectly deny the unrelated recipient with its earlier NULL digest.
+  const readerPid = (await worker.query("SELECT pg_backend_pid() AS pid"))
+    .rows[0].pid;
+  let unrelatedDecision;
+  try {
+    await withFixtureTenant(admin, otherTenantId, async () => {
+      await admin.query(
+        "LOCK TABLE sms_suppression_keys IN ACCESS EXCLUSIVE MODE",
+      );
+      await admin.query("SET LOCAL ROLE wasalx_connector_worker");
+      await recordSmsOptOut(admin, {
+        ...input,
+        tenantId: otherTenantId,
+        connectionId: otherConnection,
+      });
+      await admin.query("RESET ROLE");
+      unrelatedDecision = allowed(another, otherTenantId);
+      await pollFor(
+        async () =>
+          (
+            await admin.query(
+              "SELECT pg_backend_pid()=ANY(pg_blocking_pids($1)) AS waiting",
+              [readerPid],
+            )
+          ).rows[0].waiting,
+        "The unrelated SMS lookup must overlap first-key creation",
+        3000,
+        10,
+      );
+    });
+  } finally {
+    if (unrelatedDecision) assert.equal(await unrelatedDecision, true);
+  }
   assert.equal(await allowed(recipient, otherTenantId), false);
+  assert.equal(await allowed(another, otherTenantId), true);
+
+  // The closure worker must acquire this same tenant row FOR UPDATE before
+  // advancing a workspace from grace to deletion.
+  await withFixtureTenant(worker, otherTenantId, async () => {
+    assert.equal(await smsSendingAllowed(worker, otherTenantId, another), true);
+    await assert.rejects(
+      withFixtureTenant(admin, otherTenantId, () =>
+        admin.query("SELECT id FROM tenants WHERE id=$1 FOR UPDATE NOWAIT", [
+          otherTenantId,
+        ]),
+      ),
+      { code: "55P03" },
+    );
+  });
+  await withFixtureTenant(admin, otherTenantId, async () => {
+    const closure = await admin.query(
+      `INSERT INTO workspace_closures
+         (tenant_id,state,grace_days,reason,idempotency_key,requested_by,delete_after,delete_request_id)
+       SELECT id,'DELETING',7,'Synthetic closure',$2,'synthetic-operator',now(),$3
+       FROM tenants WHERE id=$1 AND state='ACTIVE'`,
+      [otherTenantId, randomUUID(), randomUUID()],
+    );
+    assert.equal(closure.rowCount, 1);
+  });
+  assert.equal(
+    await allowed(another, otherTenantId),
+    false,
+    "workspace erasure has started",
+  );
   const digests = (
     await admin.query(
       "SELECT recipient_digest FROM sms_suppressions WHERE tenant_id=ANY($1::uuid[])",
@@ -369,7 +430,26 @@ export async function verifySmsSuppression({
     await run("RETENTION_SWEEP");
     assert.deepEqual(await run("EXPORT"), all);
     assert.equal(await allowed(), false);
+    // The timestamp has passed but the maintenance worker has not yet
+    // transitioned this hold's state from ACTIVE to EXPIRED.
+    await withFixtureTenant(admin, tenantId, async () => {
+      const hold = await admin.query(
+        `INSERT INTO privacy_legal_holds
+           (tenant_id,scope_type,scope_value,scope_sha256,reason,created_by,expires_at)
+         SELECT tenant_id,'PARTICIPANT',$2,$3,'Synthetic expired hold',user_id,now()
+           FROM tenant_memberships WHERE tenant_id=$1 AND role='tenant_owner' LIMIT 1`,
+        [
+          tenantId,
+          recipient,
+          createHash("sha256")
+            .update("PARTICIPANT\0" + recipient)
+            .digest("hex"),
+        ],
+      );
+      assert.equal(hold.rowCount, 1);
+    });
     assert.equal((await run("DELETE", recipient)).smsSuppressionsMinimized, 1);
+    assert.equal(await privacy.expireHolds(tenantId), 1);
     const [erased] = await run("EXPORT", recipient);
     assert.notEqual(erased.id, stored.id);
     assert.deepEqual(erased, {

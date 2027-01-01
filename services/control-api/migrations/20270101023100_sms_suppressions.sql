@@ -37,13 +37,15 @@ GRANT USAGE ON SCHEMA public,app TO wasalx_sms_suppression_executor;
 GRANT EXECUTE ON FUNCTION app.current_tenant_id() TO wasalx_sms_suppression_executor;
 GRANT SELECT,INSERT (tenant_id) ON public.sms_suppression_keys TO wasalx_sms_suppression_executor;
 GRANT SELECT,INSERT,UPDATE (observed_at,id) ON public.sms_suppressions TO wasalx_sms_suppression_executor;
-GRANT SELECT (id,state) ON public.tenants TO wasalx_sms_suppression_executor;
+GRANT EXECUTE ON FUNCTION app.lock_current_active_tenant_for_event_admission()
+  TO wasalx_sms_suppression_executor;
 GRANT SELECT (tenant_id,id,channel_type_id) ON public.messaging_connections TO wasalx_sms_suppression_executor;
 GRANT SELECT (tenant_id,id,channel_key) ON public.messaging_channel_types TO wasalx_sms_suppression_executor;
 GRANT INSERT ON public.audit_events TO wasalx_sms_suppression_executor;
 GRANT SELECT (tenant_id,id,job_type,scope_type,scope_value,state,stage,lease_id,lease_expires_at,fencing_token)
   ON public.privacy_jobs TO wasalx_sms_suppression_executor;
-GRANT SELECT (tenant_id,scope_type,scope_value,state) ON public.privacy_legal_holds TO wasalx_sms_suppression_executor;
+GRANT SELECT (tenant_id,scope_type,scope_value,state,expires_at) ON public.privacy_legal_holds
+  TO wasalx_sms_suppression_executor;
 
 -- Check the canonical format at the trust boundary. Do not normalize or guess
 -- the country here. A NULL lock key must never count as permission to send.
@@ -102,22 +104,22 @@ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
   SET search_path=pg_catalog,public,app,pg_temp SET row_security=on AS $$
 DECLARE
   lock_key bigint := app.sms_recipient_lock_key(tenant_value,recipient);
-  subject_digest bytea;
 BEGIN
   IF lock_key IS NULL OR current_setting('transaction_isolation')<>'read committed'
     OR pg_is_in_recovery() THEN RETURN false; END IF;
-  -- This separate statement lets the subsequent read see a STOP that committed
-  -- while the lock was waiting. The caller holds the lock through dispatch.
+  -- Hold the workspace admission lock through dispatch, including the interval
+  -- between the start of workspace erasure and suspension of the tenant.
+  IF app.lock_current_active_tenant_for_event_admission() IS NOT TRUE THEN RETURN false; END IF;
   PERFORM pg_advisory_xact_lock_shared(lock_key);
-  IF NOT EXISTS (SELECT 1 FROM public.tenants WHERE id=tenant_value AND state='ACTIVE') THEN RETURN false; END IF;
-  subject_digest := app.sms_recipient_digest(recipient);
-  IF subject_digest IS NULL THEN
-    -- Keys are created on first STOP. Only a genuinely empty workspace is clear.
-    RETURN NOT EXISTS (SELECT 1 FROM public.sms_suppression_keys WHERE tenant_id=tenant_value)
-      AND NOT EXISTS (SELECT 1 FROM public.sms_suppressions WHERE tenant_id=tenant_value);
-  END IF;
-  RETURN NOT EXISTS (SELECT 1 FROM public.sms_suppressions
-    WHERE tenant_id=tenant_value AND recipient_digest=subject_digest);
+  -- Take a fresh snapshot after the recipient lock. Resolve the key and check
+  -- suppression together: another recipient may be creating the first key.
+  RETURN (WITH subject AS MATERIALIZED (SELECT app.sms_recipient_digest(recipient) AS digest)
+    SELECT CASE WHEN subject.digest IS NULL THEN
+      NOT EXISTS (SELECT 1 FROM public.sms_suppressions WHERE tenant_id=tenant_value)
+    ELSE
+      NOT EXISTS (SELECT 1 FROM public.sms_suppressions
+        WHERE tenant_id=tenant_value AND recipient_digest=subject.digest)
+    END FROM subject);
 END $$;
 
 -- The worker can match one participant without receiving a key or digest.
@@ -143,7 +145,8 @@ BEGIN
       AND scope_type IN ('TENANT','PARTICIPANT') AND stage='LOCAL' AND state='RUNNING'
       AND lease_id=lease_value AND fencing_token=fence_value AND lease_expires_at>=clock_timestamp();
   IF NOT FOUND OR EXISTS (SELECT 1 FROM public.privacy_legal_holds
-    WHERE tenant_id=tenant_value AND state='ACTIVE' AND (scope_kind='TENANT' OR scope_type='TENANT'
+    WHERE tenant_id=tenant_value AND state='ACTIVE' AND (expires_at IS NULL OR expires_at>now())
+      AND (scope_kind='TENANT' OR scope_type='TENANT'
       OR (scope_type=scope_kind AND scope_value=subject_value))) THEN
     RAISE EXCEPTION 'SMS privacy deletion not admitted' USING ERRCODE='42501';
   END IF;
