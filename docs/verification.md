@@ -220,7 +220,12 @@ page reads `/public/v1/status`. The authenticated `/api/status` is for workspace
 In an authenticated workspace, load Home as a member of a targeted tenant and confirm
 the compact platform notice appears only for that tenant, can be acknowledged once, and
 disappears after its scheduled auto-clear time. Load Home as an unrelated tenant to
-confirm it is absent. On a first-use workspace, verify the activation checklist exposes
-team and roles, number, routing, business hours, replies, billing, security, privacy,
-and developer rows in English and Arabic, with actions opening the matching workspace
-view.
+confirm it is absent.
+
+On a first-use workspace, check Home on desktop and at 390 px in English and Arabic
+(RTL). Owners and administrators can connect a number and open People, Customers
+(routing), Working hours, Saved replies, Billing, Sign-in, Privacy, and API and webhooks
+from the activation checklist. Verify each destination shows its own controls. Reload
+a Settings section and confirm it stays open on mobile, then use browser Back to return
+to Home. Agents, supervisors and auditors should see no checklist. Pasting a restricted
+link must still enforce the role’s view and section permissions.
