@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { stageMessagingCredentials } from "../services/control-api/dist/messaging-credentials.js";
+import {
+  messagingCredentialSet,
+  stageMessagingCredentials,
+} from "../services/control-api/dist/messaging-credentials.js";
 import { SecretProvisioningService } from "../services/control-api/dist/secret-provisioning.service.js";
 import { deleteMessagingCredentials } from "../services/control-api/dist/secret-cleanup.service.js";
 
@@ -23,6 +26,10 @@ test("reject invalid fields, paths, and unreadable sidecar records before reserv
     { primary: { accessToken: '"'.repeat(4096), hmacKey: '"'.repeat(4096) } },
     { primary: { accessToken: "short" } },
   ]) {
+    assert.throws(
+      () => messagingCredentialSet(input, "telegram"),
+      /Invalid messaging credentials/,
+    );
     await assert.rejects(
       stageMessagingCredentials({}, {}, {}, "test", {}, input),
       (error) =>
@@ -31,7 +38,7 @@ test("reject invalid fields, paths, and unreadable sidecar records before reserv
   }
 });
 
-test("write only the worker-readable record, never resolve or relay a sidecar error", async (t) => {
+function writer(t) {
   const before = process.env;
   process.env = {
     ...before,
@@ -43,9 +50,120 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
   });
   const service = new SecretProvisioningService();
   t.after(() => service.onModuleDestroy());
-  const requests = [];
   const deadline = "2027-01-01T05:59:00.000Z";
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(deadline) - 100 });
+  return { service, deadline };
+}
+
+const hmacKey = "synthetic-callback-key";
+const unifonic = { token, hmacKey };
+const vonage = { ...unifonic, apiKey: "test0001" };
+const routeToken = "r".repeat(43);
+const pathFor = (provider) =>
+  `secret://${randomUUID()}/connections/${randomUUID()}/${provider}/${randomUUID()}`;
+function hidden(record) {
+  const result = {};
+  for (const [key, value] of Object.entries(record))
+    Object.defineProperty(result, key, { value });
+  return Object.freeze(result);
+}
+
+test("stage exactly one named SMS primary and serialize only its validated fields", async (t) => {
+  const { service, deadline } = writer(t);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    requests.push([url.pathname, JSON.parse(opts.body)]);
+    return new Response(null, { status: 204 });
+  });
+  for (const [provider, value] of [
+    ["vonage-sms", vonage],
+    ["unifonic-sms", unifonic],
+  ]) {
+    const input = Object.freeze({ primary: hidden(value) });
+    const set = messagingCredentialSet(input, provider);
+    assert.deepEqual([...set], [["primary", value]]);
+    assert.equal(Object.isFrozen(set.get("primary")), true);
+    assert.equal(JSON.stringify(input), '{"primary":{}}');
+    const reference = pathFor(provider);
+    await service.storeMessagingCredential(
+      reference,
+      set.get("primary"),
+      deadline,
+    );
+    assert.deepEqual(requests.pop(), [
+      "/v1/store-staged",
+      {
+        reference,
+        value,
+        writeBefore: deadline,
+      },
+    ]);
+    assert.throws(
+      () =>
+        messagingCredentialSet({ ...input, signing: hidden(value) }, provider),
+      /Invalid messaging credentials/,
+    );
+  }
+});
+
+test("reject incomplete, crossed or untrusted SMS records without a write or disclosure", async (t) => {
+  const { service, deadline } = writer(t);
+  const fetch = t.mock.method(globalThis, "fetch", () => assert.fail());
+  let reads = 0;
+  const getter = Object.defineProperty({ token }, "hmacKey", {
+    get() {
+      reads++;
+      return hmacKey;
+    },
+  });
+  for (const [provider, value] of [
+    ["vonage-sms", unifonic],
+    ["vonage-sms", { ...vonage, apiKey: "test000!" }],
+    ["vonage-sms", { ...vonage, apiKey: token }],
+    ["vonage-sms", { ...vonage, hmacKey: "x".repeat(513) }],
+    ["vonage-sms", { ...vonage, token: "https://example.invalid" }],
+    ["unifonic-sms", vonage],
+    ["unifonic-sms", { token }],
+    ["unifonic-sms", { ...unifonic, token: "غ".repeat(2049) }],
+    ["unifonic-sms", { ...unifonic, hmacKey: token }],
+    ["unifonic-sms", { ...unifonic, hmacKey: hmacKey + "!" }],
+    ["unifonic-sms", { ...unifonic, routeToken }],
+    ["unifonic-sms", hidden({ ...unifonic, extra: token })],
+    ["unifonic-sms", getter],
+    ["twilio-sms", { token }],
+    ["twilio-sms", hidden({ token, routeToken })],
+    ["twilio-sms", hidden({ ...unifonic, routeToken })],
+    ["telegram", vonage],
+    ["custom_http", unifonic],
+    ["custom_http", { apiKey: vonage.apiKey }],
+  ]) {
+    assert.throws(() => messagingCredentialSet({ primary: value }, provider), {
+      message: "Invalid messaging credentials",
+    });
+    await assert.rejects(
+      service.storeMessagingCredential(pathFor(provider), value, deadline),
+      (error) =>
+        error.message === "Invalid messaging credential" &&
+        ![token, hmacKey, vonage.apiKey, routeToken].some((part) =>
+          JSON.stringify(error).includes(part),
+        ),
+    );
+  }
+  await assert.rejects(
+    service.storeMessagingCredential(
+      pathFor("vonage-sms").replace(/[^/]+$/u, "key"),
+      vonage,
+      deadline,
+    ),
+    /Invalid messaging credential reference/,
+  );
+  assert.equal(reads, 0);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("write only the worker-readable record, never resolve or relay a sidecar error", async (t) => {
+  const { service, deadline } = writer(t);
+  const requests = [];
   const statuses = [204, 400, 404, 409, 503, 200, 202, 409];
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     requests.push([
