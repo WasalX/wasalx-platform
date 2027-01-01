@@ -210,3 +210,7 @@ export const ChannelOAuthRegistration = z.discriminatedUnion("provider", [
     redirectUri: z.url({ protocol: /^https$/u }).max(512),
   }),
 ]);
+
+export type ChannelOAuthRegistrationLookup = (
+  receipt: Readonly<Omit<z.infer<typeof ChannelOAuthReceipt>, "revisionId">>,
+) => z.infer<typeof ChannelOAuthRegistration> | null;

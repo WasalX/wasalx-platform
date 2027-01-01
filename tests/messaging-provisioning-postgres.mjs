@@ -561,12 +561,13 @@ async function verifyChannelAttempts(admin, db, principal, other, receipt) {
   assert.deepEqual(await execute(read), [
     { consumed: false, sealed_state: null, callback_hash: null },
   ]);
-  const missingMfa = { ...principal, authenticationMethods: [] };
-  for (const change of [
-    { principal: missingMfa },
+  const stale = [
+    { principal: { ...principal, authenticationMethods: [] } },
+    { principal: { ...principal, role: "tenant_owner" } },
     { scope: { ...scope, version: 3 } },
     { registration: () => null },
-  ])
+  ];
+  for (const change of stale)
     await assert.rejects(bind(change).consumeState(key, state), status(409));
   const stores = [bind(), bind()];
   const results = await Promise.all(
@@ -579,10 +580,17 @@ async function verifyChannelAttempts(admin, db, principal, other, receipt) {
   assert.equal(row.consumed, true);
   assert.match(row.callback_hash, /^[a-f0-9]{64}$/u);
   assert.notEqual(row.callback_hash, proof.claimId);
-  const claim = (input) =>
+  const claim = (input, changes = {}) =>
     db.withTenant(tenantId, (client) =>
-      claimChannelOAuthProof(client, options, input),
+      claimChannelOAuthProof(client, { ...options, ...changes }, input),
     );
+  for (const change of stale)
+    await assert.rejects(claim(proof, change), status(409));
+  const changedAccount = () => ({ ...app, businessId: "changed" });
+  await assert.rejects(
+    claim(proof, { registration: changedAccount }),
+    status(409),
+  );
   await assert.rejects(
     claim({ ...proof, claimId: "b".repeat(43) }),
     status(409),
@@ -611,12 +619,33 @@ async function verifyChannelAttempts(admin, db, principal, other, receipt) {
     ),
     { code: "42501" },
   );
-  await withFixtureTenant(admin, tenantId, () =>
-    admin.query(
-      "UPDATE messaging_oauth_attempts SET expires_at=clock_timestamp()-interval '1 second' WHERE connection_id=$1",
-      [connectionId],
-    ),
+  const expire = () =>
+    withFixtureTenant(admin, tenantId, () =>
+      admin.query(
+        "UPDATE messaging_oauth_attempts SET expires_at=clock_timestamp()-interval '1 second' WHERE connection_id=$1",
+        [connectionId],
+      ),
+    );
+  const replacement = async () => {
+    const store = bind();
+    assert.equal(await store.consumeState(key, await issue()), true);
+    return store.takeProof(key);
+  };
+  await expire();
+  const unused = await issue();
+  await expire();
+  assert.equal(await bind().consumeState(key, unused), false);
+  const expired = await replacement();
+  await expire();
+  await assert.rejects(claim(expired), status(409));
+  const current = await replacement();
+  await assert.rejects(claim(expired), status(409));
+  await assert.rejects(
+    claim({ ...current, claimId: expired.claimId }),
+    status(409),
   );
+  await claim(current);
+  await expire();
   const pending = await issue();
   await withFixtureTenant(admin, tenantId, () =>
     admin.query(

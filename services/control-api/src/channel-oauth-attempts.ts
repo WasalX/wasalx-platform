@@ -1,6 +1,7 @@
 import {
   ChannelOAuthReceipt,
   ChannelOAuthRegistration,
+  type ChannelOAuthRegistrationLookup,
   messagingOAuthLifetimeMs,
   messagingProviderDescriptor,
   ReserveMessagingConnection,
@@ -39,7 +40,7 @@ type Context = {
   requestId: string;
   scope: Receipt;
   /** Read the current approved server projection, never the submitted binding. */
-  registration(receipt: Omit<Receipt, "revisionId">): Registration | null;
+  registration: ChannelOAuthRegistrationLookup;
 };
 export type ChannelOAuthProof = Readonly<{
   stateHash: string;
@@ -112,7 +113,7 @@ function target({ provider, connectionId, version }: Receipt) {
 
 function evidence(
   { revisionId, ...receipt }: Receipt,
-  registration: Context["registration"],
+  registration: ChannelOAuthRegistrationLookup,
   reservation: string,
 ) {
   const parsed = ChannelOAuthRegistration.safeParse(
@@ -174,15 +175,13 @@ export function bindChannelOAuthAttempts(options: ChannelOAuthOptions) {
   const scope = checkedScope(options);
   const { tenantId, connectionId, actorId } = scope;
   const actor = structuredClone(options.principal);
-  const {
-    db,
-    requestId,
-    secrets,
-    registration,
-    withReservation = withOAuthReservation,
-  } = options;
+  const { db, requestId, secrets, registration } = options;
+  const reserve = options.withReservation ?? withOAuthReservation;
   let pending:
     { key: XKey | TikTokBinding; proof: ChannelOAuthProof } | undefined;
+
+  const record = (client: PoolClient, binding: string) =>
+    recordAttempt.bind(null, client, actor, requestId, connectionId, binding);
 
   async function locked<T>(
     operation: (
@@ -191,18 +190,11 @@ export function bindChannelOAuthAttempts(options: ChannelOAuthOptions) {
     ) => Promise<T>,
   ) {
     let result: T | undefined;
-    await withReservation(
-      db,
-      actor,
-      requestId,
-      target(scope),
-      async (client, reservation) => {
-        result = await operation(
-          client,
-          evidence(scope, registration, reservation),
-        );
-      },
-    );
+    const run = async (client: PoolClient, reservation: string) => {
+      const current = evidence(scope, registration, reservation);
+      result = await operation(client, current);
+    };
+    await reserve(db, actor, requestId, target(scope), run);
     if (result === undefined) throw conflict();
     return result;
   }
@@ -244,16 +236,9 @@ export function bindChannelOAuthAttempts(options: ChannelOAuthOptions) {
   }
 
   function checkX(key: XKey) {
-    const { stateHash } = key;
-    if (
-      !digest(stateHash) ||
-      !isDeepStrictEqual(key, {
-        tenantId,
-        connectionId,
-        userId: actorId,
-        stateHash,
-      })
-    )
+    const { stateHash, ...who } = key;
+    const expected = { tenantId, connectionId, userId: actorId };
+    if (!digest(stateHash) || !isDeepStrictEqual(who, expected))
       throw conflict();
   }
 
@@ -299,15 +284,9 @@ export function bindChannelOAuthAttempts(options: ChannelOAuthOptions) {
           verifier,
         };
       } else checkTikTok(app, key);
-      const expiry = await recordAttempt(
-        client,
-        actor,
-        requestId,
-        connectionId,
-        binding,
-        stateHash,
-        { callbackHash: hash(claimId) },
-      );
+      const expiry = await record(client, binding)(stateHash, {
+        callbackHash: hash(claimId),
+      });
       if (expiry === null) return null;
       if (transaction && transaction.expiresAt !== expiry) throw conflict();
       return transaction ?? true;
@@ -335,15 +314,10 @@ export function bindChannelOAuthAttempts(options: ChannelOAuthOptions) {
           const sealedState = await new CompactEncrypt(Buffer.from(verifier))
             .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
             .encrypt(derive(binding, expiresAt));
-          await recordAttempt(
-            client,
-            actor,
-            requestId,
-            connectionId,
-            binding,
-            key.stateHash,
-            { expiresAt, sealedState },
-          );
+          await record(client, binding)(key.stateHash, {
+            expiresAt,
+            sealedState,
+          });
           return true;
         });
       } catch {
@@ -372,15 +346,9 @@ export function bindChannelOAuthAttempts(options: ChannelOAuthOptions) {
         const state = random();
         return await locked(async (client, { app, binding }) => {
           checkTikTok(app, key);
-          await recordAttempt(
-            client,
-            actor,
-            requestId,
-            connectionId,
-            binding,
-            hash(state),
-            { expiresAt: Date.now() + ttlSeconds * 1000 },
-          );
+          await record(client, binding)(hash(state), {
+            expiresAt: Date.now() + ttlSeconds * 1000,
+          });
           return state;
         });
       } catch {
