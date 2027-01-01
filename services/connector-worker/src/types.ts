@@ -1,6 +1,6 @@
 import type { TraceCarrier } from "@wasalx/observability";
 import type { DirectTicketRead } from "../../../packages/core/src/delivery.js";
-import type { ChannelCapabilities } from "../../../packages/core/src/messaging-contract.js";
+import type { ChannelCapabilities, LegacyChannelCapabilities } from "../../../packages/core/src/messaging-contract.js";
 
 export type DrainJob = {
   tenantId: string;
@@ -56,7 +56,7 @@ export type DeliveryJob = {
   idempotencyKey: string;
   attempts: number;
   provider: "waha" | "meta";
-  capabilitySnapshot?: ChannelCapabilities;
+  capabilitySnapshot?: ChannelCapabilities | LegacyChannelCapabilities;
   capabilitySnapshotError?: string;
   sessionId: string;
   connectionSecretReference: string;
