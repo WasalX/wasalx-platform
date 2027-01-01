@@ -431,6 +431,9 @@ function registration(value: unknown) {
   return result;
 }
 
+// At 2^45 major units even a safe integer can lose a cent when formatted.
+const maxDocumentMinor = 2 ** 45 * 100 - 1;
+
 export function parseBillingAddonOverride(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Billing fields are required");
@@ -446,7 +449,7 @@ export function parseBillingAddonOverride(value: unknown) {
     priceMinor:
       input.priceMinor === null
         ? null
-        : whole(input.priceMinor, 0, Number.MAX_SAFE_INTEGER),
+        : whole(input.priceMinor, 0, maxDocumentMinor),
     quota:
       input.quota === null
         ? null
@@ -490,7 +493,7 @@ export function parseBillingAdjustment(value: unknown) {
       input.metaCostStatementId === null
         ? null
         : billingId(input.metaCostStatementId),
-    amountMinor: whole(input.amountMinor, 1, Number.MAX_SAFE_INTEGER),
+    amountMinor: whole(input.amountMinor, 1, maxDocumentMinor),
     kind: choice(input.kind, ["CREDIT", "DEBIT"]),
     currency: choice(input.currency, BILLING_CURRENCIES),
     reason: input.reason,

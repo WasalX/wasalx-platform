@@ -6,7 +6,7 @@ CREATE TABLE public.tenant_billing_addon_terms (
   revision bigint NOT NULL CHECK (revision > 0),
   effective_at timestamptz NOT NULL DEFAULT now(),
   billable boolean NOT NULL,
-  price_minor bigint NOT NULL CHECK (price_minor >= 0),
+  price_minor bigint NOT NULL CHECK (price_minor >= 0 AND (NOT billable OR price_minor < 3518437208883200)),
   currency text NOT NULL CHECK (currency IN ('SAR','USD')),
   term text NOT NULL CHECK (term IN ('MONTH','YEAR','ONE_TIME')),
   PRIMARY KEY (tenant_id,addon_id,revision),
@@ -110,6 +110,7 @@ ALTER TABLE public.billing_adjustment_ledger ADD COLUMN renewal_remaining_minor 
   CHECK (renewal_remaining_minor BETWEEN 0 AND amount_minor);
 CREATE FUNCTION app.initialize_renewal_adjustment() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF NEW.amount_minor>=3518437208883200 THEN RAISE EXCEPTION 'invalid adjustment amount' USING ERRCODE='22003'; END IF;
   NEW.renewal_remaining_minor:=CASE WHEN NEW.invoice_id IS NULL AND NEW.meta_cost_statement_id IS NULL
     THEN NEW.amount_minor END;
   RETURN NEW;
@@ -122,7 +123,15 @@ CREATE INDEX billing_adjustment_pending_idx ON public.billing_adjustment_ledger(
 
 -- Zero balances have no tax invoice or number. Keep a retry marker alongside
 -- the subscription, including during a free period paid entirely with credit.
-ALTER TABLE public.tenant_subscriptions ADD COLUMN zero_billed_at timestamptz;
+ALTER TABLE public.tenant_subscriptions ADD COLUMN zero_billed_at timestamptz,
+  ADD COLUMN owner_plan_version_id uuid REFERENCES public.billing_plan_versions(id),
+  ADD COLUMN renewal_error text, ADD COLUMN renewal_retry_order bigint;
+-- Older free selections did not record who chose them. Require a buyer if
+-- a previously free self-service renewal later becomes payable.
+UPDATE public.tenant_subscriptions s SET owner_plan_version_id=v.id
+  FROM public.billing_plan_versions v JOIN public.billing_plans p ON p.id=v.plan_id
+  WHERE COALESCE(s.next_plan_version_id,s.plan_version_id)=v.id AND v.price_minor=0 AND p.self_service
+    AND s.state<>'CANCELLED' AND NOT EXISTS (SELECT FROM public.tenant_billing_profiles WHERE tenant_id=s.tenant_id);
 
 -- Never change historical XML by re-rounding an already issued foreign invoice.
 ALTER TABLE public.billing_invoices ADD COLUMN tax_sar_minor bigint, ADD COLUMN total_sar_minor bigint;
@@ -179,7 +188,8 @@ BEGIN
   WITH eligible AS (
     SELECT id,kind,created_at,renewal_remaining_minor AS balance
     FROM public.billing_adjustment_ledger
-    WHERE tenant_id=tenant_value AND currency=currency_value AND created_at<=start_value
+    WHERE tenant_id=tenant_value AND currency=currency_value AND
+      (created_at<=start_value OR (subscription.renewal_error='DOCUMENT_RANGE' AND kind='CREDIT' AND created_at<=now()))
       AND invoice_id IS NULL AND meta_cost_statement_id IS NULL AND renewal_remaining_minor>0
     ORDER BY created_at,id FOR UPDATE
   ), allocations AS (
@@ -218,7 +228,7 @@ BEGIN
     -- Beyond 2^45 major units JS currency formatting can lose a cent.
     IF subtotal<0 OR subtotal+tax>=3518437208883200
        OR (currency_value='USD' AND round((subtotal+tax)*settings.sar_per_usd)>=3518437208883200) THEN
-      RAISE EXCEPTION 'invoice amount outside exact document range' USING ERRCODE='22003';
+      RAISE EXCEPTION 'invoice amount outside exact document range' USING ERRCODE='22003',CONSTRAINT='billing_document_range';
     END IF;
     INSERT INTO public.billing_invoices (tenant_id,invoice_number,plan_version_id,currency,subtotal_minor,tax_basis_points,
       tax_minor,total_minor,tax_treatment,tax_reason,sar_rate,period_start,period_end,due_at,seller,buyer,
@@ -244,4 +254,49 @@ BEGIN
         'one_time_minor',one_time,'debit_minor',debits,'credit_minor',credits),'billing-period');
   END IF;
   RETURN result;
+END $$;
+
+CREATE OR REPLACE FUNCTION app.choose_billing_plan(version_value uuid,expected_revision bigint) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+DECLARE tenant_value uuid:=app.current_tenant_id();s public.tenant_subscriptions;trial integer; effective timestamptz;
+BEGIN
+  PERFORM 1 FROM public.tenants WHERE id=tenant_value AND state='ACTIVE' FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'workspace unavailable' USING ERRCODE='P0002'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('billing-subscription:'||tenant_value,0));
+  SELECT * INTO s FROM public.tenant_subscriptions WHERE tenant_id=tenant_value FOR UPDATE;
+  IF COALESCE(s.revision,0)<>expected_revision THEN RAISE EXCEPTION 'subscription changed' USING ERRCODE='40001'; END IF;
+  -- An existing subscriber can still withdraw a change after a plan retires.
+  IF s.state<>'CANCELLED' AND s.plan_version_id=version_value THEN trial:=0;
+  ELSE
+    SELECT v.trial_days INTO trial FROM public.billing_plan_versions v JOIN public.billing_plans p ON p.id=v.plan_id
+     WHERE v.id=version_value AND p.state='ACTIVE' AND p.self_service
+       AND v.version=(SELECT max(version) FROM public.billing_plan_versions WHERE plan_id=p.id);
+  END IF;
+  IF trial IS NULL THEN RAISE EXCEPTION 'plan is not available' USING ERRCODE='P0002'; END IF;
+  effective:=CASE WHEN s.tenant_id IS NULL THEN now()+make_interval(days=>trial)
+    WHEN s.state='CANCELLED' THEN now() ELSE s.current_period_end END;
+  -- Require a buyer for paid plans and known charges even when invoicing is deferred.
+  IF NOT EXISTS (SELECT 1 FROM public.tenant_billing_profiles WHERE tenant_id=tenant_value) AND EXISTS (
+    SELECT 1 FROM public.billing_plan_versions v WHERE id=version_value AND (v.price_minor>0
+      OR EXISTS (SELECT FROM app.billing_effective_addons(effective) t JOIN public.tenant_billing_addon_overrides o USING(tenant_id,addon_id)
+        WHERE t.tenant_id=tenant_value AND t.currency=v.currency AND t.price_minor>0
+          AND (t.term=v.billing_interval OR (t.term='ONE_TIME' AND o.one_time_applied_at IS NULL)))
+      OR EXISTS (SELECT FROM public.billing_adjustment_ledger WHERE tenant_id=tenant_value AND currency=v.currency
+        AND kind='DEBIT' AND renewal_remaining_minor>0 AND created_at<=effective))) THEN
+    RAISE EXCEPTION 'billing details are missing' USING ERRCODE='WX428';
+  END IF;
+  IF s.tenant_id IS NULL OR s.state='CANCELLED' THEN
+    -- One trial per organization.
+    PERFORM app.start_subscription(tenant_value,version_value,CASE WHEN s.tenant_id IS NULL THEN trial ELSE 0 END);
+    -- Check the actual buyer snapshot too, including an extra agreed during signup.
+    IF EXISTS (SELECT FROM public.billing_invoices WHERE tenant_id=tenant_value
+      AND plan_version_id=version_value AND period_start=now() AND buyer->>'email'='') THEN
+      RAISE EXCEPTION 'billing details are missing' USING ERRCODE='WX428';
+    END IF;
+  ELSE
+    UPDATE public.tenant_subscriptions SET next_plan_version_id=NULLIF(version_value,plan_version_id),cancel_at_period_end=false,
+      revision=revision+1,updated_at=now() WHERE tenant_id=tenant_value;
+  END IF;
+  UPDATE public.tenant_subscriptions SET owner_plan_version_id=version_value WHERE tenant_id=tenant_value;
+  RETURN app.billing_tenant_json(tenant_value);
 END $$;
