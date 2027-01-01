@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import {
   reserveWebChatUpload,
@@ -13,47 +13,38 @@ import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { privacyOperation } from "./sms-suppression-postgres.mjs";
 
 async function connections(admin, tenantId) {
-  const channel = randomUUID(),
-    adapter = randomUUID(),
-    ids = [randomUUID(), randomUUID()];
+  const ids = [randomUUID(), randomUUID()];
   await withFixtureTenant(admin, tenantId, async () => {
     await admin.query(
-      "INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name) VALUES ($1,$2,'WEB_CHAT','Chat')",
-      [channel, tenantId],
+      `WITH channel AS (
+         INSERT INTO messaging_channel_types(tenant_id,channel_key,display_name)
+         VALUES ($1,'WEB_CHAT','Chat') RETURNING id
+       ), adapter AS (
+         INSERT INTO messaging_provider_adapters(tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
+         SELECT $1,id,'web-chat','Chat','{}' FROM channel RETURNING id,channel_type_id
+       )
+       INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
+       SELECT c.id,$1,a.channel_type_id,a.id,'Chat','secret://'||$1::uuid::text||'/connections/'||c.id||'/web-chat/visitor-hmac'
+       FROM adapter a CROSS JOIN unnest($2::uuid[]) c(id)`,
+      [tenantId, ids],
     );
     await admin.query(
-      `INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
-      VALUES ($1,$2,$3,'web-chat','Chat','{}')`,
-      [adapter, tenantId, channel],
+      `INSERT INTO messaging_connection_revisions(tenant_id,connection_id,revision_no,state,activated_at,capability_snapshot)
+       SELECT $1,id,1,'ACTIVE',now(),'{}' FROM unnest($2::uuid[]) c(id)`,
+      [tenantId, ids],
     );
-    for (const id of ids) {
-      await admin.query(
-        `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
-        VALUES ($1,$2,$3,$4,'Chat',$5)`,
-        [
-          id,
-          tenantId,
-          channel,
-          adapter,
-          `secret://${tenantId}/connections/${id}/web-chat/visitor-hmac`,
-        ],
-      );
-      const revision = randomUUID();
-      await admin.query(
-        `INSERT INTO messaging_connection_revisions(id,tenant_id,connection_id,revision_no,state,activated_at,capability_snapshot)
-        VALUES ($1,$2,$3,1,'ACTIVE',now(),'{}')`,
-        [revision, tenantId, id],
-      );
-      await admin.query(
-        "UPDATE messaging_connections SET state='WORKING',active_revision_id=$2,version=version+1 WHERE id=$1",
-        [id, revision],
-      );
-    }
+    await admin.query(
+      `UPDATE messaging_connections c SET state='WORKING',active_revision_id=r.id,version=c.version+1
+       FROM messaging_connection_revisions r WHERE c.tenant_id=$1 AND c.id=ANY($2::uuid[])
+         AND r.tenant_id=c.tenant_id AND r.connection_id=c.id`,
+      [tenantId, ids],
+    );
   });
   return ids;
 }
 
 export async function verifyWebChatUploads({
+  asTenant,
   admin,
   app,
   worker,
@@ -96,6 +87,7 @@ export async function verifyWebChatUploads({
   const privacy = new PrivacyRepository(pool);
   const stored = new Map();
   let scans = 0;
+  const repository = new InboundRepository(pool);
   const service = new MediaService(
     {
       scan: async () => {
@@ -107,21 +99,17 @@ export async function verifyWebChatUploads({
       put: async (key, data) => stored.set(key, data),
       signedUrl: () => assert.fail("Unexpected signed URL"),
     },
-    new InboundRepository(pool),
+    repository,
   );
   const store = (id, data = bytes) =>
     withFixtureTenant(worker, tenantId, () =>
       storeWebChatUpload(worker, service, { tenantId, id, bytes: data }),
     );
+  const query = (sql, values) =>
+    withFixtureTenant(admin, tenantId, () => admin.query(sql, values));
+  const operation = privacyOperation.bind(null, admin, privacy, tenantId);
   const run = (type, visitor, external) =>
-    privacyOperation(
-      admin,
-      privacy,
-      tenantId,
-      type,
-      visitor?.visitorAddress,
-      external,
-    );
+    operation(type, visitor?.visitorAddress, external);
   try {
     const pending = await reserve();
     const { id } = pending;
@@ -129,20 +117,16 @@ export async function verifyWebChatUploads({
     assert.deepEqual(await reserve(), pending);
     await assert.rejects(resolve([id]), /media unavailable/);
     const changed = Buffer.from("%PDF-synthetiX");
-    await assert.rejects(
-      reserve(scope, { ...upload, bytes: changed }),
-      /media unavailable/,
-    );
+    const conflict = { ...upload, bytes: changed };
+    await assert.rejects(reserve(scope, conflict), /media unavailable/);
     await assert.rejects(store(id, changed), /upload unavailable/);
     assert.equal(scans, 0);
     await store(id);
     await store(id);
     assert.equal(scans, 1);
     assert.deepEqual(await reserve(), { id, ready: true });
-    const sibling = await reserve(scope, {
-      ...upload,
-      operationId: randomUUID(),
-    });
+    const separate = { ...upload, operationId: randomUUID() };
+    const sibling = await reserve(scope, separate);
     const shared = await reserve(other);
     assert.equal(new Set([id, sibling.id, shared.id]).size, 3);
     await store(sibling.id);
@@ -170,50 +154,30 @@ export async function verifyWebChatUploads({
     ])
       await assert.rejects(resolve([id], visitor), /media unavailable/);
     await assert.rejects(resolve([id, shared.id]), /media unavailable/);
-    await withFixtureTenant(app, otherTenantId, async () => {
-      assert.equal(
-        (await app.query("SELECT id FROM web_chat_uploads WHERE id=$1", [id]))
-          .rowCount,
-        0,
-      );
-    });
-    await assert.rejects(
-      withFixtureTenant(app, tenantId, () =>
-        app.query(
-          "UPDATE web_chat_uploads SET media_object_id=NULL WHERE id=$1",
-          [id],
-        ),
-      ),
-      { code: "42501" },
+    const appQuery = (tenant, sql) =>
+      asTenant(app, tenant, () => app.query(sql, [id]));
+    const select = "SELECT id FROM web_chat_uploads WHERE id=$1";
+    const forge =
+      "UPDATE web_chat_uploads SET media_object_id=NULL WHERE id=$1";
+    assert.equal((await appQuery(otherTenantId, select)).rowCount, 0);
+    await assert.rejects(appQuery(tenantId, forge), { code: "42501" });
+    const audit = await query(
+      "SELECT ARRAY[action,actor_id,request_id] AS event FROM audit_events WHERE tenant_id=$1 AND target_id=$2 ORDER BY action",
+      [tenantId, id],
     );
-    const audit = await withFixtureTenant(admin, tenantId, () =>
-      admin.query(
-        "SELECT action,actor_id,request_id FROM audit_events WHERE tenant_id=$1 AND target_id=$2 ORDER BY action",
-        [tenantId, id],
-      ),
+    assert.deepEqual(
+      audit.rows.map((row) => row.event),
+      [
+        ["web_chat.upload_reserved", "web-chat", upload.requestId],
+        ["web_chat.upload_scanned", "connector-worker", id],
+      ],
     );
-    assert.deepEqual(audit.rows, [
-      {
-        action: "web_chat.upload_reserved",
-        actor_id: "web-chat",
-        request_id: upload.requestId,
-      },
-      {
-        action: "web_chat.upload_scanned",
-        actor_id: "connector-worker",
-        request_id: id,
-      },
-    ]);
     for (const change of [
       "scan_state='STAGING'",
       "expires_at=now()-interval '1 second'",
       "byte_size=byte_size+1",
     ]) {
-      await admin.query("BEGIN");
-      try {
-        await admin.query("SELECT set_config('app.tenant_id',$1,true)", [
-          tenantId,
-        ]);
+      await asTenant(admin, tenantId, async () => {
         await admin.query(
           `UPDATE media_objects SET ${change} WHERE tenant_id=$1`,
           [tenantId],
@@ -222,9 +186,7 @@ export async function verifyWebChatUploads({
           resolveWebChatMedia(admin, authorized(scope, admin), [id]),
           /media unavailable/,
         );
-      } finally {
-        await admin.query("ROLLBACK");
-      }
+      });
     }
     const exported = (await run("EXPORT", scope)).webChatUploads;
     assert.deepEqual(
@@ -236,28 +198,70 @@ export async function verifyWebChatUploads({
       /operation_hash|content_sha256|media_object_id|object_key/,
     );
     assert.equal((await run("EXPORT")).webChatUploads.length, 3);
-    await withFixtureTenant(admin, tenantId, () =>
-      admin.query(
-        "UPDATE web_chat_uploads SET created_at=now()-interval '2 days',expires_at=now()-interval '1 day' WHERE id=$1",
-        [sibling.id],
-      ),
+    // Fail the real promotion UPDATE after PUT commits, leaving both reservations unbound.
+    const data = Buffer.from("%PDF-staging");
+    const failed = { ...upload, operationId: randomUUID(), bytes: data };
+    const held = await reserve(other, failed);
+    await reserve(scope, failed);
+    const promote = repository.promote.bind(repository);
+    repository.promote = (record) =>
+      promote({ ...record, byteSize: data.length + 1 });
+    await assert.rejects(store(held.id, data), {
+      code: "MEDIA_PROMOTION_UNAVAILABLE",
+    });
+    assert.equal(stored.size, 2);
+    await assert.rejects(resolve([held.id], other), /media unavailable/);
+    const staged = await query(
+      `UPDATE media_objects m SET created_at=now()-interval '6 minutes'
+       FROM web_chat_uploads u WHERE u.id=$1 AND u.media_object_id IS NULL
+         AND m.tenant_id=u.tenant_id AND m.sha256=u.content_sha256 AND m.scan_state='STAGING'
+       RETURNING m.object_key`,
+      [held.id],
+    );
+    assert.deepEqual(stored.get(staged.rows[0].object_key), data);
+    const hold = randomUUID();
+    const visitor = other.visitorAddress;
+    const digest = createHash("sha256")
+      .update("PARTICIPANT\0" + visitor)
+      .digest("hex");
+    await query(
+      `INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+       SELECT $1,tenant_id,'PARTICIPANT',$2,$3,'Synthetic upload hold',user_id
+       FROM tenant_memberships WHERE tenant_id=$4 AND role='tenant_owner'`,
+      [hold, visitor, digest, tenantId],
+    );
+    await query(
+      "UPDATE web_chat_uploads SET created_at=now()-interval '2 days',expires_at=now()-interval '1 day' WHERE id IN ($1,$2)",
+      [sibling.id, held.id],
     );
     await assert.rejects(resolve([sibling.id]), /media unavailable/);
-    assert.equal((await run("RETENTION_SWEEP")).webChatUploads, 1);
-    assert.equal((await run("DELETE", scope)).webChatUploads, 1);
+    const sweep = await run("RETENTION_SWEEP");
+    assert.equal(sweep.webChatUploads, 1);
+    assert.equal(sweep.mediaObjects, 0);
+    await query(
+      "UPDATE privacy_legal_holds SET state='RELEASED',released_at=now(),released_by=created_by WHERE id=$1",
+      [hold],
+    );
+    const first = await run("DELETE", scope);
+    assert.equal(first.webChatUploads, 2);
+    assert.equal(first.mediaObjects, 0);
     await assert.rejects(resolve([id]), /media unavailable/);
     assert.equal((await resolve([shared.id], other))[0].id, shared.id);
     const removed = await run("DELETE", other, async (job, lease) => {
       const targets = await privacy.targets(job);
-      assert.equal(targets.length, 1);
-      const [target] = targets;
-      assert.equal(target.type, "MEDIA_OBJECT");
-      await privacy.beginTargetExternal(job, lease, target);
-      assert.equal(stored.delete(target.objectKey), true);
-      await privacy.markTargetExternal(job, lease, target);
+      assert.equal(targets.length, 2);
+      for (const target of targets) {
+        assert.equal(target.type, "MEDIA_OBJECT");
+        await privacy.beginTargetExternal(job, lease, target);
+        assert.equal(stored.delete(target.objectKey), true);
+        await privacy.markTargetExternal(job, lease, target);
+      }
     });
-    assert.equal(removed.mediaObjects, 1);
-    assert.equal(removed.webChatUploads, 1);
+    assert.equal(removed.mediaObjects, 2);
+    assert.equal(removed.webChatUploads, 2);
+    assert.equal(stored.size, 0);
+    const remaining = "SELECT id FROM media_objects WHERE tenant_id=$1";
+    assert.equal((await query(remaining, [tenantId])).rowCount, 0);
     assert.equal((await run("EXPORT")).webChatUploads, undefined);
   } finally {
     await privacy.close();

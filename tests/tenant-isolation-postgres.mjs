@@ -185,22 +185,17 @@ export async function verifyTenantIsolation({
       [first.tenantId, second.tenantId].sort(),
     );
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
-    await verifySmsSuppression({
+    const fixture = {
+      asTenant,
       admin,
       app,
       worker,
       workerConfig,
       tenantId: first.tenantId,
       otherTenantId: second.tenantId,
-    });
-    await verifyWebChatUploads({
-      admin,
-      app,
-      worker,
-      workerConfig,
-      tenantId: first.tenantId,
-      otherTenantId: second.tenantId,
-    });
+    };
+    await verifySmsSuppression(fixture);
+    await verifyWebChatUploads(fixture);
     return { tables: tables.length, populated };
   } finally {
     await Promise.all([admin.end(), app.end(), worker.end()]);

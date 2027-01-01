@@ -95,6 +95,12 @@ type JobRow = {
   export_part_cursors?: ExportCursors | null;
 };
 
+// A failed promotion leaves a stored object without a media_object_id on its reservation.
+const WEB_CHAT_UPLOAD_HOLD_SQL = `EXISTS (
+  SELECT FROM web_chat_uploads u WHERE u.tenant_id=media.tenant_id AND u.content_sha256=media.sha256
+    AND app.has_applicable_privacy_hold('PARTICIPANT',u.visitor_address)
+)`;
+
 const APPLICABLE_MESSAGE_HOLD_SQL = `EXISTS (
   SELECT 1 FROM message_links protected_link
    WHERE protected_link.tenant_id=message.tenant_id
@@ -1672,6 +1678,7 @@ export class PrivacyRepository {
         WHERE media.tenant_id=$1 AND media.scan_state='STAGING'
           AND media.created_at<clock_timestamp()-interval '5 minutes'
           AND media.created_at<=$3::timestamptz
+          AND NOT ${WEB_CHAT_UPLOAD_HOLD_SQL}
        ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
       [job.tenantId,job.id,job.createdAt],
     );
@@ -1679,7 +1686,10 @@ export class PrivacyRepository {
       `INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256)
        SELECT $1::uuid,$2::uuid,'MEDIA_OBJECT',media.id::text,encode(digest(media.id::text,'sha256'),'hex')
          FROM media_objects media
-        WHERE media.tenant_id=$1 AND media.scan_state='CLEAN'
+        WHERE media.tenant_id=$1 AND (media.scan_state='CLEAN' OR (
+            $4::text IS NOT NULL AND media.scan_state='STAGING' AND media.created_at<=$5::timestamptz
+            AND media.created_at<clock_timestamp()-interval '5 minutes'
+          ))
           AND (
             EXISTS (
               SELECT 1 FROM normalized_messages message
@@ -1758,7 +1768,7 @@ export class PrivacyRepository {
               )
           )
        ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
-      [job.tenantId, job.id,tenantDeletion,job.jobType==="DELETE" && job.scopeType==="PARTICIPANT" ? job.scopeValue : null],
+      [job.tenantId, job.id,tenantDeletion,job.jobType==="DELETE" && job.scopeType==="PARTICIPANT" ? job.scopeValue : null,job.createdAt],
     );
     if (job.jobType !== "RETENTION_SWEEP") {await this.fenceBotMediaTargets(client,job);return}
 
@@ -1797,11 +1807,7 @@ export class PrivacyRepository {
             OR COALESCE(latest_reference.latest_at,media.created_at)
                  <= $3::timestamptz-make_interval(days=>policy.media_days)
           )
-          AND NOT EXISTS (
-            SELECT FROM web_chat_uploads u WHERE u.tenant_id=media.tenant_id
-              AND u.content_sha256=media.sha256
-              AND app.has_applicable_privacy_hold('PARTICIPANT',u.visitor_address)
-          )
+          AND NOT ${WEB_CHAT_UPLOAD_HOLD_SQL}
           AND NOT EXISTS (
             SELECT 1 FROM bot_media_assets asset
             JOIN bot_flow_media_asset_pins pin ON pin.tenant_id=asset.tenant_id AND pin.bot_media_asset_id=asset.id
