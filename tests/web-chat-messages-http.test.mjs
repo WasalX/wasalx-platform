@@ -5,11 +5,12 @@ import {
   RateLimitedException,
   RateLimitUnavailableException,
 } from "../services/control-api/dist/rate-limit.js";
+import { webChatRequest } from "../services/control-api/dist/web-chat-http.js";
 import { webChatApp } from "./support/web-chat-http.fixture.mjs";
 
-const tenantId = "tenant";
-const connectionId = "connection";
-const revisionId = "revision";
+const tenantId = "11111111-1111-4111-8111-111111111111";
+const connectionId = "22222222-2222-4222-8222-222222222222";
+const revisionId = "33333333-3333-4333-8333-333333333333";
 const origin = "https://site.example.invalid";
 const token = "e".repeat(64);
 const visitorAddress = "verified:" + "a".repeat(64);
@@ -33,17 +34,19 @@ async function fixture(t) {
       connectionVersion: "3",
       routeId: "public-route",
       routeVersion: "2",
+      secretReference: `secret://${tenantId}/connections/${connectionId}/web-chat/44444444-4444-4444-8444-444444444444`,
       configuration: { allowedOrigins: [origin], allowAnonymous: true },
     },
   };
   const database = {
-    async resolveMessagingWebhookRoute(...args) {
+    async resolveActiveMessagingWebhookRoute(...args) {
       state.lookups.push(args);
       return {
-        tenant_id: tenantId,
-        connection_id: connectionId,
-        provider: "WEB-CHAT",
-        legacy_connection_id: null,
+        ...state.row,
+        tenantId,
+        connectionId,
+        provider: "web-chat",
+        channelType: "WEB_CHAT",
       };
     },
     async withTenant(tenant, run) {
@@ -105,13 +108,14 @@ async function fixture(t) {
       return result;
     },
   };
-  const app = await webChatApp(database, {
+  const limits = {
     webChatPerMinute: 12,
     async spend(...args) {
       state.rates.push(args);
       if (state.rateError) throw state.rateError;
     },
-  });
+  };
+  const app = await webChatApp(database, limits);
   t.after(() => app.close());
   const send = (options = {}) =>
     app.inject({ method: "POST", url, headers, payload, ...options });
@@ -126,7 +130,7 @@ async function fixture(t) {
         ...extra,
       },
     });
-  return { state, send, options };
+  return { state, send, options, database, limits };
 }
 
 function check(response, status = 403) {
@@ -157,6 +161,10 @@ test("scoped preflight permits only bearer JSON POST on the current origin", asy
     { "access-control-request-method": "GET" },
     { "access-control-request-headers": "Content-Type" },
     {
+      "access-control-request-headers":
+        "Authorization, Content-Type, Idempotency-Key",
+    },
+    {
       "access-control-request-headers": "Authorization, Content-Type, x-tenant",
     },
   ]) {
@@ -165,6 +173,71 @@ test("scoped preflight permits only bearer JSON POST on the current origin", asy
     assert.equal(rejected.headers["access-control-allow-origin"], undefined);
   }
   assert.equal(state.sessions.length, 0);
+});
+
+test("only explicit attachment requests allow the upload preflight and raw media", async (t) => {
+  const { database, limits, state } = await fixture(t);
+  const response = new Map();
+  const request = (method, headers, mode) =>
+    webChatRequest(
+      database,
+      limits,
+      "public-widget",
+      {
+        method,
+        headers,
+        ip: "127.0.0.1",
+        url: "/v1/web-chat/widgets/public-widget/attachments",
+      },
+      { header: (key, value) => response.set(key, value) },
+      mode,
+    );
+  const preflight = {
+    origin,
+    "access-control-request-method": "POST",
+    "access-control-request-headers":
+      "Idempotency-Key,content-type, AUTHORIZATION",
+  };
+  const pdf = {
+    ...headers,
+    "content-type": "application/pdf",
+    "idempotency-key": "upload-1",
+  };
+  await request("OPTIONS", preflight, "attachments");
+  assert.equal(
+    response.get("access-control-allow-headers"),
+    "Authorization, Content-Type, Idempotency-Key",
+  );
+  assert.equal(response.get("access-control-allow-origin"), origin);
+  const upload = await request("POST", pdf, "attachments");
+  assert.equal(upload.binding.connectionId, connectionId);
+  await assert.rejects(request("POST", pdf), { status: 403 });
+  await assert.rejects(
+    request(
+      "OPTIONS",
+      {
+        ...preflight,
+        "access-control-request-headers": "Authorization, Content-Type",
+      },
+      "attachments",
+    ),
+    { status: 403 },
+  );
+  for (const type of [
+    "application/json",
+    "application/unknown",
+    "application/pdf; charset=utf-8",
+  ])
+    await assert.rejects(
+      request("POST", { ...pdf, "content-type": type }, "attachments"),
+      { status: 403 },
+    );
+  assert.deepEqual(
+    state.rates,
+    Array(2).fill(["web-chat:network:127.0.0.1", 12, 60, "strict"]),
+  );
+  assert.equal(state.lookups.length, 2);
+  assert.equal(state.admissions.length, 0);
 });
 
 test("one session lookup and one admission give an exact replay ACK only after commit", async (t) => {

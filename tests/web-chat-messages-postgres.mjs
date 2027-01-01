@@ -29,7 +29,7 @@ async function widget(admin) {
     [
       tenant,
       connection,
-      `secret://${tenant}/connections/${connection}/web-chat/visitor-hmac`,
+      `secret://${tenant}/connections/${connection}/web-chat/${randomUUID()}`,
     ],
   );
   await admin.query(

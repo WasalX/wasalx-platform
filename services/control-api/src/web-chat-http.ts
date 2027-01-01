@@ -3,6 +3,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type { FastifyAdapter } from "@nestjs/platform-fastify";
+import { MEDIA_LIMITS } from "@wasalx/core/media";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { DatabaseService } from "./database.service.js";
 import {
@@ -43,6 +44,7 @@ export async function webChatRequest(
   widgetId: string,
   request: FastifyRequest,
   reply: FastifyReply,
+  mode?: "attachments",
 ) {
   const { headers } = request;
   const origin = headers.origin;
@@ -58,7 +60,10 @@ export async function webChatRequest(
   )
     denied();
 
-  const allowed = "Authorization, Content-Type";
+  const allowed =
+    mode === "attachments"
+      ? "Authorization, Content-Type, Idempotency-Key"
+      : "Authorization, Content-Type";
   if (preflight) {
     const requested = headers["access-control-request-headers"]
       ?.toLowerCase()
@@ -70,6 +75,8 @@ export async function webChatRequest(
       requested?.join(", ") !== allowed.toLowerCase()
     )
       denied();
+  } else if (mode === "attachments") {
+    if (!Object.hasOwn(MEDIA_LIMITS, headers["content-type"] ?? "")) denied();
   } else if (
     !/^application\/json(?:;\s*charset=utf-8)?$/iu.test(
       headers["content-type"] ?? "",
