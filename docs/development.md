@@ -75,6 +75,14 @@ Workspace owners and admins with `connection:write` can POST `{"url":"<outbound 
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
+## Custom provider revisions in the portal
+
+`/api/custom-providers/{connectionId}/{action}` requires a signed-in control-plane workspace and `connection:write` for every action. Use the lowercase UUID of an existing connection. The portal sends only the matching request to `/v1/custom-providers/{connectionId}/{action}`.
+
+- POST JSON with the portal origin and CSRF token, no query parameters and at most 65,536 bytes. Every command requires a positive integer `expectedVersion` below `Number.MAX_SAFE_INTEGER`. For `create` (first draft) and `draft`, add `configuration: { definition, webhookSecretRef }`. For `publish`, `activate` and `rollback`, add a lowercase UUID `revisionId`. For `rotate`, add `field` and its tenant- and connection-owned `reference`. For `pause`, send only the version. The Control API validates the complete binding and checks privileged authentication.
+- GET `revisions` accepts optional `limit` (1–100, default 25) and `before` (positive signed bigint decimal string). Use `nextBefore` unchanged for the next page until it is null.
+- Both return only `connectionId`, `version`, `state` and `activeRevisionId` plus either the resulting `revisionId` for writes or `revisions` and `nextBefore` for reads. Each revision contains `revisionId`, decimal string `revisionNo`, `state` and `published`. Responses are uncached. Errors contain only a stable `code`. On HTTP 409 (`VERSION_CONFLICT`), refresh history before submitting another change.
+
 ## Instagram and Messenger worker bindings
 
 [The registry factory](../services/connector-worker/src/meta-social-registry.ts) takes a locked canonical route and resolves its active OAuth grant independently. Supply the grant projection with expiry in Unix seconds, the app verification secret resolver, the worker secret resolver and a transactional `authorizeAndSend`. The latter must check conversation and comment ownership, reserve each delivery ID and request hash, and reconcile uncertain sends before retry. For Messenger the grant's Page is the account itself. Only linked Instagram settings include a separate Page ID.

@@ -93,13 +93,28 @@ export async function getMetaBillingDiagnostic(id: string) {
   return call<MetaBillingDiagnosticView>(await currentPortalSession(), `/v1/connections/${encodeURIComponent(id)}/meta/billing-diagnostic`);
 }
 
-export async function requestProviderPing(
-  expected: { userId: string; tenantId: string },
-  url: string,
-) {
+type ProviderPrincipal = { userId: string; tenantId: string };
+
+async function providerSession(expected: ProviderPrincipal) {
   const session = await currentPortalSession();
   if (session.userId !== expected.userId || session.tenantId !== expected.tenantId)
     throw new ControlPlaneError("Session context changed", 403);
+  return session;
+}
+
+export async function requestProviderLifecycle(
+  expected: ProviderPrincipal,
+  operation: import("./provider-lifecycle").ProviderOperation,
+) {
+  const session = await providerSession(expected);
+  const path = `/v1/custom-providers/${encodeURIComponent(operation.connectionId)}/${operation.action}`;
+  return operation.action === "revisions"
+    ? fetchControlPlane(session, operation.query ? `${path}?${operation.query}` : path, { method: "GET" })
+    : fetchControlPlane(session, path, { method: "POST", body: operation.body });
+}
+
+export async function requestProviderPing(expected: ProviderPrincipal, url: string) {
+  const session = await providerSession(expected);
   return call<unknown>(session, "/v1/custom-providers/test-ping", {
     method: "POST",
     body: JSON.stringify({ url }),
@@ -1279,13 +1294,7 @@ async function callList<T>(session: PortalSession, path: string) {
   return items;
 }
 
-async function call<T>(
-  session: PortalSession,
-  path: string,
-  init: RequestInit = {},
-  onHeaders?: (headers: Headers) => void,
-  timeoutMs = 15_000,
-) {
+function fetchControlPlane(session: PortalSession, path: string, init: RequestInit, timeoutMs = 15_000) {
   const base = process.env.CONTROL_API_URL?.replace(/\/$/, "");
   if (!base) throw new Error("CONTROL_API_URL is required");
   const propagated = traceCarrierHeaders();
@@ -1300,7 +1309,7 @@ async function call<T>(
   headers.set("accept", "application/json");
   for (const [name, value] of Object.entries(propagated)) if (!headers.has(name)) headers.set(name, value);
   const method = init.method?.toUpperCase() ?? "GET";
-  const response = await withSpan("portal.control_plane.request", {
+  return withSpan("portal.control_plane.request", {
     attributes: {
       "wasalx.component": "portal_bff",
       "wasalx.operation": method,
@@ -1317,6 +1326,16 @@ async function call<T>(
     span.setAttribute("http.response.status_code", result.status);
     return result;
   }));
+}
+
+async function call<T>(
+  session: PortalSession,
+  path: string,
+  init: RequestInit = {},
+  onHeaders?: (headers: Headers) => void,
+  timeoutMs?: number,
+) {
+  const response = await fetchControlPlane(session, path, init, timeoutMs);
   let body: unknown;
   try {
     body = await readBoundedJson(response, 10 * 1024 * 1024);
