@@ -4,7 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
-import { isUUID } from "class-validator";
+import { ReserveMessagingConnection } from "@wasalx/core/messaging-providers";
 import { isDeepStrictEqual } from "node:util";
 import { appendAudit } from "./audit.js";
 import {
@@ -19,7 +19,7 @@ import {
   type CustomHttpConfiguration,
 } from "@wasalx/core/custom-http";
 import type { DatabaseService } from "./database.service.js";
-import { requirePrivilegedAuthentication } from "./privileged-auth.js";
+import { authorizeMessagingSetup } from "./messaging-provisioning.js";
 import { can, isTenantRole } from "./rbac.js";
 import type { Principal } from "./types.js";
 
@@ -79,24 +79,16 @@ export async function changeCustomHttpProvider(
   const { connectionId, expectedVersion, action } = input;
   if (!isTenantRole(principal.role) || !can(principal.role, "connection:write"))
     throw new ForbiddenException();
+  const shape = ReserveMessagingConnection.shape;
+  const uuid = shape.connectionId;
   if (
-    !isUUID(connectionId) ||
-    connectionId !== connectionId.toLowerCase() ||
-    (action === "rollback" && !isUUID(input.revisionId))
+    !uuid.safeParse(connectionId).success ||
+    ("revisionId" in input && !uuid.safeParse(input.revisionId).success)
   )
     throw new BadRequestException("Invalid provider identifier");
-  if (
-    !Number.isSafeInteger(expectedVersion) ||
-    expectedVersion < 1 ||
-    expectedVersion === Number.MAX_SAFE_INTEGER
-  )
-    conflict();
+  if (!shape.expectedVersion.safeParse(expectedVersion).success) conflict();
   return db.withTenant(tenantId, async (client) => {
-    await requirePrivilegedAuthentication(
-      client,
-      principal,
-      "changing a custom messaging provider",
-    );
+    await authorizeMessagingSetup(client, principal, requestId);
     const args = [tenantId, connectionId];
     const parent = await client.query<Connection>(
       `
@@ -104,7 +96,7 @@ export async function changeCustomHttpProvider(
         FROM messaging_connections c
         JOIN messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id
         JOIN messaging_channel_types t ON t.tenant_id=c.tenant_id AND t.id=c.channel_type_id AND t.id=a.channel_type_id
-       WHERE c.tenant_id=$1 AND c.id=$2 AND c.legacy_connection_id IS NULL
+       WHERE c.tenant_id=$1 AND c.id=$2 AND c.legacy_connection_id IS NULL AND c.secret_reference IS NOT NULL
          AND a.provider_key='custom_http' AND a.state='ACTIVE' AND t.state='ACTIVE'
          AND c.state IN ('PROVISIONING','WORKING','PAUSED')
        FOR UPDATE OF c FOR SHARE OF a,t`,

@@ -52,6 +52,23 @@ async function setMergeHead(cwd, base) {
   await gitAsync(cwd, "update-ref", "HEAD", merge);
 }
 
+test("package changes retain the messaging provisioning PostgreSQL races", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-provisioning-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  await gitAsync(cwd, "init", "--quiet");
+  await gitAsync(cwd, "commit", "--allow-empty", "-m", "Base");
+  const base = (await gitAsync(cwd, "rev-parse", "HEAD")).trim();
+  write(join(cwd, "packages/core/package.json"), "{}");
+  write(join(cwd, "services/control-api/src/messaging-provisioning.ts"), "");
+  await gitAsync(cwd, "add", ".");
+  await setMergeHead(cwd, base);
+  const output = selectionOutput(planSelection("pull_request", base, cwd));
+  assert.equal(output.integration, true);
+  assert.ok(
+    output.postgresScenarios.split(",").includes("messagingProvisioning"),
+  );
+});
+
 function selectedLanes(plan) {
   assert.equal(plan.full, false, plan.reason);
   return Object.keys(plan.lanes).filter((lane) => plan.lanes[lane]);

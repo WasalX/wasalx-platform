@@ -15,16 +15,15 @@ type AuthField = (typeof fields)[keyof typeof fields][number];
 export type CredentialField = AuthField | "webhook";
 export const authFields = Object.values(fields).flat();
 
-export function primaryReference({
-  definition: { auth },
-}: CustomHttpConfiguration) {
+export function primaryReference(config: CustomHttpConfiguration) {
+  const { auth } = config.definition;
   return auth[fields[auth.scheme][0]]!;
 }
 
 function invalid(): never {
   // Never forward parser issues, which can contain caller-supplied values.
   throw new BadRequestException(
-    "Invalid custom provider configuration or credential binding",
+    "Invalid custom provider or credential binding",
   );
 }
 

@@ -1,3 +1,4 @@
+import * as providers from "./messaging-providers.js";
 import { z } from "zod";
 import { ChannelCapabilitiesSchema } from "./messaging-contract.js";
 import {
@@ -176,7 +177,7 @@ export const customProviderDefinitionSchema = z
           .default("1.0.0"),
       })
       .strict(),
-    channelKind: z.enum(["SMS", "CHAT", "VOICE", "WHATSAPP", "SOCIAL"]),
+    channelKind: providers.CustomChannelKind,
     capabilities: z
       .object({
         sendText: z.boolean().default(true),
@@ -343,18 +344,12 @@ export type CustomHttpConfiguration = z.infer<
 export function customHttpCapabilities(definition: CustomProviderDefinition) {
   const { sendText, media, groups, receipts } = definition.capabilities;
   return ChannelCapabilitiesSchema.parse({
+    ...providers.providerCapabilities.custom_http,
     text: sendText,
     media,
     groups,
     direct: true,
     readReceipts: receipts,
     deliveryReceipts: receipts,
-    location: false,
-    choices: "NONE",
-    templates: false,
-    flows: false,
-    reactions: false,
-    customerServiceWindowSeconds: null,
-    authModes: ["CUSTOM_HTTP"],
   });
 }

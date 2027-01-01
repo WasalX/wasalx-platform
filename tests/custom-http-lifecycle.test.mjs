@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { changeCustomHttpProvider } from "../services/control-api/dist/custom-http-lifecycle.js";
 import {
   customHttpBindingSchema,
   customHttpCapabilities,
@@ -119,8 +120,6 @@ test("raw, misplaced, foreign, ambiguous and unversioned bindings fail without r
 });
 
 test("reject unauthorized and malformed mutations before opening the tenant transaction", async () => {
-  const { changeCustomHttpProvider } =
-    await import("../services/control-api/dist/custom-http-lifecycle.js");
   const db = {
     withTenant: () => assert.fail("invalid request reached the database"),
   };

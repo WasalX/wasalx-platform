@@ -17,6 +17,8 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     tenantId: tenant,
     userId,
     role: "tenant_admin",
+    subject: "custom-http-admin",
+    email: "custom-admin@example.invalid",
     authenticationMethods: ["mfa"],
     authenticatedAt: Math.floor(Date.now() / 1000),
   };
@@ -44,8 +46,8 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
   try {
     await query("BEGIN");
     await query(
-      "INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1,'custom-http-admin','custom-admin@example.invalid','Synthetic admin')",
-      [userId],
+      "INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1,$2,$3,'Synthetic admin')",
+      [userId, actor.subject, actor.email],
     );
     for (const id of [tenant, other]) {
       await query("SELECT set_config('app.tenant_id',$1,true)", [id]);
@@ -69,14 +71,12 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
       ), adapter AS (
         INSERT INTO messaging_provider_adapters(tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
         SELECT $1,id,'custom_http','Custom HTTP','{}' FROM channel RETURNING id,channel_type_id
+      ), staged AS (
+        INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,provisioning_binding_sha256)
+        SELECT $2,$1,channel_type_id,id,'Synthetic',repeat('b',64) FROM adapter RETURNING tenant_id,id
       )
-      INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
-      SELECT $2,$1,channel_type_id,id,'Synthetic',$3 FROM adapter`,
-      [tenant, connection, reference("token")],
-    );
-    await query(
-      `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path,state)
-      VALUES($1,$2,repeat('a',64),'/events','PAUSED')`,
+      INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path,state)
+      SELECT tenant_id,id,repeat('a',64),'/events','PAUSED' FROM staged`,
       [tenant, connection],
     );
 
@@ -99,7 +99,9 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     const row = () =>
       one(
         `SELECT c.state,c.version::int,c.active_revision_id,r.configuration,r.capability_snapshot,r.revision_no::int,
-      w.state AS route,w.provider_path,c.secret_reference FROM messaging_connections c
+      w.state AS route,w.provider_path,c.secret_reference,
+      (SELECT count(*)::int FROM messaging_connection_revisions WHERE connection_id=c.id AND state='ACTIVE') AS active_count
+      FROM messaging_connections c
       JOIN messaging_webhook_routes w ON w.connection_id=c.id AND w.tenant_id=c.tenant_id
       LEFT JOIN messaging_connection_revisions r ON r.id=c.active_revision_id AND r.tenant_id=c.tenant_id
       WHERE c.id=$1`,
@@ -111,16 +113,22 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
         expectedVersion: version,
         configuration: provider(),
       });
+    await reject(create(), 404);
+    await query(
+      "UPDATE messaging_connections SET version=version+1,secret_reference=$2 WHERE id=$1",
+      [connection, reference("token")],
+    );
+    version++;
     const draft = await create();
     assert.equal(draft.version, ++version);
     assert.equal(draft.activeRevisionId, null);
     const first = { revisionId: draft.revisionId };
     await reject(create(), 409);
-    await reject(command("publish", first, { ...actor, role: "agent" }), 403);
-    await reject(
-      command("publish", first, { ...actor, authenticationMethods: [] }),
-      403,
-    );
+    const denied = (extra) =>
+      reject(command("publish", first, { ...actor, ...extra }), 403);
+    await denied({ role: "agent" });
+    await denied({ authenticationMethods: [] });
+    await denied({ subject: "foreign" });
     await reject(command("publish", first, { ...actor, tenantId: other }), 404);
     await reject(command("publish", { ...first, expectedVersion: 1 }), 409);
     await reject(command("activate", first), 409);
@@ -195,19 +203,14 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     );
     assert.deepEqual(original.configuration, active.configuration);
     await change("activate", { revisionId: rollback.revisionId });
-    assert.equal((await row()).route, "ACTIVE");
-    const current = await one(
-      "SELECT count(*)::int AS n FROM messaging_connection_revisions WHERE connection_id=$1 AND state='ACTIVE'",
-      [connection],
+    const resumed = await row();
+    assert.equal(resumed.route, "ACTIVE");
+    assert.equal(resumed.active_count, 1);
+    const { rows: events } = await query(
+      "SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND request_id='custom-test' AND actor_id=$2",
+      [tenant, userId],
     );
-    assert.equal(current.n, 1);
-    const events = (
-      await query(
-        "SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND request_id='custom-test' AND actor_id=$2",
-        [tenant, userId],
-      )
-    ).rows;
-    assert.equal(events.length, version - 1);
+    assert.equal(events.length, version - 2);
     assert.doesNotMatch(JSON.stringify(events), privateFields);
     const foreign = await db.withTenant(other, (c) =>
       c.query(
