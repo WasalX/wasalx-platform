@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { isUUID } from "class-validator";
 import {
+  isMailboxOAuthAddress,
   mailboxOAuthConfiguration,
   mailboxOAuthOpaque,
   type MailboxOAuthScope,
@@ -24,6 +25,20 @@ type ApprovalOptions = {
   ) => ReturnType<Options["workspace"]["mailboxOAuthSource"]>;
 };
 
+// Native IDs are decimal strings. A valid 16-digit ID can exceed Number.MAX_SAFE_INTEGER.
+export type NativeMailboxLookupId = string & {
+  readonly nativeMailboxLookupId: unique symbol;
+};
+export const isNativeMailboxLookupId = (
+  value: unknown,
+): value is NativeMailboxLookupId =>
+  typeof value === "string" && /^[1-9][0-9]{0,15}$/u.test(value);
+
+type NativeOAuthMailbox = {
+  oauth_provider: MailboxOAuthScope["provider"];
+  config: { email: string; team_id: NativeMailboxLookupId };
+  version: string;
+};
 const nativeVersion = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -39,7 +54,10 @@ function callback(provider: MailboxOAuthScope["provider"]) {
 }
 
 /** Only an explicit package-owned OAuth transport may trigger the team read. */
-export function nativeOAuthMailbox(mailbox: unknown, mailboxId: string) {
+export function isNativeOAuthMailbox(
+  mailbox: unknown,
+  mailboxId: NativeMailboxLookupId,
+): mailbox is NativeOAuthMailbox {
   if (
     !record(mailbox) ||
     mailbox.id !== mailboxId ||
@@ -49,24 +67,29 @@ export function nativeOAuthMailbox(mailbox: unknown, mailboxId: string) {
     mailbox.outbound_credential_configured !== false ||
     !record(mailbox.config)
   )
-    return null;
+    return false;
 
   const provider = mailbox.oauth_provider;
   const { email: mailboxAddress, team_id: teamId } = mailbox.config;
-  if (
-    (provider !== "google_workspace" && provider !== "microsoft_365") ||
-    typeof mailboxAddress !== "string" ||
-    /[<>]/u.test(mailboxAddress) ||
-    typeof teamId !== "string" ||
-    !/^[1-9][0-9]{0,15}$/u.test(teamId)
-  )
-    return null;
-  return {
-    provider,
-    mailboxAddress,
-    teamId,
-    mailboxVersion: mailbox.version,
-  } as const;
+  return (
+    (provider === "google_workspace" || provider === "microsoft_365") &&
+    isMailboxOAuthAddress(mailboxAddress) &&
+    !/[<>]/u.test(mailboxAddress) &&
+    isNativeMailboxLookupId(teamId)
+  );
+}
+
+export function managedTeamVersion(
+  team: unknown,
+  teamId: NativeMailboxLookupId,
+) {
+  return record(team) &&
+    team.id === teamId &&
+    team.active === true &&
+    team.can_manage === true &&
+    nativeVersion(team.version)
+    ? team.version
+    : null;
 }
 
 async function authorizedTarget(
@@ -76,8 +99,7 @@ async function authorizedTarget(
   if (
     !isUUID(tenantId) ||
     !isUUID(actorId) ||
-    typeof mailboxId !== "string" ||
-    !/^[1-9][0-9]{0,15}$/u.test(mailboxId)
+    !isNativeMailboxLookupId(mailboxId)
   )
     return null;
 
@@ -91,17 +113,9 @@ async function authorizedTarget(
     mailboxVersion,
     mailboxAddress,
     provider,
-    team,
+    teamVersion,
   } = source;
-  if (
-    !isUUID(instanceId) ||
-    !record(team) ||
-    team.id !== teamId ||
-    team.active !== true ||
-    team.can_manage !== true ||
-    !nativeVersion(team.version)
-  )
-    return null;
+  if (!isUUID(instanceId)) return null;
 
   try {
     const redirectUri = callback(provider);
@@ -161,7 +175,7 @@ async function authorizedTarget(
       instanceId,
       teamId,
       membershipRevision,
-      configurationRevision: `${mailboxVersion}:${team.version}:${revision}`,
+      configurationRevision: `${mailboxVersion}:${teamVersion}:${revision}`,
     });
   } catch {
     // Invalid records and sidecar errors must not expose identifiers or provider material.

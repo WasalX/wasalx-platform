@@ -7,22 +7,25 @@ import {
   UTF8_FATAL_DECODER,
 } from "@wasalx/core/http-pool";
 import type { DatabaseService } from "./database.service.js";
-import { mailboxOAuthOpaque, type MailboxOAuthScope } from "./mailbox-oauth.js";
+import {
+  isNativeMailboxLookupId as nativeId,
+  managedTeamVersion,
+  type NativeMailboxLookupId,
+} from "./mailbox-oauth-target.js";
+import { isMailboxOAuthAddress, type MailboxOAuthScope } from "./mailbox-oauth.js";
 import { can, type TenantRole } from "./rbac.js";
 import type { ZammadClaims } from "./service-auth.service.js";
 import type { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
 
 const path = "/api/v1/wasalx/mailbox-oauth/target";
 const purpose = "wasalx.mailbox-oauth-target.v1";
-const nativeId = (v: unknown) =>
-  typeof v === "string" && /^[1-9][0-9]{0,15}$/u.test(v);
 const unavailable = () => new Error("Mailbox access unavailable");
 
 type Binding = {
   tenant_id: string;
   instance_id: string;
-  mailbox_id: string;
-  team_id: string;
+  mailbox_id: NativeMailboxLookupId;
+  team_id: NativeMailboxLookupId;
   configuration_revision: string;
   mailbox_address: string;
   provider: MailboxOAuthScope["provider"];
@@ -43,8 +46,8 @@ export function mailboxBinding(
     !nativeId(value.team_id) ||
     typeof value.configuration_revision !== "string" ||
     !/^[0-9a-f]{64}$/u.test(value.configuration_revision) ||
-    !mailboxOAuthOpaque(value.mailbox_address, 255) ||
-    !/^[^<>@]+@[^<>@]+$/u.test(value.mailbox_address) ||
+    !isMailboxOAuthAddress(value.mailbox_address) ||
+    /[<>]/u.test(value.mailbox_address) ||
     (value.protocol !== "imap" && value.protocol !== "smtp") ||
     (value.provider !== "google_workspace" &&
       value.provider !== "microsoft_365")
@@ -173,22 +176,25 @@ export async function readMailboxTarget(
   }
   const bytes = await readBoundedBytes(response, 4096, unavailable, signal);
   const result = JSON.parse(UTF8_FATAL_DECODER.decode(bytes));
+  const teamId = binding.team_id;
+  const teamVersion = managedTeamVersion(result?.team, teamId);
   const team = {
-    id: binding.team_id,
-    version: result?.team?.version,
+    id: teamId,
+    version: teamVersion,
     active: true,
     can_manage: true,
   };
   if (
     Date.now() >= expiresAt ||
+    !teamVersion ||
     !isDeepStrictEqual(result, { binding, actor, team })
   )
     throw unavailable();
   return {
     instanceId: instance_id,
     membershipRevision: actor.revision,
-    team,
-    teamId: team.id,
+    teamVersion,
+    teamId,
     mailboxVersion: binding.configuration_revision,
     mailboxAddress: binding.mailbox_address,
     provider: binding.provider,

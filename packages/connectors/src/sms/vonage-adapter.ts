@@ -12,7 +12,7 @@ import { ProviderError } from "../types.js";
 import {
   dispatchSms,
   outboundSms,
-  smsCapabilities,
+  nativeSmsCapabilities,
   unknownOutcome,
   type SmsDispatch,
 } from "./dispatch.js";
@@ -226,7 +226,7 @@ export function createVonageSmsAdapter(
   return {
     provider,
     channelType: preset.channelKind,
-    capabilities: smsCapabilities(preset),
+    capabilities: nativeSmsCapabilities(),
     async verifyWebhook(payload, headers) {
       return !!(await verify(payload, headers));
     },

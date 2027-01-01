@@ -2,9 +2,36 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import test from "node:test";
 import ts from "typescript";
 import { captureViewport } from "./e2e/viewport-capture.ts";
+import { axeOnReady } from "./helpers/browser-readiness.mjs";
+
+test("axe waits through Storybook's rendered and addon phases even with a settled layout", async () => {
+  const observations = [];
+  const page = {
+    async evaluate(check, arg) {
+      const document = {
+        fonts: { ready: Promise.resolve(), status: "loaded" },
+        getAnimations: () => [],
+        getElementById: (id) => id === "storybook-root",
+      };
+      const evaluate = (globals) =>
+        runInNewContext(`(${check})(arg)`, { arg, document, ...globals });
+      for (const phase of [undefined, "completed", "afterEach", "finished"]) {
+        const preview = { currentRender: { phase } };
+        observations.push(await evaluate({ __STORYBOOK_PREVIEW__: preview }));
+      }
+      document.getElementById = () => null;
+      const ordinaryPage = await evaluate({});
+      observations.push(ordinaryPage);
+      return ordinaryPage;
+    },
+  };
+  await axeOnReady(page);
+  assert.deepEqual(observations, [false, false, false, true, true]);
+});
 
 test("viewport capture enforces ratio 1 for fullyVisible details after scrolling", async () => {
   const steps = [];
