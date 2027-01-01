@@ -109,7 +109,7 @@ export class IdentityProvidersService {
           ...emailFilter(provider.domains) },
       }, "provider_save");
       await this.saveUsernameMapper(provider.alias, "saml");
-      await this.saveEmailMapper(provider.alias);
+      await this.saveSamlEmailMappers(provider.alias);
       return;
     }
     const metadata = provider.metadata as ProviderMetadata;
@@ -144,6 +144,7 @@ export class IdentityProvidersService {
       if (certificate) config.signingCertificate = certificate;
       // A broken legacy value must never prevent disabling the provider.
       else if (domains.length) throw unavailable("provider_certificate_invalid");
+      if (domains.length) await this.saveSamlEmailMappers(alias);
     }
     await this.write(
       "PUT",
@@ -183,11 +184,19 @@ export class IdentityProvidersService {
     );
   }
 
-  private async saveEmailMapper(alias: string) {
+  private async saveSamlEmailMappers(alias: string) {
     const path = `${instancePath(alias)}/mappers`;
     const response = await this.accounts.admin("GET", path);
     const mappers = await boundedJson(response);
     if (response.status !== 200 || !Array.isArray(mappers)) throw unavailable(`provider_mappers_${response.status}`);
+    // The local profile is editable and imported only once. Keep the assertion's
+    // email on the broker session independently without changing the linked subject.
+    if (!mappers.some((mapper) => mapper?.name === "asserted-email")) {
+      await this.write("POST", path, {
+        name: "asserted-email", identityProviderAlias: alias, identityProviderMapper: "saml-username-idp-mapper",
+        config: { syncMode: "INHERIT", template: "saml:${ATTRIBUTE.email}", target: "BROKER_USERNAME" },
+      }, "provider_asserted_email_mapper");
+    }
     if (mappers.some((mapper) => mapper?.name === "email")) return;
     await this.write("POST", path, { name: "email", identityProviderAlias: alias, identityProviderMapper: "saml-user-attribute-idp-mapper", config: { syncMode: "INHERIT", "attribute.name": "email", "user.attribute": "email" } }, "provider_email_mapper");
   }

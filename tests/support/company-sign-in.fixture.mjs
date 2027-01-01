@@ -71,18 +71,31 @@ export function addCompanySignIn(realm) {
   );
   realm.clients
     .find((client) => client.clientId === "wasalx-portal")
-    .protocolMappers.push({
-      name: "company-sign-in",
-      protocol: "openid-connect",
-      protocolMapper: "oidc-usersessionmodel-note-mapper",
-      config: {
-        "user.session.note": "identity_provider",
-        "claim.name": "identity_provider",
-        "jsonType.label": "String",
-        "id.token.claim": "true",
-        "access.token.claim": "true",
+    .protocolMappers.push(
+      {
+        name: "company-sign-in",
+        protocol: "openid-connect",
+        protocolMapper: "oidc-usersessionmodel-note-mapper",
+        config: {
+          "user.session.note": "identity_provider",
+          "claim.name": "identity_provider",
+          "jsonType.label": "String",
+          "id.token.claim": "true",
+          "access.token.claim": "true",
+        },
       },
-    });
+      {
+        name: "company-broker-identity",
+        protocol: "openid-connect",
+        protocolMapper: "oidc-usersessionmodel-note-mapper",
+        config: {
+          "user.session.note": "identity_provider_identity",
+          "claim.name": "broker_identity",
+          "jsonType.label": "String",
+          "access.token.claim": "true",
+        },
+      },
+    );
 }
 
 /** A second realm that stands in for a customer's own identity provider. */
@@ -97,6 +110,18 @@ export function companyRealm(keycloak, issuer) {
       password: randomBytes(16).toString("hex"),
     })),
   );
+  for (const [locale, denial] of [
+    ["en", "pending"],
+    ["ar", "removed"],
+  ]) {
+    people.push({
+      protocol: "saml",
+      locale,
+      denial,
+      email: `saml-${locale}-${randomBytes(6).toString("hex")}@${pendingDomain}`,
+      password: randomBytes(16).toString("hex"),
+    });
+  }
   return {
     people,
     secret,
@@ -169,12 +194,18 @@ async function assertProviderJourneys(
   const people = company.people.filter(
     (person) => person.protocol === protocol,
   );
-  assert.equal(people.length, 2);
+  assert.equal(people.filter(({ denial }) => !denial).length, 2);
+  assert.deepEqual(
+    people.flatMap(({ denial }) => (denial ? [denial] : [])),
+    protocol === "saml" ? ["pending", "removed"] : [],
+  );
   for (const [index, person] of people.entries()) {
-    const { locale } = person;
+    const { locale, denial } = person;
     const width = locale === "en" ? 1440 : 390;
     await t.test(
-      `${protocol} ${locale} ${width}px: a colleague joins and returns through company sign-in`,
+      denial
+        ? `saml ${locale}: reject a signed invitation when the domain is ${denial} after routing`
+        : `${protocol} ${locale} ${width}px: a colleague joins and returns through company sign-in`,
       async () => {
         const copy = getMessages(locale);
         const token = randomBytes(32).toString("base64url");
@@ -185,6 +216,17 @@ async function assertProviderJourneys(
             [tenantId, person.email, sha256(token), randomUUID()],
           ),
         );
+        // Route a matching invitation normally. Withdraw proof before the IdP signs
+        // the response, leaving the broker and the invitation untouched.
+        if (denial) {
+          const result = await withTenantTransaction(admin, (client) =>
+            client.query(
+              "UPDATE tenant_sign_in_domains SET verified_at=now() WHERE tenant_id=$1 AND domain=$2 AND verified_at IS NULL",
+              [tenantId, pendingDomain],
+            ),
+          );
+          assert.equal(result.rowCount, 1);
+        }
         const options = { locale, viewport: { width, height: 900 } };
         const open = async () => {
           const context = await browser.newContext(options);
@@ -212,6 +254,17 @@ async function assertProviderJourneys(
           await page.waitForURL((url) =>
             url.href.startsWith(company.issuer + "/"),
           );
+          if (denial) {
+            const result = await withTenantTransaction(admin, (client) =>
+              client.query(
+                denial === "pending"
+                  ? "UPDATE tenant_sign_in_domains SET verified_at=NULL WHERE tenant_id=$1 AND domain=$2"
+                  : "DELETE FROM tenant_sign_in_domains WHERE tenant_id=$1 AND domain=$2",
+                [tenantId, pendingDomain],
+              ),
+            );
+            assert.equal(result.rowCount, 1);
+          }
           await page.locator("#username").fill(person.email);
           await page.locator("#password").fill(person.password);
           const login = page.locator("#kc-login");
@@ -298,6 +351,24 @@ async function assertProviderJourneys(
           authenticator = await page.locator("#kc-totp-secret-key").innerText();
           await page.locator("#totp").fill(totp(authenticator));
           await page.locator("#saveTOTPBtn").click();
+          if (denial) {
+            await page.waitForURL(
+              `${origin}/invitations/result?state=identity_mismatch`,
+            );
+            assert.ok(
+              !(await context.cookies(origin)).some(
+                ({ name }) => name === "wasalx_session",
+              ),
+            );
+            const { rows } = await admin.query(
+              "SELECT state,accepted_by,EXISTS(SELECT 1 FROM users WHERE email=$3) AS created FROM tenant_invitations WHERE tenant_id=$1 AND token_hash=$2",
+              [tenantId, sha256(token), person.email],
+            );
+            assert.deepEqual(rows, [
+              { state: "PENDING", accepted_by: null, created: false },
+            ]);
+            return;
+          }
           await page.waitForURL(`${origin}/app`);
           const { value } = await session(context);
           assert.equal(value.identityProvider, alias);

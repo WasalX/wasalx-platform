@@ -176,8 +176,8 @@ test("the control API enforces which sign-in opens which workspace", async (cont
           company_sign_in_required: required,
         },
       ],
-      companySignInWorkspace: async (domain: string) =>
-        domain === "acme.example" ? acme : null,
+      companySignInProtocol: async (workspace: string, domain: string) =>
+        workspace === acme && domain === "acme.example" ? "oidc" : null,
     } as never);
     Object.defineProperty(service, "verify", {
       value: async () => ({
@@ -185,6 +185,8 @@ test("the control API enforces which sign-in opens which workspace", async (cont
         authenticatedAt: Math.floor(Date.now() / 1_000),
         authenticationMethods: [],
         identityProvider,
+        email,
+        emailVerified: true,
       }),
     });
     try {
@@ -213,6 +215,115 @@ test("the control API enforces which sign-in opens which workspace", async (cont
     await open(other, alias, { required: true }),
     "COMPANY_SIGN_IN_REQUIRED",
   );
+});
+
+test("company admission binds the verified token, broker and account before granting access", async (context) => {
+  setEnvironment(context, {
+    OIDC_ISSUER: issuer,
+    OIDC_AUDIENCE: "wasalx-control",
+  });
+  const now = 1_800_000_000;
+  context.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
+  const email = "agent@acme.example";
+  const membership = {
+    user_id: "user-1",
+    email,
+    display_name: "Agent",
+    role: "agent",
+    active_mfa_required_roles: ["agent"],
+    active_session_timeout_minutes: 60,
+    company_sign_in_required: true,
+    tenant_id: acme,
+    tenant_name: "Acme",
+    tenant_slug: "acme",
+    membership_role: "agent",
+    tenant_state: "ACTIVE",
+    boundary_valid: true,
+    mfa_required_roles: ["agent"],
+    session_timeout_minutes: 60,
+  };
+  let owner: string | null = acme;
+  const service = new AuthService({
+    rows: async () => [membership],
+    resolveOidcMemberships: async () => [membership],
+    companySignInRequired: async () => [acme],
+    companySignInProtocol: async (
+      workspace: string,
+      domain: string,
+      at: number,
+    ) =>
+      workspace === owner && domain === "acme.example" && at === now
+        ? "saml"
+        : null,
+  } as never);
+  const signedIn = (address: string) => ({
+    subject: "subject-1",
+    authenticatedAt: now,
+    authenticationMethods: ["mfa"],
+    email: address,
+    emailVerified: true,
+    identityProvider: alias,
+    brokerIdentity: "saml:" + address,
+  });
+  let identity: Record<string, unknown> = signedIn("Agent@ACME.example");
+  Object.defineProperty(service, "verify", { value: async () => identity });
+  const open = () => service.authenticate("token", acme);
+  const discover = () => service.discover("token");
+  const accept = () => service.authenticateInvitationIdentity("token");
+  assert.equal((await open()).email, email);
+  const { discovery } = await discover();
+  assert.deepEqual(
+    discovery.tenants.map(({ id, signIn }) => [id, signIn]),
+    [[acme, undefined]],
+  );
+  assert.equal((await accept()).email, email);
+  const denied = async () => {
+    for (const request of [open, discover, accept])
+      await assert.rejects(request(), { status: 403 });
+  };
+  for (const address of [
+    "agent@pending.example",
+    "agent@unrelated.example",
+    "agent@bad.example@acme.example",
+  ]) {
+    membership.email = address;
+    identity = signedIn(address);
+    await denied();
+  }
+  membership.email = email;
+  for (const change of [
+    { identityProvider: companySignInAlias(other) },
+    { identityProvider: alias + "x" },
+    { brokerIdentity: "saml:agent@pending.example" },
+    { brokerIdentity: undefined },
+    { email: "agent@pending.example" },
+  ]) {
+    identity = { ...signedIn(email), ...change };
+    await denied();
+  }
+  for (const change of [{ emailVerified: false }, { email: undefined }]) {
+    identity = { ...signedIn(email), ...change };
+    await assert.rejects(open(), { status: 403 });
+    await assert.rejects(discover(), { status: 403 });
+    await assert.rejects(accept(), { status: 401 });
+  }
+  identity = signedIn(email);
+  membership.email = "different@acme.example";
+  await assert.rejects(open(), { status: 403 });
+  await assert.rejects(discover(), { status: 403 });
+  membership.email = email;
+  for (owner of [null, other]) await denied();
+  owner = acme;
+  identity = { ...signedIn(email), authenticationMethods: ["pwd"] };
+  await assert.rejects(open(), /Multi-factor authentication/u);
+  await assert.rejects(accept(), /Recent multi-factor authentication/u);
+  identity = {
+    ...signedIn(email),
+    identityProvider: undefined,
+    brokerIdentity: undefined,
+  };
+  assert.equal((await discover()).discovery.tenants[0]?.signIn, "company");
+  assert.equal((await accept()).email, email);
 });
 
 test("a work address leads to its company, and an unknown one tells nothing more", async () => {

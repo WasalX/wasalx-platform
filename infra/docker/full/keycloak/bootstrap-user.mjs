@@ -339,7 +339,7 @@ async function reconcilePublicClients(token, { portalOrigin, portalBackchannelOr
         "access.token.claim": "true",
         "introspection.token.claim": "true",
       },
-    }, companySignInMapper],
+    }, companySignInMapper, brokerIdentityMapper],
     defaultClientScopes: ["basic", "web-origins", "acr", "roles", "profile", "email"],
     optionalClientScopes: ["address", "phone", "offline_access", "microprofile-jwt"],
   };
@@ -450,6 +450,19 @@ const companySignInMapper = {
     "id.token.claim": "true",
     "access.token.claim": "true",
     "introspection.token.claim": "true",
+  },
+};
+// Keycloak stores the current broker username in identity_provider_identity.
+const brokerIdentityMapper = {
+  name: "company-broker-identity",
+  protocol: "openid-connect",
+  protocolMapper: "oidc-usersessionmodel-note-mapper",
+  consentRequired: false,
+  config: {
+    "user.session.note": "identity_provider_identity",
+    "claim.name": "broker_identity",
+    "jsonType.label": "String",
+    "access.token.claim": "true",
   },
 };
 const staffBrowserFlow = "wasalx-browser-step-up-v2";

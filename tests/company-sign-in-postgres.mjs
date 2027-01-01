@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { companySignInAlias } from "../packages/core/src/company-sign-in.ts";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { CompanySignInController } from "../services/control-api/dist/company-sign-in.controller.js";
 
 const issuer = "https://identity.example.test";
@@ -178,6 +179,17 @@ export async function verifyCompanySignIn(adminUrl) {
       (
         await asApp("SELECT app.company_sign_in_workspace($1) AS id", [domain])
       )[0].id;
+    const protocol = (tenantId, at = principal.authenticatedAt) =>
+      DatabaseService.prototype.companySignInProtocol.call(
+        {
+          rows: (id, sql, params) =>
+            withTenant(id, async () => (await client.query(sql, params)).rows),
+        },
+        tenantId,
+        "acme.example",
+        at,
+      );
+    assert.equal(await protocol(acme.tenantId), null);
     await refused(
       controller.checkDomain(acme.request, "acme.example"),
       "SIGN_IN_DOMAIN_NOT_PROVED",
@@ -190,6 +202,9 @@ export async function verifyCompanySignIn(adminUrl) {
       ["setDomains", acme.alias, ["acme.example"]],
     ]);
     assert.equal(await servedBy("ACME.example"), acme.tenantId);
+    assert.equal(await protocol(acme.tenantId), "oidc");
+    assert.equal(await protocol(acme.tenantId, 1), null);
+    assert.equal(await protocol(other.tenantId), null);
 
     await controller.addDomain(other.request, { domain: "acme.example" });
     await refused(
@@ -269,6 +284,7 @@ export async function verifyCompanySignIn(adminUrl) {
     view = await controller.removeDomain(acme.request, "acme.example");
     assert.deepEqual(view.domains, []);
     assert.deepEqual(calls.splice(0), [["setDomains", acme.alias, []]]);
+    assert.equal(await protocol(acme.tenantId), null);
     assert.equal(await servedBy("acme.example"), null);
     view = await controller.remove(acme.request);
     assert.equal(view.provider, null);

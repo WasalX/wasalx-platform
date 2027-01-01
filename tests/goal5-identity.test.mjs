@@ -32,13 +32,15 @@ function readBrokerCertificate(value) {
 
 function samlAdapter(existing) {
   const writes = [];
+  const mappers = [];
   const service = new IdentityProvidersService({
     enabled: true,
     admin: async (method, path, body) => {
-      if (path.endsWith("/mappers"))
-        return method === "GET"
-          ? Response.json([])
-          : new Response(null, { status: 201 });
+      if (path.endsWith("/mappers")) {
+        if (method === "GET") return Response.json(mappers);
+        mappers.push(body);
+        return new Response(null, { status: 201 });
+      }
       if (method === "GET")
         return existing
           ? Response.json(existing)
@@ -47,12 +49,12 @@ function samlAdapter(existing) {
       return new Response(null, { status: method === "POST" ? 201 : 204 });
     },
   });
-  return { service, writes };
+  return { service, writes, mappers };
 }
 
 for (const method of ["POST", "PUT"]) {
   test(`SAML ${method} sends one broker-readable signing certificate and preserves step-up and domain settings`, async () => {
-    const { service, writes } = samlAdapter(
+    const { service, writes, mappers } = samlAdapter(
       method === "PUT"
         ? {
             providerId: "saml",
@@ -85,6 +87,19 @@ for (const method of ["POST", "PUT"]) {
         : `/identity-provider/instances/${alias}`,
     );
     assert.equal(instance.providerId, "saml");
+    assert.deepEqual(
+      mappers.find(({ name }) => name === "asserted-email"),
+      {
+        name: "asserted-email",
+        identityProviderAlias: alias,
+        identityProviderMapper: "saml-username-idp-mapper",
+        config: {
+          syncMode: "INHERIT",
+          template: "saml:${ATTRIBUTE.email}",
+          target: "BROKER_USERNAME",
+        },
+      },
+    );
     assert.equal(instance.enabled, true);
     assert.equal(instance.postBrokerLoginFlowAlias, "wasalx-company-step-up");
     assert.equal(instance.config.validateSignature, "true");
@@ -132,6 +147,20 @@ test("domain changes repair legacy SAML PEM and leave compact certificates intac
     assert.equal(body.config.wantAssertionsSigned, "true");
     assert.equal(body.config.signingCertificate, der.toString("base64"));
   }
+});
+
+test("enabling a legacy SAML provider installs the assertion mapper once", async () => {
+  const { service, mappers } = samlAdapter({
+    providerId: "saml",
+    config: { signingCertificate: certificate },
+  });
+  mappers.push({ name: "email" });
+  await service.setDomains(alias, ["acme.example"]);
+  await service.setDomains(alias, ["other.example"]);
+  assert.deepEqual(
+    mappers.map(({ name }) => name),
+    ["email", "asserted-email"],
+  );
 });
 
 test("a malformed legacy SAML certificate cannot enable the broker", async () => {

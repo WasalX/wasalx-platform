@@ -178,6 +178,16 @@ export class DatabaseService implements OnModuleDestroy {
     const { rows } = await this.pool.query<{ id: string | null }>("SELECT app.company_sign_in_workspace($1) AS id", [domain]);
     return rows[0]?.id ?? null;
   }
+  /** Use the same active provider as routing. A session cannot predate the current DNS proof. */
+  async companySignInProtocol(tenantId: string, domain: string, authenticatedAt: number) {
+    const [provider] = await this.rows<{ protocol: "oidc" | "saml" }>(tenantId,
+      `SELECT p.protocol FROM tenant_sign_in_providers p
+       JOIN tenant_sign_in_domains d ON d.tenant_id=p.tenant_id
+       WHERE p.tenant_id=$1 AND p.tenant_id=app.company_sign_in_workspace($2) AND d.domain=$2
+         AND date_trunc('second', GREATEST(d.verified_at,p.created_at)) <= to_timestamp($3)`,
+      [tenantId, domain, authenticatedAt]);
+    return provider?.protocol ?? null;
+  }
   /** Whether an identity still has an active membership in any workspace. */
   async hasActiveMembership(subject: string) {
     const { rows } = await this.pool.query<{ active: boolean }>(
