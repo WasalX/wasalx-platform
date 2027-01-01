@@ -727,7 +727,7 @@ test("a support cancellation conflict reloads the open request", async ({
     await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
     await openPlatformPlace(page, "support");
     await page.getByRole("button", {
-      name: t("platform.support.inspectLabel", { tenant: tenantName! }),
+      name: t("platform.support.inspectLabel", { tenant: tenantName!, code: "00000098" }),
       exact: true,
     }).click();
     await expect(drawer.getByText(t("platform.states.pending"), { exact: true })).toBeVisible();
@@ -746,7 +746,7 @@ test("a support cancellation conflict reloads the open request", async ({
     const queue = page.locator("#support");
     await expect(queue.getByText(t("platform.states.cancelled"), { exact: true })).toBeVisible();
     await expect(queue.getByRole("button", {
-      name: t("operator.support.cancelLabel", { tenant: tenantName! }),
+      name: t("operator.support.cancelLabel", { tenant: tenantName!, code: "00000098" }),
       exact: true,
     })).toHaveCount(0);
   }
@@ -773,7 +773,7 @@ test("the support Review button keeps its label while the request loads", async 
   await openPlatformPlace(page, "support");
   const label = tenantName!;
   const review = page.getByRole("button", {
-    name: t("platform.support.inspectLabel", { tenant: tenantName! }),
+    name: t("platform.support.inspectLabel", { tenant: tenantName!, code: "00000097" }),
     exact: true,
   });
   await expectNameStartsWithLabel(review, label);
