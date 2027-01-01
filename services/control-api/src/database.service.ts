@@ -10,8 +10,8 @@ import { parseWahaTestRecipientAllowlist } from "@wasalx/core/waha-test-recipien
 import type { TenantRole } from "@wasalx/core/tenant-permissions";
 import { setMetaTestPhoneTransaction } from "@wasalx/core/meta-test-phone-policy";
 import type { parseMetaMarketingPreferences } from "@wasalx/core/meta-marketing-preferences";
-import type { PlatformSecurityAuditInput } from "./audit.js";
 import { resolveActiveMessagingWebhookRoute } from "./messaging-webhook-routes.js";
+import { platformDenialParameters, type PlatformSecurityAuditInput } from "./audit.js";
 
 /** A plan's blocking limit, raised by app.enforce_billing_limit wherever one more item is added. */
 function planLimitError(error:unknown){
@@ -44,13 +44,10 @@ export class DatabaseService implements OnModuleDestroy {
   async ready(){const result=await this.pool.query<{ok:number}>("SELECT 1 AS ok");return result.rows[0]?.ok===1}
   async verifyAuditChain(tenantId: string) { return (await this.withTenant(tenantId, client => client.query<{ result: Record<string, unknown> }>("SELECT app.verify_audit_chain($1) AS result", [tenantId]))).rows[0]?.result ?? { valid: false, reason: "AUDIT_CHAIN_UNAVAILABLE" }; }
   async recordPlatformSecurityAudit(input: PlatformSecurityAuditInput) {
-    await this.pool.query(`INSERT INTO public.platform_operations_audit_events
-      (operator_subject,action,target_type,target_id,safe_metadata,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [
-      input.actorId, input.action, input.targetType ?? "security", input.targetId ?? "platform",
-      input.newValue ?? {}, input.requestId, input.metadata.traceId, input.metadata.clientIp, input.metadata.userAgent,
-      input.metadata.outcome, input.metadata.failureCode, input.metadata.eventSource, input.metadata.impersonatorSubject,
-    ]);
+    await this.pool.query(
+      "SELECT app.record_api_denial($1,$2,$3,$4,$5)",
+      platformDenialParameters(input),
+    );
   }
   async pendingNativeMembershipTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_membership_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
   async pendingInvitationTeamTenants() {

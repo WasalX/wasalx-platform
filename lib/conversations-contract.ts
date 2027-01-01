@@ -5,6 +5,8 @@ export type ConversationListInput = {
   view: ConversationView;
   unassigned?: boolean;
   kind?: Exclude<ConversationKind, "other">;
+  /** Canonical channel token, independent of the native case or group kind. */
+  channel?: string;
   closed?: boolean;
   team_id?: string;
   connection_id?: string;

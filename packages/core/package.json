@@ -260,6 +260,10 @@
       "types": "./dist/operator-field-rules.d.ts",
       "default": "./dist/operator-field-rules.js"
     },
+    "./custom-http-transport": {
+      "types": "./dist/custom-http-transport.d.ts",
+      "default": "./dist/custom-http-transport.js"
+    },
     "./public-address": {
       "types": "./dist/public-address.d.ts",
       "default": "./dist/public-address.js"
@@ -291,6 +295,10 @@
     "./messaging-contract": {
       "types": "./dist/messaging-contract.d.ts",
       "default": "./dist/messaging-contract.js"
+    },
+    "./messaging-providers": {
+      "types": "./dist/messaging-providers.d.ts",
+      "default": "./dist/messaging-providers.js"
     },
     "./sms": {
       "types": "./dist/sms.d.ts",

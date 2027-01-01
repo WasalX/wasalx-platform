@@ -3,9 +3,9 @@ groups:
     interval: 30s
     rules:
       - record: wasalx:webhook_acceptance:ratio5m
-        expr:
-          sum(rate(wasalx_webhook_accepted_total[5m])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[5m]))
-          + sum(rate(wasalx_webhook_rejected_total[5m])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_accepted_total[5m])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[5m])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[5m])) or vector(0)) > 0)
       - record: wasalx:ticket_operation_success:ratio5m
         expr:
           sum(rate(wasalx_ticket_operation_total{result="succeeded"}[5m])) / clamp_min(sum(rate(wasalx_ticket_operation_total[5m])),
@@ -28,21 +28,21 @@ groups:
     interval: 30s
     rules:
       - record: wasalx:webhook_acceptance:error_ratio5m
-        expr:
-          sum(rate(wasalx_webhook_rejected_total[5m])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[5m]))
-          + sum(rate(wasalx_webhook_rejected_total[5m])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_rejected_total[5m])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[5m])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[5m])) or vector(0)) > 0)
       - record: wasalx:webhook_acceptance:error_ratio1h
-        expr:
-          sum(rate(wasalx_webhook_rejected_total[1h])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[1h]))
-          + sum(rate(wasalx_webhook_rejected_total[1h])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_rejected_total[1h])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[1h])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[1h])) or vector(0)) > 0)
       - record: wasalx:webhook_acceptance:error_ratio30m
-        expr:
-          sum(rate(wasalx_webhook_rejected_total[30m])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[30m]))
-          + sum(rate(wasalx_webhook_rejected_total[30m])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_rejected_total[30m])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[30m])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[30m])) or vector(0)) > 0)
       - record: wasalx:webhook_acceptance:error_ratio6h
-        expr:
-          sum(rate(wasalx_webhook_rejected_total[6h])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[6h]))
-          + sum(rate(wasalx_webhook_rejected_total[6h])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_rejected_total[6h])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[6h])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[6h])) or vector(0)) > 0)
       - record: wasalx:ticket_operation:error_ratio5m
         expr:
           sum(rate(wasalx_ticket_operation_total{result!="succeeded"}[5m])) / clamp_min(sum(rate(wasalx_ticket_operation_total[5m])),

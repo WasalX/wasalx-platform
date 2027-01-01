@@ -8,6 +8,8 @@ import {
   conversationKey,
   conversationListInput,
   conversationListUnsupported,
+  fetchConversationPage,
+  filterConversationsByChannel,
   formatConversationFilters,
   openConversationRow,
   parseConversationFilters,
@@ -121,6 +123,227 @@ test("the request carries only the filters that are on", () => {
   assert.equal(CONVERSATION_QUERY_LENGTH, 160);
   assert.equal(activeFilterCount(filters({ view: "mine" })), 0);
   assert.equal(activeFilterCount(filters({ kind: "group", tag: "VIP" })), 2);
+});
+
+test("a concrete channel intersects kind and survives pagination, but clearing drops it", () => {
+  const selected = parseConversationFilters(
+    "mine.group.channel-whatsapp.team-2",
+  );
+  assert.deepEqual(conversationListInput(selected, "  help  ", 50, "next"), {
+    view: "mine",
+    limit: 50,
+    kind: "group",
+    channel: "WHATSAPP",
+    team_id: "2",
+    query: "help",
+    cursor: "next",
+  });
+  assert.deepEqual(
+    conversationListInput(filters({ channel: "EMAIL" }), "", 50),
+    {
+      view: "all",
+      limit: 50,
+      channel: "EMAIL",
+    },
+  );
+  assert.deepEqual(conversationListInput(filters({ channel: null }), "", 50), {
+    view: "all",
+    limit: 50,
+  });
+  for (const channel of [
+    "OTHER",
+    "not listed",
+    "NEW_CHANNEL",
+    "email",
+    "X".repeat(65),
+  ])
+    assert.deepEqual(conversationListInput(filters({ channel }), "", 50), {
+      view: "all",
+      limit: 50,
+    });
+});
+
+const emailFilter = filters({ channel: "EMAIL" });
+const otherEmail = {
+  ...conversationFromTicket(ticket),
+  kind: "other",
+  channel: "EMAIL",
+};
+const sharedPage = {
+  items: [otherEmail],
+  next_cursor: "next",
+  counts: { waiting: 1, mine: 3, all: 5 },
+};
+
+test("server totals are shown only for scoped channel pages", async () => {
+  const calls = [];
+  const execute = async (operation, input) => {
+    calls.push([operation, input]);
+    return sharedPage;
+  };
+  const page = await fetchConversationPage(
+    execute,
+    emailFilter,
+    "",
+    50,
+    null,
+    "current",
+  );
+  assert.deepEqual(page, { ...sharedPage, mode: "current" });
+  await fetchConversationPage(
+    execute,
+    emailFilter,
+    "",
+    50,
+    page.next_cursor,
+    page.mode,
+  );
+  assert.deepEqual(calls, [
+    ["CONVERSATION_LIST", { view: "all", limit: 50, channel: "EMAIL" }],
+    [
+      "CONVERSATION_LIST",
+      { view: "all", limit: 50, channel: "EMAIL", cursor: "next" },
+    ],
+  ]);
+  for (const channel of ["OTHER", "WHATSAPP"]) {
+    const ignored = await fetchConversationPage(
+      execute,
+      filters({ channel }),
+      "",
+      50,
+      null,
+      "current",
+    );
+    assert.equal(ignored.counts, null);
+    assert.deepEqual(filterConversationsByChannel(ignored.items, channel), []);
+  }
+});
+
+test("a rejected channel preserves the shared list, legacy email optimization and cursor", async () => {
+  for (const [channel, kind, expected] of [
+    ["EMAIL", null, { kind: "email" }],
+    ["EMAIL", "group", { kind: "group" }],
+    ["WHATSAPP", null, {}],
+    ["TELEGRAM", null, {}],
+  ]) {
+    const calls = [];
+    const execute = async (operation, input) => {
+      calls.push([operation, input]);
+      if (input.channel) throw { status: 400 };
+      return sharedPage;
+    };
+    const selected = filters({ channel, kind, team: "2" });
+    const first = await fetchConversationPage(
+      execute,
+      selected,
+      " refund ",
+      50,
+      null,
+      "current",
+    );
+    assert.equal(first.mode, "legacy");
+    assert.equal(first.counts, null);
+    const next = await fetchConversationPage(
+      execute,
+      selected,
+      " refund ",
+      50,
+      first.next_cursor,
+      first.mode,
+    );
+    assert.equal(next.counts, null);
+    const common = { view: "all", limit: 50, team_id: "2", query: "refund" };
+    assert.deepEqual(calls, [
+      ["CONVERSATION_LIST", { ...common, channel, ...(kind ? { kind } : {}) }],
+      ["CONVERSATION_LIST", { ...common, ...expected }],
+      ["CONVERSATION_LIST", { ...common, ...expected, cursor: "next" }],
+    ]);
+  }
+});
+
+test("a case-only server keeps its own cursors and never invents a requested channel", async () => {
+  const calls = [];
+  const execute = async (operation, input) => {
+    calls.push([operation, input]);
+    if (operation === "CONVERSATION_LIST")
+      throw { status: input.channel ? 422 : 404 };
+    return { items: [ticket], next_cursor: "42" };
+  };
+  const page = await fetchConversationPage(
+    execute,
+    emailFilter,
+    "",
+    50,
+    null,
+    "current",
+  );
+  assert.equal(page.mode, "basic");
+  assert.equal(page.counts, null);
+  assert.deepEqual(filterConversationsByChannel(page.items, "EMAIL"), []);
+  await fetchConversationPage(
+    execute,
+    emailFilter,
+    "",
+    50,
+    page.next_cursor,
+    page.mode,
+  );
+  assert.deepEqual(calls, [
+    ["CONVERSATION_LIST", { view: "all", limit: 50, channel: "EMAIL" }],
+    ["CONVERSATION_LIST", { view: "all", limit: 50, kind: "email" }],
+    ["LIST", { state: "open", limit: 50 }],
+    ["LIST", { state: "open", limit: 50, before: "42" }],
+  ]);
+});
+
+test("malformed fallback case rows and cursors fail closed", async () => {
+  for (const page of [
+    { items: [{ ...ticket, id: "invalid" }], next_cursor: null },
+    { items: [ticket], next_cursor: 42 },
+  ])
+    await assert.rejects(
+      fetchConversationPage(
+        async () => page,
+        emailFilter,
+        "",
+        50,
+        null,
+        "basic",
+      ),
+      /Invalid (conversation list|case cursor)/u,
+    );
+});
+
+test("invalid responses, access errors and failed continuations never broaden a channel request", async () => {
+  for (const [status, cursor] of [
+    [401],
+    [403],
+    [429],
+    [503],
+    [400, "next"],
+    [422, "next"],
+    [404, "next"],
+    [undefined],
+  ]) {
+    let calls = 0;
+    const execute = async () => {
+      calls++;
+      if (status) throw { status };
+      return { ...sharedPage, items: [{ ...otherEmail, channel: "bad key" }] };
+    };
+    await assert.rejects(
+      fetchConversationPage(
+        execute,
+        emailFilter,
+        "",
+        50,
+        cursor ?? null,
+        "current",
+      ),
+      status ? { status } : /Invalid conversation list/u,
+    );
+    assert.equal(calls, 1);
+  }
 });
 
 test("a case from an older server becomes a valid row without invented facts", () => {
