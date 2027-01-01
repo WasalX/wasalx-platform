@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "portalOrigin": "https://portal.example.invalid",
+  "apps": [
+    {
+      "appId": "12345678912345601",
+      "graphVersion": "v24.0",
+      "secretReference": "secret://platform/meta-social/12345678912345601/app-secret",
+      "verifyTokenReference": "secret://platform/meta-social/12345678912345601/verify-token",
+      "modes": [
+        {
+          "identity": {
+            "provider": "instagram",
+            "authMode": "INSTAGRAM_LOGIN"
+          },
+          "enabled": true,
+          "callbackPath": "/oauth/instagram/callback"
+        }
+      ]
+    },
+    {
+      "appId": "12345678912345602",
+      "graphVersion": "v25.0",
+      "secretReference": "secret://platform/meta-social/12345678912345602/app-secret",
+      "verifyTokenReference": "secret://platform/meta-social/12345678912345602/verify-token",
+      "modes": [
+        {
+          "identity": { "provider": "instagram", "authMode": "PAGE_OAUTH" },
+          "enabled": true,
+          "callbackPath": "/oauth/meta/callback"
+        },
+        {
+          "identity": { "provider": "messenger", "authMode": "PAGE_OAUTH" },
+          "enabled": true,
+          "callbackPath": "/oauth/meta/callback"
+        }
+      ]
+    }
+  ]
+}

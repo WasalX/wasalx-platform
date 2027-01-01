@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, hkdfSync } from "node:crypto";
 import test from "node:test";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import {
   SlackOAuthV2,
   slackOAuthV2AuthorizeUrl,
@@ -344,6 +345,9 @@ test("Slack rejects wrong grants and identity mismatches before reservation", as
     [{ is_enterprise_install: true }],
     [{ refresh_token: "private" }],
     [{ expires_in: 3600 }],
+    [{ error: "conflict" }],
+    [{}, { error: "conflict" }],
+    [{}, { app_id: "AOTHER" }],
     [{}, { team_id: "TOTHER" }],
     [{}, { user_id: "UOTHER" }],
     [{}, { bot_id: null }],
@@ -436,6 +440,24 @@ test("reconnect pins the original workspace and bot, grants exact configured sco
     );
   }
   assert.equal(f.writes.length, 2);
+});
+
+test("native fetch dispatches the Slack authorization code once on HTTP 421", async (t) => {
+  const { calls, reply } = mockPoolDispatcher(
+    t,
+    "slack-api",
+    "https://slack.com",
+  );
+  const path = "/api/oauth.v2.access";
+  reply(path, 421, {});
+  const f = fixture({ fetchImpl: fetch });
+  const { callback } = await f.start();
+  await assert.rejects(f.oauth.complete(context, callback), {
+    code: "SLACK_OAUTH_EXCHANGE",
+  });
+  assert.deepEqual(calls, [["POST", path]]);
+  assert.deepEqual(f.reservations, []);
+  assert.deepEqual(f.writes, []);
 });
 
 test("DNS policy runs before secrets, HTTP failures are bounded and single-use", async () => {
