@@ -109,7 +109,7 @@ export async function verifyWebChatUploads({
     withFixtureTenant(admin, tenantId, () => admin.query(sql, values));
   const operation = privacyOperation.bind(null, admin, privacy, tenantId);
   const run = (type, visitor, external) =>
-    operation(type, visitor?.visitorAddress, external);
+    operation(type, visitor?.visitorAddress, "webChatUploads", external);
   try {
     const pending = await reserve();
     const { id } = pending;
@@ -188,7 +188,7 @@ export async function verifyWebChatUploads({
         );
       });
     }
-    const exported = (await run("EXPORT", scope)).webChatUploads;
+    const exported = await run("EXPORT", scope);
     assert.deepEqual(
       exported.map((row) => row.id).sort(),
       [id, sibling.id].sort(),
@@ -197,7 +197,7 @@ export async function verifyWebChatUploads({
       JSON.stringify(exported),
       /operation_hash|content_sha256|media_object_id|object_key/,
     );
-    assert.equal((await run("EXPORT")).webChatUploads.length, 3);
+    assert.equal((await run("EXPORT")).length, 3);
     // Fail the real promotion UPDATE after PUT commits, leaving both reservations unbound.
     const data = Buffer.from("%PDF-staging");
     const failed = { ...upload, operationId: randomUUID(), bytes: data };
@@ -262,7 +262,7 @@ export async function verifyWebChatUploads({
     assert.equal(stored.size, 0);
     const remaining = "SELECT id FROM media_objects WHERE tenant_id=$1";
     assert.equal((await query(remaining, [tenantId])).rowCount, 0);
-    assert.equal((await run("EXPORT")).webChatUploads, undefined);
+    assert.equal(await run("EXPORT"), undefined);
   } finally {
     await privacy.close();
   }
