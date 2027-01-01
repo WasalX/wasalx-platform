@@ -306,13 +306,8 @@ test("only timed endpoint throttles can retry", async (t) => {
       const x = adapter(approved, async () =>
         Response.json(body, { status: 429, headers: rate }),
       );
-      const expected = {
-        ...failure,
-        retryable,
-        rate,
-        message: "X send failed",
-      };
-      await assert.rejects(x.sendCanonicalMessage(reply), expected);
+      const error = { ...failure, retryable, rate, message: "X send failed" };
+      await assert.rejects(x.sendCanonicalMessage(reply), error);
     });
 });
 
