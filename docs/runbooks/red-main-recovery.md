@@ -79,9 +79,9 @@ repairs the failure, qualify that descendant separately and do not revert a heal
    use the minimum `contents: write,pull_requests: write` merge grant.
 4. Handle migrations with the additive migration rule. Never edit, delete, or renumber an applied
    migration. If the regression involves a migration, keep the applied file intact and include a
-   forward-compatible code rollback or a new consecutive migration that restores the required
-   behavior. Update `scripts/release/migration-reviewed.json` for the new migration and run the
-   migration-number check before qualifying the revert.
+   forward-compatible code rollback or a new additive migration that restores the required
+   behavior. Follow the [migration naming and review rules](../../DELIVERY.md#source-checks)
+   and run the migration-number check before qualifying the revert.
 
 ## Merge and verify recovery
 
