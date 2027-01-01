@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import { z } from "zod";
 import {
@@ -86,21 +87,12 @@ export async function admitTikTokWebhook<T extends Admission>(
   )
     denied();
   const { message, replyEvent: e } = delivery;
-  if (e) {
-    const b = e.binding;
-    if (
-      !verifiedReplyEvent.safeParse(e).success ||
-      b.tenantId !== account.tenantId ||
-      b.connectionId !== account.connectionId ||
-      b.revisionId !== account.revisionId ||
-      b.version !== account.version ||
-      b.appId !== account.appId ||
-      b.businessId !== account.businessId ||
-      b.routeId !== account.routeId ||
-      b.routeVersion !== account.routeVersion
-    )
-      denied();
-  }
+  if (
+    e &&
+    (!verifiedReplyEvent.safeParse(e).success ||
+      !isDeepStrictEqual(e.binding, { ...account, provider: "tiktok" }))
+  )
+    denied();
   // The caller binds admitVerifiedWebhookMessage to its resolved context and automation hook.
   const result = await admit(client, message);
   if (result.inserted && !e) {
@@ -163,7 +155,8 @@ export async function admitTikTokWebhook<T extends Admission>(
   return result;
 }
 
-type Source = {
+export type Source = {
+  messageId: string;
   tenantId: string;
   connectionId: string;
   revisionId: string;
@@ -295,7 +288,7 @@ export function validForDispatch(client: Dispatch, e: ReplyEvent) {
   );
 }
 
-/** Call from the canonical registry factory with its locked source projection
+/** Call only during the scoped send with the locked source projection
  * and the account resolved independently for this job. */
 export async function loadTikTokReplyEvent(
   client: Dispatch,

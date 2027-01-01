@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { TIKTOK_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/tiktok/index.js";
-import { createTikTokReplyReservation } from "../services/connector-worker/dist/services/connector-worker/src/tiktok-reply.js";
+import {
+  createTikTokReplyReservation,
+  createTikTokDispatchReservation,
+} from "../services/connector-worker/dist/services/connector-worker/src/tiktok-reply.js";
 import { createTikTokRuntime } from "../services/connector-worker/dist/packages/connectors/src/tiktok/runtime.js";
 import {
   admitTikTokWebhook,
@@ -318,6 +321,7 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
     const job = await queue(inbound);
     const projection = {
       ...context,
+      messageId: job.messageId,
       providerConnectionId: job.account.businessId,
       sourceRecordId: inbound.sourceRecordId,
       sourceId: inbound.sourceId,
@@ -574,11 +578,26 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
     const reserveHydrated = () =>
       transaction(
         async (client) => {
-          const replyEvent = await load(client);
-          return createTikTokReplyReservation(client, transaction, {
-            ...job,
-            replyEvent,
-          })(request(job), new AbortController().signal);
+          let sending = false;
+          const dispatch = {
+            getTransactionStatus: () =>
+              sending ? client.getTransactionStatus() : null,
+            query: (...args) => {
+              assert.ok(sending);
+              return client.query(...args);
+            },
+          };
+          const { account, route, inbound, messageId, leaseId, attempt } = job;
+          const reserve = createTikTokDispatchReservation(
+            dispatch,
+            transaction,
+            { account, route, inbound, messageId, leaseId, attempt },
+            projection,
+          );
+          const signal = new AbortController().signal;
+          assert.equal(await reserve(request(job), signal), null);
+          sending = true;
+          return reserve(request(job), signal);
         },
         tenantId,
         true,
@@ -749,13 +768,8 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
       );
       await admin.query(
         `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256,state)
-        VALUES($1,$2,'MESSAGING_MESSAGE',$3,encode(digest($3::text,'sha256'),'hex'),'PENDING')`,
-        [tenantId, privacy, inbound.sourceRecordId],
-      );
-      await admin.query(
-        `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256,state)
-        VALUES($1,$2,'MESSAGING_MESSAGE',$3,encode(digest($3::text,'sha256'),'hex'),'PENDING')`,
-        [tenantId, privacy, retry.messageId],
+        SELECT $1,$2,'MESSAGING_MESSAGE',id,encode(digest(id,'sha256'),'hex'),'PENDING' FROM unnest($3::text[]) AS ids(id)`,
+        [tenantId, privacy, [inbound.sourceRecordId, retry.messageId]],
       );
       await admin.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [
         privacy,

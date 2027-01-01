@@ -5,6 +5,8 @@ import { z } from "zod";
 import { tiktokReplySeconds as windowSeconds } from "../../../packages/core/src/messaging-providers.js";
 import {
   type Dispatch,
+  type Source,
+  loadTikTokReplyEvent,
   eventDigest,
   eventTransaction,
   sourcePrivacy,
@@ -230,6 +232,37 @@ async function claim(
     ],
   );
   return result.rows[0]?.slot ?? null;
+}
+
+// The registry factory has no access to the dispatch transaction. Bind the
+// independently verified policy now and hydrate only during the scoped send.
+const policy = jobSchema.omit({ replyEvent: true });
+export function createTikTokDispatchReservation(
+  dispatch: Dispatch,
+  transaction: Transaction,
+  input: z.infer<typeof policy>,
+  source: Source,
+) {
+  const job = policy.safeParse(input).data;
+  return async (request: Readonly<ReplyRequest>, signal: AbortSignal) => {
+    if (
+      !job ||
+      signal.aborted ||
+      source.messageId !== job.messageId ||
+      source.sourceRecordId !== job.inbound.sourceRecordId
+    )
+      return null;
+    const replyEvent = await loadTikTokReplyEvent(
+      dispatch,
+      job.account,
+      source,
+    );
+    if (!replyEvent || signal.aborted) return null;
+    return createTikTokReplyReservation(dispatch, transaction, {
+      ...job,
+      replyEvent,
+    })(request, signal);
+  };
 }
 
 /** Server only. Pass the dispatch transaction after canonical route validation,
