@@ -41,6 +41,12 @@ export class SecretProvisioningService implements OnModuleDestroy {
     await this.request("/v1/store", { reference, value }, false);
   }
 
+  async storeMessagingCredential(reference: string, payload: unknown) {
+    validateReference(reference);
+    const value = messagingCredentialPayload(payload);
+    await this.request("/v1/store", { reference, value }, false);
+  }
+
   async storeBotActionCredential(reference: string, accessToken: string) {
     validateReference(reference);
     validateToken(accessToken, "action credential");
@@ -165,4 +171,28 @@ function secretSidecarWriteToken() {
   }
   if (process.env.NODE_ENV !== "production") return required("SECRET_SIDECAR_TOKEN");
   throw new Error("SECRET_SIDECAR_WRITE_TOKEN is required in production");
+}
+
+// The worker resolves flat string records only. Telegram requires the bot
+// token and webhook key together. Independent credentials get separate records.
+export function messagingCredentialPayload(input: unknown) {
+  if (!input || typeof input !== "object" || Object.getPrototypeOf(input) !== Object.prototype)
+    throw new Error("Invalid messaging credential");
+  const keys = Reflect.ownKeys(input);
+  if (keys.length !== 1 && !(keys.length === 2 && keys.includes("accessToken") && keys.includes("hmacKey")))
+    throw new Error("Invalid messaging credential");
+  const result: Record<string, string> = {};
+  for (const key of keys) {
+    const value: unknown = Object.getOwnPropertyDescriptor(input, key)?.value;
+    if (typeof key !== "string" || !["accessToken", "hmacKey", "apiKey", "token", "value"].includes(key)
+      || typeof value !== "string" || Buffer.byteLength(value) > 4096
+      || /[\p{Cc}\p{Cf}\p{Cs}]|secret:\/\//iu.test(value) || !value.trim())
+      throw new Error("Invalid messaging credential");
+    validateToken(value, "messaging credential");
+    result[key] = value;
+  }
+  // Both sidecars cap the complete UTF-8 request at 16 KiB.
+  if (Buffer.byteLength(JSON.stringify(result)) > 16_384 - 512 - 32)
+    throw new Error("Invalid messaging credential");
+  return Object.freeze(result);
 }

@@ -7,6 +7,11 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
+import {
+  stageMessagingCredentials,
+  adoptMessagingCredentials,
+} from "../services/control-api/dist/messaging-credentials.js";
+import { SecretCleanupRepository } from "../services/control-api/dist/secret-cleanup.repository.js";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -46,7 +51,11 @@ async function operator(admin, existing) {
 }
 
 const status = (code) => (error) => error.getStatus?.() === code;
-export async function verifyMessagingProvisioning(adminUrl, appUrl) {
+export async function verifyMessagingProvisioning(
+  adminUrl,
+  appUrl,
+  cleanupUrl,
+) {
   const admin = new Client({ connectionString: adminUrl });
   const previous = process.env.DATABASE_URL;
   process.env.DATABASE_URL = appUrl;
@@ -207,6 +216,18 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       ]);
     }
 
+    await verifyCredentialStages({
+      db,
+      admin,
+      owner,
+      peer,
+      other,
+      stage,
+      claim,
+      rows,
+      cleanupUrl,
+    });
+
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
     const custom = await stage(owner, "custom_http", sms);
@@ -243,5 +264,268 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     return { reserved: 4 };
   } finally {
     await Promise.all([db.onModuleDestroy(), admin.end()]);
+  }
+}
+
+async function verifyCredentialStages({
+  db,
+  admin,
+  owner,
+  peer,
+  other,
+  stage,
+  claim,
+  rows,
+  cleanupUrl,
+}) {
+  const previous = process.env.SECRET_CLEANUP_DATABASE_URL;
+  process.env.SECRET_CLEANUP_DATABASE_URL = cleanupUrl;
+  const cleanup = new SecretCleanupRepository();
+  if (previous === undefined) delete process.env.SECRET_CLEANUP_DATABASE_URL;
+  else process.env.SECRET_CLEANUP_DATABASE_URL = previous;
+  try {
+    const requestId = randomUUID();
+    const reserve = async () => {
+      const { provider, connectionId, version } = await claim(
+        owner,
+        await stage(owner),
+      );
+      return { provider, connectionId, expectedVersion: version };
+    };
+    const values = {
+      primary: { accessToken: "synthetic-messaging-token" },
+      signing: { hmacKey: "synthetic-signing-key" },
+    };
+    const writes = [];
+    const writer = {
+      async storeMessagingCredential(ref, value) {
+        writes.push({ ref, value });
+      },
+    };
+    const store = (reservation, actor = owner, secrets = writer) =>
+      stageMessagingCredentials(
+        db,
+        secrets,
+        actor,
+        requestId,
+        reservation,
+        values,
+      );
+    const adopt = (reservation, id, activate, actor = owner) =>
+      adoptMessagingCredentials(
+        db,
+        actor,
+        requestId,
+        reservation,
+        id,
+        activate,
+      );
+    const state = async (id) =>
+      (
+        await rows(
+          "SELECT state FROM messaging_credential_stages WHERE id=$1",
+          [id],
+        )
+      )[0]?.state;
+    const expire = (id) =>
+      admin.query(
+        "UPDATE messaging_credential_stages SET expires_at='-infinity' WHERE id=$1",
+        [id],
+      );
+    const claimCleanup = () => cleanup.claimMessagingCredentials(100);
+    const binding = await reserve();
+    for (const actor of [peer, other])
+      await assert.rejects(store(binding, actor), status(409));
+    await assert.rejects(
+      store(binding, { ...owner, authenticationMethods: [] }),
+      status(403),
+    );
+    for (const change of [{ expectedVersion: 3 }, { provider: "telegram" }])
+      await assert.rejects(store({ ...binding, ...change }), status(409));
+    await assert.rejects(
+      store({ ...binding, secretReference: "secret://invalid" }),
+      status(400),
+    );
+    assert.deepEqual(writes, []);
+
+    const receipt = await store(binding);
+    const { stageId } = receipt;
+    assert.deepEqual(Object.keys(receipt), ["stageId"]);
+    assert.equal(await state(stageId), "READY");
+    await assert.rejects(store(binding), status(409));
+    assert.deepEqual(
+      writes.map((w) => w.value),
+      Object.values(values),
+    );
+    const prefix = `secret://${owner.tenantId}/connections/${binding.connectionId}/slack/`;
+    assert.notEqual(writes[0].ref, writes[1].ref);
+    for (const { ref } of writes) {
+      assert.ok(ref.startsWith(prefix));
+      assert.match(
+        ref.slice(prefix.length),
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u,
+      );
+    }
+    assert.deepEqual(
+      await db.rows(
+        other.tenantId,
+        "SELECT id FROM messaging_credential_stages WHERE id=$1",
+        [stageId],
+      ),
+      [],
+    );
+    const denied = (error) => error.code === "42501";
+    for (const sql of [
+      "UPDATE messaging_credential_stages SET credential_ids=ARRAY[gen_random_uuid()]",
+      "DELETE FROM messaging_credential_stages",
+      "SELECT * FROM app.claim_messaging_credential_cleanup(1)",
+      "SELECT app.complete_messaging_credential_cleanup(gen_random_uuid())",
+    ])
+      await assert.rejects(rows(sql), denied);
+    await cleanup.completeMessagingCredentials(stageId);
+    assert.equal(await state(stageId), "READY");
+    assert.deepEqual(await claimCleanup(), []);
+    for (const actor of [peer, other])
+      await assert.rejects(
+        adopt(binding, stageId, assert.fail, actor),
+        status(409),
+      );
+    await assert.rejects(
+      adopt(await reserve(), stageId, assert.fail),
+      status(409),
+    );
+    await assert.rejects(
+      adopt(binding, stageId, async () => {}),
+      status(409),
+    );
+
+    const activate = async (client, refs) => {
+      assert.deepEqual(refs, {
+        primary: writes[0].ref,
+        signing: writes[1].ref,
+      });
+      const {
+        rows: [revision],
+      } = await client.query(
+        `INSERT INTO messaging_connection_revisions
+           (tenant_id,connection_id,revision_no,state,capability_snapshot,activated_at)
+         VALUES ($1,$2,1,'ACTIVE',$3,now()) RETURNING id`,
+        [owner.tenantId, binding.connectionId, providerCapabilities.slack],
+      );
+      await client.query(
+        `UPDATE messaging_connections SET state='WORKING',active_revision_id=$2,
+           version=version+1,secret_reference=$3 WHERE id=$1`,
+        [binding.connectionId, revision.id, refs.primary],
+      );
+    };
+    await assert.rejects(
+      adopt(binding, stageId, async (...args) => {
+        await activate(...args);
+        throw new Error("synthetic rollback");
+      }),
+      /synthetic rollback/,
+    );
+    assert.equal(await state(stageId), "READY");
+    await adopt(binding, stageId, async (client, refs) => {
+      await activate(client, refs);
+      assert.deepEqual(await claimCleanup(), []);
+    });
+    await expire(stageId);
+    assert.equal(await state(stageId), "BOUND");
+    assert.deepEqual(await claimCleanup(), []);
+    await assert.rejects(adopt(binding, stageId, assert.fail), status(409));
+
+    const stale = await reserve();
+    const expired = await store(stale);
+    await expire(expired.stageId);
+    await assert.rejects(
+      adopt(stale, expired.stageId, assert.fail),
+      status(409),
+    );
+    // A competing locker wins. The expired row must remain unclaimed.
+    await db.withTenant(owner.tenantId, async (client) => {
+      await client.query(
+        "SELECT id FROM messaging_credential_stages WHERE id=$1 FOR UPDATE",
+        [expired.stageId],
+      );
+      assert.deepEqual(await claimCleanup(), []);
+    });
+    const [task] = await claimCleanup();
+    assert.equal(task.id, expired.stageId);
+    assert.deepEqual(
+      task.credential_ids.map((id) =>
+        writes.some((w) => w.ref.endsWith("/" + id)),
+      ),
+      [true, true],
+    );
+    assert.deepEqual(await claimCleanup(), []);
+    await admin.query(
+      "UPDATE messaging_credential_stages SET retry_at='-infinity',expires_at='infinity' WHERE id=$1",
+      [task.id],
+    );
+    await assert.rejects(adopt(stale, task.id, assert.fail), status(409));
+    assert.deepEqual(await claimCleanup(), [task]);
+    await cleanup.completeMessagingCredentials(task.id);
+    assert.equal(await state(task.id), undefined);
+
+    // The other session must see the durable set before any store, even if
+    // the process loses the response and the writer's transaction rolls back.
+    const partial = await reserve();
+    const observed = [];
+    const fail = {
+      async storeMessagingCredential(ref, value) {
+        const result = await admin.query(
+          "SELECT id,state FROM messaging_credential_stages WHERE connection_id=$1",
+          [partial.connectionId],
+        );
+        observed.push(result.rows[0]);
+        if (value.hmacKey) throw new Error(ref + value.hmacKey);
+      },
+    };
+    await assert.rejects(
+      store(partial, owner, fail),
+      (error) =>
+        status(503)(error) &&
+        !/secret:|synthetic-/u.test(JSON.stringify(error)),
+    );
+    assert.equal(observed.length, 2);
+    assert.deepEqual(observed[0], observed[1]);
+    assert.equal(observed[0].state, "WRITING");
+    const lost = observed[0].id;
+    await assert.rejects(adopt(partial, lost, assert.fail), status(409));
+    await expire(lost);
+    const [abandoned] = await claimCleanup();
+    assert.equal(abandoned.id, lost);
+    assert.equal(abandoned.credential_ids.length, 2);
+    await cleanup.completeMessagingCredentials(lost);
+
+    const changed = await reserve();
+    const ready = await store(changed);
+    await rows(
+      "UPDATE messaging_connections SET version=version+1 WHERE id=$1",
+      [changed.connectionId],
+    );
+    await assert.rejects(
+      adopt(changed, ready.stageId, assert.fail),
+      status(409),
+    );
+    await admin.query("DELETE FROM messaging_connections WHERE id=$1", [
+      changed.connectionId,
+    ]);
+    assert.deepEqual(
+      (await claimCleanup()).map((row) => row.id),
+      [ready.stageId],
+    );
+    await cleanup.completeMessagingCredentials(ready.stageId);
+    const audit = await rows("SELECT * FROM audit_events WHERE target_id=$1", [
+      stageId,
+    ]);
+    assert.equal(audit.length, 3);
+    assert.doesNotMatch(
+      JSON.stringify(audit),
+      /secret:\/\/|synthetic-|credential_ids|binding_sha256/u,
+    );
+  } finally {
+    await cleanup.onModuleDestroy();
   }
 }

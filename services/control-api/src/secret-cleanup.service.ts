@@ -9,7 +9,7 @@ import {
   type SecretCleanupStore,
   type SecretCleanupTask,
 } from "./secret-cleanup.repository.js";
-import { isTenantOwnedSecretReference } from "./connection-secret-reference.js";
+import { isTenantOwnedSecretReference, messagingCredentialReferences } from "./connection-secret-reference.js";
 
 export type SecretCleanupDrainResult = {
   claimed: number;
@@ -115,12 +115,30 @@ export class SecretCleanupService implements OnApplicationBootstrap, OnModuleDes
   private async runScheduled() {
     try {
       await this.drainOnce();
-      await deleteUnusedWebhookSecrets(this.repository, this.secrets);
+      await Promise.all([
+        deleteUnusedWebhookSecrets(this.repository, this.secrets),
+        deleteMessagingCredentials(this.repository, this.secrets),
+      ]);
     } catch {
       // References and provider details are intentionally excluded from logs.
       process.stderr.write(`${JSON.stringify({ level: "error", event: "secret-cleanup.tick.failed" })}\n`);
     }
   }
+}
+
+/** An interrupted batch remains DELETING. Finish each set independently. */
+export async function deleteMessagingCredentials(
+  repository: Pick<SecretCleanupRepository, "claimMessagingCredentials" | "completeMessagingCredentials">,
+  secrets: SecretWriter,
+) {
+  const stages = await repository.claimMessagingCredentials(10);
+  const outcomes = await Promise.allSettled(stages.map(async (stage) => {
+    for (const reference of messagingCredentialReferences(stage))
+      await secrets.deleteSecret(reference);
+    await repository.completeMessagingCredentials(stage.id);
+  }));
+  if (outcomes.some(outcome => outcome.status === "rejected"))
+    throw new Error("Messaging credential cleanup incomplete");
 }
 
 /** Deleting twice is harmless, so an interrupted run simply repeats. */

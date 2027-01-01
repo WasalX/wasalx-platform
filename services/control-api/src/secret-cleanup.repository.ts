@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { Pool } from "pg";
+import type { MessagingCredentialAddress } from "./connection-secret-reference.js";
 
 export type SecretCleanupTask = {
   id: string;
@@ -57,6 +58,16 @@ export class SecretCleanupRepository implements SecretCleanupStore, OnModuleDest
       maxAttempts: row.max_attempts,
       fencingToken: safeFencingToken(row.fencing_token),
     }));
+  }
+
+  async claimMessagingCredentials(limit: number) {
+    return (await this.pool.query<MessagingCredentialAddress & { id: string }>(
+      "SELECT * FROM app.claim_messaging_credential_cleanup($1)", [limit],
+    )).rows;
+  }
+
+  async completeMessagingCredentials(id: string) {
+    await this.pool.query("SELECT app.complete_messaging_credential_cleanup($1)", [id]);
   }
 
   async unusedWebhookSecrets(limit: number) {
