@@ -635,7 +635,7 @@
     "reason": "Canonical Slack Web API default endpoint for the adapter."
   },
   {
-    "path": "packages/connectors/src/slack/index.ts",
+    "path": "packages/connectors/src/slack/oauth.ts",
     "literal": "https://slack.com/oauth/v2/authorize",
     "reason": "Canonical Slack OAuth v2 authorization endpoint for the adapter."
   },
