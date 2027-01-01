@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { seedBillingRevenue } from "./support/billing-revenue.mjs";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -390,6 +391,8 @@ if (
           "Worker mode replay returned the original response with one audit row per applied change",
         );
 
+        phase = "billing revenue fixture";
+        await seedBillingRevenue(resources.admin);
         phase = "registered cases";
         await withSignedPublicDeletionClock(
           resources.admin,

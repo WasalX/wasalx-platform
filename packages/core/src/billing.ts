@@ -219,6 +219,24 @@ export type BillingInvoicePage = {
   invoices: BillingInvoice[];
   nextCursor: string | null;
 };
+type BillingAmounts = Record<BillingCurrency, number>;
+export type BillingRevenuePage = {
+  mrrMinor: BillingAmounts;
+  arrMinor: BillingAmounts;
+  arAging: { current: BillingAmounts; pastDue: BillingAmounts };
+  delinquency: {
+    invoiceId: string;
+    tenantId: string;
+    tenantName: string;
+    currency: BillingCurrency;
+    dueMinor: number;
+    dueAt: string;
+    nextAction: "Contact payer" | "Monitor";
+    suspensionState:
+      NonNullable<BillingAccount["subscription"]>["lifecycleState"] | null;
+  }[];
+  nextCursor: string | null;
+};
 /** How many years the issued documents of a closed workspace are kept. */
 export const BILLING_RECORD_YEARS = { minimum: 6, maximum: 30 } as const;
 export type BillingSettings = {

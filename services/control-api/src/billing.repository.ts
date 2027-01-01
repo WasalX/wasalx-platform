@@ -4,6 +4,7 @@ import type {
   BillingCatalog,
   BillingInvoice,
   BillingInvoicePage,
+  BillingRevenuePage,
 } from "@wasalx/core/billing";
 import { PlatformOperationsRepository } from "./platform-operations.repository.js";
 import { operationHash } from "./platform-operations.service.js";
@@ -136,13 +137,7 @@ export class BillingRepository {
     return (await this.operations.jsonFunction(
       "SELECT app.operator_billing_revenue($1,$2,$3,$4) AS result",
       [cursor, limit, actor.subject, actor.requestId],
-    )) as unknown as {
-      mrrMinor: number;
-      arrMinor: number;
-      arAging: { current: number; pastDue: number };
-      delinquency: unknown[];
-      nextCursor: string | null;
-    };
+    )) as unknown as BillingRevenuePage;
   }
   adjustment(
     input: {

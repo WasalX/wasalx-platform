@@ -325,7 +325,7 @@ export class PlatformBillingController {
   ) {
     return this.run(() =>
       this.billing.revenue(
-        cursor ? parsed(() => billingId(cursor)) : null,
+        cursor === undefined ? null : parsed(() => billingId(cursor)),
         listLimit(limit),
         actor(request),
       ),

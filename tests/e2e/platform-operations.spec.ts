@@ -14,7 +14,7 @@ import type {
   TenantOperation,
   WorkspaceClosure,
 } from "../../app/platform/platform-types";
-import { formatDuration, formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
+import { formatCurrency, formatDuration, formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont, expectTableKeyCellsOnScreen } from "./design-evidence.fixture";
@@ -1563,3 +1563,106 @@ for (const theme of ["dark", "light"] as const) {
     await verifyStaleSuspension(page, testInfo, theme);
   });
 }
+
+test("revenue uses currency totals and pages the signed invoice queue without gaps", async ({
+  page,
+}) => {
+  const billing = page.locator("#billing");
+  const queue = billing.getByRole("region", {
+    name: t("operatorBilling.revenue.delinquency"),
+  });
+  const rows = queue.getByRole("listitem");
+  const next = queue.getByRole("button", {
+    name: t("operatorBilling.revenue.next"),
+    exact: true,
+  });
+  const previous = queue.getByRole("button", {
+    name: t("operatorBilling.revenue.previous"),
+    exact: true,
+  });
+  const cursors: (string | null)[] = [];
+  await page.route(
+    (url) => url.pathname === `${api}/billing/revenue`,
+    async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      cursors.push(query.get("cursor"));
+      if (cursors.length === 2) return route.fulfill({ status: 503, json: {} });
+      return route.continue();
+    },
+  );
+  await openPlatformPlace(page, "billing");
+  await billing
+    .getByRole("button", {
+      name: t("operatorBilling.section.revenue"),
+      exact: true,
+    })
+    .click();
+  const totals = billing.getByRole("region", {
+    name: t("operatorBilling.revenue.title"),
+  });
+  await expect(totals.locator("dd")).toHaveText([
+    formatCurrency(20.01, "SAR", locale),
+    formatCurrency(10.01, "USD", locale),
+    formatCurrency(240.06, "SAR", locale),
+    formatCurrency(120.13, "USD", locale),
+    formatCurrency(0, "SAR", locale),
+    formatCurrency(11.02, "USD", locale),
+    formatCurrency(2012.01, "SAR", locale),
+    formatCurrency(0, "USD", locale),
+  ]);
+  await expect(previous).toBeDisabled();
+  await expect(rows.first()).toContainText(
+    t("operatorBilling.revenue.contact"),
+  );
+  await expect(rows.first()).toContainText(
+    t("operatorBilling.revenue.state.SUSPENDED"),
+  );
+  await expect(queue).not.toContainText("SUSPENDED");
+  if (locale === "ar") await expect(queue).not.toContainText("Contact payer");
+  await expect(queue).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
+  await expect(next).toBeVisible();
+  expect(await billing.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+
+  const amounts = rows.locator("p:nth-child(2) bdi");
+  const expected = Array.from({ length: 201 }, (_, i) =>
+    formatCurrency((901 + i) / 100, "SAR", locale),
+  );
+  expected.push(formatCurrency(11.02, "USD", locale));
+  await expect(amounts).toHaveText(expected.slice(0, 50));
+  await next.click();
+  const alert = queue.getByRole("alert");
+  await expect(alert).toContainText(t("operatorBilling.errors.load"));
+  await expect(amounts).toHaveText(expected.slice(0, 50));
+  await alert.getByRole("button", { name: t("billing.retry") }).click();
+  await expect(alert).toHaveCount(0);
+  for (let start = 50; start <= 200; start += 50) {
+    if (start !== 50) await next.click();
+    await expect(amounts).toHaveText(expected.slice(start, start + 50));
+  }
+  await expect(next).toBeDisabled();
+  await expect(rows.last()).toContainText(t("operatorBilling.revenue.monitor"));
+  await expect(rows.last()).toContainText(
+    t("operatorBilling.revenue.state.NONE"),
+  );
+  if (locale === "ar") await expect(queue).not.toContainText("Monitor");
+  await previous.click();
+  await expect(amounts).toHaveText(expected.slice(150, 200));
+  const cursor = (n: number) =>
+    `41000000-1000-4000-8000-${String(n).padStart(12, "0")}`;
+  expect(cursors).toEqual([
+    null,
+    cursor(50),
+    cursor(50),
+    cursor(100),
+    cursor(150),
+    cursor(200),
+    cursor(150),
+  ]);
+});
