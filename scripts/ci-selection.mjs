@@ -46,6 +46,7 @@ const postgresCoreScenarios = [
 // A test helper can run inside a larger registered scenario. Select its
 // parent even when no migration or database source file changed.
 const postgresTestScenarios = [
+  ["tests/custom-http-lifecycle-postgres.mjs", "customHttpLifecycle"],
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
