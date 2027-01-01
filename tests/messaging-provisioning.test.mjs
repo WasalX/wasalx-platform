@@ -17,6 +17,7 @@ import {
   SlackOAuthV2,
   SLACK_CHANNEL_CAPABILITIES,
 } from "../services/connector-worker/dist/packages/connectors/src/slack/index.js";
+import { stageMessagingCredentials as stageSet } from "../services/control-api/dist/messaging-credentials.js";
 import { TELEGRAM_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/telegram/index.js";
 import { INSTAGRAM_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/instagram/index.js";
 import { MESSENGER_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/messenger/index.js";
@@ -450,5 +451,94 @@ test("the setup context starts the Slack installer without a credential or activ
   assert.doesNotMatch(
     JSON.stringify(context),
     /secret|configuration|capability|Synthetic/iu,
+  );
+});
+
+test("only committed reservation metadata reaches SQL, each field gets its own sidecar write", async (t) => {
+  const { db, writes } = fixture(t);
+  const custom = { ...claim, provider: "custom_http", channelType: "SMS" };
+  const receipt = await reserve(db, owner, "test", custom);
+  const binding = writes.find(({ sql }) => sql.includes("FOR UPDATE")).args[4];
+  const reservation = { ...custom, expectedVersion: receipt.version };
+  const id = "40000000-0000-4000-8000-000000000001";
+  const deadline = new Date((now + 60) * 1000);
+  const ids = [1, 2, 3].map((n) => `50000000-0000-4000-8000-00000000000${n}`);
+  const values = {
+    primary: { value: "synthetic-token-for-testing" },
+    username: { value: "synthetic-username-for-testing" },
+    webhook: { hmacKey: "synthetic-signing-key" },
+  };
+  const fields = Object.keys(values);
+  const stageRow = {
+    id,
+    tenant_id: owner.tenantId,
+    connection_id: custom.connectionId,
+    provider: custom.provider,
+    credential_ids: ids,
+    write_before: deadline,
+    fields,
+  };
+  const sqlArgs = [],
+    stored = [];
+  let commits = 0;
+  const database = {
+    async withTenant(tenant, operation) {
+      const result = await db.withTenant(tenant, (client) =>
+        operation({
+          async query(sql, args) {
+            sqlArgs.push(args);
+            if (sql.includes("INSERT INTO messaging_credential_stages")) {
+              assert.deepEqual(args, [
+                tenant,
+                custom.connectionId,
+                receipt.version,
+                custom.provider,
+                binding,
+                Object.keys(values),
+              ]);
+              return { rows: [{ id }] };
+            }
+            if (sql.includes("FROM messaging_credential_stages"))
+              return { rows: [stageRow] };
+            if (sql.includes("UPDATE messaging_credential_stages")) {
+              assert.deepEqual(args, [id, "READY"]);
+              return { rowCount: 1 };
+            }
+            if (sql.includes("SELECT 1 WHERE NOT EXISTS"))
+              return { rowCount: 1 };
+            return client.query(sql, args);
+          },
+        }),
+      );
+      commits++;
+      return result;
+    },
+  };
+  const writer = {
+    async storeMessagingCredential(ref, value, writeBefore) {
+      stored.push({ commits, ref, value, writeBefore });
+    },
+  };
+  assert.deepEqual(
+    await stageSet(database, writer, owner, "test", reservation, values),
+    { stageId: id, version: receipt.version },
+  );
+  assert.equal(commits, 2);
+  assert.equal(
+    writes.filter((w) => w.sql.includes("UPDATE messaging_connections")).length,
+    1,
+  );
+  assert.deepEqual(
+    stored,
+    Object.values(values).map((value, i) => ({
+      commits: 1,
+      writeBefore: deadline.toISOString(),
+      ref: `secret://${owner.tenantId}/connections/${custom.connectionId}/custom_http/${ids[i]}`,
+      value,
+    })),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(sqlArgs),
+    /synthetic-token|synthetic-username|synthetic-signing|secret:\/\//u,
   );
 });

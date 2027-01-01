@@ -46,3 +46,18 @@ export function isTenantOwnedSecretReference(reference: string, tenantId: string
   }
   return isOwnedSecretReference(reference,{kind:"routing",tenantId});
 }
+
+/** Only generated UUIDs from the durable staging row. No input reference or
+ * parsing here. Runtime read authority belongs to the locked active revision. */
+export type MessagingCredentialAddress = {
+  tenant_id: string;
+  connection_id: string;
+  provider: string;
+  credential_ids: string[];
+};
+
+export function messagingCredentialReferences(row: MessagingCredentialAddress) {
+  return row.credential_ids.map(
+    (id) => `secret://${row.tenant_id}/connections/${row.connection_id}/${row.provider}/${id}`,
+  );
+}

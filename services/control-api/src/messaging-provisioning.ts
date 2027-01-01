@@ -105,6 +105,18 @@ async function lockCatalog(
 type Stage = ReturnType<typeof StageMessagingConnection.parse>;
 type Reservation = ReturnType<typeof ReserveMessagingConnection.parse>;
 
+const noChildren = `NOT EXISTS (SELECT FROM messaging_connection_revisions
+                                WHERE tenant_id=$1 AND connection_id=$2)
+                    AND NOT EXISTS (SELECT FROM messaging_webhook_routes
+                                WHERE tenant_id=$1 AND connection_id=$2)`;
+
+type ReservedOperation = (
+  client: PoolClient,
+  binding: string,
+  reservation: Reservation,
+  catalog: Catalog,
+) => Promise<void>;
+
 // The digest binds the staged version, even when rechecking a reservation
 // after the connection version has advanced.
 export async function withProvisioningBinding<T>(
@@ -120,6 +132,7 @@ export async function withProvisioningBinding<T>(
       ReturnType<typeof messagingProviderDescriptor>,
       "provider" | "channelType"
     > & { version: number },
+    catalog: Catalog,
   ) => Promise<T>,
 ) {
   if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
@@ -179,7 +192,7 @@ export async function withProvisioningBinding<T>(
         );
         if (locked.rowCount !== 1) throw conflict();
       }
-      return work(client, args, { provider, channelType, version });
+      return work(client, args, { provider, channelType, version }, catalog);
     });
   } catch (error) {
     if (
@@ -218,10 +231,7 @@ async function provision(
         : await client.query<{ version: string }>(
             `UPDATE messaging_connections c SET version=version+1,updated_at=now()
             WHERE tenant_id=$1 AND id=$2
-              AND NOT EXISTS (SELECT FROM messaging_connection_revisions
-                              WHERE tenant_id=$1 AND connection_id=c.id)
-              AND NOT EXISTS (SELECT FROM messaging_webhook_routes
-                              WHERE tenant_id=$1 AND connection_id=c.id)
+              AND ${noChildren}
            RETURNING version`,
             [tenantId, connectionId],
           );
@@ -271,4 +281,34 @@ export async function reserveMessagingConnection(
     throw new BadRequestException("Invalid messaging reservation");
   const receipt = await provision(db, actor, requestId, parsed.data);
   return { ...receipt, tenantId: actor.tenantId, actorId: actor.userId };
+}
+
+/** Revalidate the exact reservation after provider IO. expectedVersion is the
+ * version returned by reserveMessagingConnection, one past the staged version. */
+export async function withReservedMessagingConnection(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  input: unknown,
+  operation: ReservedOperation,
+) {
+  const parsed = ReserveMessagingConnection.safeParse(input);
+  if (!parsed.success || parsed.data.expectedVersion < 2)
+    throw new BadRequestException("Invalid messaging reservation");
+  const reservation = parsed.data;
+  await withProvisioningBinding(
+    db,
+    actor,
+    requestId,
+    { ...reservation, expectedVersion: reservation.expectedVersion - 1 },
+    true,
+    async (client, args, _binding, catalog) => {
+      const clean = await client.query(`SELECT 1 WHERE ${noChildren}`, [
+        actor.tenantId,
+        reservation.connectionId,
+      ]);
+      if (clean.rowCount !== 1) throw conflict();
+      await operation(client, args[4], reservation, catalog);
+    },
+  );
 }
