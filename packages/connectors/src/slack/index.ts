@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import {
   cancelResponseBody,
+  fetchOnceWithPool,
   fetchWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
@@ -655,12 +656,13 @@ export class SlackAdapter
       "bot token",
       binding,
     );
+    const request = mutation ? fetchOnceWithPool : fetchWithPool;
     const maxAttempts = mutation ? 1 : MAX_RETRIES + 1;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
-        const response = await fetchWithPool(
+        const response = await request(
           endpoint,
           {
             method: "POST",

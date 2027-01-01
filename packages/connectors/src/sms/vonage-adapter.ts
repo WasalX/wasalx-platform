@@ -61,6 +61,7 @@ const binding = vonageWebhookSettings
       );
     },
   );
+export { binding as vonageSmsBinding };
 export type VonageSmsConfig = z.input<typeof binding>;
 type SigningScope = Pick<
   VonageSmsConfig,

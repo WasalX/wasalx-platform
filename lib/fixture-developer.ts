@@ -5,6 +5,10 @@ import {
   MAX_ACTIVE_API_KEYS,
   isApiKeyScope,
   isWebhookEventType,
+  isWebhookState,
+  webhookReplay,
+  webhookSettings,
+  WEBHOOK_LIMITS,
   parseWebhookUrl,
   WEBHOOK_SECRET_OVERLAP_HOURS,
   WEBHOOK_SECRET_PREFIX,
@@ -24,6 +28,9 @@ const ago = (minutes: number) =>
   new Date(Date.now() - minutes * 60_000).toISOString();
 const DAY = 1_440;
 
+const closed = { circuit_state: "CLOSED", circuit_opened_at: null, circuit_retry_at: null, consecutive_failures: 0 } as const;
+const cleared = { dead_lettered_at: null, dead_letter_reason: null };
+
 function initialState() {
   const webhook: WebhookRow = {
     id: "85000000-0000-4000-8000-000000000001",
@@ -32,7 +39,11 @@ function initialState() {
     event_types: ["case.created", "delivery.updated"],
     state: "ACTIVE",
     version: 1,
-    consecutive_failures: 1,
+    failure_threshold: WEBHOOK_LIMITS.failureThreshold.initial,
+    circuit_cooldown_seconds: WEBHOOK_LIMITS.circuitCooldownSeconds.initial,
+    circuit_state: "OPEN", circuit_opened_at: ago(1), circuit_retry_at: ago(-4),
+    consecutive_failures: WEBHOOK_LIMITS.failureThreshold.initial,
+    delivered_count: 12, failed_count: 10, dlq_count: 1, last_duration_ms: 10000,
     last_success_at: ago(95),
     last_failure_at: ago(12),
     created_at: ago(20 * DAY),
@@ -62,6 +73,7 @@ function initialState() {
       last_attempt_at: ago(minutes),
       completed_at: ago(minutes),
       created_at: ago(minutes),
+      ...cleared,
       ...part,
     };
   };
@@ -118,7 +130,7 @@ function initialState() {
           delivery(2, 95, { event_type: "case.created" }),
           delivery(3, 2 * DAY, {
             event_type: "delivery.updated",
-            state: "FAILED",
+            state: "DEAD_LETTER", dead_lettered_at: ago(1), dead_letter_reason: "TIMED_OUT",
             attempts: 8,
             response_status: null,
             error_code: "TIMED_OUT",
@@ -245,7 +257,11 @@ export function fixtureDeveloperRequest(
       !events.every(isWebhookEventType)
     )
       throw fail(400, "The events are invalid");
+    const settings = webhookSettings(body);
+    if (!settings) throw fail(400, "Invalid circuit settings");
     const input = {
+      failure_threshold: settings.failureThreshold ?? webhook?.failure_threshold ?? WEBHOOK_LIMITS.failureThreshold.initial,
+      circuit_cooldown_seconds: settings.circuitCooldownSeconds ?? webhook?.circuit_cooldown_seconds ?? WEBHOOK_LIMITS.circuitCooldownSeconds.initial,
       url,
       description: String(body.description ?? "").trim(),
       event_types: events,
@@ -254,6 +270,7 @@ export function fixtureDeveloperRequest(
     if (webhook) {
       if (body.expectedVersion !== webhook.version)
         throw fail(409, "The webhook changed", "VERSION_CONFLICT");
+      if (url !== webhook.url || body.state !== webhook.state) Object.assign(webhook, closed);
       return Object.assign(webhook, input, {
         state: body.state === "PAUSED" ? "PAUSED" : "ACTIVE",
         version: webhook.version + 1,
@@ -264,7 +281,7 @@ export function fixtureDeveloperRequest(
       id: randomUUID(),
       state: "ACTIVE",
       version: 1,
-      consecutive_failures: 0,
+      ...closed, delivered_count: 0, failed_count: 0, dlq_count: 0, last_duration_ms: null,
       last_success_at: null,
       last_failure_at: null,
       created_at: now,
@@ -285,25 +302,32 @@ export function fixtureDeveloperRequest(
       overlap_hours: WEBHOOK_SECRET_OVERLAP_HOURS,
     };
   const log = state.deliveries.get(webhook.id) ?? [];
-  if (method === "GET") return fixtureListPage(log, query);
+  if (method === "GET") {
+    if (query.state !== undefined && !isWebhookState(query.state)) throw fail(400, "Invalid state");
+    return fixtureListPage(log.filter(row => !query.state || row.state === query.state), query);
+  }
+  if (action === "circuit") return Object.assign(webhook, closed, { updated_at: now });
   if (webhook.state !== "ACTIVE")
     throw fail(409, "Turn the webhook on first", "WEBHOOK_PAUSED");
-  const answered = {
-    state: "SUCCEEDED",
-    attempts: 1,
-    available_at: now,
-    response_status: 200,
-    error_code: null,
-    duration_ms: 120,
-    last_attempt_at: now,
-    completed_at: now,
-  } as const;
-  webhook.consecutive_failures = 0;
-  webhook.last_success_at = now;
+  const queue = (row: WebhookDeliveryRow) => {
+    if (row.state === "DEAD_LETTER") webhook.dlq_count = Number(webhook.dlq_count) - 1;
+    Object.assign(row, cleared, { state: "PENDING", attempts: 0, available_at: now, completed_at: null });
+  };
+  if (deliveryId === "replay") {
+    const input = webhookReplay(body);
+    if (!input) throw fail(400, "Invalid replay options");
+    if (webhook.circuit_state === "OPEN") throw fail(409, "Reset the circuit first", "WEBHOOK_CIRCUIT_OPEN");
+    const rows = log.filter(row => row.state === input.state && (!input.deliveryIds || input.deliveryIds.includes(row.id)))
+      .sort((a,b) => (a.dead_lettered_at ?? "").localeCompare(b.dead_lettered_at ?? "") || a.id.localeCompare(b.id))
+      .slice(0, input.limit);
+    rows.forEach(queue);
+    return { replayed: rows.length, ids: rows.map(row => row.id) };
+  }
   if (action === "test") {
     const event_id = randomUUID();
     const row: WebhookDeliveryRow = {
-      ...answered,
+      ...cleared, state: "PENDING", attempts: 0, available_at: now, response_status: null,
+      error_code: null, duration_ms: null, last_attempt_at: null, completed_at: null,
       id: randomUUID(),
       event_id,
       event_type: WEBHOOK_TEST_EVENT,
@@ -321,6 +345,6 @@ export function fixtureDeveloperRequest(
   const row = log.find((item) => item.id === deliveryId);
   if (!row || row.state === "PENDING" || row.state === "SENDING")
     throw fail(409, "The event is still waiting", "DELIVERY_NOT_FINISHED");
-  Object.assign(row, answered);
+  queue(row);
   return { id: row.id };
 }

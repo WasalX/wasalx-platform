@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import dns from "node:dns/promises";
 import test from "node:test";
+import { Agent } from "undici";
 import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import { CustomProviderPingController } from "../services/control-api/dist/custom-provider-ping.controller.js";
 import { PermissionGuard } from "../services/control-api/dist/permission.guard.js";
@@ -89,10 +90,14 @@ test("the API accepts only a URL and audits redacted results under the authentic
   t.mock.method(dns.Resolver.prototype, "resolve6", async () => {
     throw Object.assign(new Error(), { code: "ENODATA" });
   });
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    calls.push([url.href, init.method, init.headers]);
-    return new Response("secret", { status: 401 });
-  });
+  t.mock.method(
+    Agent.prototype,
+    "request",
+    async ({ origin, path, method, headers }) => {
+      calls.push([origin, path, method, headers]);
+      return { statusCode: 401, body: "secret" };
+    },
+  );
   const events = [];
   const controller = new CustomProviderPingController({
     withTenant: async (tenant, run) => {
@@ -154,6 +159,6 @@ test("the API accepts only a URL and audits redacted results under the authentic
     ]);
   }
   assert.deepEqual(calls, [
-    ["https://provider.example.test/", "HEAD", undefined],
+    ["https://93.184.216.34", "/", "HEAD", { host: "provider.example.test" }],
   ]);
 });
