@@ -1,3 +1,12 @@
+-- Pin the exact sending row, even after privacy removes both provider IDs.
+-- The existing (tenant_id,id) key on attempts is unique since 0175.
+ALTER TABLE public.delivery_outbox
+  ADD COLUMN canonical_effect_attempt_id uuid,
+  ADD CONSTRAINT delivery_canonical_effect_attempt_fk
+    FOREIGN KEY (tenant_id,canonical_effect_attempt_id) REFERENCES public.delivery_attempts(tenant_id,id);
+CREATE INDEX delivery_canonical_effect_attempt_idx ON public.delivery_outbox (tenant_id,canonical_effect_attempt_id)
+  WHERE canonical_effect_attempt_id IS NOT NULL;
+
 -- 0137's digest function is STRICT. A native delivery has no legacy connection,
 -- so bind its evidence to the messaging connection instead. Never switch a
 -- delivery between the two authorities, including when clearing evidence.
@@ -6,8 +15,9 @@ RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public,app,pg_temp A
 DECLARE expected_digest text;
 BEGIN
   IF TG_OP='INSERT' THEN
-    IF NEW.connection_id IS NULL AND
-       (NEW.external_message_id IS NOT NULL OR NEW.external_message_id_sha256 IS NOT NULL) THEN
+    IF NEW.canonical_effect_attempt_id IS NOT NULL OR (NEW.connection_id IS NULL AND
+       (NEW.external_message_id IS NOT NULL OR NEW.external_message_id_sha256 IS NOT NULL
+        OR NEW.state IN ('SENT','DELIVERED','READ'))) THEN
       RAISE EXCEPTION 'Caller cannot insert canonical provider evidence' USING ERRCODE='23514';
     END IF;
     IF NEW.external_message_id IS NOT NULL THEN
@@ -19,6 +29,21 @@ BEGIN
   END IF;
   IF (OLD.connection_id IS NULL) <> (NEW.connection_id IS NULL) THEN
     RAISE EXCEPTION 'Delivery connection authority is immutable' USING ERRCODE='23514';
+  END IF;
+  IF NEW.canonical_effect_attempt_id IS DISTINCT FROM OLD.canonical_effect_attempt_id THEN
+    RAISE EXCEPTION 'Canonical effect attempt is immutable' USING ERRCODE='23514';
+  END IF;
+  -- A receipt may advance delivery status or report terminal failure. It
+  -- cannot reopen an accepted send or change which attempt was accepted.
+  IF OLD.canonical_effect_attempt_id IS NOT NULL AND (
+       NEW.attempts<>OLD.attempts OR (NEW.state<>OLD.state AND NOT (
+         (OLD.state='SENT' AND NEW.state IN ('DELIVERED','READ','FAILED_TERMINAL'))
+         OR (OLD.state='DELIVERED' AND NEW.state='READ')))) THEN
+    RAISE EXCEPTION 'Canonical effect cannot be reassigned or reopened' USING ERRCODE='23514';
+  END IF;
+  IF NEW.connection_id IS NULL AND NEW.content_redacted_at IS NULL
+     AND NEW.state IN ('SENT','DELIVERED','READ') AND NEW.external_message_id IS NULL THEN
+    RAISE EXCEPTION 'Canonical success requires provider evidence' USING ERRCODE='23514';
   END IF;
   IF NEW.connection_id IS NULL AND NEW.messaging_connection_id IS DISTINCT FROM OLD.messaging_connection_id THEN
     RAISE EXCEPTION 'Delivery messaging connection is immutable' USING ERRCODE='23514';
@@ -36,11 +61,16 @@ BEGIN
        OR NEW.safe_error IS NOT NULL OR NEW.content_redacted_at IS NOT NULL
        OR length(NEW.external_message_id) NOT BETWEEN 1 AND 512
        OR NEW.external_message_id ~ '[[:cntrl:]]|^[[:space:]]|[[:space:]]$'
-       OR NEW.external_message_id=NEW.id::text
-       OR NOT EXISTS (SELECT 1 FROM public.delivery_attempts a
-          WHERE a.tenant_id=OLD.tenant_id AND a.delivery_id=OLD.id AND a.attempt_number=OLD.attempts
-            AND a.state='SENDING' AND a.finished_at IS NULL AND a.external_message_id IS NULL) THEN
+       OR NEW.external_message_id=NEW.id::text THEN
       RAISE EXCEPTION 'Canonical provider evidence requires a worker success' USING ERRCODE='23514';
+    ELSE
+      SELECT a.id INTO NEW.canonical_effect_attempt_id FROM public.delivery_attempts a
+        WHERE a.tenant_id=OLD.tenant_id AND a.delivery_id=OLD.id AND a.attempt_number=OLD.attempts
+          AND a.state='SENDING' AND a.finished_at IS NULL AND a.external_message_id IS NULL
+        FOR UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Canonical provider evidence requires a sending attempt' USING ERRCODE='23514';
+      END IF;
     END IF;
   END IF;
   IF OLD.external_message_id_sha256 IS NOT NULL
@@ -63,10 +93,12 @@ BEGIN
 END;
 $$;
 
--- The original UPDATE OF list predates the messaging connection column.
-CREATE TRIGGER delivery_messaging_connection_immutable
-BEFORE UPDATE OF messaging_connection_id ON public.delivery_outbox
-FOR EACH ROW WHEN (OLD.connection_id IS NULL AND OLD.messaging_connection_id IS DISTINCT FROM NEW.messaging_connection_id)
+-- 0137 already covers every external ID change. Also guard updates that
+-- leave it untouched, including counter-only writes after redaction.
+CREATE TRIGGER delivery_canonical_effect_immutable
+BEFORE UPDATE OF messaging_connection_id,canonical_effect_attempt_id,attempts,state ON public.delivery_outbox
+FOR EACH ROW WHEN (OLD.external_message_id IS NOT DISTINCT FROM NEW.external_message_id
+  AND (OLD.connection_id IS NULL OR NEW.canonical_effect_attempt_id IS DISTINCT FROM OLD.canonical_effect_attempt_id))
 EXECUTE FUNCTION app.preserve_delivery_external_message_digest();
 
 -- Workers have no general channel or adapter catalog access. Read only the
@@ -135,6 +167,32 @@ $$;
 REVOKE ALL ON FUNCTION app.canonical_attempt_route_matches(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.canonical_attempt_route_matches(uuid) TO wasalx_connector_worker;
 
+-- Check the final rows, not just the outbox image in the worker's modifying
+-- CTE. No later statement may detach the route or fence it before commit.
+CREATE FUNCTION app.check_canonical_effect_pair() RETURNS trigger LANGUAGE plpgsql
+SET search_path=pg_catalog,public,app,pg_temp AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.delivery_outbox d
+    JOIN public.delivery_attempts a ON a.tenant_id=d.tenant_id AND a.delivery_id=d.id
+      AND a.id=d.canonical_effect_attempt_id AND a.attempt_number=d.attempts
+    WHERE d.tenant_id=NEW.tenant_id AND d.id=NEW.id AND d.canonical_effect_attempt_id=NEW.canonical_effect_attempt_id
+      AND d.state='SENT' AND a.state='SENT' AND a.finished_at=NEW.updated_at
+      AND d.external_message_id=NEW.external_message_id AND a.external_message_id=d.external_message_id
+      AND d.external_message_id_sha256=NEW.external_message_id_sha256
+      AND d.lease_id IS NULL AND d.lease_expires_at IS NULL AND d.safe_error IS NULL AND a.safe_error IS NULL
+      AND app.canonical_attempt_route_matches(d.id)
+  ) THEN
+    RAISE EXCEPTION 'Canonical success requires a matching accepted attempt' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION app.check_canonical_effect_pair() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER delivery_canonical_effect_pair AFTER UPDATE ON public.delivery_outbox
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (OLD.canonical_effect_attempt_id IS NULL AND NEW.canonical_effect_attempt_id IS NOT NULL)
+  EXECUTE FUNCTION app.check_canonical_effect_pair();
+
 -- Keep 0170's invoker rights, worker check, identity, billing and redaction
 -- guards. Only the native route may finish without a legacy connection.
 CREATE OR REPLACE FUNCTION app.preserve_meta_attempt_effect() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public,app,pg_temp AS $$
@@ -142,12 +200,21 @@ BEGIN
  IF TG_OP='DELETE' THEN
   IF OLD.meta_billing_admission IS NOT NULL AND NOT(OLD.meta_billing_admission ? 'redacted') THEN
    RAISE EXCEPTION 'Meta attempted request evidence must be retained' USING ERRCODE='55000'; END IF;
+  IF EXISTS (SELECT 1 FROM public.delivery_outbox d WHERE d.tenant_id=OLD.tenant_id AND d.id=OLD.delivery_id
+    AND d.canonical_effect_attempt_id=OLD.id) THEN
+   RAISE EXCEPTION 'Canonical attempted request evidence must be retained' USING ERRCODE='55000'; END IF;
   RETURN OLD;
  END IF;
  IF TG_OP='INSERT' THEN
   IF NEW.external_message_id IS NOT NULL THEN RAISE EXCEPTION 'Caller cannot insert provider effect evidence' USING ERRCODE='23514'; END IF;
   RETURN NEW;
  END IF;
+ IF OLD.state='SENT' AND
+    (NEW.id,NEW.tenant_id,NEW.delivery_id,NEW.attempt_number,NEW.state,NEW.started_at,NEW.finished_at,NEW.safe_error)
+    IS DISTINCT FROM (OLD.id,OLD.tenant_id,OLD.delivery_id,OLD.attempt_number,OLD.state,OLD.started_at,OLD.finished_at,OLD.safe_error)
+    AND EXISTS (SELECT 1 FROM public.delivery_outbox d WHERE d.tenant_id=OLD.tenant_id AND d.id=OLD.delivery_id
+      AND d.canonical_effect_attempt_id=OLD.id) THEN
+  RAISE EXCEPTION 'Canonical accepted attempt is immutable' USING ERRCODE='23514'; END IF;
  IF (OLD.meta_billing_admission IS NOT NULL OR NEW.meta_billing_admission IS NOT NULL
   OR OLD.external_message_id IS NOT NULL OR NEW.external_message_id IS NOT NULL)
   AND (NEW.id,NEW.tenant_id,NEW.delivery_id,NEW.attempt_number) IS DISTINCT FROM (OLD.id,OLD.tenant_id,OLD.delivery_id,OLD.attempt_number) THEN
@@ -163,7 +230,8 @@ BEGIN
      AND d.state IN('SENT','DELIVERED','READ') AND d.external_message_id=NEW.external_message_id
      AND d.attempts=OLD.attempt_number
      AND CASE WHEN d.connection_id IS NULL THEN
-       d.tenant_id=app.current_tenant_id() AND d.state='SENT' AND NEW.state='SENT'
+       d.tenant_id=app.current_tenant_id() AND d.canonical_effect_attempt_id=OLD.id
+       AND d.state='SENT' AND NEW.state='SENT'
        AND app.lock_current_active_tenant_for_event_admission()
        AND NEW.finished_at=d.updated_at AND NEW.finished_at=transaction_timestamp()
        AND d.attempts>0 AND d.lease_id IS NULL AND d.lease_expires_at IS NULL
