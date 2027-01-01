@@ -15,6 +15,7 @@ import {claimQuotedCommand,prepareQuotedCommand,readStoredQuotedCommand,resolveQ
 import {ticketCommandAdmission,ticketCommandDisposition} from '../services/connector-worker/dist/packages/core/src/ticket-command-guards.js';
 import {ticketEventSourceHash} from "../services/connector-worker/dist/packages/core/src/ticket-event-runtime.js";
 import {TicketCommandAuthorizationError} from "../services/connector-worker/dist/packages/core/src/ticket-event-flow.js";
+import { META_CHANNEL_CAPABILITIES, WAHA_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import { WahaAdapter } from "../services/connector-worker/dist/packages/connectors/src/waha.js";
 import { ProviderError } from "../services/connector-worker/dist/packages/connectors/src/types.js";
 import { signServiceJwt, ServiceAuthenticationError } from "../services/connector-worker/dist/packages/core/src/service-auth.js";
@@ -170,6 +171,84 @@ test("one invalid capability snapshot is terminally isolated from the rest of a 
   } finally { globalThis.fetch = previousFetch; }
   assert.deepEqual(failed, [{ id: "invalid-capability", retryable: false, safeError: invalid.capabilitySnapshotError, errorCode: "CAPABILITY_SNAPSHOT_INVALID" }]);
   assert.deepEqual(completed, ["valid-capability"]);
+});
+
+const historicalCapabilities = ({
+  text, media, location, choices, templates, flows, reactions, groups, direct, customerServiceWindowSeconds,
+}) => ({ text, media, location, choices, templates, flows, reactions, groups, direct, customerServiceWindowSeconds });
+
+test("persisted capabilities must be complete even when registration supplies defaults", () => {
+  const current = WAHA_CHANNEL_CAPABILITIES;
+  const historical = historicalCapabilities(current);
+  assert.match(deliveryCapabilityFields(undefined).capabilitySnapshotError ?? "", /invalid/u);
+  for (const snapshot of [current, historical]) {
+    assert.deepEqual(deliveryCapabilityFields(snapshot), { capabilitySnapshot: snapshot });
+    for (const key of Object.keys(snapshot)) {
+      const missing = { ...snapshot };
+      delete missing[key];
+      for (const invalid of [missing, { ...missing, unexpected: true }]) {
+        assert.match(deliveryCapabilityFields(invalid).capabilitySnapshotError ?? "", /invalid/u, key);
+      }
+    }
+  }
+  for (const change of [
+    { threads: null }, { userInitiatedOnly: "false" }, { authModes: [null] },
+    { authModes: ["OTHER"] }, { authModes: Array(10).fill("API_KEY") },
+    { regionalAvailability: "UNKNOWN" }, { customerServiceWindowSeconds: -1 },
+    { privateReplyFromCommentWindowSeconds: 0.5 }, { privateReplyFromCommentWindowSeconds: 2 ** 53 },
+  ]) {
+    assert.match(deliveryCapabilityFields({ ...current, ...change }).capabilitySnapshotError ?? "", /invalid/u);
+  }
+});
+
+test("WAHA and Meta dispatch null, historical and current snapshots but stop policy drift before staging", async t => {
+  const token = "synthetic-meta-token-for-proof";
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ id: "wamid.waha", messages: [{ id: "wamid.meta" }] }));
+  for (const [job, current] of [
+    [{ ...agentReplyDelivery, recipientType: "GROUP", groupId: "12025550120@g.us",
+      botConversationId: undefined, directOrigin: undefined }, WAHA_CHANNEL_CAPABILITIES],
+    [metaDelivery(metadataProof(token)), META_CHANNEL_CAPABILITIES],
+  ]) {
+    const calls = [];
+    const historical = historicalCapabilities(current);
+    const repository = {
+      claimBotActions: async () => [], claimStatuses: async () => [],
+      claimDeliveries: async () => [job], beginSend: async () => { calls.push("begin"); return true; },
+      assertMetaDeliveryContextCurrent: async () => {}, metaInheritedTemplateContext: async () => null,
+      complete: async () => calls.push("complete"), outcomeUnknown: async () => assert.fail("unexpected send"),
+      fail: async (_job, _lease, retryable, reason) => calls.push([retryable, reason]),
+    };
+    const processor = new DeliveryProcessor(repository, { resolve: async () => ({ apiKey: "synthetic", accessToken: token }) },
+      { metaGraphVersion: "v24.0", metaAppId: "123450987" });
+    const dispatch = async snapshot => {
+      calls.length = 0;
+      fetch.mock.resetCalls();
+      Object.assign(job, { capabilitySnapshot: undefined, capabilitySnapshotError: undefined }, deliveryCapabilityFields(snapshot));
+      await processor.drainTenant(job.tenantId);
+    };
+    for (const snapshot of [null, historical, Object.fromEntries(Object.entries(current).reverse())]) {
+      await dispatch(snapshot);
+      assert.deepEqual(calls, ["begin", "complete"], job.provider);
+      assert.equal(fetch.mock.callCount(), 1);
+    }
+    const drift = [
+      { ...historical, direct: false },
+      ...Object.entries(current).filter(([, value]) => typeof value === "boolean")
+        .map(([key, value]) => ({ ...current, [key]: !value })),
+      { ...current, privateReplyFromCommentWindowSeconds: 0 },
+      { ...current, customerServiceWindowSeconds: 42 },
+      { ...current, regionalAvailability: "REGIONAL_RESTRICTED" },
+      { ...current, authModes: ["BOT_TOKEN"] },
+      { ...current, authModes: current.authModes.toReversed() },
+      { ...current, choices: "NONE" },
+    ];
+    for (const snapshot of drift) {
+      await dispatch(snapshot);
+      assert.deepEqual(calls, [[false, "The outbound capability snapshot no longer matches the registered adapter."]]);
+      assert.equal(fetch.mock.callCount(), 0);
+    }
+  }
 });
 
 test("agent reply completes during a read timeout, with bounded signal backoff and inbound deduplication", async t => {

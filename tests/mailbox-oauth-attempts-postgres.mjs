@@ -341,4 +341,5 @@ export async function verifyMailboxOAuthAttempts({
   assert.equal(await backlog(), 1);
   await start();
   assert.equal(await backlog(), 0);
+  return { database, target, principal, now };
 }
