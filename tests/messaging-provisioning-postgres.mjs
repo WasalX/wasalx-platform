@@ -12,11 +12,13 @@ import {
 import {
   stageMessagingCredentials as stageSet,
   adoptMessagingCredentials as adoptSet,
+  registerTelegramWebhook,
 } from "../services/control-api/dist/messaging-credentials.js";
 import {
   claimRouteProof,
   stageArgs,
 } from "../services/control-api/dist/messaging-route-preissuance.js";
+import { reserveMessagingProviderIdentity } from "../services/control-api/dist/messaging-provider-identity.js";
 import { SecretCleanupRepository } from "../services/control-api/dist/secret-cleanup.repository.js";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
@@ -331,6 +333,17 @@ export async function verifyMessagingProvisioning(
       actors,
       reserve,
     );
+
+    await verifyTelegramRegistration({
+      db,
+      admin,
+      owner,
+      other,
+      stage,
+      claim,
+      requestId,
+      rows,
+    });
 
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
@@ -742,4 +755,233 @@ async function verifyRouteProofClaims(
   assert.equal(task.id, stageId);
   await cleanup.completeMessagingCredentials(task.id);
   assert.deepEqual(await read(), []);
+}
+
+async function verifyTelegramRegistration({
+  db,
+  admin,
+  owner,
+  other,
+  stage,
+  claim,
+  requestId,
+  rows,
+}) {
+  const { tenantId, userId: actorId } = owner;
+  const prepare = async (botId) => {
+    const { connectionId, version, provider } = await claim(
+      owner,
+      await stage(owner, "telegram"),
+    );
+    const reservation = { connectionId, expectedVersion: version, provider };
+    let claimId, reference;
+    // Seed the retained getMe identity independently of the controller.
+    await withReservedMessagingConnection(
+      db,
+      owner,
+      requestId,
+      reservation,
+      async (client) => {
+        const pending = await reserveMessagingProviderIdentity(
+          client,
+          {
+            tenantId,
+            connectionId,
+            connectionVersion: String(version),
+            revisionId: null,
+          },
+          { provider, botId },
+          { action: "BIND" },
+        );
+        assert.equal(pending.status, "STARTED");
+        claimId = pending.claimId;
+      },
+    );
+    const primary = {
+      accessToken: botId + ":synthetic_registration",
+      hmacKey: "s".repeat(43),
+    };
+    const store = () =>
+      stageSet(
+        db,
+        {
+          async storeMessagingCredential(ref, value) {
+            assert.deepEqual(value, primary);
+            reference = ref;
+          },
+        },
+        owner,
+        requestId,
+        reservation,
+        { primary },
+      );
+    const { stageId } = await store();
+    const scope = {
+      tenantId,
+      actorId,
+      connectionId,
+      version,
+      botId,
+      claimId,
+      stageId,
+    };
+    const run = (callback, input = scope, actor = owner) =>
+      registerTelegramWebhook(
+        db,
+        actor,
+        requestId,
+        input,
+        { groupId: "45" },
+        callback,
+      );
+    const read = async () =>
+      (
+        await rows(
+          `SELECT s.state,s.route_id,s.route_token_sha256,c.active_revision_id,c.version,c.secret_reference
+         FROM messaging_credential_stages s
+         JOIN messaging_connections c ON c.tenant_id=s.tenant_id AND c.id=s.owner_id
+        WHERE s.id=$1`,
+          [stageId],
+        )
+      )[0];
+    return { scope, reference, run, read, store };
+  };
+  const { scope, reference, run, read } = await prepare("803731912");
+  const { connectionId, stageId, botId } = scope;
+  let calls = 0,
+    token;
+  const register = async (claim) => {
+    calls++;
+    token = claim.routeToken;
+    const committed = await read();
+    assert.equal(claim.secretReference, reference);
+    assert.equal(committed.state, "READY");
+    assert.ok(committed.route_id);
+    assert.equal(
+      committed.route_token_sha256,
+      createHash("sha256").update(token).digest("hex"),
+    );
+    assert.equal(committed.active_revision_id, null);
+    return { registered: true };
+  };
+  for (const change of [
+    { stageId: randomUUID() },
+    { claimId: randomUUID() },
+    { botId: "803731913" },
+    { version: 3 },
+  ])
+    await assert.rejects(run(register, { ...scope, ...change }), status(409));
+  await assert.rejects(
+    run(
+      register,
+      { ...scope, actorId: other.userId, tenantId: other.tenantId },
+      other,
+    ),
+    status(409),
+  );
+  assert.equal(calls, 0);
+  assert.equal((await read()).route_token_sha256, null);
+
+  const outcomes = await Promise.allSettled([run(register), run(register)]);
+  assert.equal(calls, 1);
+  assert.equal(outcomes.filter((r) => r.status === "fulfilled").length, 1);
+  assert.ok(status(409)(outcomes.find((r) => r.status === "rejected").reason));
+  const bound = await read();
+  assert.equal(bound.state, "BOUND");
+  assert.equal(bound.version, "3");
+  assert.equal(bound.secret_reference, reference);
+  assert.deepEqual(
+    await rows(
+      `SELECT c.provider_connection_id,r.configuration,w.id,w.route_token_hash
+       FROM messaging_connections c
+       JOIN messaging_connection_revisions r ON r.tenant_id=c.tenant_id AND r.id=c.active_revision_id
+       JOIN messaging_webhook_routes w ON w.tenant_id=c.tenant_id AND w.connection_id=c.id
+        AND w.revision_id=r.id AND w.connection_version=c.version
+      WHERE c.id=$1 AND c.state='WORKING' AND r.state='ACTIVE' AND w.state='ACTIVE'`,
+      [connectionId],
+    ),
+    [
+      {
+        provider_connection_id: botId,
+        configuration: {
+          stageId,
+          installation: { botId },
+          zammadHandoff: { groupId: "45" },
+        },
+        id: bound.route_id,
+        route_token_hash: bound.route_token_sha256,
+      },
+    ],
+  );
+  const audit = await rows(
+    "SELECT * FROM audit_events WHERE target_id=ANY($1::text[])",
+    [[stageId, connectionId, bound.route_id, bound.active_revision_id]],
+  );
+  assert.equal(audit.filter((r) => r.target_id === stageId).length, 4);
+  for (const secret of [token, reference, bound.route_token_sha256])
+    assert.ok(!JSON.stringify(audit).includes(secret));
+  await assert.rejects(run(register), status(409));
+  assert.equal(calls, 1);
+
+  const lost = await prepare("803731914");
+  let attempts = 0;
+  const fail = async () => {
+    attempts++;
+    throw new Error("uncertain");
+  };
+  await assert.rejects(lost.run(fail), status(409));
+  const pending = await lost.read();
+  assert.equal(pending.state, "READY");
+  assert.ok(pending.route_id && pending.route_token_sha256);
+  assert.equal(pending.active_revision_id, null);
+  await assert.rejects(lost.run(fail), status(409));
+  assert.equal(attempts, 1);
+  assert.deepEqual(await lost.read(), pending);
+  // Even removal of an expired cleanup row cannot reset the pending claim.
+  await admin.query("DELETE FROM messaging_credential_stages WHERE id=$1", [
+    lost.scope.stageId,
+  ]);
+  const replacement = await lost.store();
+  await assert.rejects(
+    lost.run(fail, { ...lost.scope, ...replacement }),
+    status(409),
+  );
+  assert.equal(attempts, 1);
+
+  // Simulate a collision outside the caller's RLS view before adoption.
+  const collision = await prepare("803731915");
+  const foreign = await stage(other, "telegram");
+  await assert.rejects(
+    collision.run(async (claim) => {
+      await db.rows(
+        other.tenantId,
+        `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,provider_path,route_token_hash)
+       VALUES($1,$2,'telegram',$3)`,
+        [
+          other.tenantId,
+          foreign.connectionId,
+          createHash("sha256").update(claim.routeToken).digest("hex"),
+        ],
+      );
+      return { registered: true };
+    }),
+    status(409),
+  );
+  const foreignRoute = await db.rows(
+    other.tenantId,
+    "SELECT route_token_hash FROM messaging_webhook_routes WHERE connection_id=$1",
+    [foreign.connectionId],
+  );
+  const rejected = await collision.read();
+  assert.deepEqual(foreignRoute, [
+    { route_token_hash: rejected.route_token_sha256 },
+  ]);
+  assert.ok(rejected.route_id);
+  assert.equal(rejected.state, "READY");
+  assert.equal(rejected.active_revision_id, null);
+  const identity = await admin.query(
+    "SELECT confirmed FROM messaging_provider_identities WHERE id=$1",
+    [collision.scope.connectionId],
+  );
+  assert.deepEqual(identity.rows, [{ confirmed: false }]);
 }

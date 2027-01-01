@@ -119,6 +119,10 @@ Pass the trusted receipt’s digest as the final argument to `adoptMessagingCred
 
 This internal contract enables no traffic. Keep Twilio disabled until the registered SMS provider, sender verification, revision-bound route resolver and worker checks are all available.
 
+For Telegram first registration, use the internal [registerTelegramWebhook](../services/control-api/src/messaging-credentials.ts) after verified staging reaches `READY`. Pass the database, authenticated principal, request ID, the server-retained `{tenantId, actorId, connectionId, version, stageId, claimId, botId}`, optional trusted `{groupId}` (or `undefined`) and the registration callback. Keep the primary credential limited to `{accessToken, hmacKey}`. The revision-bound webhook resolver must be installed before dispatch.
+
+The callback runs once outside SQL with the exact `register` claim and its non-enumerable `routeToken`. Supply that object directly to the Telegram setup adapter. Verify the staged bot and current webhook ownership, dispatch `setWebhook` once and return `{registered: true}` only on positive confirmation. Never log the URL, serialize the token, retry an uncertain mutation or recover by staging again. Reconcile the pending claim with fresh provider evidence. Adoption rechecks authorization and ownership and atomically binds the primary reference, route and revision containing `stageId`, `installation.botId` and optional `zammadHandoff`. This helper has no HTTP entry point.
+
 ## Case workspace health
 
 Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often

@@ -4,6 +4,7 @@ import {
   type ReserveMessagingConnection,
 } from "@wasalx/core/messaging-providers";
 import { SMS_PROVIDER_IDS } from "@wasalx/core/sms";
+import { isUUID } from "class-validator";
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
@@ -12,6 +13,7 @@ import {
   type MessagingCredentialAddress,
 } from "./connection-secret-reference.js";
 import type { DatabaseService } from "./database.service.js";
+import { reserveMessagingProviderIdentity } from "./messaging-provider-identity.js";
 import { withReservedMessagingConnection } from "./messaging-provisioning.js";
 import type { Principal } from "./types.js";
 import { sha256Hex } from "./webhook-security.js";
@@ -27,6 +29,11 @@ type Scope<P extends string> = Readonly<{
 }>;
 type Proof = Readonly<{ routeToken: string; routeTokenHash: string }>;
 const unavailable = () => new ConflictException("Messaging route unavailable");
+
+async function generateRouteProof() {
+  const routeToken = randomBytes(32).toString("base64url");
+  return { routeToken, routeTokenHash: await sha256Hex(routeToken) };
+}
 
 export function requiresRouteProof(provider: string) {
   return provider === SMS_PROVIDER_IDS.twilio;
@@ -72,8 +79,7 @@ export async function preissueMessagingWebhookRoute<P extends string>(
         reservation.expectedVersion !== version
       )
         throw unavailable();
-      const routeToken = randomBytes(32).toString("base64url");
-      const routeTokenHash = await sha256Hex(routeToken);
+      const { routeToken, routeTokenHash } = await generateRouteProof();
       const result = await client.query(
         `INSERT INTO messaging_credential_stages
            (tenant_id,connection_id,connection_version,provider,binding_sha256,fields,route_token_sha256)
@@ -200,8 +206,8 @@ export async function assertActiveMessagingRouteProof(
 ) {
   if (
     client.getTransactionStatus() !== "T" ||
-    !requiresRouteProof(proof.provider) ||
-    proof.channelType !== "SMS" ||
+    (!(requiresRouteProof(proof.provider) && proof.channelType === "SMS") &&
+      !(proof.provider === "telegram" && proof.channelType === "TELEGRAM")) ||
     typeof proof.connectionVersion !== "string" ||
     !/^[1-9]\d{0,18}$/u.test(proof.connectionVersion) ||
     typeof proof.routeTokenHash !== "string" ||
@@ -243,11 +249,17 @@ export async function assertActiveMessagingRouteProof(
         AND c.state='WORKING' AND c.legacy_connection_id IS NULL AND s.connection_version=c.version-1
         AND s.provider=$5 AND s.id=$7 AND s.state='BOUND' AND s.route_token_sha256=$8
         AND r.configuration->>'stageId'=s.id::text
+        AND (s.provider<>'telegram' OR
+             c.provider_connection_id=r.configuration->'installation'->>'botId')
       FOR SHARE OF c,r,s,w,a,t`,
     args,
   );
   const row = locked.rows[0];
-  if (!row || row.secret_reference !== messagingCredentialReferences(row)[0])
+  if (
+    locked.rowCount !== 1 ||
+    !row ||
+    row.secret_reference !== messagingCredentialReferences(row)[0]
+  )
     throw unavailable();
   const current = await client.query(
     `SELECT 1 FROM app.resolve_active_messaging_webhook_route($5,$8)
@@ -256,4 +268,163 @@ export async function assertActiveMessagingRouteProof(
     [...args.slice(0, 6), row.route_id, args[7]],
   );
   if (current.rowCount !== 1) throw unavailable();
+}
+
+// The retained server binding from verified bot staging. Never construct it
+// from HTTP parameters or a client-supplied credential or reference.
+export type TelegramRegistrationBinding = Readonly<{
+  tenantId: string;
+  actorId: string;
+  connectionId: string;
+  version: number;
+  stageId: string;
+  claimId: string;
+  botId: string;
+}>;
+export type TelegramRegistration = Readonly<{
+  operation: "register";
+  tenantId: string;
+  connectionId: string;
+  botId: string;
+  secretReference: string;
+  routeToken: string;
+}>;
+
+export async function lockPendingTelegramClaim(
+  client: PoolClient,
+  scope: TelegramRegistrationBinding,
+) {
+  const { tenantId, connectionId, version, claimId, botId } = scope;
+  const owner = {
+    tenantId,
+    connectionId,
+    connectionVersion: String(version),
+    revisionId: null,
+  };
+  const identity = { provider: "telegram", botId } as const;
+  const intent = { action: "BIND" } as const;
+  const pending = await reserveMessagingProviderIdentity(
+    client,
+    owner,
+    identity,
+    intent,
+  );
+  // STARTED would mean the verified staging claim was missing or replaced.
+  // Roll back that transition too. CONFIRMED never permits another mutation.
+  if (pending.status !== "PENDING" || pending.claimId !== claimId)
+    throw unavailable();
+  return { owner, identity, intent };
+}
+
+/** Commit the right to dispatch before exposing a token to the trusted
+ * registration callback. A failed commit or a lost response is never retried. */
+export async function dispatchTelegramRegistration(
+  db: Pick<DatabaseService, "withTenant">,
+  actor: Principal,
+  requestId: string,
+  input: TelegramRegistrationBinding,
+  register: (claim: TelegramRegistration) => Promise<{ registered: true }>,
+) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Object.getPrototypeOf(input) !== Object.prototype
+  )
+    throw unavailable();
+  const { tenantId, actorId, connectionId, version, botId, stageId, claimId } =
+    input;
+  const scope = Object.freeze({
+    tenantId,
+    actorId,
+    connectionId,
+    version,
+    botId,
+    stageId,
+    claimId,
+  });
+  if (
+    !isUUID(stageId, "4") ||
+    !isUUID(claimId, "4") ||
+    Reflect.ownKeys(input).length !== Object.keys(scope).length ||
+    !Object.entries(scope).every(
+      ([key, value]) =>
+        Object.getOwnPropertyDescriptor(input, key)?.value === value,
+    )
+  )
+    throw unavailable();
+  if (
+    tenantId !== actor.tenantId ||
+    actorId !== actor.userId ||
+    typeof register !== "function"
+  )
+    throw unavailable();
+  const reservation = {
+    connectionId,
+    provider: "telegram",
+    expectedVersion: version,
+  } as const;
+  let receipt:
+    (Proof & { routeId: string; secretReference: string }) | undefined;
+  await withReservedMessagingConnection(
+    db,
+    actor,
+    requestId,
+    reservation,
+    async (client, binding) => {
+      await lockPendingTelegramClaim(client, scope);
+      const proof = await generateRouteProof();
+      const result = await client.query<
+        MessagingCredentialAddress & { route_id: string | null }
+      >(
+        `SELECT tenant_id,connection_id,provider,credential_ids,
+                app.claim_telegram_registration($1,$2,$3,$4,$5,$6,$7) AS route_id
+           FROM messaging_credential_stages
+          WHERE tenant_id=$1 AND owner_id=$2 AND connection_version=$3 AND binding_sha256=$4
+            AND id=$5 AND provider='telegram' AND state='READY'
+            AND to_regprocedure('app.resolve_active_messaging_webhook_route(text,text)') IS NOT NULL`,
+        [
+          tenantId,
+          connectionId,
+          version,
+          binding,
+          stageId,
+          claimId,
+          proof.routeTokenHash,
+        ],
+      );
+      const row = result.rows[0];
+      if (
+        result.rowCount !== 1 ||
+        !row?.route_id ||
+        row.credential_ids.length !== 1
+      )
+        throw unavailable();
+      receipt = {
+        ...proof,
+        routeId: row.route_id,
+        secretReference: messagingCredentialReferences(row)[0],
+      };
+    },
+  );
+  if (!receipt) throw unavailable();
+  const { routeToken, routeId, routeTokenHash, secretReference } = receipt;
+  const claim = Object.freeze(
+    Object.defineProperty(
+      { operation: "register", tenantId, connectionId, botId, secretReference },
+      "routeToken",
+      { value: routeToken },
+    ),
+  ) as TelegramRegistration;
+  try {
+    const result = await register(claim);
+    if (
+      !isDeepStrictEqual(result, { registered: true }) ||
+      Reflect.ownKeys(result).length !== 1
+    )
+      throw unavailable();
+  } catch {
+    // Provider exceptions can contain the complete registration URL.
+    throw unavailable();
+  }
+  return { scope, reservation, routeId, routeTokenHash, secretReference };
 }
