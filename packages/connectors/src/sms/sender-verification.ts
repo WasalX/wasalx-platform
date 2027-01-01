@@ -11,12 +11,12 @@ const { twilio, vonage, unifonic } = SMS_PROVIDER_IDS;
 const owner = {
   tenantId: z.uuid(),
   connectionId: MessagingStageReceipt.shape.connectionId,
+  version: MessagingStageReceipt.shape.version.gt(1),
 };
 const reservation = z.strictObject({
   ...owner,
   actorId: z.uuid(),
   provider: z.enum(SMS_PROVIDER_IDS),
-  version: MessagingStageReceipt.shape.version.gt(1),
   state: z.literal("PROVISIONING"),
   channelType: z.literal("SMS"),
 });
@@ -82,6 +82,9 @@ function matchCredentials(row: Approval, material: object) {
   const digest = createHash("sha256")
     .update(
       JSON.stringify([
+        row.tenantId,
+        row.connectionId,
+        row.version,
         row.provider,
         values.get("token"),
         apiKey,
@@ -115,6 +118,7 @@ function evidence(
   if (
     row.tenantId !== scope.tenantId ||
     row.connectionId !== scope.connectionId ||
+    row.version !== scope.version ||
     row.provider !== scope.provider
   )
     return null;
@@ -160,57 +164,58 @@ function evidence(
   }
 }
 
-/** One instance per authenticated handoff. Re-read the approval against the
- * actual staged provider material immediately before adopting the revision. */
+/** One instance per authenticated handoff. The lifecycle must adopt the exact
+ * stage written by this request. Never fetch the primary again for this check. */
 export function smsSenderVerifier(secrets: Secrets) {
   let started = false;
-  let pin: { scope: Scope; row: Approval } | undefined;
+  let pin: { scope: Scope; row: Approval; settings: object } | undefined;
 
-  async function read(
-    input: unknown,
-    settings: object,
-    credentials: object,
-    expected?: Scope,
-  ) {
-    try {
-      const scope = reservation.parse(input);
-      if (expected && !isDeepStrictEqual(scope, expected)) return null;
-      const { tenantId, connectionId } = scope;
-      const raw = await secrets.resolveSmsSenderApproval({
-        tenantId,
-        connectionId,
-      });
-      const record: unknown = JSON.parse(raw);
-      // A duplicate field (including an escaped spelling) cannot round-trip.
-      if (JSON.stringify(record) !== raw) return null;
-      const row = approval.parse(record);
-      const proof = evidence(scope, row, settings, credentials);
-      return proof && { scope, row, proof };
-    } catch {
-      // Sidecar and schema errors may contain private configuration.
-      return null;
-    }
+  async function read({ tenantId, connectionId }: Scope) {
+    const raw = await secrets.resolveSmsSenderApproval({
+      tenantId,
+      connectionId,
+    });
+    const record: unknown = JSON.parse(raw);
+    // A duplicate field (including an escaped spelling) cannot round-trip.
+    if (JSON.stringify(record) !== raw) return null;
+    return approval.parse(record);
   }
 
   return {
     async verifySender(input: unknown, settings: object, credentials: object) {
       if (started) return null;
       started = true;
-      const verified = await read(input, settings, credentials);
-      if (!verified) return null;
-      pin = { scope: verified.scope, row: verified.row };
-      return verified.proof;
+      try {
+        const scope = reservation.parse(input);
+        const snapshot = structuredClone(settings);
+        const row = await read(scope);
+        if (!row) return null;
+        const verified = evidence(scope, row, snapshot, credentials);
+        if (verified) pin = { scope, row, settings: snapshot };
+        return verified;
+      } catch {
+        // Sidecar and schema errors may contain private configuration.
+        return null;
+      }
     },
-    async recheckForAdoption(
-      input: unknown,
-      settings: object,
-      credentials: object,
-    ) {
+    async recheckForAdoption(input: unknown, settings: object) {
       const initial = pin;
       pin = undefined;
-      if (!initial) return false;
-      const current = await read(input, settings, credentials, initial.scope);
-      return !!current && isDeepStrictEqual(initial.row, current.row);
+      if (!initial || arguments.length !== 2) return false;
+      try {
+        const sameReservation = () =>
+          isDeepStrictEqual(initial.scope, input) &&
+          isDeepStrictEqual(initial.settings, settings);
+        if (!sameReservation()) return false;
+        // The captured record includes the previously verified credential
+        // commitment. Neither a new credential nor a supplied digest is proof.
+        return (
+          isDeepStrictEqual(initial.row, await read(initial.scope)) &&
+          sameReservation()
+        );
+      } catch {
+        return false;
+      }
     },
   };
 }

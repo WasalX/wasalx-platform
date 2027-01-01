@@ -54,7 +54,8 @@ establish sender rights or possession of a separate callback secret. Leave the r
 part is unknown. Delete it on revocation and issue a fresh revision for every approval or rotation.
 
 Store a single string field `value` containing compact JSON in `JSON.stringify` format. Require
-`schema` (1), `revision` (new UUIDv4), `tenantId`, `connectionId`, `provider`, `sender` (canonical E.164),
+`schema` (1), `revision` (new UUIDv4), `tenantId`, `connectionId`, `version` (the exact numeric
+reservation version after consumption), `provider`, `sender` (canonical E.164),
 `credentialSha256` and exactly the applicable fields below. Keep approving identity, time and reason
 in the provisioning audit under that revision.
 
@@ -65,14 +66,16 @@ in the provisioning audit under that revision.
 | [Unifonic](https://docs.unifonic.com/articles/products-documentation/sms-03-sending-api) `unifonic-sms` | `accountId`, registered `senderId`, `deliveryReportsOnly` (true) | AppSid as token and dedicated report header secret |
 
 Compute `credentialSha256` as the lowercase hex SHA-256 of the UTF-8 bytes of
-`JSON.stringify([provider, token, apiKey ?? null, hmacKey ?? null])` from the verified values.
-Never obtain this digest, an approval flag or a secret reference from the setup form.
+`JSON.stringify([tenantId, connectionId, version, provider, token, apiKey ?? null, hmacKey ?? null])` from the verified values.
+Keep the digest inside the trusted secret manager and verifier. Never log it or accept a digest,
+approval flag or secret reference from the setup form. A new reservation requires fresh approval.
 
 Create one `smsSenderVerifier(webhookSecretService)` per authenticated reservation. Pass its
 `verifySender` to staging. Keep the proof private, including the Vonage API key used for comparison.
-Immediately before adoption call `recheckForAdoption(scope, settings, credentials)` on the same instance
-with the current reservation and the validated provider fields of the actual staged revision and primary
-secret. Exclude generated reference aliases and the separately verified Twilio route token. This one-use
-check requires an unchanged approval, actor and reservation version. Abort on false or loss of the
+Immediately before adoption call `recheckForAdoption(scope, settings)` on the same instance with the
+current server reservation and the same validated provider settings, excluding generated reference
+aliases. The one-use check rereads only the approval, compares it with the captured record and rejects
+any change to the approval, settings, actor or reservation version. Never reload the primary secret
+or accept credential parameters at adoption. Abort on false or loss of the
 in-memory handoff. The lifecycle must still authorize the actor, lock and compare the exact stage and
 route, and adopt atomically. This verifier alone enables no traffic.

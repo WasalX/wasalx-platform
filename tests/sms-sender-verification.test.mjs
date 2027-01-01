@@ -39,9 +39,22 @@ const unifonic = {
   mode: { deliveryReportsOnly: true },
 };
 
-function commitment(provider, { token, apiKey, hmacKey }) {
+function commitment(
+  { tenantId, connectionId, version, provider },
+  { token, apiKey, hmacKey },
+) {
   return createHash("sha256")
-    .update(JSON.stringify([provider, token, apiKey ?? null, hmacKey ?? null]))
+    .update(
+      JSON.stringify([
+        tenantId,
+        connectionId,
+        version,
+        provider,
+        token,
+        apiKey ?? null,
+        hmacKey ?? null,
+      ]),
+    )
     .digest("hex");
 }
 
@@ -70,11 +83,12 @@ function fixture(input = signed) {
   const row = {
     schema: 1,
     revision: uuid(4),
+    version: scope.version,
     ...owner,
     provider,
     ...binding,
     ...mode,
-    credentialSha256: commitment(provider, credentials),
+    credentialSha256: commitment(scope, credentials),
   };
   const reads = [];
   const f = {
@@ -93,8 +107,8 @@ function fixture(input = signed) {
   const verifier = smsSenderVerifier(f.secrets);
   return Object.assign(f, {
     verify: () => verifier.verifySender(f.scope, f.settings, f.credentials),
-    adopt: () =>
-      verifier.recheckForAdoption(f.scope, f.settings, f.credentials),
+    adopt: (...extra) =>
+      verifier.recheckForAdoption(f.scope, f.settings, ...extra),
   });
 }
 
@@ -122,7 +136,7 @@ for (const [name, input] of Object.entries({
       assert.equal(inspect(proof), "[SMS sender evidence]");
       assert.deepEqual(f.reads, [owner]);
       assert.equal(await f.verify(), null);
-      f.credentials = { ...input.credentials };
+      f.credentials = undefined;
       assert.equal(await f.adopt(), true);
       assert.equal(await f.adopt(), false);
       assert.deepEqual(f.reads, [owner, owner]);
@@ -145,13 +159,11 @@ for (const [name, input] of Object.entries({
 
         const g = fixture(input);
         assert.ok(await g.verify());
-        g.credentials = hidden(rotated);
-        assert.equal(await g.adopt(), false, field);
+        assert.equal(await g.adopt(hidden(rotated)), false, field);
 
         const h = fixture(input);
         assert.ok(await h.verify());
-        h.credentials = hidden(rotated);
-        h.row.credentialSha256 = commitment(input.provider, rotated);
+        h.row.credentialSha256 = commitment(h.scope, rotated);
         assert.equal(
           await h.adopt(),
           false,
@@ -172,10 +184,58 @@ test("concurrent calls cannot replace the reservation or reuse the adoption chec
   assert.deepEqual(f.reads, [owner, owner]);
 });
 
+test("neither an approval nor its credential digest transfers to another reservation", async () => {
+  for (const patch of [
+    { tenantId: uuid(8) },
+    { connectionId: uuid(8) },
+    { version: 3 },
+  ]) {
+    const f = fixture();
+    Object.assign(f.scope, patch);
+    assert.equal(await f.verify(), null);
+    const g = fixture();
+    Object.assign(g.scope, patch);
+    Object.assign(g.row, patch);
+    assert.equal(await g.verify(), null, "copied credential digest");
+    const h = fixture();
+    Object.assign(h.scope, patch);
+    Object.assign(h.row, patch);
+    h.row.credentialSha256 = commitment(h.scope, signed.credentials);
+    assert.ok(await h.verify());
+    assert.equal(await h.adopt(), true);
+  }
+});
+
+test("adoption accepts no client evidence and never returns the credential digest", async () => {
+  for (const input of [twilio, signed, vonage, unifonic]) {
+    const f = fixture(input);
+    const proof = await f.verify();
+    assert.ok(proof);
+    assert.ok(!Reflect.ownKeys(proof).includes("credentialSha256"));
+    assert.ok(
+      !inspect(proof, { showHidden: true, customInspect: false }).includes(
+        f.row.credentialSha256,
+      ),
+    );
+    assert.equal(await f.adopt(f.row.credentialSha256), false);
+    const g = fixture(input);
+    g.settings.credentialSha256 = g.row.credentialSha256;
+    assert.equal(await g.verify(), null);
+    const h = fixture(input);
+    h.credentials = hidden({
+      ...input.credentials,
+      credentialSha256: h.row.credentialSha256,
+    });
+    assert.equal(await h.verify(), null);
+  }
+});
+
 test("only independent, exact approval can attest to ownership and callback policy", async () => {
   for (const [input, patch] of [
     [signed, { tenantId: uuid(9) }],
     [signed, { connectionId: uuid(9) }],
+    [signed, { version: undefined }],
+    [signed, { version: 3 }],
     [signed, { provider: "future-sms" }],
     [signed, { provider: vonage.provider }],
     [signed, { sender: "+12025550124" }],
@@ -251,6 +311,7 @@ test("adoption rejects mismatched reservation, revoked approval and changed sett
   assert.equal(await fixture().adopt(), false);
   for (const mutate of [
     (f) => f.scope.version++,
+    (f) => f.row.version++,
     (f) => (f.scope.actorId = uuid(8)),
     (f) => (f.scope.tenantId = uuid(8)),
     (f) => (f.scope.connectionId = uuid(8)),
@@ -266,6 +327,22 @@ test("adoption rejects mismatched reservation, revoked approval and changed sett
     assert.equal(await f.adopt(), false);
     assert.equal(await f.adopt(), false);
     assert.equal(await f.verify(), null);
+  }
+});
+
+test("the reservation and settings must remain exact during the fresh approval read", async () => {
+  for (const mutate of [
+    (f) => f.scope.version++,
+    (f) => (f.settings.signing.algorithm = "HMAC_SHA1"),
+    (f) => f.settings.additionalOptOutKeywords.push("HALT"),
+  ]) {
+    const f = fixture();
+    assert.ok(await f.verify());
+    f.secrets.resolveSmsSenderApproval = async () => {
+      mutate(f);
+      return JSON.stringify(f.row);
+    };
+    assert.equal(await f.adopt(), false);
   }
 });
 
@@ -319,10 +396,7 @@ test("sidecar reads only the exact approval, uncached, with no caller reference 
   const verifier = smsSenderVerifier(secrets);
   assert.ok(await verifier.verifySender(f.scope, f.settings, f.credentials));
   body.value = JSON.stringify({ ...f.row, revision: uuid(9) });
-  assert.equal(
-    await verifier.recheckForAdoption(f.scope, f.settings, f.credentials),
-    false,
-  );
+  assert.equal(await verifier.recheckForAdoption(f.scope, f.settings), false);
   body.token = token;
   await assert.rejects(secrets.resolveSmsSenderApproval(owner), {
     message: "Webhook HMAC secret is invalid",
