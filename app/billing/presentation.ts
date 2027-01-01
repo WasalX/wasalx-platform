@@ -1,4 +1,5 @@
 import type {
+  BillingLimit,
   BillingInterval,
   BillingInvoice,
   BillingPlan,
@@ -55,9 +56,16 @@ const LIMIT_LABELS: Record<string, string> = {
   INBOUND_MESSAGES: "billing.limit.received",
   MEDIA_BYTES: "billing.limit.media",
 };
-/** A limit added to the database shows its key until it has a name here. */
-export const limitLabel = (key: string, t: TenantTranslator) =>
-  LIMIT_LABELS[key] ? t(LIMIT_LABELS[key]) : key;
+export function limitLabel(
+  limit: string | Omit<BillingLimit, "value" | "enforcement">,
+  t: TenantTranslator,
+  locale?: Locale,
+) {
+  const { key, labelEn, labelAr } =
+    typeof limit === "string" ? { key: limit } : limit;
+  const label = locale === "ar" ? labelAr : labelEn;
+  return label?.trim() || (LIMIT_LABELS[key] ? t(LIMIT_LABELS[key]) : key);
+}
 
 export const limitValue = (key: string, value: number, locale: Locale) =>
   key.endsWith("_BYTES")
