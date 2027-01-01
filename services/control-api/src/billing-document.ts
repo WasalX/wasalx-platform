@@ -30,8 +30,11 @@ export function issuedDocument(
       number: source.number,
       issuedAt: new Date(source.issuedAt),
       invoice,
-      taxSarMinor: Math.round(invoice.taxMinor * invoice.sarRate),
-      totalSarMinor: Math.round(invoice.totalMinor * invoice.sarRate),
+      taxSarMinor:
+        invoice.taxSarMinor ?? Math.round(invoice.taxMinor * invoice.sarRate),
+      totalSarMinor:
+        invoice.totalSarMinor ??
+        Math.round(invoice.totalMinor * invoice.sarRate),
     }
   );
 }

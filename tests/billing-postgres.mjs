@@ -1,3 +1,4 @@
+import { verifyCommercialRenewals } from "./billing-renewal-postgres.mjs";
 import assert from "node:assert/strict";
 import { ContractTestPaymentGateway } from "../packages/core/dist/billing-gateway.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -520,6 +521,8 @@ export async function verifyBilling({
       },
       request_id: adjustmentRequest,
     });
+
+    await verifyCommercialRenewals(admin, starterV1.id, (await version(internal)).id);
 
     // Payments: partial, over and complete; overdue marks the subscription and payment clears it.
     invoice = (await invoices()).find((item) => item.planNameEn === "starter");

@@ -23,6 +23,8 @@ import {
   BILLING_INVOICE_STATES,
   billingEInvoiceProblems,
   billingId,
+  parseBillingAddonOverride,
+  parseBillingAdjustment,
   parseBillingCancellation,
   parseBillingOperatorCancellation,
   parseBillingPayment,
@@ -289,32 +291,12 @@ export class PlatformBillingController {
     @Param("addonId") addonId: string,
     @Body() body: unknown,
   ) {
-    const value = parsed(() => body as Record<string, unknown>);
-    const priceMinor =
-      value.priceMinor == null ? null : Number(value.priceMinor);
-    const quota = value.quota == null ? null : Number(value.quota);
-    if (
-      (priceMinor !== null &&
-        (!Number.isSafeInteger(priceMinor) || priceMinor < 0)) ||
-      (quota !== null && (!Number.isSafeInteger(quota) || quota < 0)) ||
-      (value.term !== null &&
-        value.term !== undefined &&
-        !["MONTH", "YEAR", "ONE_TIME"].includes(String(value.term)))
-    )
-      throw new BadRequestException("The add-on override is invalid");
-    return this.run(() =>
-      this.billing.addonOverride(
-        {
-          tenantId: parsed(() => billingId(tenantId)),
-          addonId: parsed(() => billingId(addonId)),
-          priceMinor,
-          quota,
-          term: value.term == null ? null : String(value.term),
-          expectedRevision: Number(value.expectedRevision ?? 0),
-        },
-        actor(request),
-      ),
-    );
+    const input = parsed(() => ({
+      tenantId: billingId(tenantId),
+      addonId: billingId(addonId),
+      ...parseBillingAddonOverride(body),
+    }));
+    return this.run(() => this.billing.addonOverride(input, actor(request)));
   }
 
   @Get("revenue")
@@ -341,33 +323,10 @@ export class PlatformBillingController {
   ) {
     if (!key || key.trim() !== key || key.length > 255)
       throw new BadRequestException("A valid idempotency key is required");
-    const input = parsed(() => {
-      const value = body as Record<string, unknown>;
-      const tenantId = billingId(value.tenantId);
-      const amountMinor = Number(value.amountMinor);
-      if (
-        !Number.isSafeInteger(amountMinor) ||
-        amountMinor <= 0 ||
-        !["CREDIT", "DEBIT"].includes(String(value.kind)) ||
-        !["SAR", "USD"].includes(String(value.currency)) ||
-        typeof value.reason !== "string" ||
-        value.reason.length < 1 ||
-        value.reason.length > 240
-      )
-        throw new Error("invalid");
-      return {
-        tenantId,
-        invoiceId: value.invoiceId ? billingId(value.invoiceId) : null,
-        metaCostStatementId: value.metaCostStatementId
-          ? billingId(value.metaCostStatementId)
-          : null,
-        kind: String(value.kind),
-        amountMinor,
-        currency: String(value.currency),
-        reason: value.reason,
-        idempotencyKey: key,
-      };
-    });
+    const input = {
+      ...parsed(() => parseBillingAdjustment(body)),
+      idempotencyKey: key,
+    };
     return this.run(() => this.billing.adjustment(input, actor(request)));
   }
 
