@@ -7,7 +7,7 @@ import { expectFieldError } from "./field-errors";
 import { expectFocusOn, runHeldAction } from "./held-action";
 import { openSettingsSection } from "./tenant-view-ready";
 
-// Issues 1516 and 1529 on the privacy export forms an administrator may use. The owner's
+// Issues 1516 and 1529 on the privacy request forms an administrator may use. The owner's
 // hold and deletion dialogs run on the same components in tests/privacy-form-browser.mjs.
 const requestsPath = "/api/privacy/requests";
 const failedExport = `${requestsPath}/72000000-0000-4000-8000-000000000003`;
@@ -20,23 +20,72 @@ export function registerPrivacyFormJourneys(
   if (role !== "tenant_admin") return;
   const t = createTranslator(getMessages(locale));
 
-  test("a correction request submits the neutral lifecycle type", async ({ page }) => {
+  test("a correction request submits the neutral lifecycle type", async ({
+    page,
+  }) => {
     const writes: unknown[] = [];
     page.on("request", (request) => {
-      if (request.method() === "POST" && new URL(request.url()).pathname === requestsPath)
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === requestsPath
+      )
         writes.push(request.postDataJSON());
     });
     const panel = await openSettingsSection(page, "privacy");
-    await panel.getByRole("button", { name: t("people.roles.may.privacy:correction"), exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: t("people.roles.may.privacy:correction"), exact: true });
-    await page.route(requestsPath, (route) => route.request().method() === "POST"
-      ? route.fulfill({ status: 202, json: { id: "72000000-0000-4000-8000-000000000099", state: "QUEUED" } })
-      : route.continue());
+    const correction = {
+      name: t("people.roles.may.privacy:correction"),
+      exact: true,
+    };
+    await panel.getByRole("button", correction).click();
+    const dialog = page.getByRole("dialog", correction);
     await dialog.locator("#privacy-request-target").fill("ABC2760001");
-    await dialog.locator("form > .modal-actions > button").last().click();
+    await expect(dialog.locator(".privacy-confirm-input")).toHaveCount(0);
+    await expect(
+      dialog.getByText(t("tenant.privacy.requestDialog.irreversible"), {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await dialog
+      .getByRole("button", {
+        name: t("tenant.privacy.action.requestCorrection"),
+        exact: true,
+      })
+      .click();
     await expect(dialog).toHaveCount(0);
-    expect(writes).toEqual([expect.objectContaining({ requestType: "CORRECTION", scopeType: "REFERENCE", scopeValue: "ABC2760001" })]);
-    await page.unroute(requestsPath);
+    expect(writes).toEqual([
+      {
+        requestType: "CORRECTION",
+        scopeType: "REFERENCE",
+        scopeValue: "ABC2760001",
+      },
+    ]);
+    await expect(
+      panel.getByText(t("tenant.privacy.notice.correctionSubmitted"), {
+        exact: true,
+      }),
+    ).toBeVisible();
+
+    // Open the newest request, including when another viewport used the same reference.
+    const newest = panel
+      .getByRole("region", {
+        name: t("tenant.privacy.requests.title"),
+        exact: true,
+      })
+      .getByRole("listitem")
+      .first();
+    await newest.getByRole("button", { name: /ABC2760001/u }).click();
+    const detail = page.getByRole("dialog", {
+      name: t("tenant.privacy.detail.title"),
+      exact: true,
+    });
+    await expect(
+      detail.getByText(t("tenant.privacy.request.correction"), { exact: true }),
+    ).toBeVisible();
+    await expect(detail.getByRole("listitem")).toHaveText([
+      new RegExp(t("security.privacy.step.received"), "u"),
+      t("tenant.status.inProgress"),
+      t("tenant.privacy.stage.completed"),
+    ]);
   });
 
   test("a privacy export names what its target needs and keeps focus through a lost answer and its recovery", async ({
