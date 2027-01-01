@@ -195,6 +195,7 @@ const CLEANUP_TABLES = [
   "delivery_attempts",
   "delivery_ticket_links",
   "delivery_media",
+  "audit_target_events",
   "audit_events",
   "notifications",
   "quarantine_records",
@@ -269,8 +270,7 @@ function tenantDescriptor(tenantNum, tier) {
 
 /**
  * Seeds a deterministic multi-tenant dataset using set-based INSERT ... SELECT generate_series.
- * Uses session_replication_role = 'replica' during bulk load while populating every
- * trigger-derived column explicitly, then runs ANALYZE on all seeded tables.
+ * Bulk loads synthetic data, appends audit rows through the chain triggers, then runs ANALYZE.
  */
 export async function seedScaleDataset(admin, profile) {
   const startedAt = performance.now();
@@ -650,17 +650,6 @@ export async function seedScaleDataset(admin, profile) {
         [...range, c.quarantine, c.quarantineOpen, c.groups, BASE_TIMESTAMP],
       ],
       [
-        `INSERT INTO audit_events (id, tenant_id, actor_type, actor_id, action, target_type, target_id, request_id, created_at)
-        SELECT ${u(KIND.AUDIT, "t", "n")}, ${tenantId},
-               CASE WHEN n % 2 = 0 THEN 'USER' ELSE 'SYSTEM' END,
-               CASE WHEN n % 2 = 0 THEN (${userId})::text ELSE 'connector-worker' END,
-               CASE WHEN n % 3 = 0 THEN 'delivery.retry_requested' ELSE 'group.binding_updated' END,
-               'delivery', (${u(KIND.DELIVERY, "t", "((n - 1) % 20) + 1")})::text,
-               'scale-req-' || t || '-' || n, $4::timestamptz + (n * interval '1 second')
-          FROM generate_series($1::int, $2::int) AS t CROSS JOIN generate_series(1, $3::int) AS n`,
-        [...range, c.auditEvents, BASE_TIMESTAMP],
-      ],
-      [
         `INSERT INTO notifications (id, tenant_id, user_id, kind, dedupe_key, params, in_app, occurrences,
           raised_at, read_at, resolved_at, created_at)
         SELECT ${u(KIND.NOTIFICATION, "t", "n")}, ${tenantId}, ${userId}, 'message.not_sent',
@@ -682,6 +671,21 @@ export async function seedScaleDataset(admin, profile) {
     for (const tier of tiers) {
       for (const [sql, params] of tierTableStatements(tier))
         await admin.query(sql, params);
+    }
+    // Let the real per-tenant chain trigger assign every audit sequence and hash.
+    await admin.query("SET LOCAL session_replication_role = 'origin'");
+    for (const { tStart, tEnd, counts } of tiers) {
+      await admin.query(
+        `INSERT INTO audit_events (id, tenant_id, actor_type, actor_id, action, target_type, target_id, request_id, created_at)
+        SELECT ${u(KIND.AUDIT, "t", "n")}, ${tenantId},
+               CASE WHEN n % 2 = 0 THEN 'USER' ELSE 'SYSTEM' END,
+               CASE WHEN n % 2 = 0 THEN (${userId})::text ELSE 'connector-worker' END,
+               CASE WHEN n % 3 = 0 THEN 'delivery.retry_requested' ELSE 'group.binding_updated' END,
+               'delivery', (${u(KIND.DELIVERY, "t", "((n - 1) % 20) + 1")})::text,
+               'scale-req-' || t || '-' || n, $4::timestamptz + (n * interval '1 second')
+          FROM generate_series($1::int, $2::int) AS t CROSS JOIN generate_series(1, $3::int) AS n`,
+        [tStart, tEnd, counts.auditEvents, BASE_TIMESTAMP],
+      );
     }
     await admin.query("COMMIT");
   } catch (error) {

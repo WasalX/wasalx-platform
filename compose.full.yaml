@@ -1082,16 +1082,16 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 5
+    entrypoint: [/bin/sh, /etc/alertmanager/start.sh]
     command:
-      - --config.file=/etc/alertmanager/alertmanager.yaml
-      - --config.expand-env
       - --storage.path=/alertmanager
       - --web.listen-address=0.0.0.0:9093
     environment:
       ALERTMANAGER_DEFAULT_RECEIVER: ${ALERTMANAGER_DEFAULT_RECEIVER:-local-operations}
-      ALERTMANAGER_WEBHOOK_URL: ${ALERTMANAGER_WEBHOOK_URL:-http://alertmanager:9093/-/ready}
+      ALERTMANAGER_WEBHOOK_URL: ${ALERTMANAGER_WEBHOOK_URL:-}
+    tmpfs: [/tmp]
     volumes:
-      - ./infra/docker/full/alertmanager/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
+      - ./infra/docker/full/alertmanager:/etc/alertmanager:ro
       - alertmanager-data:/alertmanager
     ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"]
     networks: [observability]
