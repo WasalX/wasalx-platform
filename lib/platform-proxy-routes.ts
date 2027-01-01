@@ -1,7 +1,14 @@
+import { isPlatformSettingKey } from "../packages/core/src/platform-settings.ts";
+
+const statusRecord = /^status\/(?:component|incident|maintenance|notice)\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/u;
+
 export function allowedPlatformProxyRoute(method: string, path: string) {
+  if (method === "PUT" && path.startsWith("settings/registry/"))
+    return isPlatformSettingKey(path.slice("settings/registry/".length));
   const routes: Record<string, RegExp[]> = {
     GET: [
-      /^settings\/(?:features|meta-apps)$/u,
+      /^settings\/(?:features|meta-apps|registry)$/u,
+      /^status$/u,
       /^settings\/features\/[a-z0-9._-]{1,128}\/(?:workspaces|history)$/u,
       /^operations\/tenants\/[0-9a-f-]{36}\/connections\/[0-9a-f-]{36}\/meta-routing-review$/iu,
       /^operations\/tenants\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/meta\/account-transitions(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/review)?$/iu,
@@ -31,6 +38,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^support-access\/[0-9a-f-]{36}\/overview$/iu,
     ],
     POST: [
+      statusRecord,
       /^operations\/tenants\/[0-9a-f-]{36}\/connections\/[0-9a-f-]{36}\/meta-routing-review$/iu,
       /^operations\/tenants\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/meta\/account-transitions\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/review\/(?:prerequisites|target|completion)(?:\/resolve)?$/iu,
       /^meta-deletion\/lookup$/u,
