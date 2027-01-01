@@ -1,0 +1,88 @@
+.section {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-3);
+}
+
+.heading,
+.capabilities,
+.detail {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.heading {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.card.card {
+  container-type: inline-size;
+  padding-block: 0;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  min-block-size: 3.75rem;
+  grid-template-columns: auto minmax(0, 1fr) 12rem auto 8rem;
+  align-items: center;
+  gap: var(--wx-space-2);
+  padding-block: var(--wx-space-2);
+}
+
+.row + .row {
+  border-block-start: 1px solid var(--border);
+}
+
+.name {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.count {
+  grid-column: 4;
+  border-radius: var(--wx-radius-tag);
+  background: var(--surface-2);
+  padding: var(--wx-space-1) var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.status {
+  justify-self: end;
+}
+
+.capabilities {
+  grid-area: 1 / 3;
+  justify-content: flex-end;
+  color: var(--muted);
+}
+
+.capabilities svg {
+  display: block;
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+}
+
+@container (width < 39rem) {
+  .row {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .count {
+    grid-column: 3;
+  }
+
+  .capabilities {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}

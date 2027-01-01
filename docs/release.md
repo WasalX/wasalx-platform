@@ -26,18 +26,20 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    browser integration, and infrastructure validation for Helm, promtool,
    OpenTofu, migrations, and the secret adapter. Dependency review runs on the
    pull request. RC promotion also requires a successful scheduled or full
-   manual Tier 3 run on `main` for the exact tag commit. That run attempt must
+   manual Tier 3 run on platform `main` for the exact tag commit. That run attempt must
    have successful `ci-gate` and `code-scanning-gate` jobs for the same SHA.
 3. **Clean security state.** This platform repository and its Zammad add-on
    repository each have zero open high or critical CodeQL and Dependabot alerts.
    In full Tier 3 CI, `code-scanning-gate` runs after CodeQL and blocks on any
    open platform alert with high or critical security severity or error rule
-   severity. The gate also requires successful `ci-gate` and `code-scanning-gate`
-   jobs in the same scheduled or full manual Tier 3 attempt on add-on `main`.
-   That run's SHA must be the pinned add-on commit or a descendant, and it must
-   still be on the add-on repository's canonical `main` history. The gate reads
-   one page of successful runs per event and checks up to the ten newest
-   candidates across both events. RC promotion rechecks current platform alerts
+   severity. The gate also [checks the pinned add-on](../scripts/release/image-manifest.sh).
+   It first queries successful scheduled and manual CI runs on add-on `main`
+   for the exact pinned SHA. Only if neither query returns candidates does it
+   search the paginated history of successful runs for both events.
+   It checks candidates newest first. The run's SHA must be the pin or a
+   descendant and must still be on the add-on repository's canonical `main`
+   history. Both `ci-gate` and `code-scanning-gate` must pass for that SHA in
+   the same Tier 3 run attempt. RC promotion rechecks current platform alerts
    and the pinned add-on qualification. An unavailable or invalid API response
    blocks qualification.
 4. **Proven as an RC.** After [RC publication](../.github/workflows/release.yml),
