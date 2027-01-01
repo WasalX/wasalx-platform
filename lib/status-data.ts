@@ -1,21 +1,43 @@
 import type { StatusNotice } from "../packages/core/src/platform-status.ts";
-import { currentPortalSession } from "./control-plane-data";
+import { ControlPlaneError, currentPortalSession } from "./control-plane-data";
 
-export async function getStatusNotices(cursor?: string | null) {
+type ExpectedPrincipal = { userId: string; tenantId: string };
+
+export async function getStatusNotices(
+  cursor?: string | null,
+  expected?: ExpectedPrincipal,
+) {
   return callStatus<{ items: StatusNotice[]; nextCursor: string | null }>(
     `/v1/status/notices${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    undefined,
+    expected,
   );
 }
 
-export async function acknowledgeStatusNotice(id: string) {
+export async function acknowledgeStatusNotice(
+  id: string,
+  expected?: ExpectedPrincipal,
+) {
   return callStatus<{ id: string; acknowledgedAt: string }>(
     "/v1/status/notices/acknowledge",
     { method: "POST", body: JSON.stringify({ id }) },
+    expected,
   );
 }
 
-async function callStatus<T>(path: string, init?: RequestInit) {
+async function callStatus<T>(
+  path: string,
+  init?: RequestInit,
+  expected?: ExpectedPrincipal,
+) {
   const session = await currentPortalSession();
+  if (
+    expected &&
+    (session.userId !== expected.userId ||
+      session.tenantId !== expected.tenantId)
+  ) {
+    throw new ControlPlaneError("Session context changed", 403);
+  }
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
   if (!base) throw new Error("CONTROL_API_URL is required");
   const headers = new Headers(init?.headers);

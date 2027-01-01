@@ -486,3 +486,169 @@ test("malformed configured-provider key material leaves logout verification unav
     }
   }finally{globalThis.fetch=originalFetch;restoreEnvironment(snapshot);}
 });
+
+test("POST /api/inbox rejects malformed and non-object JSON payloads with Invalid workspace request", async (t) => {
+  const origin = "https://portal.invalid";
+  const id = "10000000-0000-4000-8000-000000000001";
+  const session = {
+    userId: "synthetic-user",
+    tenantId: id,
+    role: "tenant_owner",
+    displayName: "operator@example.test",
+    email: "operator@example.test",
+    csrfToken: "synthetic-csrf",
+  };
+  const fixturesKey = Symbol.for("wasalx.test.portal-inbox-fixtures");
+  const dataModule = (source: string) =>
+    `data:text/javascript,${encodeURIComponent(source)}`;
+  const sessionStore = dataModule(`
+    export async function loadStoredPortalSession() {
+      return { ...globalThis[Symbol.for("wasalx.test.portal-inbox-fixtures")].session };
+    }
+  `);
+  const controlPlane = dataModule(`
+    export class ControlPlaneError extends Error {
+      constructor(message, status = 500, code) { super(message); this.status = status; this.code = code; }
+    }
+    export const calls = [];
+    export async function portalInboxRequest(...args) {
+      calls.push(args);
+      return { ok: true };
+    }
+  `);
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const parent = decodeURIComponent(context.parentURL ?? "");
+      if (
+        parent.endsWith("/lib/portal-session.ts") &&
+        specifier === "./portal-session-store.ts"
+      ) {
+        return { url: sessionStore, shortCircuit: true };
+      }
+      if (parent.endsWith("/app/api/inbox/route.ts")) {
+        if (/\/lib\/control-plane-data(\.ts)?$/u.test(specifier)) {
+          return { url: controlPlane, shortCircuit: true };
+        }
+        if (specifier.startsWith(".") && !specifier.endsWith(".ts")) {
+          return nextResolve(
+            new URL(`${specifier}.ts`, context.parentURL).href,
+            context,
+          );
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  const previous = snapshotEnvironment([
+    ...managedEnvironment,
+    "PORTAL_FIXTURE_ROLE",
+  ]);
+  t.mock.method(globalThis, "fetch", async () =>
+    assert.fail("Inbox boundary test must not make network calls"),
+  );
+  try {
+    Object.assign(globalThis, { [fixturesKey]: { session } });
+    process.env.PORTAL_DATA_BACKEND = "control-plane";
+    process.env.PORTAL_COOKIE_SECURE = "false";
+    process.env.PORTAL_PUBLIC_ORIGIN = origin;
+    delete process.env.PORTAL_FIXTURE_ROLE;
+    const { calls } = (await import(controlPlane)) as { calls: unknown[][] };
+    const { POST } = await import("../app/api/inbox/route.ts");
+    for (const raw of [
+      '{"operation":',
+      JSON.stringify('{"operation":'),
+      "null",
+      "42",
+      "true",
+      "[]",
+    ]) {
+      calls.length = 0;
+      const response = await POST(
+        new Request(`${origin}/api/inbox`, {
+          method: "POST",
+          headers: {
+            origin,
+            cookie: "wasalx_session=synthetic-cookie",
+            "content-type": "application/json",
+            "x-wasalx-csrf": session.csrfToken,
+            "idempotency-key": "inbox-malformed-test",
+          },
+          body: raw,
+        }),
+      );
+      assert.equal(response.status, 400, `body ${raw}`);
+      assert.equal(
+        response.headers.get("cache-control"),
+        "private, no-store",
+      );
+      assert.deepEqual(await response.json(), {
+        error: "Invalid workspace request",
+      });
+      assert.deepEqual(calls, []);
+    }
+  } finally {
+    hooks.deregister();
+    Reflect.deleteProperty(globalThis, fixturesKey);
+    restoreEnvironment(previous);
+  }
+});
+
+test("/api/status returns empty notices in fixture mode without 401 while keeping auth fail-closed", async (t) => {
+  const statusData = `data:text/javascript,${encodeURIComponent(`
+    export async function getStatusNotices() { throw new Error("control-plane only"); }
+    export async function acknowledgeStatusNotice() { throw new Error("control-plane only"); }
+  `)}`;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const parent = decodeURIComponent(context.parentURL ?? "");
+      if (parent.endsWith("/app/api/status/route.ts")) {
+        if (specifier === "next/server")
+          return nextResolve("vinext/shims/server", context);
+        if (/\/lib\/status-data(\.ts)?$/u.test(specifier)) {
+          return { url: statusData, shortCircuit: true };
+        }
+        if (specifier.startsWith(".") && !specifier.endsWith(".ts")) {
+          return nextResolve(
+            new URL(`${specifier}.ts`, context.parentURL).href,
+            context,
+          );
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  const previous = snapshotEnvironment([
+    ...managedEnvironment,
+    "PORTAL_FIXTURE_ROLE",
+  ]);
+  t.mock.method(globalThis, "fetch", async () =>
+    assert.fail("Fixture /api/status test must not make network calls"),
+  );
+  try {
+    process.env.PORTAL_DATA_BACKEND = "fixture";
+    delete process.env.PORTAL_FIXTURE_ROLE;
+    const { GET, POST } = await import("../app/api/status/route.ts");
+
+    const localGet = await GET(new Request("http://localhost:3192/api/status"));
+    assert.equal(localGet.status, 200);
+    assert.equal(localGet.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await localGet.json(), { items: [], nextCursor: null });
+
+    const remoteUnauth = await GET(
+      new Request("https://portal.wasalx.invalid/api/status"),
+    );
+    assert.equal(remoteUnauth.status, 401);
+
+    const localPost = await POST(
+      new Request("http://localhost:3192/api/status", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "10000000-0000-4000-8000-000000000001" }),
+      }),
+    );
+    assert.equal(localPost.status, 501);
+  } finally {
+    hooks.deregister();
+    restoreEnvironment(previous);
+  }
+});
