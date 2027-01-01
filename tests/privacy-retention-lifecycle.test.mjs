@@ -36,6 +36,10 @@ const lifecycleMigrationUrl = new URL(
   "../services/control-api/migrations/0305_privacy_request_lifecycle.sql",
   import.meta.url,
 );
+const extensionActorGuardMigrationUrl = new URL(
+  "../services/control-api/migrations/20270101001000_privacy_extension_actor_guard.sql",
+  import.meta.url,
+);
 const directBotPrivacyUrl = new URL(
   "../services/control-api/migrations/0048_direct_bot_lifecycle_privacy.sql",
   import.meta.url,
@@ -248,6 +252,27 @@ test("privacy lifecycle migration keeps legacy workspace-closure producers valid
   assert.match(sql, /ALTER COLUMN due_at SET DEFAULT \(now\(\)\+make_interval\(days=>30\)\)/);
   assert.match(sql, /PRIVACY_REQUEST_EXTEND/);
   assert.match(sql, /UNIQUE \(tenant_id,operation_key\)/);
+});
+
+test("privacy extension actor guard migration enforces tenant membership on extended_by", async () => {
+  const sql = await readFile(extensionActorGuardMigrationUrl, "utf8");
+  assert.match(sql, /CREATE TRIGGER tenant_actor_membership_guard/u);
+  assert.match(
+    sql,
+    /BEFORE INSERT OR UPDATE OF tenant_id,\s*extended_by ON public\.privacy_request_extensions/u,
+  );
+  assert.match(
+    sql,
+    /FOR EACH ROW EXECUTE FUNCTION app\.enforce_bot_action_actor_membership\('extended_by'\);/u,
+  );
+  assert.match(
+    sql,
+    /\(request_type='EXPORT' AND disposition='EXPORT_ONLY'\)/u,
+  );
+  assert.match(
+    sql,
+    /OR \(request_type='CORRECTION' AND disposition='CORRECTION'\)/u,
+  );
 });
 
 test("direct bot lifecycle permits a new resolved chat and includes its ticket in hold containment", async () => {

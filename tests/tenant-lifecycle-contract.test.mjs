@@ -46,3 +46,25 @@ test("workspace closure fails closed until provider removal is complete", () => 
     /STOPPING' AND tenant_state='SUSPENDED' AND NOT remove_storage[\s\S]{0,500}state='CLOSED'/,
   );
 });
+
+test("access_requests enforces forced tenant RLS while remaining closed to direct role access", async () => {
+  const rlsMigration = await readFile(
+    new URL(
+      "../services/control-api/migrations/20270101001000_privacy_extension_actor_guard.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(
+    rlsMigration,
+    /ALTER TABLE public\.access_requests ENABLE ROW LEVEL SECURITY;/u,
+  );
+  assert.match(
+    rlsMigration,
+    /ALTER TABLE public\.access_requests FORCE ROW LEVEL SECURITY;/u,
+  );
+  assert.match(
+    rlsMigration,
+    /CREATE POLICY tenant_isolation ON public\.access_requests[\s\S]*USING \(tenant_id = app\.current_tenant_id\(\)\)[\s\S]*WITH CHECK \(tenant_id = app\.current_tenant_id\(\)\);/u,
+  );
+});

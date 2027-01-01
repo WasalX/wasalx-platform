@@ -430,7 +430,7 @@ export async function verifyConversationStart({
       provider: "meta",
       recipientType: "DIRECT",
       connectionSecretReference: secretReference,
-      metaCredentialContext: { ...asset, proof },
+      metaCredentialContext: { ...asset, appId, proof },
       metaDirectRecipientSnapshot: deliveries[0].meta_direct_recipient,
       ticketTemplate: true,
     };
