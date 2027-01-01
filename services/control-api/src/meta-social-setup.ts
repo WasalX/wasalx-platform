@@ -3,16 +3,9 @@ import type { PoolClient } from "pg";
 import { messagingProviderDescriptor } from "@wasalx/core/messaging-providers";
 import { isMetaCredentialRotation } from "./connection-secret-reference.js";
 import type { DatabaseService } from "./database.service.js";
-import {
-  lockProvisioningBinding,
-  type reserveMessagingConnection,
-} from "./messaging-provisioning.js";
+import { withProvisioningBinding, type reserveMessagingConnection } from "./messaging-provisioning.js";
 import type { MetaCredentialService } from "./meta-credential.service.js";
-import type {
-  Attempt,
-  Reservation,
-  Settings,
-} from "./meta-social-oauth-callback.js";
+import type { Attempt, Reservation, Settings } from "./meta-social-oauth-callback.js";
 import type { MetaSocialBinding } from "./meta-social-oauth.client.js";
 import type { SecretProvisioningService } from "./secret-provisioning.service.js";
 import type { Principal } from "./types.js";
@@ -49,8 +42,7 @@ export function reserveMetaSocialSetup(
   reserved: Receipt,
 ): Reservation {
   const receipt = Object.freeze({ ...reserved });
-  const { tenantId, connectionId, provider, actorId, version, channelType } =
-    receipt;
+  const { tenantId, connectionId, provider, actorId, version, channelType } = receipt;
   const { accountId, appId, authMode, expectedVersion, graphVersion } = attempt;
   const { db, requestId } = deps;
   const actor = { ...deps.actor };
@@ -77,24 +69,22 @@ export function reserveMetaSocialSetup(
   let stored = false;
 
   async function locked<T>(work: (client: PoolClient) => Promise<T>) {
-    return db.withTenant(tenantId, async (client) => {
-      await lockProvisioningBinding(
-        client,
-        actor,
-        requestId,
-        descriptor,
-        connectionId,
-        expectedVersion,
-        version,
-      );
-      const empty = await client.query(
-        `SELECT 1 WHERE NOT EXISTS (SELECT FROM messaging_connection_revisions WHERE tenant_id=$1 AND connection_id=$2)
+    return withProvisioningBinding(
+      db,
+      actor,
+      requestId,
+      { provider: attempt.provider, connectionId, expectedVersion },
+      true,
+      async (client) => {
+        const empty = await client.query(
+          `SELECT 1 WHERE NOT EXISTS (SELECT FROM messaging_connection_revisions WHERE tenant_id=$1 AND connection_id=$2)
           AND NOT EXISTS (SELECT FROM messaging_webhook_routes WHERE tenant_id=$1 AND connection_id=$2)`,
-        [tenantId, connectionId],
-      );
-      requireSetup(empty.rowCount === 1);
-      return work(client);
-    });
+          [tenantId, connectionId],
+        );
+        requireSetup(empty.rowCount === 1);
+        return work(client);
+      },
+    );
   }
 
   function matches(binding: MetaSocialBinding) {
@@ -123,27 +113,35 @@ export function reserveMetaSocialSetup(
     secrets: {
       appSecret: () => deps.appSecret(appId),
       async storeMetaCredential(ref, value) {
-        requireSetup(
-          reference === undefined &&
-            isMetaCredentialRotation(ref, tenantId, connectionId),
-        );
+        requireSetup(reference === undefined && isMetaCredentialRotation(ref, tenantId, connectionId));
         reference = ref;
         await locked((client) =>
           client.query(
             `INSERT INTO meta_social_setups
             (tenant_id,connection_id,id,connection_version,secret_reference,provider,account_key,page_key)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [
-              ...identity,
-              ref,
-              provider,
-              key(appId, provider, accountId),
-              pageId ? key(appId, pageId) : null,
-            ],
+            [...identity, ref, provider, key(appId, provider, accountId), pageId ? key(appId, pageId) : null],
           ),
         );
         await deps.provisioning.storeMetaCredential(ref, value);
         stored = true;
+      },
+      async withPageWrite(post) {
+        const transition = (from: string, to: string) =>
+          locked(async (client) => {
+            const moved = await client.query(
+              `UPDATE meta_social_setups SET phase=$7
+             WHERE tenant_id=$1 AND connection_id=$2 AND id=$3 AND connection_version=$4
+               AND secret_reference=$5 AND phase=$6 AND page_key IS NOT NULL AND expires_at>clock_timestamp()`,
+              [...identity, reference, from, to],
+            );
+            requireSetup(moved.rowCount === 1);
+          });
+        await transition("CLAIMED", "WRITING");
+        await post();
+        // Only an affirmative provider response allows release. A crash or
+        // ambiguous result retains the writer through abort and expiry.
+        await transition("WRITING", "CLAIMED");
       },
       async resolveToken(ref) {
         requireSetup(stored && ref === reference);
@@ -177,9 +175,7 @@ export function reserveMetaSocialSetup(
         return false;
       return locked(async (client) => {
         await lockClaim(client);
-        requireSetup(
-          (await deps.activate(client, receipt, binding, settings)) === true,
-        );
+        requireSetup((await deps.activate(client, receipt, binding, settings)) === true);
         // A false or incomplete handoff must roll back even partial writes.
         const adopted = await client.query(
           `UPDATE meta_social_setups s SET phase='ADOPTED'
@@ -200,10 +196,10 @@ export function reserveMetaSocialSetup(
       // Commit uncertainty is resolved in PostgreSQL. A failed cleanup handoff
       // remains discoverable by expiry, including a lost sidecar acknowledgement.
       await db.withTenant(tenantId, async (client) => {
-        await client.query(
-          "SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)",
-          [actorId, requestId],
-        );
+        await client.query("SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)", [
+          actorId,
+          requestId,
+        ]);
         await client.query(
           `UPDATE meta_social_setups s SET phase='DISCARD'
             WHERE s.tenant_id=$1 AND s.connection_id=$2 AND s.id=$3 AND s.connection_version=$4

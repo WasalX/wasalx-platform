@@ -27,6 +27,7 @@ export type MetaSocialSecrets = {
   appSecret(): Promise<string>;
   storeMetaCredential(ref: string, value: Credential): Promise<void>;
   resolveToken(ref: string): Promise<string>;
+  withPageWrite?(post: () => Promise<void>): Promise<void>;
 };
 type Target = { accountId: string; pageId?: string };
 export type MetaSocialBinding = meta.SocialMode &
@@ -373,8 +374,13 @@ export class MetaSocialOAuthClient {
     const union = new Set([...fields, ...this.#fields]);
     const subscribed_fields = [...union].join(",");
     const body = new URLSearchParams({ subscribed_fields });
-    const result = await request(url, {}, token, body);
-    check(result.success === true, "SUBSCRIPTION");
+    const post = async () => {
+      const result = await request(url, {}, token, body);
+      check(result.success === true, "SUBSCRIPTION");
+    };
+    if (pageId && this.#secrets.withPageWrite)
+      await this.#secrets.withPageWrite(post);
+    else await post();
     return { subscribed: true, expiresAt };
   }
 }

@@ -1,3 +1,4 @@
+import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -7,7 +8,6 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
-import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -167,6 +167,15 @@ export async function verifyMessagingProvisioning(
       },
     ]);
 
+    await verifyMetaSocialSetup({
+      db,
+      owner,
+      other,
+      stage,
+      claim,
+      admin,
+      cleanupUrl,
+    });
     const audit = await rows(
       `SELECT actor_id,new_value FROM audit_events
       WHERE target_id=$1 AND request_id=$2 AND action='messaging.connection.reserved'`,
@@ -212,15 +221,6 @@ export async function verifyMessagingProvisioning(
       ]);
     }
 
-    await verifyMetaSocialSetup({
-      db,
-      owner,
-      other,
-      stage,
-      claim,
-      admin,
-      cleanupUrl,
-    });
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
     const custom = await stage(owner, "custom_http", sms);

@@ -814,6 +814,8 @@ export function postgresScenarioSelection(changes = []) {
   // Keep directly edited scenarios even when migrations select the core set.
   if (relevant.includes("tests/workspace-closure-postgres.mjs"))
     scenarios.push("workspaceClosure");
+  const metaSetup = /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-(?:setup|oauth-callback)[.-])/u;
+  if (relevant.some(file=>metaSetup.test(file))) scenarios.push("messagingProvisioning");
   return scenarios;
 }
 
@@ -1200,14 +1202,14 @@ export function planSelection(event, base, cwd = process.cwd()) {
     const { changes, tracked } = readPrDiff(cwd, base);
     const plan = createSelectionPlanner(tracked, cwd)(changes);
     const provisioning =
-      /^(?:services\/control-api\/src\/(?:messaging-provisioning|meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/(?:messaging-provisioning|meta-social-setup)[.-]|services\/control-api\/migrations\/\d+_(?:messaging_provisioning|meta_social_setup)\.sql$)/u;
+      /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
     if (!changes.some(({ file }) => provisioning.test(file))) return plan;
     const scenarios =
       plan.postgresScenarios ?? postgresScenarioSelection(changes);
     return {
       ...plan,
       integration: true,
-      postgresScenarios: [...scenarios, "messagingProvisioning"],
+      postgresScenarios: [...new Set([...scenarios, "messagingProvisioning"])],
     };
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);

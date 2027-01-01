@@ -125,14 +125,13 @@ export class SecretCleanupService implements OnApplicationBootstrap, OnModuleDes
 }
 
 export async function deleteMetaSocialStages(
-  repository: Pick<SecretCleanupRepository, "claimMetaSocialCleanup" | "finishMetaSocialCleanup">,
+  repository: Pick<SecretCleanupRepository, "claimMetaSocialCleanup" | "withMetaSocialCleanup">,
   secrets: SecretWriter,
 ) {
   for (const row of await repository.claimMetaSocialCleanup(25)) {
     if (!isMetaCredentialRotation(row.secret_reference, row.tenant_id, row.connection_id))
       throw new Error("META_SOCIAL_CLEANUP_REFERENCE");
-    await secrets.deleteSecret(row.secret_reference);
-    await repository.finishMetaSocialCleanup(row.id);
+    await repository.withMetaSocialCleanup(row, () => secrets.deleteSecret(row.secret_reference));
   }
 }
 

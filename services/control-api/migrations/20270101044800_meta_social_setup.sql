@@ -10,7 +10,7 @@ CREATE TABLE public.meta_social_setups (
   secret_reference text CHECK (secret_reference ~
     ('^secret://'||tenant_id::text||'/connections/'||connection_id::text||'/meta/rotations/[0-9a-f]{64}$')),
   phase text NOT NULL DEFAULT 'STAGED' CHECK (
-    phase IN ('STAGED','CLAIMED','ADOPTED','DISCARD','CLEANING','CLEANED')),
+    phase IN ('STAGED','CLAIMED','WRITING','ADOPTED','DISCARD','CLEANING','CLEANED')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '1 hour',
   UNIQUE (tenant_id,connection_id),
@@ -25,11 +25,11 @@ CREATE TABLE public.meta_social_setups (
 -- The account digest spans both Instagram login modes. Hold a separate
 -- exclusive slot for the whole Page subscription read/union/write operation.
 CREATE UNIQUE INDEX meta_social_account_owner ON public.meta_social_setups(account_key)
-  WHERE phase IN ('CLAIMED','ADOPTED');
+  WHERE phase IN ('CLAIMED','WRITING','ADOPTED');
 CREATE UNIQUE INDEX meta_social_page_owner ON public.meta_social_setups(page_key,provider)
-  WHERE phase IN ('CLAIMED','ADOPTED') AND page_key IS NOT NULL;
+  WHERE phase IN ('CLAIMED','WRITING','ADOPTED') AND page_key IS NOT NULL;
 CREATE UNIQUE INDEX meta_social_page_writer ON public.meta_social_setups(page_key)
-  WHERE phase='CLAIMED' AND page_key IS NOT NULL;
+  WHERE phase IN ('CLAIMED','WRITING') AND page_key IS NOT NULL;
 CREATE INDEX meta_social_cleanup ON public.meta_social_setups(expires_at,id)
   WHERE phase IN ('STAGED','CLAIMED','DISCARD','CLEANING');
 
@@ -54,6 +54,8 @@ BEGIN
     RETURN OLD;
   END IF;
   IF NOT ((OLD.phase='STAGED' AND NEW.phase='CLAIMED')
+    OR (OLD.phase='CLAIMED' AND NEW.phase='WRITING' AND NEW.page_key IS NOT NULL)
+    OR (OLD.phase='WRITING' AND NEW.phase='CLAIMED')
     OR (OLD.phase='CLAIMED' AND NEW.phase='ADOPTED')
     OR (OLD.phase IN ('STAGED','CLAIMED') AND NEW.phase='DISCARD')
     OR (OLD.phase IN ('STAGED','CLAIMED','DISCARD','CLEANING') AND NEW.phase='CLEANING'
@@ -66,7 +68,7 @@ BEGIN
   IF NEW.phase='CLAIMED' AND NEW.page_key IS NOT NULL AND (
     current_setting('transaction_isolation')<>'read committed' OR EXISTS (
       SELECT FROM public.meta_social_setups s WHERE s.page_key=NEW.page_key
-        AND s.phase IN ('CLAIMED','ADOPTED') AND s.tenant_id<>NEW.tenant_id
+        AND s.phase IN ('CLAIMED','WRITING','ADOPTED') AND s.tenant_id<>NEW.tenant_id
     )) THEN
     RAISE EXCEPTION 'Page unavailable' USING ERRCODE='23505';
   END IF;
@@ -105,6 +107,15 @@ BEGIN
   PERFORM set_config('app.tenant_id',coalesce(prior_tenant,''),true);
 END $$;
 
+CREATE FUNCTION app.meta_social_cleanup_current(stage_id uuid,tenant_value uuid,ref text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+  SELECT EXISTS (SELECT FROM public.meta_social_setups s JOIN public.messaging_connections c
+    ON c.tenant_id=s.tenant_id AND c.id=s.connection_id
+   WHERE s.id=stage_id AND s.tenant_id=tenant_value AND s.secret_reference=ref
+     AND s.phase='CLEANING' AND s.expires_at>clock_timestamp() AND c.secret_reference IS DISTINCT FROM ref
+     AND NOT EXISTS (SELECT FROM public.privacy_legal_holds h WHERE h.tenant_id=s.tenant_id AND h.released_at IS NULL))
+$$;
+
 CREATE FUNCTION app.finish_meta_social_cleanup(stage_id uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
 DECLARE tenant_value uuid; prior_tenant text:=current_setting('app.tenant_id',true);
@@ -120,9 +131,10 @@ END $$;
 GRANT CREATE ON SCHEMA app TO wasalx_secret_cleanup_executor;
 ALTER FUNCTION app.guard_meta_social_setup() OWNER TO wasalx_secret_cleanup_executor;
 ALTER FUNCTION app.claim_meta_social_cleanup(integer) OWNER TO wasalx_secret_cleanup_executor;
+ALTER FUNCTION app.meta_social_cleanup_current(uuid,uuid,text) OWNER TO wasalx_secret_cleanup_executor;
 ALTER FUNCTION app.finish_meta_social_cleanup(uuid) OWNER TO wasalx_secret_cleanup_executor;
 REVOKE CREATE ON SCHEMA app FROM wasalx_secret_cleanup_executor;
 REVOKE ALL ON FUNCTION app.guard_meta_social_setup(),app.claim_meta_social_cleanup(integer),
-  app.finish_meta_social_cleanup(uuid) FROM PUBLIC,wasalx_app,wasalx_connector_worker;
-GRANT EXECUTE ON FUNCTION app.claim_meta_social_cleanup(integer),app.finish_meta_social_cleanup(uuid)
+  app.meta_social_cleanup_current(uuid,uuid,text),app.finish_meta_social_cleanup(uuid) FROM PUBLIC,wasalx_app,wasalx_connector_worker;
+GRANT EXECUTE ON FUNCTION app.meta_social_cleanup_current(uuid,uuid,text),app.claim_meta_social_cleanup(integer),app.finish_meta_social_cleanup(uuid)
   TO wasalx_secret_cleanup_client;
