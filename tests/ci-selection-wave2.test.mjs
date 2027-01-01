@@ -108,6 +108,26 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
   );
   assert.deepEqual(
     postgresScenarioSelection([
+      change("services/connector-worker/src/privacy-repository.ts"),
+    ]),
+    ["metaDeletion", "omnichannelMessagingPrivacy", "privacyTargetLookup"],
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
+      change("services/control-api/src/omnichannel-messaging.service.ts"),
+    ]),
+    ["omnichannelMessagingPrivacy"],
+  );
+  const mixed = postgresScenarioSelection([
+    change("services/control-api/migrations/0042_add_rls.sql"),
+    change("tests/omnichannel-messaging-privacy-postgres.mjs"),
+  ]);
+  assert.ok(
+    mixed.includes("omnichannelMessagingPrivacy") &&
+      mixed.includes("migrations"),
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
       change("services/connector-worker/src/worker.ts"),
     ]),
     [],

@@ -3,7 +3,12 @@ import { Pool, type PoolClient } from "pg";
 import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
 import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexistencePrivacy } from "./meta-coexistence-privacy.js";
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
-import { discoverOmnichannelMessagingPrivacy, exportOmnichannelMessagingPrivacy, finalizeOmnichannelMessagingPrivacy } from "./omnichannel-messaging-privacy.js";
+import {
+  type MessagingTarget,
+  discoverOmnichannelMessagingPrivacy,
+  exportOmnichannelMessagingPrivacy,
+  finalizeOmnichannelMessagingPrivacy,
+} from "./omnichannel-messaging-privacy.js";
 
 export type PrivacyJob = {
   id: string;
@@ -31,7 +36,7 @@ export type PrivacyTarget = {
   id: string;
   type: "ZAMMAD_TICKET" | "ZAMMAD_USER" | "MEDIA_OBJECT" | "EXPORT_ARTIFACT" | "EXPORT_OBJECT" | "NORMALIZED_MESSAGE" | "DELIVERY" | "META_DIRECT_ALIAS" | "META_DIRECT_IDENTITY_EVENT"
     | "META_COEXISTENCE_MESSAGE" | "META_COEXISTENCE_CONTACT" | "META_COEXISTENCE_EVENT" | "META_COEXISTENCE_SUBJECT_CUTOFF" | "META_ROUTING_EVENT" | "META_ROUTING_ACTION" | "META_COST_SOURCE" | "FINANCE_SOURCE_REVIEW" | "META_COST_RECORD" | "META_SIGNUP_METADATA"
-    | "MESSAGING_CHANNEL_TYPE" | "MESSAGING_PROVIDER_ADAPTER" | "MESSAGING_CONNECTION" | "MESSAGING_CONNECTION_REVISION" | "MESSAGING_WEBHOOK_ROUTE" | "MESSAGING_CONVERSATION" | "MESSAGING_PARTICIPANT_ADDRESS" | "MESSAGING_MESSAGE" | "MESSAGING_RECEIPT";
+    | MessagingTarget;
   targetId: string;
   state: "PENDING" | "EXTERNAL_COMPLETE" | "COMPLETE" | "SKIPPED";
   attempts: number;
@@ -841,7 +846,6 @@ export class PrivacyRepository {
             AND app.meta_direct_anchor_needed(source.id,$2::uuid)`,[job.tenantId,job.id]);
       await finalizeMetaRoutingPrivacy(client,job);
       await finalizeCoexistencePrivacy(client, job);
-      const omnichannelMessagingSummary = await finalizeOmnichannelMessagingPrivacy(client, job);
       // Exact LOCAL target references remain present for admission minimization.
       if(job.jobType==='DELETE')await client.query('SELECT app.redact_meta_template_admissions($1,$2,$3)',[job.id,leaseId,job.fencingToken]);
       let botConversations = 0;
@@ -976,6 +980,9 @@ export class PrivacyRepository {
           AND NOT EXISTS (SELECT 1 FROM delivery_outbox delivery WHERE delivery.tenant_id=conversation.tenant_id
             AND delivery.bot_conversation_id=conversation.id)`,[job.tenantId,job.id])).rowCount ?? 0;
       }
+      // Run after delivery_outbox redaction clears messaging_conversation_record_id.
+      const omnichannelMessagingSummary =
+        await finalizeOmnichannelMessagingPrivacy(client, job);
       // Account configuration is shared business data; only a tenant deletion retires it.
       // Historical IDs/policy versions remain attributable; no active authority survives.
       let metaManagedAuthority=0,metaFinancialEffects=0;

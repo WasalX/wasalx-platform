@@ -43,6 +43,7 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
+const messagingPrivacyPath = /privacy|retention|deletion|omnichannel/iu;
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
   [/membership/iu, ["nativeMembership"]],
@@ -51,6 +52,7 @@ const postgresScenarioHints = [
   [/developer/iu, ["developerAccess"]],
   [/product.?release/iu, ["productReleases"]],
   [/privacy|retention|deletion/iu, ["privacyTargetLookup", "metaDeletion"]],
+  [messagingPrivacyPath, ["omnichannelMessagingPrivacy"]],
 ];
 const moduleExtensions = [
   "",
@@ -335,7 +337,8 @@ function dependencyGraph(present, cwd, deleted = new Set()) {
       if (
         !statSync(path).isFile() ||
         !within ||
-        (within === ".." || within.startsWith(".." + sep)) ||
+        within === ".." ||
+        within.startsWith(".." + sep) ||
         isAbsolute(within)
       )
         throw new Error(`non-file dependency (${file})`);
@@ -809,7 +812,13 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
+  const messaging = relevant.some(
+    (file) =>
+      messagingPrivacyPath.test(file) &&
+      /^(?:services|packages|tests)\//u.test(file),
+  );
   if (
+    !messaging &&
     !relevant.some(
       (file) =>
         postgresMigrationPath.test(file) ||
@@ -818,10 +827,10 @@ export function postgresScenarioSelection(changes = []) {
     )
   )
     return [];
-  // Migration files and shared database/RLS primitives can affect every
-  // tenant boundary. Run a small, deterministic core set in that case.
-  if (relevant.some((file) => postgresMigrationPath.test(file)))
-    return [...postgresCoreScenarios];
+  const core = messaging
+    ? [...postgresCoreScenarios, "omnichannelMessagingPrivacy"]
+    : [...postgresCoreScenarios];
+  if (relevant.some((file) => postgresMigrationPath.test(file))) return core;
   const selected = new Set();
   for (const file of relevant) {
     let matched = false;
@@ -830,11 +839,9 @@ export function postgresScenarioSelection(changes = []) {
       matched = true;
       for (const scenario of scenarios) selected.add(scenario);
     }
-    // An unrecognised control-api database edit is unsafe to narrow. The core
-    // set remains the fail-closed fallback for new repository/RLS surfaces.
-    if (!matched) return [...postgresCoreScenarios];
+    if (!matched) return core;
   }
-  return selected.size ? [...selected].sort() : [...postgresCoreScenarios];
+  return selected.size ? [...selected].sort() : core;
 }
 
 export function shouldRunDevInstall(changes = [], full = false) {

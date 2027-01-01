@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
-  OMNICHANNEL_MESSAGING_TARGET_TYPES,
-  discoverOmnichannelMessagingPrivacy,
-  emptyOmnichannelMessagingExport,
-  exportOmnichannelMessagingPrivacy,
-  finalizeOmnichannelMessagingPrivacy,
-  sanitizeExportJsonValue,
+  OMNICHANNEL_MESSAGING_TARGET_TYPES as TARGET_TYPES,
+  discoverOmnichannelMessagingPrivacy as discover,
+  emptyOmnichannelMessagingExport as emptyExport,
+  exportOmnichannelMessagingPrivacy as exportOmni,
+  finalizeOmnichannelMessagingPrivacy as finalize,
+  sanitizeExportJsonValue as sanitize,
 } from "../services/connector-worker/dist/services/connector-worker/src/omnichannel-messaging-privacy.js";
 import { PrivacyProcessor } from "../services/connector-worker/dist/services/connector-worker/src/privacy-processor.js";
 import {
@@ -20,28 +20,48 @@ const tid = "10000000-0000-4000-8000-000000000011";
 const JOB_DEFAULTS = JSON.parse(
   `{"id":"30000000-0000-4000-8000-000000000011","tenantId":"${tid}","requestId":"20000000-0000-4000-8000-000000000011","state":"RUNNING","attempts":1,"maxAttempts":25,"fencingToken":2,"createdAt":"2027-01-01T00:00:00.000Z","zammadBaseUrl":"https://zammad.example.test","zammadPrivacySecretReference":"secret://tenants/${tid}/zammad/privacy","unmatchedDiagnosticHours":24,"exportTtlHours":24}`,
 );
-const mkJob = (
-  jobType = "DELETE",
-  scopeType = "PARTICIPANT",
-  stage = "DISCOVER",
-  extra = {},
-) => ({
+const mkJob = (jt = "DELETE", st = "PARTICIPANT", sg = "DISCOVER", x = {}) => ({
   ...JOB_DEFAULTS,
-  jobType,
-  scopeType,
-  scopeValue: scopeType === "TENANT" ? tid : "+15550100001",
-  disposition: jobType === "EXPORT" ? "EXPORT_ONLY" : "DELETE_TICKETS",
-  stage,
-  ...extra,
+  jobType: jt,
+  scopeType: st,
+  scopeValue: st === "TENANT" ? tid : "+15550100001",
+  disposition: jt === "EXPORT" ? "EXPORT_ONLY" : "DELETE_TICKETS",
+  stage: sg,
+  ...x,
 });
 const TABLES =
   "messaging_channel_types,messaging_provider_adapters,messaging_connections,messaging_connection_revisions,messaging_webhook_routes,messaging_conversations,messaging_participant_addresses,messaging_messages,messaging_receipts".split(
     ",",
   );
+const SCOPES = "TENANT,PARTICIPANT,REFERENCE,ZAMMAD_TICKET,ZAMMAD_USER".split(
+  ",",
+);
+const hasSql = (xs, s) => xs.some((q) => q.includes(s));
+const readRel = (p) => readFile(new URL(p, import.meta.url), "utf8");
+const mkClient = (fn = () => ({ rows: [], rowCount: 0 })) => {
+  const calls = [];
+  const query = async (sql, values = []) => {
+    const nums = [...sql.matchAll(/\$(\d+)/gu)].map((m) => Number(m[1]));
+    const max = nums.length ? Math.max(...nums) : 0;
+    assert.equal(values.length, max, `param mismatch: ${sql}`);
+    for (let i = 1; i <= max; i += 1)
+      assert.ok(nums.includes(i), `missing $${i}: ${sql}`);
+    calls.push({ sql, values });
+    return fn(sql, values);
+  };
+  return { client: { query }, calls, sqls: () => calls.map((c) => c.sql) };
+};
 
-test("sanitizeExportJsonValue strips secrets and credential strings while preserving benign content", () => {
-  const out = sanitizeExportJsonValue({
+test("sanitizeExportJsonValue strips snake/camel secrets and credential strings", () => {
+  const out = sanitize({
+    accessToken: "x",
+    refreshToken: "x",
+    clientSecret: "x",
+    webhookSecret: "x",
+    authToken: "x",
+    bearerToken: "x",
     body: "Hello",
+    displayName: "Agent",
     token: "tok",
     secret_reference: "secret://tenants/demo/key",
     route_token_hash: "a".repeat(64),
@@ -54,91 +74,94 @@ test("sanitizeExportJsonValue strips secrets and credential strings while preser
     },
     items: [{ label: "safe", password: "pw" }, "Bearer inline", "plain"],
   });
-  assert.deepEqual(out, {
+  const expected = {
     body: "Hello",
+    displayName: "Agent",
     nested: {
       headers: { "Content-Type": "text/plain" },
       ref: "[redacted]",
       basic: "[redacted]",
     },
     items: [{ label: "safe" }, "[redacted]", "plain"],
-  });
+  };
+  assert.deepEqual(out, expected);
 });
 
-test("discovery fails closed on held DELETE and filters holds/config on RETENTION_SWEEP", async () => {
-  const delSql = [];
-  const held = {
-    query: async (sql) => {
-      delSql.push(sql);
-      const hit = sql.includes("app.messaging_privacy_hold_active");
-      return { rows: hit ? [{ blocked: true }] : [], rowCount: hit ? 1 : 0 };
-    },
-  };
-  await assert.rejects(
-    discoverOmnichannelMessagingPrivacy(held, mkJob()),
-    PrivacyLegalHoldError,
-  );
-  assert.ok(!delSql.some((s) => s.includes("INSERT INTO")));
+test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy", async () => {
+  for (const scope of ["PARTICIPANT", "TENANT"]) {
+    const held = mkClient(() => ({ rowCount: 1 }));
+    const job = mkJob("DELETE", scope);
+    await assert.rejects(discover(held.client, job), PrivacyLegalHoldError);
+    assert.ok(hasSql(held.sqls(), "app.messaging_privacy_hold_active"));
+    assert.ok(!hasSql(held.sqls(), "INSERT INTO"));
+  }
+  for (const scope of SCOPES) {
+    const ok = mkClient();
+    await discover(ok.client, mkJob("DELETE", scope));
+    assert.equal(ok.calls.length, 2);
+    if (scope === "TENANT") {
+      assert.deepEqual(ok.calls[0].values, [tid]);
+      assert.deepEqual(ok.calls[1].values, [tid, JOB_DEFAULTS.id]);
+    }
+  }
 
-  const swSql = [];
-  const swClient = {
-    query: async (s) => (swSql.push(s), { rows: [], rowCount: 0 }),
-  };
-  await discoverOmnichannelMessagingPrivacy(
-    swClient,
-    mkJob("RETENTION_SWEEP", "TENANT"),
+  const swJob = mkJob("RETENTION_SWEEP", "TENANT");
+  const paused = mkClient();
+  await discover(paused.client, swJob);
+  assert.equal(paused.calls.length, 1);
+  assert.match(
+    paused.calls[0].sql,
+    /FROM retention_policies .*state='ACTIVE'/u,
   );
-  assert.equal(swSql.length, 4);
-  for (const kind of OMNICHANNEL_MESSAGING_TARGET_TYPES.slice(5)) {
-    const q = swSql.find((s) => s.includes(`'${kind}'`));
+
+  const active = mkClient(() => ({ rowCount: 1 }));
+  await discover(active.client, swJob);
+  const inserts = active.sqls().slice(1);
+  assert.equal(inserts.length, 4);
+  for (const kind of TARGET_TYPES.slice(5)) {
+    const q = inserts.find((s) => s.includes(`'${kind}'`));
+    assert.match(q, /retention_policies .*state='ACTIVE'/u);
     assert.match(q, /NOT app\.messaging_privacy_hold_active/u);
   }
   for (const tbl of TABLES.slice(0, 5))
-    assert.ok(!swSql.some((s) => s.includes(tbl)));
+    assert.ok(!inserts.some((s) => s.includes(tbl)));
 });
 
-test("export omits secrets/tokens/config, scopes config to TENANT, and wires PrivacyProcessor + cursors", async () => {
-  const partSql = [];
-  const partClient = {
-    query: async (sql) => {
-      partSql.push(sql);
-      const hit = sql.includes("FROM messaging_messages");
-      const row = {
-        id: "m1",
-        content: { body: "hi", authorization: "Bearer x" },
-      };
-      return { rows: hit ? [row] : [], rowCount: hit ? 1 : 0 };
-    },
-  };
-  const partOut = await exportOmnichannelMessagingPrivacy(
-    partClient,
-    mkJob("EXPORT"),
-    [],
-  );
-  assert.deepEqual(partOut.messages, [{ id: "m1", content: { body: "hi" } }]);
-  assert.ok(!partSql.some((s) => s.includes("messaging_connections")));
-
-  const tSql = [];
-  const next = {};
-  const client = {
-    query: async (s) => (tSql.push(s), { rows: [], rowCount: 0 }),
-  };
-  const tJob = mkJob("EXPORT", "TENANT", "EXPORT", {
-    exportPart: { number: 1, cursors: {} },
+test("export omits secrets/tokens/config, scopes config to TENANT, and wires processor", async () => {
+  const part = mkClient((sql) => {
+    const hit = sql.includes("FROM messaging_messages");
+    const content = { body: "hi", authorization: "Bearer x", accessToken: "t" };
+    const recipient_addresses = [{ address: "a", authToken: "t" }];
+    const rows = hit ? [{ id: "m1", content, recipient_addresses }] : [];
+    return { rows, rowCount: rows.length };
   });
-  const reader = exportRows(client, tJob.exportPart, next);
-  await exportOmnichannelMessagingPrivacy(client, tJob, [], reader);
-  const find = (tbl) => tSql.find((s) => s.includes(`FROM ${tbl}`));
+  const partOut = await exportOmni(part.client, mkJob("EXPORT"), []);
+  const message = { id: "m1", content: { body: "hi" } };
+  assert.deepEqual(partOut.messages, [
+    { ...message, recipient_addresses: [{ address: "a" }] },
+  ]);
+  assert.ok(!part.sqls().some((s) => s.includes("messaging_connections")));
+  for (const scope of SCOPES.slice(2))
+    await exportOmni(mkClient().client, mkJob("EXPORT", scope), ["t1"]);
+
+  const next = {};
+  const ten = mkClient();
+  const ep = { number: 1, cursors: {} };
+  const tJob = mkJob("EXPORT", "TENANT", "EXPORT", { exportPart: ep });
+  await exportOmni(ten.client, tJob, [], exportRows(ten.client, ep, next));
+  const find = (tbl) => ten.sqls().find((s) => s.includes(`FROM ${tbl}`));
   assert.doesNotMatch(find("messaging_connections"), /secret_reference/u);
-  const revSql = find("messaging_connection_revisions");
-  assert.doesNotMatch(revSql, /\bconfiguration\b/u);
+  assert.doesNotMatch(
+    find("messaging_connection_revisions"),
+    /\bconfiguration\b/u,
+  );
   assert.doesNotMatch(find("messaging_webhook_routes"), /route_token_hash/u);
   assert.equal(Object.keys(next).length, 9);
 
   let uploaded;
   let summary;
   const omni = {
-    ...emptyOmnichannelMessagingExport(),
+    ...emptyExport(),
     messages: [{ id: "m1", text_content: "synthetic text" }],
     connections: [{ id: "cn1", name: "Synthetic Channel" }],
   };
@@ -151,6 +174,7 @@ test("export omits secrets/tokens/config, scopes config to TENANT, and wires Pri
     omnichannelMessaging: omni,
   };
   const noop = async () => {};
+  const art = { id: "a1", expiresAt: "2027-01-02T00:00:00Z" };
   const repo = {
     expireHolds: async () => 0,
     ensureMaintenanceJob: async () => null,
@@ -159,10 +183,7 @@ test("export omits secrets/tokens/config, scopes config to TENANT, and wires Pri
     exportData: async () => payload,
     renew: noop,
     reserveArtifactUpload: noop,
-    persistArtifact: async () => ({
-      id: "a1",
-      expiresAt: "2027-01-02T00:00:00Z",
-    }),
+    persistArtifact: async () => art,
     finalize: async () => ({ zammadTickets: 0 }),
     complete: async (_j, _l, s) => ((summary = s), true),
     fail: async () => assert.fail("export must not fail"),
@@ -179,63 +200,49 @@ test("export omits secrets/tokens/config, scopes config to TENANT, and wires Pri
   assert.ok(!JSON.stringify(summary).includes("synthetic text"));
 });
 
-test("finalize runs child-to-parent deletes, active_revision unlink, retention redaction, audit gating, and migration grants", async () => {
-  const delSql = [];
-  const delClient = {
-    query: async (sql) => {
-      delSql.push(sql);
-      if (
-        sql.includes("FROM privacy_job_targets") &&
-        !sql.includes("messaging_privacy_hold_active")
-      )
-        return { rows: [{ ok: 1 }], rowCount: 1 };
-      const hit = /^(?:DELETE FROM |UPDATE messaging_connections)/u.test(sql);
-      return { rows: [], rowCount: hit ? 1 : 0 };
-    },
-  };
-  const delOut = await finalizeOmnichannelMessagingPrivacy(
-    delClient,
-    mkJob("DELETE", "TENANT", "LOCAL"),
-  );
+test("finalize runs ordered deletes, safe UUID hold cast, redaction, audit, and grants", async () => {
+  const del = mkClient((sql) => {
+    if (sql.startsWith("SELECT 1 FROM privacy_job_targets WHERE"))
+      return { rowCount: 1 };
+    const hit = /^(?:DELETE FROM |UPDATE messaging_connections)/u.test(sql);
+    return { rows: [], rowCount: hit ? 1 : 0 };
+  });
+  const delOut = await finalize(del.client, mkJob("DELETE", "TENANT", "LOCAL"));
   assert.equal(delOut.messagingChannelTypes, 1);
+  const ds = del.sqls();
+  const safeCast =
+    "CASE WHEN t.target_type=ANY($3::text[]) THEN app.messaging_privacy_hold_active(t.tenant_id,t.target_type,t.target_id::uuid) ELSE false END";
+  assert.ok(hasSql(ds, safeCast));
+  assert.ok(hasSql(ds, "rd.messaging_conversation_record_id=row.id"));
+  assert.ok(hasSql(ds, "rd.messaging_connection_id=row.id"));
   const label = (s) =>
     s.includes("set_config('app.actor_id'")
       ? "audit"
       : s.startsWith("UPDATE messaging_connections")
         ? "unlink"
         : (s.match(/^DELETE FROM (\w+)/u)?.[1] ?? null);
-  const ops = delSql.map(label).filter(Boolean).join(",");
   assert.equal(
-    ops,
+    ds.map(label).filter(Boolean).join(","),
     "audit,messaging_receipts,messaging_messages,messaging_participant_addresses,messaging_conversations,messaging_webhook_routes,unlink,messaging_connection_revisions,messaging_connections,messaging_provider_adapters,messaging_channel_types",
   );
 
-  const swSql = [];
-  const swClient = {
-    query: async (sql) => {
-      swSql.push(sql);
-      if (sql.startsWith("UPDATE messaging_messages"))
-        return { rows: [], rowCount: 2 };
-      const ok = sql.includes("FROM privacy_job_targets");
-      return { rows: ok ? [{ ok: 1 }] : [], rowCount: ok ? 1 : 0 };
-    },
-  };
-  const swOut = await finalizeOmnichannelMessagingPrivacy(
-    swClient,
-    mkJob("RETENTION_SWEEP", "TENANT", "LOCAL"),
-  );
-  assert.equal(swOut.messagingMessagesRedacted, 2);
-  assert.ok(swSql.some((s) => s.includes("SET state='SKIPPED'")));
+  const sw = mkClient((sql) => {
+    if (sql.startsWith("UPDATE messaging_messages"))
+      return { rows: [], rowCount: 2 };
+    const ok = sql.includes("FROM privacy_job_targets");
+    return { rows: ok ? [{ ok: 1 }] : [], rowCount: ok ? 1 : 0 };
+  });
+  const swJob = mkJob("RETENTION_SWEEP", "TENANT", "LOCAL");
+  assert.equal((await finalize(sw.client, swJob)).messagingMessagesRedacted, 2);
+  assert.ok(hasSql(sw.sqls(), "SET state='SKIPPED'"));
+  assert.ok(hasSql(sw.sqls(), "NOT EXISTS (SELECT 1 FROM retention_policies"));
   const audit = (n) =>
-    shouldAuditPrivacySuccess(
-      { jobType: "RETENTION_SWEEP" },
-      { messagingMessagesRedacted: n },
-    );
+    shouldAuditPrivacySuccess(swJob, { messagingMessagesRedacted: n });
   assert.deepEqual([audit(0), audit(1)], [false, true]);
 
-  const migPath =
-    "../services/control-api/migrations/20270101003000_omnichannel_messaging_privacy_worker_grants.sql";
-  const mig = await readFile(new URL(migPath, import.meta.url), "utf8");
+  const mig = await readRel(
+    "../services/control-api/migrations/20270101003000_omnichannel_messaging_privacy_worker_grants.sql",
+  );
   for (const tbl of TABLES)
     assert.match(mig, new RegExp(`public\\.${tbl}\\b`, "u"));
   assert.match(mig, /TO wasalx_connector_worker/u);

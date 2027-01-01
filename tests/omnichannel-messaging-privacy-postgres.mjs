@@ -222,14 +222,12 @@ export async function verifyOmnichannelMessagingPrivacy(
       { text_content: null, redacted: "true" },
       "message redaction succeeds after the hold is released",
     );
-    const workerLifecycle = workerConfig
-      ? await verifyWorkerLifecycle(admin, workerConfig)
-      : null;
+    const workerLifecycle = await verifyWorkerLifecycle(admin, workerConfig);
     return {
       canonicalHold: true,
       heldRedactionBlocked: true,
       releasedRedactionSucceeded: true,
-      ...(workerLifecycle ? { workerLifecycle } : {}),
+      workerLifecycle,
     };
   } finally {
     await app.query("ROLLBACK").catch(() => {});
@@ -241,15 +239,16 @@ export async function verifyOmnichannelMessagingPrivacy(
   }
 }
 
+const CAPS =
+  '{"text":true,"media":true,"location":false,"templates":false,"flows":false,"reactions":false,"groups":false,"direct":true,"choices":"NONE","customerServiceWindowSeconds":null}';
 const SEED_SQL = [
   "INSERT INTO tenants(id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
-  "INSERT INTO retention_policies(tenant_id,state,resolved_case_days,media_days,include_open_cases) VALUES ($1,'ACTIVE',90,90,false)",
   "INSERT INTO users(id,oidc_subject,email,display_name) VALUES ($1,$2,$3,$4)",
-  "INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'owner')",
+  "INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')",
   "INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name) VALUES ($1,$2,'SYNTHETIC_CHANNEL','Synthetic channel')",
-  "INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot) VALUES ($1,$2,$3,'synthetic-adapter','Synthetic adapter','{\"supports_receipts\":true}'::jsonb)",
+  `INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot) VALUES ($1,$2,$3,'synthetic-adapter','Synthetic adapter','${CAPS}'::jsonb)`,
   "INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference,state) VALUES ($1,$2,$3,$4,$5,$6,'WORKING')",
-  'INSERT INTO messaging_connection_revisions(id,tenant_id,connection_id,revision_no,state,configuration,capability_snapshot,created_by,activated_at) VALUES ($1,$2,$3,1,\'ACTIVE\',\'{"webhook_secret":"top-secret-config","authorization":"Bearer cfg-bearer"}\'::jsonb,\'{"supports_receipts":true}\'::jsonb,$4,clock_timestamp())',
+  `INSERT INTO messaging_connection_revisions(id,tenant_id,connection_id,revision_no,state,configuration,capability_snapshot,created_by,activated_at) VALUES ($1,$2,$3,1,'ACTIVE','{"webhook_secret":"top-secret-config","authorization":"Bearer cfg-bearer"}'::jsonb,'${CAPS}'::jsonb,$4,clock_timestamp())`,
   "UPDATE messaging_connections SET active_revision_id=$2,version=version+1 WHERE id=$1",
   "INSERT INTO messaging_webhook_routes(id,tenant_id,connection_id,route_token_hash,provider_path) VALUES ($1,$2,$3,$4,'/webhooks/synthetic')",
 ];
@@ -262,7 +261,7 @@ const MSG_SQL =
 const RCPT_SQL =
   "INSERT INTO messaging_receipts(id,tenant_id,message_id,external_message_id,status,received_at) VALUES ($1,$2,$3,$4,'DELIVERED',clock_timestamp())";
 const JOB_SQL =
-  "INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$1::text,'RUNNING','DISCOVER',1,$7,clock_timestamp()+interval '10 minutes',1) RETURNING to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
+  "INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token,unmatched_diagnostic_hours_snapshot) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$1::text,'RUNNING','DISCOVER',1,$7,clock_timestamp()+interval '10 minutes',1,CASE WHEN $3='RETENTION_SWEEP' THEN 24 END) RETURNING to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
 const OMNI_TABLES =
   "messaging_channel_types,messaging_provider_adapters,messaging_connections,messaging_connection_revisions,messaging_webhook_routes,messaging_conversations,messaging_participant_addresses,messaging_messages,messaging_receipts".split(
     ",",
@@ -285,11 +284,13 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     p: "+15550109004",
     h: "+15550109005",
   };
+  const eq = assert.equal;
   const seed = async (tag) => {
-    const [t, u, ch, ad, cn, rv, rt] = Array.from({ length: 7 }, randomUUID);
+    const [t, u, ch, ad, cn, rv, rt] = Array.from({ length: 7 }, () =>
+      randomUUID(),
+    );
     const params = [
       [t, `Omni ${tag}`, `omni-${t}`],
-      [t],
       [u, `u-${u}`, `u-${u}@example.invalid`, tag],
       [t, u],
       [ch, t],
@@ -304,8 +305,8 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     return { t, u, ch, cn };
   };
   const [a, b] = [await seed("a"), await seed("b")];
-  const past = new Date(Date.now() - 3_600_000).toISOString();
-  const future = new Date(Date.now() + 86_400_000 * 30).toISOString();
+  const past = "2000-01-01T00:00:00Z";
+  const future = "infinity";
   const addConv = async (base, ext, st = "OPEN", cl = null, exp = null) => {
     const id = randomUUID();
     await q(CONV_SQL, [id, base.t, base.cn, base.ch, ext, st, cl, exp]);
@@ -314,48 +315,45 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
   const addMsg = async (base, cid, phone, ext, opt = {}) => {
     const [aid, mid] = [randomUUID(), randomUUID()];
     const rid = opt.rcpt ? randomUUID() : null;
-    const auth = opt.secret ? { authorization: "Bearer nested-secret" } : {};
+    const body = { body: ext };
+    if (opt.secret) body.authorization = "Bearer nested-secret";
     await q(ADDR_SQL, [aid, base.t, cid, phone, sha256(phone)]);
-    await q(MSG_SQL, [
-      mid,
-      base.t,
-      cid,
-      ext,
-      aid,
-      JSON.stringify([phone]),
-      JSON.stringify({ body: ext, ...auth }),
-      opt.exp ?? null,
-    ]);
+    const rec = JSON.stringify([phone]);
+    const args = [mid, base.t, cid, ext, aid, rec, JSON.stringify(body)];
+    await q(MSG_SQL, [...args, opt.exp ?? null]);
     if (rid) await q(RCPT_SQL, [rid, base.t, mid, ext]);
     return { msgId: mid, rcptId: rid };
   };
-  const mkJob = async (jobType, scopeType, scopeValue) => {
+  const mkJob = async (jt, st, sv, tid = a.t) => {
     const [id, leaseId] = [randomUUID(), randomUUID()];
     const disp =
-      jobType === "EXPORT"
+      jt === "EXPORT"
         ? "EXPORT_ONLY"
-        : jobType === "RETENTION_SWEEP"
+        : jt === "RETENTION_SWEEP"
           ? "RETENTION_DELETE"
           : "DELETE_TICKETS";
-    const row = (
-      await q(JOB_SQL, [id, a.t, jobType, scopeType, scopeValue, disp, leaseId])
-    ).rows[0];
+    const row = (await q(JOB_SQL, [id, tid, jt, st, sv, disp, leaseId]))
+      .rows[0];
     return {
       ...JOB_DEFAULTS,
       id,
-      tenantId: a.t,
-      jobType,
-      scopeType,
-      scopeValue,
+      tenantId: tid,
+      jobType: jt,
+      scopeType: st,
+      scopeValue: sv,
       disposition: disp,
       createdAt: row.created_at,
       leaseId,
     };
   };
-  const run = async (jt, st, sv) => {
-    const j = await mkJob(jt, st, sv);
+  const setPolicy = (s) =>
+    q("UPDATE retention_policies SET state=$2 WHERE tenant_id=$1", [a.t, s]);
+  const run = async (jt, st, sv, tid = a.t, afterDiscover) => {
+    const j = await mkJob(jt, st, sv, tid);
     await repo.discover(j, j.leaseId);
-    return repo.finalize({ ...j, stage: "EXTERNAL" }, j.leaseId);
+    if (afterDiscover) await afterDiscover(j);
+    const summary = await repo.finalize({ ...j, stage: "EXTERNAL" }, j.leaseId);
+    return { ...summary, jobId: j.id };
   };
   const cnt = async (tbl, col, val) =>
     (await q(`SELECT count(*)::int n FROM ${tbl} WHERE ${col}=$1`, [val]))
@@ -380,119 +378,101 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     await addMsg(a, cHld, ph.h, "ext-hld", { exp: past });
     const fgn = await addMsg(b, cFgn, ph.a, "ext-fgn", { rcpt: 1 });
 
-    const pJob = await mkJob("EXPORT", "PARTICIPANT", ph.a);
-    const pOut = (await repo.exportData(pJob, pJob.leaseId))
-      .omnichannelMessaging;
-    assert.deepEqual(
-      pOut.messages.map((r) => r.id).sort(),
-      [aSh.msgId, aSo.msgId].sort(),
-    );
-    assert.deepEqual(
-      pOut.receipts.map((r) => r.id).sort(),
-      [aSh.rcptId, aSo.rcptId].sort(),
-    );
-    assert.equal(pOut.connections.length + pOut.webhookRoutes.length, 0);
-    const tJob = await mkJob("EXPORT", "TENANT", a.t);
-    const tOut = (await repo.exportData(tJob, tJob.leaseId))
-      .omnichannelMessaging;
-    assert.equal(
-      tOut.connections.length +
-        tOut.connectionRevisions.length +
-        tOut.webhookRoutes.length,
-      3,
-    );
-    const secrets = [
-      "ext-fgn",
-      "nested-secret",
-      "top-secret-config",
-      "cfg-bearer",
-      secretRef,
-      routeHash,
-    ];
+    const exportScope = async (scope, value) => {
+      const job = await mkJob("EXPORT", scope, value);
+      await repo.discover(job, job.leaseId);
+      return (await repo.exportData(job, job.leaseId)).omnichannelMessaging;
+    };
+    const pOut = await exportScope("PARTICIPANT", ph.a);
+    const ids = (xs) => xs.map((r) => r.id).sort();
+    assert.deepEqual(ids(pOut.messages), [aSh.msgId, aSo.msgId].sort());
+    assert.deepEqual(ids(pOut.receipts), [aSh.rcptId, aSo.rcptId].sort());
+    eq(pOut.connections.length + pOut.webhookRoutes.length, 0);
+    const tOut = await exportScope("TENANT", a.t);
+    eq(tOut.connections.length, 1);
+    eq(tOut.connectionRevisions.length, 1);
+    eq(tOut.webhookRoutes.length, 1);
+    const hidden = ["ext-fgn", "nested-secret", "top-secret-config"];
+    const secrets = [...hidden, "cfg-bearer", secretRef, routeHash];
     noLeaks(JSON.stringify(pOut), [...secrets, "ext-b-sh"], "part export");
     noLeaks(JSON.stringify(tOut), secrets, "tenant export");
 
     const [refHold, heldHold] = [randomUUID(), randomUUID()];
-    await q(
-      "INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by) VALUES ($1,$2,'REFERENCE','conv-solo-ref',$3,'Ref hold',$4),($5,$2,'PARTICIPANT',$6,$7,'Ret hold',$4)",
-      [
-        refHold,
-        a.t,
-        holdKey("REFERENCE", "conv-solo-ref"),
-        a.u,
-        heldHold,
-        ph.h,
-        holdKey("PARTICIPANT", ph.h),
-      ],
-    );
+    const hSql =
+      "INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by) VALUES ($1,$2,'REFERENCE','conv-solo-ref',$3,'Ref hold',$4),($5,$2,'PARTICIPANT',$6,$7,'Ret hold',$4)";
+    const k1 = holdKey("REFERENCE", "conv-solo-ref");
+    const k2 = holdKey("PARTICIPANT", ph.h);
+    await q(hSql, [refHold, a.t, k1, a.u, heldHold, ph.h, k2]);
     const blocked = await mkJob("DELETE", "PARTICIPANT", ph.a);
-    await assert.rejects(
-      repo.discover(blocked, blocked.leaseId),
-      PrivacyLegalHoldError,
-    );
+    const discBlocked = repo.discover(blocked, blocked.leaseId);
+    await assert.rejects(discBlocked, PrivacyLegalHoldError);
 
+    await setPolicy("PAUSED");
+    const pSw = await run("RETENTION_SWEEP", "TENANT", a.t);
+    eq(await cnt("privacy_job_targets", "job_id", pSw.jobId), 0);
+    for (const [key, count] of Object.entries(pSw))
+      if (key.startsWith("messaging")) eq(count, 0, key);
+    eq(await cnt("messaging_conversations", "id", cPrg), 1);
+    const rSel =
+      "SELECT text_content,content->>'redacted' AS redacted,redacted_at FROM messaging_messages WHERE id=$1";
+    eq((await q(rSel, [red.msgId])).rows[0].redacted_at, null);
+    await setPolicy("ACTIVE");
+
+    const late = await run("RETENTION_SWEEP", "TENANT", a.t, a.t, () =>
+      setPolicy("PAUSED"),
+    );
+    eq(late.messagingMessagesRedacted, 0);
+    eq(late.messagingConversations, 0);
+    await setPolicy("ACTIVE");
     const sw = await run("RETENTION_SWEEP", "TENANT", a.t);
-    assert.equal(
-      `${sw.messagingMessagesRedacted},${sw.messagingConversations},${sw.messagingConnections}`,
-      "1,1,0",
-    );
-    const rRow = (
-      await q(
-        "SELECT text_content,content->>'redacted' AS redacted,redacted_at FROM messaging_messages WHERE id=$1",
-        [red.msgId],
-      )
-    ).rows[0];
-    assert.ok(
-      rRow.text_content === null &&
-        rRow.redacted === "true" &&
-        rRow.redacted_at,
-    );
-    assert.equal(await cnt("messaging_conversations", "id", cPrg), 0);
-    assert.equal(await cnt("messaging_conversations", "id", cHld), 1);
+    eq(sw.messagingMessagesRedacted, 1);
+    eq(sw.messagingConversations, 1);
+    eq(sw.messagingConnections, 0);
+    const rRow = (await q(rSel, [red.msgId])).rows[0];
+    eq(rRow.text_content, null);
+    eq(rRow.redacted, "true");
+    assert.ok(rRow.redacted_at);
+    eq(await cnt("messaging_conversations", "id", cPrg), 0);
+    eq(await cnt("messaging_conversations", "id", cHld), 1);
 
-    const release = (id) =>
-      q(
-        "UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1",
-        [id, a.u],
-      );
+    const relSql =
+      "UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1";
+    const release = (id) => q(relSql, [id, a.u]);
     await release(refHold);
     const pDel = await run("DELETE", "PARTICIPANT", ph.a);
-    assert.equal(
-      `${pDel.messagingMessages},${pDel.messagingConversations}`,
-      "2,1",
-    );
-    assert.equal(await cnt("messaging_messages", "id", bSh.msgId), 1);
-    assert.equal(await cnt("messaging_messages", "id", fgn.msgId), 1);
+    eq(pDel.messagingMessages, 2);
+    eq(pDel.messagingConversations, 1);
+    eq(await cnt("messaging_messages", "id", bSh.msgId), 1);
+    eq(await cnt("messaging_messages", "id", fgn.msgId), 1);
 
     await release(heldHold);
     const tDel = await run("DELETE", "TENANT", a.t);
-    assert.equal(
-      `${tDel.messagingConnections},${tDel.messagingChannelTypes}`,
-      "1,1",
-    );
+    eq(tDel.messagingConnections, 1);
+    eq(tDel.messagingChannelTypes, 1);
     for (const tbl of OMNI_TABLES) {
-      assert.equal(await cnt(tbl, "tenant_id", a.t), 0);
-      assert.equal(await cnt(tbl, "tenant_id", b.t), 1);
+      eq(await cnt(tbl, "tenant_id", a.t), 0);
+      eq(await cnt(tbl, "tenant_id", b.t), 1);
     }
-    const audits = (
-      await q(
-        "SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND actor_id='privacy-worker' AND action IN ('messaging.update','messaging.delete')",
-        [a.t],
-      )
-    ).rows;
-    assert.ok(
-      audits.some((r) => r.action === "messaging.update") &&
-        audits.some((r) => r.action === "messaging.delete"),
-    );
-    const leaks = [
-      ph.a,
-      ph.b,
-      "ext-a-so",
-      "ext-red",
-      secretRef,
-      "top-secret-config",
-    ];
+    const audSql =
+      "SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND actor_id='privacy-worker' AND action IN ('messaging.update','messaging.delete')";
+    const audits = (await q(audSql, [a.t])).rows;
+    const hasAct = (act) => audits.some((r) => r.action === act);
+    assert.ok(hasAct("messaging.update") && hasAct("messaging.delete"));
+    const leaks = [...secrets, ph.a, ph.b, "ext-a-so", "ext-red"];
     noLeaks(JSON.stringify(audits), leaks, "audit");
+    // Proves delivery_outbox redaction clears messaging_conversation_record_id before conversation delete.
+    const dSql =
+      "INSERT INTO delivery_outbox(tenant_id,messaging_connection_id,messaging_conversation_record_id,channel_type,messaging_conversation_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,delivery_origin) VALUES ($1,$2,$3,'SYNTHETIC_CHANNEL','conv-foreign','9001','9002','handoff','text/plain',$4,'SENT','TICKET')";
+    await q(dSql, [b.t, b.cn, cFgn, `omni-handoff-${randomUUID()}`]);
+    const extSql =
+      "UPDATE privacy_job_targets SET state='EXTERNAL_COMPLETE',external_started_at=now(),completed_at=now() WHERE job_id=$1 AND target_type='ZAMMAD_TICKET'";
+    const bDel = await run("DELETE", "TENANT", b.t, b.t, (j) =>
+      q(extSql, [j.id]),
+    );
+    eq(bDel.deliveryBodies, 1);
+    eq(bDel.messagingConversations, 1);
+    eq(await cnt("messaging_conversations", "tenant_id", b.t), 0);
+    eq(await cnt("messaging_connections", "tenant_id", b.t), 1);
     return { workerLifecycleVerified: true };
   } finally {
     await q("SET session_replication_role = replica");
