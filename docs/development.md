@@ -112,46 +112,44 @@ Outbound requests use JSON by default. To send a form, set one static `Content-T
 
 The mapping preview shows the rendered fields. For forms, supply a nonempty flat object with nonblank field names and string, boolean or finite number values. Use an empty string for a blank value. The connector URL-encodes the fields once, checks `maxRequestBytes` against the encoded bytes before any network call and passes that same string to the signing transport.
 
-## Custom HTTP provider revisions
+## Custom HTTP definition revisions
 
-Use `/v1/custom-providers/:connectionId` with a bearer token, the workspace
-header `X-WasalX-Tenant-Id` and `connection:write`. Use lowercase UUIDs.
-Onboarding must already have provisioned the custom HTTP connection, its
-adapter and a paused webhook route. These calls never provision credentials
-or contact the provider.
+[Stage a custom HTTP connection](#stage-a-messaging-connection) first. Use
+`/v1/custom-providers/:connectionId` with a tenant bearer token, the
+`X-WasalX-Tenant-Id` header and `connection:write`. Use lowercase UUIDs.
 
-Start with `GET /revisions` to obtain
-`{connectionId, version, state, activeRevisionId, revisions, nextBefore}`.
-An empty list still includes the connection version. Each entry contains
-`{revisionId, revisionNo, state, published}` in descending revision order.
-Keep revision numbers as decimal strings. Pass a non-null `nextBefore` as
-`before` to fetch strictly older revisions. The optional `limit` is 1–100
-and defaults to 25. A published draft stays in `DRAFT` until activation.
+Start with `GET /revisions`. It returns
+`{connectionId, version, state, activeRevisionId, revisions, nextBefore}`
+even before the first draft. Entries contain `{revisionId, revisionNo, published}`,
+newest first. Pass a non-null `nextBefore` as `before` for strictly older entries.
+The optional `limit` is 1–100 and defaults to 25. Keep revision numbers and
+cursors as decimal strings to preserve PostgreSQL bigint precision.
 
-Each POST requires recent authentication with MFA and a JSON object of at most
-65,536 bytes. Include the current connection version as a positive integer
-`expectedVersion` and only the additional fields listed below.
+Each POST requires recent MFA and a JSON object of at most 65,536 bytes.
+Include the current connection version as a positive integer `expectedVersion`
+and the two fields below. Read the latest definition number from the first
+entry on the first page.
 
-| POST path | Additional fields | Effect |
-| --- | --- | --- |
-| `/create` | `configuration` | Save the first draft on the existing connection. |
-| `/draft` | `configuration` | Append a new draft without changing live traffic. |
-| `/publish` | `revisionId` | Publish the latest draft. |
-| `/activate` | `revisionId` | Activate the latest published draft or resume the paused active revision. |
-| `/pause` | None | Pause the active connection. |
-| `/rollback` | `revisionId` | Copy a compatible retired revision with current credentials. |
-| `/rotate` | `field`, `reference` | Replace an existing auth field or the `webhook` signing reference. |
+| POST path | `expectedDefinitionNo` | Other field | Effect |
+| --- | --- | --- | --- |
+| `/create` | `"0"` | `configuration` | Save the first draft as revision `"1"`. |
+| `/draft` | Latest positive decimal string | `configuration` | Append the next draft. |
+| `/publish` | Latest positive decimal string | `revisionId` | Publish the newest unpublished draft once, keeping its number. |
 
 Supply `configuration` as [the shared binding](../packages/core/src/custom-http.ts)
-`{definition, webhookSecretRef}`. Use only [credential references](../packages/core/src/secret-reference.ts)
-scoped to this tenant, connection and field. The lifecycle sets the stored
-schema version. Successful writes return HTTP 200 with
-`{connectionId, version, state, revisionId, activeRevisionId}`. Keep the
-returned version for the next write. Neither read nor write responses include
-the definition or references. HTTP 400 indicates invalid input, 403 requires
-permission or renewed authentication, and 404 indicates an unavailable
-connection in this workspace. On HTTP 409, refresh revision metadata and
-reconcile the intended change before submitting again.
+`{definition, webhookSecretRef}`. Provide a distinct selector for each credential
+field of the chosen authentication scheme and for the webhook. Use
+`secret://<tenant UUID>/connections/<connection UUID>/custom_http/<UUIDv4>`.
+Omit raw credentials, selectors for other schemes and the stored schema version.
+
+HTTP 200 returns
+`{connectionId, version, state, activeRevisionId, revisionId, revisionNo, published}`.
+The connection version, state and active delivery revision stay unchanged.
+Saving or publishing grants no access to secrets, contacts no provider and
+leaves routes and delivery unchanged. Responses omit configuration and selectors.
+HTTP 400 indicates invalid input, 403 requires permission or renewed authentication,
+and 404 indicates an unavailable connection in this workspace. On HTTP 409,
+refresh the first page and reconcile the edit before resubmitting.
 
 ## Custom provider draft ping
 

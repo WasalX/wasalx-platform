@@ -13,9 +13,7 @@ import { registerJsonBodyGuard } from "../services/control-api/dist/json-body-gu
 import { PermissionGuard } from "../services/control-api/dist/permission.guard.js";
 import {
   connection,
-  expectedCapabilities,
-  provider,
-  reference,
+  provider as fixture,
   tenant,
 } from "./helpers/custom-http-lifecycle.mjs";
 
@@ -24,22 +22,22 @@ const other = "00000000-0000-4000-8000-00000000000b";
 const userId = "00000000-0000-4000-8000-00000000000c";
 const admin = "tenant_admin";
 const path = `/v1/custom-providers/${connection}/`;
-const draft = { expectedVersion: 1, configuration: provider() };
-const revision = { expectedVersion: 1, revisionId };
-const rotate = {
+function provider() {
+  const config = fixture();
+  const prefix = `secret://${tenant}/connections/${connection}/custom_http/`;
+  config.definition.auth.token = prefix + revisionId;
+  config.webhookSecretRef = prefix + other;
+  return config;
+}
+
+const create = {
   expectedVersion: 1,
-  field: "token",
-  reference: reference("token"),
+  expectedDefinitionNo: "0",
+  configuration: provider(),
 };
-const commands = {
-  create: draft,
-  draft,
-  publish: revision,
-  activate: revision,
-  rollback: revision,
-  pause: { expectedVersion: 1 },
-  rotate,
-};
+const draft = { ...create, expectedDefinitionNo: "1" };
+const publish = { expectedVersion: 1, expectedDefinitionNo: "1", revisionId };
+const commands = { create, draft, publish };
 const privateData =
   /secret:\/\/|sentinel|example\.invalid|webhookSecretRef|"configuration"|ZodError|unrecognized_keys/iu;
 
@@ -64,8 +62,10 @@ async function api(t, database = {}) {
       return {
         tenantId,
         userId,
-        role: token === "no-mfa" ? admin : token,
-        authenticatedAt: now / 1000,
+        subject: "synthetic-subject",
+        email: "synthetic@example.invalid",
+        role: ["no-mfa", "expired"].includes(token) ? admin : token,
+        authenticatedAt: now / 1000 - (token === "expired" ? 601 : 0),
         authenticationMethods: token === "no-mfa" ? [] : ["mfa"],
       };
     },
@@ -110,62 +110,69 @@ test("every provider route requires authenticated connection writers and remains
     (await send("test-ping", {}, { base: "/v1/custom-providers/" })).statusCode,
     404,
   );
-  assert.equal((await send("delete", {})).statusCode, 404);
+  for (const action of ["activate", "pause", "rollback", "rotate", "delete"]) {
+    assert.equal((await send(action, publish)).statusCode, 404, action);
+  }
 });
 
-test("all commands reach privileged authentication inside the principal's tenant transaction", async (t) => {
-  const scopes = [];
-  const send = await api(t, {
-    async withTenant(id, run) {
-      scopes.push(id);
+function writes(options) {
+  return {
+    withTenant(id, run) {
+      options.scopes?.push(id);
+      assert.equal(id, tenant);
+      let role;
       return run({
         async query(sql, args) {
-          assert.match(
-            sql,
-            /SELECT privileged_reauth_minutes FROM tenant_settings/,
-          );
-          assert.deepEqual(args, [tenant]);
-          return { rows: [{ privileged_reauth_minutes: 10 }] };
+          if (sql.includes("app.lock_current_operator_principal")) {
+            assert.deepEqual(args.slice(0, 3), [
+              userId,
+              "synthetic-subject",
+              "synthetic@example.invalid",
+            ]);
+            role = args[3];
+            assert.ok([admin, "tenant_owner"].includes(role));
+            return { rows: [{ role: options.revoked ? "agent" : role }] };
+          }
+          if (sql.includes("FROM tenant_memberships")) {
+            assert.deepEqual(args, [tenant, userId, role]);
+            return { rows: options.inactive ? [] : [{ id: other }] };
+          }
+          if (sql.includes("privileged_reauth_minutes")) {
+            assert.deepEqual(args, [tenant]);
+            return { rows: [{ privileged_reauth_minutes: 10 }] };
+          }
+          if (sql.includes("set_config('app.actor_id'")) {
+            assert.equal(args[0], userId);
+            assert.ok(args[1]);
+            return { rows: [] };
+          }
+          return options.query(sql, args);
         },
       });
     },
-  });
+  };
+}
+
+test("all writes recheck the current actor, membership and recent MFA in the tenant transaction", async (t) => {
+  const scopes = [];
+  const options = { scopes };
+  const send = await api(t, writes(options));
   for (const [route, payload] of Object.entries(commands)) {
-    const result = await send(route, payload, { role: "no-mfa" });
-    assert.equal(result.statusCode, 403, route);
-    assert.equal(result.json().code, "REAUTHENTICATION_REQUIRED");
+    for (const role of ["no-mfa", "expired"]) {
+      const result = await send(route, payload, { role });
+      assert.equal(result.statusCode, 403, route);
+      assert.equal(result.json().code, "REAUTHENTICATION_REQUIRED");
+    }
+    for (const key of ["revoked", "inactive"]) {
+      options[key] = true;
+      assert.equal((await send(route, payload)).statusCode, 403, route);
+      options[key] = false;
+    }
   }
   assert.deepEqual(
     scopes,
-    Object.keys(commands).map(() => tenant),
+    Array(4 * Object.keys(commands).length).fill(tenant),
   );
-});
-
-test("credential ownership uses one tenant spelling even for uppercase UUID headers", async (t) => {
-  const scopes = [];
-  const send = await api(t, {
-    withTenant(id, run) {
-      scopes.push(id);
-      return run({
-        query: async () => ({ rows: [{ privileged_reauth_minutes: 10 }] }),
-      });
-    },
-  });
-  const options = { role: "no-mfa", tenantId: other.toUpperCase() };
-  const canonical = reference("webhook").replace(tenant, other);
-  const body = { ...rotate, field: "webhook", reference: canonical };
-  assert.equal((await send("rotate", body, options)).statusCode, 403);
-  assert.equal(
-    (
-      await send(
-        "rotate",
-        { ...body, reference: canonical.replace(other, other.toUpperCase()) },
-        options,
-      )
-    ).statusCode,
-    400,
-  );
-  assert.deepEqual(scopes, [other]);
 });
 
 test("strict action inputs reject malformed keys, IDs, versions, bindings and oversized bodies before writes", async (t) => {
@@ -190,6 +197,7 @@ test("strict action inputs reject malformed keys, IDs, versions, bindings and ov
     );
   }
   for (const expectedVersion of [
+    undefined,
     0,
     -1,
     1.1,
@@ -198,15 +206,43 @@ test("strict action inputs reject malformed keys, IDs, versions, bindings and ov
     Number.MAX_SAFE_INTEGER,
     Number.MAX_SAFE_INTEGER + 1,
   ])
-    assert.equal((await send("pause", { expectedVersion })).statusCode, 400);
-  for (const route of ["publish", "activate", "rollback"]) {
-    for (const id of [revisionId.toUpperCase(), "sentinel", null, [revisionId]])
+    assert.equal(
+      (await send("draft", { ...draft, expectedVersion })).statusCode,
+      400,
+    );
+  for (const [route, payload] of Object.entries(commands)) {
+    for (const expectedDefinitionNo of [
+      undefined,
+      null,
+      0,
+      1,
+      true,
+      ["1"],
+      "",
+      "-1",
+      "+1",
+      "00",
+      "01",
+      "1.0",
+      "1e1",
+      " 1",
+      "1\n",
+      "9223372036854775808",
+      route === "create" ? "1" : "0",
+    ])
       assert.equal(
-        (await send(route, { ...revision, revisionId: id })).statusCode,
+        (await send(route, { ...payload, expectedDefinitionNo })).statusCode,
         400,
+        route,
       );
   }
+  for (const id of [revisionId.toUpperCase(), "sentinel", null, [revisionId]])
+    assert.equal(
+      (await send("publish", { ...publish, revisionId: id })).statusCode,
+      400,
+    );
   for (const configuration of [
+    undefined,
     null,
     [],
     { ...provider(), schemaVersion: 1 },
@@ -214,19 +250,7 @@ test("strict action inputs reject malformed keys, IDs, versions, bindings and ov
     { ...provider(), definition: { ...provider().definition, sentinel: true } },
   ])
     assert.equal(
-      (await send("create", { ...draft, configuration })).statusCode,
-      400,
-    );
-  for (const extra of [
-    { field: "sentinel" },
-    { field: "webhook" },
-    { reference: "sentinel" },
-    { reference: reference("token").replace(tenant, other) },
-    { reference: reference("token").replace(connection, other) },
-    { reference: reference("token").replace("token", "secret") },
-  ])
-    assert.equal(
-      (await send("rotate", { ...rotate, ...extra })).statusCode,
+      (await send("create", { ...create, configuration })).statusCode,
       400,
     );
   assert.equal((await send("draft", '{"sentinel":')).statusCode, 400);
@@ -237,68 +261,126 @@ test("strict action inputs reject malformed keys, IDs, versions, bindings and ov
   );
 });
 
-test("create returns and audits only a scoped receipt, with stale versions and foreign bindings rejected", async (t) => {
+function definitions() {
   const audits = [];
-  const send = await api(t, {
-    async withTenant(id, run) {
-      assert.equal(id, tenant);
-      return run({
-        async query(sql, args) {
-          if (sql.includes("privileged_reauth_minutes"))
-            return { rows: [{ privileged_reauth_minutes: 10 }] };
-          assert.equal(args[0], tenant);
-          if (sql.includes("INSERT INTO audit_events")) {
-            audits.push(args);
-            return { rowCount: 1 };
-          }
-          assert.equal(args[1], connection);
-          if (sql.includes("FROM messaging_connections c"))
-            return {
-              rows: [
-                {
-                  state: "PROVISIONING",
-                  version: "1",
-                  channel_key: "CHAT",
-                  active_revision_id: null,
-                },
-              ],
-            };
-          if (sql.includes("FROM messaging_connection_revisions"))
-            return { rows: [] };
-          if (sql.includes("INSERT INTO messaging_connection_revisions")) {
-            assert.equal(args[3].webhookSecretRef, reference("webhook"));
-            return { rows: [{ id: revisionId }], rowCount: 1 };
-          }
-          if (sql.includes("UPDATE messaging_connections"))
-            return { rows: [{ version: "2" }], rowCount: 1 };
-          assert.fail("unexpected query");
-        },
-      });
+  const inserts = [];
+  const publications = [];
+  const parent = {
+    state: "PROVISIONING",
+    version: "1",
+    channel_key: "CHAT",
+    active_revision_id: null,
+  };
+  const rows = [];
+  const database = writes({
+    async query(sql, args) {
+      assert.equal(args[0], tenant);
+      if (sql.includes("INSERT INTO audit_events")) {
+        audits.push(args);
+        return { rowCount: 1 };
+      }
+      assert.equal(args[1], connection);
+      if (sql.includes("FROM messaging_connections c"))
+        return { rows: [{ ...parent }] };
+      if (sql.includes("FROM custom_http_definition_revisions"))
+        return { rows: structuredClone(rows) };
+      if (sql.includes("INSERT INTO custom_http_definition_revisions")) {
+        inserts.push(args);
+        return {
+          rows: [
+            {
+              id: revisionId,
+              revision_no: (
+                BigInt(rows[0]?.revision_no ?? "0") + 1n
+              ).toString(),
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("UPDATE custom_http_definition_revisions")) {
+        publications.push(args);
+        return { rows: structuredClone(rows), rowCount: 1 };
+      }
+      assert.fail("unexpected query outside definition storage");
     },
   });
-  const created = await send("create", draft, { role: "tenant_owner" });
-  assert.equal(created.statusCode, 200);
-  assert.equal(created.headers["cache-control"], "no-store");
+  return { database, parent, rows, audits, inserts, publications };
+}
+
+test("only distinct, connection-owned lowercase UUIDv4 selectors can be saved", async (t) => {
+  const { database, inserts, audits } = definitions();
+  const send = await api(t, database);
+  const { webhookSecretRef, definition } = provider();
+  const { token } = definition.auth;
+  for (const reference of [
+    "sentinel",
+    token,
+    webhookSecretRef.replace(tenant, other),
+    webhookSecretRef.replace(connection, other),
+    webhookSecretRef.replace(tenant, tenant.toUpperCase()),
+    webhookSecretRef.replace(other, other.toUpperCase()),
+    webhookSecretRef.replace(other, other.replace("-4000-", "-1000-")),
+    webhookSecretRef + "/sentinel",
+    `secret://tenants/${tenant}/custom-http/${connection}/webhook/${other}`,
+  ]) {
+    const configuration = { definition, webhookSecretRef: reference };
+    assert.equal(
+      (
+        await send(
+          "create",
+          { ...create, configuration },
+          { tenantId: tenant.toUpperCase() },
+        )
+      ).statusCode,
+      400,
+    );
+  }
+  for (const change of [
+    (d) => (d.auth.token = "sentinel"),
+    (d) => (d.auth.token = token.replace(connection, other)),
+    (d) => (d.auth.key = token.replace(revisionId, userId)),
+    (d) => (d.outbound.headers = { Authorization: "Bearer sentinel" }),
+    (d) => (d.outbound.body = { nested: { apiKey: "sentinel" } }),
+  ]) {
+    const configuration = provider();
+    change(configuration.definition);
+    assert.equal(
+      (await send("create", { ...create, configuration })).statusCode,
+      400,
+    );
+  }
+  assert.deepEqual(inserts, []);
+  assert.deepEqual(audits, []);
+});
+
+test("creating, drafting and publishing return only definition metadata and leave delivery unchanged", async (t) => {
+  const { database, rows, parent, audits, inserts, publications } =
+    definitions();
+  const send = await api(t, database);
+  const first = await send("create", create, {
+    role: "tenant_owner",
+    tenantId: tenant.toUpperCase(),
+  });
+  assert.equal(first.statusCode, 200);
+  assert.equal(first.headers["cache-control"], "no-store");
   const receipt = {
     connectionId: connection,
-    revisionId,
-    activeRevisionId: null,
-    version: 2,
+    version: 1,
     state: "PROVISIONING",
+    activeRevisionId: null,
+    revisionId,
+    revisionNo: "1",
+    published: false,
   };
-  assert.deepEqual(created.json(), receipt);
-  assert.equal(
-    (await send("create", { ...draft, expectedVersion: 2 })).statusCode,
-    409,
+  assert.deepEqual(first.json(), receipt);
+  assert.equal(inserts.length, 1);
+  assert.ok(
+    inserts[0].some(
+      (value) =>
+        value?.webhookSecretRef === create.configuration.webhookSecretRef,
+    ),
   );
-  assert.equal((await send("draft", draft)).statusCode, 409);
-  const foreign = provider();
-  foreign.webhookSecretRef = reference("webhook").replace(tenant, other);
-  assert.equal(
-    (await send("create", { ...draft, configuration: foreign })).statusCode,
-    400,
-  );
-  assert.equal(audits.length, 1);
   assert.deepEqual(audits[0].slice(0, 5), [
     tenant,
     userId,
@@ -308,100 +390,116 @@ test("create returns and audits only a scoped receipt, with stale versions and f
   ]);
   assert.deepEqual(audits[0][6], receipt);
   assert.ok(audits[0][7]);
+
+  const previous = "9007199254740992";
+  const next = "9007199254740993";
+  parent.state = "WORKING";
+  parent.active_revision_id = userId;
+  rows.push({
+    id: other,
+    revision_no: previous,
+    published: true,
+    configuration: { schemaVersion: 1, ...provider() },
+  });
+  const second = await send("draft", {
+    ...draft,
+    expectedDefinitionNo: previous,
+  });
+  const latest = {
+    ...receipt,
+    state: parent.state,
+    activeRevisionId: parent.active_revision_id,
+    revisionNo: next,
+  };
+  assert.equal(second.statusCode, 200);
+  assert.deepEqual(second.json(), latest);
+  assert.equal(inserts.length, 2);
+
+  Object.assign(rows[0], {
+    id: revisionId,
+    revision_no: next,
+    published: false,
+  });
+  const published = await send("publish", {
+    ...publish,
+    expectedDefinitionNo: next,
+  });
+  assert.equal(published.statusCode, 200);
+  assert.deepEqual(published.json(), { ...latest, published: true });
+  assert.equal(publications.length, 1);
+  assert.deepEqual(
+    audits.map((entry) => entry[2]),
+    ["custom_http.create", "custom_http.draft", "custom_http.publish"],
+  );
+  assert.deepEqual(
+    audits.map((entry) => entry[6]),
+    [first.json(), second.json(), published.json()],
+  );
   assert.doesNotMatch(JSON.stringify(audits), privateData);
 });
 
-test("each write dispatches its own lifecycle transition and returns the new connection version", async (t) => {
-  const active = "00000000-0000-4000-8000-00000000000d";
-  const newId = "00000000-0000-4000-8000-00000000000e";
-  const nextRef = reference("token").replace(/3$/, "4");
-  const revisionRow = (id, state, published) => ({
-    id,
-    state,
-    published,
-    revision_no: id === active ? "2" : "1",
-    capability_snapshot: expectedCapabilities(true),
+test("stale parent, stale definition, superseded and already published drafts conflict before any write", async (t) => {
+  const { database, rows, audits, inserts, publications } = definitions();
+  const send = await api(t, database);
+  assert.equal(
+    (await send("create", { ...create, expectedVersion: 2 })).statusCode,
+    409,
+  );
+  assert.equal((await send("draft", draft)).statusCode, 409);
+  rows.push({
+    id: revisionId,
+    revision_no: "1",
+    published: false,
     configuration: { schemaVersion: 1, ...provider() },
   });
-  const live = revisionRow(active, "ACTIVE", true);
-  const retired = revisionRow(revisionId, "RETIRED", true);
-  const audits = [];
-  const inserts = [];
-  let rows;
+  for (const [action, payload] of [
+    ["create", create],
+    ["draft", { ...draft, expectedVersion: 2 }],
+    ["draft", { ...draft, expectedDefinitionNo: "2" }],
+    ["publish", { ...publish, expectedDefinitionNo: "2" }],
+    ["publish", { ...publish, revisionId: other }],
+  ])
+    assert.equal((await send(action, payload)).statusCode, 409, action);
+  rows[0].published = true;
+  assert.equal((await send("publish", publish)).statusCode, 409);
+  assert.deepEqual([inserts, publications, audits], [[], [], []]);
+});
+
+test("an empty staged connection exposes its version and needs no route or reservation", async (t) => {
+  const row = {
+    state: "PROVISIONING",
+    version: "1",
+    active_revision_id: null,
+    revision_id: null,
+    revision_no: null,
+    published: null,
+  };
   const send = await api(t, {
-    async withTenant(id, run) {
+    async rows(id, sql, args) {
       assert.equal(id, tenant);
-      return run({
-        async query(sql, args) {
-          if (sql.includes("privileged_reauth_minutes"))
-            return { rows: [{ privileged_reauth_minutes: 10 }] };
-          if (sql.includes("FROM messaging_connections c"))
-            return {
-              rows: [
-                {
-                  state: "WORKING",
-                  version: "1",
-                  channel_key: "CHAT",
-                  active_revision_id: active,
-                },
-              ],
-            };
-          if (sql.includes("FROM messaging_connection_revisions"))
-            return { rows: structuredClone(rows) };
-          if (sql.includes("INSERT INTO messaging_connection_revisions")) {
-            inserts.push(args[3]);
-            return { rows: [{ id: newId }], rowCount: 1 };
-          }
-          if (sql.includes("UPDATE messaging_connections"))
-            return { rows: [{ version: "2" }], rowCount: 1 };
-          if (sql.includes("INSERT INTO audit_events")) audits.push(args);
-          else
-            assert.match(
-              sql,
-              /UPDATE messaging_(connection_revisions|webhook_routes)/,
-            );
-          return { rowCount: 1 };
-        },
-      });
+      assert.deepEqual(args, [tenant, connection, null, 26]);
+      assert.match(sql, /LEFT JOIN LATERAL/);
+      assert.doesNotMatch(
+        sql,
+        /messaging_webhook_routes|messaging_connection_revisions|secret_reference/,
+      );
+      return [row];
     },
   });
-  for (const [action, prior, resultId, resultActive] of [
-    ["draft", [live], newId, active],
-    [
-      "publish",
-      [revisionRow(revisionId, "DRAFT", false), live],
-      revisionId,
-      active,
-    ],
-    [
-      "activate",
-      [revisionRow(revisionId, "DRAFT", true), live],
-      revisionId,
-      revisionId,
-    ],
-    ["pause", [live], active, active],
-    ["rollback", [live, retired], newId, newId],
-    ["rotate", [live], newId, newId],
-  ]) {
-    rows = prior;
-    const payload =
-      action === "rotate"
-        ? { ...rotate, reference: nextRef }
-        : commands[action];
-    const response = await send(action, payload);
-    assert.equal(response.statusCode, 200, action);
-    assert.deepEqual(response.json(), {
-      connectionId: connection,
-      version: 2,
-      state: action === "pause" ? "PAUSED" : "WORKING",
-      revisionId: resultId,
-      activeRevisionId: resultActive,
-    });
-    assert.equal(audits.at(-1)[2], "custom_http." + action);
-    assert.deepEqual(audits.at(-1)[6], response.json());
-  }
-  assert.equal(inserts.at(-1).definition.auth.token, nextRef);
-  assert.doesNotMatch(JSON.stringify(audits), privateData);
+  const response = await send("revisions", undefined, {
+    tenantId: tenant.toUpperCase(),
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), {
+    connectionId: connection,
+    version: 1,
+    state: "PROVISIONING",
+    activeRevisionId: null,
+    revisions: [],
+    nextBefore: null,
+  });
+  row.version = "9007199254740993";
+  assert.equal((await send("revisions")).statusCode, 409);
 });
 
 test("revision history reads one tenant-bound page, preserves bigint cursors and omits private fields", async (t) => {
@@ -411,7 +509,7 @@ test("revision history reads one tenant-bound page, preserves bigint cursors and
     state: "WORKING",
     active_revision_id: other,
     configuration: provider(),
-    secret_reference: reference("token"),
+    secret_reference: provider().definition.auth.token,
   };
   const send = await api(t, {
     async rows(id, sql, args) {
@@ -419,6 +517,7 @@ test("revision history reads one tenant-bound page, preserves bigint cursors and
       assert.match(sql, /c\.tenant_id=\$1 AND c\.id=\$2/);
       assert.match(sql, /tenant_id=c\.tenant_id AND connection_id=c\.id/);
       assert.match(sql, /a\.provider_key='custom_http'/);
+      assert.match(sql, /FROM custom_http_definition_revisions/);
       assert.match(sql, /revision_no<\$3/);
       assert.match(sql, /ORDER BY revision_no DESC LIMIT \$4/);
       assert.doesNotMatch(
@@ -430,7 +529,6 @@ test("revision history reads one tenant-bound page, preserves bigint cursors and
         ...base,
         revision_id: other,
         revision_no: "2",
-        revision_state: "ACTIVE",
         published: true,
       };
       if (args[2] === "2") return [{ ...base, revision_id: null }];
@@ -440,7 +538,6 @@ test("revision history reads one tenant-bound page, preserves bigint cursors and
           ...base,
           revision_id: revisionId,
           revision_no: "9007199254740993",
-          revision_state: "DRAFT",
           published: false,
         },
         older,
@@ -462,7 +559,6 @@ test("revision history reads one tenant-bound page, preserves bigint cursors and
       {
         revisionId,
         revisionNo: "9007199254740993",
-        state: "DRAFT",
         published: false,
       },
     ],
@@ -471,9 +567,7 @@ test("revision history reads one tenant-bound page, preserves bigint cursors and
   const last = await send("revisions?before=" + first.json().nextBefore);
   assert.deepEqual(last.json(), {
     ...summary,
-    revisions: [
-      { revisionId: other, revisionNo: "2", state: "ACTIVE", published: true },
-    ],
+    revisions: [{ revisionId: other, revisionNo: "2", published: true }],
     nextBefore: null,
   });
   const empty = await send("revisions?before=2&limit=100");

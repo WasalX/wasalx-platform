@@ -13,13 +13,10 @@ import {
 } from "@nestjs/common";
 import { customHttpBindingSchema } from "@wasalx/core/custom-http";
 import { parseListLimit, takeListPage } from "@wasalx/core/list-page";
-import { isOwnedSecretReference } from "@wasalx/core/secret-reference";
-import { isUUID } from "class-validator";
-import { authFields } from "./custom-http-configuration.js";
+import { ReserveMessagingConnection } from "@wasalx/core/messaging-providers";
 import {
   changeCustomHttpProvider,
   createCustomHttpDraft,
-  type CustomHttpChange,
 } from "./custom-http-lifecycle.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
@@ -34,14 +31,21 @@ function invalid(): never {
   throw new BadRequestException("Invalid custom provider request");
 }
 
+const { connectionId: uuid, expectedVersion: versionSchema } =
+  ReserveMessagingConnection.shape;
+
 function identifier(value: unknown) {
-  if (
-    typeof value !== "string" ||
-    !isUUID(value) ||
-    value !== value.toLowerCase()
-  )
-    invalid();
-  return value;
+  const parsed = uuid.safeParse(value);
+  if (!parsed.success) invalid();
+  return parsed.data;
+}
+
+function revisionNumber(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[1-9][0-9]{0,18}$/u.test(value) &&
+    BigInt(value) <= 9_223_372_036_854_775_807n
+  );
 }
 
 // Auth accepts either UUID case. Credential paths must use one spelling per tenant.
@@ -49,53 +53,72 @@ function actor({ principal }: ProviderRequest) {
   return { ...principal, tenantId: principal.tenantId.toLowerCase() };
 }
 
-function command(request: ProviderRequest, ...fields: string[]) {
+function command(
+  request: ProviderRequest,
+  action: "create" | "draft" | "publish",
+) {
   if (!request.rawBody) invalid();
   if (request.rawBody.byteLength > 65_536) throw new PayloadTooLargeException();
   const { body } = request;
+  const field = action === "publish" ? "revisionId" : "configuration";
   if (
     Object.keys(request.query).length ||
     !body ||
     typeof body !== "object" ||
     Array.isArray(body) ||
+    Object.keys(body).length !== 3 ||
+    !Object.hasOwn(body, field) ||
     !("expectedVersion" in body) ||
-    Object.keys(body).length !== fields.length + 1 ||
-    !fields.every((key) => Object.hasOwn(body, key))
+    !("expectedDefinitionNo" in body)
   )
     invalid();
-  const { expectedVersion } = body;
+
+  const version = versionSchema.safeParse(body.expectedVersion);
+  const { expectedDefinitionNo } = body;
   if (
-    typeof expectedVersion !== "number" ||
-    !Number.isSafeInteger(expectedVersion) ||
-    expectedVersion < 1 ||
-    expectedVersion === Number.MAX_SAFE_INTEGER
+    !version.success ||
+    typeof expectedDefinitionNo !== "string" ||
+    (action === "create"
+      ? expectedDefinitionNo !== "0"
+      : !revisionNumber(expectedDefinitionNo))
   )
     invalid();
   return {
     target: {
       connectionId: identifier(request.params.connectionId),
-      expectedVersion,
+      expectedVersion: version.data,
+      expectedDefinitionNo,
     },
-    body: body as Record<string, unknown>,
+    value: (body as Record<string, unknown>)[field],
   };
 }
 
-function draftInput(request: ProviderRequest) {
-  const { body, target } = command(request, "configuration");
-  const parsed = customHttpBindingSchema.safeParse(body.configuration);
+function draftInput(request: ProviderRequest, action: "create" | "draft") {
+  const { value, target } = command(request, action);
+  const parsed = customHttpBindingSchema.safeParse(value);
   if (!parsed.success) invalid();
   return { ...target, configuration: parsed.data };
 }
 
-function revisionInput(request: ProviderRequest) {
-  const { body, target } = command(request, "revisionId");
-  return { ...target, revisionId: identifier(body.revisionId) };
-}
-
 async function receipt(change: ReturnType<typeof changeCustomHttpProvider>) {
-  const { connectionId, version, state, revisionId, activeRevisionId } =
-    await change;
-  return { connectionId, version, state, revisionId, activeRevisionId };
+  const {
+    connectionId,
+    version,
+    state,
+    activeRevisionId,
+    revisionId,
+    revisionNo,
+    published,
+  } = await change;
+  return {
+    connectionId,
+    version,
+    state,
+    activeRevisionId,
+    revisionId,
+    revisionNo,
+    published,
+  };
 }
 
 type RevisionRow = {
@@ -104,7 +127,6 @@ type RevisionRow = {
   active_revision_id: string | null;
   revision_id: string | null;
   revision_no: string;
-  revision_state: string;
   published: boolean;
 };
 
@@ -122,18 +144,7 @@ export class CustomProviderLifecycleController {
         this.database,
         actor(request),
         request.id,
-        draftInput(request),
-      ),
-    );
-  }
-
-  private change(request: ProviderRequest, input: CustomHttpChange) {
-    return receipt(
-      changeCustomHttpProvider(
-        this.database,
-        actor(request),
-        request.id,
-        input,
+        draftInput(request, "create"),
       ),
     );
   }
@@ -142,79 +153,26 @@ export class CustomProviderLifecycleController {
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
   draft(@Req() request: ProviderRequest) {
-    return this.change(request, {
-      action: "draft",
-      ...draftInput(request),
-    });
+    return receipt(
+      changeCustomHttpProvider(this.database, actor(request), request.id, {
+        action: "draft",
+        ...draftInput(request, "draft"),
+      }),
+    );
   }
 
   @Post("publish")
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
   publish(@Req() request: ProviderRequest) {
-    return this.change(request, {
-      action: "publish",
-      ...revisionInput(request),
-    });
-  }
-
-  @Post("activate")
-  @HttpCode(200)
-  @Header("Cache-Control", "no-store")
-  activate(@Req() request: ProviderRequest) {
-    return this.change(request, {
-      action: "activate",
-      ...revisionInput(request),
-    });
-  }
-
-  @Post("rollback")
-  @HttpCode(200)
-  @Header("Cache-Control", "no-store")
-  rollback(@Req() request: ProviderRequest) {
-    return this.change(request, {
-      action: "rollback",
-      ...revisionInput(request),
-    });
-  }
-
-  @Post("pause")
-  @HttpCode(200)
-  @Header("Cache-Control", "no-store")
-  pause(@Req() request: ProviderRequest) {
-    return this.change(request, {
-      action: "pause",
-      ...command(request).target,
-    });
-  }
-
-  @Post("rotate")
-  @HttpCode(200)
-  @Header("Cache-Control", "no-store")
-  rotate(@Req() request: ProviderRequest) {
-    const { body, target } = command(request, "field", "reference");
-    const field =
-      body.field === "webhook"
-        ? "webhook"
-        : authFields.find((key) => key === body.field);
-    const { reference } = body;
-    if (
-      !field ||
-      typeof reference !== "string" ||
-      !isOwnedSecretReference(reference, {
-        kind: "custom-http",
-        tenantId: actor(request).tenantId,
-        connectionId: target.connectionId,
-        field,
-      })
-    )
-      invalid();
-    return this.change(request, {
-      action: "rotate",
-      ...target,
-      field,
-      reference,
-    });
+    const { target, value } = command(request, "publish");
+    return receipt(
+      changeCustomHttpProvider(this.database, actor(request), request.id, {
+        action: "publish",
+        ...target,
+        revisionId: identifier(value),
+      }),
+    );
   }
 
   @Get("revisions")
@@ -231,10 +189,7 @@ export class CustomProviderLifecycleController {
       Object.keys(query).some((key) => key !== "limit" && key !== "before") ||
       !limit ||
       limit > 100 ||
-      (before !== undefined &&
-        (typeof before !== "string" ||
-          !/^[1-9][0-9]{0,18}$/u.test(before) ||
-          BigInt(before) > 9_223_372_036_854_775_807n))
+      (before !== undefined && !revisionNumber(before))
     )
       invalid();
 
@@ -243,13 +198,13 @@ export class CustomProviderLifecycleController {
       tenantId,
       `
       SELECT c.state,c.version,c.active_revision_id,
-             r.id AS revision_id,r.revision_no,r.state AS revision_state,r.published
+             r.id AS revision_id,r.revision_no,r.published
         FROM messaging_connections c
         JOIN messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id
         JOIN messaging_channel_types t ON t.tenant_id=c.tenant_id AND t.id=c.channel_type_id AND t.id=a.channel_type_id
         LEFT JOIN LATERAL (
-          SELECT id,revision_no,state,published_at IS NOT NULL AS published
-            FROM messaging_connection_revisions
+          SELECT id,revision_no,published_at IS NOT NULL AS published
+            FROM custom_http_definition_revisions
            WHERE tenant_id=c.tenant_id AND connection_id=c.id
              AND ($3::bigint IS NULL OR revision_no<$3)
            ORDER BY revision_no DESC LIMIT $4
@@ -263,7 +218,7 @@ export class CustomProviderLifecycleController {
     const connection = rows[0];
     if (!connection) throw new NotFoundException();
     const version = Number(connection.version);
-    if (!Number.isSafeInteger(version) || version < 1)
+    if (!versionSchema.safeParse(version).success)
       throw new ConflictException(
         "Provider version is outside the supported range",
       );
@@ -279,7 +234,6 @@ export class CustomProviderLifecycleController {
               {
                 revisionId: row.revision_id,
                 revisionNo: row.revision_no,
-                state: row.revision_state,
                 published: row.published,
               },
             ]
