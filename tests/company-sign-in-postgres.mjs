@@ -179,6 +179,7 @@ export async function verifyCompanySignIn(adminUrl) {
       (
         await asApp("SELECT app.company_sign_in_workspace($1) AS id", [domain])
       )[0].id;
+    let binding = `oidc:${saved[1].generation}`;
     const protocol = (tenantId, at = principal.authenticatedAt) =>
       DatabaseService.prototype.companySignInProtocol.call(
         {
@@ -188,6 +189,7 @@ export async function verifyCompanySignIn(adminUrl) {
         tenantId,
         "acme.example",
         at,
+        binding,
       );
     assert.equal(await protocol(acme.tenantId), null);
     await refused(
@@ -276,6 +278,12 @@ export async function verifyCompanySignIn(adminUrl) {
       input({ issuer: moved, expectedVersion: 2 }),
     );
     assert.equal(view.provider.required, false);
+    const replacement = `oidc:${calls[1][1].generation}`;
+    assert.notEqual(replacement, binding);
+    const after = Math.ceil(Number(calls[1][1].generation));
+    assert.equal(await protocol(acme.tenantId, after), null);
+    binding = replacement;
+    assert.equal(await protocol(acme.tenantId, after), "oidc");
     assert.deepEqual(
       calls.splice(0).map(([name]) => name),
       ["remove", "save"],
@@ -284,7 +292,7 @@ export async function verifyCompanySignIn(adminUrl) {
     view = await controller.removeDomain(acme.request, "acme.example");
     assert.deepEqual(view.domains, []);
     assert.deepEqual(calls.splice(0), [["setDomains", acme.alias, []]]);
-    assert.equal(await protocol(acme.tenantId), null);
+    assert.equal(await protocol(acme.tenantId, after), null);
     assert.equal(await servedBy("acme.example"), null);
     view = await controller.remove(acme.request);
     assert.equal(view.provider, null);

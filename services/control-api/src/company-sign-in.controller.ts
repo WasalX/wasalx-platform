@@ -141,7 +141,7 @@ export class CompanySignInController {
           code: "COMPANY_SIGN_IN_SECRET_REQUIRED",
           message: "Enter the client secret",
         });
-      const saved = await client.query(
+      const saved = await client.query<{ generation: string }>(
         `INSERT INTO tenant_sign_in_providers
            (tenant_id,name,issuer,client_id,protocol,saml_entity_id,saml_sso_url,saml_certificate,updated_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -150,9 +150,11 @@ export class CompanySignInController {
                protocol=excluded.protocol,saml_entity_id=excluded.saml_entity_id,
                saml_sso_url=excluded.saml_sso_url,saml_certificate=excluded.saml_certificate,
                required=tenant_sign_in_providers.required AND $10,
+               created_at=CASE WHEN $10 THEN tenant_sign_in_providers.created_at ELSE clock_timestamp() END,
                version=tenant_sign_in_providers.version+1,
                updated_by=excluded.updated_by,updated_at=now()
-         WHERE tenant_sign_in_providers.version=$11`,
+         WHERE tenant_sign_in_providers.version=$11
+         RETURNING extract(epoch FROM created_at)::text AS generation`,
         [
           tenantId,
           input.name,
@@ -180,6 +182,7 @@ export class CompanySignInController {
       await this.providers.save({
         protocol: input.protocol,
         alias,
+        generation: saved.rows[0]!.generation,
         name: input.name,
         clientId: input.clientId,
         clientSecret: input.clientSecret,

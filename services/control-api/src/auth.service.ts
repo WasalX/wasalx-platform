@@ -52,7 +52,7 @@ export class AuthService {
 
   /** The sign-in hint is untrusted. Bind the verified token to the live domain and account instead. */
   private async acceptedCompany(identity: Awaited<ReturnType<AuthService["verify"]>>, accountEmail: string) {
-    if (identity.identityProvider === undefined && identity.brokerIdentity === undefined) return null;
+    if (identity.identityProvider === undefined && identity.brokerIdentity === undefined && identity.companyBinding === undefined) return null;
     const company = companySignInWorkspace(identity.identityProvider);
     const email = identity.email?.toLowerCase();
     const domain = email && emailDomain(email);
@@ -63,14 +63,9 @@ export class AuthService {
         email !== email.trim() || email !== accountEmail.toLowerCase() ||
         identity.authenticatedAt === undefined || !Number.isSafeInteger(identity.authenticatedAt))
       throw denied();
-    const protocol = await this.database.companySignInProtocol(company, domain, identity.authenticatedAt);
-    // Keycloak's profile may still contain the email imported at first login.
-    const broker = identity.brokerIdentity?.toLowerCase();
-    if (protocol === "saml") {
-      if (broker !== `saml:${email}`) throw denied();
-    } else if (protocol !== "oidc" || broker?.startsWith("saml:")) {
-      throw denied();
-    }
+    const protocol = await this.database.companySignInProtocol(company, domain, identity.authenticatedAt, identity.companyBinding);
+    // OIDC usernames are arbitrary. Only the SAML mapper carries the current assertion address.
+    if (!protocol || (protocol === "saml" && identity.brokerIdentity?.toLowerCase() !== `saml:${email}`)) throw denied();
     return company;
   }
   async authenticateApiKey(key: string): Promise<ApiKeyIdentity | null> {
@@ -179,6 +174,7 @@ export class AuthService {
     }
     if (!payload.sub) throw new UnauthorizedException("Access token subject is missing");
     if ((payload.identity_provider !== undefined && typeof payload.identity_provider !== "string") ||
+        (payload.company_binding !== undefined && typeof payload.company_binding !== "string") ||
         (payload.broker_identity !== undefined && typeof payload.broker_identity !== "string"))
       throw new UnauthorizedException("Invalid identity provider claim");
     const displayName = typeof payload.name === "string" ? payload.name
@@ -189,7 +185,7 @@ export class AuthService {
       authenticationMethods: Array.isArray(payload.amr) ? payload.amr.filter((method: unknown): method is string => typeof method === "string") : [],
       authenticationContext: typeof payload.acr === "string" ? payload.acr : undefined,
       sessionId: typeof payload.sid === "string" ? payload.sid : undefined,
-      identityProvider: payload.identity_provider, brokerIdentity: payload.broker_identity,
+      identityProvider: payload.identity_provider, brokerIdentity: payload.broker_identity, companyBinding: payload.company_binding,
       email: typeof payload.email === "string" ? payload.email : undefined,
       emailVerified: typeof payload.email_verified === "boolean" ? payload.email_verified : undefined,
     };

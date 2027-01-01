@@ -69,59 +69,45 @@ export function addCompanySignIn(realm) {
       true,
     ),
   );
-  realm.clients
-    .find((client) => client.clientId === "wasalx-portal")
-    .protocolMappers.push(
-      {
-        name: "company-sign-in",
-        protocol: "openid-connect",
-        protocolMapper: "oidc-usersessionmodel-note-mapper",
-        config: {
-          "user.session.note": "identity_provider",
-          "claim.name": "identity_provider",
-          "jsonType.label": "String",
-          "id.token.claim": "true",
-          "access.token.claim": "true",
-        },
+  const portal = realm.clients.find(
+    (client) => client.clientId === "wasalx-portal",
+  );
+  for (const [note, claim] of [
+    ["identity_provider", "identity_provider"],
+    ["identity_provider_identity", "broker_identity"],
+    ["company_binding", "company_binding"],
+  ]) {
+    portal.protocolMappers.push({
+      name: claim,
+      protocol: "openid-connect",
+      protocolMapper: "oidc-usersessionmodel-note-mapper",
+      config: {
+        "user.session.note": note,
+        "claim.name": claim,
+        "jsonType.label": "String",
+        ...(claim === "identity_provider" && { "id.token.claim": "true" }),
+        "access.token.claim": "true",
       },
-      {
-        name: "company-broker-identity",
-        protocol: "openid-connect",
-        protocolMapper: "oidc-usersessionmodel-note-mapper",
-        config: {
-          "user.session.note": "identity_provider_identity",
-          "claim.name": "broker_identity",
-          "jsonType.label": "String",
-          "access.token.claim": "true",
-        },
-      },
-    );
+    });
+  }
 }
 
 /** A second realm that stands in for a customer's own identity provider. */
 export function companyRealm(keycloak, issuer) {
   const secret = randomBytes(24).toString("hex");
   const endpoint = `${issuer}/broker/${alias}/endpoint`;
-  const people = ["oidc", "saml"].flatMap((protocol) =>
-    ["en", "ar"].map((locale) => ({
-      protocol,
-      locale,
-      email: `${protocol}-${locale}-${randomBytes(6).toString("hex")}@${domain}`,
-      password: randomBytes(16).toString("hex"),
-    })),
-  );
-  for (const [locale, denial] of [
-    ["en", "pending"],
-    ["ar", "removed"],
-  ]) {
-    people.push({
-      protocol: "saml",
-      locale,
-      denial,
-      email: `saml-${locale}-${randomBytes(6).toString("hex")}@${pendingDomain}`,
-      password: randomBytes(16).toString("hex"),
-    });
-  }
+  const person = (protocol, locale, denial) => ({
+    protocol,
+    locale,
+    denial,
+    email: `${protocol}-${locale}-${randomBytes(6).toString("hex")}@${denial ? pendingDomain : domain}`,
+    password: randomBytes(16).toString("hex"),
+  });
+  const people = [
+    ...["oidc", "saml"].flatMap((p) => [person(p, "en"), person(p, "ar")]),
+    person("saml", "en", "pending"),
+    person("saml", "ar", "removed"),
+  ];
   return {
     people,
     secret,
@@ -472,13 +458,22 @@ async function assertProviderJourneys(
 
 // Settings reads a provider's configuration over public HTTPS and proves a domain in DNS.
 // Neither exists for a local realm, so the journey starts from a saved, verified provider.
+async function generationForFixture(admin) {
+  const { rows } = await admin.query(
+    "SELECT extract(epoch FROM now())::text AS generation",
+  );
+  return rows[0].generation;
+}
+
 async function saveOidcProvider({ admin, issuer, company, provisionerSecret }) {
+  const generation = await generationForFixture(admin);
   await withIdentityAccounts(
     { issuer, provisionerSecret },
     async (accounts) => {
       const protocol = `${company.issuer}/protocol/openid-connect`;
       await new IdentityProvidersService(accounts).save({
         alias,
+        generation,
         name: "Acme",
         clientId: "wasalx",
         clientSecret: company.secret,
@@ -503,8 +498,8 @@ async function saveOidcProvider({ admin, issuer, company, provisionerSecret }) {
       [tenantId],
     );
     await client.query(
-      "INSERT INTO tenant_sign_in_providers (tenant_id,name,issuer,client_id,updated_by) VALUES ($1,'Acme','https://identity.acme.example.test','wasalx',$2)",
-      [tenantId, owner.user_id],
+      "INSERT INTO tenant_sign_in_providers (tenant_id,name,issuer,client_id,updated_by,created_at) VALUES ($1,'Acme','https://identity.acme.example.test','wasalx',$2,to_timestamp($3))",
+      [tenantId, owner.user_id, generation],
     );
     await client.query(
       "INSERT INTO tenant_sign_in_domains (tenant_id,domain,verification_code,verified_at,created_by) VALUES ($1,$2,$3,now(),$4)",
@@ -535,6 +530,7 @@ async function switchToSaml({ admin, issuer, company, provisionerSecret }) {
   const certificate = new X509Certificate(
     Buffer.from(signingKey.x5c[0], "base64"),
   );
+  const generation = await generationForFixture(admin);
   const metadata = await withIdentityAccounts(
     { issuer, provisionerSecret },
     async (accounts) => {
@@ -548,6 +544,7 @@ async function switchToSaml({ admin, issuer, company, provisionerSecret }) {
       await providers.remove(alias);
       await providers.save({
         alias,
+        generation,
         name: "Acme SAML",
         protocol: "saml",
         clientId: saml.entityId,
@@ -566,7 +563,7 @@ async function switchToSaml({ admin, issuer, company, provisionerSecret }) {
       `UPDATE tenant_sign_in_providers
           SET protocol='saml',name='Acme SAML',issuer=$2,client_id=$2,
               saml_entity_id=$2,saml_sso_url=$3,saml_certificate=$4,
-              required=false,version=version+1,updated_at=now()
+              required=false,version=version+1,created_at=to_timestamp($5),updated_at=now()
         WHERE tenant_id=$1 AND protocol='oidc'
         RETURNING updated_by`,
       [
@@ -574,6 +571,7 @@ async function switchToSaml({ admin, issuer, company, provisionerSecret }) {
         metadata.entityId,
         metadata.singleSignOnServiceUrl,
         metadata.signingCertificate,
+        generation,
       ],
     );
     assert.equal(rows.length, 1);

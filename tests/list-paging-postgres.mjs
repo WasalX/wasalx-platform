@@ -205,12 +205,11 @@ async function assertWorkspaceDiscoveryBound(f) {
         async (client) => (await client.query(text, values)).rows,
       ),
   };
-  const controller = new SessionController({
-    discover: AuthService.prototype.discover.bind({
-      database,
-      verify: async (verifiedSubject) => ({ subject: verifiedSubject }),
-    }),
+  const auth = Object.assign(Object.create(AuthService.prototype), {
+    database,
+    verify: async (subject) => ({ subject }),
   });
+  const controller = new SessionController(auth);
   const read = async (
     cursor,
     tenantId,
