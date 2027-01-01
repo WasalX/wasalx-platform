@@ -1,0 +1,425 @@
+import assert from "node:assert/strict";
+import { createHash, randomInt, randomUUID } from "node:crypto";
+import { Client } from "pg";
+import {
+  inspectMessagingWebhookRoute,
+  issueMessagingWebhookRoute,
+  resolveActiveMessagingWebhookRoute,
+  revokeMessagingWebhookRoute,
+  rotateMessagingWebhookRoute,
+} from "../services/control-api/dist/messaging-webhook-routes.js";
+import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+
+const digest = (token) => createHash("sha256").update(token).digest("hex");
+const conflict = (error) => error.getStatus?.() === 409;
+const connectionVersion = "9007199254740993";
+
+async function seed(client, tenantId, provider, legacyId = null) {
+  const channelType = legacyId ? "WHATSAPP" : "SYNTHETIC";
+  const connectionId = randomUUID();
+  const revisionId = randomUUID();
+  await client.query(
+    `INSERT INTO messaging_channel_types(tenant_id,channel_key,display_name)
+     VALUES ($1,$2,'Fixture') ON CONFLICT (tenant_id,channel_key) DO NOTHING`,
+    [tenantId, channelType],
+  );
+  const {
+    rows: [adapter],
+  } = await client.query(
+    `INSERT INTO messaging_provider_adapters(tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
+     SELECT tenant_id,id,$3,'Fixture','{}' FROM messaging_channel_types
+      WHERE tenant_id=$1 AND channel_key=$2 RETURNING id,channel_type_id`,
+    [tenantId, channelType, provider],
+  );
+  await client.query(
+    `INSERT INTO messaging_connections
+       (tenant_id,id,channel_type_id,provider_adapter_id,legacy_connection_id,name,secret_reference,version)
+     VALUES ($1,$2,$3,$4,$5,'Fixture','secret://synthetic/binding',$6::bigint-1)`,
+    [
+      tenantId,
+      connectionId,
+      adapter.channel_type_id,
+      adapter.id,
+      legacyId,
+      connectionVersion,
+    ],
+  );
+  await client.query(
+    `INSERT INTO messaging_connection_revisions
+       (tenant_id,connection_id,id,revision_no,state,capability_snapshot,activated_at)
+     VALUES ($1,$2,$3,1,'ACTIVE','{}',now())`,
+    [tenantId, connectionId, revisionId],
+  );
+  await client.query(
+    `UPDATE messaging_connections SET active_revision_id=$3,state='WORKING',version=version+1
+      WHERE tenant_id=$1 AND id=$2`,
+    [tenantId, connectionId, revisionId],
+  );
+  return {
+    tenantId,
+    connectionId,
+    revisionId,
+    connectionVersion,
+    channelType,
+    provider,
+  };
+}
+
+// Run in the migration-selected tenantIsolation scenario using real application
+// transactions. The second client competes for the same route under RLS.
+export async function verifyMessagingWebhookRoutes(
+  admin,
+  app,
+  appUrl,
+  asTenant,
+) {
+  const tenantId = randomUUID();
+  const otherTenant = randomUUID();
+  for (const id of [tenantId, otherTenant])
+    await admin.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Webhook fixture',$2,'ACTIVE')",
+      [id, `route-${id}`],
+    );
+  const rival = new Client({ connectionString: appUrl });
+  await rival.connect();
+  const run = (work, client = app) =>
+    withFixtureTenant(client, tenantId, () => work(client));
+  try {
+    const binding = await run((client) => seed(client, tenantId, "synthetic"));
+    const other = await withFixtureTenant(app, otherTenant, () =>
+      seed(app, otherTenant, "synthetic"),
+    );
+    const resolve = (hash) =>
+      resolveActiveMessagingWebhookRoute(app, binding.provider, hash);
+
+    for (const mismatch of [
+      other,
+      { connectionId: other.connectionId },
+      { revisionId: other.revisionId },
+      { provider: "other" },
+      { channelType: "OTHER" },
+      { connectionVersion: "9007199254740992" },
+    ]) {
+      await assert.rejects(
+        run((client) =>
+          issueMessagingWebhookRoute(client, { ...binding, ...mismatch }),
+        ),
+        conflict,
+      );
+    }
+
+    async function compete(work) {
+      const results = await Promise.allSettled([run(work), run(work, rival)]);
+      const failures = results.filter((result) => result.status === "rejected");
+      assert.equal(failures.length, 1);
+      assert.ok(conflict(failures[0].reason), failures[0].reason);
+      return results.find((result) => result.status === "fulfilled").value;
+    }
+    const first = await compete((client) =>
+      issueMessagingWebhookRoute(client, binding),
+    );
+    const hash = digest(first.routeToken);
+    const { routeId } = first.context;
+    assert.deepEqual(await resolve(hash), {
+      ...binding,
+      routeId,
+      routeVersion: "1",
+    });
+    assert.equal(
+      await resolveActiveMessagingWebhookRoute(app, "wrong", hash),
+      null,
+    );
+    assert.deepEqual(
+      await run((client) => inspectMessagingWebhookRoute(client, binding)),
+      {
+        context: first.context,
+        routeTokenHash: hash,
+      },
+    );
+    await withFixtureTenant(app, otherTenant, async () => {
+      assert.equal(await inspectMessagingWebhookRoute(app, binding), null);
+      assert.equal(
+        (
+          await app.query(
+            "SELECT 1 FROM messaging_webhook_routes WHERE id=$1",
+            [routeId],
+          )
+        ).rowCount,
+        0,
+      );
+      await assert.rejects(
+        revokeMessagingWebhookRoute(app, first.context),
+        conflict,
+      );
+    });
+    await assert.rejects(
+      run((client) =>
+        revokeMessagingWebhookRoute(client, {
+          ...first.context,
+          routeId: randomUUID(),
+        }),
+      ),
+      conflict,
+    );
+    await assert.rejects(
+      run((client) =>
+        client.query(
+          "UPDATE messaging_webhook_routes SET connection_id=$2,version=version+1 WHERE id=$1",
+          [routeId, randomUUID()],
+        ),
+      ),
+      (error) => error.code === "23514",
+    );
+
+    const rotated = await compete((client) =>
+      rotateMessagingWebhookRoute(client, first.context),
+    );
+    const nextHash = digest(rotated.routeToken);
+    assert.equal(rotated.previousRouteTokenHash, hash);
+    assert.equal(await resolve(hash), null);
+    assert.deepEqual(await resolve(nextHash), {
+      ...first.context,
+      routeVersion: "2",
+    });
+    await assert.rejects(
+      run((client) => revokeMessagingWebhookRoute(client, first.context)),
+      conflict,
+    );
+    const revoked = await compete((client) =>
+      revokeMessagingWebhookRoute(client, rotated.context),
+    );
+    assert.deepEqual(revoked, {
+      context: { ...rotated.context, routeVersion: "3" },
+      routeTokenHash: nextHash,
+    });
+    assert.equal(await resolve(nextHash), null);
+    await assert.rejects(
+      run((client) => rotateMessagingWebhookRoute(client, rotated.context)),
+      conflict,
+    );
+    await assert.rejects(
+      run((client) =>
+        client.query(
+          "UPDATE messaging_webhook_routes SET state='ACTIVE',version=version+1 WHERE id=$1",
+          [routeId],
+        ),
+      ),
+      (error) => error.code === "23514",
+    );
+    const audit = await admin.query(
+      "SELECT * FROM audit_events WHERE tenant_id=$1 AND target_type='messaging_webhook_routes' AND target_id=$2",
+      [tenantId, routeId],
+    );
+    assert.deepEqual(audit.rows.map((row) => row.action).sort(), [
+      "messaging.insert",
+      "messaging.update",
+      "messaging.update",
+    ]);
+    for (const secret of [first.routeToken, rotated.routeToken, hash, nextHash])
+      assert.equal(JSON.stringify(audit.rows).includes(secret), false);
+
+    const renewed = await run((client) =>
+      issueMessagingWebhookRoute(client, binding),
+    );
+    const renewedHash = digest(renewed.routeToken);
+    assert.notEqual(renewed.context.routeId, routeId);
+    // A second tenant cannot claim a digest even with a non-working route.
+    await withFixtureTenant(app, otherTenant, async () => {
+      await app.query(
+        `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path,state)
+         VALUES ($1,$2,$3,'synthetic','PAUSED')`,
+        [otherTenant, other.connectionId, renewedHash],
+      );
+      assert.equal(await resolve(renewedHash), null);
+    });
+    assert.equal(await resolve(renewedHash), null);
+    assert.equal(
+      await run((client) => inspectMessagingWebhookRoute(client, binding)),
+      null,
+    );
+
+    const active = await run((client) => seed(client, tenantId, "second"));
+    const issued = await run((client) =>
+      issueMessagingWebhookRoute(client, active),
+    );
+    const lookup = () =>
+      resolveActiveMessagingWebhookRoute(
+        app,
+        active.provider,
+        digest(issued.routeToken),
+      );
+    await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1", [
+      tenantId,
+    ]);
+    assert.equal(await lookup(), null);
+    await assert.rejects(
+      run((client) => rotateMessagingWebhookRoute(client, issued.context)),
+      conflict,
+    );
+    await admin.query("UPDATE tenants SET state='ACTIVE' WHERE id=$1", [
+      tenantId,
+    ]);
+    for (const [sql, id] of [
+      [
+        "UPDATE messaging_channel_types SET state='RETIRED' WHERE tenant_id=$1",
+        tenantId,
+      ],
+      [
+        "UPDATE messaging_provider_adapters SET state='RETIRED' WHERE tenant_id=$1",
+        tenantId,
+      ],
+      [
+        "UPDATE messaging_provider_adapters SET provider_key='changed' WHERE provider_key='second' AND tenant_id=$1",
+        tenantId,
+      ],
+      [
+        "UPDATE messaging_channel_types SET channel_key='CHANGED' WHERE tenant_id=$1",
+        tenantId,
+      ],
+      [
+        "UPDATE messaging_connections SET version=version+1 WHERE id=$1",
+        active.connectionId,
+      ],
+      [
+        "UPDATE messaging_connections SET state='PAUSED',version=version+1 WHERE id=$1",
+        active.connectionId,
+      ],
+      [
+        "UPDATE messaging_webhook_routes SET state='PAUSED',version=version+1 WHERE id=$1",
+        issued.context.routeId,
+      ],
+    ]) {
+      await asTenant(app, tenantId, async () => {
+        await app.query(sql, [id]);
+        assert.equal(await lookup(), null, sql);
+        await assert.rejects(
+          rotateMessagingWebhookRoute(app, issued.context),
+          conflict,
+        );
+        await assert.rejects(issueMessagingWebhookRoute(app, active), conflict);
+      });
+      assert.deepEqual(await lookup(), issued.context);
+    }
+    await asTenant(app, tenantId, async () => {
+      await app.query(
+        "UPDATE messaging_connections SET active_revision_id=$2,version=version+1 WHERE id=$1",
+        [active.connectionId, binding.revisionId],
+      );
+      await assert.rejects(
+        issueMessagingWebhookRoute(app, {
+          ...active,
+          revisionId: binding.revisionId,
+          connectionVersion: "9007199254740994",
+        }),
+        conflict,
+      );
+      assert.equal(await lookup(), null);
+    });
+
+    for (const provider of ["waha", "meta"]) {
+      await withFixtureTenant(admin, tenantId, () =>
+        verifyLegacy(admin, tenantId, provider),
+      );
+    }
+  } finally {
+    await rival.end();
+  }
+}
+
+async function verifyLegacy(client, tenantId, provider) {
+  const legacyId = randomUUID();
+  const meta = provider === "meta";
+  const reference = `secret://${tenantId}/connections/${legacyId}/${meta ? "meta" : "webhook"}`;
+  const session = meta ? String(randomInt(1e11, 1e12)) : randomUUID();
+  const key = meta ? session : digest(randomUUID());
+  const routeHash = digest(randomUUID());
+  await client.query(
+    `INSERT INTO connections(tenant_id,id,name,provider,engine,state,secret_reference)
+     VALUES ($1,$2,'Fixture',$3,$4,'WORKING',$5)`,
+    [
+      tenantId,
+      legacyId,
+      provider.toUpperCase(),
+      meta ? "CLOUD_API" : "GOWS",
+      reference,
+    ],
+  );
+  const waba = String(randomInt(1e11, 1e12));
+  await client.query(
+    `INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference,provider_state_data)
+     VALUES ($1,$2,$3,'WORKING',$4,$5)`,
+    [
+      tenantId,
+      legacyId,
+      session,
+      meta ? `meta-cloud://${waba}/${session}` : "storage://fixture",
+      meta ? { wabaId: waba } : {},
+    ],
+  );
+  await client.query(
+    `INSERT INTO webhook_routes(tenant_id,connection_id,provider,route_token_sha256,external_key,hmac_secret_reference)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [
+      tenantId,
+      legacyId,
+      provider.toUpperCase(),
+      meta ? null : key,
+      meta ? key : null,
+      reference,
+    ],
+  );
+  const binding = await seed(client, tenantId, provider, legacyId);
+  await client.query(
+    `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+     VALUES ($1,$2,$3,$4)`,
+    [tenantId, binding.connectionId, routeHash, provider],
+  );
+  const legacy = (hash = routeHash) =>
+    client.query("SELECT * FROM app.resolve_messaging_webhook_route($1,$2)", [
+      provider,
+      hash,
+    ]);
+  const expected = [
+    {
+      tenant_id: tenantId,
+      connection_id: legacyId,
+      legacy_connection_id: legacyId,
+      provider: provider.toUpperCase(),
+      provider_path: provider,
+      hmac_secret_reference: reference,
+      legacy_route_key: key,
+    },
+  ];
+  assert.deepEqual((await legacy()).rows, expected);
+  assert.equal(
+    await resolveActiveMessagingWebhookRoute(client, provider, routeHash),
+    null,
+  );
+  await client.query("SAVEPOINT bound_route");
+  await client.query(
+    "UPDATE messaging_webhook_routes SET state='REVOKED',version=version+1 WHERE connection_id=$1",
+    [binding.connectionId],
+  );
+  const issued = await issueMessagingWebhookRoute(client, binding);
+  const hash = digest(issued.routeToken);
+  assert.deepEqual((await legacy(hash)).rows, expected);
+  assert.deepEqual(
+    await resolveActiveMessagingWebhookRoute(client, provider, hash),
+    issued.context,
+  );
+  await client.query(
+    "UPDATE messaging_connections SET version=version+1 WHERE id=$1",
+    [binding.connectionId],
+  );
+  assert.equal((await legacy(hash)).rowCount, 0);
+  assert.equal(
+    await resolveActiveMessagingWebhookRoute(client, provider, hash),
+    null,
+  );
+  await client.query("ROLLBACK TO SAVEPOINT bound_route");
+  await client.query(
+    "UPDATE webhook_routes SET state='PAUSED' WHERE connection_id=$1",
+    [legacyId],
+  );
+  assert.equal((await legacy()).rowCount, 0);
+}
