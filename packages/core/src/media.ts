@@ -106,6 +106,16 @@ export const MEDIA_LIMITS: Readonly<Record<string, number>> = Object.freeze({
   "video/mp4": 50_000_000,
 });
 
+export type WebChatUpload = { tenantId: string; id: string; bytes: Uint8Array };
+export const WEB_CHAT_UPLOAD = Object.freeze({
+  path: "/internal/web-chat-uploads/",
+  scope: "web-chat:upload",
+  subject: "web-chat-upload",
+  lifetimeSeconds: 120,
+  maximumBytes: Math.max(...Object.values(MEDIA_LIMITS)),
+  uuid: /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u,
+});
+
 export const WORKSPACE_INLINE_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "image/jpeg",
   "image/png",

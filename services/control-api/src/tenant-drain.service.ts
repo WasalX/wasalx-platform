@@ -4,6 +4,7 @@ import { Redis } from "ioredis";
 import { SignJWT } from "jose";
 import { currentTraceCarrier } from "@wasalx/observability";
 import { validatedRedisUrl } from "@wasalx/core/redis-security";
+import { WEB_CHAT_UPLOAD } from "@wasalx/core/media";
 import { DIRECT_TICKET_READ_SCOPE, type DirectTicketRead } from "@wasalx/core/delivery";
 
 export type TenantDrainWorkType = "delivery" | "inbound" | "connection" | "privacy" | "routing";
@@ -65,6 +66,16 @@ export class TenantDrainService implements OnModuleDestroy{
   async wakePrivacy(tenantId:string){return this.enqueue(this.privacyQueue,tenantId,"privacy:drain","privacy-scheduler","privacy")}
   async wakeRouting(tenantId:string){return this.enqueue(this.routingQueue,tenantId,"routing:drain","routing-webhook","routing")}
   async issueMediaUploadToken(tenantId:string,assetId:string){return new SignJWT({tenant_id:tenantId,instance_id:assetId,scope:"media:upload"}).setProtectedHeader({alg:"HS256",typ:"JWT"}).setIssuer("wasalx-control").setAudience("wasalx-connector-worker").setSubject("bot-media-upload").setIssuedAt().setExpirationTime("2m").setJti(crypto.randomUUID()).sign(this.secret)}
+  async issueWebChatUploadToken(tenantId: string, id: string, byteSize: number) {
+    return new SignJWT({
+      tenant_id: tenantId, instance_id: id, scope: WEB_CHAT_UPLOAD.scope, byte_size: byteSize,
+    })
+      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setIssuer("wasalx-control").setAudience("wasalx-connector-worker")
+      .setSubject(WEB_CHAT_UPLOAD.subject).setIssuedAt()
+      .setExpirationTime(`${WEB_CHAT_UPLOAD.lifetimeSeconds}s`)
+      .setJti(crypto.randomUUID()).sign(this.secret);
+  }
   async issueMetaCostSourceToken(tenantId:string,statementId:string,operation:"READ"|"UPLOAD"){
     return new SignJWT({tenant_id:tenantId,instance_id:statementId,scope:operation==="UPLOAD"?"meta-cost-source:upload":"meta-cost-source:read"})
       .setProtectedHeader({alg:"HS256",typ:"JWT"}).setIssuer("wasalx-control").setAudience("wasalx-connector-worker").setSubject("meta-cost-source")

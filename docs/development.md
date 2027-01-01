@@ -51,6 +51,18 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
 
+## Website chat uploads
+
+Set `CONNECTOR_WORKER_INTERNAL_URL` on the control API to the private worker origin.
+The full Compose profile and Helm chart include this route. Keep attachments
+disabled until the public endpoint verifies the visitor and reserves each file.
+After commit, call `sendWebChatUpload(drain, { tenantId, id, bytes })` with the
+exact reserved bytes. The two-minute worker token binds the tenant, reservation
+and length. The worker shares admission with other media requests (two per
+process, one per tenant) and allows 30 seconds to read the body. A 204 confirms
+the worker transaction only. Recheck `resolveWebChatMedia` in a fresh authorized
+transaction before acknowledging the upload, even after an identical retry.
+
 ## Custom provider draft ping
 
 Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public. The connection targets the first validated IP directly and keeps the provider hostname for TLS certificate verification and the HTTP `Host` header. The probe omits the configured path, query, headers and credentials and never follows redirects.
