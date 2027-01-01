@@ -640,6 +640,11 @@
     "reason": "Canonical Slack OAuth v2 authorization endpoint for the adapter."
   },
   {
+    "path": "packages/connectors/src/x/index.ts",
+    "literal": "https://api.x.com/2/problems/rate-limit-exceeded",
+    "reason": "X rate-limit problem type matched exactly in provider responses. This URI is never fetched."
+  },
+  {
     "path": "packages/connectors/src/telegram/index.ts",
     "literal": "https://api.telegram.org",
     "reason": "Canonical Telegram Bot API default endpoint for the adapter."
