@@ -18,6 +18,11 @@ export {
   verifyTelegramWebhookSecret,
 } from "./telegram/index.js";
 export type { TelegramConfig } from "./telegram/index.js";
+export {
+  CustomHttpMessagingAdapter,
+  type CustomHttpScope,
+  type CustomHttpAdapterConfig,
+} from "./custom-http/adapter.js";
 export * from "./instagram/index.js";
 export * from "./messenger/index.js";
 export type {
