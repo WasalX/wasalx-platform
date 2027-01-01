@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ChannelCapabilitiesSchema } from "../packages/core/dist/messaging-contract.js";
+import {
+  messagingProviderDescriptor,
+  providerCapabilities,
+} from "../packages/core/dist/messaging-providers.js";
+import {
+  stageMessagingConnection as stage,
+  reserveMessagingConnection as reserve,
+} from "../services/control-api/dist/messaging-provisioning.js";
+import {
+  SlackOAuthV2,
+  SLACK_CHANNEL_CAPABILITIES,
+} from "../services/connector-worker/dist/packages/connectors/src/slack/index.js";
+import { TELEGRAM_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/telegram/index.js";
+import { INSTAGRAM_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/instagram/index.js";
+import { MESSENGER_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/messenger/index.js";
+import { TIKTOK_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/tiktok/index.js";
+
+const now = 1_800_000_000;
+const owner = {
+  tenantId: "10000000-0000-4000-8000-000000000001",
+  userId: "20000000-0000-4000-8000-000000000002",
+  email: "owner@example.invalid",
+  subject: "synthetic-operator",
+  role: "tenant_owner",
+  authenticatedAt: now,
+  authenticationMethods: ["mfa"],
+};
+const body = { provider: "slack", name: "Synthetic setup" };
+const claim = {
+  provider: "slack",
+  connectionId: "30000000-0000-4000-8000-000000000003",
+  expectedVersion: 1,
+};
+const status = (code) => (error) => error.getStatus?.() === code;
+
+test("only complete server snapshots are shared with the actual adapters", () => {
+  for (const [provider, expected] of Object.entries({
+    slack: SLACK_CHANNEL_CAPABILITIES,
+    telegram: TELEGRAM_CHANNEL_CAPABILITIES,
+    instagram: INSTAGRAM_CHANNEL_CAPABILITIES,
+    messenger: MESSENGER_CHANNEL_CAPABILITIES,
+    tiktok: TIKTOK_CHANNEL_CAPABILITIES,
+  })) {
+    const descriptor = messagingProviderDescriptor({ provider });
+    assert.equal(descriptor.channelType, provider.toUpperCase());
+    assert.deepEqual(descriptor.capabilities, expected);
+    assert.deepEqual(ChannelCapabilitiesSchema.parse(expected), expected);
+    assert.throws(() => {
+      descriptor.capabilities.authModes.length = 0;
+    });
+  }
+  assert.deepEqual(providerCapabilities.slack.authModes, ["OAUTH2"]);
+  assert.deepEqual(providerCapabilities.telegram.authModes, ["BOT_TOKEN"]);
+  for (const channelType of ["SMS", "VOICE", "CHAT", "SOCIAL", "WHATSAPP"]) {
+    const descriptor = messagingProviderDescriptor({
+      provider: "custom_http",
+      channelType,
+    });
+    assert.equal(descriptor.channelType, channelType);
+    assert.deepEqual(descriptor.capabilities.authModes, ["CUSTOM_HTTP"]);
+    assert.equal(Object.values(descriptor.capabilities).includes(true), false);
+  }
+});
+
+test("reject scope overrides, unknown or legacy providers and malformed IDs before SQL", async () => {
+  const invalid = [
+    { provider: "waha" },
+    { provider: "meta" },
+    { provider: "Slack" },
+    { provider: "constructor" },
+    { provider: "__proto__" },
+    { provider: "custom_http" },
+    { channelType: "CHAT" },
+    { provider: "custom_http", channelType: "SLACK" },
+    { capabilities: {} },
+    { configuration: {} },
+    { secretReference: "secret://foreign" },
+    { tenantId: owner.tenantId },
+    { actorId: owner.userId },
+    { permissions: ["connection:write"] },
+    { providerConnectionId: "spoof" },
+    { providerAdapterId: claim.connectionId },
+  ];
+  for (const change of [
+    ...invalid,
+    { connectionId: claim.connectionId },
+    { name: " " },
+    { name: "secret://foreign" },
+    { name: "x\n" },
+  ])
+    await assert.rejects(
+      stage({}, owner, "test", { ...body, ...change }),
+      status(400),
+    );
+  for (const change of [
+    ...invalid,
+    { connectionId: "bad" },
+    { name: "x" },
+    ...[0, 1.1, "1", Number.MAX_SAFE_INTEGER].map((expectedVersion) => ({
+      expectedVersion,
+    })),
+  ])
+    await assert.rejects(
+      reserve({}, owner, "test", { ...claim, ...change }),
+      status(400),
+    );
+});
+
+function fixture(t, current = owner.role) {
+  t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
+  const writes = [];
+  const db = {
+    async withTenant(tenant, work) {
+      assert.equal(tenant, owner.tenantId);
+      return work({
+        async query(sql, args) {
+          if (sql.includes("lock_current_operator_principal")) {
+            assert.deepEqual(args, [
+              owner.userId,
+              owner.subject,
+              owner.email,
+              owner.role,
+              tenant,
+            ]);
+            return { rows: [{ role: current, id: "membership" }] };
+          }
+          if (sql.includes("privileged_reauth_minutes"))
+            return { rows: [{ privileged_reauth_minutes: 5 }] };
+          if (sql.includes("FOR SHARE OF t,a"))
+            return {
+              rows: [
+                {
+                  channel_id: "channel",
+                  channel_version: "1",
+                  adapter_id: "adapter",
+                  adapter_version: "1",
+                },
+              ],
+            };
+          if (/INSERT INTO|UPDATE messaging/u.test(sql))
+            writes.push({ sql, args });
+          if (sql.includes("RETURNING version"))
+            return { rows: [{ version: sql.includes("INSERT") ? "1" : "2" }] };
+          return { rows: [] };
+        },
+      });
+    },
+  };
+  return { db, writes };
+}
+
+test("both operations enforce the live role and recent authoritative MFA", async (t) => {
+  const { db, writes } = fixture(t);
+  for (const actor of [
+    null,
+    ...["supervisor", "agent", "auditor", "platform_owner"].map((role) => ({
+      ...owner,
+      role,
+    })),
+    { ...owner, authenticatedAt: now - 301 },
+    { ...owner, authenticationMethods: ["pwd"] },
+    { ...owner, authenticatedAt: undefined },
+  ]) {
+    await assert.rejects(stage(db, actor, "test", body), status(403));
+    await assert.rejects(reserve(db, actor, "test", claim), status(403));
+  }
+  assert.deepEqual(writes, []);
+});
+
+test("membership changed since sign-in", async (t) => {
+  const { db, writes } = fixture(t, "agent");
+  await assert.rejects(stage(db, owner, "test", body), status(403));
+  await assert.rejects(reserve(db, owner, "test", claim), status(403));
+  assert.deepEqual(writes, []);
+});
+
+test("the setup context starts the Slack installer without a credential or activation", async (t) => {
+  const { db, writes } = fixture(t);
+  const staged = await stage(db, owner, "test", body);
+  const context = await reserve(db, owner, "test", {
+    ...claim,
+    connectionId: staged.connectionId,
+    expectedVersion: staged.version,
+  });
+  const { actorId, tenantId, connectionId } = context;
+  const [insert, update] = writes.filter(({ sql }) =>
+    sql.includes("RETURNING version"),
+  );
+  assert.deepEqual(update.args.slice(0, 5), insert.args.slice(0, 5));
+  assert.deepEqual(context, {
+    ...staged,
+    version: 2,
+    actorId: owner.userId,
+    tenantId: owner.tenantId,
+  });
+  const issued = [];
+  const installer = new SlackOAuthV2(
+    {
+      appId: "A12345",
+      clientId: "12345.6789",
+      clientSecretReference: "secret://platform/slack/oauth",
+      redirectUri: "https://portal.example/oauth/slack/callback",
+    },
+    { now: () => now * 1000, issue: async (attempt) => issued.push(attempt) },
+  );
+  await installer.start({ actorId, tenantId, connectionId, previous: null });
+  assert.equal(issued.length, 1);
+  assert.equal(issued[0].connectionId, staged.connectionId);
+  assert.equal(issued[0].actorId, owner.userId);
+  assert.equal(issued[0].tenantId, owner.tenantId);
+  assert.doesNotMatch(
+    JSON.stringify(context),
+    /secret|configuration|capability|Synthetic/iu,
+  );
+});
