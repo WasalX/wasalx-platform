@@ -1,0 +1,60 @@
+.theme-system {
+  position: fixed;
+  inset-block-end: max(var(--wx-space-4), env(safe-area-inset-bottom));
+  inset-inline-end: var(--wx-space-4);
+  z-index: 1;
+  display: grid;
+  justify-items: end;
+  gap: var(--wx-space-3);
+  font: var(--wx-weight-medium) var(--wx-font-size-3) /
+    var(--wx-line-height-default) var(--wx-font-sans);
+}
+
+iframe {
+  box-sizing: border-box;
+  inline-size: min(390px, 100vw - 2 * var(--wx-space-4));
+  block-size: min(
+    560px,
+    100dvh - var(--wx-control-height-touch) - var(--wx-space-12) -
+      env(safe-area-inset-bottom)
+  );
+  border-radius: var(--wx-radius-dialog);
+  border: 1px solid var(--wx-color-border-strong);
+  background: var(--wx-color-surface);
+}
+
+button {
+  min-block-size: var(--wx-control-height-touch);
+  border: 1px solid var(--wx-color-accent-solid);
+  border-radius: var(--wx-radius-control);
+  padding-inline: var(--wx-space-4);
+  font: inherit;
+  background: var(--wx-color-accent-solid);
+  color: var(--wx-color-on-solid);
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--wx-color-accent-solid-hover);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--wx-color-accent);
+  outline-offset: 2px;
+}
+
+span {
+  padding: var(--wx-space-2);
+  color: var(--wx-color-danger);
+  background: var(--wx-color-surface);
+}
+
+span:empty {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  button:focus-visible {
+    outline-color: Highlight;
+  }
+}

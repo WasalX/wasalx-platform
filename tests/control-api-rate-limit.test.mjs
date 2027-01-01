@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import fastify from "../services/control-api/node_modules/fastify/fastify.js";
 import {
@@ -291,8 +292,10 @@ test("public callers are blocked by rejected requests only, and cannot choose th
     memoryRedis(),
   );
   const app = fastify({ trustProxy: trustedProxies() });
+  const denials = [];
+  const database = { async recordPlatformSecurityAudit(event) { denials.push(event); } };
   registerPublicRateLimit({
-    get: () => limits,
+    get: (token) => token === DatabaseService ? database : limits,
     getHttpAdapter: () => ({ getInstance: () => app }),
   });
   app.get("/ok", async () => "ok");
@@ -316,6 +319,11 @@ test("public callers are blocked by rejected requests only, and cannot choose th
     assert.equal(blocked.statusCode, 429);
     assert.equal(blocked.headers["retry-after"], "42");
     assert.equal(blocked.json().code, "RATE_LIMITED");
+    assert.equal(denials.length, 1);
+    assert.equal(denials[0].action, "rate_limit.public_denied");
+    assert.equal(denials[0].metadata.outcome, "DENIED");
+    assert.equal(denials[0].metadata.clientIp, "8.8.8.0/24");
+    assert.equal(denials[0].targetId, undefined);
     assert.equal((await call("/ok", "8.8.4.4")).statusCode, 200);
     // The portal, WAHA and Zammad share private addresses across workspaces.
     for (let index = 0; index < 20; index += 1)

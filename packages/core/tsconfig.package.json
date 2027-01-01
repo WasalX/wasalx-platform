@@ -76,6 +76,7 @@
     "src/workspace-logo.ts",
     "src/workspace-profile.ts",
     "src/public-address.ts",
+    "src/custom-http-transport.ts",
     "src/company-sign-in.ts",
     "src/feature-flags.ts",
     "src/workspace-sizes.ts",
@@ -84,6 +85,7 @@
     "src/canonical-message-persistence.ts",
     "src/messaging-contract.ts",
     "src/sms.ts",
+    "src/platform-status.ts",
     "src/platform-settings.ts"
   ],
   "exclude": [

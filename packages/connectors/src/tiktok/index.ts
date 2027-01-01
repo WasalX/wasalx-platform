@@ -1,9 +1,6 @@
 import { z } from "zod";
-import {
-  cancelResponseBody,
-  readBoundedBytes,
-  UTF8_FATAL_DECODER,
-} from "../../../core/src/http-pool.js";
+import { withMessageApi } from "./transport.js";
+import { prepareImage, ingestMedia, inboundMedia } from "./media.js";
 import {
   CanonicalMessageSchema,
   ChannelCapabilitiesSchema,
@@ -15,14 +12,13 @@ import {
   binding,
   eligible,
   replyContent,
+  reservation,
   windowSeconds,
   type ReplyRequest,
   type ReplyReservation,
 } from "./reply.js";
 import { identifier, instant, readMessage } from "./webhook.js";
 
-const endpoint =
-  "https://business-api.tiktok.com/open_api/v1.3/business/message/send/";
 const permissions = [
   "message.list.manage",
   "message.list.read",
@@ -60,8 +56,7 @@ const account = binding
       a.signupRegion !== "US" || (a.usReviewPassed && a.usdsAddendumSigned),
   );
 const success = z.object({
-  code: z.literal(0),
-  data: z.object({ message: z.object({ message_id: identifier }) }),
+  message: z.object({ message_id: identifier }),
 });
 type ReserveReply = (
   request: Readonly<ReplyRequest>,
@@ -70,6 +65,7 @@ type ReserveReply = (
 const callable = (value: unknown) => typeof value === "function";
 const configSchema = z.strictObject({
   account,
+  inboundMedia: inboundMedia.optional(),
   reserveReply: z.custom<ReserveReply>(callable),
   transport: z.custom<typeof fetch>(callable),
   now: z.custom<() => number>(callable).optional(),
@@ -109,6 +105,7 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
   readonly channelType = "TIKTOK";
   readonly capabilities = TIKTOK_CHANNEL_CAPABILITIES;
   readonly #account: z.output<typeof account>;
+  readonly #inboundMedia: TikTokConfig["inboundMedia"];
   readonly #reserve: TikTokConfig["reserveReply"];
   readonly #transport: typeof fetch;
   readonly #now: () => number;
@@ -116,6 +113,7 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
   constructor(input: TikTokConfig) {
     const config = validateTikTokConfig(input);
     this.#account = config.account;
+    this.#inboundMedia = config.inboundMedia;
     this.#reserve = config.reserveReply;
     this.#transport = config.transport;
     this.#now = config.now ?? Date.now;
@@ -148,74 +146,79 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
     return [{ type: "MESSAGE" as const, message }];
   }
 
+  async ingestWebhookMedia(raw: unknown, headers: Headers) {
+    try {
+      const message = this.#incoming(raw, headers);
+      const config = this.#inboundMedia;
+      if (!message || !config) throw new Error("Unavailable TikTok media");
+      return await withMessageApi(
+        this.#account,
+        this.#transport,
+        () => this.#time(),
+        (api) => ingestMedia(api, config, this.#account, message),
+      );
+    } catch {
+      throw new ProviderError(
+        "TikTok media rejected",
+        false,
+        "TIKTOK_MEDIA_REJECTED",
+      );
+    }
+  }
+
   async sendCanonicalMessage(
     input: CanonicalMessage,
   ): Promise<CanonicalMessage> {
-    const controller = new AbortController();
-    const { signal } = controller;
     let attempted = false;
-    const timer = setTimeout(() => controller.abort(), this.#account.timeoutMs);
-    const deadline = new Promise<never>((_, reject) =>
-      signal.addEventListener("abort", () => reject(signal.reason), {
-        once: true,
-      }),
-    );
     try {
-      this.#time();
-      const m = CanonicalMessageSchema.parse(input);
-      const { businessId, accessToken } = this.#account;
-      const body = replyContent(m, businessId);
-      if (!body) throw new Error("Unsupported TikTok message");
-      const request = Object.freeze({
-        ...binding.parse(this.#account),
-        conversationId: m.conversationId,
-        peerId: m.recipients[0].value,
-        messageId: m.id,
-        kind: body.message_type,
-        assetId: body.image?.media_id ?? body.share_post?.item_id,
-      });
-      const grant = await Promise.race([
-        this.#reserve(request, signal),
-        deadline,
-      ]);
-      if (!eligible(request, grant, this.#time()))
-        throw new Error("Ineligible TikTok reply");
-      signal.throwIfAborted();
-      attempted = true;
-      const response = await Promise.race([
-        this.#transport(endpoint, {
-          method: "POST",
-          redirect: "error",
-          signal,
-          headers: {
-            "Access-Token": accessToken,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            business_id: businessId,
-            recipient_type: "CONVERSATION",
-            recipient: m.conversationId,
-            ...body,
-          }),
-        }),
-        deadline,
-      ]);
-      if (!response.ok || response.redirected) {
-        cancelResponseBody(response);
-        throw new Error("TikTok request failed");
-      }
-      const bytes = await Promise.race([
-        readBoundedBytes(
-          response,
-          65536,
-          () => new Error("Oversized TikTok response"),
-        ),
-        deadline,
-      ]);
-      const { data } = success.parse(
-        JSON.parse(UTF8_FATAL_DECODER.decode(bytes)),
+      return await withMessageApi(
+        this.#account,
+        this.#transport,
+        () => this.#time(),
+        async (api) => {
+          const m = CanonicalMessageSchema.parse(input);
+          const { businessId } = this.#account;
+          const body = replyContent(m, businessId);
+          if (!body) throw new Error("Unsupported TikTok message");
+          const request = Object.freeze({
+            ...binding.parse(this.#account),
+            conversationId: m.conversationId,
+            peerId: m.recipients[0].value,
+            messageId: m.id,
+            kind: body.message_type,
+            assetId: body.asset?.id ?? body.share_post?.item_id,
+            ...(body.asset && { imageSource: body.asset.source }),
+          });
+          const grant = reservation.parse(
+            await this.#reserve(request, api.signal),
+          );
+          function checkReply() {
+            if (!eligible(request, grant, api.check()))
+              throw new Error("Ineligible TikTok reply");
+          }
+          checkReply();
+          const content =
+            body.message_type === "IMAGE"
+              ? {
+                  message_type: body.message_type,
+                  image: {
+                    media_id: await prepareImage(api, grant, checkReply),
+                  },
+                }
+              : body;
+          checkReply();
+          attempted = true;
+          const data = success.parse(
+            await api.request("send/", {
+              business_id: businessId,
+              recipient_type: "CONVERSATION",
+              recipient: m.conversationId,
+              ...content,
+            }),
+          );
+          return { ...m, externalId: data.message.message_id };
+        },
       );
-      return { ...m, externalId: data.message.message_id };
     } catch {
       // Never replay an ambiguous POST or expose transport/provider payloads.
       throw attempted
@@ -231,8 +234,6 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
             false,
             "TIKTOK_REPLY_DENIED",
           );
-    } finally {
-      clearTimeout(timer);
     }
   }
 }

@@ -71,9 +71,13 @@ export class SupportAccessService {
   ) {
     this.assertOperatorRuntime();
     try {
-      const result = await this.repository.get(id, operator, requestId);
-      if (!result) throw new NotFoundException("Support access request not found");
-      return result;
+      const own = await this.repository.get(id, operator, requestId);
+      if (own) return { ...own, is_requester: true };
+      if (operator.permissions.includes("support:manage")) {
+        const status = await this.repository.globalGet(id, operator, requestId);
+        if (status) return { ...status, is_requester: false };
+      }
+      throw new NotFoundException("Support access request not found");
     } catch (error) {
       throw mapSupportError(error);
     }
