@@ -353,7 +353,7 @@ test("native promtool preserves its pinned version and the public alert fixture 
   assert(compose.includes(`prom/prometheus:v${version}@sha256:3c42b892cf723fa54d2f262c37a0e1f80aa8c8ddb1da7b9b0df9455a35a7f893`));
   const fixture = (await read("tests/fixtures/production-backup-alerts.yaml")).replaceAll("\r\n", "\n");
   const c1Fixture = fixture.replace(/^- (rules\.yaml|application-rules\.yaml)$/gm, "- /checks/$1");
-  assert.equal(createHash("sha256").update(c1Fixture).digest("hex"), "e6c10432f2a902288e4d8850764d5248961df35c42939f43234e3c8884701bf3");
+  assert.equal(createHash("sha256").update(c1Fixture).digest("hex"), "181316785d93abfc03c0a3d6be40844921e90cd32c8b2a7604d0e6a9e8d59c41");
 });
 
 type ComposeEnvironment = Record<string, string | number | boolean | null>;
@@ -1114,6 +1114,7 @@ test("Helm renders a fail-closed control-plane logical backup producer", async (
     /persistentVolumeClaim: \{ claimName: wasalx-control-backup-staging \}/,
     /secretKeyRef: \{ name:/,
   ]) assert.match(backup, contract);
+  assert.match(await read("Dockerfile.workspace-configurator"), /^ENTRYPOINT \["node", "dist\/bootstrap\.js"\]$/mu);
   assert.doesNotMatch(backup, /BACKUP_S3_(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY).*value:/);
   assert.doesNotMatch(backup, /envFrom:|(?:startup|readiness|liveness)Probe:/);
   assert.match(network, /name: wasalx-control-backup-egress/);
