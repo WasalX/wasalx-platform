@@ -142,3 +142,20 @@ transaction. A changed connection version invalidates the grant even if the
 connection later returns to working state. The registry still needs a separate
 authorization check at dispatch. These helpers do not enable an endpoint or
 start traffic.
+
+### Read-only Instagram and Messenger health
+
+Bind [`createMetaSocialHealth`](../services/control-api/src/meta-social-health.ts)
+to the current Control principal and request ID. Supply the SQL-only
+`inspectMessagingWebhookRoute` dependency. Call `check({ tenantId, userId },
+{ provider, connectionId, expectedVersion })` for one active connection.
+The caller needs `connection:write` and recent MFA. Control checks the live
+membership, catalog, adopted claim, registration, grant and route before and
+after Graph reads, with no SQL transaction spanning network calls.
+
+`VERIFIED` means Graph verified the token and account. Display `subscribed`
+and `routeActive` independently. Neither proves delivery. `expiresAt` is the
+earliest known deadline in UTC epoch seconds, or `null` for no known deadline.
+`PROBE_FAILED` covers credential and provider failures. `UNAVAILABLE` covers
+denied, uncertain or changed bindings. Never clear a pending Page write,
+refresh credentials or attempt repairs from this check.

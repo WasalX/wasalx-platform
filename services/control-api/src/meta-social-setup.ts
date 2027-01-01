@@ -32,7 +32,7 @@ function requireSetup(ok: boolean) {
   if (!ok) throw new Error("META_SOCIAL_SETUP");
 }
 
-function key(...values: string[]) {
+export function metaSocialClaimKey(...values: string[]) {
   return createHash("sha256").update(JSON.stringify(values)).digest("hex");
 }
 
@@ -132,8 +132,8 @@ export function reserveMetaSocialSetup(
               ...identity,
               ref,
               provider,
-              key(appId, provider, accountId),
-              pageId ? key(appId, pageId) : null,
+              metaSocialClaimKey(appId, provider, accountId),
+              pageId ? metaSocialClaimKey(appId, pageId) : null,
             ],
           ),
         );

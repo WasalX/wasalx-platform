@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { mock } from "node:test";
+import { loadMetaSocialApps } from "../packages/core/dist/meta-social-apps.js";
+import { createMetaSocialActivation } from "../services/control-api/dist/meta-social-activation.js";
+import { createMetaSocialHealth } from "../services/control-api/dist/meta-social-health.js";
+import { protocol } from "../services/control-api/dist/meta-social-oauth.config.js";
 import { SecretCleanupRepository } from "../services/control-api/dist/secret-cleanup.repository.js";
 import { deleteMetaSocialStages } from "../services/control-api/dist/secret-cleanup.service.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
@@ -92,6 +97,27 @@ export async function verifyMetaSocialSetup(fixture) {
         assert.deepEqual(locked, receipt);
         assert.deepEqual(verified, binding);
         assert.deepEqual(config, settings);
+        if (scenario === "health") {
+          const { accountId, authMode } = target;
+          return createMetaSocialActivation(async () => true)(
+            client,
+            locked,
+            {
+              ...verified,
+              issuedAt: 1700000000,
+              expiresAt: 4070908800,
+              scopes: protocol(target).scopes.split(","),
+            },
+            {
+              tenantId,
+              connectionId,
+              accountId,
+              authMode,
+              graphVersion: attempt.graphVersion,
+              secretRef: ref,
+            },
+          );
+        }
         await client.query(
           `UPDATE messaging_connections SET secret_reference=$3,version=version+1
           WHERE tenant_id=$1 AND id=$2`,
@@ -210,6 +236,81 @@ export async function verifyMetaSocialSetup(fixture) {
     /timed out/,
   );
   await uncertain.abort();
+  const apps = loadMetaSocialApps(
+    new URL("./fixtures/meta-social-apps.json", import.meta.url),
+  );
+  const active = await create(
+    owner,
+    { ...direct, appId: apps.registration(direct).appId },
+    "health",
+  );
+  assert.equal(await active.claim(), true);
+  assert.equal(await active.activate(), true);
+  let reads = 0;
+  const health = (actor, row, expectedVersion = 3) =>
+    createMetaSocialHealth(
+      {
+        db,
+        apps: () => apps,
+        inspectMessagingWebhookRoute: async () => null,
+        credentials: {
+          async resolveAccessToken(ref) {
+            reads++;
+            assert.equal(ref, active.ref);
+            return marker;
+          },
+        },
+      },
+      actor,
+      randomUUID(),
+    ).check(actor, {
+      provider: "instagram",
+      connectionId: row.connectionId,
+      expectedVersion,
+    });
+  const unavailable = { status: "UNAVAILABLE" };
+  assert.deepEqual(await health(other, active), unavailable);
+  assert.deepEqual(await health(owner, active, 2), unavailable);
+  assert.deepEqual(await health(owner, uncertain, 2), unavailable);
+  assert.equal((await uncertain.rows())[0].phase, "WRITING");
+  assert.equal(reads, 0);
+  let revoke = false,
+    changed = 0;
+  const probe = mock.method(globalThis, "fetch", async (url) => {
+    if (url.pathname.endsWith("/me"))
+      return Response.json({ id: "12345678", user_id: accountId });
+    if (revoke) {
+      // A second transaction must acquire the parent immediately during Graph I/O.
+      changed = await db.withTenant(tenant, async (client) => {
+        const args = [active.connectionId];
+        await client.query(
+          "SELECT id FROM messaging_connections WHERE id=$1 FOR UPDATE NOWAIT",
+          args,
+        );
+        return (
+          await client.query(
+            "UPDATE messaging_connections SET state='REVOKED',version=version+1 WHERE id=$1",
+            args,
+          )
+        ).rowCount;
+      });
+    }
+    return Response.json({ data: [] });
+  });
+  try {
+    assert.deepEqual(await health(owner, active), {
+      status: "VERIFIED",
+      subscribed: false,
+      routeActive: false,
+      expiresAt: 4070908800,
+    });
+    revoke = true;
+    assert.deepEqual(await health(owner, active), unavailable);
+    assert.equal(changed, 1);
+    assert.equal(reads, 2);
+  } finally {
+    probe.mock.restore();
+  }
   const contender = await create(owner, { ...messenger, appId: "770000007" });
   await assert.rejects(contender.claim(), conflict);
   const orphan = await create(owner, { ...direct, accountId: "660000006" });
