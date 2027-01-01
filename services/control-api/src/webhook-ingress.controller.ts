@@ -91,6 +91,7 @@ export class WebhookIngressController implements OnModuleInit{
       throw new NotFoundException("Webhook route was not found");
     const route:WebhookRoute={tenant_id:neutral.tenant_id,connection_id:neutral.legacy_connection_id,provider:neutral.provider,hmac_secret_reference:neutral.hmac_secret_reference};
     if(neutral.provider==="WAHA")return this.admitNeutralWaha(neutral,route,request,body);
+    if(neutral.provider!=="META")throw new NotFoundException("Webhook route was not found");
     const raw=rawBody(request,META_WEBHOOK_MAX_BYTES);
     const verification=await this.verifyCachedHmac(route.hmac_secret_reference,{kind:"exact",expectedReference:route.hmac_secret_reference},{rawBody:raw,provided:header(request,"x-hub-signature-256")??"",algorithm:"sha256"});
     if(!verification.valid)throw new UnauthorizedException("Invalid webhook signature");

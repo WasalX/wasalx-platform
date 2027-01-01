@@ -1525,8 +1525,9 @@ async function normalizeDirect(registry: MessagingAdapterRegistry,event:InboundE
 async function normalizeReceipts(registry: MessagingAdapterRegistry,event:InboundEvent,reject?:(reason:WahaReceiptRejection)=>void){
   const adapter=registry.require(event.provider);
   if(event.provider==="waha"){
-    const normalizeWahaReceipts=adapter.delegate.normalizeReceipts as unknown as ((connectionId:string,payload:unknown,receivedAt?:string,connectionEngine?:"GOWS"|"NOWEB",reject?:(reason:WahaReceiptRejection)=>void)=>Promise<import("../../../packages/connectors/src/types.js").ProviderReceipt[]>);
-    return await normalizeWahaReceipts(event.connectionId,event.payload,event.receivedAt,event.providerEngine==="GOWS"||event.providerEngine==="NOWEB"?event.providerEngine:undefined,reject);
+    const normalizeWahaReceipts=adapter.delegate.normalizeReceipts as unknown as ((connectionId:string,payload:unknown,receivedAt?:string,connectionEngine?:"GOWS"|"NOWEB",reject?:(reason:WahaReceiptRejection)=>void)=>Promise<import("../../../packages/connectors/src/types.js").ProviderReceipt[]>)|undefined;
+    if(!normalizeWahaReceipts)return [];
+    return await normalizeWahaReceipts.call(adapter.delegate,event.connectionId,event.payload,event.receivedAt,event.providerEngine==="GOWS"||event.providerEngine==="NOWEB"?event.providerEngine:undefined,reject);
   }
   return adapter.normalizeReceipts(event.connectionId,event.payload);
 }

@@ -29,6 +29,7 @@ test("capability snapshots have database validation and update immutability", as
   assert.match(sql, /delivery capability snapshots are immutable/u);
   assert.match(sql, /jsonb_object_keys\(value\)/u);
   assert.match(sql, /9007199254740991/u);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION app\.is_valid_channel_capabilities\(jsonb\)[\s\S]*wasalx_meta_transition_executor/u);
 });
 
 test("neutral ingress binds every supported Meta phone-number shape", async () => {

@@ -90,5 +90,7 @@ FOR EACH ROW EXECUTE FUNCTION app.preserve_delivery_capability_snapshot();
 REVOKE ALL ON FUNCTION app.snapshot_delivery_capabilities() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.snapshot_delivery_capabilities() TO wasalx_connector_worker,wasalx_app;
 REVOKE ALL ON FUNCTION app.is_valid_channel_capabilities(jsonb), app.preserve_delivery_capability_snapshot() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.is_valid_channel_capabilities(jsonb), app.preserve_delivery_capability_snapshot()
+GRANT EXECUTE ON FUNCTION app.is_valid_channel_capabilities(jsonb)
+  TO wasalx_connector_worker,wasalx_app,wasalx_meta_transition_executor;
+GRANT EXECUTE ON FUNCTION app.preserve_delivery_capability_snapshot()
   TO wasalx_connector_worker,wasalx_app;
