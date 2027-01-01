@@ -354,3 +354,17 @@ test("ambiguous, reserved or malformed recovery results never trigger allocation
     );
   }
 });
+
+test("the client accepts only HTTP 200 for explicit recovery and never falls back to stage", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(receipt, { status: 201 }),
+  );
+  await assert.rejects(
+    recoverMessagingConnectionStage(attempt, mutationHeaders),
+    {
+      status: 502,
+    },
+  );
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls[0].arguments[0], recoverPath);
+});

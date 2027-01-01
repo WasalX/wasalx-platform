@@ -481,7 +481,7 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     );
     await assert.rejects(claim(owner, fresh), status(409));
     await assert.rejects(stage(owner), status(409));
-    return { reserved: 6 };
+    return { reserved: 7 };
   } finally {
     await Promise.all([db.onModuleDestroy(), admin.end()]);
   }
