@@ -6,6 +6,7 @@ import { PlatformBillingController } from "../services/control-api/dist/billing.
 import { BillingRepository } from "../services/control-api/dist/billing.repository.js";
 import { pollFor } from "./support/poll-for.mjs";
 import { verifyDunningBatches } from "./billing-dunning-postgres.mjs";
+import { verifyGatewayRuntime, withGatewayLogin } from "./billing-gateway-runtime-postgres.mjs";
 
 const code = (expected) => (error) => error.code === expected;
 
@@ -681,7 +682,7 @@ export async function verifyBilling({
         [tenant, id, "pay_1"],
       );
     const open = (await invoices()).find((item) => item.state === "OPEN");
-    await verifyGateway({admin,adminUrl,app,platform,tenant,foreign,open});
+    await withGatewayLogin(admin, adminUrl, url => verifyGateway({admin,url,app,platform,tenant,foreign,open}));
     await admin.query(
       "UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1",
       [open.id],
@@ -698,6 +699,10 @@ export async function verifyBilling({
       code("23505"),
       "a payment service's payment counts once",
     );
+
+    await withGatewayLogin(admin, adminUrl, (url) => verifyGatewayRuntime({
+      admin, app, url, tenant, foreign, userId: lifecycleUser, invoiceId: open.id, overview,
+    }));
 
     // Cancelling ends at the period end; returning gets no second trial.
     await asTenant(tenant, "SELECT app.cancel_billing_plan($1) AS result", [
@@ -1031,14 +1036,10 @@ export async function verifyBilling({
   }
 }
 
-async function verifyGateway({admin,adminUrl,app,platform,tenant,foreign,open}) {
+async function verifyGateway({admin,url,app,platform,tenant,foreign,open}) {
   const adapter = new ContractTestPaymentGateway();
-  const url = new URL(adminUrl);
-  url.username = "gateway_" + randomUUID().replaceAll("-", "");
-  url.password = randomUUID();
   const login = url.username;
   const client = new Client({connectionString:url.href,options:"-c role=wasalx_billing_gateway_client"});
-  await admin.query(`CREATE ROLE ${login} LOGIN PASSWORD '${url.password}' IN ROLE wasalx_billing_gateway_client`);
   try {
     await client.connect();
     const run = async (sql, values, context = tenant, connection = client) => {
@@ -1088,7 +1089,7 @@ async function verifyGateway({admin,adminUrl,app,platform,tenant,foreign,open}) 
     const ready = "transition_billing_payment_method($1,'READY',$2,$3)";
     assert.equal((await run(ready,[method.id,method.revision,randomUUID()])).state,"READY");
 
-    const signed = adapter.signWebhook({kind:"PAYMENT_SETTLED",eventId:"event-1",invoiceId:open.id,providerPaymentId:"gateway-payment-1",amountMinor:1,currency:open.currency,occurredAt:"2026-01-02T00:00:00Z"});
+    const signed = adapter.signWebhook({tenantId:tenant,provider,providerSessionId:checkout.providerSessionId,kind:"PAYMENT_SETTLED",eventId:"event-1",invoiceId:open.id,providerPaymentId:"gateway-payment-1",amountMinor:1,currency:open.currency,occurredAt:"2026-01-02T00:00:00Z"});
     const event = adapter.verifyWebhook(signed.payload,signed.signature);
     const webhook = "record_billing_payment_webhook($1,$2,$3,$4,$5,$6,$7)";
     const payload = [tenant,provider,event.eventId,signed.signature,createHash("sha256").update(signed.payload).digest("hex"),event,randomUUID()];
@@ -1150,7 +1151,6 @@ async function verifyGateway({admin,adminUrl,app,platform,tenant,foreign,open}) 
     await assert.rejects(run(webhook,payload),code("42501"),"replay rechecks permissions");
   } finally {
     await client.end();
-    await admin.query(`DROP ROLE ${login}`);
   }
 }
 
