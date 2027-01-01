@@ -1,4 +1,5 @@
 import "./provider-configuration";
+import "./provider-wizard";
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
