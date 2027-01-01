@@ -7,6 +7,10 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
+import {
+  bindChannelOAuthAttempts,
+  claimChannelOAuthProof,
+} from "../services/control-api/dist/channel-oauth-attempts.js";
 import { bindSlackOAuthAttempts } from "../services/control-api/dist/messaging-oauth-attempts.js";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
@@ -313,6 +317,13 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       bot: d.value,
       one: winner.value,
     });
+    await verifyChannelAttempts(
+      admin,
+      db,
+      peer,
+      other,
+      await claim(peer, await stage(peer, "tiktok")),
+    );
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
     const custom = await stage(owner, "custom_http", sms);
@@ -516,4 +527,102 @@ async function verifySlackAttempts({
   assert.deepEqual(await rows(lookup, [reserved.connectionId]), [
     { consumed: false },
   ]);
+}
+
+async function verifyChannelAttempts(admin, db, principal, other, receipt) {
+  const { tenantId, connectionId, actorId } = receipt;
+  const app = {
+    provider: "tiktok",
+    revisionId: "d".repeat(64),
+    appId: "123",
+    businessId: null,
+    authorizationUrl: "https://www.tiktok.com/v2/auth/authorize",
+    redirectUri: "https://portal.example.test/tiktok/",
+  };
+  const key = { tenantId, connectionId, actorId, ...app };
+  const scope = { ...receipt, revisionId: app.revisionId };
+  const options = {
+    db,
+    scope,
+    principal,
+    requestId: randomUUID(),
+    registration: () => app,
+  };
+  const bind = (changes = {}) =>
+    bindChannelOAuthAttempts({ ...options, ...changes });
+  const issue = () => bind().issueState(key, 600);
+  const issued = await Promise.allSettled([issue(), issue()]);
+  assert.equal(issued.filter((r) => r.status === "fulfilled").length, 1);
+  const state = issued.find((r) => r.status === "fulfilled").value;
+  const execute = (sql) => db.rows(tenantId, sql, [connectionId]);
+  const read =
+    "SELECT consumed,sealed_state,callback_hash FROM messaging_oauth_attempts WHERE connection_id=$1";
+  assert.deepEqual(await db.rows(other.tenantId, read, [connectionId]), []);
+  assert.deepEqual(await execute(read), [
+    { consumed: false, sealed_state: null, callback_hash: null },
+  ]);
+  const missingMfa = { ...principal, authenticationMethods: [] };
+  for (const change of [
+    { principal: missingMfa },
+    { scope: { ...scope, version: 3 } },
+    { registration: () => null },
+  ])
+    await assert.rejects(bind(change).consumeState(key, state), status(409));
+  const stores = [bind(), bind()];
+  const results = await Promise.all(
+    stores.map((s) => s.consumeState(key, state)),
+  );
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(stores[results.indexOf(false)].takeProof(key), null);
+  const proof = stores[results.indexOf(true)].takeProof(key);
+  const [row] = await execute(read);
+  assert.equal(row.consumed, true);
+  assert.match(row.callback_hash, /^[a-f0-9]{64}$/u);
+  assert.notEqual(row.callback_hash, proof.claimId);
+  const claim = (input) =>
+    db.withTenant(tenantId, (client) =>
+      claimChannelOAuthProof(client, options, input),
+    );
+  await assert.rejects(
+    claim({ ...proof, claimId: "b".repeat(43) }),
+    status(409),
+  );
+  await assert.rejects(
+    db.withTenant(tenantId, async (client) => {
+      await claimChannelOAuthProof(client, options, proof);
+      throw new Error("adoption rolled back");
+    }),
+    /adoption rolled back/u,
+  );
+  const claims = await Promise.allSettled([claim(proof), claim(proof)]);
+  assert.equal(claims.filter((r) => r.status === "fulfilled").length, 1);
+  assert.deepEqual(await execute(read), [
+    { consumed: true, sealed_state: null, callback_hash: null },
+  ]);
+  await assert.rejects(
+    execute(
+      "UPDATE messaging_oauth_attempts SET callback_hash=repeat('a',64) WHERE connection_id=$1",
+    ),
+    { code: "55000" },
+  );
+  await assert.rejects(
+    execute(
+      "UPDATE messaging_oauth_attempts SET sealed_state='bad' WHERE connection_id=$1",
+    ),
+    { code: "42501" },
+  );
+  await withFixtureTenant(admin, tenantId, () =>
+    admin.query(
+      "UPDATE messaging_oauth_attempts SET expires_at=clock_timestamp()-interval '1 second' WHERE connection_id=$1",
+      [connectionId],
+    ),
+  );
+  const pending = await issue();
+  await withFixtureTenant(admin, tenantId, () =>
+    admin.query(
+      "UPDATE tenant_memberships SET id=gen_random_uuid() WHERE tenant_id=$1 AND user_id=$2",
+      [tenantId, actorId],
+    ),
+  );
+  await assert.rejects(bind().consumeState(key, pending), status(409));
 }

@@ -155,7 +155,8 @@ export function messagingProviderDescriptor(input: z.infer<typeof selection>) {
 }
 
 // Shared by the Slack transport and the control API's durable attempt store.
-export const slackOAuthLifetimeMs = 10 * 60_000;
+export const messagingOAuthLifetimeMs = 10 * 60_000;
+export const slackOAuthLifetimeMs = messagingOAuthLifetimeMs;
 export const SlackIdentitySchema = z.strictObject({
   teamId: z.string().regex(/^T[A-Z0-9]{1,63}$/u),
   appId: z.string().regex(/^A[A-Z0-9]{1,63}$/u),
@@ -167,9 +168,45 @@ export const SlackInstallContextSchema = z.strictObject({
   connectionId: z.uuid(),
   previous: SlackIdentitySchema.nullable(),
 });
+const sha256Digest = z.string().regex(/^[a-f0-9]{64}$/u);
 export const SlackOAuthAttempt = SlackInstallContextSchema.extend({
-  stateHash: z.string().regex(/^[a-f0-9]{64}$/u),
+  stateHash: sha256Digest,
 });
 export const SlackOAuthIssue = SlackOAuthAttempt.extend({
   expiresAt: z.int().positive(),
 });
+
+// Server-only receipt. revisionId here identifies an approved app snapshot,
+// independent of the connection's (still absent) active revision UUID.
+const id = MessagingConnectionVersion.shape.connectionId;
+export const ChannelOAuthReceipt = z
+  .strictObject({
+    tenantId: id,
+    actorId: id,
+    connectionId: id,
+    state: z.literal("PROVISIONING"),
+    version: z.int().min(2),
+    provider: z.enum(["x", "tiktok"]),
+    channelType: z.enum(["X", "TIKTOK"]),
+    revisionId: sha256Digest,
+  })
+  .refine((row) => row.channelType === row.provider.toUpperCase());
+
+export const ChannelOAuthRegistration = z.discriminatedUnion("provider", [
+  z.strictObject({
+    provider: z.literal("x"),
+    revisionId: sha256Digest,
+    configHash: sha256Digest,
+  }),
+  z.strictObject({
+    provider: z.literal("tiktok"),
+    revisionId: sha256Digest,
+    appId: z.string().regex(/^[1-9][0-9]{0,511}$/u),
+    businessId: z
+      .string()
+      .regex(/^[!-~]{1,512}$/u)
+      .nullable(),
+    authorizationUrl: z.url({ protocol: /^https$/u }).max(8192),
+    redirectUri: z.url({ protocol: /^https$/u }).max(512),
+  }),
+]);

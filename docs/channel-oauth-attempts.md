@@ -1,0 +1,7 @@
+# X and TikTok OAuth attempts
+
+Use [bindChannelOAuthAttempts](../services/control-api/src/channel-oauth-attempts.ts) once per server operation. Supply the authenticated principal, reserved provisioning receipt and pinned application SHA-256 as `revisionId`. The active connection revision must still be absent. Resolve the current approved registration synchronously from server configuration under the reservation lock. For X return the protocol config hash covering the redirect, mode, client ID, account, scopes and app revision. For TikTok return the exact app ID, authorization link, redirect and nullable business ID. Reject missing or stale evidence.
+
+X requires a 32-byte random key encoded as unpadded base64url at `secret://tenants/{tenantId}/messaging-oauth/attempts`. Rotation invalidates pending verifiers. The tenant's shared attempt row holds only digests, identifiers, expiry, consumption status and an encrypted X verifier. Consumption erases the ciphertext before exchange. The spent row protects against replay until the original deadline, then the next issuance or retention sweep reclaims it.
+
+Call `takeProof` with the exact X callback key at grant commit or the TikTok binding when claiming exchange. Keep the result server-side and use its claim ID for that exchange only. Call `claimChannelOAuthProof` in the same tenant transaction as adoption, before changing the reservation. Abort on failure and independently verify the returned account, grant and current eligibility. These helpers install no routes, credentials or activation.
