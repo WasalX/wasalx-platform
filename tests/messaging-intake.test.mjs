@@ -7,11 +7,8 @@ import {
 } from "../services/control-api/dist/messaging-intake.js";
 import { admitVerifiedWebhookMessage as admit } from "../services/connector-worker/dist/services/connector-worker/src/canonical-inbound.js";
 
-const scope = {
-  tenantId: "tenant",
-  connectionId: "connection",
-  revisionId: "revision",
-};
+const line = { tenantId: "tenant", connectionId: "connection" };
+const scope = { ...line, revisionId: "revision" };
 const widget = {
   routeId: "route",
   routeVersion: "7",
@@ -96,10 +93,7 @@ test("stale widget routes, missing sessions and unbound tickets cannot reach per
   const stale = pins.map((key) => ({ ...live, [key]: "other" }));
   for (const value of [null, ...stale, live]) {
     const lock = async (_, binding, origin, hash) => {
-      deepEqual(binding, {
-        tenantId: scope.tenantId,
-        connectionId: scope.connectionId,
-      });
+      deepEqual(binding, line);
       equal(origin, visitor.origin);
       equal(hash, widget.routeHash);
       return value;
@@ -137,28 +131,19 @@ function fixture({ stale = false, replay = false, failStop = false } = {}) {
     getTransactionStatus: () => "T",
     async query(sql, args) {
       if (sql.includes("FROM messaging_webhook_routes")) {
-        deepEqual(args, [
-          "tenant",
-          "route",
-          "7",
-          "connection",
-          "3",
-          "revision",
-          "SMS",
-          "synthetic",
-        ]);
+        const routeKey = ["tenant", "route", "7"];
+        const bindingKey = ["connection", "3", "revision", "SMS", "synthetic"];
+        deepEqual(args, [...routeKey, ...bindingKey]);
         return { rows: [binding] };
       }
       if (sql.includes("pg_try_advisory_xact_lock_shared"))
         return { rows: [{ admitted: true }] };
       if (sql.includes("FROM messaging_connections c"))
         return { rows: stale ? [] : [{ channel_type_id: "channel" }] };
-      if (sql.includes("AS matches"))
-        return {
-          rows: replay
-            ? [{ matches: true, id: "id", conversation_id: "thread" }]
-            : [],
-        };
+      if (sql.includes("AS matches")) {
+        const existing = { matches: true, id: "id", conversation_id: "thread" };
+        return { rows: replay ? [existing] : [] };
+      }
       if (sql.includes("INSERT INTO messaging_conversations"))
         return { rows: [{ id: "thread" }] };
       if (sql.includes("INSERT INTO messaging_messages")) {

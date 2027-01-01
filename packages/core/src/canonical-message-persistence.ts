@@ -107,6 +107,8 @@ async function persist(
     content,
     // Only adapters assigning local receipt times may ignore timestamp drift.
     !legacy && binding.timestampSource === "SERVER_RECEIPT",
+    // A visitor ACK requires proof that the original content matches.
+    channelType !== "WEB_CHAT",
   ];
   const existing = (
     await client.query<{
@@ -120,8 +122,8 @@ async function persist(
        AND m.legacy_normalized_message_id IS NOT DISTINCT FROM $7::uuid
        AND m.direction=$8 AND s.address_type=$9 AND s.address_value=$10
        AND m.recipient_addresses=$11::jsonb AND m.message_type=$12 AND ($16::boolean OR m.sent_at=$13)
-       AND (m.redacted_at IS NOT NULL OR
-         (m.text_content IS NOT DISTINCT FROM $14::text AND m.content=$15::jsonb))) AS matches
+       AND CASE WHEN m.redacted_at IS NOT NULL THEN $17::boolean
+         ELSE m.text_content IS NOT DISTINCT FROM $14::text AND m.content=$15::jsonb END) AS matches
     FROM messaging_conversations v
     JOIN messaging_messages m ON m.tenant_id=v.tenant_id AND m.conversation_id=v.id
     LEFT JOIN messaging_participant_addresses s ON s.tenant_id=m.tenant_id

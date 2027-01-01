@@ -295,20 +295,16 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     const sms = await bind("synthetic", null, await makeChannel("SMS"), {
       sender,
     });
-    const [{ id: routeId, version: routeVersion }] = await read(
+    const [webhook] = await read(
       `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
-     VALUES ($1,$2,$3,'synthetic') RETURNING id,version`,
-      [
-        tenantId,
-        sms.connectionId,
-        createHash("sha256").update(sms.connectionId).digest("hex"),
-      ],
+       VALUES ($1,$2::uuid,encode(digest($2::uuid::text,'sha256'),'hex'),'synthetic')
+       RETURNING id AS "routeId", version AS "routeVersion"`,
+      [tenantId, sms.connectionId],
     );
     const route = {
       ...sms,
+      ...webhook,
       channelType: "SMS",
-      routeId,
-      routeVersion,
       connectionVersion: "2",
       requestId: randomUUID(),
     };
@@ -382,6 +378,11 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     const later = { sentAt: "2027-01-01T00:03:00Z" };
     deepEqual(await submit(later), { ...first, inserted: false });
     await rejects(submit({ ...later, text: "conflict" }), /identity conflict/u);
+    await copyRedacted(first);
+    await rejects(
+      submit({ id: "removed", externalId: "removed", text: "changed" }),
+      /identity conflict/u,
+    );
     await rejects(
       submit({}, { ...chat, validUntil: new Date(0) }),
       /binding unavailable/u,
@@ -440,13 +441,16 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
       },
     ],
   );
-  await client.query(
-    `INSERT INTO messaging_messages
+  async function copyRedacted({ messageId }) {
+    await client.query(
+      `INSERT INTO messaging_messages
       (tenant_id,conversation_id,external_message_id,direction,sender_address_id,recipient_addresses,message_type,sent_at,redacted_at,content)
     SELECT tenant_id,conversation_id,'removed',direction,sender_address_id,recipient_addresses,message_type,sent_at,now(),'{"redacted":true}'
     FROM messaging_messages WHERE id=$1`,
-    [result.messageId],
-  );
+      [messageId],
+    );
+  }
+  await copyRedacted(result);
   equal((await write({ externalId: "removed" })).inserted, false);
   await checkRows(
     "SELECT text_content,content FROM messaging_messages WHERE conversation_id=$1 AND external_message_id='removed'",
