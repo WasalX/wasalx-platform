@@ -1,6 +1,11 @@
+-- The old predicate can return SQL NULL for a ten-key object with a
+-- substituted key. Retain that exact predicate for immutable history only.
+ALTER FUNCTION app.is_valid_channel_capabilities(jsonb)
+  RENAME TO legacy_delivery_capabilities_check;
+
 -- Keep the original ten-key snapshots intact. Only a complete current
 -- ChannelCapabilities projection may supply additional policy fields.
-CREATE OR REPLACE FUNCTION app.is_valid_channel_capabilities(value jsonb)
+CREATE FUNCTION app.is_valid_channel_capabilities(value jsonb)
 RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE
 SET search_path=pg_catalog,public,app,pg_temp
@@ -53,3 +58,18 @@ BEGIN
   RETURN true;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION app.is_valid_channel_capabilities(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.is_valid_channel_capabilities(jsonb)
+  TO wasalx_connector_worker,wasalx_app,wasalx_meta_transition_executor;
+
+-- CHECK runs even on lease, status and redaction updates. Only the old
+-- predicate's UNKNOWN case needs grandfathering. The BEFORE INSERT trigger
+-- calls the strict validator above, and the UPDATE trigger forbids replacing
+-- a snapshot, so no new malformed snapshot can enter through either path.
+ALTER TABLE public.delivery_outbox
+  DROP CONSTRAINT delivery_outbox_messaging_capability_snapshot_check,
+  ADD CONSTRAINT delivery_outbox_messaging_capability_snapshot_check CHECK (
+    app.is_valid_channel_capabilities(messaging_capability_snapshot)
+    OR app.legacy_delivery_capabilities_check(messaging_capability_snapshot) IS NULL
+  );

@@ -102,7 +102,7 @@ import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-o
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
-import { verifyDeliveryCapabilities } from "../tests/delivery-capabilities-postgres.mjs";
+import { rehearseDeliveryCapabilityUpgrade, verifyDeliveryCapabilities } from "../tests/delivery-capabilities-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
@@ -616,6 +616,12 @@ try{
     const verifyHealthUpgrade = await rehearseCaseWorkspaceUpgrade(admin,
       await Promise.all(healthMigrations.map(file => readFile(new URL(file, controlMigrationsUrl), "utf8"))));
     if (shouldRun("failingWorkspaces")) legacyRetryTenant = await seedLegacyRetryWorkspace(admin);
+    const capabilityMigration = "20270101024400_delivery_channel_capabilities.sql";
+    for (const file of migrationFiles.filter(file => file >= healthMigrations[0] && file < capabilityMigration)) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
+    await migrate(protectedPrefix);
+    await rehearseDeliveryCapabilityUpgrade(admin, await readFile(new URL(capabilityMigration, controlMigrationsUrl), "utf8"));
     await migrate(controlMigrationsPath);
     await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
