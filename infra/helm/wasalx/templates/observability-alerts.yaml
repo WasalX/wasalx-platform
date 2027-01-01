@@ -26,5 +26,8 @@ metadata:
     {{- end }}
 spec:
 {{ $rules | nindent 2 }}
+{{- if .Values.observability.tlsProbes.targets }}
+{{- include "wasalx.tlsExpectations" . | nindent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}

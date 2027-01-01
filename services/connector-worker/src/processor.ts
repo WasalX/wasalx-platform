@@ -107,10 +107,19 @@ export class DeliveryProcessor{
   }
   private async adapter(job:DeliveryJob,leaseId:string,authorizeTestRecipient?: (bsuid:string)=>Promise<string|undefined>,checkTestRecipient?:()=>Promise<void>):Promise<RuntimeMessagingAdapter>{
     const secret=await this.secrets.resolve(job.connectionSecretReference,job.provider==="waha"?{kind:"exact",expectedReference:job.connectionSecretReference}:{kind:"meta-connection",tenantId:job.tenantId,connectionId:job.connectionId});
+    // Last asynchronous check, after all provider preflights. Compare the
+    // original deadline again after the database round trip and commit.
+    const beforeMessageDispatch=job.ratingExpiresAt===undefined?undefined:async()=>{
+      let allowed:boolean;
+      try{allowed=await this.repository.ratingDispatchAllowed(job,leaseId);}
+      catch{throw new ProviderError("Rating admission is unavailable.",false,"RATING_NOT_ATTEMPTED",undefined,true);}
+      if(!allowed||!(Date.parse(job.ratingExpiresAt!)>Date.now()))
+        throw new ProviderError("The rating window is unavailable.",false,"RATING_NOT_ATTEMPTED",undefined,true);
+    };
     if(job.provider==="waha"){
       if(!secret.apiKey)throw new Error("WAHA API key is missing");
       if(!job.providerBaseUrl||!job.wahaWorkerId||job.wahaAssignmentFencingToken===undefined)throw new Error("WAHA worker assignment is unavailable");
-      return new MessagingAdapterRegistry([{provider:"waha",channelType:"WHATSAPP",capabilities:WAHA_CHANNEL_CAPABILITIES,adapter:new WahaAdapter({baseUrl:job.providerBaseUrl,apiKey:secret.apiKey,sessionFor:()=>job.sessionId})}]).require("waha") as unknown as RuntimeMessagingAdapter;
+      return new MessagingAdapterRegistry([{provider:"waha",channelType:"WHATSAPP",capabilities:WAHA_CHANNEL_CAPABILITIES,adapter:new WahaAdapter({baseUrl:job.providerBaseUrl,apiKey:secret.apiKey,sessionFor:()=>job.sessionId,beforeMessageDispatch})}]).require("waha") as unknown as RuntimeMessagingAdapter;
     }
     if(!secret.accessToken)throw new Error("Meta access token is missing");
     const accessToken=secret.accessToken;
@@ -154,7 +163,7 @@ export class DeliveryProcessor{
       catch(error){if(error instanceof ProviderError)throw error;throw new ProviderError("Message request admission is unavailable.",true,"META_MESSAGE_ADMISSION_UNAVAILABLE",undefined,true);}
     };
     const adapter: MetaGroupsAdapter = new MetaGroupsAdapter({accessToken,graphVersion:this.providerConfig.metaGraphVersion,phoneNumberIdFor:()=>job.sessionId,
-      wabaIdFor:()=>job.metaCredentialContext?.wabaId??"",beforeRequest,beforeMessageSend,authorizeTestRecipient});
+      wabaIdFor:()=>job.metaCredentialContext?.wabaId??"",beforeRequest,beforeMessageSend,beforeMessageDispatch,authorizeTestRecipient});
     return new MessagingAdapterRegistry([{provider:"meta",channelType:"WHATSAPP",capabilities:META_CHANNEL_CAPABILITIES,adapter}]).require("meta") as unknown as RuntimeMessagingAdapter;
   }
   private async deliver(job:DeliveryJob,leaseId:string,replySignals:Promise<void>[]){
@@ -272,7 +281,7 @@ export class DeliveryProcessor{
     }
     const sendStartedAt=Date.now();let result:Awaited<ReturnType<MessagingProviderAdapter["send"]>>;
     let replySending = true;
-    if (job.directOrigin==="HUMAN"&&job.botConversationId&&job.ticketId&&job.articleId&&(job.batchSequence??0)===0) {
+    if (job.ratingExpiresAt===undefined&&job.directOrigin==="HUMAN"&&job.botConversationId&&job.ticketId&&job.articleId&&(job.batchSequence??0)===0) {
       replySignals.push(this.signalAgentReply(job, leaseId, adapter, sendInput, () => replySending));
     }
     try{

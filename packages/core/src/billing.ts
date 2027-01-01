@@ -70,11 +70,26 @@ export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
 export type BillingInterval = (typeof BILLING_INTERVALS)[number];
 export type BillingPaymentMethod = (typeof BILLING_PAYMENT_METHODS)[number];
 export type BillingInvoiceState = (typeof BILLING_INVOICE_STATES)[number];
-export type BillingEnforcement = "NOTIFY" | "BLOCK";
+export const BILLING_ENFORCEMENTS = ["OBSERVE", "WARN", "BLOCK"] as const;
+export function billingEnforcements(kind: "COUNT" | "PERIOD") {
+  return BILLING_ENFORCEMENTS.filter(
+    (mode) => kind === "COUNT" || mode !== "BLOCK",
+  );
+}
+export type BillingEffectiveEnforcement = (typeof BILLING_ENFORCEMENTS)[number];
+export type BillingEnforcement = BillingEffectiveEnforcement | "NOTIFY";
+export type BillingThresholdState = "OK" | "WARNING" | "REACHED" | "BLOCKED";
+export function normalizeBillingEnforcement(
+  enforcement: BillingEnforcement,
+): BillingEffectiveEnforcement {
+  return enforcement === "NOTIFY" ? "WARN" : enforcement;
+}
 export type BillingLimit = {
   key: string;
   value: number;
   enforcement: BillingEnforcement;
+  labelEn?: string;
+  labelAr?: string;
 };
 
 export type BillingPlan = {
@@ -132,9 +147,13 @@ export type BillingAccount = {
   usage: {
     key: string;
     kind: "COUNT" | "PERIOD";
+    labelEn?: string;
+    labelAr?: string;
     used: number;
     limit: number | null;
     enforcement: BillingEnforcement | null;
+    percentUsed?: number | null;
+    thresholdState?: BillingThresholdState;
   }[];
   profile: BillingProfile | null;
   balances: { currency: BillingCurrency; dueMinor: number }[];
@@ -232,7 +251,12 @@ export type BillingCatalogPlan = {
 };
 export type BillingCatalog = {
   settings: BillingSettings;
-  limitDefinitions: { key: string; kind: "COUNT" | "PERIOD" }[];
+  limitDefinitions: {
+    key: string;
+    kind: "COUNT" | "PERIOD";
+    labelEn?: string;
+    labelAr?: string;
+  }[];
   plans: BillingCatalogPlan[];
 };
 
@@ -563,7 +587,10 @@ export function parseBillingPlan(
     return {
       key: limitKey,
       value: whole(limit.value, 0, 1_000_000_000_000_000),
-      enforcement: choice(limit.enforcement, ["NOTIFY", "BLOCK"]),
+      enforcement: choice(limit.enforcement, [
+        ...BILLING_ENFORCEMENTS,
+        "NOTIFY",
+      ]),
     };
   });
   if (new Set(limits.map((limit) => limit.key)).size !== limits.length)
