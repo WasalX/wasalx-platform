@@ -144,6 +144,50 @@ export function registerInboxUrlStateJourneys(
       });
   };
 
+  test("Inbox keeps later channel matches reachable and clears the filter", async ({
+    page,
+  }) => {
+    await installInbox(page);
+    await page.route("**" + inbox, (route) => {
+      const { operation, input } = route.request().postDataJSON();
+      if (operation !== "CONVERSATION_LIST") return route.fallback();
+      if (!input.cursor)
+        return route.fulfill({ json: conversationPage([base], "next") });
+      expect(input.cursor).toBe("next");
+      const result = conversationPage([tickets[1]!]);
+      Object.assign(result.items[0]!, { kind: "other", channel: "TELEGRAM" });
+      return route.fulfill({ json: result });
+    });
+    await open(page, "inbox");
+    const panel = list(page);
+    const first = panel.locator('[data-channel="WHATSAPP"]');
+    await expect(first).toHaveAttribute("title", t("channels.type.WHATSAPP"));
+    await showFilters(page);
+    const channel = panel.getByRole("combobox", {
+      name: t("inboxList.channel"),
+    });
+    await channel.selectOption({ label: t("channels.type.TELEGRAM") });
+    await expect(first).toHaveCount(0);
+    await expect(panel.getByRole("status")).toHaveText(t("inboxList.more"));
+    await expect(
+      panel.getByText(t("inboxList.noMatch"), { exact: true }),
+    ).toHaveCount(0);
+    await expect(page).toHaveURL(/filter=channel-TELEGRAM/u);
+    await panel.getByRole("button", { name: t("inboxList.more") }).click();
+    const match = row(page, tickets[1]!.title);
+    await expect(match).toHaveAccessibleName(
+      new RegExp(t("channels.type.TELEGRAM"), "u"),
+    );
+    await expect(first).toHaveCount(0);
+    await panel
+      .getByRole("button", { name: t("inboxList.clearFilters") })
+      .click();
+    await expect(channel).toHaveValue("");
+    await expect(first).toBeVisible();
+    await expect(match).toBeVisible();
+    await expect(page).not.toHaveURL(/filter=/u);
+  });
+
   test("Inbox filter and search persist in the URL across reload, history and a copied link", async ({
     page,
   }) => {

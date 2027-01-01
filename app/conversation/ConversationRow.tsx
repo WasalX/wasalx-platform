@@ -1,6 +1,10 @@
 "use client";
 
 import { memo, type ReactNode } from "react";
+import {
+  channelBadgeFor,
+  resolveConversationChannel,
+} from "../../lib/channels-catalog";
 import type { Conversation } from "../../lib/conversations-contract";
 import { conversationKey, waitFor } from "../../lib/conversation-list";
 import {
@@ -11,6 +15,7 @@ import {
 import type { Locale } from "../../lib/i18n/locales";
 import { Avatar, Tag, hueFor } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
+import { MarketingIcon } from "../MarketingIcon";
 import { placeProps } from "./virtual-window";
 import styles from "./ConversationList.module.css";
 
@@ -58,6 +63,9 @@ export const ConversationRow = memo(function ConversationRow({
   wait: string | null;
 }) {
   const { t, locale } = useI18n();
+  const channel = resolveConversationChannel(item);
+  const badge = channelBadgeFor(channel);
+  const channelLabel = t(`channels.type.${channel}`);
   const status: ReactNode[] = [];
   if (item.closed)
     status.push(
@@ -93,12 +101,6 @@ export const ConversationRow = memo(function ConversationRow({
     status.push(
       <Tag icon="user" key="owner">
         {item.owner}
-      </Tag>,
-    );
-  if (item.kind === "email")
-    status.push(
-      <Tag icon="email" key="email">
-        {t("inboxList.email")}
       </Tag>,
     );
   const tags = item.tags.map((tag) => (
@@ -139,8 +141,18 @@ export const ConversationRow = memo(function ConversationRow({
             <b className={styles.name} dir="auto">
               {item.name}
             </b>
+            <span
+              aria-hidden="true"
+              className={styles.channelBadge}
+              data-channel={channel}
+              data-hue={badge.hue}
+              title={channelLabel}
+            >
+              <MarketingIcon name={badge.icon} />
+            </span>
             <span className="sr-only">
               {" "}
+              {channelLabel}{" "}
               {item.kind === "group" ? t("inboxList.group") : null}
               {item.ticket_number ? (
                 <bdi>#{item.ticket_number}</bdi>

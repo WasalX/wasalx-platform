@@ -1,0 +1,160 @@
+import {
+  channelCapabilitiesForProvider,
+  type ChannelCapabilities,
+} from "../packages/core/src/messaging-contract.ts";
+import type { Hue } from "../app/design-system/kit";
+import type { IconName } from "../app/MarketingIcon";
+import { channelState } from "./channel-state.ts";
+import { CHANNEL_TOKEN, type Conversation } from "./conversations-contract.ts";
+
+export const CAPABILITY_ICONS = {
+  text: "message",
+  media: "camera",
+  templates: "file",
+  groups: "people",
+  direct: "user",
+  interactive: "bolt",
+} as const satisfies Record<string, IconName>;
+type Capability = keyof typeof CAPABILITY_ICONS;
+
+function indicators(caps: ChannelCapabilities) {
+  return (Object.keys(CAPABILITY_ICONS) as Capability[]).filter((key) =>
+    key === "interactive" ? caps.flows || caps.choices !== "NONE" : caps[key],
+  );
+}
+
+function adapter(
+  channel: string,
+  icon: IconName,
+  hue: Hue,
+  capabilities?: readonly Capability[],
+  provider = channel.toLowerCase(),
+  nameKey = `channels.type.${channel}`,
+) {
+  return { channel, icon, hue, provider, nameKey, capabilities };
+}
+
+const groupChat = ["text", "media", "groups", "direct", "interactive"] as const;
+
+// Providers without published capabilities are previews, never offered as ready.
+export const CHANNEL_CATALOG = [
+  adapter(
+    "WHATSAPP",
+    "chat",
+    "teal",
+    indicators(channelCapabilitiesForProvider("waha")),
+    "waha",
+    "channels.catalog.entry.whatsappPhone",
+  ),
+  adapter(
+    "WHATSAPP",
+    "chat",
+    "sky",
+    indicators(channelCapabilitiesForProvider("meta")),
+    "meta",
+    "channels.catalog.entry.whatsappOfficial",
+  ),
+  adapter("EMAIL", "email", "sky", ["text", "media", "direct"]),
+  adapter("TELEGRAM", "send", "sky", groupChat),
+  adapter("SLACK", "at", "violet", groupChat),
+  adapter("INSTAGRAM", "camera", "pink"),
+  adapter("MESSENGER", "message", "violet"),
+  adapter("WEBCHAT", "globe", "teal"),
+  adapter("SMS", "phone", "amber"),
+  adapter("CUSTOM_HTTP", "plugin", "lime", ["text", "direct"]),
+] as const;
+
+const byProvider = new Map(
+  CHANNEL_CATALOG.map((entry) => [entry.provider, entry]),
+);
+const byChannel = new Map<string, ReturnType<typeof adapter>>();
+for (const entry of CHANNEL_CATALOG)
+  if (!byChannel.has(entry.channel)) byChannel.set(entry.channel, entry);
+
+export type CatalogFilter = "all" | "connected" | "available";
+export type CatalogStatus =
+  "active" | "configured" | "available" | "comingSoon";
+
+export function summarizeCatalogConnections(
+  rows: readonly Record<string, unknown>[],
+) {
+  const counts = new Map<string, { active: number; configured: number }>();
+  for (const row of rows) {
+    const key = String(
+      row.provider || row.channel_type || row.channel || "",
+    ).toLowerCase();
+    if (!byProvider.has(key)) continue;
+    const state = channelState(row).id;
+    if (state === "disconnected" || row.state === "DISCONNECTED") continue;
+    const count = counts.get(key) ?? { active: 0, configured: 0 };
+    if (
+      state === "working" ||
+      (row.state === "ACTIVE" && !("provider_state" in row))
+    )
+      count.active++;
+    else count.configured++;
+    counts.set(key, count);
+  }
+  return CHANNEL_CATALOG.map((entry) => {
+    const { active = 0, configured = 0 } = counts.get(entry.provider) ?? {};
+    const status: CatalogStatus = active
+      ? "active"
+      : configured
+        ? "configured"
+        : entry.capabilities
+          ? "available"
+          : "comingSoon";
+    return { ...entry, active, status };
+  });
+}
+
+export function filterCatalogSummaries(
+  rows: ReturnType<typeof summarizeCatalogConnections>,
+  filter: CatalogFilter,
+) {
+  if (filter === "connected") return rows.filter((row) => row.active > 0);
+  if (filter === "available") return rows.filter((row) => row.capabilities);
+  return rows;
+}
+
+export function normalizeChannelType(value: string) {
+  return CHANNEL_TOKEN.test(value)
+    ? value.replaceAll("-", "_").toUpperCase()
+    : null;
+}
+
+type Source = Pick<
+  Conversation,
+  "kind" | "channel" | "provider" | "connection_id"
+>;
+export function resolveConversationChannel(item: Source) {
+  const explicit = normalizeChannelType(item.channel ?? "");
+  if (explicit) return channelBadgeFor(explicit).channel;
+  const provider = byProvider.get(item.provider?.toLowerCase() ?? "");
+  if (provider) return provider.channel;
+  if (item.kind === "email") return "EMAIL";
+  // The legacy list only supplies connection_id for WhatsApp cases.
+  if (item.kind === "private" || item.kind === "group" || item.connection_id)
+    return "WHATSAPP";
+  return "OTHER";
+}
+
+const other = adapter("OTHER", "inbox", "gray");
+export function channelBadgeFor(channel: string) {
+  return byChannel.get(channel) ?? other;
+}
+
+export function availableInboxChannels(
+  rows: readonly Conversation[],
+  selected?: string | null,
+) {
+  return [
+    ...new Set([
+      ...CHANNEL_CATALOG.filter((entry) => entry.capabilities).map(
+        (entry) => entry.channel,
+      ),
+      ...rows.map(resolveConversationChannel),
+      ...(selected ? [selected] : []),
+    ]),
+  ];
+}

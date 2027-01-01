@@ -114,6 +114,45 @@ export function registerConnectionListJourneys(
     };
   }
 
+  test("Channel catalog filters providers and reveals capabilities", async ({
+    page,
+  }) => {
+    await open(page, "connections");
+    const catalog = page.getByRole("region", {
+      name: messages["channels.catalog.title"],
+    });
+    const choose = (filter: "all" | "connected" | "available") =>
+      catalog
+        .getByRole("button", {
+          name: messages[`channels.catalog.filter.${filter}`],
+        })
+        .click();
+    const linked = catalog.locator('[data-catalog-provider="waha"]');
+    const preview = catalog.locator('[data-catalog-provider="instagram"]');
+    await expect(preview).toBeVisible();
+    await choose("connected");
+    await expect(linked).toContainText(
+      messages["channels.catalog.status.active"],
+    );
+    await expect(
+      catalog.locator('[data-catalog-provider="email"]'),
+    ).toHaveCount(0);
+    await choose("available");
+    await expect(
+      catalog.locator('[data-catalog-provider="email"]'),
+    ).toBeVisible();
+    await expect(preview).toHaveCount(0);
+    await choose("all");
+    await expect(preview).toBeVisible();
+    const hint = linked.getByRole("button");
+    await hint.focus();
+    await expect(linked.getByRole("tooltip")).toContainText(
+      messages["channels.catalog.capability.media"],
+    );
+    await hint.press("Escape");
+    await expect(linked.getByRole("tooltip")).toHaveCount(0);
+  });
+
   for (const theme of ["dark", "light"] as const) {
     test(`Owner captures connections and Meta signup in ${theme}`, async ({
       page,
@@ -251,7 +290,9 @@ export function registerConnectionListJourneys(
       const shell = (await readyBoundingBox(
         dialog.locator(".connection-detail-shell"),
       ))!;
-      expect(Math.round(shell.width)).toBe(phone ? 390 : page.viewportSize()!.width - 84);
+      expect(Math.round(shell.width)).toBe(
+        phone ? 390 : page.viewportSize()!.width - 84,
+      );
       expect(shell.height).toBeGreaterThanOrEqual(
         page.viewportSize()!.height - 40,
       );

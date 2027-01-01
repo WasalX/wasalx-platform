@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { availableInboxChannels } from "../../lib/channels-catalog";
 import {
   DEFAULT_CONVERSATION_FILTERS,
   activeFilterCount,
@@ -32,7 +33,7 @@ export function ConversationFilterPanel({
   onChange,
   rows,
 }: {
-  /** The server lists cases only: nothing but the closed switch works. */
+  /** The server lists cases only: channel and closed still work. */
   basic: boolean;
   execute: WorkspaceExecutor;
   filters: ConversationFilters;
@@ -94,6 +95,15 @@ export function ConversationFilterPanel({
     [filters.tag, loaded, rows],
   );
 
+  const channelOptions = useMemo<Option[]>(
+    () =>
+      availableInboxChannels(rows, filters.channel).map((id) => ({
+        id,
+        name: t(`channels.type.${id}`),
+      })),
+    [filters.channel, rows, t],
+  );
+
   const chip = (label: string, on: boolean, next: ConversationFilters) => (
     <button
       aria-pressed={on}
@@ -110,7 +120,7 @@ export function ConversationFilterPanel({
   });
   const select = (
     label: string,
-    key: "team" | "number" | "tag",
+    key: "channel" | "team" | "number" | "tag",
     list: Option[],
   ) => (
     <label className={styles.field}>
@@ -168,13 +178,16 @@ export function ConversationFilterPanel({
           closed: !filters.closed,
         })}
       </div>
-      {basic ? null : (
-        <div className={styles.fields}>
-          {select(t("inboxList.team"), "team", options.teams)}
-          {select(t("inboxList.number"), "number", options.numbers)}
-          {select(t("inboxList.tag"), "tag", options.tags)}
-        </div>
-      )}
+      <div className={styles.fields}>
+        {select(t("inboxList.channel"), "channel", channelOptions)}
+        {basic ? null : (
+          <>
+            {select(t("inboxList.team"), "team", options.teams)}
+            {select(t("inboxList.number"), "number", options.numbers)}
+            {select(t("inboxList.tag"), "tag", options.tags)}
+          </>
+        )}
+      </div>
       {activeFilterCount(filters) ? (
         <button
           className="text-button"
