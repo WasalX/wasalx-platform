@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createChat, type ChatEvent } from "../app/web-chat/chat.ts";
 import { createHttpChatTransport } from "../app/web-chat/http.ts";
+import { MEDIA_LIMITS } from "../packages/core/src/media.ts";
 
 const config = { apiOrigin: "https://api.example.test", widgetId: "support" };
 const base = config.apiOrigin + "/v1/web-chat/widgets/support";
@@ -178,6 +179,31 @@ test("abort and timeout stop even a proof callback ignoring cancellation", async
   assert.equal(requests.length, 0);
 });
 
+test("visitor limits apply before fetching a proof or opening a session", async (t) => {
+  const { requests, responses, signal } = network(t);
+  const sign = t.mock.fn(async () => proof);
+  const transport = createHttpChatTransport({ ...config, proof: sign });
+  const name = "ن".repeat(128);
+  const email =
+    "a".repeat(60) + "@" + ("b".repeat(62) + ".").repeat(3) + "test";
+  assert.equal(email.length, 254);
+  await assert.rejects(
+    transport.start({ ...visitor, name: name + "ن" }, signal),
+  );
+  await assert.rejects(
+    transport.start({ ...visitor, email: "x" + email }, signal),
+  );
+  assert.equal(sign.mock.callCount(), 0);
+  assert.equal(requests.length, 0);
+  responses.push(Response.json(issued));
+  await transport.start({ ...visitor, name, email }, signal);
+  assert.equal(sign.mock.callCount(), 1);
+  assert.deepEqual(
+    ((await requests[0].json()) as { visitor: unknown }).visitor,
+    { name, email },
+  );
+});
+
 test("bounded JSON and strict token/Unix expiry checks fail closed", async (t) => {
   const { responses, signal } = network(t);
   const transport = createHttpChatTransport(config);
@@ -294,6 +320,25 @@ test("reject unsupported uploads, invalid IDs, invalid text and negative acknowl
   });
 });
 
+test("the MIME-specific upload ceiling rejects one extra byte before fetch", async (t) => {
+  const { requests, responses, signal } = network(t);
+  responses.push(Response.json(issued), Response.json({ id: "media" }));
+  const session = await createHttpChatTransport({
+    ...config,
+    attachments: true,
+  }).start(visitor, signal);
+  const type = "image/png";
+  const limit = MEDIA_LIMITS[type];
+  const bytes = new Blob([new Uint8Array(limit)]);
+  const oversized = new File([bytes, "x"], "large.png", { type });
+  await assert.rejects(session.upload!(oversized, "large", signal));
+  assert.equal(requests.length, 1);
+  const atLimit = new File([bytes], "allowed.png", { type });
+  assert.equal(await session.upload!(atLimit, "allowed", signal), "media");
+  checkRequest(requests[1], "/attachments");
+  assert.equal(requests[1].headers.get("Idempotency-Key"), "allowed");
+});
+
 async function subscribe(t: TestContext) {
   const net = network(t);
   const first = stream();
@@ -310,6 +355,34 @@ async function subscribe(t: TestContext) {
 }
 
 const encode = (text: string) => new TextEncoder().encode(text);
+test("sends and complete reply events enforce the same text ceiling", async (t) => {
+  const { session, signal, requests, responses, first, seen } =
+    await subscribe(t);
+  const text = "س".repeat(65_536);
+  await assert.rejects(session.send({ ...message, text: text + "س" }, signal));
+  assert.equal(requests.length, 2);
+  responses.push(
+    Response.json({ accepted: true, messageId: message.requestId }),
+  );
+  await session.send({ ...message, text }, signal);
+  assert.deepEqual(await requests[2].json(), {
+    messageId: message.requestId,
+    text,
+  });
+
+  const frame = (id: string, text: string) =>
+    `id: ${id}\ndata: ${JSON.stringify({ ...reply, id, text })}\n\n`;
+  first.source.enqueue(encode(frame("ok", text) + frame("large", text + "س")));
+  await setImmediate();
+  assert.deepEqual(seen, [
+    offline,
+    online,
+    { ...reply, id: "ok", text },
+    offline,
+  ]);
+  assert.ok(first.cancelled());
+});
+
 test("resume only complete frames, handle split CRLF and UTF-8, strip metadata and deduplicate replay", async (t) => {
   const { seen, first, requests, responses, lifetime } = await subscribe(t);
   checkRequest(requests[1], "/events");
