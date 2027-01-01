@@ -144,24 +144,66 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       ),
       (error) => error.code === "23514",
     );
-    const stored = await rows(
-      `SELECT state,version,secret_reference,active_revision_id,legacy_connection_id,
+    await assert.rejects(stage(unverified, "x"), status(403));
+    const x = await stage(owner, "x");
+    assert.deepEqual(x, {
+      connectionId: x.connectionId,
+      provider: "x",
+      channelType: "X",
+      version: 1,
+      state: "PROVISIONING",
+    });
+    await stage(other, "x");
+    assert.deepEqual(
+      await rows(
+        "SELECT capability_snapshot FROM messaging_provider_adapters WHERE provider_key='x'",
+      ),
+      [{ capability_snapshot: providerCapabilities.x }],
+    );
+    await assert.rejects(claim(unverified, x), status(403));
+    await assert.rejects(claim(other, x), status(409));
+    await assert.rejects(claim(peer, x), status(409));
+    await assert.rejects(claim(owner, x, { expectedVersion: 2 }), status(409));
+    await assert.rejects(claim(owner, x, { provider: "slack" }), status(409));
+    assert.deepEqual(await claim(owner, x), {
+      ...x,
+      version: 2,
+      tenantId: owner.tenantId,
+      actorId: owner.userId,
+    });
+    await assert.rejects(claim(owner, x), status(409));
+    await assert.rejects(claim(owner, x, { expectedVersion: 2 }), status(409));
+
+    for (const { connectionId } of [one, x]) {
+      const stored = await rows(
+        `SELECT state,version,secret_reference,active_revision_id,legacy_connection_id,provider_connection_id,
         (SELECT count(*) FROM messaging_connection_revisions WHERE connection_id=$1) AS revisions,
         (SELECT count(*) FROM messaging_webhook_routes WHERE connection_id=$1) AS routes
        FROM messaging_connections WHERE id=$1`,
-      [one.connectionId],
+        [connectionId],
+      );
+      assert.deepEqual(stored, [
+        {
+          state: "PROVISIONING",
+          version: "2",
+          secret_reference: null,
+          active_revision_id: null,
+          legacy_connection_id: null,
+          provider_connection_id: null,
+          revisions: "0",
+          routes: "0",
+        },
+      ]);
+    }
+
+    const pendingX = await stage(owner, "x");
+    await rows(
+      `UPDATE messaging_provider_adapters
+          SET capability_snapshot=capability_snapshot||'{"text":true,"direct":true}'
+        WHERE provider_key='x'`,
     );
-    assert.deepEqual(stored, [
-      {
-        state: "PROVISIONING",
-        version: "2",
-        secret_reference: null,
-        active_revision_id: null,
-        legacy_connection_id: null,
-        revisions: "0",
-        routes: "0",
-      },
-    ]);
+    await assert.rejects(claim(owner, pendingX), status(409));
+    await assert.rejects(stage(owner, "x"), status(409));
 
     const audit = await rows(
       `SELECT actor_id,new_value FROM audit_events

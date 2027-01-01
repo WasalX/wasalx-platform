@@ -1,10 +1,10 @@
 import { z } from "zod";
 import {
   CanonicalMessageSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessage,
   type CanonicalMessagingAdapter,
 } from "../../../core/src/messaging-contract.js";
+import { providerCapabilities } from "../../../core/src/messaging-providers.js";
 import {
   cancelResponseBody,
   readBoundedBytes,
@@ -267,23 +267,14 @@ function projectCapabilities(access: XConfig["access"]) {
   const events = access.subscribedEventTypes;
   const publicComments =
     !events || events.some((type) => type !== "dm.received");
-  return Object.freeze(
-    ChannelCapabilitiesSchema.parse({
-      text: true,
-      media: has("media"),
-      location: false,
-      choices: "NONE",
-      templates: false,
-      flows: false,
-      reactions: false,
-      groups: false,
-      direct: has("dm.read") && (!events || events.includes("dm.received")),
-      publicComments,
-      publicCommentReplies: publicComments && !simulation && has("tweet.write"),
-      customerServiceWindowSeconds: null,
-      authModes: ["OAUTH2"],
-    }),
-  );
+  return Object.freeze({
+    ...providerCapabilities.x,
+    text: true,
+    media: has("media"),
+    direct: has("dm.read") && (!events || events.includes("dm.received")),
+    publicComments,
+    publicCommentReplies: publicComments && !simulation && has("tweet.write"),
+  });
 }
 
 export class XAdapter implements CanonicalMessagingAdapter {
