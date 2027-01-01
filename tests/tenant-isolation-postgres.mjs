@@ -2,8 +2,10 @@ import { verifyMessagingProviderIdentity } from "./messaging-provider-identity-p
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifyCanonicalAutomation } from "./canonical-automation-postgres.mjs";
 import { verifySmsDelivery } from "./sms-delivery-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
+import { verifyCanonicalHandoff } from "./canonical-zammad-handoff-postgres.mjs";
 import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
 import { verifyMetaSocialReceipts } from "./meta-social-receipts-postgres.mjs";
 import { verifyMetaSocialPolicy } from "./meta-social-policy-postgres.mjs";
@@ -187,6 +189,7 @@ export async function verifyTenantIsolation({
       memberships.rows.map((row) => row.tenant_id).sort(),
       [first.tenantId, second.tenantId].sort(),
     );
+    await verifyCanonicalHandoff(admin, worker, workerConfig, second.tenantId);
     await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
     await verifySmsDelivery(admin, workerConfig, second.tenantId);
@@ -196,6 +199,12 @@ export async function verifyTenantIsolation({
       worker,
       workerConfig,
       tenantId: first.tenantId,
+      otherTenantId: second.tenantId,
+    });
+    await verifyCanonicalAutomation({
+      admin,
+      worker,
+      workerConfig,
       otherTenantId: second.tenantId,
     });
     await verifyTikTokReply(admin, workerConfig, second.tenantId);
