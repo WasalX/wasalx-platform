@@ -102,6 +102,13 @@ const APPLICABLE_MESSAGE_HOLD_SQL = `EXISTS (
 )`;
 
 const APPLICABLE_DELIVERY_HOLD_SQL = `(
+  (delivery.channel_type='SMS' AND EXISTS (
+    SELECT 1 FROM sms_submissions sms WHERE sms.tenant_id=delivery.tenant_id AND sms.id=delivery.id
+      AND (app.messaging_privacy_hold_active(sms.tenant_id,'MESSAGING_MESSAGE',sms.source_id)
+        OR EXISTS (SELECT 1 FROM privacy_legal_holds h WHERE h.tenant_id=sms.tenant_id
+          AND h.state='ACTIVE' AND h.scope_type='PARTICIPANT' AND (h.expires_at IS NULL OR h.expires_at>now())
+          AND sms.recipient_binding=app.sms_recipient_binding(sms.id,h.scope_value)))
+  )) OR
   (delivery.zammad_ticket_id IS NOT NULL
     AND app.has_applicable_privacy_hold('ZAMMAD_TICKET',delivery.zammad_ticket_id))
   OR EXISTS (
@@ -565,6 +572,16 @@ export class PrivacyRepository {
               ORDER BY created_at,id`,
             identityParameters, tooLarge("many participant identities"))
         : [];
+      const smsDeliveries = await rows("smsDeliveries", ["delivery_id","position"],
+        `SELECT s.id AS delivery_id,s.provider,s.created_at,s.outcome,s.error_codes,
+           p.position,p.external_id,p.status,p.received_at
+         FROM sms_submissions s JOIN delivery_outbox delivery ON delivery.tenant_id=s.tenant_id AND delivery.id=s.id
+         LEFT JOIN sms_delivery_parts p ON p.tenant_id=s.tenant_id AND p.delivery_id=s.id
+         WHERE s.tenant_id=$1 AND delivery.content_redacted_at IS NULL
+           AND ($2='TENANT' OR ($2='PARTICIPANT' AND s.recipient_binding=app.sms_recipient_binding(s.id,$3))
+             OR ($2 NOT IN ('TENANT','PARTICIPANT') AND delivery.zammad_ticket_id=ANY($4::text[])))
+         ORDER BY s.id,p.position`, [job.tenantId,job.scopeType,job.scopeValue,ticketIds],
+        tooLarge("many SMS delivery parts"));
       const smsSuppressions = job.scopeType === "TENANT" || job.scopeType === "PARTICIPANT"
         ? await rows("smsSuppressions", ["id"],
             `SELECT id,true AS opted_out,observed_at FROM sms_suppressions
@@ -686,7 +703,7 @@ export class PrivacyRepository {
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
-      return { ...(job.exportPart?{nextCursors}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      return { ...(job.exportPart?{nextCursors}:{}), ...(smsDeliveries.length?{smsDeliveries}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
@@ -820,6 +837,22 @@ export class PrivacyRepository {
             AND lease_id=$3 AND fencing_token=$4 AND lease_expires_at>=clock_timestamp()
           RETURNING id`,[job.tenantId,job.id,leaseId,job.fencingToken]);
       if (local.rowCount !== 1) throw new Error("Privacy job lease or local stage was lost");
+      if (job.jobType === "RETENTION_SWEEP") await client.query("SELECT app.purge_expired_sms_nonces()");
+      // Remove parts before the canonical route is detached. Shared ticket content
+      // can outlive one participant's delivery evidence. Never broaden its scope.
+      if (job.jobType === "DELETE" || job.jobType === "RETENTION_SWEEP") {
+        await client.query(`DELETE FROM sms_submissions s USING delivery_outbox delivery, messaging_messages m
+          JOIN messaging_conversations v ON v.tenant_id=m.tenant_id AND v.id=m.conversation_id
+          LEFT JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.id=m.sender_address_id
+          WHERE s.tenant_id=$1 AND s.tenant_id=delivery.tenant_id AND s.id=delivery.id
+            AND m.tenant_id=s.tenant_id AND s.source_id=m.id
+            AND NOT ${APPLICABLE_DELIVERY_HOLD_SQL}
+            AND ((${TARGETED_DELIVERY_SQL} AND NOT ${NON_TARGET_DELIVERY_REFERENCE_SQL})
+              OR ($3='DELETE' AND ($4='TENANT' OR ($4='PARTICIPANT' AND s.recipient_binding=app.sms_recipient_binding(s.id,$5))))
+              OR ($3='RETENTION_SWEEP' AND least(m.retention_expires_at,v.retention_expires_at,
+                  a.retention_expires_at)<=$6::timestamptz))`,
+          [job.tenantId,job.id,job.jobType,job.scopeType,job.scopeValue,job.createdAt]);
+      }
       const metaSignupAttempts = targetCounts.META_SIGNUP_METADATA
         ? Number(await this.signupPrivacy(client,job,leaseId,"redact")) : 0;
       // Forward-seal only still-present ordinary completion evidence before
