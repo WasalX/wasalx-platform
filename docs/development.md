@@ -51,6 +51,14 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
 
+## Stage a messaging connection
+
+Portal callers use `stageMessagingConnection(input, mutationHeaders)` from `app/channels/messaging-stage-client.ts`. It sends one JSON POST to `/api/messaging/connections/stage` with the session CSRF header. The Portal authenticates the workspace and forwards the request to `POST /v1/messaging/connections/stage`. The control API requires a tenant bearer token, `x-wasalx-tenant-id`, active membership with `connection:write` and recent MFA.
+
+Send `{"provider":"slack","name":"Support"}` or another provider from [the shared setup schema](../packages/core/src/messaging-providers.ts). Only `custom_http` requires and accepts `channelType`, for example `{"provider":"custom_http","channelType":"SMS","name":"Alerts"}`. Query parameters and extra fields, including identity, permissions, credentials and references, are rejected.
+
+HTTP 201 returns only `{"connectionId":"<uuid>","version":1}`. Each successful POST creates a new `PROVISIONING` connection and records `messaging.connection.staged`. Do not automatically retry after an uncertain response. A 403 with `REAUTHENTICATION_REQUIRED` requires fresh authentication. A 409 indicates a setup conflict. Staging does not reserve credentials, contact a provider, publish a route or activate delivery.
+
 ## Custom provider draft ping
 
 Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public and the connection uses one validated address. The probe omits the configured path, query, headers and credentials and never follows redirects.

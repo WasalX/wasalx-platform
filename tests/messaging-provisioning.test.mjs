@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RequestMethod } from "../services/control-api/node_modules/@nestjs/common/index.js";
+import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
+import { MessagingStageController } from "../services/control-api/dist/messaging-stage.controller.js";
+import { PermissionGuard } from "../services/control-api/dist/permission.guard.js";
 import { ChannelCapabilitiesSchema } from "../packages/core/dist/messaging-contract.js";
 import {
   messagingProviderDescriptor,
@@ -136,6 +140,115 @@ function fixture(t, current = owner.role) {
   return { db, writes };
 }
 
+test("POST stage requires an authenticated tenant writer", () => {
+  const reflector = new Reflector();
+  const permissions = new PermissionGuard(reflector);
+  const handler = MessagingStageController.prototype.stage;
+  const targets = [handler, MessagingStageController];
+  assert.equal(
+    Reflect.getMetadata("path", MessagingStageController),
+    "v1/messaging/connections",
+  );
+  assert.equal(Reflect.getMetadata("path", handler), "stage");
+  assert.equal(Reflect.getMetadata("method", handler), RequestMethod.POST);
+  assert.equal(
+    reflector.getAllAndOverride("wasalx:public", targets),
+    undefined,
+  );
+  assert.equal(
+    reflector.getAllAndOverride("wasalx:api-key-scope", targets),
+    undefined,
+  );
+  assert.equal(
+    reflector.getAllAndOverride("wasalx:permission", targets),
+    "connection:write",
+  );
+  const allowed = (principal) =>
+    permissions.canActivate({
+      getClass: () => MessagingStageController,
+      getHandler: () => handler,
+      switchToHttp: () => ({ getRequest: () => ({ principal }) }),
+    });
+  for (const role of ["tenant_owner", "tenant_admin"])
+    assert.equal(allowed({ ...owner, role }), true);
+  assert.throws(() => allowed(undefined), status(403));
+  for (const role of ["supervisor", "agent", "auditor"])
+    assert.throws(() => allowed({ ...owner, role }), status(403));
+});
+
+test("the stage route returns only the new ID and version and audits the authenticated request", async (t) => {
+  const { db, writes } = fixture(t);
+  const controller = new MessagingStageController(db);
+  const request = { principal: owner, id: "test-stage", query: {} };
+  const receipt = await controller.stage(request, body);
+  const insert = writes.find(({ sql }) =>
+    sql.includes("INSERT INTO messaging_connections"),
+  );
+  const connectionId = insert.args[1];
+  assert.equal(insert.args[0], owner.tenantId);
+  assert.equal(insert.args[5], body.name);
+  assert.deepEqual(receipt, { connectionId, version: 1 });
+  assert.deepEqual(
+    writes
+      .filter(({ sql }) => sql.includes("audit_events"))
+      .map(({ args }) => args),
+    [
+      [
+        owner.tenantId,
+        owner.userId,
+        "messaging.connection.staged",
+        "messaging_connection",
+        connectionId,
+        null,
+        {
+          ...receipt,
+          provider: "slack",
+          channelType: "SLACK",
+          state: "PROVISIONING",
+        },
+        request.id,
+      ],
+    ],
+  );
+});
+
+test("stage rejects caller authority, stale authentication and missing MFA before writing", async (t) => {
+  const { db, writes } = fixture(t);
+  const controller = new MessagingStageController(db);
+  const request = { principal: owner, id: "test-stage", query: {} };
+  for (const change of [
+    { tenantId: owner.tenantId },
+    { actorId: owner.userId },
+    { connectionId: claim.connectionId },
+    { secretReference: "secret://foreign" },
+    { capabilities: {} },
+    { expectedVersion: 1 },
+    { permissions: ["connection:write"] },
+    { extra: true },
+  ])
+    await assert.rejects(
+      controller.stage(request, { ...body, ...change }),
+      status(400),
+    );
+  await assert.rejects(
+    controller.stage({ ...request, query: { tenantId: "other" } }, body),
+    status(400),
+  );
+  for (const change of [
+    { role: "agent" },
+    { authenticatedAt: now - 301 },
+    { authenticationMethods: [] },
+  ])
+    await assert.rejects(
+      controller.stage(
+        { ...request, principal: { ...owner, ...change } },
+        body,
+      ),
+      status(403),
+    );
+  assert.deepEqual(writes, []);
+});
+
 test("both operations enforce the live role and recent authoritative MFA", async (t) => {
   const { db, writes } = fixture(t);
   for (const actor of [
@@ -156,6 +269,13 @@ test("both operations enforce the live role and recent authoritative MFA", async
 
 test("membership changed since sign-in", async (t) => {
   const { db, writes } = fixture(t, "agent");
+  await assert.rejects(
+    new MessagingStageController(db).stage(
+      { principal: owner, id: "test-stage", query: {} },
+      body,
+    ),
+    status(403),
+  );
   await assert.rejects(stage(db, owner, "test", body), status(403));
   await assert.rejects(reserve(db, owner, "test", claim), status(403));
   assert.deepEqual(writes, []);
