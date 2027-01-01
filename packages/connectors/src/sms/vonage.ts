@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { measureSms, normalizeSmsE164 } from "../../../core/src/sms.js";
-import type { CanonicalReceipt } from "../../../core/src/messaging-contract.js";
+import {
+  CanonicalReceiptSchema,
+  type CanonicalReceipt,
+} from "../../../core/src/messaging-contract.js";
 import { mapOutbound } from "../custom-http/mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import { secretReference } from "../custom-http/schema.js";
@@ -21,11 +24,13 @@ export function encodeVonageSms(
   recipient: string,
   text: string,
   apiSecretRef: string,
+  apiKeyRef?: string,
 ) {
   const from = normalizeSmsE164(sender);
   const destination = normalizeSmsE164(recipient);
   const username =
-    preset.auth.scheme === "BASIC" ? preset.auth.username : preset.auth.key;
+    apiKeyRef ??
+    (preset.auth.scheme === "BASIC" ? preset.auth.username : preset.auth.key);
   if (
     !from ||
     !destination ||
@@ -35,6 +40,7 @@ export function encodeVonageSms(
     text.length > 3200 ||
     /\p{Surrogate}/u.test(text) ||
     !username ||
+    !secretReference.safeParse(username).success ||
     !secretReference.safeParse(apiSecretRef).success ||
     username === apiSecretRef
   )
@@ -142,27 +148,49 @@ export function decodeVonageSubmission(
 // https://developer.vonage.com/en/messaging/sms/guides/delivery-receipts
 // The runtime locks the scoped submission, deduplicates nonce/part transitions
 // and persists terminal states. Never let a later success reverse a failure.
-export function normalizeVonageReceipt(
+export type VonageDelivery = {
+  messageId: string;
+  sender: string;
+  submission: VonageSubmission;
+  deliveredPartIds: readonly string[];
+  failed: boolean;
+};
+
+function matchesVonageDelivery(
   event: VonagePartReceipt,
-  stored: {
-    messageId: string;
-    sender: string;
-    submission: VonageSubmission;
-    deliveredPartIds: readonly string[];
-    failed: boolean;
-  },
-): CanonicalReceipt | undefined {
-  const { messageId, submission, deliveredPartIds, failed } = stored;
-  const { partIds, recipient, outcome } = submission;
+  stored: VonageDelivery,
+) {
+  const { partIds, recipient } = stored.submission;
   if (
     stored.sender !== event.from ||
     recipient !== event.to ||
-    !partIds.includes(event.externalId) ||
-    !messageId ||
-    failed !== false ||
-    outcome !== "ACCEPTED"
+    !CanonicalReceiptSchema.shape.messageId.safeParse(stored.messageId)
+      .success ||
+    !Array.isArray(partIds) ||
+    !Array.isArray(stored.deliveredPartIds) ||
+    typeof stored.failed !== "boolean"
   )
-    return;
+    return false;
+  const ids = new Set(partIds);
+  return (
+    ids.size === partIds.length &&
+    ids.has(event.externalId) &&
+    partIds.every((id) => vonageId.safeParse(id).success) &&
+    stored.deliveredPartIds.every((id) => ids.has(id))
+  );
+}
+
+export function normalizeVonageReceipt(
+  event: VonagePartReceipt,
+  stored: VonageDelivery,
+  // The transactional adapter must roll back invalid bindings while still
+  // committing valid intermediate receipts that emit no canonical event.
+  onMismatch?: () => never,
+): CanonicalReceipt | undefined {
+  if (!matchesVonageDelivery(event, stored)) return onMismatch?.();
+  const { messageId, submission, deliveredPartIds, failed } = stored;
+  const { partIds, outcome } = submission;
+  if (failed || outcome !== "ACCEPTED") return;
   const delivered = new Set(deliveredPartIds);
   if (partIds.every((id) => delivered.has(id))) return;
   const receipt = {
