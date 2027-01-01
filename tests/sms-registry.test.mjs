@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
+import { parseSmsSettings } from "../services/connector-worker/dist/services/connector-worker/src/sms-binding.js";
 import { createSmsRegistryFactory } from "../services/connector-worker/dist/services/connector-worker/src/sms-registry.js";
 
 const uuid = (n) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
@@ -14,12 +15,13 @@ const sourceRecordId = uuid(6);
 const prefix = `secret://${tenantId}/connections/${connectionId}/`;
 const routeToken = "r".repeat(43);
 const secret = {
-  token: "synthetic-token",
+  token: "synthetic-send-token",
   apiKey: "1234abcd",
   routeToken,
   hmacKey: "callback-only",
 };
 const digest = createHash("sha256").update(routeToken).digest("hex");
+const stageId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const { token, apiKey } = secret;
 const accountSid = "AC" + "a".repeat(32);
 const sid = "SM" + "b".repeat(32);
@@ -172,7 +174,8 @@ function fixture(provider, options = {}) {
         events.push("secret");
         lookups.push([ref, { ...owner }]);
         if (options.cancel) signal.abort();
-        return { ...secret, ...options.secret };
+        const primary = provider === twilio ? { token, routeToken } : secret;
+        return { ...primary, ...options.secret };
       },
     },
     async resolve() {
@@ -214,6 +217,8 @@ for (const [provider, ids, auth] of [
     const f = fixture(provider, { outbound: provider === unifonic });
     const registry = await f.registry();
     const adapter = registry.require(provider, "SMS");
+    assert.equal(adapter.capabilities.text, true);
+    assert.equal(adapter.capabilities.deliveryReceipts, true);
     const result = await adapter.sendCanonicalMessage(f.message);
     assert.equal(result.externalId, ids[0]);
     await assert.rejects(adapter.sendCanonicalMessage(f.message), blocked);
@@ -355,6 +360,62 @@ test("outbound cannot substitute a different destination, delivery or body", asy
     const f = fixture(twilio);
     await assert.rejects(f.send(patch), blocked);
     assert.deepEqual(f.lookups, []);
+    assert.deepEqual(f.requests, []);
+  }
+});
+
+test("Twilio keeps the adopted stage in the locked revision only", async () => {
+  const configuration = { ...settings[twilio], stageId };
+  assert.deepEqual(parseSmsSettings(twilio, configuration), {
+    provider: twilio,
+    configuration: settings[twilio],
+  });
+  assert.equal(configuration.stageId, stageId);
+  const binding = { configuration };
+  const f = fixture(twilio, { binding });
+  assert.equal((await f.send()).externalId, sid);
+  const { body } = f.requests[0].init;
+  assert.equal(body.includes(stageId), false);
+  assert.equal(
+    new URLSearchParams(body).get("StatusCallback"),
+    "https://hooks.example.invalid/webhooks/channels/twilio-sms/" +
+      routeToken +
+      "?event=status",
+  );
+
+  for (const options of [
+    { scope: { configuration: { ...configuration, stageId: uuid(9) } } },
+    { scope: { configuration: settings[twilio] } },
+    { stale: true },
+    { digest: "0".repeat(64) },
+    { secret: { routeToken: "x".repeat(43) } },
+  ]) {
+    const denied = fixture(twilio, { binding, ...options });
+    await assert.rejects(denied.send(), blocked);
+    if (options.scope || options.stale) assert.deepEqual(denied.lookups, []);
+    assert.deepEqual(denied.requests, []);
+    assert.deepEqual(denied.submissions, []);
+  }
+});
+
+test("only Twilio revisions accept a canonical stage ID and no other proof fields", async () => {
+  for (const [provider, patch] of [
+    [vonage, { stageId }],
+    [unifonic, { stageId }],
+    [twilio, { stageId: null }],
+    [twilio, { stageId: undefined }],
+    [twilio, { stageId: { id: stageId } }],
+    [twilio, { stageId: stageId.toUpperCase() }],
+    [twilio, { stageId: stageId.replace("4aaa", "7aaa") }],
+    [twilio, { stageId, routeToken }],
+    [twilio, { stageId, routeTokenHash: digest }],
+    [twilio, { stageId, routeId: uuid(9) }],
+    [twilio, { stageId, statusCallbackUrl: "https://untrusted.invalid" }],
+    [twilio, { stageId, zammadHandoff: { groupId: "8", stageId } }],
+  ]) {
+    const f = fixture(provider, { settings: patch });
+    await assert.rejects(f.send(), /Invalid SMS (settings|revision)/);
+    assert.deepEqual(f.events, []);
     assert.deepEqual(f.requests, []);
   }
 });

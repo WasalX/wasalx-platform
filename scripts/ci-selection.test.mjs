@@ -58,6 +58,20 @@ async function setMergeHead(cwd, base) {
 const postgresCore =
   "migrations,sharedCore,tenantIsolation,nativeRouting,nativeMembership";
 
+test("audit writer changes retain core scenarios and exercise tenant denials on PRs", () => {
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const audit = { status: "M", file: "services/control-api/src/audit.ts" };
+  const selector = { status: "M", file: "scripts/ci-selection.mjs" };
+  for (const changes of [[audit], [audit, selector]]) {
+    const output = selectionOutputs(plan(changes));
+    assert.equal(output.integration, true);
+    assert.equal(
+      output.postgresScenarios,
+      `${postgresCore},platformOperatorAudit,auditChains,listPaging`,
+    );
+  }
+});
+
 test("edited PostgreSQL tests select their registered parent scenarios", () => {
   const plan = createSelectionPlanner(new Set(), process.cwd());
   const changes = [];
