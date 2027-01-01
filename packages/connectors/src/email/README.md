@@ -10,8 +10,11 @@ stay in Zammad. The connector has no transport, token store or public webhook.
    `ServiceAuthService.verify`. Resolve the active tenant, working instance,
    working messaging connection, open email handoff, active team mailbox
    and trusted requester (`requesterId`, `requesterEmail`) server-side.
-   Use the external conversation ID. A new mailbox or ticket without a mapping
-   cannot enter this path.
+   Resolve the active `revisionId` and exact decimal `connectionVersion`
+   alongside the connection. Use the external conversation ID within that
+   connection. `mailboxId` is the native `Email::Account` channel ID stored as
+   `provider_connection_id`. The channel and ticket must share the handoff's
+   `zammad_group_id` as `teamId`. Keep ingestion disabled until provisioned.
 2. Supply an authenticated, read-only `readArticle` that checks the current
    binding and returns `EmailArticleEvidence` or null. The exported
    `EmailArticleEvidenceSchema` defines the bridge projection. Read the current
@@ -23,9 +26,12 @@ stay in Zammad. The connector has no transport, token store or public webhook.
    hidden attachments, credentials or the request body.
 3. Call `admitEmailArticle(db, verifiedClaims, binding, readArticle, admitZammadMessage)`.
    The registry receives only the ticket and article references. The control
-   API owns the final tenant transaction and replay check. Start downstream
-   work only for `inserted: true`. Keep any mailbox or team authorization
-   needed at commit under that transaction's protection.
+   API receives the verified claims, a snapshot of `ticketId`, `connectionId`,
+   `revisionId`, `connectionVersion`, `mailboxId` and `teamId`, and the canonical
+   message. Require the matching handoff, connection, revision, version,
+   mailbox and team under lock in the tenant transaction before persistence
+   or replay. A ticket-only admission callback is incompatible. Start
+   downstream work only for `inserted: true`.
 
 Attachment references carry the scoped article ID and native attachment ID.
 They grant no download access. Reauthorize against the same native article

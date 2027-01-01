@@ -12,6 +12,8 @@ const now = Date.parse("2027-01-01T00:00:00Z");
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const instanceId = "20000000-0000-4000-8000-000000000002";
 const connectionId = "30000000-0000-4000-8000-000000000003";
+const revisionId = "50000000-0000-4000-8000-000000000005";
+const connectionVersion = "9007199254740993";
 const other = "40000000-0000-4000-8000-000000000004";
 const conversationId = "native:case:42";
 const ref = { ticketId: "42", articleId: "98" };
@@ -22,6 +24,8 @@ const binding = {
   tenantId,
   instanceId,
   connectionId,
+  revisionId,
+  connectionVersion,
   conversationId,
   mailboxId: "17",
   mailboxEmail,
@@ -29,6 +33,14 @@ const binding = {
   requesterId: "77",
   requesterEmail: customer,
   ...ref,
+};
+const admission = {
+  ticketId: ref.ticketId,
+  connectionId,
+  revisionId,
+  connectionVersion,
+  mailboxId: binding.mailboxId,
+  teamId: binding.teamId,
 };
 const claims = {
   tenantId,
@@ -42,6 +54,8 @@ const native = {
   tenantId,
   instanceId,
   connectionId,
+  revisionId,
+  connectionVersion,
   conversationId,
   instanceState: "WORKING",
   connectionState: "WORKING",
@@ -130,7 +144,7 @@ test("admission pins the verified claims and native ticket across the read and r
   const args = [
     db,
     { tenantId, instanceId, subject: instanceId, expiresAt: claims.expiresAt },
-    ref.ticketId,
+    admission,
     expected,
   ];
   assert.deepEqual(writes, [args, args]);
@@ -151,6 +165,34 @@ test("admission pins the verified claims and native ticket across the read and r
     }),
     /Canonical intake unavailable/u,
   );
+});
+
+test("matching ticket and conversation IDs cannot authorize a reassigned or reconfigured connection, mailbox or team", async () => {
+  for (const change of [
+    { connectionId: other },
+    { revisionId: other },
+    { connectionVersion: "9007199254740992" },
+    { mailboxId: "18" },
+    { teamId: "6" },
+  ]) {
+    const scope = { ...binding };
+    const read = async () => {
+      Object.assign(scope, change);
+      return native;
+    };
+    const admit = async (_db, _claims, verified, message) => {
+      assert.equal(message.conversationId, conversationId);
+      assert.deepEqual(verified, admission);
+      assert.equal(Object.isFrozen(verified), true);
+      if (Object.keys(admission).some((key) => scope[key] !== verified[key]))
+        throw new Error("Canonical intake unavailable");
+      assert.fail("reassigned handoff reached persistence");
+    };
+    await assert.rejects(
+      admitEmailArticle({}, claims, scope, read, admit),
+      /Canonical intake unavailable/u,
+    );
+  }
 });
 
 test("registry uses catalog identity and native mailbox auth modes, preserving bilingual text and provider time on replay", async () => {
@@ -180,6 +222,7 @@ test("registry uses catalog identity and native mailbox auth modes, preserving b
     assert.notEqual(emailArticleId({ ...binding, ...change }), id);
   }
   assert.equal(emailArticleId({ ...binding, teamId: "22" }), id);
+  assert.equal(emailArticleId({ ...binding, revisionId: other }), id);
 });
 
 test("neither raw registry fields nor headers select an article, authorize a tenant or supply content", async () => {
@@ -237,6 +280,10 @@ test("invalid service identity and malformed bindings are rejected without nativ
     { articleId: "01" },
     { ticketId: "9007199254740992" },
     { connectionId: "" },
+    { revisionId: undefined },
+    ...[undefined, 1, "0", "01", "1.5", "invalid", "9223372036854775808"].map(
+      (connectionVersion) => ({ connectionVersion }),
+    ),
     { conversationId: " native:case:42" },
     { mailboxEmail: "bad" },
     { password: "do-not-copy" },
@@ -268,6 +315,8 @@ test("every native tenant, instance, handoff, mailbox, team, ticket and article 
     { tenantId: other },
     { instanceId: other },
     { connectionId: other },
+    { revisionId: other },
+    { connectionVersion: "9007199254740992" },
     { conversationId: "other" },
     { conversationId: conversationId + " " },
     { instanceState: "DISABLED" },
@@ -454,6 +503,8 @@ test("no success for a pending, unrelated, private or mismatched native delivery
     { ...sent, tenantId: other },
     { ...sent, instanceId: other },
     { ...sent, connectionState: "REVOKED" },
+    { ...sent, revisionId: other },
+    { ...sent, connectionVersion: "1" },
     { ...sent, teamActive: false },
     { ...sent, ticket: { ...sent.ticket, customer_id: "78" } },
     {

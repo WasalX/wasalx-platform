@@ -30,17 +30,34 @@ const address = z
     return z.NEVER;
   });
 const reference = z.strictObject({ ticketId: nativeId, articleId: nativeId });
-const bindingSchema = reference.extend({
+const connectionFields = {
+  connectionId: z.uuid(),
+  revisionId: z.uuid(),
+  connectionVersion: z
+    .string()
+    .refine(
+      (value) =>
+        /^[1-9][0-9]{0,18}$/u.test(value) &&
+        BigInt(value) <= 9223372036854775807n,
+    ),
+};
+// Only these verified identifiers may accompany the message into storage.
+const admissionSchema = z.object({
+  ...connectionFields,
+  ticketId: reference.shape.ticketId,
+  mailboxId: nativeId,
+  teamId: nativeId,
+});
+const bindingSchema = z.strictObject({
+  ...admissionSchema.shape,
+  articleId: reference.shape.articleId,
   tenantId: z.uuid(),
   instanceId: z.uuid(),
-  connectionId: z.uuid(),
   conversationId: z
     .string()
     .refine((value) => value === value.trim() && !/[\p{Cc}\p{Cs}]/u.test(value))
     .pipe(CanonicalMessageSchema.shape.conversationId),
-  mailboxId: nativeId,
   mailboxEmail: address,
-  teamId: nativeId,
   requesterId: nativeId,
   requesterEmail: address,
 });
@@ -77,7 +94,7 @@ export const EmailArticleEvidenceSchema = z.strictObject({
   tenantId: z.uuid(),
   instanceId: z.uuid(),
   instanceState: z.literal("WORKING"),
-  connectionId: z.uuid(),
+  ...connectionFields,
   connectionState: z.literal("WORKING"),
   conversationId: bindingSchema.shape.conversationId,
   handoffState: z.literal("OPEN"),
@@ -141,6 +158,14 @@ export function createEmailAdapter(
   verifiedClaims: VerifiedClaims,
   readArticle: EmailArticleReader,
 ): CanonicalMessagingAdapter {
+  return prepareEmailAdapter(binding, verifiedClaims, readArticle).adapter;
+}
+
+function prepareEmailAdapter(
+  binding: EmailBinding,
+  verifiedClaims: VerifiedClaims,
+  readArticle: EmailArticleReader,
+) {
   const scope = bindingSchema.safeParse(binding).data;
   const claims = claimsSchema.safeParse(verifiedClaims).data;
   if (
@@ -172,6 +197,8 @@ export function createEmailAdapter(
       current.tenantId !== pin.tenantId ||
       current.instanceId !== pin.instanceId ||
       current.connectionId !== pin.connectionId ||
+      current.revisionId !== pin.revisionId ||
+      current.connectionVersion !== pin.connectionVersion ||
       current.conversationId !== pin.conversationId ||
       current.mailbox.id !== pin.mailboxId ||
       current.mailbox.email !== pin.mailboxEmail ||
@@ -235,7 +262,7 @@ export function createEmailAdapter(
     return message;
   }
 
-  return {
+  const adapter: CanonicalMessagingAdapter = {
     provider: "email",
     channelType: "EMAIL",
     capabilities: ChannelCapabilitiesSchema.parse({
@@ -280,6 +307,7 @@ export function createEmailAdapter(
       return sent;
     },
   };
+  return { adapter, pin, claims };
 }
 
 /**
@@ -295,20 +323,21 @@ export async function admitEmailArticle<Database, Result>(
   admitZammadMessage: (
     db: Database,
     claims: VerifiedClaims,
-    ticketId: string,
+    binding: Readonly<z.output<typeof admissionSchema>>,
     message: CanonicalMessage,
   ) => Promise<Result>,
 ): Promise<Result> {
-  const claims = claimsSchema.safeParse(verifiedClaims).data;
-  if (!claims) unavailable();
-  const { ticketId, articleId } = binding;
-  const adapter = registerCanonicalAdapter(
-    createEmailAdapter(binding, claims, readArticle),
+  const { adapter, pin, claims } = prepareEmailAdapter(
+    binding,
+    verifiedClaims,
+    readArticle,
   );
-  const [event] = await adapter.normalizeWebhookEvents(
-    { ticketId, articleId },
+  const admission = Object.freeze(admissionSchema.parse(pin));
+  const registered = registerCanonicalAdapter(adapter);
+  const [event] = await registered.normalizeWebhookEvents(
+    { ticketId: pin.ticketId, articleId: pin.articleId },
     new Headers(),
   );
   if (event?.type !== "MESSAGE") unavailable();
-  return admitZammadMessage(db, claims, ticketId, event.message);
+  return admitZammadMessage(db, claims, admission, event.message);
 }
