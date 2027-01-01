@@ -1254,10 +1254,11 @@ const clientRoutingIntegrations: Array<Record<string, unknown>> = [
 const clientRoutingQualifications: Array<Record<string, unknown>> = [];
 
 export async function getDashboardData() {
+  const { role } = fixturePersona();
   return {
     tenant: {
       ...tenant,
-      role: fixturePersona().role,
+      role,
       time_zone: workspaceSettings.time_zone,
       contact_email: workspaceSettings.contact_email,
       logo: workspaceSettings.logo_sha256,
@@ -1277,7 +1278,7 @@ export async function getDashboardData() {
         body_available: true,
       }),
     ),
-    audit: structuredClone(audit),
+    audit: can(role, "audit:read") ? structuredClone(audit) : [],
   };
 }
 export async function getBotFlows(): Promise<Array<Record<string, unknown>>> {

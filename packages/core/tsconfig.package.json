@@ -83,6 +83,7 @@
     "src/http-pool.ts",
     "src/custom-http.ts",
     "src/messaging-contract.ts",
+    "src/sms.ts",
     "src/platform-settings.ts"
   ],
   "exclude": [

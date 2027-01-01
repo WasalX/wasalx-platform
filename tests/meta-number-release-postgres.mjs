@@ -1,3 +1,4 @@
+import { verifyTenantForeignKeys } from "./support/tenant-foreign-keys.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
@@ -70,12 +71,7 @@ export async function verifyMetaNumberRelease(adminUrl,appUrl,workerConfig,clean
       has_column_privilege('wasalx_meta_number_release_executor','public.webhook_routes','hmac_secret_reference','UPDATE') executor_rekey,
       (SELECT rolcanlogin OR rolbypassrls FROM pg_roles WHERE rolname='wasalx_meta_number_release_executor') privileged_role`)).rows[0];
     assert.deepEqual(security,{worker_release:false,app_insert:false,executor_activate:false,executor_rekey:false,privileged_role:false});
-    const unscoped=(await admin.query(`SELECT source.relname,constraint_record.conname FROM pg_constraint constraint_record
-      JOIN pg_class source ON source.oid=constraint_record.conrelid
-      JOIN pg_attribute source_tenant ON source_tenant.attrelid=constraint_record.conrelid AND source_tenant.attname='tenant_id' AND NOT source_tenant.attisdropped
-      JOIN pg_attribute target_tenant ON target_tenant.attrelid=constraint_record.confrelid AND target_tenant.attname='tenant_id' AND NOT target_tenant.attisdropped
-      WHERE constraint_record.contype='f' AND NOT(source_tenant.attnum=ANY(constraint_record.conkey))`)).rows;
-    assert.deepEqual(unscoped,[],"Every tenant-to-tenant relationship includes the source tenant");
+    await verifyTenantForeignKeys(admin);
     assert.equal((await admin.query("SELECT count(*)::int n FROM pg_constraint WHERE contype='f' AND conrelid='public.webhook_routes'::regclass AND confrelid='public.meta_number_releases'::regclass")).rows[0].n,0,"Release evidence has no reverse route FK cycle");
     for(const tenant of tenants)await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Number release fixture',$2,'ACTIVE')",[tenant,`number-release-${tenant}`]);
     await admin.query("INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1,$2,'synthetic@example.invalid','Fixture')",[actor,`number-release-${actor}`]);

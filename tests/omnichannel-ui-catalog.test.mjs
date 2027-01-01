@@ -22,7 +22,9 @@ import {
 } from "../lib/conversation-list.ts";
 import { parseConversation } from "../lib/conversations-contract.ts";
 import { arabicChannelLabels as ar } from "../lib/i18n/messages/ar/channel-catalog.ts";
+import { arabicMarketingMessages as arMarketing } from "../lib/i18n/messages/ar/marketing.ts";
 import { englishChannelLabels as en } from "../lib/i18n/messages/en/channel-catalog.ts";
+import { englishMarketingMessages as enMarketing } from "../lib/i18n/messages/en/marketing.ts";
 import { ChannelTypeSchema } from "../packages/core/src/messaging-contract.ts";
 
 test("catalog projects provider capabilities and tenant connection readiness", () => {
@@ -140,6 +142,48 @@ test("legacy and explicit channel metadata drive both badges and filters", () =>
   );
   assert.equal(activeFilterCount(DEFAULT_CONVERSATION_FILTERS), 0);
   assert.deepEqual(filterConversationsByChannel(items, null), items);
+});
+
+test("preview channels stay gated while matching Inbox rows and shared filters", () => {
+  const rows = summarizeCatalogConnections([
+    { provider: "x", state: "ACTIVE" },
+    { channel_type: "TIKTOK", state: "PROVISIONING" },
+  ]);
+  const items = [
+    { kind: "other", channel: "X" },
+    { kind: "other", provider: "tiktok" },
+  ];
+  for (const [provider, channel, icon, match] of [
+    ["x", "X", "at", items[0]],
+    ["tiktok", "TIKTOK", "play", items[1]],
+  ]) {
+    const entry = rows.find((row) => row.provider === provider);
+    assert.ok(entry, provider);
+    assert.equal(entry.channel, channel);
+    assert.equal(entry.capabilities, undefined);
+    assert.equal(entry.status, "comingSoon");
+    assert.equal(entry.active, 0);
+    for (const filter of ["connected", "available"])
+      assert.ok(!filterCatalogSummaries(rows, filter).includes(entry));
+    const key = `channels.type.${channel}`;
+    assert.equal(en[key], enMarketing[`marketing.channels.${provider}`]);
+    assert.equal(ar[key], arMarketing[`marketing.channels.${provider}`]);
+    assert.equal(channelBadgeFor(channel).icon, icon);
+    assert.equal(resolveConversationChannel({ provider }), channel);
+    assert.equal(resolveConversationChannel({ channel }), channel);
+    assert.ok(!availableInboxChannels([]).includes(channel));
+    assert.ok(availableInboxChannels(items).includes(channel));
+    assert.ok(availableInboxChannels([], channel).includes(channel));
+    const filters = parseConversationFilters(`channel-${provider}`);
+    assert.equal(filters.channel, channel);
+    assert.equal(formatConversationFilters(filters), `channel-${channel}`);
+    assert.deepEqual(filterConversationsByChannel(items, filters.channel), [
+      match,
+    ]);
+  }
+  const { nameKey } = channelBadgeFor("TIKTOK");
+  assert.equal(en[nameKey], "TikTok Business Messaging");
+  assert.equal(ar[nameKey], "مراسلات تيك توك للأعمال");
 });
 
 test("channel metadata is optional and rejects malformed identifiers", () => {

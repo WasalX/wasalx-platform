@@ -165,6 +165,11 @@ test("the server asks only for what the open view needs", async (t) => {
   ]);
   assert.equal(lastData.groups.filter(({ enabled }) => enabled).length, 2);
   assert.deepEqual(
+    await read("agent", "home"),
+    [...always, "groups"].toSorted(),
+  );
+  assert.deepEqual(lastData.audit, []);
+  assert.deepEqual(
     await read("auditor", "home"),
     [...always, "audit-events", "groups"].toSorted(),
   );
