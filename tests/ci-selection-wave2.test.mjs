@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createSelectionPlanner,
   postgresScenarioSelection,
   selectionOutputs,
   shouldRunDevInstall,
@@ -145,6 +146,121 @@ test("tenant isolation always includes its populated shared database, once and b
       "services/control-api/migrations/0042.sql",
     ]),
     [...sweep, "nativeRouting", "nativeMembership"],
+  );
+});
+
+test("direct PostgreSQL edits retain their exact scenarios on full PR plans", () => {
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const settings = change("tests/platform-settings-postgres.mjs");
+  const status = change("tests/platform-status-postgres.mjs");
+  const access = change("tests/access-requests-postgres.mjs");
+  for (const [file, scenario] of [
+    [settings, "platformSettings"],
+    [status, "platformStatus"],
+    [access, "accessRequests"],
+  ]) {
+    assert.deepEqual(postgresScenarioSelection([file]), [scenario]);
+    const output = selectionOutputs(plan([change("package.json"), file]));
+    assert.equal(output.full, true);
+    assert.equal(output.integration, true);
+    assert.equal(output.postgresScenarios, scenario);
+  }
+  const migration = {
+    status: "A",
+    file: "services/control-api/migrations/0042.sql",
+  };
+  const output = selectionOutputs(
+    plan([
+      status,
+      access,
+      migration,
+      settings,
+      status,
+      change("tests/workspace-closure-postgres.mjs"),
+    ]),
+  );
+  assert.equal(
+    output.postgresScenarios,
+    [
+      ...postgresScenarioSelection([migration]),
+      "platformSettings",
+      "platformStatus",
+      "workspaceClosure",
+      "accessRequests",
+    ].join(","),
+  );
+  assert.deepEqual(
+    postgresScenarioSelection(["docs/platform-status-postgres.mjs"]),
+    [],
+  );
+});
+
+test("provider rollback edits run sharedCore once alongside other affected scenarios", () => {
+  const fixture = change("tests/workspace-provider-rollback-postgres.mjs");
+  for (const input of [
+    fixture,
+    change("services/workspace-provider/src/migrate.ts"),
+    change("services/workspace-provider/src/repository.ts"),
+    change("services/workspace-provider/src/service.ts"),
+  ]) {
+    assert.deepEqual(postgresScenarioSelection([input]), [
+      "migrations",
+      "sharedCore",
+    ]);
+  }
+  const migration = change("services/workspace-provider/migrations/0042.sql");
+  assert.deepEqual(
+    postgresScenarioSelection([
+      fixture,
+      migration,
+      change("tests/workspace-closure-postgres.mjs"),
+    ]),
+    [...postgresScenarioSelection([migration]), "workspaceClosure"],
+  );
+});
+
+test("full PR selection retains PostgreSQL coverage for added migrations", () => {
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const migration = {
+    status: "A",
+    file: "services/workspace-provider/migrations/20270101000000_replay.sql",
+  };
+  const sidecar = {
+    status: "A",
+    file: "scripts/release/migration-reviews/20270101000000_replay.sql.json",
+  };
+  for (const changes of [
+    [migration],
+    [sidecar, migration],
+    [change("package.json"), migration, sidecar],
+  ]) {
+    const output = selectionOutputs(plan(changes));
+    assert.equal(output.full, true);
+    assert.equal(output.integration, true);
+    assert.equal(
+      output.postgresScenarios,
+      "migrations,sharedCore,tenantIsolation,nativeRouting,nativeMembership",
+    );
+  }
+  const mixed = selectionOutputs(
+    plan([
+      sidecar,
+      {
+        ...migration,
+        file: migration.file.replace("workspace-provider", "control-api"),
+      },
+      change("services/control-api/src/native-routing.repository.ts"),
+    ]),
+  );
+  assert.equal(mixed.full, true);
+  assert.equal(mixed.integration, true);
+  assert.equal(
+    mixed.postgresScenarios,
+    "migrations,sharedCore,tenantIsolation,nativeRouting,nativeMembership,clientRouting",
+  );
+  assert.equal(
+    selectionOutputs(plan([change("package.json")])).integration,
+    false,
   );
 });
 
