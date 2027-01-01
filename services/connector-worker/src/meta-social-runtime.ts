@@ -83,6 +83,7 @@ export function createMetaSocialDispatchFactory(deps: Dispatch) {
       (work) =>
         deps.withTenant(route.tenantId, (tx) => {
           if (
+            scope.signal.aborted ||
             tx === client ||
             tx.getTransactionStatus() !== "T" ||
             client.getTransactionStatus() !== "T"
@@ -93,14 +94,12 @@ export function createMetaSocialDispatchFactory(deps: Dispatch) {
       { ...route, lease: job.lease, attempt: job.attempts },
       deps.now,
     );
-    return createMetaSocialRegistryFactory(
-      {
-        ...deps,
-        loadActive: createMetaSocialGrantLoader(client),
-        authorizeAndSend,
-      },
+    const loadActive = createMetaSocialGrantLoader(client);
+    const registry = createMetaSocialRegistryFactory(
+      { ...deps, loadActive, authorizeAndSend },
       "send",
-    )(scope);
+    );
+    return registry(scope);
   };
 }
 
