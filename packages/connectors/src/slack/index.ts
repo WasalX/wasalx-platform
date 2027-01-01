@@ -516,20 +516,34 @@ export class SlackAdapter
         },
       ];
     }
-    if (input.media && (!input.media.providerMediaId || input.choices))
-      invalidSend();
-    const externalMessageId = input.media
-      ? await this.completeFile(
+    if (input.media) {
+      if (!input.media.providerMediaId)
+        throw new ProviderError(
+          "Slack media must be prepared before sending",
+          false,
+          "SLACK_MEDIA_UNPREPARED",
+        );
+      if (this.config.installation) {
+        if (input.choices) invalidSend();
+        const file = {
+          providerMediaId: input.media.providerMediaId,
+          fileName: input.media.filename,
+        };
+        const externalMessageId = await this.completeFile(
           binding,
           channel,
-          {
-            providerMediaId: input.media.providerMediaId,
-            fileName: input.media.filename,
-          },
+          file,
           input.text,
           input.replyToMessageId,
-        )
-      : await this.post(binding, body);
+        );
+        return { externalMessageId, state: "SENT" };
+      }
+      // Unbound legacy callers retain their original request contract.
+      body.files = [
+        { id: input.media.providerMediaId, name: input.media.filename },
+      ];
+    }
+    const externalMessageId = await this.post(binding, body);
     return { externalMessageId, state: "SENT" };
   }
 
