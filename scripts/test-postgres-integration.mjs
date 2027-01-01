@@ -85,6 +85,7 @@ import { verifyDunningUpgrade } from "../tests/billing-dunning-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { rehearseCanonicalRetry } from "../tests/canonical-delivery-discovery-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
+import { verifyScopedRbac } from "../tests/scoped-rbac-postgres.mjs";
 import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
@@ -6612,6 +6613,7 @@ if (shouldRun("workspaceClosure")) {
     ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl, legacyTenant: legacyRetryTenant })],
     // Last in shard 4, running in its own temporary database so plans stay isolated.
     ["databaseScale",()=>verifyDatabaseScale({adminUrl,appUrl,workerConfig:connectorWorkerConfig})],
+    ["scopedRbac",()=>verifyScopedRbac(adminUrl,appUrl)],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
