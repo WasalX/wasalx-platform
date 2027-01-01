@@ -185,6 +185,57 @@ export async function verifyMessagingProvisioning(
       { actor_id: owner.userId, new_value: { ...one, version: 2 } },
     ]);
 
+    const obsolete = await stage(peer);
+    let reservation;
+    await withFixtureTenant(admin, peer.tenantId, async () => {
+      // Pause the principal's first FOR SHARE after the outer snapshot starts.
+      // NOWAIT applies to row locks, so use a conflicting table lock here.
+      await admin.query("LOCK TABLE tenant_settings IN EXCLUSIVE MODE");
+      reservation = Promise.allSettled([claim(peer, obsolete)]);
+      await pollFor(
+        async () => {
+          const wait = await admin.query(
+            `SELECT FROM pg_locks
+              WHERE relation='tenant_settings'::regclass AND mode='RowShareLock'
+                AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`,
+          );
+          return wait.rowCount === 1;
+        },
+        "Reservation must reach the principal lock before replacement",
+        10_000,
+        25,
+      );
+      const removed = await admin.query(
+        "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2 RETURNING id",
+        [peer.tenantId, peer.userId],
+      );
+      const added = await admin.query(
+        `INSERT INTO tenant_memberships(tenant_id,user_id,role,state)
+         VALUES ($1,$2,$3,'ACTIVE') RETURNING id`,
+        [peer.tenantId, peer.userId, peer.role],
+      );
+      assert.notEqual(removed.rows[0].id, added.rows[0].id);
+    });
+    const [denied] = await reservation;
+    assert.equal(denied.status, "rejected");
+    assert.equal(denied.reason.getStatus(), 409);
+    assert.deepEqual(
+      await rows(
+        `SELECT version, EXISTS (SELECT FROM audit_events
+          WHERE target_id=c.id::text AND action='messaging.connection.reserved') AS reserved
+         FROM messaging_connections c WHERE id=$1`,
+        [obsolete.connectionId],
+      ),
+      [{ version: "1", reserved: false }],
+    );
+    const replacement = await stage(peer);
+    assert.deepEqual(await claim(peer, replacement), {
+      ...replacement,
+      version: 2,
+      tenantId: peer.tenantId,
+      actorId: peer.userId,
+    });
+
     for (const insert of [
       `INSERT INTO messaging_connection_revisions
         (tenant_id,connection_id,revision_no,capability_snapshot) VALUES ($1,$2,1,'{}')`,
@@ -254,7 +305,7 @@ export async function verifyMessagingProvisioning(
     );
     await assert.rejects(claim(owner, fresh), status(409));
     await assert.rejects(stage(owner), status(409));
-    return { reserved: 4 };
+    return { reserved: 5 };
   } finally {
     await Promise.all([db.onModuleDestroy(), admin.end()]);
   }
