@@ -367,3 +367,177 @@ test("oversized request and unknown post-send outcome fail closed", async () => 
     (error) => error.code === "OUTCOME_UNKNOWN",
   );
 });
+
+function sendWith(definition, fetch) {
+  return executeCustomOutbound(
+    parseCustomProviderDefinition(definition),
+    { messageId: "m", text: "hello" },
+    "idem",
+    () => "synthetic-secret",
+    {
+      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+      fetch,
+    },
+  );
+}
+
+test("an ambiguous send cannot be replayed or masked by a later rejection", async () => {
+  const definition = base();
+  definition.outbound.retries = 2;
+  for (const status of [503, 500, 408, 425]) {
+    const paths = [];
+    const result = await sendWith(definition, async (url) => {
+      paths.push(url.pathname);
+      return new Response("synthetic-private-body", {
+        status: paths.length === 1 ? status : 429,
+        headers: { "X-Private": "synthetic-private-header" },
+      });
+    });
+    assert.deepEqual(paths, ["/messages"]);
+    assert.deepEqual(result, { state: "OUTCOME_UNKNOWN", status, attempts: 1 });
+  }
+});
+
+test("an unreadable message response is unknown even when retries are configured", async () => {
+  const definition = base();
+  definition.outbound.retries = 2;
+  for (const reply of [
+    () => new Response("x".repeat(definition.outbound.maxResponseBytes + 1)),
+    () => {
+      throw new Error("synthetic-private-detail");
+    },
+    () => {
+      throw new DOMException("synthetic-private-detail", "AbortError");
+    },
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      sendWith(definition, async () => {
+        calls++;
+        return reply();
+      }),
+      (error) =>
+        error instanceof OutboundRequestError &&
+        error.code === "OUTCOME_UNKNOWN" &&
+        !error.message.includes("synthetic-private-detail"),
+    );
+    assert.equal(calls, 1);
+  }
+});
+
+test("only explicit rate-limit delays within the timeout permit bounded retries", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const definition = base();
+  definition.outbound.retries = 1;
+  for (const status of [202, 429, 503]) {
+    const keys = [];
+    const pending = sendWith(definition, async (_url, init) => {
+      keys.push(init.headers["Idempotency-Key"]);
+      return new Response(null, {
+        status: keys.length === 1 ? 429 : status,
+        headers: { "Retry-After": "1" },
+      });
+    });
+    await new Promise(setImmediate);
+    t.mock.timers.tick(999);
+    await new Promise(setImmediate);
+    assert.deepEqual(keys, ["idem"]);
+    t.mock.timers.tick(1);
+    const result = await pending;
+    assert.deepEqual(keys, ["idem", "idem"]);
+    assert.equal(result.attempts, 2);
+    assert.equal(result.status, status);
+    assert.equal(
+      result.state,
+      { 202: "SENT", 429: "FAILED", 503: "OUTCOME_UNKNOWN" }[status],
+    );
+  }
+  for (const retryAfter of [undefined, "0", "1.5", "2", "invalid"]) {
+    const result = await sendWith(
+      definition,
+      async () =>
+        new Response(null, {
+          status: 429,
+          headers: retryAfter ? { "Retry-After": retryAfter } : {},
+        }),
+    );
+    assert.equal(result.state, "FAILED");
+    assert.equal(result.status, 429);
+    assert.equal(result.attempts, 1);
+  }
+});
+
+test("a disabled retry budget respects the first rate-limit rejection", async () => {
+  const result = await sendWith(
+    base(),
+    async () =>
+      new Response(null, { status: 429, headers: { "Retry-After": "1" } }),
+  );
+  assert.deepEqual(result, { state: "FAILED", status: 429, attempts: 1 });
+});
+
+test("pre-dispatch signing failures retain a redacted auth error", async () => {
+  await assert.rejects(
+    sendWith(base(), async () => {
+      throw new OutboundRequestError("AUTH_FAILED", "synthetic-private-detail");
+    }),
+    { code: "AUTH_FAILED", message: "request authentication failed" },
+  );
+});
+
+function oauthDefinition() {
+  const definition = base();
+  definition.auth = {
+    scheme: "OAUTH2_CLIENT_CREDENTIALS",
+    tokenUrl: "https://auth.example.com/token",
+    clientId: "secret://test/client",
+    clientSecret: "secret://test/secret",
+  };
+  definition.outbound.retries = 2;
+  return definition;
+}
+
+test("OAuth response failures are redacted auth failures before message dispatch", async () => {
+  for (const reply of [
+    () => new Response('{"access_token":"synthetic-token"}'.padEnd(65_537)),
+    () => Response.json({ access_token: "synthetic\r\ninvalid" }),
+    () => new Response("synthetic-private-detail", { status: 503 }),
+    () => new Response("synthetic-private-detail"),
+    () => {
+      throw new OutboundRequestError("TIMEOUT", "synthetic-private-detail");
+    },
+  ]) {
+    const paths = [];
+    await assert.rejects(
+      sendWith(oauthDefinition(), async (url) => {
+        paths.push(url.pathname);
+        return reply();
+      }),
+      {
+        name: "OutboundRequestError",
+        code: "AUTH_FAILED",
+        message: "OAuth token request failed",
+      },
+    );
+    assert.deepEqual(paths, ["/token"]);
+  }
+});
+
+test("OAuth accepts the exact response limit and sends once with the acquired token", async () => {
+  const requests = [];
+  const result = await sendWith(oauthDefinition(), async (url, init) => {
+    requests.push([url.pathname, init.headers.Authorization]);
+    return url.pathname === "/token"
+      ? new Response('{"access_token":"synthetic-token"}'.padEnd(65_536))
+      : new Response(null, { status: 202 });
+  });
+  assert.equal(result.state, "SENT");
+  assert.equal(result.attempts, 1);
+  assert.deepEqual(requests, [
+    [
+      "/token",
+      `Basic ${Buffer.from("synthetic-secret:synthetic-secret").toString("base64")}`,
+    ],
+    ["/messages", "Bearer synthetic-token"],
+  ]);
+});

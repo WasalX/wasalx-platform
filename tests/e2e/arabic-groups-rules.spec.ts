@@ -123,7 +123,7 @@ registerInboxDayJourney("ar", role, open);
 registerInboxReadOnlyNoteJourneys("ar", role, open);
 registerSliceSixJourneys("ar", role, open, expectBackendError);
 registerUrlStateJourneys("ar", role, open);
-registerInboxUrlStateJourneys("ar", role, open);
+registerInboxUrlStateJourneys("ar", role, open, expectBackendError);
 registerSearchPageJourneys("ar", role, open);
 registerDetailNotFoundJourneys("ar", role, open, expectBackendError);
 registerGroupFormJourneys("ar", role, open, expectBackendError);
