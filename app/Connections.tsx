@@ -20,6 +20,7 @@ import {
   Tag,
   type Hue,
 } from "./design-system/kit";
+import { ChannelsCatalog } from "./channels/ChannelsCatalog";
 import { groupDestination, groupHasRule, groupHasTeam } from "./groups/model";
 import {
   activeBots,
@@ -120,7 +121,10 @@ export function Connections({
         const known = new Set(currentRows.map((row) => String(row.id)));
         return {
           source: rows,
-          rows: [...currentRows, ...page.rows.filter((row) => !known.has(String(row.id)))],
+          rows: [
+            ...currentRows,
+            ...page.rows.filter((row) => !known.has(String(row.id))),
+          ],
           cursor: page.nextCursor,
         };
       });
@@ -165,7 +169,10 @@ export function Connections({
   const botsByConnection = useMemo(
     () =>
       new Map(
-        displayedRows.map((row) => [String(row.id), activeBots(bots, String(row.id))]),
+        displayedRows.map((row) => [
+          String(row.id),
+          activeBots(bots, String(row.id)),
+        ]),
       ),
     [bots, displayedRows],
   );
@@ -260,7 +267,11 @@ export function Connections({
                   disabled={loadingMore}
                   onClick={() => void loadMore()}
                 >
-                  {t(loadingMore ? "tenant.connections.loadingMore" : "tenant.connections.loadMore")}
+                  {t(
+                    loadingMore
+                      ? "tenant.connections.loadingMore"
+                      : "tenant.connections.loadMore",
+                  )}
                 </button>
                 {loadError ? (
                   <p className={styles.loadError} role="alert">
@@ -274,11 +285,14 @@ export function Connections({
           <Card as="div">
             <EmptyNote
               icon={displayedRows.length ? "search" : "phone"}
-              title={t(displayedRows.length ? "channels.noMatch" : "channels.empty")}
+              title={t(
+                displayedRows.length ? "channels.noMatch" : "channels.empty",
+              )}
             />
           </Card>
         )}
       </section>
+      <ChannelsCatalog rows={displayedRows} hasMore={Boolean(cursor)} />
       <Suspense fallback={<SectionLoading />}>
         <ConnectedDataServices
           canWrite={canConfigure}

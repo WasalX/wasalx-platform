@@ -94,12 +94,6 @@ export type SlackConfig = {
   resolveDns?: ResolveDns;
   botUserIdFor?: (connectionId: string) => string | undefined;
   identityFor?: (connectionId: string) => ProviderIdentity;
-  oauth?: {
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-    scopes?: readonly string[];
-  };
 };
 
 /** Slack URL verification is deliberately side-effect free and returns no token-bearing data. */
@@ -156,26 +150,7 @@ export function verifySlackSignature(
   return true;
 }
 
-export function slackOAuthV2AuthorizeUrl(config: {
-  clientId: string;
-  redirectUri: string;
-  scopes?: readonly string[];
-  state?: string;
-}): string {
-  if (!/^[A-Za-z0-9._-]{1,256}$/u.test(config.clientId))
-    throw new Error("Slack OAuth client ID is invalid");
-  const redirectUri = safeHttpsUrl(
-    config.redirectUri,
-    "Slack OAuth redirect URI",
-  );
-  const url = new URL("https://slack.com/oauth/v2/authorize");
-  url.searchParams.set("client_id", config.clientId);
-  url.searchParams.set("redirect_uri", redirectUri.toString());
-  if (config.scopes?.length)
-    url.searchParams.set("scope", config.scopes.join(","));
-  if (config.state) url.searchParams.set("state", config.state);
-  return url.toString();
-}
+export { SlackOAuthV2, slackOAuthV2AuthorizeUrl } from "./oauth.js";
 
 export class SlackAdapter implements MessagingProviderAdapter {
   // Slack is registered through the widened neutral registry provider name.
@@ -401,57 +376,6 @@ export class SlackAdapter implements MessagingProviderAdapter {
     if (!messageId)
       throw invalidResponse("Slack response did not include a message ID");
     return { externalMessageId: messageId, state: "SENT" };
-  }
-
-  async exchangeOAuthV2Code(
-    connectionId: string,
-    code: string,
-    state?: string,
-  ) {
-    const binding = await this.resolveBinding(connectionId);
-    const oauth = this.config.oauth;
-    if (!oauth || !code || code.length > 2_048)
-      throw new ProviderError(
-        "Slack OAuth is not configured",
-        false,
-        "SLACK_OAUTH_NOT_CONFIGURED",
-      );
-    await this.assertEndpoint(
-      new URL(
-        "oauth.v2.access",
-        `${this.baseUrl.toString().replace(/\/$/u, "")}/`,
-      ),
-    );
-    const secret = await this.resolveSecret(
-      oauth.clientSecret,
-      "OAuth client secret",
-      binding,
-    );
-    const body = new URLSearchParams({
-      client_id: oauth.clientId,
-      client_secret: secret,
-      code,
-      redirect_uri: oauth.redirectUri,
-    });
-    const result = await this.api<{
-      ok?: unknown;
-      access_token?: unknown;
-      team?: { id?: unknown };
-      authed_user?: { id?: unknown };
-    }>("oauth.v2.access", body, false, binding);
-    if (result.ok !== true || !string(result.access_token))
-      throw invalidResponse("Slack OAuth exchange failed");
-    return {
-      accessToken: string(result.access_token)!,
-      teamId: string(result.team?.id),
-      userId: string(result.authed_user?.id),
-      ...(state ? { state } : {}),
-    };
-  }
-
-  oauthV2AuthorizeUrl(state?: string): string {
-    if (!this.config.oauth) throw new Error("Slack OAuth is not configured");
-    return slackOAuthV2AuthorizeUrl({ ...this.config.oauth, state });
   }
 
   private normalizeReaction(
@@ -717,23 +641,6 @@ function apiBaseUrl(value: string): URL {
     "/api",
     "Slack API base URL",
   );
-}
-function safeHttpsUrl(value: string, label: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error(`${label} is invalid`);
-  }
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    throw new Error(`${label} is invalid`);
-  return url;
 }
 function boundedTimeout(value: number): number {
   if (!Number.isInteger(value) || value < 1_000 || value > 60_000)

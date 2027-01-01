@@ -635,7 +635,7 @@
     "reason": "Canonical Slack Web API default endpoint for the adapter."
   },
   {
-    "path": "packages/connectors/src/slack/index.ts",
+    "path": "packages/connectors/src/slack/oauth.ts",
     "literal": "https://slack.com/oauth/v2/authorize",
     "reason": "Canonical Slack OAuth v2 authorization endpoint for the adapter."
   },
@@ -643,6 +643,11 @@
     "path": "packages/connectors/src/telegram/index.ts",
     "literal": "https://api.telegram.org",
     "reason": "Canonical Telegram Bot API default endpoint for the adapter."
+  },
+  {
+    "path": "packages/connectors/src/tiktok/index.ts",
+    "literal": "https://business-api.tiktok.com/open_api/v1.3/business/message/send/",
+    "reason": "Pin TikTok Business Messaging sends to the documented v1.3 endpoint so the delegated access token cannot be sent to a configurable host."
   },
   {
     "path": "services/control-api/src/zatca-xml.ts",

@@ -18,4 +18,12 @@ export {
   verifyTelegramWebhookSecret,
 } from "./telegram/index.js";
 export type { TelegramConfig } from "./telegram/index.js";
+export * from "./instagram/index.js";
+export * from "./messenger/index.js";
+export type {
+  MetaSocialConfig,
+  MetaSocialPolicy,
+  MetaSocialSendScope,
+  MetaSocialBinding,
+} from "./meta-social/index.js";
 export * from "./web-chat/index.js";

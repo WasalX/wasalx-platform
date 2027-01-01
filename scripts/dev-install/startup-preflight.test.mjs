@@ -11,7 +11,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { prepareSmtpTestTls } from "../contracts/prepare-smtp-test-tls.mjs";
-import { admitted, environmentMap } from "./test-compose-model.mjs";
+import {
+  admitted,
+  compose as runCompose,
+  environmentMap,
+  model as fullModel,
+} from "./test-compose-model.mjs";
 
 const mailerFailure = (setting, cause) =>
   "invitation-mailer readiness (providerConnection): " +
@@ -408,4 +413,116 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
       );
     },
   );
+});
+
+test("pinned Alertmanager starts with the selected receiver and refuses invalid settings", (t) => {
+  const { services, networks } = fullModel();
+  const service = services.alertmanager;
+  assert.equal(networks.observability.internal, true);
+  delete service.ports;
+  delete service.profiles;
+  service.restart = "no";
+  service.healthcheck.interval = "1s";
+  const webhook = "http://sink:8080/alerts?team=ops&state=a%20b";
+  const local = structuredClone(service);
+  local.environment = Object.fromEntries(
+    Object.entries(local.environment).map(([key, value]) => [
+      key,
+      value.replace("${ALERTMANAGER_", "${LOCAL_ALERTMANAGER_"),
+    ]),
+  );
+  local.volumes.find((mount) => mount.target === "/alertmanager").source =
+    "local-data";
+  const input = JSON.stringify({
+    services: { local, webhook: service },
+    networks: { observability: { internal: true } },
+    volumes: { "alertmanager-data": {}, "local-data": {} },
+  });
+  const run = (...args) =>
+    runCompose(
+      [
+        "--env-file",
+        "/dev/null",
+        "-p",
+        "wasalx-alerts-" + process.pid,
+        "-f",
+        "-",
+        ...args,
+      ],
+      {
+        input,
+        env: {
+          ...process.env,
+          COMPOSE_PROFILES: "",
+          LOCAL_ALERTMANAGER_DEFAULT_RECEIVER: "",
+          LOCAL_ALERTMANAGER_WEBHOOK_URL: "",
+          ALERTMANAGER_DEFAULT_RECEIVER: "platform-webhook",
+          ALERTMANAGER_WEBHOOK_URL: webhook,
+        },
+      },
+    );
+  t.after(() => run("down", "--volumes"));
+
+  run("up", "-d", "--wait", "--wait-timeout", "15");
+  for (const [name, receiver] of [
+    ["local", "local-operations"],
+    ["webhook", "platform-webhook"],
+  ]) {
+    run(
+      "exec",
+      "-T",
+      name,
+      "amtool",
+      "config",
+      "routes",
+      "test",
+      "--alertmanager.url=http://127.0.0.1:9093",
+      "--verify.receivers=" + receiver,
+      "alertname=Startup",
+    );
+  }
+  assert.equal(
+    run("exec", "-T", "webhook", "cat", "/tmp/webhook-url"),
+    webhook,
+  );
+  run(
+    "exec",
+    "-T",
+    "local",
+    "sh",
+    "-ec",
+    'test -z "$ALERTMANAGER_WEBHOOK_URL" && test ! -e /tmp/webhook-url',
+  );
+
+  for (const [receiver, url, reason] of [
+    ["unknown", webhook, "ALERTMANAGER_DEFAULT_RECEIVER"],
+    ["platform-webhook", "", "ALERTMANAGER_WEBHOOK_URL"],
+    ["platform-webhook", "file:///etc/hosts", "ALERTMANAGER_WEBHOOK_URL"],
+    ["platform-webhook", "https://user@sink", "ALERTMANAGER_WEBHOOK_URL"],
+    [
+      "platform-webhook",
+      "https://sink/{{.Status}}",
+      "ALERTMANAGER_WEBHOOK_URL",
+    ],
+    ["platform-webhook", "http://sink:65536/path", "ALERTMANAGER_WEBHOOK_URL"],
+  ]) {
+    assert.throws(
+      () =>
+        run(
+          "exec",
+          "-T",
+          "-e",
+          "ALERTMANAGER_DEFAULT_RECEIVER=" + receiver,
+          "-e",
+          "ALERTMANAGER_WEBHOOK_URL=" + url,
+          "local",
+          ...service.entrypoint,
+          "--version",
+        ),
+      (error) =>
+        error.status === 1 &&
+        error.stderr.includes(reason) &&
+        (!url || !error.stderr.includes(url)),
+    );
+  }
 });

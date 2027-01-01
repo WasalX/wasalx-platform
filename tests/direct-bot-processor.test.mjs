@@ -715,6 +715,15 @@ test("P03 joint and phone-less turns share canonical customer, routed ticket, qu
   assert.equal(ticket.group_id, 4); assert.equal(ticket.owner_id, 12); assert.equal(ticket.article.origin_by_id, 7);
   assert.equal(ticket.article.body, "مرحبا"); assert.equal(normalized.length, 1);
   assert.deepEqual(normalized[0].slice(4, 6), [first.chatId, first.senderId]);
+  const completion = fixture.state.queries.flatMap(({ sql, values }) => {
+    if (sql.startsWith("INSERT INTO message_links")) return [["link", ...values.slice(0, 6)]];
+    if (sql === "SELECT app.seal_meta_direct_native_anchor($1)") return [["seal", ...values]];
+    return [];
+  });
+  assert.deepEqual(completion, [
+    ["link", hidden.tenantId, hidden.connectionId, p03Wire(hidden).id, "42", "91", "INBOUND"],
+    ["seal", hidden.id],
+  ]);
   assert.equal(deliveries.length, 1); assert.equal(deliveries[0][3], first.chatId); assert.equal(deliveries[0][6], "وصل طلبك: مرحبا");
   assert.equal(handoffs.length, 1); assert.deepEqual(handoffs[0].slice(4, 7), ["4", "12", "2 normal"]);
   assert.equal(fixture.state.aliases.length, 2, "Phone-less intake must reuse the jointly admitted aliases");

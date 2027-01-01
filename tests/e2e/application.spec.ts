@@ -1,4 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { expectAgentHome } from "./agent-home.fixture";
 import { navigateToView, openAccount, setTheme } from "./shell";
 import { waitForTenantView } from "./tenant-view-ready";
 import { workspaceAccessJourney } from "./workspace-access.fixture";
@@ -250,8 +251,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   }
   const [place, views] = places.at(-1)!;
   await navigationLink(page, place).click();
-  // Home counts an agent's own conversations with exactly the input that the fixture allows.
-  if (role === "agent") await expect(page.locator("#main-content dl > div")).toHaveText(["Waiting for you0", "Your open cases0", "Answered today0"]);
+  if (role === "agent") await expectAgentHome(page, "en");
   if (place === "Settings") {
     const sections = page.getByRole("navigation", { name: "Settings", exact: true });
     await expect(sections.getByRole("link")).toHaveCount(Object.keys(views).length);
