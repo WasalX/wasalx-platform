@@ -60,6 +60,7 @@ test("active revision policy fails closed on bad configuration, anonymous access
     { ...policy, sessionTtlSeconds: 99 },
     { ...policy, sessionTtlSeconds: 86401 },
     { ...policy, allowedOrigins: [key.origin, "*"] },
+    { ...policy, unexpected: true },
   ]) {
     let queries = 0;
     const store = createWebChatSessionStore(

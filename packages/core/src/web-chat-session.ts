@@ -11,7 +11,7 @@ const origin = z
       /^https:\/\/[a-z0-9.[\]:-]+$/u.test(value) && URL.canParse(value) && new URL(value).origin === value,
   );
 
-export const webChatSessionPolicy = z.object({
+export const webChatSessionPolicy = z.strictObject({
   allowedOrigins: z.array(origin).min(1).max(256),
   allowAnonymous: z.boolean(),
   sessionTtlSeconds: z.int().min(1).max(86400).default(1800),
