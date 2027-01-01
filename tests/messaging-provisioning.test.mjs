@@ -317,47 +317,6 @@ test("stage and reserve require a membership read after locking the principal", 
   assert.deepEqual(writes, []);
 });
 
-test("the setup context starts the Slack installer without a credential or activation", async (t) => {
-  const { db, writes } = fixture(t);
-  const staged = await stage(db, owner, "test", body);
-  const context = await reserve(db, owner, "test", {
-    ...claim,
-    connectionId: staged.connectionId,
-    expectedVersion: staged.version,
-  });
-  const { actorId, tenantId, connectionId } = context;
-  const [insert, lock, update] = writes.filter(({ sql }) =>
-    sql.includes("messaging_connections"),
-  );
-  assert.deepEqual(lock.args, [...insert.args.slice(0, 5), staged.version]);
-  assert.deepEqual(update.args, [tenantId, connectionId]);
-  assert.deepEqual(context, {
-    ...staged,
-    version: 2,
-    actorId: owner.userId,
-    tenantId: owner.tenantId,
-  });
-  const issued = [];
-  const installer = new SlackOAuthV2(
-    {
-      appId: "A12345",
-      clientId: "12345.6789",
-      clientSecretReference: "secret://platform/slack/oauth",
-      redirectUri: "https://portal.example/oauth/slack/callback",
-    },
-    { now: () => now * 1000, issue: async (attempt) => issued.push(attempt) },
-  );
-  await installer.start({ actorId, tenantId, connectionId, previous: null });
-  assert.equal(issued.length, 1);
-  assert.equal(issued[0].connectionId, staged.connectionId);
-  assert.equal(issued[0].actorId, owner.userId);
-  assert.equal(issued[0].tenantId, owner.tenantId);
-  assert.doesNotMatch(
-    JSON.stringify(context),
-    /secret|configuration|capability|Synthetic/iu,
-  );
-});
-
 test("recovery authenticates again and audits only the original unconsumed receipt", async (t) => {
   const { db, writes, authorization } = fixture(t);
   const controller = new MessagingStageController(db);
@@ -453,4 +412,45 @@ test("only authorized tenant writers with recent MFA can request an exact stage 
       status(403),
     );
   assert.deepEqual(writes, []);
+});
+
+test("the setup context starts the Slack installer without a credential or activation", async (t) => {
+  const { db, writes } = fixture(t);
+  const staged = await stage(db, owner, "test", body);
+  const context = await reserve(db, owner, "test", {
+    ...claim,
+    connectionId: staged.connectionId,
+    expectedVersion: staged.version,
+  });
+  const { actorId, tenantId, connectionId } = context;
+  const [insert, lock, update] = writes.filter(({ sql }) =>
+    sql.includes("messaging_connections"),
+  );
+  assert.deepEqual(lock.args, [...insert.args.slice(0, 5), staged.version]);
+  assert.deepEqual(update.args, [tenantId, connectionId]);
+  assert.deepEqual(context, {
+    ...staged,
+    version: 2,
+    actorId: owner.userId,
+    tenantId: owner.tenantId,
+  });
+  const issued = [];
+  const installer = new SlackOAuthV2(
+    {
+      appId: "A12345",
+      clientId: "12345.6789",
+      clientSecretReference: "secret://platform/slack/oauth",
+      redirectUri: "https://portal.example/oauth/slack/callback",
+    },
+    { now: () => now * 1000, issue: async (attempt) => issued.push(attempt) },
+  );
+  await installer.start({ actorId, tenantId, connectionId, previous: null });
+  assert.equal(issued.length, 1);
+  assert.equal(issued[0].connectionId, staged.connectionId);
+  assert.equal(issued[0].actorId, owner.userId);
+  assert.equal(issued[0].tenantId, owner.tenantId);
+  assert.doesNotMatch(
+    JSON.stringify(context),
+    /secret|configuration|capability|Synthetic/iu,
+  );
 });

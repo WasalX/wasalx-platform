@@ -103,9 +103,6 @@ async function lockCatalog(
   return catalog.rows[0];
 }
 
-type Stage = ReturnType<typeof StageMessagingConnection.parse>;
-type Reservation = ReturnType<typeof ReserveMessagingConnection.parse>;
-
 type Recovery = ReturnType<typeof RecoverMessagingConnectionStage.parse> & {
   recover: true;
 };
@@ -113,11 +110,6 @@ type Recovery = ReturnType<typeof RecoverMessagingConnectionStage.parse> & {
 const unconsumed = `state='PROVISIONING' AND secret_reference IS NULL
                     AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
                     AND active_revision_id IS NULL`;
-
-const noChildren = `NOT EXISTS (SELECT FROM messaging_connection_revisions
-                                WHERE tenant_id=$1 AND connection_id=$2)
-                    AND NOT EXISTS (SELECT FROM messaging_webhook_routes
-                                WHERE tenant_id=$1 AND connection_id=$2)`;
 
 async function lockAttempt(
   client: PoolClient,
@@ -141,11 +133,19 @@ async function lockAttempt(
   return result.rows[0];
 }
 
+type Stage = ReturnType<typeof StageMessagingConnection.parse> | Recovery;
+type Reservation = ReturnType<typeof ReserveMessagingConnection.parse>;
+
+const noChildren = `NOT EXISTS (SELECT FROM messaging_connection_revisions
+                                WHERE tenant_id=$1 AND connection_id=$2)
+                    AND NOT EXISTS (SELECT FROM messaging_webhook_routes
+                                WHERE tenant_id=$1 AND connection_id=$2)`;
+
 async function provision(
   db: Database,
   actor: Principal,
   requestId: string,
-  input: Stage | Reservation | Recovery,
+  input: Stage | Reservation,
 ) {
   if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
     throw new ForbiddenException();
