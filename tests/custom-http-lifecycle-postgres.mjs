@@ -31,6 +31,9 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
         await query("SELECT set_config('app.tenant_id',$1,true)", [id]);
         await query("SET LOCAL ROLE wasalx_app");
         const result = await run(client);
+        // Exercise the same deferred revision checks as a committed tenant request.
+        await query("SET CONSTRAINTS ALL IMMEDIATE");
+        await query("SET CONSTRAINTS ALL DEFERRED");
         await query("RESET ROLE");
         return result;
       } catch (error) {

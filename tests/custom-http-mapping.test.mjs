@@ -8,7 +8,7 @@ import {
   renderTemplate,
 } from "../services/connector-worker/dist/packages/connectors/src/custom-http/mapping.js";
 import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/presets.js";
-import { parseCustomProviderDefinition } from "../services/connector-worker/dist/packages/core/src/custom-http.js";
+import { parseCustomProviderDefinition } from "../services/connector-worker/dist/packages/connectors/src/custom-http/index.js";
 
 function withTargets(...targets) {
   const definition = structuredClone(customHttpPresets.genericRestWebhookChat);

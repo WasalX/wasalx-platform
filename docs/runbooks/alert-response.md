@@ -171,13 +171,21 @@ For `WasalXProviderSendSLOBurnRateHigh`, compare failed and succeeded provider-s
 
 For `WasalXCertificateExpiringSoon`, identify the certificate series and expiry timestamp without copying certificate material into logs or tickets. Follow the owning provider's rotation procedure, verify the replacement chain and trust store, then confirm the exported expiry is beyond 30 days.
 
+## Backup observation missing
+
+Route all three control backup alerts to Platform through WasalX Delivery (`severity=critical`, `owner=platform`). Use the alert's `namespace` and `cronjob`. With monitoring and control backup enabled, Helm declares `wasalx:control_backup:expected` for the release namespace in both rule formats. Compose and releases without scheduled control backups declare no target.
+
+`WasalXBackupObservationMissing` means the target has lacked creation or active-count data for five minutes. Check the CronJob exists, then check the environment's kube-state-metrics scrape, resource filters and permissions. Prometheus must scrape the [CronJob](https://github.com/kubernetes/kube-state-metrics/blob/v2.17.0/internal/store/cronjob.go) and [Job](https://github.com/kubernetes/kube-state-metrics/blob/v2.17.0/internal/store/job.go) collectors for this cluster, preserving the resource `namespace`, `cronjob`, `job_name` and owner labels. Verify `kube_cronjob_created` and `kube_cronjob_status_active` for this target. The exporter omits `kube_cronjob_status_last_schedule_time` and `kube_cronjob_status_last_successful_time` until the corresponding events occur. Confirm both appear after a successful scheduled run.
+
 ## Backup observation failed
 
-For `WasalXBackupObservationFailed`, inspect the latest backup manifest and its object-protection observation using the control-plane backup restore runbook. Check provider API evidence, versioning, encryption, and lifecycle retention. Do not delete or overwrite artifacts while the observation is unresolved. Re-run the authorized observation and retain its redacted evidence.
+`WasalXBackupObservationFailed` means a scheduled run ended without verified completion for five minutes. Inspect the CronJob status, Job conditions and the backup process's safe error code. A failed Job alone cannot identify the cause. Check scheduling, staging, database access and object storage. For protection errors inspect versioning, encryption and lifecycle evidence. Preserve artifacts and keep receipts private.
+
+The `control-backup` process checks protection before dumping and after archive readback, then verifies the stored manifest. A successful scheduled Job advances the CronJob success time. An idle schedule newer than that success or a terminal `kube_job_failed{condition="true"}` joined to `kube_job_created` and `kube_job_owner` keeps the failure visible. Retained Jobs and the last two hours of finished attempts cover the next running Job. Confirm a newer scheduled success and its verified receipt before closing. A standalone one-off check cannot establish scheduled recovery.
 
 ## Backup stale
 
-For `WasalXBackupStale`, compare `wasalx_backup_last_success_timestamp_seconds` with the current UTC time and inspect the backup job's safe error code. Restore the scheduled job, database access, or object-store path through the approved recovery procedure. Prove a fresh manifest and a restorable artifact before resolving the alert. [Backup and restore runbook](control-plane-backup-restore.md)
+`WasalXBackupStale` fires after 15 minutes beyond the 26-hour freshness objective. Compare `wasalx:control_backup:last_success_timestamp_seconds` with UTC now. Before the first success the window starts at CronJob creation. Check for suspension, missed schedules and failed runs. Restore the schedule or failed dependency and prove a fresh manifest and a restorable artifact using the [backup and restore runbook](control-plane-backup-restore.md). A verified Job records protection at backup time only. Continue the separate restore rehearsals.
 
 ## Notification delivery failure
 

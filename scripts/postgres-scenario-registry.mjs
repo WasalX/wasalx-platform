@@ -63,6 +63,7 @@ export const postgresScenarioGroups = [
     "billing",
     "billingZatca",
     "nativeMembership",
+    "messagingRevisionPublication",
     "wahaWorkerModeIdempotency",
     "workspaceClosure",
     "platformSettings",
