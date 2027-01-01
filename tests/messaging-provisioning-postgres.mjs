@@ -621,10 +621,10 @@ async function verifyRouteProofClaims(
     },
   );
   const claim = (scope = args, secret = token, tenant = owner.tenantId) =>
-    db.withTenant(
-      tenant,
-      async (client) => (await claimRouteProof(client, scope, secret)).rows,
-    );
+    db.withTenant(tenant, async (client) => {
+      const claim = await claimRouteProof(client, scope, secret);
+      return claim ? [claim] : [];
+    });
   const read = () =>
     rows(
       "SELECT route_id,route_token_sha256,state FROM messaging_credential_stages WHERE id=$1",

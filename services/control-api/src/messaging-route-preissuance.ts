@@ -113,23 +113,72 @@ export function stageArgs(
   ] as const;
 }
 
+// The durable claim lives in PostgreSQL. Only this exact in-flight object
+// may carry it through validation and one sidecar call, never a JSON copy.
+const grants = new WeakMap<
+  object,
+  { token: string; reference: string; deadline: number; payload?: object }
+>();
+export function matchesRouteClaim(
+  claim: object | undefined,
+  input: object,
+  value: Record<string, string>,
+) {
+  const proof = claim && grants.get(claim);
+  if (!proof || proof.token !== value.routeToken) return false;
+  if (proof.payload) return proof.payload === input;
+  proof.payload = value;
+  return true;
+}
+export function releaseRouteClaim(claim: object) {
+  grants.delete(claim);
+}
+export function consumeRouteClaim(
+  claim: object,
+  payload: unknown,
+  reference: string,
+  deadline: Date,
+) {
+  const proof = grants.get(claim);
+  return (
+    !!proof &&
+    proof.payload === payload &&
+    proof.reference === reference &&
+    deadline instanceof Date &&
+    proof.deadline === deadline.getTime() &&
+    grants.delete(claim)
+  );
+}
+
 /** A wrong token cannot claim the stage, even if a second writer is waiting. */
 export async function claimRouteProof(
   client: PoolClient,
   args: ReturnType<typeof stageArgs>,
-  token: string,
+  token: unknown,
 ) {
   if (typeof token !== "string" || !/^[\w-]{43}$/u.test(token))
     throw unavailable();
-  return client.query<{ id: string }>(
+  const { rows } = await client.query<
+    MessagingCredentialAddress & { id: string; write_before: Date }
+  >(
     `UPDATE messaging_credential_stages SET route_id=DEFAULT
       WHERE tenant_id=$1 AND owner_id=$2 AND connection_version=$3
         AND provider=$4 AND binding_sha256=$5 AND route_token_sha256=$6
         AND state='WRITING' AND route_id IS NULL
         AND expires_at>clock_timestamp()+interval '1 minute'
-      RETURNING id`,
+      RETURNING id,tenant_id,connection_id,provider,credential_ids,
+                expires_at-interval '1 minute' AS write_before`,
     [...args, await sha256Hex(token)],
   );
+  const row = rows[0];
+  if (!row) return;
+  const claim = Object.freeze({ id: row.id });
+  grants.set(claim, {
+    token,
+    reference: messagingCredentialReferences(row)[0],
+    deadline: row.write_before.getTime(),
+  });
+  return claim;
 }
 
 type ActiveProof = Readonly<{

@@ -13,6 +13,7 @@ import type { DatabaseService } from "./database.service.js";
 import {
   assertActiveMessagingRouteProof,
   claimRouteProof,
+  releaseRouteClaim,
   requiresRouteProof,
   stageArgs,
 } from "./messaging-route-preissuance.js";
@@ -49,7 +50,11 @@ const fields = new Set([
   "secret",
 ]);
 
-export function messagingCredentialSet(input: unknown, provider: string) {
+export function messagingCredentialSet(
+  input: unknown,
+  provider: string,
+  claim?: object,
+) {
   try {
     if (
       !input ||
@@ -67,6 +72,7 @@ export function messagingCredentialSet(input: unknown, provider: string) {
             Object.getOwnPropertyDescriptor(input, key)?.value,
             provider,
             key,
+            claim,
           ),
         ] as const;
       }),
@@ -129,6 +135,7 @@ export async function stageMessagingCredentials(
         stageId: string;
         version: number;
         values: ReturnType<typeof messagingCredentialSet>;
+        claim?: object;
       }
     | undefined;
   await withReservedMessagingConnection(
@@ -137,39 +144,40 @@ export async function stageMessagingCredentials(
     requestId,
     reservation,
     async (client, binding, current) => {
-      // Select the credential contract only from the verified reservation.
-      const values = messagingCredentialSet(input, current.provider);
       const args = stageArgs(actor, current, binding);
-      const routed = requiresRouteProof(current.provider);
-      if (
-        (routed &&
-          (values.size !== 1 ||
-            !Object.hasOwn(values.get("primary")!, "routeToken"))) ||
-        (!routed &&
-          [...values.values()].some((value) =>
-            Object.hasOwn(value, "routeToken"),
-          ))
-      )
-        throw unavailable();
-      const result = routed
-        ? await claimRouteProof(client, args, values.get("primary")!.routeToken)
-        : await client.query<{ id: string }>(
+      let claim;
+      if (requiresRouteProof(current.provider)) {
+        const primary = Object.getOwnPropertyDescriptor(
+          input ?? {},
+          "primary",
+        )?.value;
+        const token = Object.getOwnPropertyDescriptor(
+          primary ?? {},
+          "routeToken",
+        )?.value;
+        claim = await claimRouteProof(client, args, token);
+        if (!claim) throw unavailable();
+      }
+      // The parser checks the exact claimed token again when taking its
+      // immutable snapshot, including after a caller mutates pending input.
+      const values = messagingCredentialSet(input, current.provider, claim);
+      const stageId =
+        claim?.id ??
+        (
+          await client.query<{ id: string }>(
             `INSERT INTO messaging_credential_stages
                (tenant_id,connection_id,connection_version,provider,binding_sha256,fields)
              VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
             [...args, [...values.keys()]],
-          );
-      if (!result.rows[0]) throw unavailable();
-      inserted = {
-        stageId: result.rows[0].id,
-        version: current.expectedVersion,
-        values,
-      };
+          )
+        ).rows[0]?.id;
+      if (!stageId) throw unavailable();
+      inserted = { stageId, version: current.expectedVersion, values, claim };
     },
   );
 
   if (!inserted) throw unavailable();
-  const { stageId, version, values } = inserted;
+  const { stageId, version, values, claim } = inserted;
 
   // A crash or a lost response leaves the entire committed WRITING set due
   // for cleanup. Keep its lock until all bounded requests have settled.
@@ -179,6 +187,7 @@ export async function stageMessagingCredentials(
     requestId,
     reservation,
     async (client, binding, current) => {
+      if (current.expectedVersion !== version) throw unavailable();
       const { refs, writeBefore, routeTokenHash } = await lockStage(
         client,
         [...stageArgs(actor, current, binding), stageId],
@@ -191,9 +200,10 @@ export async function stageMessagingCredentials(
         throw unavailable();
       const results = await Promise.allSettled(
         [...values].map(async ([key, value]) =>
-          writer.storeMessagingCredential(refs[key], value, writeBefore),
+          writer.storeMessagingCredential(refs[key], value, writeBefore, claim),
         ),
       );
+      if (claim) releaseRouteClaim(claim);
       if (results.some((result) => result.status === "rejected"))
         throw new ServiceUnavailableException(
           "Messaging credential storage unavailable",

@@ -97,11 +97,11 @@ For native messaging credentials, create `bindMessagingSecretResolver(resolver, 
 
 The staged writer takes one `primary` record for native SMS. Vonage requires `token`, `hmacKey` and an eight-character alphanumeric `apiKey`. Unifonic requires `token` and `hmacKey`. Pass the original object so its non-enumerable fields survive validation. Both sidecars must support `/v1/store-staged` and return 204 before adoption. Resolve the complete record once from the active revision. Adapter field selectors cannot be resolved as independent secrets.
 
-For Twilio, bind the trusted sender verifier’s `preissueRoute(scope)` callback to [preissueMessagingWebhookRoute](../services/control-api/src/messaging-route-preissuance.ts) with the authenticated actor and request. Never accept a route token or digest from a setup request. Pass the original non-enumerable token with the primary credential to `stageMessagingCredentials`. A successful claim reserves a route ID and permits one write. A missing response leaves that set for cleanup. Never replay it.
+For Twilio, bind the trusted sender verifier’s `preissueRoute(scope)` callback to [preissueMessagingWebhookRoute](../services/control-api/src/messaging-route-preissuance.ts) with the authenticated actor and request. Never accept a route token or digest from a setup request. Pass one primary record with non-enumerable `token`, optional signing `hmacKey` and the issued `routeToken` to `stageMessagingCredentials`. The writer accepts only the exact validated material, generated reference and deadline under that claim. A successful claim reserves a route ID and permits one write. A missing response leaves that set for cleanup. Never replay it.
 
 Pass the trusted receipt’s digest as the final argument to `adoptMessagingCredentials` after the activation callback. The callback must verify account ownership and save `stageId` in the active revision with the exact primary reference on its connection. Leave route creation to adoption. It checks the active resolver in the same transaction. Use `assertActiveMessagingRouteProof` with the digest of the stored token under the operation’s transaction before using that credential. Route rotation, replacement or revocation invalidates that proof.
 
-This internal contract enables no traffic. Keep Twilio disabled until the registered SMS provider, verified payload parser, revision-bound route resolver and worker checks are all available.
+This internal contract enables no traffic. Keep Twilio disabled until the registered SMS provider, sender verification, revision-bound route resolver and worker checks are all available.
 
 ## Case workspace health
 

@@ -4,8 +4,8 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { inspect } from "node:util";
 
-// Isolate the server's route lifecycle from provider registration and the SMS
-// payload parser. This fixture supplies already verified reservation material.
+// Supply the verified reservation and pending provider catalog entry.
+// Use the real payload parser and generated-reference writer.
 const dependencies = new Map([
   [
     "./messaging-provisioning.js",
@@ -14,10 +14,6 @@ const dependencies = new Map([
   [
     "@wasalx/core/messaging-providers",
     "export const messagingProviderDescriptor = ({provider}) => ({provider,channelType:'SMS'})",
-  ],
-  [
-    "./secret-provisioning.service.js",
-    "export const messagingCredentialPayload = value => value",
   ],
 ]);
 const hooks = registerHooks({
@@ -37,7 +33,16 @@ const {
 } = await import("../services/control-api/dist/messaging-route-preissuance.js");
 const { stageMessagingCredentials: stage, adoptMessagingCredentials: adopt } =
   await import("../services/control-api/dist/messaging-credentials.js");
+const { SecretProvisioningService } =
+  await import("../services/control-api/dist/secret-provisioning.service.js");
 hooks.deregister();
+const deadline = new Date("2027-01-01T01:00:00Z");
+function named(value) {
+  const primary = {};
+  for (const [key, item] of Object.entries(value))
+    Object.defineProperty(primary, key, { value: item });
+  return Object.freeze({ primary: Object.freeze(primary) });
+}
 
 const actor = { tenantId: randomUUID(), userId: randomUUID() };
 const scope = Object.freeze({
@@ -80,6 +85,7 @@ function fixture() {
     credential_ids: [credential],
     fields: ["primary"],
     secret_reference: reference,
+    write_before: deadline,
     state: "WRITING",
     route_id: null,
     route_token_sha256: null,
@@ -101,7 +107,7 @@ function fixture() {
         if (row.route_id || params[5] !== row.route_token_sha256)
           return result();
         row.route_id = randomUUID();
-        return result({ id });
+        return result(row);
       }
       if (sql.includes("AS write_before")) {
         assert.deepEqual(params.slice(0, 6), [...args, id]);
@@ -157,7 +163,13 @@ function fixture() {
       assert.equal(principal, actor);
       assert.equal(requestId, "req");
       assert.deepEqual(selection, current);
-      await operation(client, binding, current, {});
+      const saved = { ...row };
+      try {
+        await operation(client, binding, current, {});
+      } catch (error) {
+        Object.assign(row, saved);
+        throw error;
+      }
     },
   };
   const writer = {
@@ -165,7 +177,7 @@ function fixture() {
   };
   const save = (routeToken, extra = {}) =>
     stage(db, writer, actor, "req", current, {
-      primary: Object.freeze({ token: "synthetic-account-token", routeToken }),
+      ...named({ token: "synthetic-account-token", routeToken }),
       ...extra,
     });
   const bind = (hash, activate = assert.fail) =>
@@ -232,7 +244,10 @@ test("only the exact preissued token reaches one primary write and one matching 
   const { routeToken, routeTokenHash } = await issue(db, actor, "req", scope);
   for (const token of [undefined, "short", "x".repeat(43)])
     await assert.rejects(save(token), denied);
-  await assert.rejects(save(routeToken, { signing: { routeToken } }), denied);
+  await assert.rejects(
+    save(routeToken, { signing: { routeToken } }),
+    (e) => e.getStatus() === 400,
+  );
   assert.deepEqual(stored, []);
   assert.deepEqual(await save(routeToken), { stageId: row.id, version: 2 });
   await assert.rejects(save(routeToken), denied);
@@ -307,6 +322,101 @@ test("a different proof under the write lock aborts before any sidecar call", as
     if (row.route_id) row.route_token_sha256 = binding;
     return result;
   };
+  await assert.rejects(save(routeToken), denied);
+  assert.deepEqual(stored, []);
+});
+
+test("only an exact Twilio primary and the claimed destination reach the staged sidecar", async (t) => {
+  const before = process.env;
+  process.env = {
+    ...before,
+    SECRET_SIDECAR_URL: "https://sidecar.invalid",
+    SECRET_SIDECAR_WRITE_TOKEN: "synthetic-write",
+  };
+  t.after(() => {
+    process.env = before;
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: deadline.getTime() - 1000 });
+  const service = new SecretProvisioningService();
+  t.after(() => service.onModuleDestroy());
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url.pathname, JSON.parse(init.body)]);
+    return new Response(null, { status: 204 });
+  });
+  const token = "synthetic-account-token";
+  for (const signing of [{}, { hmacKey: "synthetic-signing-key" }]) {
+    const { db, reference, row } = fixture();
+    const { routeToken } = await issue(db, actor, "req", scope);
+    const value = { token, routeToken, ...signing };
+    const input = named(value);
+    assert.equal(JSON.stringify(input), '{"primary":{}}');
+    assert.deepEqual(await stage(db, service, actor, "req", current, input), {
+      stageId: row.id,
+      version: 2,
+    });
+    assert.deepEqual(calls.pop(), [
+      "/v1/store-staged",
+      { reference, value, writeBefore: deadline.toISOString() },
+    ]);
+  }
+  for (const change of [
+    { apiKey: "test0001" },
+    { token: "https://example.invalid" },
+    { hmacKey: token },
+    { hmacKey: " " + token },
+    { hmacKey: undefined },
+  ]) {
+    const { db } = fixture();
+    const { routeToken } = await issue(db, actor, "req", scope);
+    await assert.rejects(
+      stage(
+        db,
+        service,
+        actor,
+        "req",
+        current,
+        named({ token, routeToken, ...change }),
+      ),
+      (e) => e.getStatus() === 400,
+    );
+  }
+  const { db, reference, save, writer } = fixture();
+  const { routeToken } = await issue(db, actor, "req", scope);
+  const rejected = (...args) =>
+    assert.rejects(
+      service.storeMessagingCredential(...args),
+      /Invalid messaging credential/,
+    );
+  writer.storeMessagingCredential = async (ref, value, until, claim) => {
+    assert.equal(ref, reference);
+    await rejected(ref, value, until, {});
+    await rejected(ref, { ...value, routeToken: "x".repeat(43) }, until, claim);
+    await rejected(
+      ref,
+      { ...value, token: "synthetic-substitution" },
+      until,
+      claim,
+    );
+    await rejected(ref.replace(/[^/]+$/u, randomUUID()), value, until, claim);
+    await rejected(ref, value, new Date(until.getTime() + 1), claim);
+    assert.deepEqual(calls, []);
+    await service.storeMessagingCredential(ref, value, until, claim);
+    await rejected(ref, value, until, claim);
+  };
+  await save(routeToken);
+  assert.equal(calls.length, 1);
+});
+
+test("a changed reservation version cannot authorize the write", async () => {
+  const { db, save, stored } = fixture();
+  const { routeToken } = await issue(db, actor, "req", scope);
+  const resume = db.resume;
+  let count = 0;
+  db.resume = (...args) =>
+    ++count === 1
+      ? resume(...args)
+      : args[3]({}, binding, { ...current, expectedVersion: 3 }, {});
   await assert.rejects(save(routeToken), denied);
   assert.deepEqual(stored, []);
 });
