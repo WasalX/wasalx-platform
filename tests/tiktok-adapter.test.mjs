@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
+import { MediaService } from "../services/connector-worker/dist/packages/core/src/media.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import {
   createTikTokAdapter,
@@ -11,6 +12,7 @@ import {
 const now = 1701090882000;
 const binding = {
   tenantId: "tenant",
+  revisionId: "revision",
   connectionId: "connection",
   appId: "app",
   businessId: "shop",
@@ -49,7 +51,26 @@ const reservation = (request) => ({
   slot: 10,
   imageSend: true,
   ownedAssetId: request.assetId,
+  image:
+    request.kind === "IMAGE"
+      ? {
+          approved: true,
+          scanState: "CLEAN",
+          expiresAtMs: now + 60000,
+          conversationType: "SINGLE",
+          asset: { source: "UPLOADED", uploadedAtMs: now - 10 },
+        }
+      : undefined,
 });
+const capability = (allowed = true) =>
+  Response.json({
+    code: 0,
+    data: {
+      capability_infos: [
+        { capability_type: "IMAGE_SEND", capability_result: allowed },
+      ],
+    },
+  });
 function setup(overrides = {}) {
   const calls = [];
   const adapter = new MessagingAdapterRegistry().registerCanonicalAdapter(
@@ -58,6 +79,10 @@ function setup(overrides = {}) {
       now: () => now,
       reserveReply: async (request) => reservation(request),
       transport: async (url, init) => {
+        if (init.method === "GET") {
+          calls.push({ url, ...init });
+          return capability();
+        }
         calls.push({ url, ...init, body: JSON.parse(init.body) });
         return Response.json({
           code: 0,
@@ -207,6 +232,7 @@ test("unapproved accounts and missing permissions fail closed, including extra U
   );
   for (const invalid of [
     { scope: "message.list.send" },
+    { revisionId: undefined },
     { appSecret: "" },
     { appSecret: "secret://synthetic/app" },
     { accessToken: "secret://synthetic/access" },
@@ -277,6 +303,14 @@ test("sends only the documented POST fields and reads the provider message ID", 
       call.url,
       "https://business-api.tiktok.com/open_api/v1.3/business/message/send/",
     );
+    if (input === image) {
+      const check = calls.pop();
+      assert.equal(check.method, "GET");
+      assert.equal(
+        new URL(check.url).searchParams.get("conversation_type"),
+        "SINGLE",
+      );
+    }
     assert.equal(call.method, "POST");
     assert.equal(call.redirect, "error");
     assert.equal(call.headers["Access-Token"], account.accessToken);
@@ -293,6 +327,7 @@ test("sends only the documented POST fields and reads the provider message ID", 
 test("denies mismatched reservations, stale windows, missing media grants and spoofed eligibility", async () => {
   for (const denied of [
     { tenantId: "other" },
+    { revisionId: "other" },
     { connectionId: "other" },
     { businessId: "other" },
     { appId: "other" },
@@ -307,6 +342,13 @@ test("denies mismatched reservations, stale windows, missing media grants and sp
     { lastInboundAtMs: now + 1 },
     { lastInboundAtMs: now - 172800000 },
     { imageSend: false },
+    { image: undefined },
+    {
+      image: {
+        ...reservation({ kind: "IMAGE" }).image,
+        asset: { source: "UPLOADED", uploadedAtMs: now - 30 * 86400000 },
+      },
+    },
     { ownedAssetId: "other" },
   ]) {
     const { adapter, calls } = setup({
@@ -428,4 +470,416 @@ test("an unresponsive transport is aborted and treated as uncertain", async (t) 
   t.mock.timers.tick(15000);
   await assert.rejects(send, { code: "TIKTOK_OUTCOME_UNKNOWN" });
   assert.equal(signal.aborted, true);
+});
+
+const local = media({ type: "IMAGE", metadata: { mediaObjectId: "stored" } });
+const png = Buffer.from("89504e470d0a1a0a", "hex");
+const mp4 = Buffer.from("0000ftyp0000");
+const base = "https://business-api.tiktok.com/open_api/v1.3/business/message/";
+function approved(req, bytes = png) {
+  const grant = reservation(req);
+  grant.image.conversationType = "STRANGER";
+  grant.image.asset = {
+    source: "LOCAL",
+    mediaObjectId: "stored",
+    mimeType: "image/png",
+    bytes,
+    byteSize: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+  return grant;
+}
+
+test("a single reservation gates IMAGE_SEND, multipart upload and the existing dispatch", async () => {
+  const calls = [];
+  const bytes = Buffer.from(png);
+  const { adapter } = setup({
+    reserveReply: async (req) => {
+      calls.push(req);
+      return approved(req, bytes);
+    },
+    transport: async (url, init) => {
+      calls.push({ url, ...init });
+      bytes.fill(0);
+      if (init.method === "GET") return capability();
+      if (init.body instanceof FormData)
+        return Response.json({ code: 0, data: { media_id: "uploaded" } });
+      return Response.json({
+        code: 0,
+        data: { message: { message_id: "sent" } },
+      });
+    },
+  });
+  const sent = await adapter.sendCanonicalMessage(local);
+  assert.equal(sent.externalId, "sent");
+  assert.equal(calls.length, 4);
+  const [req, check, upload, send] = calls;
+  assert.deepEqual(req, {
+    ...binding,
+    messageId: "local",
+    conversationId: "room+1=",
+    peerId: "peer",
+    kind: "IMAGE",
+    imageSource: "LOCAL",
+    assetId: "stored",
+  });
+  assert.equal(
+    check.url,
+    base +
+      "capabilities/get/?business_id=shop&conversation_id=room%2B1%3D&conversation_type=STRANGER&capability_types=%5B%22IMAGE_SEND%22%5D",
+  );
+  for (const call of [check, upload, send]) {
+    assert.equal(call.headers["Access-Token"], account.accessToken);
+    assert.equal(call.redirect, "error");
+    assert.equal(call.signal, check.signal);
+  }
+  assert.equal(upload.method, "POST");
+  assert.equal(upload.url, base + "media/upload/");
+  assert.deepEqual(
+    [...upload.body.keys()],
+    ["business_id", "media_type", "file"],
+  );
+  assert.equal(upload.body.get("business_id"), "shop");
+  assert.equal(upload.body.get("media_type"), "IMAGE");
+  const file = upload.body.get("file");
+  assert.equal(file.type, "image/png");
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), png);
+  assert.equal(send.url, base + "send/");
+  assert.deepEqual(JSON.parse(send.body), {
+    business_id: "shop",
+    recipient: "room+1=",
+    recipient_type: "CONVERSATION",
+    message_type: "IMAGE",
+    image: { media_id: "uploaded" },
+  });
+});
+
+test("unapproved, stale, swapped or corrupted media never reaches the network", async () => {
+  for (const change of [
+    { approved: false },
+    { scanState: "INFECTED" },
+    { expiresAtMs: now },
+    { conversationType: "GROUP" },
+    ...[
+      { mediaObjectId: "foreign" },
+      { byteSize: 3_000_001 },
+      { byteSize: 1 },
+      { mimeType: "image/jpeg" },
+      { mimeType: "image/gif" },
+      { sha256: "0".repeat(64) },
+    ].map((asset) => ({ asset })),
+  ]) {
+    const { adapter, calls } = setup({
+      reserveReply: async (req) => {
+        const grant = approved(req);
+        if (change.asset) Object.assign(grant.image.asset, change.asset);
+        else Object.assign(grant.image, change);
+        return grant;
+      },
+    });
+    await assert.rejects(adapter.sendCanonicalMessage(local), {
+      code: "TIKTOK_REPLY_DENIED",
+    });
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("capability and upload failures or expiry stop the chain without retries or leaks", async () => {
+  const expired = Response.json({ code: 0, data: { media_id: "id" } });
+  for (const responses of [
+    [capability(false)],
+    [capability("true")],
+    [
+      Response.json({
+        code: 0,
+        data: {
+          capability_infos: [
+            { capability_type: "FOLLOW_WELCOME", capability_result: true },
+          ],
+        },
+      }),
+    ],
+    [new Response("x".repeat(65537))],
+    [capability(), Response.json({ code: 1, message: "private" })],
+    [
+      capability(),
+      Response.json({ code: 0, data: { media_id: "https://example.invalid" } }),
+    ],
+    [capability(), new Response("private", { status: 307 })],
+    [capability(), expired],
+  ]) {
+    let calls = 0,
+      clock = now;
+    const { adapter } = setup({
+      now: () => clock,
+      reserveReply: async (req) => ({
+        ...approved(req),
+        lastInboundAtMs: now - 172799999,
+      }),
+      transport: async () => {
+        const response = responses[calls++];
+        if (response === expired) clock++;
+        return response;
+      },
+    });
+    await assert.rejects(adapter.sendCanonicalMessage(local), {
+      message: "TikTok reply not authorized",
+      retryable: false,
+    });
+    assert.equal(calls, responses.length);
+  }
+});
+
+const origin = "https://synthetic.tiktokcdn.com";
+const signedUrl = origin + "/attachment?signature=private";
+function incoming(type = "video") {
+  return event({
+    type,
+    text: undefined,
+    message_id: "raw+message==",
+    [type]: { media_id: "opaque+id=" },
+  });
+}
+function receiver({
+  override,
+  url = signedUrl,
+  response,
+  scan = "CLEAN",
+  downloadOrigin = origin,
+} = {}) {
+  const calls = [],
+    scans = [],
+    stores = [],
+    claims = [];
+  const service = new MediaService(
+    {
+      scan: async (bytes, mime) => {
+        scans.push({ bytes, mime });
+        return { state: scan, engine: "synthetic" };
+      },
+    },
+    { put: async (key) => stores.push(key) },
+    {
+      findByHash: async () => null,
+      reserve: async (record) => ({ ...record, scanState: "STAGING" }),
+      promote: async (record) => ({ ...record, id: "clean-object" }),
+    },
+  );
+  const adapter = createTikTokAdapter({
+    now: () => now,
+    account,
+    reserveReply: async () => null,
+    inboundMedia: {
+      service,
+      downloadOrigin,
+      claim: async (req) => {
+        claims.push(req);
+        return {
+          ...req,
+          userInitiated: true,
+          peerRegionAllowed: true,
+          conversationType: "SINGLE",
+          retentionDays: 30,
+          ...override,
+        };
+      },
+    },
+    transport: async (target, init) => {
+      calls.push({ target, ...init });
+      if (target.startsWith(base + "capabilities/")) return capability();
+      if (target === base + "media/download/")
+        return Response.json({ code: 0, data: { download_url: url } });
+      return response;
+    },
+  });
+  return {
+    claims,
+    calls,
+    scans,
+    stores,
+    ingest: (raw = incoming(), headers = sign(raw)) =>
+      adapter.ingestWebhookMedia(raw, headers),
+  };
+}
+const rejected = {
+  message: "TikTok media rejected",
+  code: "TIKTOK_MEDIA_REJECTED",
+  retryable: false,
+};
+test("only a verified, claimed inbound image or video reaches the tenant scanner and private store", async () => {
+  for (const [type, bytes, mime] of [
+    ["image", png, "image/png"],
+    ["video", mp4, "video/mp4"],
+  ]) {
+    const { claims, calls, scans, stores, ingest } = receiver({
+      response: new Response(bytes, { headers: { "Content-Type": mime } }),
+    });
+    assert.deepEqual(await ingest(incoming(type)), {
+      mediaObjectId: "clean-object",
+    });
+    assert.deepEqual(claims, [
+      {
+        ...binding,
+        kind: type.toUpperCase(),
+        conversationId: "room+1=",
+        messageId: "raw+message==",
+        assetId: "opaque+id=",
+        peerId: "peer",
+      },
+    ]);
+    if (type === "image")
+      assert.ok(calls.shift().target.startsWith(base + "capabilities/get/?"));
+    assert.equal(calls.length, 2);
+    const [lookup, get] = calls;
+    assert.equal(lookup.method, "POST");
+    assert.deepEqual(JSON.parse(lookup.body), {
+      business_id: "shop",
+      message_id: "raw+message==",
+      conversation_id: "room+1=",
+      media_id: "opaque+id=",
+      media_type: type.toUpperCase(),
+    });
+    assert.equal(lookup.headers["Access-Token"], account.accessToken);
+    assert.equal(get.target, signedUrl);
+    assert.equal(get.method, "GET");
+    assert.deepEqual(get.headers, { "x-user": account.accessToken });
+    assert.equal(get.redirect, "error");
+    assert.deepEqual(scans, [{ bytes: new Uint8Array(bytes), mime }]);
+    assert.equal(stores.length, 1);
+    assert.match(stores[0], /^tenant\/sha256\//);
+  }
+});
+
+test("unverified, non-media and mismatched claims cannot initiate requests", async () => {
+  const { ingest, calls, claims } = receiver();
+  await assert.rejects(ingest(incoming(), sign(incoming("image"))), rejected);
+  await assert.rejects(ingest(event()), rejected);
+  await assert.rejects(
+    ingest(
+      event({
+        type: "share_post",
+        text: undefined,
+        share_post: { video_id: "post" },
+      }),
+    ),
+    rejected,
+  );
+  assert.deepEqual([calls.length, claims.length], [0, 0]);
+  for (const override of [
+    ...[
+      ...Object.keys(binding),
+      "messageId",
+      "assetId",
+      "conversationId",
+      "peerId",
+    ].map((key) => ({ [key]: "other" })),
+    { kind: "IMAGE" },
+    { userInitiated: false },
+    { peerRegionAllowed: false },
+    { retentionDays: 0 },
+  ]) {
+    const denied = receiver({ override });
+    await assert.rejects(denied.ingest(), rejected);
+    assert.equal(denied.calls.length, 0);
+  }
+});
+
+test("the temporary URL and token stay confined to one reviewed HTTPS origin", async () => {
+  for (const downloadOrigin of [
+    "https://example.invalid",
+    origin + "/path",
+    "http://synthetic.tiktokcdn.com",
+    origin + ".example.invalid",
+  ]) {
+    assert.throws(() => receiver({ downloadOrigin }), /authorization required/);
+  }
+  for (const url of [
+    "http://synthetic.tiktokcdn.com/file",
+    "blob:" + signedUrl,
+    origin + ".example.invalid/file",
+    "https://other.tiktokcdn.com/file",
+    "https://user@synthetic.tiktokcdn.com/file",
+    signedUrl + "#private",
+    origin + ":444/file",
+  ]) {
+    const { calls, ingest } = receiver({ url });
+    await assert.rejects(ingest(), rejected);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("redirects, oversized or mismatched bodies and unsafe scans never publish bytes", async () => {
+  const headers = { "content-type": "video/mp4" };
+  for (const response of [
+    new Response(null, { status: 302 }),
+    new Response(mp4, {
+      headers: { ...headers, "content-length": "50000001" },
+    }),
+    new Response(mp4, { headers: { ...headers, "content-length": "42" } }),
+    new Response(png, { headers }),
+    new Response(mp4, { headers: { "content-type": "image/png" } }),
+    new Response(null, { headers }),
+  ]) {
+    const { ingest, stores, scans } = receiver({ response });
+    await assert.rejects(ingest(), rejected);
+    assert.deepEqual([stores.length, scans.length], [0, 0]);
+  }
+  for (const scan of ["INFECTED", "ERROR"]) {
+    const { ingest, stores, scans } = receiver({
+      response: new Response(mp4, { headers }),
+      scan,
+    });
+    await assert.rejects(ingest(), rejected);
+    assert.deepEqual([stores.length, scans.length], [0, 1]);
+  }
+});
+
+test("an expired capability request cannot start a late upload", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = Promise.withResolvers(),
+    started = Promise.withResolvers();
+  let calls = 0;
+  const { adapter } = setup({
+    reserveReply: async (req) => approved(req),
+    transport: async (_, init) => {
+      calls++;
+      started.resolve(init.signal);
+      return pending.promise;
+    },
+  });
+  const send = adapter.sendCanonicalMessage(local);
+  const signal = await started.promise;
+  t.mock.timers.tick(15000);
+  await assert.rejects(send, { code: "TIKTOK_REPLY_DENIED" });
+  assert.equal(signal.aborted, true);
+  pending.resolve(capability());
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+});
+
+test("JPEG at the provider limit uploads with the approved MIME type", async () => {
+  const bytes = Buffer.alloc(3000000);
+  bytes.set([255, 216, 255]);
+  let file;
+  const { adapter } = setup({
+    reserveReply: async (req) => {
+      const grant = approved(req, bytes);
+      grant.image.asset.mimeType = "image/jpeg";
+      return grant;
+    },
+    transport: async (_, init) => {
+      if (init.method === "GET") return capability();
+      if (init.body instanceof FormData) {
+        file = init.body.get("file");
+        return Response.json({ code: 0, data: { media_id: "uploaded" } });
+      }
+      return Response.json({
+        code: 0,
+        data: { message: { message_id: "accepted" } },
+      });
+    },
+  });
+  await adapter.sendCanonicalMessage(local);
+  assert.equal(file.size, 3000000);
+  assert.equal(file.type, "image/jpeg");
 });

@@ -86,6 +86,9 @@
 .identifier { direction: ltr; unicode-bidi: isolate; }
 .tableScroll td bdi { overflow-wrap: break-word; }
 .tableScroll .numbers { white-space: nowrap; }
+.healthIssues { padding: var(--wx-space-4); overflow-wrap: anywhere; }
+.healthIssues h2 { margin: 0; font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); }
+.healthIssues p { margin: var(--wx-space-3) 0 0; }
 .progress { min-width: 8rem; }
 .progress>span { display: block; overflow: hidden; height: var(--wx-space-1); margin-bottom: var(--wx-space-1); border-radius: var(--wx-radius-control); background: var(--wx-hue-gray-soft); }
 .progress i { display: block; height: 100%; border-radius: inherit; background: var(--wx-color-accent-solid); }
@@ -261,6 +264,9 @@
   .tableScroll td { height: auto; border: 0; padding: 0; }
   .tableScroll td:first-child { flex: 0 0 100%; }
   .tableScroll td:empty { display: none; }
+  .healthTable tbody tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
+  .healthTable tbody th { height: auto; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .healthTable tbody td:first-of-type { justify-self: end; }
   .tenantsTable tbody tr { display: grid; align-items: start; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "name status" "progress updated"; gap: var(--wx-space-2) var(--wx-space-3); padding: var(--wx-space-3) var(--wx-space-1); }
   .tenantsTable[data-has-numbers="true"] tbody tr { grid-template-areas: "name status" "plan numbers" "progress updated"; }
   .tenantsTable tbody td { display: block; min-inline-size: 0; }

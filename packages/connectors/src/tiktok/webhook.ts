@@ -11,6 +11,7 @@ export const identifier = z
   .min(1)
   .max(512)
   .regex(/^[^\s\p{Cc}]+$/u);
+export const mediaId = identifier.refine((id) => !id.includes("://"));
 export const buttonId = z
   .string()
   .max(40)
@@ -44,8 +45,8 @@ const inbound = z
       .optional(),
     type: z.enum(["text", "image", "video", "share_post", "template"]),
     text: z.object({ body: z.string().min(1).max(65536) }).optional(),
-    image: z.object({ media_id: identifier }).optional(),
-    video: z.object({ media_id: identifier }).optional(),
+    image: z.object({ media_id: mediaId }).optional(),
+    video: z.object({ media_id: mediaId }).optional(),
     share_post: z.object({ video_id: identifier }).optional(),
     template: z
       .object({

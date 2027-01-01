@@ -1,15 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-const migrationFilenamePattern = /^(?:[0-9]{4}|20[0-9]{12})_[a-z0-9_]+\.sql$/u;
-const isMigrationFilename = (name) =>
-  typeof name === "string" && migrationFilenamePattern.test(name);
-const migrationKind = (name) =>
-  !isMigrationFilename(name)
-    ? null
-    : name.startsWith("20")
-      ? "timestamp"
-      : "legacy";
+import { migrationKind } from "../packages/core/src/migration-format.mjs";
 
 const migration = /^(services\/[^/]+\/migrations)\/([^/]+)$/u;
 const numberLabel = (number) => String(number).padStart(4, "0");
@@ -47,16 +39,6 @@ function migrationsByDirectory(paths) {
     const match = migration.exec(path);
     if (!match) continue;
     const [, directory, file] = match;
-    if (!isMigrationFilename(file)) {
-      if (!directories.has(directory))
-        directories.set(directory, {
-          legacy: new Map(),
-          timestamps: [],
-          invalid: [],
-        });
-      directories.get(directory).invalid.push(path);
-      continue;
-    }
     const kind = migrationKind(file);
     if (!directories.has(directory))
       directories.set(directory, {
@@ -65,7 +47,8 @@ function migrationsByDirectory(paths) {
         invalid: [],
       });
     const bucket = directories.get(directory);
-    if (kind === "timestamp") bucket.timestamps.push(path);
+    if (!kind) bucket.invalid.push(path);
+    else if (kind === "timestamp") bucket.timestamps.push(path);
     else {
       const number = Number(file.slice(0, 4));
       if (!bucket.legacy.has(number)) bucket.legacy.set(number, []);

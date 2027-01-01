@@ -55,13 +55,14 @@ export function browserCaseId({ locale, role }, titlePath) {
   return `${locale}/${role}/${titlePath.join(" › ")}`;
 }
 
-export function listedBrowserCases(report, context) {
+export function listedBrowserCases(report, context, { includeTitlePath = false } = {}) {
   assert.deepEqual(report.errors, [], "Playwright discovery failed");
   const cases = [];
   const visit = (suite, parents) => {
     const titles = [...parents, suite.title];
     for (const spec of suite.specs ?? []) for (const test of spec.tests) {
-      cases.push({ id: browserCaseId(context, [test.projectName, ...titles, spec.title]), file: spec.file,
+      const titlePath = [test.projectName, ...titles, spec.title];
+      cases.push({ id: browserCaseId(context, titlePath), file: spec.file, ...(includeTitlePath ? { titlePath } : {}),
         project: test.projectName, title: spec.title, expectedStatus: test.expectedStatus });
     }
     for (const child of suite.suites ?? []) visit(child, titles);

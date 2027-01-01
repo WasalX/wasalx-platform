@@ -3,12 +3,20 @@ import {
   normalizeChannelType,
   resolveConversationChannel,
 } from "./channels-catalog.ts";
-import type {
-  Conversation,
-  ConversationListInput,
-  ConversationView,
-} from "./conversations-contract";
-import type { InboxTicket } from "./inbox-contract";
+import {
+  parseConversation,
+  parseConversationPage,
+  type Conversation,
+  type ConversationListInput,
+  type ConversationPage,
+  type ConversationView,
+} from "./conversations-contract.ts";
+import {
+  statusOf,
+  type InboxTicket,
+  type InboxPage,
+} from "./inbox-contract.ts";
+import type { WorkspaceExecutor } from "../app/settings/workspace-executor";
 
 export type ConversationFilters = {
   view: ConversationView;
@@ -112,7 +120,7 @@ export function filterConversationsByChannel(
 }
 
 // The legacy server rejects unknown keys. Only email maps to one server kind.
-export function serverConversationFilters(
+export function legacyConversationFilters(
   filters: ConversationFilters,
 ): ConversationFilters {
   return {
@@ -128,13 +136,19 @@ export function conversationListInput(
   limit: number,
   cursor?: string,
 ): ConversationListInput {
-  const { kind } = serverConversationFilters(filters);
+  const { kind, channel } = filters;
+  // OTHER groups unknown and missing metadata. It is not a server channel.
+  const concrete =
+    channel &&
+    channel !== "OTHER" &&
+    channelBadgeFor(channel).channel === channel;
   // Pasted text can hold tabs or line breaks, which the search refuses.
   const search = query.replace(/\p{Cc}+/gu, " ").trim();
   return {
     view: filters.view,
     limit,
     ...(kind ? { kind } : {}),
+    ...(concrete ? { channel } : {}),
     ...(filters.closed ? { closed: true } : {}),
     ...(filters.unassigned ? { unassigned: true } : {}),
     ...(filters.team ? { team_id: filters.team } : {}),
@@ -142,6 +156,79 @@ export function conversationListInput(
     ...(filters.tag ? { tag: filters.tag } : {}),
     ...(search ? { query: search } : {}),
     ...(cursor ? { cursor } : {}),
+  };
+}
+
+export type ConversationListMode = "current" | "legacy" | "basic";
+
+/** A cursor must be continued with the same operation and filters that issued it. */
+export async function fetchConversationPage(
+  execute: WorkspaceExecutor,
+  filters: ConversationFilters,
+  query: string,
+  limit: number,
+  cursor: string | null,
+  mode: ConversationListMode,
+  signal?: AbortSignal,
+): Promise<{
+  items: Conversation[];
+  next_cursor: string | null;
+  counts: ConversationPage["counts"] | null;
+  mode: ConversationListMode;
+}> {
+  const input = conversationListInput(
+    mode === "legacy" ? legacyConversationFilters(filters) : filters,
+    query,
+    limit,
+    cursor ?? undefined,
+  );
+  if (mode !== "basic") {
+    try {
+      const page = parseConversationPage(
+        await execute<unknown>("CONVERSATION_LIST", input, signal),
+      );
+      // Never present broad totals for a local filter or an ignored channel key.
+      const scoped =
+        !filters.channel ||
+        (input.channel &&
+          page.items.every((item) => item.channel === input.channel));
+      return { ...page, mode, counts: scoped ? page.counts : null };
+    } catch (failure) {
+      const status = statusOf(failure);
+      if (cursor || signal?.aborted || !conversationListUnsupported(status))
+        throw failure;
+      // Older add-ons reject the new key. Keep their shared list before falling back to cases.
+      if (input.channel && (status === 400 || status === 422))
+        return fetchConversationPage(
+          execute,
+          filters,
+          query,
+          limit,
+          null,
+          "legacy",
+          signal,
+        );
+    }
+  }
+  const page = await execute<InboxPage<InboxTicket>>(
+    "LIST",
+    {
+      limit,
+      ...(input.query ? { query: input.query } : {}),
+      state: filters.closed ? "closed" : "open",
+      ...(cursor ? { before: cursor } : {}),
+    },
+    signal,
+  );
+  if (page.next_cursor !== null && typeof page.next_cursor !== "string")
+    throw new Error("Invalid case cursor");
+  return {
+    items: page.items.map((ticket) =>
+      parseConversation(conversationFromTicket(ticket)),
+    ),
+    next_cursor: page.next_cursor,
+    counts: null,
+    mode: "basic",
   };
 }
 
