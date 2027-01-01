@@ -26,18 +26,24 @@ const hook = registerHooks({
     }
     if (
       context.parentURL &&
-      decodeURIComponent(context.parentURL).endsWith("/app/api/platform-console/[...path]/route.ts") &&
+      decodeURIComponent(context.parentURL).endsWith(
+        "/app/api/platform-console/[...path]/route.ts",
+      ) &&
       specifier.startsWith("../../../../lib/") &&
       !specifier.endsWith(".ts")
     ) {
-      return nextResolve(new URL(`${specifier}.ts`, context.parentURL).href, context);
+      return nextResolve(
+        new URL(`${specifier}.ts`, context.parentURL).href,
+        context,
+      );
     }
     return nextResolve(specifier, context);
   },
 });
-const route = await import("../app/api/platform-console/[...path]/route.ts").finally(() =>
-  hook.deregister(),
-);
+const route =
+  await import("../app/api/platform-console/[...path]/route.ts").finally(() =>
+    hook.deregister(),
+  );
 const id = "11000000-0000-4000-8000-000000000001";
 const operator = { csrfToken: "fixture-csrf" };
 const origin = "https://portal.example";
@@ -75,7 +81,12 @@ function fixture(t, upstream) {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (String(url).startsWith("/api/platform-console/")) {
-      return invoke(init.method, url.slice("/api/platform-console/".length), init.body, init.headers);
+      return invoke(
+        init.method,
+        url.slice("/api/platform-console/".length),
+        init.body,
+        init.headers,
+      );
     }
     calls.push({ url: String(url), ...init });
     return upstream?.(calls.at(-1)) ?? Response.json({});
@@ -84,7 +95,10 @@ function fixture(t, upstream) {
     method,
     path,
     body,
-    headers = { "content-type": "application/json", "x-wasalx-platform-csrf": operator.csrfToken },
+    headers = {
+      "content-type": "application/json",
+      "x-wasalx-platform-csrf": operator.csrfToken,
+    },
   ) {
     return route[method](
       new Request(`${origin}/api/platform-console/${path}`, {
@@ -92,7 +106,11 @@ function fixture(t, upstream) {
         headers: { origin, cookie, ...headers },
         body,
       }),
-      { params: Promise.resolve({ path: path.split("?")[0].split("/").map(decodeURIComponent) }) },
+      {
+        params: Promise.resolve({
+          path: path.split("?")[0].split("/").map(decodeURIComponent),
+        }),
+      },
     );
   }
   return { calls, invoke };
@@ -106,12 +124,19 @@ test("registry loads, saves a typed value at its displayed version and returns t
     updatedAt: "2026-01-01T00:00:00Z",
   };
   const { calls } = fixture(t, async ({ method, body, headers, url }) => {
-    const request = { platformOperator: { subject: "fixture-operator" }, id: headers["x-request-id"] };
+    const request = {
+      platformOperator: { subject: "fixture-operator" },
+      id: headers["x-request-id"],
+    };
     try {
       return Response.json(
         method === "GET"
           ? await controller.registry()
-          : await controller.setPlatformSetting(request, url.split("/").at(-1), JSON.parse(body)),
+          : await controller.setPlatformSetting(
+              request,
+              url.split("/").at(-1),
+              JSON.parse(body),
+            ),
       );
     } catch (error) {
       return Response.json(error.getResponse(), { status: error.getStatus() });
@@ -124,7 +149,8 @@ test("registry loads, saves a typed value at its displayed version and returns t
       platformSettings: async () => ({ items: [setting] }),
       setPlatformSetting: async (key, value, version, actor, requestId) => {
         writes.push({ key, value, version, actor, requestId });
-        if (version !== setting.version) throw Object.assign(new Error(), { code: "40001" });
+        if (version !== setting.version)
+          throw Object.assign(new Error(), { code: "40001" });
         setting = { ...setting, value, version: version + 1 };
         return setting;
       },
@@ -136,10 +162,13 @@ test("registry loads, saves a typed value at its displayed version and returns t
   assert.deepEqual(original, setting);
   const path = `${registry}/${original.key}`;
   const value = { inApp: false, email: true };
-  const save = (body) => platformRequest(operator, path, { method: "PUT", body });
+  const save = (body) =>
+    platformRequest(operator, path, { method: "PUT", body });
   const saved = await save({ value, expectedVersion: original.version });
   assert.deepEqual(saved, { ...original, value, version: 4 });
-  assert.deepEqual(await platformRequest(operator, registry), { items: [saved] });
+  assert.deepEqual(await platformRequest(operator, registry), {
+    items: [saved],
+  });
   assert.deepEqual(
     calls.map(({ method, url }) => [method, url]),
     [
@@ -174,14 +203,22 @@ test("registry loads, saves a typed value at its displayed version and returns t
 });
 
 test("only canonical registry keys and status records reach platform v1, with session authority and no caching", async (t) => {
-  const snapshot = { components: [], incidents: [], maintenance: [], notices: [] };
+  const snapshot = {
+    components: [],
+    incidents: [],
+    maintenance: [],
+    notices: [],
+  };
   const { invoke, calls } = fixture(t, ({ method }) => {
     if (method === "GET") return Response.json(snapshot);
     return Response.json({}, { status: method === "POST" ? 201 : 200 });
   });
   for (const key of PLATFORM_SETTING_KEYS) {
     const path = `${registry}/${key}`;
-    const body = JSON.stringify({ value: PLATFORM_SETTING_DEFAULTS[key], expectedVersion: 1 });
+    const body = JSON.stringify({
+      value: PLATFORM_SETTING_DEFAULTS[key],
+      expectedVersion: 1,
+    });
     const response = await invoke("PUT", path, body);
     assert.equal(response.status, 200);
     assert.equal(calls.at(-1).url, control + path);
@@ -189,16 +226,35 @@ test("only canonical registry keys and status records reach platform v1, with se
   }
   assert.deepEqual(await platformRequest(operator, "status"), snapshot);
   assert.equal(calls.at(-1).url, control + "status");
-  const text = { titleEn: "Update", titleAr: "تحديث", bodyEn: "Messages", bodyAr: "الرسائل" };
+  const text = {
+    titleEn: "Update",
+    titleAr: "تحديث",
+    bodyEn: "Messages",
+    bodyAr: "الرسائل",
+  };
   const startsAt = "2026-01-02T00:00:00Z";
   const records = {
     component: payload,
     incident: { ...text, state: "INVESTIGATING", startedAt: startsAt },
-    maintenance: { ...text, startsAt, endsAt: "2026-01-02T01:00:00Z", timeZone: "Asia/Riyadh" },
-    notice: { ...text, scope: "GLOBAL", startsAt, acknowledgementRequired: true },
+    maintenance: {
+      ...text,
+      startsAt,
+      endsAt: "2026-01-02T01:00:00Z",
+      timeZone: "Asia/Riyadh",
+    },
+    notice: {
+      ...text,
+      scope: "GLOBAL",
+      startsAt,
+      acknowledgementRequired: true,
+    },
   };
   for (const [kind, record] of Object.entries(records)) {
-    for (const query of ["", "?expectedVersion=4", "?requestId=fixture-1&expectedVersion=5"]) {
+    for (const query of [
+      "",
+      "?expectedVersion=4",
+      "?requestId=fixture-1&expectedVersion=5",
+    ]) {
       const path = `status/${kind}/${id}${query}`;
       const response = await invoke("POST", path, JSON.stringify(record), {
         "content-type": "application/json",
@@ -260,7 +316,13 @@ test("near misses return 404, and invalid query, tenant and mutation contexts ne
     ].map((query) => ["POST", component + "?" + query]),
   ])
     assert.equal(
-      (await invoke(method, path, method === "GET" ? undefined : JSON.stringify(payload))).status,
+      (
+        await invoke(
+          method,
+          path,
+          method === "GET" ? undefined : JSON.stringify(payload),
+        )
+      ).status,
       400,
       path,
     );
@@ -316,20 +378,39 @@ test("operator guard requires settings management even to read tenant-targeted s
     [PlatformStatusController, "snapshot", "GET"],
     [PlatformStatusController, "save", "POST"],
   ]) {
-    assert.ok(Reflect.getMetadata("__guards__", controller).includes(PlatformOperatorGuard));
+    assert.ok(
+      Reflect.getMetadata("__guards__", controller).includes(
+        PlatformOperatorGuard,
+      ),
+    );
+    const request = { method, headers: {}, id: "fixture-request" };
     const context = {
       getClass: () => controller,
       getHandler: () => controller.prototype[name],
-      switchToHttp: () => ({ getRequest: () => ({ method, headers: {}, id: "fixture-request" }) }),
+      switchToHttp: () => ({ getRequest: () => request }),
     };
     roles = ["platform_owner"];
     assert.equal(await guard.canActivate(context), true);
-    for (roles of [["viewer"], ["support"], ["reviewer"], ["finance"], ["workspace_manager"], []]) {
+    for (roles of [
+      ["viewer"],
+      ["support"],
+      ["reviewer"],
+      ["finance"],
+      ["workspace_manager"],
+      [],
+    ]) {
       await assert.rejects(
         guard.canActivate(context),
-        (error) => error.getStatus() === 403 && error.message === "Missing permission settings:manage",
+        (error) =>
+          error.getStatus() === 403 &&
+          error.message === "Missing permission settings:manage",
         `${roles.join() || "unassigned"} must not access ${controller.name}.${name}`,
       );
+      if (roles[0] === "viewer") {
+        assert.deepEqual(request.platformOperator.permissions, [
+          "platform:read",
+        ]);
+      }
       assert.equal(denied.pop(), "operator.permission_denied");
     }
   }
@@ -342,7 +423,8 @@ test("status creates omit the version, edits bind it to the request and conflict
       isConfigured: () => true,
       saveStatusRecord: async (...args) => {
         writes.push(args);
-        if (args[2] !== null && args[2] !== 1) throw Object.assign(new Error(), { code: "40001" });
+        if (args[2] !== null && args[2] !== 1)
+          throw Object.assign(new Error(), { code: "40001" });
         return { id, kind: "component", version: (args[2] ?? 0) + 1 };
       },
     }),
@@ -368,9 +450,17 @@ test("status creates omit the version, edits bind it to the request and conflict
     ["", null],
     ["?expectedVersion=1&requestId=fixture-2", 1],
   ]) {
-    const response = await invoke("POST", component + query, JSON.stringify(payload));
+    const response = await invoke(
+      "POST",
+      component + query,
+      JSON.stringify(payload),
+    );
     assert.equal(response.status, 201);
-    assert.deepEqual(await response.json(), { id, kind: "component", version: (expected ?? 0) + 1 });
+    assert.deepEqual(await response.json(), {
+      id,
+      kind: "component",
+      version: (expected ?? 0) + 1,
+    });
     assert.deepEqual(writes.at(-1), [
       "component",
       id,
@@ -381,7 +471,13 @@ test("status creates omit the version, edits bind it to the request and conflict
     ]);
   }
   assert.equal(
-    (await invoke("POST", component + "?expectedVersion=7", JSON.stringify(payload))).status,
+    (
+      await invoke(
+        "POST",
+        component + "?expectedVersion=7",
+        JSON.stringify(payload),
+      )
+    ).status,
     409,
   );
 });
