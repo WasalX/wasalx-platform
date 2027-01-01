@@ -14,6 +14,7 @@ import {
 import { secretReference } from "../custom-http/schema.js";
 import { ProviderError } from "../types.js";
 
+export const SLACK_API_BASE = "https://slack.com/api";
 const AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";
 const TTL_MS = 10 * 60_000;
 const stateSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
@@ -152,6 +153,7 @@ export type SlackOAuthDependencies = {
 
 const grantSchema = z.object({
   ok: z.literal(true),
+  error: z.never().optional(),
   token_type: z.literal("bot"),
   access_token: z
     .string()
@@ -176,6 +178,8 @@ const grantSchema = z.object({
 });
 const authTest = z.object({
   ok: z.literal(true),
+  error: z.never().optional(),
+  app_id: appId.optional(),
   team_id: teamId,
   user_id: botUserId,
   bot_id: z.string().regex(/^B[A-Z0-9]{1,63}$/u),
@@ -184,6 +188,42 @@ const authTest = z.object({
 
 export { identity as SlackIdentitySchema, authTest as SlackAuthTestSchema };
 export const SlackBotTokenSchema = grantSchema.shape.access_token;
+
+export const SlackBotCredentialSchema = z.strictObject({
+  accessToken: SlackBotTokenSchema,
+});
+export const SlackReservedInstallationSchema = contextSchema
+  .pick({ tenantId: true, connectionId: true })
+  .extend({ ...identity.shape, secretReference: z.string().max(512) })
+  .refine((binding) => {
+    const prefix = referencePrefix(binding);
+    return (
+      binding.secretReference.startsWith(prefix) &&
+      z
+        .uuidv4()
+        .lowercase()
+        .safeParse(binding.secretReference.slice(prefix.length)).success
+    );
+  });
+
+function referencePrefix(
+  scope: Pick<SlackInstallContext, "tenantId" | "connectionId">,
+) {
+  return `secret://${scope.tenantId}/connections/${scope.connectionId}/slack/`;
+}
+
+// auth.test normally omits app_id. The app binding comes from the verified
+// OAuth grant, keyed to this workspace and bot user, never a caller's hint.
+export function matchesSlackIdentity(
+  expected: Identity,
+  result: z.infer<typeof authTest>,
+) {
+  return (
+    result.team_id === expected.teamId &&
+    result.user_id === expected.botUserId &&
+    (result.app_id === undefined || result.app_id === expected.appId)
+  );
+}
 
 export class SlackOAuthV2 {
   readonly #app: z.output<typeof registration>;
@@ -285,7 +325,7 @@ export class SlackOAuthV2 {
       throw failure("IDENTITY");
     await this.#verify(workspace, grant.access_token);
     try {
-      const reference = `secret://${attempt.tenantId}/connections/${attempt.connectionId}/slack/${randomUUID()}`;
+      const reference = referencePrefix(attempt) + randomUUID();
       const reserved = await this.#deps.reserve(attempt, {
         ...workspace,
         secretReference: reference,
@@ -346,11 +386,7 @@ export class SlackOAuthV2 {
           new URLSearchParams(),
         ),
       );
-      if (
-        result.team_id !== workspace.teamId ||
-        result.user_id !== workspace.botUserId
-      )
-        throw failure("IDENTITY");
+      if (!matchesSlackIdentity(workspace, result)) throw failure("IDENTITY");
     } catch {
       throw failure("IDENTITY");
     }
