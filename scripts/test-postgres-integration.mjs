@@ -98,6 +98,7 @@ import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
+import { verifySupportOversight } from "../tests/support-oversight-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
@@ -113,6 +114,7 @@ import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../test
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
 import { seedLegacyRetryWorkspace, verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
 import { verifyPolicyResolver } from "../tests/policy-resolver-postgres.mjs";
+import { verifyPlatformOperatorAudit } from "../tests/platform-operator-audit-postgres.mjs";
 import { verifyAuditChains } from "../tests/audit-chain-postgres.mjs";
 
 const { shard, report, scenarios, workerDatabase } = parsePostgresShardArgs(process.argv.slice(2));
@@ -1893,6 +1895,7 @@ try{
   const expiredSupportId="29300000-0000-4000-8000-000000000001";
   const boundaryAdmin=new Client({connectionString:adminUrl});await boundaryAdmin.connect();
   try{
+    await verifySupportOversight(boundaryAdmin,supportUrl,[app,provisioning,platformOperations]);
     await boundaryAdmin.query(`INSERT INTO platform_support_access_requests
       (id,tenant_id,operator_subject,operator_email,operator_display_name,reason,requested_duration_seconds,
        state,approved_by,approved_at,access_expires_at)
@@ -6384,59 +6387,12 @@ if(!sharedCorePrerequisitesPassed)throw sharedCoreFailure;
 return sharedCoreSummary;
 }
 
-async function verifyPlatformOperatorAudit(adminUrl, platformOperationsUrl) {
-  const admin = new Client({ connectionString: adminUrl });
-  const platform = new Client({ connectionString: platformOperationsUrl });
-  await Promise.all([admin.connect(), platform.connect()]);
-  const requestId = `platform-denial-grant-${process.pid}-${Date.now()}`;
-  try {
-    assert.deepEqual(
-      (await platform.query(`SELECT
-        has_schema_privilege(current_user,'public','USAGE') AS schema_usage,
-        has_table_privilege(current_user,'public.platform_operations_audit_events','INSERT') AS insert_allowed,
-        has_table_privilege(current_user,'public.platform_operations_audit_events','SELECT') AS select_allowed,
-        has_table_privilege(current_user,'public.platform_operations_audit_events','UPDATE') AS update_allowed,
-        has_table_privilege(current_user,'public.platform_operations_audit_events','DELETE') AS delete_allowed`)).rows,
-      [{ schema_usage: true, insert_allowed: true, select_allowed: false, update_allowed: false, delete_allowed: false }],
-      "platform operator audit client has only the required INSERT privilege",
-    );
-    await platform.query(`INSERT INTO public.platform_operations_audit_events
-      (operator_subject,action,target_type,target_id,safe_metadata,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
-      VALUES ('postgres-platform-operator','operator.permission_denied','platform_operator','unknown',
-        '{"permission":"platform:read"}'::jsonb,$1,$1,
-        '203.0.113.0/24','Synthetic platform operator','DENIED','permission_denied','control_api',NULL)`, [requestId]);
-    assert.deepEqual(
-      (await admin.query(`SELECT operator_subject,action,outcome,failure_code,request_id
-        FROM public.platform_operations_audit_events WHERE request_id=$1`, [requestId])).rows,
-      [{
-        operator_subject: "postgres-platform-operator",
-        action: "operator.permission_denied",
-        outcome: "DENIED",
-        failure_code: "permission_denied",
-        request_id: requestId,
-      }],
-      "platform operator denial audit is durable after the scoped client write",
-    );
-    await assert.rejects(
-      () => platform.query("UPDATE public.platform_operations_audit_events SET action='tampered' WHERE request_id=$1", [requestId]),
-      error => error.code === "42501",
-    );
-    await assert.rejects(
-      () => admin.query("UPDATE public.platform_operations_audit_events SET action='tampered' WHERE request_id=$1", [requestId]),
-      error => error.code === "42501" && /append-only/u.test(error.message),
-    );
-    return { insert_allowed: true, durable: true, append_only: true };
-  } finally {
-    await Promise.all([platform.end(), admin.end()]);
-  }
-}
-
 try{
 await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 if (shouldRun("platformOperatorAudit")) {
   const result = await runRegisteredScenario("platformOperatorAudit", () =>
-    verifyPlatformOperatorAudit(adminUrl, platformOperationsUrl.toString()),
+    verifyPlatformOperatorAudit(adminUrl, appUrl, platformOperationsUrl.toString(), connectorWorkerConfig),
   );
   console.log(JSON.stringify({ platformOperatorAudit: result }));
 }

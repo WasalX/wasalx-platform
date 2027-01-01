@@ -54,13 +54,20 @@ staff notifications. Set `INVITATION_MAILER_INVITATION_BATCH_SIZE` and
 needs different throughput. Both default to `INVITATION_MAILER_BATCH_SIZE` and
 remain capped at 100 jobs per drain.
 
-The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL user needs access to that prefix. When Redis is unavailable, replicas count member requests locally. API key, invitation email and public address checks fail closed with `503 RATE_LIMIT_UNAVAILABLE` and `Retry-After`. A quota denial returns `429 RATE_LIMITED` and `Retry-After`. Only quota denials increment the key’s quota counter.
+The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL user needs access to that prefix. When Redis is unavailable, replicas count member requests locally. API key, invitation email, provider ping and public address checks fail closed with `503 RATE_LIMIT_UNAVAILABLE` and `Retry-After`. A quota denial returns `429 RATE_LIMITED` and `Retry-After`. Only quota denials increment the key’s quota counter.
 
 - **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each API key unless the key has its own limit. A rotated key counts toward the workspace limit while it remains usable. Revoking the old key ends that overlap immediately and leaves its successor active. Zero-grace rotation works at the limit.
 - **Invitation email:** `RATE_LIMIT_INVITATIONS_PER_HOUR` (200) invitations and resends for each workspace.
+- **Custom provider pings** share `RATE_LIMIT_PROVIDER_PINGS_PER_MINUTE` (10, range 1–60) across workspace administrators.
 - **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
+
+## Custom provider draft ping
+
+Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public and the connection uses one validated address. The probe omits the configured path, query, headers and credentials and never follows redirects.
+
+HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
 ## Background tenant sync
 

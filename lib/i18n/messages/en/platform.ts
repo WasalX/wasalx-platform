@@ -201,6 +201,7 @@ export const englishPlatformMessages = {
   "platform.support.duration": "Requested duration",
   "platform.support.accessExpires": "Access expires",
   "platform.support.requestExpires": "Request expires",
+  "platform.support.readOnly": "Another operator’s request · View only",
   "platform.support.reason": "Reason",
   "platform.support.authorizedMetadata": "Authorized operational metadata",
   "platform.support.tenantState": "Workspace",

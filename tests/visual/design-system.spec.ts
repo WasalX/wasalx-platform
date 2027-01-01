@@ -1,11 +1,61 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash } from "node:crypto";
 import { formatNumber } from "../../lib/i18n/format.ts";
+import { englishPing } from "../../lib/i18n/messages/en/provider-ping.ts";
+import { arabicPing } from "../../lib/i18n/messages/ar/provider-ping.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { expectFieldError } from "../e2e/field-errors";
 import { expectFocusOn, runHeldAction } from "../e2e/held-action";
 import { expect, test } from "@playwright/test";
+
+for (const [story, labels] of [["english", englishPing], ["arabic", arabicPing]] as const) {
+  test(`provider ping keeps only the current server check in ${story}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/iframe.html?id=product-provider-ping--${story}&viewMode=story&globals=a11y.manual:!true`);
+    const main = page.getByRole("main");
+    const panel = main.getByRole("region", { name: labels.title });
+    const button = panel.getByRole("button");
+    const status = panel.getByRole("status");
+    const response = main.getByRole("combobox");
+    const address = main.getByRole("textbox");
+    await expect(panel).toContainText(labels.scope);
+    await expect(panel).not.toContainText("/messages");
+    await pressWhenReady(button, "Enter");
+    await expect(status).toContainText(labels.REACHABLE);
+    await expect(status).toContainText(formatNumber(86, story === "arabic" ? "ar" : "en"));
+    await expect(status).not.toContainText("503");
+    await expect(main).toHaveAttribute("data-result", "REACHABLE");
+
+    await response.selectOption("pending");
+    await pressWhenReady(button, "Enter");
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute("aria-busy", "true");
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(main).not.toHaveAttribute("data-result");
+    await address.fill("https://provider.example.test/edited");
+    await expect(button).toHaveText(labels.check);
+    await expect(status).toBeEmpty();
+    await response.selectOption("TIMEOUT");
+    await button.click();
+    await expect(status).toContainText(labels.TIMEOUT);
+    await main.getByRole("button", { name: labels.release }).click();
+    await expect(main).toHaveAttribute("data-result", "TIMEOUT");
+    await expect(status).toContainText(labels.TIMEOUT);
+
+    for (const scenario of ["REDIRECT_BLOCKED", "INVALID_URL", "limited", "unavailable"] as const) {
+      await response.selectOption(scenario);
+      await button.click();
+      await expect(status).toContainText(labels[scenario]);
+      if (scenario !== "REDIRECT_BLOCKED") await expect(main).not.toHaveAttribute("data-result");
+    }
+    await address.fill("https://user:pass@provider.example.test/");
+    await expect(button).toBeDisabled();
+    await expect(status).toHaveText(labels.INVALID_URL);
+    await expect(panel).not.toContainText("user:pass");
+    expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+}
 
 const visualStories = [
   "design-system-foundation--light-tokens",

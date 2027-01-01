@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import {
   CanonicalMessageSchema,
+  ChannelCapabilitiesSchema,
   type CanonicalMessage,
 } from "../../../core/src/messaging-contract.js";
 import { normalizeSmsE164 } from "../../../core/src/sms.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
+import type { CustomProviderDefinition } from "../custom-http/schema.js";
 import type { OutboundResult } from "../custom-http/ssrf.js";
 import { ProviderError } from "../types.js";
 
@@ -17,6 +19,23 @@ export type SmsDispatch<Request> = {
     request: Scope & Request & { retries: 0; idempotencyKey: string },
   ): Promise<OutboundResult>;
 };
+
+export function smsCapabilities(preset: CustomProviderDefinition) {
+  return ChannelCapabilitiesSchema.parse({
+    text: preset.capabilities.sendText && preset.capabilities.receiveText,
+    deliveryReceipts: preset.capabilities.receipts,
+    direct: true,
+    media: false,
+    groups: false,
+    location: false,
+    choices: "NONE",
+    templates: false,
+    flows: false,
+    reactions: false,
+    customerServiceWindowSeconds: null,
+    authModes: ["API_KEY"],
+  });
+}
 
 export function unknownOutcome() {
   return new ProviderError(
@@ -71,7 +90,7 @@ export async function dispatchSms<Request>(
   messageId: string,
   dependencies: SmsDispatch<Request>,
   request: Request,
-) {
+): Promise<OutboundResult> {
   const idempotencyKey = createHash("sha256")
     .update(JSON.stringify([scope.tenantId, scope.connectionId, messageId]))
     .digest("hex");
@@ -92,7 +111,7 @@ export async function dispatchSms<Request>(
       "SMS_SEND_BLOCKED",
     );
 
-  let result;
+  let result: OutboundResult;
   try {
     result = await dependencies.send({
       ...request,
@@ -101,7 +120,7 @@ export async function dispatchSms<Request>(
       retries: 0,
     });
   } catch {
-    throw unknownOutcome();
+    return { state: "OUTCOME_UNKNOWN", attempts: 1 };
   }
   if (
     !result ||
@@ -110,6 +129,8 @@ export async function dispatchSms<Request>(
     !Number.isInteger(result.status) ||
     result.status === undefined
   )
-    throw unknownOutcome();
+    // A multipart provider may still have returned accepted IDs. Allow
+    // reconciliation while preventing an ambiguous response from succeeding.
+    return { ...result, state: "OUTCOME_UNKNOWN" };
   return result;
 }

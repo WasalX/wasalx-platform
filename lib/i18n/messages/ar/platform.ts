@@ -198,6 +198,7 @@ export const arabicPlatformMessages = {
   "platform.support.duration": "المدة المطلوبة",
   "platform.support.accessExpires": "تنتهي الصلاحية",
   "platform.support.requestExpires": "ينتهي الطلب",
+  "platform.support.readOnly": "طلب مشغّل آخر · للعرض فقط",
   "platform.support.reason": "السبب",
   "platform.support.authorizedMetadata":
     "البيانات الوصفية التشغيلية المصرح بها",
