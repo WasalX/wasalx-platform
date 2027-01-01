@@ -1,4 +1,9 @@
 import { parseAccessRequest } from "@wasalx/core/access-request";
+import {
+  messagingState,
+  parsePublicStatus,
+  publicStatusAt,
+} from "@wasalx/core/platform-status";
 import { isWorkspaceSize } from "@wasalx/core/workspace-sizes";
 import { recordStructuredLog } from "@wasalx/observability";
 import {
@@ -66,19 +71,20 @@ export class PublicSiteController implements OnModuleInit, OnModuleDestroy {
   @Get("status")
   @Header("Cache-Control", "no-store")
   async status() {
-    const [database, queue, secrets, workers] = await Promise.all([
+    const [database, queue, secrets, workers, overview] = await Promise.all([
       this.database.ready().catch(() => false),
       this.drain.ready(),
       this.secrets.ready(),
       this.database.publicMessagingState().catch(() => "unknown"),
+      this.database
+        .publicStatusOverview()
+        .then((value) => publicStatusAt(parsePublicStatus(value), new Date()))
+        // Missing arrays signal an unavailable projection, never a healthy empty list.
+        .catch(() => undefined),
     ]);
-    const overview = await (typeof this.database.publicStatusOverview ===
-    "function"
-      ? this.database.publicStatusOverview().catch(() => undefined)
-      : Promise.resolve(undefined));
     return {
       workspace: !database ? "outage" : secrets ? "operational" : "degraded",
-      messaging: queue ? workers : "outage",
+      messaging: queue ? messagingState(workers) : "outage",
       ...(overview ?? {}),
     };
   }
