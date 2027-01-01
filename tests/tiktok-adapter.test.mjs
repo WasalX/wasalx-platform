@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { MediaService } from "../services/connector-worker/dist/packages/core/src/media.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
+import { getSharedOutboundHttpPool } from "../services/connector-worker/dist/packages/core/src/http-pool.js";
+import { createTikTokRuntime } from "../services/connector-worker/dist/packages/connectors/src/tiktok/runtime.js";
 import {
   createTikTokAdapter,
   validateTikTokConfig,
@@ -207,22 +210,26 @@ test("maps provider media IDs without URLs, Q&A cards and answer identifiers", a
   assert.deepEqual(post.mediaAttachments, [
     { type: "OTHER", providerMediaId: "item", metadata },
   ]);
-  await adapter.sendCanonicalMessage(card("QA_BUTTON_CARD", "Yes"));
-  const id = calls[0].body.template.buttons[0].id;
-  assert.equal(id, "option one");
-  const template = {
-    type: "qa_button_card",
-    elements: [{ title: "OK?", buttons: [{ type: "REPLY", text: "Yes", id }] }],
-  };
-  assert.deepEqual(
-    (await receive("template", { template })).interactive,
-    template,
-  );
-  const answer = { reply_source_msg_id: "m2", reply_source_unique_id: id };
-  const text = { body: "Yes" };
-  const m = await receive("text", { text, reply_source_payload: answer });
-  assert.equal(m.type, "CHOICE");
-  assert.deepEqual(m.interactive, answer);
+  for (const type of ["QA_BUTTON_CARD", "QA_LINK_CARD"]) {
+    await adapter.sendCanonicalMessage(card(type, "Yes"));
+    const id = calls.pop().body.template.buttons[0].id;
+    assert.equal(id, "option one");
+    const template = {
+      type: type.toLowerCase(),
+      elements: [
+        { title: "OK?", buttons: [{ type: "REPLY", text: "Yes", id }] },
+      ],
+    };
+    assert.deepEqual(
+      (await receive("template", { template })).interactive,
+      template,
+    );
+    const answer = { reply_source_msg_id: "m2", reply_source_unique_id: id };
+    const text = { body: "Yes" };
+    const m = await receive("text", { text, reply_source_payload: answer });
+    assert.equal(m.type, "CHOICE");
+    assert.deepEqual(m.interactive, answer);
+  }
 });
 
 test("unapproved accounts and missing permissions fail closed, including extra US reviews", () => {
@@ -232,6 +239,8 @@ test("unapproved accounts and missing permissions fail closed, including extra U
   );
   for (const invalid of [
     { scope: "message.list.send" },
+    { scope: account.scope + ",message.list.send" },
+    { scope: account.scope + ",invalid scope" },
     { revisionId: undefined },
     { appSecret: "" },
     { appSecret: "secret://synthetic/app" },
@@ -490,6 +499,9 @@ function approved(req, bytes = png) {
   return grant;
 }
 
+const uploadCheck =
+  "capabilities/get/?business_id=shop&conversation_id=room%2B1%3D&conversation_type=STRANGER&capability_types=%5B%22IMAGE_SEND%22%5D";
+
 test("a single reservation gates IMAGE_SEND, multipart upload and the existing dispatch", async () => {
   const calls = [];
   const bytes = Buffer.from(png);
@@ -523,11 +535,7 @@ test("a single reservation gates IMAGE_SEND, multipart upload and the existing d
     imageSource: "LOCAL",
     assetId: "stored",
   });
-  assert.equal(
-    check.url,
-    base +
-      "capabilities/get/?business_id=shop&conversation_id=room%2B1%3D&conversation_type=STRANGER&capability_types=%5B%22IMAGE_SEND%22%5D",
-  );
+  assert.equal(check.url, base + uploadCheck);
   for (const call of [check, upload, send]) {
     assert.equal(call.headers["Access-Token"], account.accessToken);
     assert.equal(call.redirect, "error");
@@ -882,4 +890,490 @@ test("JPEG at the provider limit uploads with the approved MIME type", async () 
   await adapter.sendCanonicalMessage(local);
   assert.equal(file.size, 3000000);
   assert.equal(file.type, "image/jpeg");
+});
+
+const target = {
+  ...binding,
+  version: 4,
+  provider: "tiktok",
+  routeId: "owned-route",
+};
+function evidence() {
+  const proof = () => ({
+    binding: { ...target },
+    verifiedAtMs: now - 1000,
+    expiresAtMs: now + 30000,
+  });
+  return {
+    approval: {
+      ...proof(),
+      value: { businessMessagingApproved: true, privacyReviewPassed: true },
+    },
+    region: {
+      ...proof(),
+      value: { signupRegion: "REST_OF_WORLD", ownerOver18: true },
+    },
+    route: {
+      ...proof(),
+      level: "APP",
+      eventType: "DIRECT_MESSAGE",
+      owned: true,
+      active: true,
+    },
+    grant: {
+      ...proof(),
+      active: true,
+      kind: "DELEGATED",
+      tokenExpiresAtMs: account.expiresAtMs,
+      value: {
+        appSecret: account.appSecret,
+        accessToken: account.accessToken,
+        scope: account.scope,
+        hasAdvancedAccess: true,
+      },
+    },
+  };
+}
+function runtime(overrides = {}, proof = evidence(), expected = target) {
+  return createTikTokRuntime(expected, proof, {
+    now: () => now,
+    reserveReply: async (req) => reservation(req),
+    fetchImpl: async () => {
+      throw new Error("Unexpected request");
+    },
+    ...overrides,
+  });
+}
+function canonical(result) {
+  assert.equal(result.status, "TIKTOK_READY");
+  return result.registry.getCanonical("tiktok");
+}
+
+test("one fresh scoped registry authenticates the webhook and dispatches an authorized reply through the shared pool", async (t) => {
+  const compose = t.mock.method(getSharedOutboundHttpPool("tiktok"), "compose");
+  const calls = [];
+  const proof = evidence();
+  const result = runtime(
+    {
+      reserveReply: async (req, signal) => {
+        calls.push({ req, signal });
+        return reservation(req);
+      },
+      fetchImpl: async (url, init) => {
+        calls.push({ url, ...init });
+        return Response.json({
+          code: 0,
+          data: { message: { message_id: "sent" } },
+        });
+      },
+    },
+    proof,
+  );
+  const adapter = canonical(result);
+  assert.notEqual(result.registry, runtime().registry);
+  assert.deepEqual(result.registry.list(), [adapter]);
+  proof.grant.value.appSecret = proof.grant.value.accessToken = "swapped";
+  const raw = Buffer.from(event());
+  assert.equal(await adapter.verifyWebhook(raw, sign(raw)), true);
+  const foreign = event({}, { user_openid: "other" });
+  assert.equal(await adapter.verifyWebhook(foreign, sign(foreign)), false);
+  const [{ message }] = await adapter.normalizeWebhookEvents(raw, sign(raw));
+  assert.equal(message.text, "مرحبا");
+  assert.equal(calls.length, 0);
+  const sent = await adapter.sendCanonicalMessage({
+    ...outgoing,
+    conversationId: message.conversationId,
+    sender: message.recipients[0],
+    recipients: [message.sender],
+  });
+  assert.equal(sent.externalId, "sent");
+  assert.equal(calls.length, 2);
+  const [claim, call] = calls;
+  assert.deepEqual(claim.req, {
+    ...binding,
+    version: target.version,
+    routeId: target.routeId,
+    messageId: "local",
+    conversationId: "room+1=",
+    peerId: "peer",
+    kind: "TEXT",
+    assetId: undefined,
+  });
+  assert.equal(call.signal, claim.signal);
+  assert.equal(call.url, base + "send/");
+  assert.equal(call.method, "POST");
+  assert.equal(compose.mock.callCount(), 1);
+  assert.equal(call.dispatcher, compose.mock.calls[0].result);
+  assert.equal(call.headers["Access-Token"], account.accessToken);
+  assert.equal(JSON.parse(call.body).recipient, message.conversationId);
+  assert.ok(!JSON.stringify(result).includes(account.appSecret));
+});
+
+const mockTikTok = (t) => mockPoolDispatcher(t, "tiktok", new URL(base).origin);
+for (const status of [200, 421]) {
+  test(`native fetch dispatches one TikTok upload on HTTP ${status}`, async (t) => {
+    const { calls, reply } = mockTikTok(t);
+    const { pathname } = new URL(base);
+    const check = pathname + uploadCheck;
+    const upload = pathname + "media/upload/";
+    const send = pathname + "send/";
+    reply(check, 200, await capability().json(), "GET");
+    reply(upload, status, { code: 0, data: { media_id: "uploaded" } });
+    reply(send, 200, { code: 0, data: { message: { message_id: "sent" } } });
+    const adapter = canonical(
+      runtime({
+        fetchImpl: undefined,
+        reserveReply: async (req) => approved(req),
+      }),
+    );
+    const sent = adapter.sendCanonicalMessage(local);
+    const expected = [
+      ["GET", check],
+      ["POST", upload],
+    ];
+    if (status === 421)
+      await assert.rejects(sent, {
+        code: "TIKTOK_REPLY_DENIED",
+        retryable: false,
+      });
+    else {
+      assert.equal((await sent).externalId, "sent");
+      expected.push(["POST", send]);
+    }
+    assert.deepEqual(calls, expected);
+  });
+
+  test(`native fetch dispatches one TikTok reply on HTTP ${status}`, async (t) => {
+    const { calls, reply } = mockTikTok(t);
+    const path = new URL("send/", base).pathname;
+    reply(path, status, { code: 0, data: { message: { message_id: "sent" } } });
+    const adapter = canonical(runtime({ fetchImpl: undefined }));
+    const sent = adapter.sendCanonicalMessage(outgoing);
+    if (status === 421)
+      await assert.rejects(sent, {
+        code: "TIKTOK_OUTCOME_UNKNOWN",
+        retryable: false,
+        outcomeKnown: false,
+      });
+    else assert.equal((await sent).externalId, "sent");
+    assert.deepEqual(calls, [["POST", path]]);
+  });
+}
+
+test("every proof must match the independent server binding and be current", () => {
+  const missing = {
+    approval: "TIKTOK_APPROVAL_REQUIRED",
+    region: "TIKTOK_REGION_DENIED",
+    route: "TIKTOK_ROUTE_REQUIRED",
+    grant: "TIKTOK_GRANT_REQUIRED",
+  };
+  for (const key of Object.keys(evidence())) {
+    for (const field of Object.keys(target)) {
+      const proof = evidence();
+      proof[key].binding[field] = field === "version" ? 5 : "other";
+      assert.deepEqual(runtime({}, proof), {
+        status: field === "provider" ? missing[key] : "TIKTOK_BINDING_MISMATCH",
+      });
+    }
+    const proof = evidence();
+    proof[key].expiresAtMs = now;
+    assert.deepEqual(runtime({}, proof), { status: "TIKTOK_EXPIRED" });
+    proof[key].expiresAtMs = now + 10000;
+    proof[key].verifiedAtMs = now + 1;
+    assert.deepEqual(runtime({}, proof), { status: "TIKTOK_INVALID_EVIDENCE" });
+    delete proof[key];
+    assert.deepEqual(runtime({}, proof), { status: missing[key] });
+  }
+  for (const change of [
+    { version: 0 },
+    { routeId: undefined },
+    { appId: "" },
+    { privacyReviewPassed: true },
+    { provider: "x" },
+  ])
+    assert.deepEqual(runtime({}, evidence(), { ...target, ...change }), {
+      status: "TIKTOK_INVALID_SCOPE",
+    });
+});
+
+test("only approved apps, eligible regions, owned app routes and resolved delegated grants are ready", () => {
+  for (const field of Object.keys(evidence().approval.value)) {
+    const proof = evidence();
+    delete proof.approval.value[field];
+    assert.deepEqual(runtime({}, proof), {
+      status: "TIKTOK_APPROVAL_REQUIRED",
+    });
+  }
+  for (const [key, status, changes] of [
+    [
+      "approval",
+      "TIKTOK_APPROVAL_REQUIRED",
+      [{ businessMessagingApproved: false }, { privacyReviewPassed: "true" }],
+    ],
+    [
+      "region",
+      "TIKTOK_REGION_DENIED",
+      [
+        { ownerOver18: false },
+        ...["EEA", "UK", "CH", "UNKNOWN"].map((signupRegion) => ({
+          signupRegion,
+        })),
+        { signupRegion: "US", usReviewPassed: true },
+        { signupRegion: "US", usdsAddendumSigned: true },
+      ],
+    ],
+    [
+      "route",
+      "TIKTOK_ROUTE_REQUIRED",
+      [
+        { level: "ACCOUNT" },
+        { eventType: "OTHER" },
+        { active: false },
+        { owned: false },
+      ],
+    ],
+    [
+      "grant",
+      "TIKTOK_GRANT_REQUIRED",
+      [
+        { hasAdvancedAccess: false },
+        { refreshToken: "private" },
+        { appSecret: "SeCrEt://other" },
+        { accessToken: "" },
+        { scope: "message.list.read" },
+        { scope: account.scope + ",message.list.send" },
+        { scope: account.scope + ",invalid scope" },
+      ],
+    ],
+  ]) {
+    for (const change of changes) {
+      const proof = evidence();
+      Object.assign(proof[key].value ?? proof[key], change);
+      assert.deepEqual(runtime({}, proof), { status });
+    }
+  }
+  for (const change of [
+    { kind: "APP" },
+    { active: false },
+    { tokenExpiresAtMs: now + 86400000 },
+  ]) {
+    const proof = evidence();
+    Object.assign(proof.grant, change);
+    assert.deepEqual(runtime({}, proof), { status: "TIKTOK_GRANT_REQUIRED" });
+  }
+  const proof = evidence();
+  Object.assign(proof.region.value, {
+    signupRegion: "US",
+    usReviewPassed: true,
+    usdsAddendumSigned: true,
+  });
+  assert.equal(runtime({}, proof).status, "TIKTOK_READY");
+  proof.grant.tokenExpiresAtMs = now;
+  assert.deepEqual(runtime({}, proof), { status: "TIKTOK_EXPIRED" });
+  for (const options of [
+    { reserveReply: undefined },
+    { account },
+    {
+      now: () => {
+        throw new Error("private");
+      },
+    },
+  ])
+    assert.deepEqual(runtime(options), {
+      status: "TIKTOK_RUNTIME_UNAVAILABLE",
+    });
+});
+
+test("the earliest evidence expiry and exact route/version still gate dispatch after reservation", async () => {
+  let calls = 0;
+  for (const change of [{ version: 3 }, { routeId: "other" }, {}]) {
+    const proof = evidence();
+    proof.route.expiresAtMs = now + 1;
+    let clock = now;
+    const adapter = canonical(
+      runtime(
+        {
+          now: () => clock,
+          reserveReply: async (req) => {
+            if (!Object.keys(change).length) clock++;
+            return { ...reservation(req), ...change };
+          },
+          fetchImpl: async () => calls++,
+        },
+        proof,
+      ),
+    );
+    await assert.rejects(adapter.sendCanonicalMessage(outgoing), {
+      code: "TIKTOK_REPLY_DENIED",
+    });
+    clock = now + 1;
+    assert.equal(await adapter.verifyWebhook(event(), sign(event())), false);
+  }
+  assert.equal(calls, 0);
+});
+
+test("cancellation and expiry stop a stalled reservation and deny late grants", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.deepEqual(runtime({ signal: AbortSignal.abort("private") }), {
+    status: "TIKTOK_CANCELLED",
+  });
+  for (const expire of [true, false]) {
+    const controller = new AbortController();
+    const proof = evidence();
+    proof.approval.expiresAtMs = now + 10;
+    const pending = Promise.withResolvers();
+    let claim,
+      calls = 0;
+    const adapter = canonical(
+      runtime(
+        {
+          signal: controller.signal,
+          reserveReply: (req, signal) => {
+            claim = { req, signal };
+            return pending.promise;
+          },
+          fetchImpl: async () => calls++,
+        },
+        proof,
+      ),
+    );
+    const send = adapter.sendCanonicalMessage(outgoing);
+    if (expire) t.mock.timers.tick(10);
+    else controller.abort("private");
+    await assert.rejects(send, {
+      code: "TIKTOK_REPLY_DENIED",
+      retryable: false,
+    });
+    assert.equal(claim.signal.aborted, true);
+    pending.resolve(reservation(claim.req));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls, 0);
+  }
+});
+
+test("an aborted image upload never advances to send even when the transport ignores cancellation", async () => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const calls = [];
+  const adapter = canonical(
+    runtime({
+      signal: controller.signal,
+      reserveReply: async (req) => approved(req),
+      fetchImpl: async (url, init) => {
+        calls.push(url);
+        if (init.method === "GET") return capability();
+        started.resolve(init.signal);
+        return pending.promise;
+      },
+    }),
+  );
+  const send = adapter.sendCanonicalMessage(local);
+  const signal = await started.promise;
+  controller.abort("private");
+  await assert.rejects(send, { code: "TIKTOK_REPLY_DENIED", retryable: false });
+  assert.equal(signal.aborted, true);
+  pending.resolve(Response.json({ code: 0, data: { media_id: "late" } }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], base + "media/upload/");
+});
+
+function stalledBody(started) {
+  let cancelled = false;
+  const stream = new ReadableStream(
+    {
+      pull: () => started.resolve(),
+      cancel: () => {
+        cancelled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, cancelled: () => cancelled };
+}
+test("abort during send fetch or a locked response body is redacted, uncertain and never retried", async () => {
+  for (const body of [true, false]) {
+    const controller = new AbortController();
+    const started = Promise.withResolvers();
+    const stalled = stalledBody(started);
+    const calls = [];
+    const adapter = canonical(
+      runtime({
+        signal: controller.signal,
+        fetchImpl: async (_, init) => {
+          calls.push(init.signal);
+          if (body) return new Response(stalled.stream);
+          started.resolve();
+          return new Promise(() => {});
+        },
+      }),
+    );
+    const send = adapter.sendCanonicalMessage(outgoing);
+    await started.promise;
+    controller.abort("private");
+    await assert.rejects(send, {
+      message: "TikTok delivery unconfirmed",
+      code: "TIKTOK_OUTCOME_UNKNOWN",
+      outcomeKnown: false,
+      retryable: false,
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].aborted, true);
+    assert.equal(stalled.cancelled(), body);
+    assert.equal(await adapter.verifyWebhook(event(), sign(event())), false);
+    await assert.rejects(adapter.sendCanonicalMessage(outgoing), {
+      code: "TIKTOK_REPLY_DENIED",
+    });
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("abort cancels the scoped inbound claim and locked CDN body before private ingestion", async () => {
+  const started = Promise.withResolvers();
+  const stalled = stalledBody(started);
+  const controller = new AbortController();
+  const calls = [];
+  let claim,
+    scans = 0;
+  const result = runtime({
+    signal: controller.signal,
+    inboundMedia: {
+      service: new MediaService(
+        { scan: async () => scans++ },
+        {},
+        { findByHash: async () => null },
+      ),
+      downloadOrigin: origin,
+      claim: async (req, signal) => {
+        claim = { req, signal };
+        return {
+          ...req,
+          peerRegionAllowed: true,
+          userInitiated: true,
+          conversationType: "SINGLE",
+          retentionDays: 30,
+        };
+      },
+    },
+    fetchImpl: async (url, init) => {
+      calls.push(init.signal);
+      if (url === base + "media/download/")
+        return Response.json({ code: 0, data: { download_url: signedUrl } });
+      return new Response(stalled.stream, {
+        headers: { "Content-Type": "video/mp4" },
+      });
+    },
+  });
+  const raw = incoming();
+  const ingest = result.ingestWebhookMedia(raw, sign(raw));
+  await started.promise;
+  controller.abort("private");
+  await assert.rejects(ingest, rejected);
+  assert.equal(claim.req.version, target.version);
+  assert.equal(claim.req.routeId, target.routeId);
+  assert.equal(claim.signal.aborted, true);
+  assert.deepEqual(calls, [claim.signal, claim.signal]);
+  assert.equal(stalled.cancelled(), true);
+  assert.equal(scans, 0);
 });

@@ -101,9 +101,10 @@ test("reject scope overrides, unknown or legacy providers and malformed IDs befo
     await assert.rejects(invalidClaim({ expectedVersion }), status(400));
 });
 
-function fixture(t, current = owner.role) {
+function fixture(t, current = owner.role, membership = "membership") {
   t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
   const writes = [];
+  const authorization = [];
   const catalog = {
     channel_id: "channel",
     channel_version: "1",
@@ -117,8 +118,15 @@ function fixture(t, current = owner.role) {
         async query(sql, args) {
           if (sql.includes("lock_current_operator_principal")) {
             const { userId, subject, email, role } = owner;
-            assert.deepEqual(args, [userId, subject, email, role, tenant]);
-            return { rows: [{ role: current, id: "membership" }] };
+            assert.doesNotMatch(sql, /tenant_memberships/u);
+            assert.deepEqual(args, [userId, subject, email, role]);
+            authorization.push("lock");
+            return { rows: [{ role: current }] };
+          }
+          if (sql.includes("FROM tenant_memberships")) {
+            assert.deepEqual(args, [tenant, owner.userId, owner.role]);
+            authorization.push("membership");
+            return { rows: membership ? [{ id: membership }] : [] };
           }
           if (sql.includes("privileged_reauth_minutes"))
             return { rows: [{ privileged_reauth_minutes: 5 }] };
@@ -133,7 +141,7 @@ function fixture(t, current = owner.role) {
       });
     },
   };
-  return { db, writes };
+  return { db, writes, authorization };
 }
 
 test("both operations enforce the live role and recent authoritative MFA", async (t) => {
@@ -155,9 +163,18 @@ test("both operations enforce the live role and recent authoritative MFA", async
 });
 
 test("membership changed since sign-in", async (t) => {
-  const { db, writes } = fixture(t, "agent");
+  const { db, writes, authorization } = fixture(t, "agent");
   await assert.rejects(stage(db, owner, "test", body), status(403));
   await assert.rejects(reserve(db, owner, "test", claim), status(403));
+  assert.deepEqual(authorization, ["lock", "lock"]);
+  assert.deepEqual(writes, []);
+});
+
+test("stage and reserve require a membership read after locking the principal", async (t) => {
+  const { db, writes, authorization } = fixture(t, owner.role, null);
+  await assert.rejects(stage(db, owner, "test", body), status(403));
+  await assert.rejects(reserve(db, owner, "test", claim), status(403));
+  assert.deepEqual(authorization, ["lock", "membership", "lock", "membership"]);
   assert.deepEqual(writes, []);
 });
 

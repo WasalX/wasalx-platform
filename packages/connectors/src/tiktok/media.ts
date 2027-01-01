@@ -173,6 +173,7 @@ export async function ingestMedia(
     response,
     maximumMediaBytes(mime.data),
     () => new Error("Oversized TikTok media"),
+    api.signal,
   );
   if (!bytes.length || (length !== null && bytes.length !== Number(length)))
     throw new Error("Invalid TikTok content length");
@@ -185,6 +186,7 @@ export async function ingestMedia(
     retentionDays: proof.retentionDays,
     issueSignedUrl: false,
   });
+  api.check();
   if (
     record.tenantId !== proof.tenantId ||
     record.scanState !== "CLEAN" ||

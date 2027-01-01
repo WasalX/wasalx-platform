@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import type { CompanyDetails, LegalText, PublicSiteKind } from "@wasalx/core/public-site";
 import { Pool } from "pg";
+import { storageRemovalReady } from "./workspace-storage-removal.js";
 import type { PlatformRole } from "@wasalx/core/platform-permissions";
 import type { PlatformOperatorIdentity, PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 import type { ProductReleaseInput } from "@wasalx/core/product-release";
@@ -180,8 +181,8 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   }
 
   async workspaceClosure(tenantId: string, operator: PlatformOperatorPrincipal, requestId: string) {
-    return this.jsonFunction("SELECT app.operator_workspace_closure($1,$2,$3) AS result", [
-      tenantId, operator.subject, requestId,
+    return this.jsonFunction("SELECT app.operator_workspace_closure($1,$2,$3,$4) AS result", [
+      tenantId, operator.subject, requestId, storageRemovalReady(),
     ]);
   }
 
@@ -201,8 +202,8 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     operator: PlatformOperatorPrincipal,
     requestId: string,
   ) {
-    return this.jsonFunction("SELECT app.operator_change_workspace_closure($1,$2,$3,$4,$5) AS result", [
-      input.tenantId, input.action, input.expectedVersion, operator.subject, requestId,
+    return this.jsonFunction("SELECT app.operator_change_workspace_closure($1,$2,$3,$4,$5,$6) AS result", [
+      input.tenantId, input.action, input.expectedVersion, operator.subject, requestId, storageRemovalReady(),
     ]);
   }
 

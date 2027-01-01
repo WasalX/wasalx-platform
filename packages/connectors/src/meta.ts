@@ -106,6 +106,7 @@ export type MetaConfig = {
   beforeTemplateMutation?: (requestSha256: string) => Promise<void>;
   /** Final legacy migration registration is a distinct transition stage. */
   beforeLegacyMigrationMutation?: (requestSha256: string) => Promise<void>;
+  beforeMessageDispatch?: () => Promise<void>;
   beforeMessageSend?: (requestSha256:string,phoneNumberId:string) => Promise<void>;
   /** Server-private, exact-delivery conversation evidence; never a provider body field. */
   authorizeTestRecipient?: (bsuid: string) => Promise<string | undefined>;
@@ -948,6 +949,7 @@ export class MetaGroupsAdapter implements MessagingProviderAdapter {
       await this.config.beforeMessageSend?.(createHash('sha256').update(JSON.stringify(init.body)).digest('hex'),phoneNumberId);
       // Check the exact final transport body after asynchronous preflights too.
       await this.assertTestRecipient(init.body);
+      if(this.config.beforeMessageDispatch)await this.config.beforeMessageDispatch();
     }
     if(financialMutation){
       if(!this.config.beforeFinancialMutation)throw new ProviderError("Financial mutation requires its durable approved checkpoint.",false,"META_CREDIT_NOT_ATTEMPTED",undefined,true);

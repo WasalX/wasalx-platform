@@ -46,6 +46,7 @@ const binding = z
     );
   });
 
+export { binding as unifonicSmsBinding };
 export type UnifonicSmsConfig = z.input<typeof binding>;
 type Account = Pick<
   UnifonicSmsConfig,

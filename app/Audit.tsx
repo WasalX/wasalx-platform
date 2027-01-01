@@ -128,6 +128,7 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.privacy.export_requested",
     "auditLog.action.privacy.export_downloaded",
     "auditLog.action.privacy.deletion_requested",
+    "auditLog.action.privacy.request_deadline_extended",
     "auditLog.action.privacy.legal_hold_created",
     "auditLog.action.privacy.legal_hold_released",
     "auditLog.action.privacy.legal_hold_expired",
@@ -158,6 +159,8 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.client_routing.activated",
     "auditLog.action.developer.api_key_created",
     "auditLog.action.developer.api_key_revoked",
+    "auditLog.action.developer.webhook_dlq_replayed",
+    "auditLog.action.developer.webhook_circuit_reset",
     "auditLog.action.developer.webhook_created",
     "auditLog.action.developer.webhook_updated",
     "auditLog.action.developer.webhook_deleted",
@@ -193,6 +196,8 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.workspace.grace_period_started",
     "auditLog.action.workspace.deletion_started",
     "auditLog.action.workspace.data_deleted",
+    "auditLog.action.workspace.storage_removal_blocked",
+    "auditLog.action.workspace.turned_off",
     "auditLog.action.workspace.closed",
   ].find((key) => key === `auditLog.action.${action}`);
   if (messageKey) return t(messageKey);

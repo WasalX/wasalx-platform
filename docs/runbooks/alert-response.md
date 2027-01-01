@@ -169,7 +169,44 @@ For `WasalXProviderSendSLOBurnRateHigh`, compare failed and succeeded provider-s
 
 ## Certificate expiring soon
 
-For `WasalXCertificateExpiringSoon`, identify the certificate series and expiry timestamp without copying certificate material into logs or tickets. Follow the owning provider's rotation procedure, verify the replacement chain and trust store, then confirm the exported expiry is beyond 30 days.
+Route `WasalXCertificateExpiringSoon` to **platform** as a warning. A verified chain has less than 30 days remaining for 15 minutes. Look up the origin privately by `wasalx_tls_scope` (release namespace/name) and `wasalx_tls_target` (configured ID). Check the earliest expiry across the chain, rotate with the owning provider and verify `probe_ssl_earliest_cert_expiry` is beyond 30 days. Keep certificate material and endpoint details out of incident records.
+
+## Certificate probe failed
+
+Route `WasalXCertificateProbeFailed` to **platform** as critical. For five minutes a configured target has had no successful TLS observation. Check the matching scope and target in the `wasalx-tls` job.
+
+1. Confirm `wasalx:tls:expected` is 1 for each configured ID. Missing expectations indicate the PrometheusRule was not selected or evaluated. Check rule health and the dead man switch separately.
+2. If `up` is absent, check Probe selection and discovery. For `up=0`, check exporter reachability, module availability and scrape timeout.
+3. For absent or zero `probe_success`, check DNS, egress, hostname, chain trust and the HTTPS response. An absent, zero or expired `probe_ssl_earliest_cert_expiry` also fails the observation. Restore the endpoint and confirm `up=1`, `probe_success=1` and a future `wasalx:tls:verified_expiry_seconds` for that ID.
+
+**Opt in on standard Helm only.** Empty targets (default), assisted alpha and Compose have no TLS probes or expectations. Install the Prometheus Operator Probe and PrometheusRule CRDs. Select both resources in `observability.prometheusRule.namespace` using the chart's rule labels. Verify both are evaluated by the same Prometheus instance with visibility of all targets (use an unsharded instance). Supply an internal blackbox exporter reachable only by authorized scrapers. Restrict its egress to approved targets and DNS. The chart does not install the exporter.
+
+Configure the exporter with a verified HTTPS module for origins returning 2xx at the root. Disable redirects so the certificate belongs to the intended endpoint. Supply any required private CA through the exporter's trust store.
+
+```yaml
+modules:
+  wasalx_tls:
+    prober: http
+    timeout: 8s
+    http:
+      fail_if_not_ssl: true
+      follow_redirects: false
+```
+
+Set Helm values with up to 32 non-sensitive IDs and HTTPS origins only (optional port, no credentials, paths, queries or fragments). The exporter address and origins are visible in cluster configuration and target discovery. Only the ID replaces the URL in the stored instance label. The scrape retains just success and earliest expiry from the exporter.
+
+```yaml
+observability:
+  enabled: true
+  prometheusRule:
+    enabled: true
+  tlsProbes:
+    exporterHost: blackbox.monitoring.svc
+    exporterPort: 9115
+    module: wasalx_tls
+    targets:
+      edge: https://edge.example.test
+```
 
 ## Backup observation missing
 

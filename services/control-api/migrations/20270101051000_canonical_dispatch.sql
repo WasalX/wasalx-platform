@@ -28,11 +28,13 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET ro
       AND r.id=c.active_revision_id AND r.state='ACTIVE'
     JOIN LATERAL app.lock_handoff_catalog(c.channel_type_id,c.provider_adapter_id,r.capability_snapshot) k
       ON k.channel_key=d.channel_type
+    JOIN public.zammad_instances z ON z.tenant_id=c.tenant_id AND z.id=k.instance_id AND z.state='WORKING'
     JOIN public.messaging_conversations v ON v.tenant_id=c.tenant_id AND v.connection_id=c.id
       AND v.channel_type_id=c.channel_type_id AND v.id=d.messaging_conversation_record_id
       AND v.external_conversation_id=d.messaging_conversation_id AND v.state='OPEN' AND v.legacy_whatsapp_group_id IS NULL
     JOIN public.messaging_ticket_handoffs h ON h.tenant_id=c.tenant_id AND h.messaging_connection_id=c.id
       AND h.messaging_conversation_id=v.id AND h.channel_type_id=c.channel_type_id
+      AND h.zammad_group_id=r.configuration->'zammadHandoff'->>'groupId'
       AND h.zammad_ticket_id=d.zammad_ticket_id AND h.state IN ('OPEN','RESOLVED') AND h.zammad_instance_id=k.instance_id
     JOIN public.messaging_messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=v.id
       AND m.redacted_at IS NULL AND m.legacy_normalized_message_id IS NULL
@@ -56,6 +58,11 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET ro
       AND (dest.retention_expires_at IS NULL OR dest.retention_expires_at>clock_timestamp())
    WHERE c.tenant_id=app.current_tenant_id() AND c.tenant_id=d.tenant_id
      AND c.id=d.messaging_connection_id AND c.state='WORKING' AND c.legacy_connection_id IS NULL
+     -- Reproduce the handoff identity from enqueueCanonicalZammadHandoff before pinning or sending.
+     AND i.route_digest=encode(sha256(convert_to(jsonb_build_array('canonical',c.tenant_id,c.id,r.id,v.id,c.version,
+       c.channel_type_id,k.channel_key,c.provider_adapter_id,k.provider_key,z.id,z.base_url,
+       r.configuration->'zammadHandoff'->>'groupId',v.external_conversation_id,s.id,s.address_type,
+       s.address_value)::text,'UTF8')),'hex')
      AND d.connection_id IS NULL AND d.content_redacted_at IS NULL
      AND d.delivery_origin='TICKET' AND d.zammad_article_id ~ '^[1-9][0-9]{0,15}$'
      AND d.request_sha256 IS NOT NULL AND d.bot_content IS NULL AND cardinality(d.mentions)=0
@@ -72,7 +79,7 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET ro
          ('MESSAGING_MESSAGE',m.id::text),('MESSAGING_PARTICIPANT_ADDRESS',s.id::text),
          ('MESSAGING_PARTICIPANT_ADDRESS',dest.id::text))
        AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE'))
-   FOR SHARE OF c,r,v,h,m,i,s,dest
+   FOR SHARE OF c,r,z,v,h,m,i,s,dest
 $$;
 
 CREATE FUNCTION app.pin_canonical_delivery_route() RETURNS trigger

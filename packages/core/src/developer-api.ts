@@ -40,6 +40,38 @@ export const WEBHOOK_RETRY_SECONDS = [
 /** Failed tries in a row, over all events, before staff are alerted. */
 export const WEBHOOK_ALERT_FAILURES = 3;
 
+export const WEBHOOK_LIMITS = {
+  failureThreshold: { min: WEBHOOK_ALERT_FAILURES, max: 100, initial: 10 },
+  circuitCooldownSeconds: { min: 30, max: 86400, initial: 300 },
+  replay: { min: 1, max: 100, initial: 25 },
+} as const;
+export const WEBHOOK_STATES = ["PENDING", "SENDING", "SUCCEEDED", "FAILED", "DEAD_LETTER"] as const;
+export type WebhookDeliveryState = (typeof WEBHOOK_STATES)[number];
+
+export function isWebhookState(value: unknown): value is WebhookDeliveryState {
+  return (WEBHOOK_STATES as readonly unknown[]).includes(value);
+}
+
+export function webhookNumber(value: unknown, key: keyof typeof WEBHOOK_LIMITS): value is number {
+  const { min, max } = WEBHOOK_LIMITS[key];
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+export function webhookSettings({ failureThreshold, circuitCooldownSeconds }: Record<string, unknown>) {
+  if (failureThreshold !== undefined && !webhookNumber(failureThreshold, "failureThreshold")) return null;
+  if (circuitCooldownSeconds !== undefined && !webhookNumber(circuitCooldownSeconds, "circuitCooldownSeconds")) return null;
+  return { failureThreshold, circuitCooldownSeconds };
+}
+
+export function webhookReplay(input: Record<string, unknown>) {
+  const { limit = WEBHOOK_LIMITS.replay.initial, deliveryIds, state = "DEAD_LETTER" } = input;
+  if (Object.keys(input).some(key => !["limit", "deliveryIds", "state"].includes(key)) ||
+      !webhookNumber(limit, "replay") || (state !== "DEAD_LETTER" && state !== "FAILED")) return null;
+  if (deliveryIds !== undefined && (!Array.isArray(deliveryIds) || !webhookNumber(deliveryIds.length, "replay") ||
+      !deliveryIds.every(id => typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id)))) return null;
+  return { limit, deliveryIds: deliveryIds?.map((id: string) => id.toLowerCase()), state };
+}
+
 export function isApiKeyScope(value: unknown): value is ApiKeyScope {
   return (API_KEY_SCOPES as readonly unknown[]).includes(value);
 }

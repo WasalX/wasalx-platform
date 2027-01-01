@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import {
+  fetchOnceWithPool,
   fetchWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
@@ -31,6 +32,10 @@ import {
   type ResolveDns,
 } from "../provider-endpoint-policy.js";
 import { OutboundRequestError } from "../custom-http/ssrf.js";
+import type {
+  TelegramSetupDependencies,
+  TelegramInstallation,
+} from "./setup.js";
 import {
   chatType as telegramChatType,
   fileId,
@@ -115,19 +120,29 @@ type Transport = Pick<
   TelegramConfig,
   "resolveDns" | "fetchImpl" | "timeoutMs" | "now"
 >;
+type NativeDependencies = Transport &
+  TelegramSetupDependencies["secrets"] & {
+    /** Server-owned origin and current revision claim, used only by getState. */
+    health?: Pick<TelegramSetupDependencies, "webhookOrigin" | "withBotClaim">;
+  };
+
 export function createTelegramAdapter(
   binding: unknown,
-  deps: Transport & {
-    resolveRoutingCredential(
-      ref: string,
-      owner: { kind: "exact"; expectedReference: string },
-    ): Promise<unknown>;
-  },
+  deps: NativeDependencies,
 ): CanonicalMessagingAdapter {
   const { tenantId, connectionId, secretReference, botId } =
     TelegramProviderConfigSchema.parse(binding);
   const scope = { tenantId, connectionId };
-  return new TelegramAdapter({
+  const secrets = {
+    async resolveRoutingCredential(ref, owner) {
+      const value = await deps.resolveRoutingCredential(ref, owner);
+      const credential = credentialSchema.parse(value);
+      if (!credential.accessToken.startsWith(botId + ":"))
+        throw credentialContextError("Telegram bot mismatch");
+      return credential;
+    },
+  } satisfies TelegramSetupDependencies["secrets"];
+  const config: TelegramConfig = {
     ...deps,
     canonicalContext: scope,
     connectionContextFor: () => scope,
@@ -136,17 +151,20 @@ export function createTelegramAdapter(
       webhookSecretToken: secretReference,
     }),
     resolveSecret: async (ref, purpose) => {
-      const owner = {
-        kind: "exact" as const,
-        expectedReference: secretReference,
-      };
-      const value = await deps.resolveRoutingCredential(ref, owner);
-      const { accessToken, hmacKey } = credentialSchema.parse(value);
-      if (!accessToken.startsWith(botId + ":"))
-        throw credentialContextError("Telegram bot mismatch");
+      const { accessToken, hmacKey } = await secrets.resolveRoutingCredential(
+        ref,
+        {
+          kind: "exact",
+          expectedReference: secretReference,
+        },
+      );
       return purpose === "bot token" ? accessToken : hmacKey;
     },
-  });
+  };
+  return new TelegramAdapter(
+    config,
+    deps.health && { botId, secretReference, health: deps.health, secrets },
+  );
 }
 
 export function verifyTelegramWebhookSecret(
@@ -183,7 +201,13 @@ export class TelegramAdapter
   private readonly baseUrl: URL;
   private readonly timeoutMs: number;
 
-  constructor(config: TelegramConfig) {
+  constructor(
+    config: TelegramConfig,
+    private readonly native?: TelegramInstallation & {
+      health: NonNullable<NativeDependencies["health"]>;
+      secrets: TelegramSetupDependencies["secrets"];
+    },
+  ) {
     if (!config || typeof config !== "object")
       throw new Error("Telegram configuration is required");
     this.config = { ...config };
@@ -246,8 +270,34 @@ export class TelegramAdapter
   }
 
   async getState(connectionId: string): Promise<{ state: ConnectionState }> {
-    await this.resolveBinding(connectionId);
-    return { state: "WORKING" };
+    const binding = await this.resolveBinding(connectionId);
+    if (!this.native) return { state: "DEGRADED" };
+    const { botId, secretReference, health, secrets } = this.native;
+    if (
+      binding.botToken !== secretReference ||
+      binding.webhookSecretToken !== secretReference
+    )
+      throw credentialContextError("Telegram installation mismatch");
+    try {
+      // Setup's HTTP client extends this adapter. Load it only for explicit probes.
+      const { telegramBotHealth } = await import("./setup.js");
+      const { route } = await telegramBotHealth(
+        {
+          webhookOrigin: health.webhookOrigin,
+          withBotClaim: (request, work) => health.withBotClaim(request, work),
+          fetchImpl: this.config.fetchImpl,
+          resolveDns: this.config.resolveDns,
+          timeoutMs: this.timeoutMs,
+          secrets,
+        },
+        this.canonicalScope(),
+        { botId, secretReference },
+      );
+      return { state: route === "MATCH" ? "WORKING" : "ACTION_REQUIRED" };
+    } catch {
+      // No proof of health. Never surface credentials or upstream diagnostics.
+      return { state: "DEGRADED" };
+    }
   }
 
   async getIdentity(connectionId: string): Promise<ProviderIdentity> {
@@ -492,7 +542,8 @@ export class TelegramAdapter
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let parsed = false;
     try {
-      const response = await fetchWithPool(
+      const request = mutation ? fetchOnceWithPool : fetchWithPool;
+      const response = await request(
         endpoint,
         {
           method: "POST",

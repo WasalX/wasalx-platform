@@ -486,3 +486,27 @@ test("platform audit forwards exact filters and supports audited JSON export", a
   assert.equal(reply.headers.get("content-type"), "application/json; charset=utf-8");
   assert.equal(JSON.parse(reply.body).items[0].details.password, "[REDACTED]");
 });
+
+test("historic privacy extension reasons stay out of audit lists and exports", async () => {
+  const row = {
+    id: actorId, actor_type: "USER", actor_id: actorId, action: "privacy.request_deadline_extended",
+    target_type: "privacy_request", target_id: actorId, created_at: "2026-08-01T00:00:00Z",
+    previous_value: { due_at: "2026-08-05T00:00:00Z" },
+    new_value: { due_at: "2026-08-12T00:00:00Z", extension_days: 7, reason: "Private extension text" },
+  };
+  const controller = new AuditController({
+    rows: async () => [row],
+    withTenant: async (_, run) => run({ query: async () => ({ rows: [row] }) }),
+  });
+  const allowed = { due_at: row.new_value.due_at, extension_days: 7 };
+  const [listed] = await controller.list(request);
+  assert.deepEqual(listed.new_value, allowed);
+  const reply = { header() { return this; }, send(body) { this.body = body; } };
+  await controller.export(request, reply, "2026-08-01", "2026-08-02", "1", undefined, { format: "json" });
+  assert.deepEqual(JSON.parse(reply.body).items[0].new_value, allowed);
+  const csv = auditCsv([row]);
+  assert.doesNotMatch(csv, /Private extension text/u);
+  assert.match(csv, /extension_days/u);
+  assert.equal(row.new_value.reason, "Private extension text");
+  assert.match(auditCsv([{ ...row, action: "delivery.blocked", new_value: { reason: "LIMIT_REACHED" } }]), /LIMIT_REACHED/u);
+});
