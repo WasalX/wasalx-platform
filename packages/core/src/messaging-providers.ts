@@ -219,3 +219,14 @@ export const SlackOAuthAttempt = SlackInstallContextSchema.extend({
 export const SlackOAuthIssue = SlackOAuthAttempt.extend({
   expiresAt: z.int().positive(),
 });
+
+const slackState = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
+export const SlackOAuthCallbackRequest = MessagingConnectionVersion.extend({
+  callback: z.union([
+    z.strictObject({
+      state: slackState,
+      code: z.string().regex(/^[!-~]{1,2048}$/u),
+    }),
+    z.strictObject({ state: slackState, error: z.literal("access_denied") }),
+  ]),
+});
