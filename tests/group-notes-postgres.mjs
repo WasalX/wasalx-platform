@@ -199,20 +199,25 @@ export async function verifyGroupNotes(adminUrl) {
     );
     const audit = await rows(
       here.tenantId,
-      `SELECT a.tenant_id,a.actor_id,a.target_type,a.target_id,a.new_value,
-              p.id IS NOT NULL AS projected
+      `SELECT a.tenant_id,a.actor_type,a.actor_id,a.target_type,a.target_id,
+              a.previous_value,a.new_value,a.outcome,
+              p.id IS NOT NULL AND p.previous_value IS NOT DISTINCT FROM a.previous_value AS projected
          FROM audit_events a
          LEFT JOIN audit_target_events p
-           USING (tenant_id,chain_seq,id,action,actor_id,target_type,target_id,new_value)
+           USING (tenant_id,chain_seq,id,created_at,action,actor_type,actor_id,
+                  target_type,target_id,new_value,request_id,outcome)
         WHERE a.action='group_workspace.note_added'`,
     );
     assert.deepEqual(audit, [
       {
         tenant_id: here.tenantId,
+        actor_type: "USER",
         actor_id: here.writer,
         target_type: "whatsapp_group",
         target_id: here.groupId,
+        previous_value: null,
         new_value: { note_id: token },
+        outcome: "SUCCESS",
         projected: true,
       },
     ]);
