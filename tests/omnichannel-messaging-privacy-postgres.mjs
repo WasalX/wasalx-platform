@@ -261,7 +261,7 @@ const MSG_SQL =
 const RCPT_SQL =
   "INSERT INTO messaging_receipts(id,tenant_id,message_id,external_message_id,status,received_at) VALUES ($1,$2,$3,$4,'DELIVERED',clock_timestamp())";
 const JOB_SQL =
-  "INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token,unmatched_diagnostic_hours_snapshot) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$1::text,'RUNNING','DISCOVER',1,$7,clock_timestamp()+interval '10 minutes',1,CASE WHEN $3='RETENTION_SWEEP' THEN 24 END) RETURNING to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
+  "INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token,unmatched_diagnostic_hours_snapshot,created_at) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$1::text,'RUNNING','DISCOVER',1,$7,clock_timestamp()+interval '10 minutes',1,CASE WHEN $3='RETENTION_SWEEP' THEN 24 END,COALESCE($8::timestamptz,now())) RETURNING to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
 const OMNI_TABLES =
   "messaging_channel_types,messaging_provider_adapters,messaging_connections,messaging_connection_revisions,messaging_webhook_routes,messaging_conversations,messaging_participant_addresses,messaging_messages,messaging_receipts".split(
     ",",
@@ -305,6 +305,8 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     return { t, u, ch, cn };
   };
   const [a, b] = [await seed("a"), await seed("b")];
+  const mapped = await seed("mapped");
+  const foreign = await seed("foreign");
   const past = "2000-01-01T00:00:00Z";
   const addConv = async (base, ext, st = "OPEN", cl = null, exp = null) => {
     const id = randomUUID();
@@ -323,7 +325,7 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     if (rid) await q(RCPT_SQL, [rid, base.t, mid, ext]);
     return { msgId: mid, rcptId: rid };
   };
-  const mkJob = async (jt, st, sv, tid = a.t) => {
+  const mkJob = async (jt, st, sv, tid = a.t, cutoff = null) => {
     const [id, leaseId] = [randomUUID(), randomUUID()];
     const disp =
       jt === "EXPORT"
@@ -331,7 +333,7 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
         : jt === "RETENTION_SWEEP"
           ? "RETENTION_DELETE"
           : "DELETE_TICKETS";
-    const row = (await q(JOB_SQL, [id, tid, jt, st, sv, disp, leaseId]))
+    const row = (await q(JOB_SQL, [id, tid, jt, st, sv, disp, leaseId, cutoff]))
       .rows[0];
     return {
       ...JOB_DEFAULTS,
@@ -488,10 +490,407 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     const revoked =
       "SELECT 1 FROM messaging_connections WHERE id=$1 AND state='REVOKED' AND name='[removed]' AND provider_connection_id IS NULL AND secret_reference='secret://redacted' AND active_revision_id IS NULL";
     eq((await q(revoked, [b.cn])).rowCount, 1);
+    await verifyMappedPrivacy({ q, repo, mkJob, cnt, mapped, foreign, extSql });
     return { workerLifecycleVerified: true };
   } finally {
     await q("SET session_replication_role = replica");
-    await q("DELETE FROM tenants WHERE id=ANY($1::uuid[])", [[a.t, b.t]]);
+    await q("DELETE FROM tenants WHERE id=ANY($1::uuid[])", [
+      [a.t, b.t, mapped.t, foreign.t],
+    ]);
     await pool.end();
   }
+}
+
+// Match the mapped ingress rows without requiring the producer branch.
+async function verifyMappedPrivacy({
+  q,
+  repo,
+  mkJob,
+  cnt,
+  mapped,
+  foreign,
+  extSql,
+}) {
+  const { t, u } = mapped;
+  const cutoff = "2027-01-10T12:00:00Z";
+  const old = "2027-01-02T12:00:00Z";
+  const recent = "2027-01-09T12:00:00Z";
+  const peer = "15550101301@c.us";
+  const other = "15550101302@c.us";
+  const resolved = "15550101303@c.us";
+  const group = "15550101304@g.us";
+  const groupId = randomUUID();
+  const eq = assert.equal;
+  const one = async (sql, args) => (await q(sql, args)).rows[0];
+  async function line(base, provider) {
+    const legacy = randomUUID();
+    await q("SELECT set_config('app.tenant_id',$1,false)", [base.t]);
+    await q(
+      `INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
+      VALUES ($1,$2,'Mapped line',$3,$4,'WORKING',$5)`,
+      [
+        legacy,
+        base.t,
+        provider,
+        provider === "META" ? "CLOUD_API" : "GOWS",
+        `secret://${base.t}/connections/${legacy}/${provider.toLowerCase()}`,
+      ],
+    );
+    await q(
+      "UPDATE messaging_channel_types SET channel_key='WHATSAPP' WHERE id=$1",
+      [base.ch],
+    );
+    await q(
+      "UPDATE messaging_provider_adapters SET provider_key=$2 WHERE tenant_id=$1",
+      [base.t, provider.toLowerCase()],
+    );
+    await q(
+      "UPDATE messaging_connections SET legacy_connection_id=$2,version=version+1 WHERE id=$1",
+      [base.cn, legacy],
+    );
+    return { ...base, legacy, provider };
+  }
+  const meta = await line(foreign, "META");
+  const waha = await line(mapped, "WAHA");
+  await q(
+    "UPDATE retention_policies SET resolved_case_days=7,include_open_cases=false WHERE tenant_id=$1",
+    [t],
+  );
+  await q(
+    "UPDATE tenant_settings SET group_workspace_enabled=true WHERE tenant_id=$1",
+    [t],
+  );
+  await q(
+    `INSERT INTO whatsapp_groups(id,tenant_id,connection_id,external_group_id,display_name)
+    VALUES ($1,$2,$3,$4,'Mapped group')`,
+    [groupId, t, waha.legacy, group],
+  );
+  await q(
+    `INSERT INTO group_workspace_settings
+    (tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by)
+    VALUES ($1,$2,true,'2027-01-01T00:00:00Z',90,'RESTRICTED',$3)`,
+    [t, groupId, u],
+  );
+
+  async function project(
+    base,
+    sender,
+    ext,
+    { captured = false, outbound = false, sent = recent } = {},
+  ) {
+    const { t, cn, ch, legacy, provider } = base;
+    const chat = captured ? group : sender;
+    const event = randomUUID(),
+      norm = randomUUID(),
+      msg = randomUUID(),
+      receipt = randomUUID();
+    const { id: conv } = await one(
+      `INSERT INTO messaging_conversations
+      (tenant_id,connection_id,channel_type_id,external_conversation_id,legacy_whatsapp_group_id,last_message_at)
+      VALUES ($1,$2,$3,$4,$5,$6)
+      ON CONFLICT (tenant_id,connection_id,external_conversation_id) DO UPDATE
+      SET last_message_at=GREATEST(messaging_conversations.last_message_at,excluded.last_message_at),
+          version=messaging_conversations.version+1
+      RETURNING id`,
+      [t, cn, ch, chat, captured ? groupId : null, sent],
+    );
+    const from = outbound ? legacy : sender;
+    const to = captured || outbound ? chat : legacy;
+    const address = async (value) =>
+      (
+        await one(
+          `INSERT INTO messaging_participant_addresses
+      (tenant_id,conversation_id,address_type,address_value,address_sha256)
+      VALUES ($1,$2,'EXTERNAL_ID',$3,$4)
+      ON CONFLICT (tenant_id,conversation_id,address_type,address_sha256) DO UPDATE SET address_value=excluded.address_value
+      RETURNING id`,
+          [t, conv, value, sha256(value)],
+        )
+      ).id;
+    const aid = await address(from);
+    await address(to);
+    await q(
+      `INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status)
+      VALUES ($1,$2,$3,$4,$5,'message','{}',repeat('0',64),'PROCESSED')`,
+      [event, t, legacy, provider, ext],
+    );
+    await q(
+      `INSERT INTO normalized_messages(id,tenant_id,event_inbox_id,connection_id,external_message_id,
+      external_group_id,external_participant_id,message_text,from_me,provider_timestamp,provider_metadata,
+      processing_status,history_captured_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$5,$8,$9,$10,'COMPLETE',$11)`,
+      [
+        norm,
+        t,
+        event,
+        legacy,
+        ext,
+        chat,
+        sender,
+        outbound,
+        sent,
+        captured ? {} : { direct: true },
+        captured ? sent : null,
+      ],
+    );
+    await q(
+      `INSERT INTO messaging_messages(id,tenant_id,conversation_id,legacy_normalized_message_id,
+      external_message_id,direction,sender_address_id,recipient_addresses,message_type,text_content,content,sent_at,retention_expires_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'TEXT',$5,'{"replyToExternalId":"private"}',$9,
+      CASE WHEN $10 THEN $9::timestamptz+interval '90 days' END)`,
+      [
+        msg,
+        t,
+        conv,
+        norm,
+        ext,
+        outbound ? "OUTBOUND" : "INBOUND",
+        aid,
+        JSON.stringify([{ type: "EXTERNAL_ID", value: to }]),
+        sent,
+        captured,
+      ],
+    );
+    await q(RCPT_SQL, [receipt, t, msg, ext]);
+    return { conv, norm, msg, receipt, event, ext };
+  }
+  const dm = await project(waha, peer, "inbound");
+  const reply = await project(waha, peer, "outbound", { outbound: true });
+  const untouched = await project(waha, other, "unrelated");
+  const shared = await project(waha, peer, "group-peer", { captured: true });
+  const sibling = await project(waha, other, "group-other", { captured: true });
+  const expired = await project(waha, other, "group-old", {
+    captured: true,
+    sent: old,
+  });
+  const closed = await project(waha, resolved, "direct-old", { sent: old });
+  await seedMappedTicket(q, waha, resolved, closed.ext, old);
+  await q("SELECT set_config('app.tenant_id',$1,false)", [foreign.t]);
+  const otherTenant = await project(meta, peer, "inbound");
+  const metaPeer = "15550101305";
+  const metaDirect = await project(meta, metaPeer, "meta-inbound");
+  await q("SELECT set_config('app.tenant_id',$1,false)", [t]);
+
+  const read = ({ msg }) =>
+    one(
+      `SELECT text_content,content,redacted_at IS NOT NULL AS redacted,
+    legacy_normalized_message_id AS norm FROM messaging_messages WHERE id=$1`,
+      [msg],
+    );
+  const preserved = async (row) => {
+    assert.deepEqual(await read(row), {
+      text_content: row.ext,
+      content: { replyToExternalId: "private" },
+      redacted: false,
+      norm: row.norm,
+    });
+    eq(await cnt("messaging_receipts", "id", row.receipt), 1);
+  };
+  const gone = async (row) => {
+    eq(await read(row), undefined);
+    eq(await cnt("messaging_receipts", "id", row.receipt), 0);
+    eq(await cnt("normalized_messages", "id", row.norm), 0);
+    eq(
+      (await one("SELECT status FROM event_inbox WHERE id=$1", [row.event]))
+        .status,
+      "REDACTED",
+    );
+  };
+  const sweep = () => mkJob("RETENTION_SWEEP", "TENANT", t, t, cutoff);
+  const discover = (j) => repo.discover(j, j.leaseId);
+  const finalize = (j) => repo.finalize({ ...j, stage: "EXTERNAL" }, j.leaseId);
+  const policy = (state) =>
+    q("UPDATE retention_policies SET state=$2 WHERE tenant_id=$1", [t, state]);
+  await q(
+    "UPDATE group_workspace_settings SET retention_days=7,version=version+1 WHERE tenant_id=$1 AND whatsapp_group_id=$2",
+    [t, groupId],
+  );
+  await policy("PAUSED");
+  const paused = await sweep();
+  assert.deepEqual(await discover(paused), {});
+  await finalize(paused);
+  await preserved(expired);
+  await preserved(closed);
+  await policy("ACTIVE");
+  const hold = randomUUID();
+  await q(
+    `INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+    VALUES ($1,$2,'REFERENCE',$3,$4,'Protect mapped group',$5)`,
+    [hold, t, group, holdKey("REFERENCE", group), u],
+  );
+  const directHold = randomUUID();
+  await q(
+    `INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+    VALUES ($1,$2,'REFERENCE',$3,$4,'Protect mapped chat',$5)`,
+    [directHold, t, resolved, holdKey("REFERENCE", resolved), u],
+  );
+  const held = await sweep();
+  assert.deepEqual(await discover(held), {});
+  await finalize(held);
+  await preserved(closed);
+  await preserved(expired);
+  await q(
+    "UPDATE privacy_legal_holds SET state='RELEASED',released_at=now(),released_by=$2 WHERE id=$1",
+    [directHold, u],
+  );
+  const direct = await sweep();
+  const targets = await discover(direct);
+  eq(targets.ZAMMAD_TICKET, 1);
+  eq(targets.NORMALIZED_MESSAGE, 1);
+  eq(targets.MESSAGING_MESSAGE, 1);
+  eq(targets.MESSAGING_CONVERSATION, undefined);
+  await q(extSql, [direct.id]);
+  const result = await finalize(direct);
+  eq(result.messagingMessagesRedacted, 1);
+  eq(result.botConversations, 1);
+  await preserved(expired);
+  const redacted = async (row) => {
+    assert.deepEqual(await read(row), {
+      text_content: null,
+      content: { redacted: true },
+      redacted: true,
+      norm: null,
+    });
+    eq(await cnt("normalized_messages", "id", row.norm), 0);
+  };
+  await redacted(closed);
+  await q(
+    "UPDATE privacy_legal_holds SET state='RELEASED',released_at=now(),released_by=$2 WHERE id=$1",
+    [hold, u],
+  );
+  // Simulate a manifest admitted before canonical targets were discovered.
+  const stale = await sweep();
+  await q(
+    `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256)
+    VALUES ($1,$2,'NORMALIZED_MESSAGE',$3,$4)`,
+    [t, stale.id, expired.norm, sha256(expired.norm)],
+  );
+  await q("UPDATE privacy_jobs SET stage='EXTERNAL' WHERE id=$1", [stale.id]);
+  await assert.rejects(finalize(stale), { code: "PRIVACY_MESSAGE_RETAINED" });
+  await preserved(expired);
+  eq(await cnt("normalized_messages", "id", expired.norm), 1);
+  const history = await sweep();
+  const selected = await discover(history);
+  eq(selected.NORMALIZED_MESSAGE, 1);
+  eq(selected.MESSAGING_MESSAGE, 1);
+  await policy("PAUSED");
+  await assert.rejects(finalize(history), { code: "PRIVACY_RETENTION_PAUSED" });
+  await preserved(expired);
+  await policy("ACTIVE");
+  eq((await finalize(history)).messagingMessagesRedacted, 1);
+  await redacted(expired);
+  await preserved(sibling);
+  const erase = async (base, value) => {
+    const j = await mkJob("DELETE", "PARTICIPANT", value, base.t);
+    const targets = await discover(j);
+    eq(targets.MESSAGING_CONVERSATION, 1);
+    return finalize(j);
+  };
+  const removed = await erase(mapped, peer);
+  eq(removed.messagingMessages, 3);
+  eq(removed.messagingReceipts, 3);
+  eq(removed.messagingParticipantAddresses, 3);
+  for (const row of [dm, reply, shared]) await gone(row);
+  eq(await cnt("messaging_conversations", "id", dm.conv), 0);
+  eq(
+    await cnt("messaging_participant_addresses", "conversation_id", dm.conv),
+    0,
+  );
+  assert.deepEqual(
+    (
+      await q(
+        "SELECT address_value FROM messaging_participant_addresses WHERE conversation_id=$1 ORDER BY address_value",
+        [shared.conv],
+      )
+    ).rows.map((r) => r.address_value),
+    [other, group].sort(),
+  );
+  for (const row of [untouched, sibling, otherTenant]) await preserved(row);
+  await erase(mapped, resolved);
+  eq(await cnt("messaging_conversations", "id", closed.conv), 0);
+  await erase(foreign, metaPeer);
+  await gone(metaDirect);
+  eq(await cnt("messaging_conversations", "id", metaDirect.conv), 0);
+  await preserved(otherTenant);
+  await erase(foreign, peer);
+  await gone(otherTenant);
+  eq(await cnt("messaging_conversations", "id", otherTenant.conv), 0);
+  await preserved(untouched);
+
+  // A handoff outside the admitted set would otherwise be erased by CASCADE.
+  const instance = randomUUID();
+  await q(
+    `INSERT INTO zammad_instances(id,tenant_id,base_url,version,state,database_reference,search_namespace,
+    storage_prefix,service_secret_reference,privacy_secret_reference)
+    VALUES ($1,$2,'https://mapped.example.invalid','6.5.0','WORKING','synthetic','synthetic','synthetic',$3,$4)`,
+    [
+      instance,
+      t,
+      `secret://tenants/${t}/zammad/service`,
+      `secret://tenants/${t}/zammad/privacy`,
+    ],
+  );
+  await q(
+    `INSERT INTO messaging_ticket_handoffs(tenant_id,messaging_connection_id,messaging_conversation_id,
+    channel_type_id,zammad_instance_id,zammad_ticket_id) VALUES ($1,$2,$3,$4,$5,'3105')`,
+    [t, mapped.cn, untouched.conv, mapped.ch, instance],
+  );
+  await assert.rejects(erase(mapped, other), {
+    code: "PRIVACY_CONVERSATION_RETAINED",
+  });
+  await preserved(untouched);
+  await preserved(sibling);
+  eq(
+    await cnt(
+      "messaging_ticket_handoffs",
+      "messaging_conversation_id",
+      untouched.conv,
+    ),
+    1,
+  );
+}
+
+async function seedMappedTicket(q, { t, u, legacy }, peer, ext, sent) {
+  const family = randomUUID(),
+    version = randomUUID(),
+    assignment = randomUUID();
+  const flow = {
+    schemaVersion: 1,
+    name: "Mapped",
+    start: "done",
+    maxSteps: 2,
+    nodes: [{ id: "done", type: "end" }],
+  };
+  await q(
+    "INSERT INTO bot_flow_families(id,tenant_id,name,created_by) VALUES($1,$2,'Mapped',$3)",
+    [family, t, u],
+  );
+  await q(
+    `INSERT INTO bot_flow_versions(id,tenant_id,family_id,version,state,definition,snapshot_sha256,created_by,activated_by,activated_at)
+    VALUES($1,$2,$3,1,'ACTIVE',$4,$5,$6,$6,now())`,
+    [version, t, family, flow, sha256(JSON.stringify(flow)), u],
+  );
+  await q(
+    `INSERT INTO bot_assignments(id,tenant_id,connection_id,flow_family_id,flow_version_id,zammad_group_id,state,created_by,updated_by)
+    VALUES($1,$2,$3,$4,$5,'Operations','ACTIVE',$6,$6)`,
+    [assignment, t, legacy, family, version, u],
+  );
+  await q(
+    `INSERT INTO bot_conversations(tenant_id,assignment_id,connection_id,flow_version_id,external_chat_id,state,
+    current_node_id,zammad_ticket_id,zammad_ticket_number,normalized_reference,last_activity_at,resolved_at,resolution_kind)
+    VALUES($1,$2,$3,$4,$5,'RESOLVED','done','3104','3104',$6,$7,$7,'OPERATOR')`,
+    [
+      t,
+      assignment,
+      legacy,
+      version,
+      peer,
+      "BOT-" + sha256(`${t}:${assignment}:${peer}`).slice(0, 12).toUpperCase(),
+      sent,
+    ],
+  );
+  await q(
+    "INSERT INTO message_links(tenant_id,connection_id,external_message_id,zammad_ticket_id,direction) VALUES($1,$2,$3,'3104','INBOUND')",
+    [t, legacy, ext],
+  );
 }

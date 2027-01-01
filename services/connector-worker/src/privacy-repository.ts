@@ -5,6 +5,10 @@ import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexisten
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
 import {
   type MessagingTarget,
+  ACTIVE_MESSAGING_POLICY,
+  HELD_MESSAGE_PROJECTION,
+  assertMappedRetentionAllowed,
+  assertMappedRetentionComplete,
   discoverOmnichannelMessagingPrivacy,
   exportOmnichannelMessagingPrivacy,
   finalizeOmnichannelMessagingPrivacy,
@@ -811,6 +815,8 @@ export class PrivacyRepository {
 
       const ticketCount = targetCounts.ZAMMAD_TICKET ?? 0;
       const normalizedCount = targetCounts.NORMALIZED_MESSAGE ?? 0;
+      const retainingMessages = job.jobType === "RETENTION_SWEEP" && normalizedCount > 0;
+      if (retainingMessages) await assertMappedRetentionAllowed(client, job);
       let deliveryBodies = 0;
       const unresolvedDelivery = await client.query(
           `SELECT 1 FROM delivery_outbox delivery
@@ -983,6 +989,7 @@ export class PrivacyRepository {
       // Run after delivery_outbox redaction clears messaging_conversation_record_id.
       const omnichannelMessagingSummary =
         await finalizeOmnichannelMessagingPrivacy(client, job);
+      if (retainingMessages) await assertMappedRetentionComplete(client, job);
       // Account configuration is shared business data; only a tenant deletion retires it.
       // Historical IDs/policy versions remain attributable; no active authority survives.
       let metaManagedAuthority=0,metaFinancialEffects=0;
@@ -1305,6 +1312,15 @@ export class PrivacyRepository {
 
   private async insertTicketTargets(client: PoolClient, job: PrivacyJob) {
     if (job.jobType === "RETENTION_SWEEP") {
+      // A hold may name the canonical conversation or its other endpoint.
+      // Exclude the ticket before external cleanup can destroy the link.
+      const heldProjection = `EXISTS (
+        SELECT 1 FROM message_links link
+        JOIN normalized_messages message ON message.tenant_id=link.tenant_id
+          AND message.connection_id=link.connection_id AND message.external_message_id=link.external_message_id
+        WHERE link.tenant_id=$1 AND link.zammad_ticket_id=candidate.zammad_ticket_id
+          AND ${HELD_MESSAGE_PROJECTION}
+      )`;
       await client.query(
         `INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256)
          SELECT $1::uuid,$2::uuid,'ZAMMAD_TICKET',candidate.zammad_ticket_id,
@@ -1319,7 +1335,7 @@ export class PrivacyRepository {
                 AND (correlation.state='RESOLVED' OR policy.include_open_cases)
                 AND correlation.updated_at <= $3::timestamptz-make_interval(days=>LEAST(policy.resolved_case_days,binding.retention_days))
                 AND NOT app.has_applicable_privacy_hold('ZAMMAD_TICKET',correlation.zammad_ticket_id)
-           ) candidate
+           ) candidate WHERE NOT ${heldProjection}
          ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
         [job.tenantId, job.id,job.createdAt],
       );
@@ -1335,7 +1351,7 @@ export class PrivacyRepository {
                 AND (conversation.state='RESOLVED' OR policy.include_open_cases)
                 AND conversation.last_activity_at <= $3::timestamptz-make_interval(days=>policy.resolved_case_days)
                 AND NOT app.has_applicable_privacy_hold('ZAMMAD_TICKET',conversation.zammad_ticket_id)
-           ) candidate
+           ) candidate WHERE NOT ${heldProjection}
          ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
         [job.tenantId, job.id,job.createdAt],
       );
@@ -1575,6 +1591,8 @@ export class PrivacyRepository {
            ON workspace.tenant_id=group_record.tenant_id
           AND workspace.whatsapp_group_id=group_record.id
         WHERE message.tenant_id=$1 AND message.history_captured_at IS NOT NULL
+          AND EXISTS (${ACTIVE_MESSAGING_POLICY})
+          AND NOT ${HELD_MESSAGE_PROJECTION}
           AND message.provider_timestamp<=$3::timestamptz-make_interval(days=>workspace.retention_days)
           AND NOT ${APPLICABLE_MESSAGE_HOLD_SQL}
           AND NOT app.has_applicable_privacy_hold('PARTICIPANT',message.external_participant_id)
