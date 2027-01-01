@@ -16,19 +16,21 @@ import { useI18n } from "./I18nProvider";
 import { apiError, privilegedStepUpHref, RelativeTime } from "./tenant-ui";
 
 const RETURN_TO = "/app?account=1";
-// History actions reuse the audit event translations so each event phrase has one source.
-const HISTORY_ACTIONS = new Set([
-  "password_changed",
-  "authenticator_added",
-  "authenticator_removed",
-  "name_changed",
-  "sessions_ended",
+const HISTORY_ACTIONS = new Map<string, MessageKey>([
+  ["password_changed", "auditLog.action.account.password_changed"],
+  ["authenticator_added", "auditLog.action.account.authenticator_added"],
+  ["authenticator_removed", "auditLog.action.account.authenticator_removed"],
+  ["name_changed", "auditLog.action.account.name_changed"],
+  ["sessions_ended", "auditLog.action.account.sessions_ended"],
+  ["signed_in", "auditLog.action.account.signed_in"],
+  // The actor may have ended another member's access.
+  ["offboarded", "account.memberAccessEnded"],
 ]);
-function historyMessageKey(action: string): MessageKey {
-  if (action === "offboarded") return "account.deviceSignedOut";
-  return HISTORY_ACTIONS.has(action)
-    ? (`auditLog.action.account.${action}` as MessageKey)
-    : "auditLog.action.account.name_changed";
+function historyMessageKey(action: unknown): MessageKey {
+  // Accept the API's account.* actions and the original short names.
+  const name =
+    typeof action === "string" ? action.replace(/^account\./u, "") : "";
+  return HISTORY_ACTIONS.get(name) ?? "account.otherActivity";
 }
 const PROBLEMS: Readonly<Record<string, MessageKey>> = {
   NAME_INVALID: "account.nameInvalid",

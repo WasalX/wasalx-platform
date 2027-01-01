@@ -1,5 +1,6 @@
 import { registerDeveloperJourneys } from "./developer.fixture";
 import { gotoSettingsList, openAccount } from "./shell";
+import { registerAccountHistoryJourney } from "./account-history.fixture";
 import { openSettingsSection, tenantWorkspace } from "./tenant-view-ready";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
@@ -27,6 +28,7 @@ import { expect, test } from "@playwright/test";
 
 installApplicationHooks();
 if (role === "tenant_admin") registerDeveloperJourneys("en");
+if (role === "tenant_admin") registerAccountHistoryJourney("en", open);
 if (role === "tenant_admin") registerStoredAlertJourney("en", open);
 // Owner shards have no spare time (#527); an administrator sees the same Home.
 if (role === "tenant_admin") registerHelpDeskHealthJourney("en", open);
