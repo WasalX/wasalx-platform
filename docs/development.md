@@ -46,6 +46,33 @@ server-derived visitor key reference for that binding. Use `revokeSession` with 
 scoped token digest and origin for logout. Session access ends on expiry, revocation
 or a connection version change. The PostgreSQL scenario is `webChatSessions`.
 
+## Native SMS credential staging
+
+The server-only [SMS handoff](../packages/connectors/src/sms/staging.ts) has no HTTP route or activation caller.
+After the shared name and provider stage, supply `connectionId`, its `expectedVersion`, `provider`,
+`configuration` and write-only `credentials`. All senders use canonical E.164. Twilio and Vonage
+accept optional `additionalOptOutKeywords`. Never log the request or accept URLs, aliases, route tokens
+or verification flags from the form.
+
+| Provider | Configuration in addition to sender | Write-only fields |
+| --- | --- | --- |
+| `twilio-sms` | `accountSid`, optional `signing` with `keyId` and `algorithm` | `token`, plus `hmacKey` exactly when signing is configured |
+| `vonage-sms` | `signedWebhooks` must be `HMAC_SHA256` | Eight-character `apiKey`, `token`, `hmacKey` |
+| `unifonic-sms` | `accountId` and registered `senderId` | AppSid in `token`, dedicated report header secret in `hmacKey` |
+
+Bind `reserve` to `reserveMessagingConnection` with the authenticated actor and request.
+The trusted verifier must independently authenticate the account with those credentials and confirm
+the reserved sender and callback mode. Unifonic supports delivery reports only. Leave setup disabled
+where verification is unavailable. Twilio additionally needs the shared issuer to preissue a token
+and digest for the exact reservation. Pass the new reservation version to `stageMessagingCredentials`
+with one primary record. Only the provisioning receipt (connection ID, provider, channel, state and
+version) is serializable. Keep the stage ID, revision settings and optional route digest server-side.
+
+Before enabling traffic, the shared lifecycle must recheck ownership and verification, atomically
+adopt the exact primary reference for the revision and bind the same route digest. Never substitute
+a freshly issued Twilio token. Require the worker to compare the stored token with the locked
+active route before sending. Treat an uncertain write as pending cleanup and do not replay it.
+
 ## Request limits
 
 The invitation mailer uses separate bounded claim budgets for invitations and

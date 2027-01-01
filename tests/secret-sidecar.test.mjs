@@ -111,6 +111,15 @@ test('real HTTPS transport validates certificates, rotates tokens, bounds replie
   expectedToken = 'rotated-test-token';
   await writeFile(tokenFile, expectedToken);
   assert.equal((await api('GET', '/ok', undefined, AbortSignal.timeout(1000))).status, 200);
+  let checks = 0;
+  const guard = () => { checks++; };
+  assert.equal((await api('PUT', '/ok', { synthetic: true }, AbortSignal.timeout(1000), guard)).status, 200);
+  assert.equal(checks, 2);
+  const beforeExpiry = hits;
+  await assert.rejects(api('PUT', '/expired', { synthetic: true }, AbortSignal.timeout(1000), () => {
+    if (++checks === 4) throw new Error('expired while queued');
+  }), /expired while queued/);
+  assert.equal(hits, beforeExpiry);
   const before = hits;
   assert.equal((await api('GET', '/redirect', undefined, AbortSignal.timeout(1000))).status, 302);
   assert.equal(hits, before + 1);
