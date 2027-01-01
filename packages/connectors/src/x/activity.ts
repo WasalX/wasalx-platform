@@ -7,8 +7,13 @@ import {
   type CanonicalMessage,
 } from "../../../core/src/messaging-contract.js";
 import { UTF8_FATAL_DECODER } from "../../../core/src/http-pool.js";
+import {
+  xEventType,
+  subscribedEventTypes,
+} from "../../../core/src/x-access.js";
 import { ProviderError } from "../types.js";
 
+export { subscribedEventTypes };
 export const xId = z.string().regex(/^[1-9]\d{0,18}$/u);
 export const signing = z.strictObject({
   kind: z.enum(["oauth2", "oauth1"]),
@@ -122,17 +127,6 @@ const legacy = z.strictObject({
   is_blocked_by: z.union([z.literal("false"), z.literal(false)]).optional(),
 });
 
-const eventType = z.enum([
-  "dm.received",
-  "post.mention.create",
-  "post.reply.create",
-]);
-export const subscribedEventTypes = z
-  .array(eventType)
-  .min(1)
-  .max(eventType.options.length)
-  .refine((types) => new Set(types).size === types.length)
-  .optional();
 type Subscriptions = z.infer<typeof subscribedEventTypes>;
 const instant = z.iso.datetime({ offset: true });
 const xaa = z.strictObject({
@@ -142,7 +136,7 @@ const xaa = z.strictObject({
     created_at: instant,
     filter: z.strictObject({ user_id: xId }),
     tag: z.string().optional(),
-    event_type: eventType,
+    event_type: xEventType,
     payload: z.unknown(),
     includes: z.unknown().optional(),
   }),

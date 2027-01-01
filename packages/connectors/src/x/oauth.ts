@@ -1,3 +1,4 @@
+import { xOAuthScopes as scopes } from "../../../core/src/x-access.js";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
@@ -24,25 +25,6 @@ const nonce = z.string().regex(/^[\w-]{43}$/u);
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
 const connection = z.strictObject({ tenantId: id, connectionId: id });
 const actor = connection.extend({ userId: id });
-const scope = z.enum([
-  "users.read",
-  "tweet.read",
-  "tweet.write",
-  "dm.read",
-  "dm.write",
-  "media",
-  "offline.access",
-]);
-const scopes = z
-  .array(scope)
-  .max(scope.options.length)
-  .refine(
-    (values) =>
-      new Set(values).size === values.length &&
-      values.includes("users.read") &&
-      values.includes("tweet.read") &&
-      (!values.includes("dm.write") || values.includes("dm.read")),
-  );
 const grant = connection.extend({
   revision: id,
   clientId: z.string().regex(/^[\w-]{1,256}={0,2}$/u),
@@ -179,7 +161,11 @@ function configHash(app: App, redirectUri: string) {
   );
 }
 
-export { grant as xOAuthGrant, configHash as xOAuthConfigHash };
+export {
+  grant as xOAuthGrant,
+  configHash as xOAuthConfigHash,
+  sameScopes as sameXOAuthScopes,
+};
 
 export function validateXOAuthRedirect(redirectUri: string) {
   const url =

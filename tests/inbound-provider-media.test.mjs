@@ -326,6 +326,10 @@ test("Slack requires an authenticated workspace, matching share and accessible h
   f.auth.user_id = "U02";
   await assert.rejects(f.run, invalid);
   assert.equal(f.calls.length, 1);
+  const otherApp = fixture("slack");
+  otherApp.auth.app_id = "A02";
+  await assert.rejects(otherApp.run, invalid);
+  assert.equal(otherApp.calls.length, 1);
 });
 
 test("Slack never forwards its bearer to another destination or ambiguous path", async () => {

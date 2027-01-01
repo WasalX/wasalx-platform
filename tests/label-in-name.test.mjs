@@ -179,6 +179,7 @@ test("every statically known control name starts with its visible label in Engli
   for (const messages of Object.values(catalogs)) {
     assert.match(messages["tenant.connections.viewNamed"], /^\{name\}/u);
     assert.match(messages["platform.support.inspectLabel"], /^\{tenant\}/u);
+    assert.match(messages["platformSettings.actionFor"], /^\{action\}/u);
     for (const action of ["finish", "reconnect"])
       assert.ok(
         messages[`channels.action.${action}Named`].startsWith(

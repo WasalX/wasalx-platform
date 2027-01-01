@@ -9,7 +9,13 @@ tests:
         values: 0+60x15
       - series: wasalx_runtime_unready_workloads
         values: 0+0x15
-      - series: wasalx_certificate_expiry_timestamp_seconds
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
         values: 2700000+0x15
       - series: wasalx_deployment_failed
         values: 0+0x15
@@ -18,6 +24,8 @@ tests:
       - series: wasalx_production_disk_free_ratio
         values: 0.5+0x15
     alert_rule_test:
+      - { alertname: WasalXCertificateExpiringSoon, eval_time: 15m, exp_alerts: [] }
+      - { alertname: WasalXCertificateProbeFailed, eval_time: 15m, exp_alerts: [] }
       - alertname: WasalXSearchClusterRed
         eval_time: 15m
         exp_alerts: []
@@ -85,16 +93,164 @@ tests:
   - name: certificate expiry alert has exact threshold
     interval: 1m
     input_series:
-      - series: wasalx_certificate_expiry_timestamp_seconds
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
         values: 604800+0x20
     alert_rule_test:
       - alertname: WasalXCertificateExpiringSoon
         eval_time: 15m
         exp_alerts:
-          - exp_labels: { severity: warning, owner: platform }
+          - exp_labels: { severity: warning, owner: platform, wasalx_tls_scope: dev/demo, wasalx_tls_target: edge }
             exp_annotations:
               summary: A monitored TLS certificate expires within 30 days.
               runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#certificate-expiring-soon
+  - name: TLS disabled ignores even failing or expiring probes
+    interval: 1m
+    input_series:
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 604800+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="unconfigured"}
+        values: 0+0x20
+    alert_rule_test:
+      - { alertname: WasalXCertificateExpiringSoon, eval_time: 20m, exp_alerts: [] }
+      - { alertname: WasalXCertificateProbeFailed, eval_time: 20m, exp_alerts: [] }
+  - name: verified TLS expiry crosses 30 days then recovers on renewal
+    interval: 1m
+    input_series:
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",instance="edge",namespace="monitoring",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: probe_success{job="wasalx-tls",instance="edge",namespace="monitoring",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x20
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",instance="edge",namespace="monitoring",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 2592000+0x15 5184000+0x4
+    alert_rule_test:
+      - { alertname: WasalXCertificateExpiringSoon, eval_time: 15m, exp_alerts: [] }
+      - alertname: WasalXCertificateExpiringSoon
+        eval_time: 15m15s
+        exp_alerts:
+          - exp_labels: { severity: warning, owner: platform, wasalx_tls_scope: dev/demo, wasalx_tls_target: edge }
+            exp_annotations:
+              summary: A monitored TLS certificate expires within 30 days.
+              runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#certificate-expiring-soon
+      - { alertname: WasalXCertificateExpiringSoon, eval_time: 16m, exp_alerts: [] }
+      - { alertname: WasalXCertificateProbeFailed, eval_time: 15m, exp_alerts: [] }
+  - name: each missing or failed TLS target pages despite healthy peers and clears on recovery
+    interval: 1m
+    input_series:
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="healthy"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="healthy"}
+        values: 1+0x20
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="healthy"}
+        values: 1+0x20
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="healthy"}
+        values: 5184000+0x20
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/other",wasalx_tls_target="healthy"}
+        values: 1+0x20
+      - series: up{job="unrelated",wasalx_tls_scope="dev/other",wasalx_tls_target="healthy"}
+        values: 1+0x20
+      - series: probe_success{job="unrelated",wasalx_tls_scope="dev/other",wasalx_tls_target="healthy"}
+        values: 1+0x20
+      - series: probe_ssl_earliest_cert_expiry{job="unrelated",wasalx_tls_scope="dev/other",wasalx_tls_target="healthy"}
+        values: 5184000+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/other",wasalx_tls_target="healthy"}
+        values: _x16 1+0x4
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/other",wasalx_tls_target="healthy"}
+        values: _x16 1+0x4
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/other",wasalx_tls_target="healthy"}
+        values: _x16 5184000+0x4
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="down"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="down"}
+        values: 0+0x15 1+0x4
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="down"}
+        values: 1+0x15 1+0x4
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="down"}
+        values: 604800+0x15 5184000+0x4
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="failed"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="failed"}
+        values: 1+0x15 1+0x4
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="failed"}
+        values: 0+0x15 1+0x4
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="failed"}
+        values: 604800+0x15 5184000+0x4
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="no-success"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="no-success"}
+        values: 1+0x15 1+0x4
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="no-success"}
+        values: _x16 1+0x4
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="no-success"}
+        values: 604800+0x15 5184000+0x4
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="no-cert"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="no-cert"}
+        values: 1+0x15 1+0x4
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="no-cert"}
+        values: 1+0x15 1+0x4
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="no-cert"}
+        values: _x16 5184000+0x4
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="expired"}
+        values: 1+0x20
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="expired"}
+        values: 1+0x15 1+0x4
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="expired"}
+        values: 1+0x15 1+0x4
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="expired"}
+        values: 0+0x15 5184000+0x4
+    alert_rule_test:
+      - { alertname: WasalXCertificateProbeFailed, eval_time: 4m45s, exp_alerts: [] }
+      - alertname: WasalXCertificateProbeFailed
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: { severity: critical, owner: platform, wasalx_tls_scope: dev/other, wasalx_tls_target: healthy }
+            exp_annotations: &tlsFailure
+              summary: A monitored HTTPS target has no successful TLS observation.
+              runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#certificate-probe-failed
+          - exp_labels: { severity: critical, owner: platform, wasalx_tls_scope: dev/demo, wasalx_tls_target: down }
+            exp_annotations: *tlsFailure
+          - exp_labels: { severity: critical, owner: platform, wasalx_tls_scope: dev/demo, wasalx_tls_target: failed }
+            exp_annotations: *tlsFailure
+          - exp_labels: { severity: critical, owner: platform, wasalx_tls_scope: dev/demo, wasalx_tls_target: no-success }
+            exp_annotations: *tlsFailure
+          - exp_labels: { severity: critical, owner: platform, wasalx_tls_scope: dev/demo, wasalx_tls_target: no-cert }
+            exp_annotations: *tlsFailure
+          - exp_labels: { severity: critical, owner: platform, wasalx_tls_scope: dev/demo, wasalx_tls_target: expired }
+            exp_annotations: *tlsFailure
+      - { alertname: WasalXCertificateExpiringSoon, eval_time: 15m, exp_alerts: [] }
+      - { alertname: WasalXCertificateProbeFailed, eval_time: 16m, exp_alerts: [] }
+
+  - name: a previously healthy scrape disappears while its expectation remains
+    interval: 1m
+    input_series:
+      - series: wasalx:tls:expected{wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1+0x10
+      - series: up{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1 1 stale
+      - series: probe_success{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 1 1 stale
+      - series: probe_ssl_earliest_cert_expiry{job="wasalx-tls",wasalx_tls_scope="dev/demo",wasalx_tls_target="edge"}
+        values: 5184000 5184000 stale
+    alert_rule_test:
+      - { alertname: WasalXCertificateProbeFailed, eval_time: 6m45s, exp_alerts: [] }
+      - alertname: WasalXCertificateProbeFailed
+        eval_time: 7m
+        exp_alerts:
+          - exp_labels: { severity: critical, owner: platform, wasalx_tls_scope: dev/demo, wasalx_tls_target: edge }
+            exp_annotations: *tlsFailure
+
   - name: no control backup configured even when other CronJobs are failing
     interval: 1m
     input_series:

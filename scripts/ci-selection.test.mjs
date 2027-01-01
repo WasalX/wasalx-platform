@@ -18,9 +18,11 @@ import {
   readPrDiff,
   requiresRubyToolchain,
   selectionOutput,
+  selectionOutputs,
   selectionRecord,
 } from "./ci-selection.mjs";
 import { planLocalChecks, runCheckChanged } from "./check-changed.mjs";
+import { parsePostgresShardArgs } from "./postgres-scenario-registry.mjs";
 import { discoverUnitTests } from "./unit-test-discovery.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -53,6 +55,99 @@ async function setMergeHead(cwd, base) {
   await gitAsync(cwd, "update-ref", "HEAD", merge);
 }
 
+const postgresCore =
+  "migrations,sharedCore,tenantIsolation,nativeRouting,nativeMembership";
+
+test("edited PostgreSQL tests select their registered parent scenarios", () => {
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const changes = [];
+  for (const [file, scenario] of [
+    ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
+    ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
+    ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
+    ["tests/meta-social-setup-postgres.mjs", "messagingProvisioning"],
+    ["tests/platform-settings-postgres.mjs", "platformSettings"],
+    ["tests/platform-status-postgres.mjs", "platformStatus"],
+  ]) {
+    const change = { status: "M", file };
+    changes.push(change);
+    const output = selectionOutputs(plan([change]));
+    assert.equal(output.integration, true, file);
+    assert.equal(output.postgresScenarios, scenario, file);
+  }
+  const output = selectionOutputs(
+    plan([
+      {
+        status: "A",
+        file: "services/control-api/migrations/20270101000000_records.sql",
+      },
+      { status: "M", file: "tests/workspace-closure-postgres.mjs" },
+      ...changes.reverse(),
+    ]),
+  );
+  assert.equal(output.full, true);
+  assert.equal(output.integration, true);
+  assert.equal(
+    output.postgresScenarios,
+    `${postgresCore},metaNumberRelease,messagingProvisioning,platformSettings,platformStatus,workspaceClosure`,
+  );
+  assert.deepEqual(
+    parsePostgresShardArgs(["--scenarios", output.postgresScenarios]).scenarios,
+    output.postgresScenarios.split(","),
+  );
+});
+
+test("full PR outputs keep PostgreSQL coverage for new migrations and mixed changes", () => {
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const migration = "20270101000000_tenant_records.sql";
+  const added = [
+    {
+      status: "A",
+      file: `scripts/release/migration-reviews/${migration}.json`,
+    },
+    { status: "A", file: `services/control-api/migrations/${migration}` },
+    { status: "M", file: "tests/tenant-isolation-postgres.mjs" },
+    { status: "A", file: "tests/tenant-records-postgres.mjs" },
+  ];
+  const routing = {
+    status: "M",
+    file: "services/control-api/src/native-routing.repository.ts",
+  };
+  const structural = { status: "M", file: "package.json" };
+  for (const [changes, scenarios] of [
+    [added, postgresCore],
+    [[structural, ...added], postgresCore],
+    [[structural, routing], `${postgresCore},clientRouting`],
+    [[routing, ...added], `${postgresCore},clientRouting`],
+    [
+      [
+        ...added,
+        routing,
+        { status: "M", file: "tests/workspace-closure-postgres.mjs" },
+      ],
+      `${postgresCore},clientRouting,workspaceClosure`,
+    ],
+    [
+      [routing, { status: "M", file: "lib/unmapped.ts" }],
+      `${postgresCore},clientRouting`,
+    ],
+  ]) {
+    const output = selectionOutputs(plan(changes));
+    assert.equal(output.full, true, output.reason);
+    assert.equal(output.integration, true, output.reason);
+    assert.equal(output.postgresScenarios, scenarios, output.reason);
+  }
+  const narrow = selectionOutputs(plan([routing]));
+  assert.equal(narrow.full, false);
+  assert.equal(narrow.integration, true);
+  assert.equal(narrow.postgresScenarios, "clientRouting,nativeRouting");
+  for (const change of [structural, { status: "M", file: "docs/guide.md" }]) {
+    const output = selectionOutputs(plan([change]));
+    assert.equal(output.integration, false);
+    assert.equal(output.postgresScenarios, "");
+  }
+});
+
 test("package changes retain the messaging provisioning PostgreSQL races", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-provisioning-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -64,9 +159,11 @@ test("package changes retain the messaging provisioning PostgreSQL races", async
   await gitAsync(cwd, "add", ".");
   await setMergeHead(cwd, base);
   const output = selectionOutput(planSelection("pull_request", base, cwd));
+  assert.equal(output.full, true);
   assert.equal(output.integration, true);
-  assert.ok(
-    output.postgresScenarios.split(",").includes("messagingProvisioning"),
+  assert.equal(
+    output.postgresScenarios,
+    `${postgresCore},messagingProvisioning`,
   );
 });
 
@@ -311,6 +408,17 @@ concurrentTest(
       graphError.reason,
       /^selection unavailable \(missing local action manifest/u,
     );
+    const billing = "services/control-api/src/billing.ts";
+    write(join(cwd, billing), "export const amount = 1;");
+    await gitAsync(cwd, "add", "--", billing);
+    await setMergeHead(cwd, graphError.head);
+    const databaseError = selectionOutputs(
+      planSelection("pull_request", graphError.head, cwd),
+    );
+    assert.equal(databaseError.full, true);
+    assert.match(databaseError.reason, /missing local action manifest/u);
+    assert.equal(databaseError.integration, true);
+    assert.equal(databaseError.postgresScenarios, "billing,metaCostStatements");
   },
 );
 

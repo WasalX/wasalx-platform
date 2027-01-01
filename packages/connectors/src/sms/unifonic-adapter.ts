@@ -11,7 +11,7 @@ import { ProviderError } from "../types.js";
 import {
   dispatchSms,
   outboundSms,
-  smsCapabilities,
+  nativeSmsCapabilities,
   type SmsDispatch,
 } from "./dispatch.js";
 import {
@@ -180,7 +180,7 @@ export function createUnifonicSmsAdapter(
   return {
     provider,
     channelType: preset.channelKind,
-    capabilities: smsCapabilities(preset),
+    capabilities: nativeSmsCapabilities(),
     async sendCanonicalMessage(input) {
       const { message, recipient, text } = outboundSms(input, provider, sender);
       const submission = prepareUnifonicSms(bound, {

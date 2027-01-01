@@ -126,3 +126,23 @@
     min-block-size: 44px;
   }
 }
+
+.publish {
+  display: grid;
+  gap: var(--wx-space-2);
+  padding: var(--wx-space-4);
+  background: var(--wx-color-surface-raised);
+  overflow-wrap: anywhere;
+}
+
+.editor {
+  overflow-wrap: anywhere;
+}
+
+.editor :is(select, input, textarea) {
+  min-inline-size: 0;
+}
+
+.editor .app .check {
+  flex-direction: row;
+}
