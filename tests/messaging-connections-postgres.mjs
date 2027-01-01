@@ -4,6 +4,7 @@ import { Client } from "pg";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { MessagingConnectionsController } from "../services/control-api/dist/messaging-connections.controller.js";
 import { channelCapabilitiesForProvider } from "../packages/core/dist/messaging-contract.js";
+import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 async function workspace(admin) {
@@ -120,26 +121,16 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
       api.onboard(owner, { ...waha.body, provider: "meta" }),
       status(404),
     );
-    await assert.rejects(
-      api.onboard(
-        {
-          ...owner,
-          principal: { ...owner.principal, authenticationMethods: [] },
-        },
-        waha.body,
-      ),
-      status(403),
-    );
-    await assert.rejects(
-      api.onboard(
-        {
-          ...owner,
-          principal: { ...owner.principal, userId: other.principal.userId },
-        },
-        waha.body,
-      ),
-      status(403),
-    );
+    for (const change of [
+      { authenticationMethods: [] },
+      { userId: other.principal.userId },
+    ]) {
+      const request = {
+        ...owner,
+        principal: { ...owner.principal, ...change },
+      };
+      await assert.rejects(api.onboard(request, waha.body), status(403));
+    }
 
     const draft = await api.onboard(owner, waha.body);
     assert.deepEqual(draft, {
@@ -185,24 +176,19 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
       activate(owner, draft, { expectedVersion: 2 }),
       status(409),
     );
-    await mutate(
-      "UPDATE messaging_provider_adapters SET capability_snapshot='{}',version=version+1 WHERE tenant_id=$1 AND provider_key='waha'",
-      [tenantId],
-    );
+    const updateAdapter = (capabilities, schema) =>
+      mutate(
+        `UPDATE messaging_provider_adapters
+            SET capability_snapshot=$2,configuration_schema=$3,version=version+1
+          WHERE tenant_id=$1 AND provider_key='waha'`,
+        [tenantId, capabilities, schema],
+      );
+    const capabilities = channelCapabilitiesForProvider("waha");
+    await updateAdapter({}, {});
     await assert.rejects(activate(owner, draft), status(409));
-    await mutate(
-      "UPDATE messaging_provider_adapters SET capability_snapshot=$2,version=version+1 WHERE tenant_id=$1 AND provider_key='waha'",
-      [tenantId, channelCapabilitiesForProvider("waha")],
-    );
-    await mutate(
-      "UPDATE messaging_provider_adapters SET configuration_schema=$2,version=version+1 WHERE tenant_id=$1 AND provider_key='waha'",
-      [tenantId, { additionalProperties: true }],
-    );
+    await updateAdapter(capabilities, { additionalProperties: true });
     await assert.rejects(activate(owner, draft), status(409));
-    await mutate(
-      "UPDATE messaging_provider_adapters SET configuration_schema='{}',version=version+1 WHERE tenant_id=$1 AND provider_key='waha'",
-      [tenantId],
-    );
+    await updateAdapter(capabilities, {});
     await mutate(
       "UPDATE messaging_channel_types SET state='RETIRED',version=version+1 WHERE tenant_id=$1",
       [tenantId],
@@ -318,6 +304,59 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
       JSON.stringify(audit),
       /secret|configuration|Synthetic|capability/iu,
     );
+    // The inserted child holds KEY SHARE on the parent. Commit only after
+    // the real activation transaction has reached its conflicting row lock.
+    for (const insert of [
+      `INSERT INTO messaging_connection_revisions
+         (tenant_id,connection_id,revision_no,capability_snapshot)
+       VALUES ($1,$2,2,'{}')`,
+      `INSERT INTO messaging_webhook_routes
+         (tenant_id,connection_id,route_token_hash,provider_path,state)
+       VALUES ($1,$2,repeat('a',64),'waha','PAUSED')`,
+    ]) {
+      const source = await legacy(admin, tenantId, "waha");
+      const mapping = await api.onboard(owner, source.body);
+      let pending;
+      await withFixtureTenant(admin, tenantId, async () => {
+        await admin.query(insert, [tenantId, mapping.id]);
+        pending = Promise.allSettled([activate(owner, mapping)]);
+        await pollFor(
+          async () => {
+            await admin.query("SELECT pg_stat_clear_snapshot()");
+            const wait = await admin.query(
+              `SELECT FROM pg_stat_activity WHERE datname=current_database()
+               AND pg_backend_pid()=ANY(pg_blocking_pids(pid))
+               AND wait_event_type='Lock' AND query LIKE '%FROM messaging_connections%'`,
+            );
+            return wait.rowCount === 1;
+          },
+          "Activation must wait for the child insert",
+          10_000,
+          25,
+        );
+      });
+      const [result] = await pending;
+      assert.equal(result.status, "rejected");
+      assert.equal(result.reason.getStatus(), 409);
+      assert.deepEqual(
+        await rows(
+          `SELECT c.state,c.active_revision_id,c.version,r.state AS revision,r.activated_at
+             FROM messaging_connections c JOIN messaging_connection_revisions r
+               ON r.tenant_id=c.tenant_id AND r.connection_id=c.id
+            WHERE c.id=$1 AND r.id=$2`,
+          [mapping.id, mapping.revisionId],
+        ),
+        [
+          {
+            state: "PROVISIONING",
+            active_revision_id: null,
+            version: "1",
+            revision: "DRAFT",
+            activated_at: null,
+          },
+        ],
+      );
+    }
     return { activated: 2 };
   } finally {
     await Promise.all([database.onModuleDestroy(), admin.end()]);

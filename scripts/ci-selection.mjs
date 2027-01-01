@@ -335,7 +335,8 @@ function dependencyGraph(present, cwd, deleted = new Set()) {
       if (
         !statSync(path).isFile() ||
         !within ||
-        (within === ".." || within.startsWith(".." + sep)) ||
+        within === ".." ||
+        within.startsWith(".." + sep) ||
         isAbsolute(within)
       )
         throw new Error(`non-file dependency (${file})`);
@@ -1160,7 +1161,28 @@ export function createSelectionPlanner(tracked, cwd) {
       reason: "verified diff and dependency graph",
     };
   };
-  plan.unitTests = (changes) => {
+  // The connection contract ships with a package export, so structural
+  // fallback and ordinary diffs must both include the activation races.
+  const select = (changes) => {
+    const result = plan(changes);
+    if (
+      !changes.some(({ file }) =>
+        /^(?:packages\/core\/src|services\/control-api\/src|tests)\/messaging-connections?[.-]/u.test(
+          file,
+        ),
+      )
+    )
+      return result;
+    return {
+      ...result,
+      integration: true,
+      postgresScenarios: [
+        ...(result.postgresScenarios ?? postgresScenarioSelection(changes)),
+        "messagingConnections",
+      ],
+    };
+  };
+  select.unitTests = (changes) => {
     const moved = changes.find(({ status }) => status !== "M");
     if (moved)
       return { files: null, reason: `added or deleted file (${moved.file})` };
@@ -1174,7 +1196,7 @@ export function createSelectionPlanner(tracked, cwd) {
       };
     }
   };
-  return plan;
+  return select;
 }
 
 export function planSelection(event, base, cwd = process.cwd()) {

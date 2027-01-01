@@ -74,6 +74,26 @@ test("selector output keeps affected PostgreSQL selection authoritative", () => 
   assert.equal(output.postgresScenarios, "");
 });
 
+test("messaging connection lifecycle runs PostgreSQL even on structural changes", () => {
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  for (const file of [
+    "services/control-api/src/messaging-connections.controller.ts",
+    "packages/core/src/messaging-connection.ts",
+    "tests/messaging-connections-postgres.mjs",
+  ]) {
+    const output = selectionOutput(
+      plan([
+        { status: "M", file: "packages/core/package.json" },
+        { status: "A", file },
+      ]),
+    );
+    assert.equal(output.integration, true);
+    assert.ok(
+      output.postgresScenarios.split(",").includes("messagingConnections"),
+    );
+  }
+});
+
 const topLevelTests = [];
 function concurrentTest(name, fn) {
   topLevelTests.push([name, fn]);

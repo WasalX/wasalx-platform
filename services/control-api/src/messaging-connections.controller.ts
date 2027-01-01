@@ -308,17 +308,25 @@ export class MessagingConnectionsController {
     const { tenantId } = request.principal;
     return this.database.withTenant(tenantId, async (client) => {
       await authorizeWrite(client, request);
+      // Child inserts hold a foreign-key lock on the connection. Wait for them
+      // before taking the READ COMMITTED snapshot used for both absence checks.
+      const locked = await client.query(
+        `SELECT id FROM messaging_connections
+          WHERE tenant_id=$1 AND id=$2 AND version=$3
+            AND state='PROVISIONING' AND active_revision_id IS NULL FOR UPDATE`,
+        [tenantId, connectionId, expectedVersion],
+      );
+      if (locked.rowCount !== 1) throw unavailable();
       const draft = (
         await client.query<{
           legacy_connection_id: string;
           provider_key: string;
           channel_key: string;
           secret_reference: string;
-          version: string;
           configuration: unknown;
           capability_snapshot: unknown;
         }>(
-          `SELECT c.legacy_connection_id,c.version,c.secret_reference,a.provider_key,t.channel_key,
+          `SELECT c.legacy_connection_id,c.secret_reference,a.provider_key,t.channel_key,
                 r.configuration,r.capability_snapshot
            FROM messaging_connections c
            JOIN messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id
@@ -326,13 +334,13 @@ export class MessagingConnectionsController {
            JOIN messaging_channel_types t ON t.tenant_id=c.tenant_id AND t.id=c.channel_type_id AND t.state='ACTIVE'
            JOIN messaging_connection_revisions r ON r.tenant_id=c.tenant_id AND r.connection_id=c.id
              AND r.id=$3 AND r.state='DRAFT' AND r.revision_no=1 AND r.capability_snapshot=a.capability_snapshot
-          WHERE c.tenant_id=$1 AND c.id=$2 AND c.state='PROVISIONING' AND c.active_revision_id IS NULL
+          WHERE c.tenant_id=$1 AND c.id=$2
             AND c.provider_connection_id=c.legacy_connection_id::text
             AND NOT EXISTS (SELECT FROM messaging_connection_revisions other
                  WHERE other.tenant_id=c.tenant_id AND other.connection_id=c.id AND other.id<>r.id)
             AND NOT EXISTS (SELECT FROM messaging_webhook_routes route
                  WHERE route.tenant_id=c.tenant_id AND route.connection_id=c.id)
-          FOR UPDATE OF c,r FOR SHARE OF a,t`,
+          FOR UPDATE OF r FOR SHARE OF a,t`,
           [tenantId, connectionId, revisionId],
         )
       ).rows[0];
@@ -341,7 +349,6 @@ export class MessagingConnectionsController {
       if (
         !adapter ||
         adapter.channelType !== draft.channel_key ||
-        Number(draft.version) !== expectedVersion ||
         !isDeepStrictEqual(adapter.capabilities, draft.capability_snapshot)
       )
         throw unavailable();
