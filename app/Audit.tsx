@@ -159,6 +159,8 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.client_routing.activated",
     "auditLog.action.developer.api_key_created",
     "auditLog.action.developer.api_key_revoked",
+    "auditLog.action.developer.webhook_dlq_replayed",
+    "auditLog.action.developer.webhook_circuit_reset",
     "auditLog.action.developer.webhook_created",
     "auditLog.action.developer.webhook_updated",
     "auditLog.action.developer.webhook_deleted",
