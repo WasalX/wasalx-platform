@@ -119,7 +119,12 @@ function finish(
   );
 }
 
-export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTenant) {
+export async function verifyCanonicalAttemptEffect(
+  admin,
+  app,
+  worker,
+  otherTenant,
+) {
   const tenant = randomUUID(),
     connection = randomUUID(),
     conversation = randomUUID(),
@@ -136,18 +141,24 @@ export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTena
       RETURNING connection_id,messaging_capability_snapshot`,
       [delivery, tenant, randomUUID(), connection, conversation],
     );
-    assert.deepEqual(admitted.rows, [{ connection_id: null, messaging_capability_snapshot: snapshot }]);
+    assert.deepEqual(admitted.rows, [
+      { connection_id: null, messaging_capability_snapshot: snapshot },
+    ]);
   });
   const attempt = await asWorker(async () => {
-    assert.deepEqual((await worker.query("SELECT current_user, session_user")).rows, [
-      {
-        current_user: "wasalx_connector_worker",
-        session_user: "wasalx_connector_worker_runtime",
-      },
-    ]);
+    assert.deepEqual(
+      (await worker.query("SELECT current_user, session_user")).rows,
+      [
+        {
+          current_user: "wasalx_connector_worker",
+          session_user: "wasalx_connector_worker_runtime",
+        },
+      ],
+    );
     return claim(worker, tenant, delivery, lease);
   });
-  const complete = (...args) => finish(worker, tenant, delivery, lease, ...args);
+  const complete = (...args) =>
+    finish(worker, tenant, delivery, lease, ...args);
   // Reach 0170's original 23514 before any assertions on the new helper.
   await asWorker(async () => {
     await worker.query("SAVEPOINT valid_effect");
@@ -157,8 +168,12 @@ export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTena
   await withFixtureTenant(worker, otherTenant, async () => {
     assert.equal((await complete()).rowCount, 0);
     assert.equal(
-      (await worker.query("SELECT app.canonical_attempt_route_matches($1) AS allowed", [delivery]))
-        .rows[0].allowed,
+      (
+        await worker.query(
+          "SELECT app.canonical_attempt_route_matches($1) AS allowed",
+          [delivery],
+        )
+      ).rows[0].allowed,
       false,
     );
   });
@@ -246,7 +261,11 @@ export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTena
   ]) {
     await assert.rejects(
       asWorker(async () => {
-        assert.equal((await worker.query(update + " WHERE tenant_id=$1", [tenant])).rowCount, 1);
+        assert.equal(
+          (await worker.query(update + " WHERE tenant_id=$1", [tenant]))
+            .rowCount,
+          1,
+        );
         return complete();
       }),
       immutable,
@@ -299,19 +318,29 @@ export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTena
     "id=gen_random_uuid()",
   ]) {
     await assert.rejects(
-      asWorker(() => worker.query(`UPDATE delivery_attempts SET ${change} WHERE id=$1`, [attempt])),
+      asWorker(() =>
+        worker.query(`UPDATE delivery_attempts SET ${change} WHERE id=$1`, [
+          attempt,
+        ]),
+      ),
       { code: "23514" },
     );
   }
   await assert.rejects(
     asWorker(() =>
-      worker.query("UPDATE delivery_outbox SET external_message_id='changed' WHERE id=$1", [delivery]),
+      worker.query(
+        "UPDATE delivery_outbox SET external_message_id='changed' WHERE id=$1",
+        [delivery],
+      ),
     ),
     { code: "23514" },
   );
   await assert.rejects(
     asWorker(() =>
-      worker.query("UPDATE delivery_outbox SET external_message_id=NULL WHERE id=$1", [delivery]),
+      worker.query(
+        "UPDATE delivery_outbox SET external_message_id=NULL WHERE id=$1",
+        [delivery],
+      ),
     ),
     { code: "23514" },
   );
@@ -335,7 +364,9 @@ export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTena
 
   await asWorker(async () => {
     const job = await targetDelivery(worker, tenant, delivery);
-    await worker.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [job]);
+    await worker.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [
+      job,
+    ]);
     const removed = await worker.query(
       "UPDATE delivery_attempts SET external_message_id=NULL WHERE id=$1 RETURNING external_message_id",
       [attempt],
@@ -349,7 +380,9 @@ export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTena
         app.delivery_external_message_sha256(tenant_id,messaging_connection_id,'accepted') AS retained`,
       [delivery],
     );
-    assert.deepEqual(redacted.rows, [{ external_message_id: null, retained: true }]);
+    assert.deepEqual(redacted.rows, [
+      { external_message_id: null, retained: true },
+    ]);
     await worker.query(
       "UPDATE privacy_job_targets SET state='COMPLETE',completed_at=now() WHERE job_id=$1",
       [job],
@@ -390,9 +423,14 @@ export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTena
         [id, tenant, legacy, group, randomUUID()],
       );
     });
-    const legacyAttempt = await asWorker(() => claim(worker, tenant, id, legacyLease));
-    const sent = asWorker(() => finish(worker, tenant, id, legacyLease, "legacy-accepted"));
-    if (provider === "META") await assert.rejects(sent, immutable, "Missing Meta admission");
+    const legacyAttempt = await asWorker(() =>
+      claim(worker, tenant, id, legacyLease),
+    );
+    const sent = asWorker(() =>
+      finish(worker, tenant, id, legacyLease, "legacy-accepted"),
+    );
+    if (provider === "META")
+      await assert.rejects(sent, immutable, "Missing Meta admission");
     else assert.deepEqual((await sent).rows, [{ id: legacyAttempt }]);
   }
 }
