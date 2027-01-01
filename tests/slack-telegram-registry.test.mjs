@@ -7,11 +7,8 @@ import { isOwnedSecretReference } from "../services/connector-worker/dist/packag
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const now = 1710000000;
-const signingRef = "secret://apps/slack/signing";
-const app = {
-  signingSecretReference: signingRef,
-  clientSecretReference: "secret://apps/slack/client",
-};
+const signingRef = "secret://platform/slack/A1/signing-secret";
+const otherSigningRef = "secret://platform/slack/A2/signing-secret";
 const signingKey = "synthetic-signing-key";
 const text = "أهلاً وسهلاً";
 const slack = {
@@ -68,7 +65,10 @@ function fixture() {
       },
     },
     slackSigning: {
-      references: new Map([["A1", app]]),
+      references: new Map([
+        ["A1", signingRef],
+        ["A2", otherSigningRef],
+      ]),
       async resolve(ref, signal) {
         signingReads.push({ ref, signal });
         return signingKey;
@@ -91,11 +91,11 @@ function fixture() {
   return { deps, factory, reads, signingReads, requests, dns };
 }
 
-function signed(team = "T1", key = signingKey) {
+function signed(team = "T1", key = signingKey, appId = "A1") {
   const raw = JSON.stringify({
     type: "event_callback",
     team_id: team,
-    api_app_id: "A1",
+    api_app_id: appId,
     event_id: "Ev1",
     event: {
       type: "message",
@@ -443,24 +443,52 @@ function redacted(error) {
   return true;
 }
 
-test("Slack requires a separately registered signing credential and aborts a late signer", async () => {
-  const { factory, deps, reads } = fixture();
-  const controller = new AbortController();
-  const scope = route(slack, 1, controller);
+test("Slack accepts only the locked app's exact signing reference before I/O", async () => {
+  const { factory, deps, reads, signingReads, dns, requests } = fixture();
+  const scope = route(slack);
+  const clientRef = "secret://platform/slack/A1/client-secret";
   for (const ref of [
     undefined,
     slackToken,
     scope.secretReference,
-    app.clientSecretReference,
+    clientRef,
+    otherSigningRef,
+    "secret://apps/slack/signing",
     "secret://apps/../bot",
+    signingRef + "/extra",
+    { signingSecretReference: signingRef, clientSecretReference: clientRef },
   ]) {
-    deps.slackSigning.references.set("A1", {
-      ...app,
-      signingSecretReference: ref,
-    });
-    await assert.rejects(factory(scope), redacted);
+    deps.slackSigning.references = new Map([["A1", ref]]);
+    await assert.rejects(
+      factory(scope),
+      /^Error: Messaging installation unavailable$/,
+    );
   }
-  deps.slackSigning.references.set("A1", app);
+  assert.deepEqual([reads, signingReads, dns, requests], [[], [], [], []]);
+});
+
+test("Slack selects the signing slot by the nested installation's app ID", async () => {
+  const { factory, reads, signingReads } = fixture();
+  const scope = route(slack);
+  scope.configuration = {
+    ...scope.configuration,
+    installation: { ...scope.configuration.installation, appId: "A2" },
+  };
+  const adapter = (await factory(scope)).getCanonical("slack");
+  assert.equal(
+    await adapter.verifyWebhook(...signed("T1", signingKey, "A2")),
+    true,
+  );
+  assert.deepEqual(signingReads, [
+    { ref: otherSigningRef, signal: scope.signal },
+  ]);
+  assert.deepEqual(reads, []);
+});
+
+test("Slack requires a separately registered signing credential and aborts a late signer", async () => {
+  const { factory, deps, reads } = fixture();
+  const controller = new AbortController();
+  const scope = route(slack, 1, controller);
   const adapter = (await factory(scope)).getCanonical("slack");
   deps.slackSigning.resolve = async () => {
     throw new Error(signingKey);

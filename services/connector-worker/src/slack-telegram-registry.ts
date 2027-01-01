@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { secretReference as referenceSchema } from "../../../packages/connectors/src/custom-http/schema.js";
 import { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import {
   createSlackAdapter,
@@ -38,20 +37,12 @@ export type SlackTelegramRegistryDependencies = Pick<
   "resolveDns" | "fetchImpl" | "timeoutMs" | "now"
 > & {
   secrets: SecretResolver;
-  /** Trusted app registrations keyed by Slack app ID. Separate from bot grants. */
-  slackSigning?: {
-    references: ReadonlyMap<string, z.infer<typeof appReferences>>;
+  /** Trusted signing slots only. OAuth client credentials stay outside the worker. */
+  slackSigning?: Readonly<{
+    references: ReadonlyMap<string, string>;
     resolve(reference: string, signal: AbortSignal): Promise<string>;
-  };
+  }>;
 };
-
-const appReference = referenceSchema.refine(
-  (ref) => !ref.split("/").some((part) => part === "." || part === ".."),
-);
-const appReferences = z.strictObject({
-  signingSecretReference: appReference,
-  clientSecretReference: appReference,
-});
 
 // The locked revision includes shared routing settings. Only its verified
 // installation may contribute fields to the provider adapter.
@@ -166,16 +157,11 @@ function bind(route: Route, deps: SlackTelegramRegistryDependencies) {
     typeof signing?.resolve !== "function"
   )
     unavailable();
-  const app = appReferences.safeParse(
-    signing.references.get(identity.appId),
-  ).data;
+  const signingSecret = signing.references.get(identity.appId);
   if (
-    !app ||
-    app.signingSecretReference === secretReference ||
-    app.signingSecretReference === app.clientSecretReference
+    signingSecret !== `secret://platform/slack/${identity.appId}/signing-secret`
   )
     unavailable();
-  const signingSecret = app.signingSecretReference;
   return createSlackAdapter({
     ...runtime,
     installation: { tenantId, connectionId, ...identity },
