@@ -34,6 +34,14 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [CI workflow](../.github/workflows/ci.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## Workspace provider rollback replay
+
+Run provider migrations before starting the new worker. The migration identity must be able to create the non-login `wasalx_provider_rollback_reader` role and transfer function ownership to it, or use an equivalent pre-provisioned role with that name. Keep role membership separate from `wasalx_workspace_provider_runtime`. The provider records migration checksums and recognizes the legacy removal constraint and rollback index on upgrade.
+
+Only `workspace_provider.due_rollback_tenants(integer)` discovers work across tenants. It returns up to 25 tenant IDs, one per due operation. Claims, payload validation, fencing and audit writes run under transaction-local tenant context. A newer fence supersedes outstanding work. An expired final attempt becomes `FAILED` on the next scan, and replay never reopens a terminal operation.
+
+Run `pnpm run test:workspace-provider` for focused checks. The PostgreSQL `sharedCore` scenario exercises the migration upgrade, forced RLS, competing claims, stale leases and terminal audit records using synthetic fixtures.
+
 ## Web chat session storage
 
 Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`

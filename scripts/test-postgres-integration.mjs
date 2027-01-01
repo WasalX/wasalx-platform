@@ -54,6 +54,8 @@ import { WahaAuthorizationService } from "../services/control-api/dist/waha-auth
 import { ZammadInternalController } from "../services/control-api/dist/zammad-internal.controller.js";
 import { ZammadTicketStateController } from "../services/control-api/dist/zammad-ticket-state.controller.js";
 import { executeMigrationSql,migrate } from "../services/control-api/dist/migrate.js";
+import { migrateWorkspaceProvider } from "../services/workspace-provider/dist/migrate.js";
+import { verifyProviderRollback } from "../tests/workspace-provider-rollback-postgres.mjs";
 import { PostgresProviderStore } from "../services/workspace-provider/dist/repository.js";
 import { verifyTicketEventFeedbackInserts } from "../tests/ticket-event-feedback-postgres.mjs";
 import { verifyGroupQuoteProjection, verifyTicketEventTargets } from "../tests/group-quote-postgres.mjs";
@@ -433,9 +435,13 @@ try{
     await executeMigrationSql(admin,await readFile(new URL(`../services/control-api/migrations/${file}`,import.meta.url),"utf8"));
     await admin.query("INSERT INTO public.wasalx_schema_migrations(name,checksum_sha256) VALUES ($1,$2)",[file,migrationChecksums.get(file)]);
   }
-  for(const file of postgresMigrationFiles(await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url)))){
-    await admin.query(await readFile(new URL(`../services/workspace-provider/migrations/${file}`,import.meta.url),"utf8"));
+  // Upgrade the pre-ledger provider schema, then verify the real runner can restart.
+  const providerDirectory=fileURLToPath(new URL("../services/workspace-provider/migrations/",import.meta.url));
+  for(const file of postgresMigrationFiles(await readdir(providerDirectory)).filter(name=>name<="0005_rollback_replay_worker.sql")){
+    await admin.query(await readFile(resolve(providerDirectory,file),"utf8"));
   }
+  await migrateWorkspaceProvider(admin,providerDirectory);
+  await migrateWorkspaceProvider(admin,providerDirectory);
   assert.deepEqual((await admin.query("SELECT name FROM wasalx_schema_migrations ORDER BY name DESC LIMIT 1")).rows,[
     {name:"0132_release_blocker_closure.sql"},
   ]);
@@ -1526,6 +1532,8 @@ try{
       }
     }finally{await workspaceProvider.query("ROLLBACK")}
   }
+  await verifyProviderRollback(workspaceProvider,workspaceStore,workspaceA,workspaceB);
+  console.log(JSON.stringify({workspaceProviderRollback:"passed"}));
   const botAssignmentPrivileges=await app.query(`SELECT
     has_function_privilege('wasalx_app','app.assign_bot_flow(uuid,uuid,text,uuid)','EXECUTE') AS app_legacy,
     has_function_privilege('wasalx_app','app.assign_bot_flow(uuid,uuid,text,uuid,uuid)','EXECUTE') AS app_current,
